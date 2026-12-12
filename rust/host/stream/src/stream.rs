@@ -629,6 +629,16 @@ pub(crate) fn wired_lan_fec_default(
 /// do wireless, PyroWave and explicitly configured streams; a client's own
 /// `rlFecPercentage` is untouched either way.
 fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
+    configure_video_fec_on_route(s, c, |addr| {
+        butterpollo_win_io::net::routed_same_link(addr)
+            && butterpollo_win_io::net::routed_link_bps(addr) > 0
+    })
+}
+fn configure_video_fec_on_route(
+    s: &Session,
+    c: &Config,
+    direct_ethernet: impl FnOnce(std::net::SocketAddr) -> bool,
+) -> Result<()> {
     let requested_fec = config::fec_percentage(c);
     // A conventional codec's FEC stops at 80, the share the bitrate budget
     // reserves (`stream_policy`): a hand-edited `fec_percentage` above it
@@ -654,10 +664,7 @@ fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
                 butterpollo_media_policy::extensions::FecChoice::Fixed(_)
             ),
         s.client_ip(),
-        |addr| {
-            butterpollo_win_io::net::routed_same_link(addr)
-                && butterpollo_win_io::net::routed_link_bps(addr) > 0
-        },
+        direct_ethernet,
     );
     let start = s.configure_fec_choice_link_aware(choice, fec_ceiling, maximum, wired_lan_default);
     if wired_lan_default {
@@ -1162,8 +1169,10 @@ mod roam_pacing_tests {
         let f = Fixture::new();
         let client = f.client(u32::MAX);
         let wired_session = |link_mbps| {
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            launch.peer = "192.168.1.50".parse().unwrap();
             Session::new(
-                f.launch(client.clone(), Role::Stream),
+                launch,
                 butterpollo_media_policy::rtsp::Negotiated {
                     codec: 1,
                     pyrowave_client_link_mbps: link_mbps,
@@ -1177,7 +1186,10 @@ mod roam_pacing_tests {
         // floor (the configured default share).
         let config = Config::default();
         let s = wired_session(1000);
-        configure_video_fec(&s, &config).unwrap();
+        configure_video_fec_on_route(&s, &config, |_| false).unwrap();
+        assert_eq!(s.fec_percent(), 20);
+        let s = wired_session(1000);
+        configure_video_fec_on_route(&s, &config, |_| true).unwrap();
         assert_eq!(s.client_link_mbps(), 1000);
         assert_eq!(s.fec_percent(), 10);
         assert_eq!(s.fec_ceiling(), 20);
@@ -1199,7 +1211,8 @@ mod roam_pacing_tests {
         let mut explicit = Config::default();
         explicit.values.insert("fec_percentage".into(), "30".into());
         let s = wired_session(1000);
-        configure_video_fec(&s, &explicit).unwrap();
+        configure_video_fec_on_route(&s, &explicit, |_| panic!("explicit share takes priority"))
+            .unwrap();
         assert_eq!(s.fec_percent(), 30);
         assert_eq!(s.fec_ceiling(), 30);
         s.roamed("203.0.113.10".parse().unwrap(), Instant::now());
