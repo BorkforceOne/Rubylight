@@ -205,9 +205,9 @@ parser.add_argument('--ffplay', default='ffplay', help='the ffplay that plays --
 parser.add_argument('--quiet-wait', type=pathlib.Path, metavar='JSON',
                     help="machine_load.py's verdict before this stream (check.ps1), recorded as quiet_wait")
 parser.add_argument('--gpu-load', type=pathlib.Path, metavar='EXE',
-                    help='run gpu_load.exe beside the stream to measure performance under 99% 3D GPU load')
+                    help='run gpu_load.exe beside the stream to measure performance under 99%% 3D GPU load')
 parser.add_argument('--gpu-load-args', default='1000:0:200', metavar='ITERS:FPS:DRAWS',
-                    help='iterations:fps:draws arguments for --gpu-load (default 1000:0:200, uncapped 99% GPU)')
+                    help='iterations:fps:draws arguments for --gpu-load (default 1000:0:200, uncapped 99%% GPU)')
 args = parser.parse_args()
 # The host's stream start resets Windows' last-input time: that is this run's, not the user's.
 user_idle.mark_this_process()

@@ -1419,6 +1419,21 @@ class PortedCredits(unittest.TestCase):
                 self.assertNotIn(name, text, path)
 
 
+@unittest.skipUnless(sys.platform == 'win32', 'the stream fixtures use Windows')
+class StreamArguments(unittest.TestCase):
+    def test_help_formats_gpu_load_without_starting_a_stream(self):
+        import runpy
+        tool = ROOT / 'rust/release/e2e.py'
+        output = io.StringIO()
+        with mock.patch.object(sys, 'path', [str(tool.parent), *sys.path]), \
+                mock.patch.object(sys, 'argv', [str(tool), '--help']), \
+                mock.patch.dict(sys.modules, requests=mock.Mock()), \
+                contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
+            runpy.run_path(str(tool), run_name='__main__')
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertIn('99% 3D GPU load', ' '.join(output.getvalue().split()))
+
+
 class ReceiverPath(unittest.TestCase):
     """The receiver finds the FFmpeg it was built with, not the package's minimal one."""
 
