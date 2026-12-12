@@ -970,10 +970,12 @@ impl SessionThread<'_> {
                     .push(butterpollo_media_policy::performance::Claim {
                         key: presented_captured,
                         presented: image.captured,
+                        detected: image.detected,
                         acquired: image.acquired,
                         published: image.published,
                         claimed: begin,
                         submitted: last_submitted.filter(|at| *at >= begin).unwrap_or(begin),
+                        ready: begin,
                     });
             }
             advance_pacing(
@@ -1070,7 +1072,7 @@ fn drain_encoder_before_park<E: EncoderOutput>(
     }
     let drained = recovery.collect(encoder, warnings, Instant::now)?;
     for frame in drained {
-        let _ = claims.borrow_mut().take(frame.presentation);
+        let _ = claims.borrow_mut().take(frame.presentation, frame.ready_at);
     }
     Ok(recovery.device_loss.is_some() || encoder.as_ref().is_some_and(EncoderOutput::pending))
 }
@@ -1127,6 +1129,7 @@ mod tests {
                     reencoded: false,
                     frame_cap_target: None,
                     latency: None,
+                    ready_at: None,
                     presentation: Some(t1),
                 }],
                 vec![butterpollo_win_graphics::encoder::Encoded {
@@ -1140,6 +1143,7 @@ mod tests {
                     reencoded: false,
                     frame_cap_target: None,
                     latency: None,
+                    ready_at: None,
                     presentation: Some(t2),
                 }],
             ]),

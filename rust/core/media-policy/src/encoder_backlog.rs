@@ -54,6 +54,24 @@ pub fn bitrate_increase_due(
         || u64::from(requested_kbps - applied_kbps) * 20 >= u64::from(applied_kbps.max(1))
 }
 
+/// Whether a bitrate decrease needs an encoder reset now. Only the resetting
+/// path (a driver without in-place dynamic bitrate) coalesces: every apply
+/// drains the encoder and forces an IDR there, and AIMD backoff can ask for
+/// less every frame. A drop of 20% or more, or one
+/// [`BITRATE_INCREASE_MIN_INTERVAL`] after the last applied change, goes
+/// through at once; smaller drops inside that window are deferred.
+pub fn bitrate_decrease_due(
+    applied_kbps: u32,
+    requested_kbps: u32,
+    since_applied: Duration,
+    reset: bool,
+) -> bool {
+    requested_kbps >= applied_kbps
+        || !reset
+        || since_applied >= BITRATE_INCREASE_MIN_INTERVAL
+        || u64::from(applied_kbps - requested_kbps) * 5 >= u64::from(applied_kbps.max(1))
+}
+
 /// One picture encoding and another queued or being sent.
 pub const DEFAULT_LIMIT: usize = 2;
 /// The native AMF adapter's existing bound on retained input surfaces.
@@ -87,9 +105,9 @@ impl AmfBacklog {
         let lookahead = lookahead.filter(|depth| *depth < AMF_SURFACE_LIMIT);
         Self {
             lookahead,
-            startup_limit: lookahead.map_or(DEFAULT_LIMIT, |depth| {
-                (4 + depth * 2).min(AMF_SURFACE_LIMIT)
-            }),
+            // Priming deeper than four inputs bought no throughput and could
+            // hold a burst of frames behind pre-analysis lookahead.
+            startup_limit: lookahead.map_or(DEFAULT_LIMIT, |depth| (4 + depth * 2).min(4)),
             pipeline_floor: 1,
             overlap_margin: QUERY_TIMEOUT * 2,
             retained: None,

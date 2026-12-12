@@ -710,7 +710,7 @@ fn a_segmentation_failure_disables_offload_only_until_the_next_frame() {
     );
     let mut batch = Batch {
         offload: false,
-        ..Batch::default()
+        ..Default::default()
     };
     batch.begin_frame(std::time::Duration::from_millis(20));
     assert!(batch.offload, "segmentation re-engages at the next frame");

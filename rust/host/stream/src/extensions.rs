@@ -741,10 +741,57 @@ mod tests {
             ((3, 1000, false, false), false),
         ] {
             assert_eq!(
-                crate::stream::wired_lan_fec_default(codec, link_mbps, wireless, explicit),
+                crate::stream::wired_lan_fec_default(
+                    codec,
+                    link_mbps,
+                    wireless,
+                    explicit,
+                    "192.168.1.9".parse().unwrap(),
+                    |_| true,
+                ),
                 expected,
                 "codec {codec}, link_mbps {link_mbps}, wireless {wireless}, explicit {explicit}"
             );
+        }
+    }
+
+    #[test]
+    fn wired_client_speed_cannot_lower_fec_across_wan_tunnel_or_gateway() {
+        for addr in [
+            "127.77.1.2",
+            "::1",
+            "::ffff:127.78.3.4",
+            "203.0.113.5",
+            "2001:db8::5",
+            "100.64.1.1",
+        ] {
+            assert!(
+                !crate::stream::wired_lan_fec_default(
+                    1,
+                    1000,
+                    false,
+                    false,
+                    addr.parse().unwrap(),
+                    |_| panic!("unexpected route lookup"),
+                ),
+                "{addr}"
+            );
+        }
+        for addr in ["192.168.1.5", "fd01::5", "::ffff:10.1.1.3"] {
+            for direct in [true, false] {
+                assert_eq!(
+                    crate::stream::wired_lan_fec_default(
+                        1,
+                        1000,
+                        false,
+                        false,
+                        addr.parse().unwrap(),
+                        |_| direct,
+                    ),
+                    direct,
+                    "{addr}",
+                );
+            }
         }
     }
 

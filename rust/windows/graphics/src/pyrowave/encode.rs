@@ -264,6 +264,7 @@ impl Encoder {
                     reencoded: false,
                     frame_cap_target: None,
                     latency: Some(begin.elapsed()),
+                    ready_at: Some(Instant::now()),
                     presentation: Some(image.captured),
                 });
                 return Ok(frames);
@@ -649,6 +650,7 @@ impl Encoder {
             reencoded: false,
             frame_cap_target: None,
             latency: Some(frame.begin.elapsed()),
+            ready_at: Some(Instant::now()),
             presentation: Some(frame.captured),
         };
         if encoded.wire_len() > limit {

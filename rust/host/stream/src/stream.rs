@@ -589,7 +589,7 @@ pub(in crate::stream) fn restart_roamed_session(h: &Shared, s: &Session) {
     restart_on_new_path(s, &config);
 }
 /// Whether the link-aware FEC default applies to a stream: a measured wired
-/// hint from the client (`client_link_mbps() > 0`), not its wireless route,
+/// hint from the client and a direct, physical Ethernet route on the host,
 /// on a conventional codec, with no explicit `fec_percentage` at any layer;
 /// an unmeasured client is unknown, not wired.
 pub(crate) fn wired_lan_fec_default(
@@ -597,15 +597,30 @@ pub(crate) fn wired_lan_fec_default(
     client_link_mbps: u32,
     client_wireless: bool,
     fec_explicit: bool,
+    peer: std::net::IpAddr,
+    direct_ethernet: impl FnOnce(std::net::SocketAddr) -> bool,
 ) -> bool {
-    codec != 3 && client_link_mbps > 0 && !client_wireless && !fec_explicit
+    // A client link hint describes its own adapter, even across a WAN. Rule
+    // out tunnel peers and public addresses before asking Windows about the
+    // route. Unknown or routed paths keep full protection.
+    let peer = peer.to_canonical();
+    let local = match peer {
+        std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+    };
+    codec != 3
+        && client_link_mbps > 0
+        && !client_wireless
+        && !fec_explicit
+        && local
+        && direct_ethernet(std::net::SocketAddr::new(peer, 0))
 }
 /// The stream's video FEC at its start: the configured percentage, for every
 /// frame (`fec_percentage`, PyroWave included unless it keeps a share of its
 /// own), unless the client chose its own with `rlFecPercentage`.
 ///
 /// Link-aware default: with no explicit `fec_percentage` at any layer, a
-/// stream whose client reported a measured wired link (`client_link_mbps()
+/// direct Ethernet stream whose client reported a measured wired link (`client_link_mbps()
 /// > 0`, not its wireless route) sends half the default share on ordinary
 /// frames (10 % at the default 20 %), while recovery frames keep flooring
 /// at the configured percentage. An unmeasured client — stock Moonlight
@@ -633,7 +648,16 @@ fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
         s.config.codec,
         s.client_link_mbps(),
         s.config.client_wireless,
-        config::setting_explicit(c, "fec_percentage"),
+        config::setting_explicit(c, "fec_percentage")
+            || matches!(
+                choice,
+                butterpollo_media_policy::extensions::FecChoice::Fixed(_)
+            ),
+        s.client_ip(),
+        |addr| {
+            butterpollo_win_io::net::routed_same_link(addr)
+                && butterpollo_win_io::net::routed_link_bps(addr) > 0
+        },
     );
     let start = s.configure_fec_choice_link_aware(choice, fec_ceiling, maximum, wired_lan_default);
     if wired_lan_default {

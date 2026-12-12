@@ -243,8 +243,8 @@ fn startup_can_prime_a_driver_that_needs_four_inputs() {
 fn preanalysis_keeps_its_lookahead_even_if_output_temporarily_drains() {
     for depth in 1..AMF_SURFACE_LIMIT {
         let mut queue = AmfBacklog::new(Some(depth));
-        assert!(queue.limit() > depth);
-        assert!(queue.limit() <= AMF_SURFACE_LIMIT);
+        // Priming stops at four inputs whatever the driver's lookahead depth.
+        assert_eq!(queue.limit(), 4);
         for _ in 0..=depth {
             queue.submitted();
         }
@@ -391,6 +391,33 @@ fn bitrate_increases_coalesce_below_five_percent_until_the_interval_elapses() {
     ));
     assert!(bitrate_increase_due(applied, 40_000, Duration::ZERO));
     assert!(bitrate_increase_due(0, 1, Duration::ZERO));
+}
+
+#[test]
+fn resetting_decreases_coalesce_below_twenty_percent_until_the_interval_elapses() {
+    let applied = 20_000;
+    assert!(bitrate_decrease_due(applied, applied, Duration::ZERO, true));
+    assert!(!bitrate_decrease_due(applied, 19_000, Duration::ZERO, true));
+    assert!(!bitrate_decrease_due(
+        applied,
+        19_000,
+        Duration::from_millis(249),
+        true
+    ));
+    assert!(
+        bitrate_decrease_due(applied, 16_000, Duration::ZERO, true),
+        "exactly 20% is due"
+    );
+    assert!(bitrate_decrease_due(
+        applied,
+        19_000,
+        Duration::from_millis(250),
+        true
+    ));
+    assert!(bitrate_decrease_due(applied, 15_000, Duration::ZERO, true));
+    // In-place (dynamic bitrate) decreases never wait for the interval.
+    assert!(bitrate_decrease_due(applied, 19_999, Duration::ZERO, false));
+    assert!(bitrate_decrease_due(0, 0, Duration::ZERO, true));
 }
 
 #[test]
