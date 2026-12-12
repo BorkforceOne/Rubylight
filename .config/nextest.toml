@@ -1,6 +1,13 @@
 [profile.default]
 slow-timeout = { period = "15s", terminate-after = 4 }
 
+# The flat PyroWave loopback probe schedules packets every millisecond. Under
+# concurrent test load it can hit the sender's 2.1 s overload cutoff before
+# sending half the probe. Run it alone to keep its delivery and timing checks.
+[[profile.default.overrides]]
+filter = 'test(=pyrowave_probe::tests::a_client_receives_every_packet_of_a_loopback_probe)'
+threads-required = "num-test-threads"
+
 # Unoptimized CPU rasterization / full-window layout sweeps: the frame-warp mesh
 # sweep, every_option_is_reachable_with_the_keyboard, and the cards_and_hover
 # full-window layout tests (arrow-keys focus, tabs vs search button). Measured
