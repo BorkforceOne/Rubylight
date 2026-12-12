@@ -2154,6 +2154,8 @@
 ["Windows or Linux keeps this combination.", "Diese Kombination behält Windows oder Linux für sich."]
 ["pmset could not put this Mac to sleep.", "pmset konnte diesen Mac nicht in den Ruhezustand versetzen."]
 ["Not seen on this network? Check both devices are on the same network, or add the PC by address.", "Nicht in diesem Netzwerk zu sehen? Prüfe, ob beide Geräte im selben Netzwerk sind, oder füge den PC per Adresse hinzu."]
+["Native decoders", "Native Decoder"]
+["Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.", "Nutzt die eingebauten Hardware-Decoder statt FFmpeg, wo verfügbar, und fällt bei einem Stream, den sie nicht dekodieren können, automatisch auf FFmpeg zurück. Schalten Sie sie aus, wenn die Wiedergabe auf Ihrer GPU stockt; die Änderung gilt ab dem nächsten Stream."]
 ["Approval installs Nightjar’s USB helper if needed. Any app running under your account can then access devices of this model without another prompt.", "Bei Bedarf wird Nightjars USB-Hilfsprogramm installiert. Danach kann jede App unter deinem Benutzerkonto ohne weitere Nachfrage auf Geräte dieses Modells zugreifen."]
 ["The USB helper is installed, but macOS doesn’t start it. Allow it under Login Items in System Settings > General, then try again.", "Das USB-Hilfsprogramm ist installiert, aber macOS startet es nicht. Erlaube es in den Systemeinstellungen > Allgemein unter „Anmeldeobjekte“ und versuche es dann erneut."]
 ["Remove the USB helper", "USB-Hilfsprogramm entfernen"]

@@ -2154,6 +2154,8 @@
 ["Windows or Linux keeps this combination.", "此组合由 Windows 或 Linux 保留。"]
 ["pmset could not put this Mac to sleep.", "pmset 无法让此 Mac 睡眠。"]
 ["Not seen on this network? Check both devices are on the same network, or add the PC by address.", "在此网络中看不到？请检查两台设备是否在同一网络上，或按地址添加电脑。"]
+["Native decoders", "原生解码器"]
+["Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.", "在可用的情况下使用内置硬件解码器代替 FFmpeg，无法解码的流会自动回退到 FFmpeg。如果在您的 GPU 上播放出现问题，请关闭此选项；更改将从下一个流开始生效。"]
 ["Approval installs Nightjar’s USB helper if needed. Any app running under your account can then access devices of this model without another prompt.", "同意后，系统会在需要时安装 Nightjar USB 助手。此后，以你的账户运行的任何应用都可以访问这一型号的设备，无需再次确认。"]
 ["The USB helper is installed, but macOS doesn’t start it. Allow it under Login Items in System Settings > General, then try again.", "USB 辅助程序已安装，但 macOS 没有启动它。请在“系统设置”>“通用”的“登录项”中允许它，然后重试。"]
 ["Remove the USB helper", "移除 USB 辅助程序"]

@@ -73,13 +73,16 @@ pub use device::{
 };
 pub use planes::Planes;
 pub use sample_state::{
-    describe_route, mapped_held, route, sample_switched_on, Eligibility, Route, SampleGpu, Sampled,
-    MAPPED_HELD, SAMPLED_HELD, SAMPLE_ENVIRONMENT,
+    describe_route, mapped_held, route, sample_switched_on, sampled_pass_actions, Eligibility,
+    Route, SampleGpu, Sampled, MAPPED_HELD, SAMPLED_HELD, SAMPLE_ENVIRONMENT,
 };
 pub use vaapi_cuda::{cuda_plan, same_gpu, CudaMap, VaapiMap};
 // Linux: `stream::vulkan_tests_unix` reads this test counter.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use vaapi_cuda::mapped_pictures;
+// Linux: `stream::vulkan_tests_unix` copies a mapped import's plane 0 straight to host memory.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use imports::{diagnostic_find_subsequence, diagnostic_plane0, diagnostic_plane0_straight, diagnostic_tight_at, import_of};
 
 // Re-exports for existing `imports`, `sample`, `tests`, and `sample_tests` submodules (`use super::*`).
 #[cfg(target_os = "linux")]
@@ -103,17 +106,17 @@ use sample_state::{HeldFrame, COPY_WAIT, SLOTS};
 #[cfg(any(target_os = "linux", test))]
 use sample_state::{acquire, can_reuse_cached_import, should_evict_pool, swap_same_frame};
 #[cfg(test)]
-use sample_state::{after_copy, release, Held};
-#[cfg(target_os = "linux")]
-use vaapi_cuda::DRM_FORMAT_MOD_INVALID;
+use sample_state::{
+    after_copy, plane_view_aspects, release, vk_video_family_sampleable, vk_video_sources, Held,
+};
 #[cfg(any(target_os = "linux", test))]
 use vaapi_cuda::{
-    import_interleaved_layer, import_layers, import_memory_type, layer_extent, layer_layout,
-    mapped_frames, ready_for_reuse,
+    import_interleaved_layer, import_layers, import_memory_type, layer_extent, mapped_frames,
+    ready_for_reuse,
 };
 #[cfg(test)]
 use vaapi_cuda::{
-    cuda_uuid, drm_alias, fourcc, interop_frames, layer_format, DISABLE_MULTIPLANE,
+    cuda_uuid, drm_alias, fourcc, interop_frames, layer_format, layer_layout, DISABLE_MULTIPLANE,
     DRM_FORMAT_GR1616, DRM_FORMAT_R16, MAPPED,
 };
 

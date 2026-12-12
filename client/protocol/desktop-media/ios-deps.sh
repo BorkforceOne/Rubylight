@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build static native media libraries (SDL3, Opus, dav1d, decode-only FFmpeg) for iOS/iPadOS
+# Build static native media libraries (SDL3, Opus, libde265, dav1d, decode-only FFmpeg) for iOS/iPadOS
 # (device `iphoneos` or simulator `iphonesimulator`). Prints `NIGHTJAR_IOS_PREFIX=<prefix>` on stdout.
 set -euo pipefail
 cache=${1:?usage: ios-deps.sh <absolute build cache> [iphoneos|iphonesimulator] [arm64|x86_64]}
@@ -30,6 +30,7 @@ esac
 
 sysroot=$(xcrun --sdk "$sdk" --show-sdk-path)
 clang_bin=$(xcrun --sdk "$sdk" --find clang)
+clangxx_bin=$(xcrun --sdk "$sdk" --find clang++)
 ar_bin=$(xcrun --sdk "$sdk" --find ar)
 ranlib_bin=$(xcrun --sdk "$sdk" --find ranlib)
 strip_bin=$(xcrun --sdk "$sdk" --find strip)
@@ -76,6 +77,8 @@ for change in "${ffmpeg_patches[@]}"; do
 done
 fetch opus https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
 fetch dav1d https://code.videolan.org/videolan/dav1d/-/archive/1.5.4/dav1d-1.5.4.tar.bz2 2abfb0c89212e6e4733a54e0ae509ec00a5b845a6360946f918806e14aedb011
+# libde265: the HEVC software floor (media/sw_hevc.rs), built static into the prefix as dav1d is.
+fetch de265 https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz 554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905
 
 common_cflags="-arch $arch -isysroot $sysroot $min_flag -ffile-prefix-map=$work=/nightjar-media"
 
@@ -107,6 +110,12 @@ cmake_library SDL \
 
 cmake_library opus \
   -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
+
+# Use the SDK's C++ driver so CMake links libc++ for C++ targets. In libde265 1.1.3
+# ENABLE_DECODER controls the dec265 command alone. The de265 library is always built.
+cmake_library de265 \
+  -DCMAKE_CXX_COMPILER="$clangxx_bin" -DCMAKE_CXX_FLAGS="$common_cflags" \
+  -DBUILD_SHARED_LIBS=OFF -DENABLE_SDL=OFF -DENABLE_DECODER=OFF -DENABLE_ENCODER=OFF -DENABLE_SHERLOCK265=OFF
 
 cat > "$work/ios.ini" <<EOF
 [binaries]
@@ -167,11 +176,12 @@ mkdir -p "$work/ffmpeg-build"
   make install
 )
 
-mkdir -p "$prefix/licenses"/{SDL,FFmpeg,Opus,dav1d}
+mkdir -p "$prefix/licenses"/{SDL,FFmpeg,Opus,dav1d,libde265}
 cp "$work/SDL/LICENSE.txt" "$prefix/licenses/SDL/"
 cp "$work/ffmpeg/COPYING.LGPLv2.1" "$work/ffmpeg/LICENSE.md" "$prefix/licenses/FFmpeg/"
 cp "${ffmpeg_patches[@]}" "$prefix/licenses/FFmpeg/"
 cp "$work/opus/COPYING" "$prefix/licenses/Opus/"
 cp "$work/dav1d/COPYING" "$prefix/licenses/dav1d/"
+cp "$work/de265/COPYING" "$prefix/licenses/libde265/"
 touch "$prefix/.complete"
 echo "NIGHTJAR_IOS_PREFIX=$prefix"

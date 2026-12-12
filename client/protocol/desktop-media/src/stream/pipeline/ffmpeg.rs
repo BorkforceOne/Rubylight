@@ -74,6 +74,54 @@ impl PictureDecoder for media::VideoDecoder {
     }
 }
 
+/// The rav1d software AV1 floor (`media::SwAv1`) behind the same seam, so what feeds a
+/// `VideoDecoder` feeds it unchanged; in the stream it stands inside one (the AV1 software
+/// rung, `media::VideoDecoder::open_for`), never in place of the FFmpeg rung order.
+impl PictureDecoder for media::SwAv1 {
+    type Picture = media::Frame;
+    fn send(&mut self, data: &[u8], pts: i64) -> i32 {
+        media::SwAv1::send(self, data, pts)
+    }
+    fn receive(&mut self) -> Received {
+        media::SwAv1::receive(self)
+    }
+    fn asynchronous(&self) -> bool {
+        media::SwAv1::asynchronous(self)
+    }
+}
+
+/// The libde265 software HEVC floor (`media::SwHevc`) behind the same seam, so what feeds a
+/// `VideoDecoder` feeds it unchanged; in the stream it stands inside one (the HEVC software
+/// rung, `media::VideoDecoder::open_for`), never in place of the FFmpeg rung order.
+impl PictureDecoder for media::SwHevc {
+    type Picture = media::Frame;
+    fn send(&mut self, data: &[u8], pts: i64) -> i32 {
+        media::SwHevc::send(self, data, pts)
+    }
+    fn receive(&mut self) -> Received {
+        media::SwHevc::receive(self)
+    }
+    fn asynchronous(&self) -> bool {
+        media::SwHevc::asynchronous(self)
+    }
+}
+
+/// The openh264 software H.264 floor (`media::SwH264`) behind the same seam, so what feeds a
+/// `VideoDecoder` feeds it unchanged; in the stream it stands inside one (the H.264 software
+/// rung, `media::VideoDecoder::open_for`), never in place of the FFmpeg rung order.
+impl PictureDecoder for media::SwH264 {
+    type Picture = media::Frame;
+    fn send(&mut self, data: &[u8], pts: i64) -> i32 {
+        media::SwH264::send(self, data, pts)
+    }
+    fn receive(&mut self) -> Received {
+        media::SwH264::receive(self)
+    }
+    fn asynchronous(&self) -> bool {
+        media::SwH264::asynchronous(self)
+    }
+}
+
 impl DecodedPicture for media::Frame {
     fn pts(&self) -> i64 {
         self.info().pts
@@ -597,6 +645,72 @@ impl Decoder {
                 Ok(status) => status,
                 Err(reason) => {
                     self.fallback_from_vt_direct(&reason);
+                    DecodeStatus::NeedIdr
+                }
+            };
+        }
+        // Native Vulkan Video H.264 path (bypasses FFmpeg's synchronous wrapper; default off,
+        // and the rung refuses at setup until the presenter can sample its pictures).
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        if self.vk_direct.is_some() {
+            let ready_us = self.shared.present_refused.swap(0, Ordering::Relaxed);
+            if ready_us != 0 && ready_us >= self.installed_us {
+                self.fallback_from_vk_direct("its pictures cannot be shown");
+                return DecodeStatus::NeedIdr;
+            }
+            let result = self
+                .vk_direct
+                .as_mut()
+                .expect("checked above")
+                .submit_frame(frame);
+            return match result {
+                Ok(status) => status,
+                Err(reason) => {
+                    self.fallback_from_vk_direct(&reason);
+                    DecodeStatus::NeedIdr
+                }
+            };
+        }
+        // Native D3D12VA H.264 path (bypasses FFmpeg's synchronous wrapper; default off,
+        // and the rung refuses at setup until the presenter can show its pictures).
+        #[cfg(windows)]
+        if self.d3d12_direct.is_some() {
+            let ready_us = self.shared.present_refused.swap(0, Ordering::Relaxed);
+            if ready_us != 0 && ready_us >= self.installed_us {
+                self.fallback_from_d3d12_direct("its pictures cannot be shown");
+                return DecodeStatus::NeedIdr;
+            }
+            let result = self
+                .d3d12_direct
+                .as_mut()
+                .expect("checked above")
+                .submit_frame(frame);
+            return match result {
+                Ok(status) => status,
+                Err(reason) => {
+                    self.fallback_from_d3d12_direct(&reason);
+                    DecodeStatus::NeedIdr
+                }
+            };
+        }
+        // Native V4L2 M2M path (bypasses FFmpeg's synchronous wrapper; default off,
+        // and the rung refuses at setup until the presenter can import its pictures).
+        #[cfg(target_os = "linux")]
+        if self.v4l2_direct.is_some() {
+            let ready_us = self.shared.present_refused.swap(0, Ordering::Relaxed);
+            if ready_us != 0 && ready_us >= self.installed_us {
+                self.fallback_from_v4l2_direct("its pictures cannot be shown");
+                return DecodeStatus::NeedIdr;
+            }
+            let result = self
+                .v4l2_direct
+                .as_mut()
+                .expect("checked above")
+                .submit_frame(frame);
+            return match result {
+                Ok(status) => status,
+                Err(reason) => {
+                    self.fallback_from_v4l2_direct(&reason);
                     DecodeStatus::NeedIdr
                 }
             };

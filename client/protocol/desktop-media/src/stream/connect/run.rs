@@ -449,10 +449,12 @@ pub(crate) fn connect(
         Box::new(
             pipeline::Decoder::new(shared.clone(), plan.hardware)
                 .with_early_decode(early)
+                .with_native_decoders(plan.settings.native_decoders)
                 .with_gpu_decoder(plan.gpu_decoder)
                 .with_dmabuf(plan.dmabuf)
                 .with_kms_planes(plan.kms_planes)
                 .with_metal_renderer(plan.metal_renderer)
+                .with_gpu_renderer(plan.gpu_renderer)
                 .with_device(plan.device.clone()),
         ),
         pipeline::audio_renderer(shared.clone(), passthrough, settings.mute_audio, settings.audio_output_device.clone()),

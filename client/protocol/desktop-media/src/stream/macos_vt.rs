@@ -7,6 +7,10 @@
 
 use std::sync::OnceLock;
 
+// The HDR10+ T.35 walk (and the RBSP reader it runs on) is single-sourced in
+// `native_decode::hdr`, shared with the native-decoder paths instead of copied here.
+use crate::native_decode::hdr::{RbspReader, hdr10_plus_peak_from_t35, sei_varlen};
+
 /// Environment switch to disable the direct VideoToolbox decode path (`=0`).
 pub const VT_DIRECT_ENV: &str = "NIGHTJAR_MACOS_VT_DIRECT";
 
@@ -55,19 +59,26 @@ pub const fn codec_for_format(format: u32) -> Option<VtCodec> {
 }
 
 /// Whether a stream may open the direct VideoToolbox decode path on macOS: enabled via
-/// [`vt_direct_enabled`], hardware decoding requested (`!software_only`), standard 4:2:0
-/// H.264/HEVC/AV1 (not PyroWave, not packed 4:4:4, not native 4:4:4).
+/// [`vt_direct_enabled`], hardware decoding requested (`!software_only`), and a format the
+/// [`select_pixel_format`] table covers — 4:2:0 or native 4:4:4, 8-bit or 10-bit
+/// H.264/HEVC/AV1. VideoToolbox delivers native 4:4:4 unpacked only, as biplanar
+/// CVPixelBuffers (`444v`/`444f` 8-bit, `x444`/`xf44` 10-bit: full-resolution luma in
+/// plane 0, full-resolution interleaved CbCr in plane 1), which the Metal biplanar
+/// presenter in `src/metal/vt444_presenter.m` draws (see [`vt_present_route`]); an
+/// HDR (PQ/HLG) 4:4:4 picture is refused by that presenter visibly and takes the
+/// sticky FFmpeg fallback, exactly as a format VideoToolbox refuses at session
+/// creation does — never a silent downconversion to 4:2:0. Packed 4:4:4
+/// (`chroma_packing != 0`) and PyroWave stay excluded: packed host 4:4:4 is not a
+/// plain CVPixelBuffer surface VideoToolbox can be asked for here (the VT rung has
+/// never handled packing, for 4:2:0 either), and FFmpeg's packed path decodes it;
+/// the pipeline says so once per stream.
 pub const fn direct_eligible(
     format: u32,
     chroma_packing: u8,
     software_only: bool,
     direct_enabled: bool,
 ) -> Option<VtCodec> {
-    if !direct_enabled
-        || software_only
-        || chroma_packing != 0
-        || format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0
-    {
+    if !direct_enabled || software_only || chroma_packing != 0 {
         return None;
     }
     codec_for_format(format)
@@ -111,7 +122,7 @@ pub fn parameter_set_key(codec: VtCodec, bitstream: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Per-buffer CoreVideo color attachments read from a decoded `CVPixelBufferRef` (`0` / `None`
+/// Per-buffer CoreVideo facts read from a decoded `CVPixelBufferRef` (`0` / `None`
 /// indicates the attachment was absent and the caller should fall back to `VideoSetup`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VtColorInfo {
@@ -119,11 +130,51 @@ pub struct VtColorInfo {
     pub color_range: i32,
     pub color_trc: i32,
     pub ten_bit: Option<i32>,
+    /// The buffer's actual pixel format (`OSType` FourCC,
+    /// `CVPixelBufferGetPixelFormatType`), or `0` when absent.
+    pub pixel_format: u32,
+}
+
+/// The parts of a Dolby Vision RPU the tone map takes, mirroring the Windows-only
+/// `media::DolbyVision` the FFmpeg path builds from `AVDOVIMetadata`: the frame's peak in
+/// nits (L1's maximum PQ, else the source display's maximum) and whether it is profile 5
+/// (IPT pictures without an HDR10 base layer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VtDolbyVision {
+    /// The frame's peak in nits: L1's maximum PQ, else the source display's maximum.
+    pub peak: Option<f32>,
+    /// Profile 5: IPT pictures without an HDR10 base layer (FFmpeg's
+    /// `ff_dovi_guess_profile_hevc`: RPU profile 0 with a full-range base layer).
+    pub ipt: bool,
+}
+
+impl VtDolbyVision {
+    /// From the RPU's profile and base-layer range, and its L1 and source maximum in 12-bit
+    /// PQ, exactly as `media::DolbyVision::of` maps the FFmpeg-parsed values.
+    pub fn of(
+        vdr_rpu_profile: u8,
+        full_range_base: u8,
+        l1_max_pq: Option<u16>,
+        source_max_pq: u16,
+    ) -> Self {
+        let nits = |pq: u16| (pq > 0).then(|| pq_to_nits(f64::from(pq.min(4095)) / 4095.0) as f32);
+        Self {
+            peak: l1_max_pq.and_then(nits).or_else(|| nits(source_max_pq)),
+            ipt: vdr_rpu_profile == 0 && full_range_base != 0,
+        }
+    }
+}
+
+/// Nits of a PQ code value (SMPTE ST 2084), mirroring `stream::direct::pq_nits` so this
+/// module stays free of the presenting stack.
+fn pq_to_nits(code: f64) -> f64 {
+    let p = code.clamp(0.0, 1.0).powf(1.0 / 78.84375);
+    10000.0 * ((p - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * p)).powf(1.0 / 0.1593017578125)
 }
 
 /// Thread-safe (`Send + Sync + Copy`) picture metadata for a direct VideoToolbox `CVPixelBuffer`,
 /// convertible into [`crate::media::FrameInfo`] on the presenting thread.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VtFrameMeta {
     pub width: i32,
     pub height: i32,
@@ -132,6 +183,19 @@ pub struct VtFrameMeta {
     pub color_space: i32,
     pub color_range: i32,
     pub color_trc: i32,
+    /// CoreVideo pixel format (`OSType` FourCC, [`VtPixelFormat::fourcc`]) of this picture's
+    /// buffer: the buffer's actual `CVPixelBufferGetPixelFormatType`, read by the ObjC bridge
+    /// and stamped by the sink (which refuses a buffer whose actual format differs from the
+    /// session-requested one — see [`vt_actual_format_matches`]). `0` is the legacy unknown
+    /// value (presenters fall back to inferring NV12/P010 from `ten_bit`).
+    pub pixel_format: u32,
+    /// The picture's HDR10+ (ST 2094-40) scene peak in nits from its SEI message, as
+    /// `media::Frame::hdr10_plus_peak` reports for FFmpeg pictures. `None` without HDR10+
+    /// (SDR, static HDR10, or H.264/AV1, whose extraction is not implemented here).
+    pub hdr10_plus_peak: Option<f32>,
+    /// The picture's Dolby Vision RPU summary, as `media::Frame::dolby_vision` reports for
+    /// FFmpeg pictures. `None` without an RPU (or a profile this extractor cannot walk).
+    pub dolby_vision: Option<VtDolbyVision>,
 }
 
 impl VtFrameMeta {
@@ -167,6 +231,8 @@ impl VtFrameMeta {
             } else {
                 1 // AVCOL_TRC_BT709
             };
+        let full_range = setup.color_range == nightjar_core::sdp::COLOR_RANGE_FULL;
+        let yuv444 = setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0;
         Self {
             width,
             height,
@@ -175,6 +241,9 @@ impl VtFrameMeta {
             color_space,
             color_range,
             color_trc,
+            pixel_format: select_pixel_format(ten_bit != 0, yuv444, full_range).fourcc(),
+            hdr10_plus_peak: None,
+            dolby_vision: None,
         }
     }
 
@@ -215,6 +284,15 @@ impl VtFrameMeta {
             color_space,
             color_range,
             color_trc,
+            // The buffer's actual format when the bridge reported one; the
+            // session-requested fallback otherwise.
+            pixel_format: if color.pixel_format != 0 {
+                color.pixel_format
+            } else {
+                fallback.pixel_format
+            },
+            hdr10_plus_peak: None,
+            dolby_vision: None,
         }
     }
 
@@ -272,6 +350,30 @@ impl VtPixelFormat {
         }
     }
 
+    /// The format with this CoreVideo `OSType` FourCC, or `None` for an unknown value
+    /// (including the legacy `0` in [`VtFrameMeta::pixel_format`]).
+    pub const fn from_fourcc(fourcc: u32) -> Option<Self> {
+        if fourcc == Self::Nv12Video.fourcc() {
+            Some(Self::Nv12Video)
+        } else if fourcc == Self::Nv12Full.fourcc() {
+            Some(Self::Nv12Full)
+        } else if fourcc == Self::P010Video.fourcc() {
+            Some(Self::P010Video)
+        } else if fourcc == Self::P010Full.fourcc() {
+            Some(Self::P010Full)
+        } else if fourcc == Self::Yuv444_8Video.fourcc() {
+            Some(Self::Yuv444_8Video)
+        } else if fourcc == Self::Yuv444_8Full.fourcc() {
+            Some(Self::Yuv444_8Full)
+        } else if fourcc == Self::Yuv444_10Video.fourcc() {
+            Some(Self::Yuv444_10Video)
+        } else if fourcc == Self::Yuv444_10Full.fourcc() {
+            Some(Self::Yuv444_10Full)
+        } else {
+            None
+        }
+    }
+
     /// Whether the surface carries 10-bit components.
     pub const fn is_ten_bit(self) -> bool {
         matches!(
@@ -302,6 +404,129 @@ pub const fn select_pixel_format(ten_bit: bool, yuv444: bool, full_range: bool) 
         (true, true, false) => VtPixelFormat::Yuv444_10Video,
         (true, true, true) => VtPixelFormat::Yuv444_10Full,
     }
+}
+
+/// Whether a decoded buffer's actual pixel format (`CVPixelBufferGetPixelFormatType` FourCC)
+/// is exactly the format the session was created with. `0` (absent/unknown) never matches: a
+/// buffer whose actual format differs from the requested one must be refused (visible
+/// fallback), never presented under the requested format's interpretation.
+pub const fn vt_actual_format_matches(requested: VtPixelFormat, actual_fourcc: u32) -> bool {
+    actual_fourcc != 0 && actual_fourcc == requested.fourcc()
+}
+
+/// AVCOL_TRC_SMPTE2084 (PQ) and AVCOL_TRC_ARIB_STD_B67 (HLG), as FFmpeg reports them in
+/// [`VtFrameMeta::color_trc`] (the ObjC bridge maps the same values in `macos_vt.m`).
+const VT_TRC_PQ: i32 = 16;
+const VT_TRC_HLG: i32 = 18;
+
+/// How the presenter shows one direct VideoToolbox picture, decided from the buffer's own
+/// stored format ([`VtFrameMeta::pixel_format`]), transfer and renderer kind: the SDL
+/// texture wrap every 4:2:0 picture takes, the Metal biplanar presenter an SDR native
+/// 4:4:4 picture takes on the `"metal"` renderer, the plane-shader presenter a native
+/// 4:4:4 picture takes on the `"gpu"` renderer (the renderer a 4:4:4 stream is given:
+/// its FFmpeg/software fallback presents through the plane shader there, so switching
+/// it to `"metal"` for VideoToolbox would break that fallback), or a visible refusal
+/// of an HDR 4:4:4 picture on the `"metal"` renderer (its kernel converts SDR only,
+/// like MetalFX's; FFmpeg then decodes the stream stickily). Pure, so the matrix tests
+/// on any host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VtPresentRoute {
+    /// SDL wraps the CVPixelBuffer itself (NV12/P010, or the legacy inference from the
+    /// bit depth when the meta carries no format): the 4:2:0 route, unchanged. Needs
+    /// the `"metal"` renderer.
+    SdlWrap,
+    /// A native 4:4:4 biplanar picture shown as SDR on the `"metal"` renderer: the
+    /// Metal presenter (`src/metal/vt444_presenter.m`) converts its two planes through
+    /// `CVMetalTextureCache` into an IOSurface the same SDL wrap then textures.
+    MetalBiplanar444,
+    /// A native 4:4:4 biplanar picture on the `"gpu"` renderer, any transfer: its
+    /// locked planes go through the plane shader (`PlanesPass`, flag 256), which
+    /// already converts HDR/HLG as it does for software-decoded 4:4:4.
+    GpuPlanes444,
+    /// A native 4:4:4 picture shown as HDR (PQ or HLG transfer, or an HDR session
+    /// without one) on the `"metal"` renderer: refused visibly instead of being drawn
+    /// through the SDR kernel.
+    RefuseHdr444,
+}
+
+/// The [`VtPresentRoute`] for a picture with this buffer FourCC and transfer, shown as
+/// HDR or not, on the `"gpu"` renderer or not. Only a known native 4:4:4 FourCC
+/// (`444v`/`444f`/`x444`/`xf44`) leaves the SDL wrap; the legacy unknown (`0`) and
+/// every 4:2:0 format stay on it.
+pub const fn vt_present_route(
+    pixel_format: u32,
+    color_trc: i32,
+    hdr_shown: bool,
+    gpu_renderer: bool,
+) -> VtPresentRoute {
+    match VtPixelFormat::from_fourcc(pixel_format) {
+        Some(format) if format.is_yuv444() => {
+            if gpu_renderer {
+                VtPresentRoute::GpuPlanes444
+            } else if hdr_shown || color_trc == VT_TRC_PQ || color_trc == VT_TRC_HLG {
+                VtPresentRoute::RefuseHdr444
+            } else {
+                VtPresentRoute::MetalBiplanar444
+            }
+        }
+        _ => VtPresentRoute::SdlWrap,
+    }
+}
+
+/// Whether the direct VideoToolbox rung may open on this renderer for a stream of
+/// `format`: the `"metal"` renderer admits every format its presenters cover
+/// ([`direct_eligible`] decides the rest), and the `"gpu"` renderer admits native
+/// 4:4:4 only — its presenter there is the plane shader, while a 4:2:0 picture has
+/// no route on it (SDL wraps CVPixelBuffers only on `"metal"`). Renderer selection
+/// is unchanged: a 4:4:4 stream keeps the `"gpu"` renderer its FFmpeg/software
+/// fallback needs, and a 4:2:0 stream keeps `"metal"`.
+pub const fn vt_rung_admits(metal_renderer: bool, gpu_renderer: bool, format: u32) -> bool {
+    metal_renderer || (gpu_renderer && format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0)
+}
+
+/// The conversion constants of the Metal biplanar presenter's kernel for `meta`'s colour
+/// description, in the layout `vt444_presenter.m` reads: luma offset and scale, chroma
+/// offset and scale, then the four YCbCr-to-RGB coefficients (Cr to R, Cb to G, Cr to G,
+/// Cb to B). The same formula as MetalFX's conversion (`stream::metalfx`), single-sourced
+/// here for the 4:4:4 presenter: plane extent never enters it, because both planes are
+/// sampled at the same normalized position — full-size chroma for 4:4:4, half-size for
+/// 4:2:0 — and 10-bit samples sit in the high ten bits of the 16-bit plane texture, as
+/// P010's do. SDR only, matching [`VtPresentRoute::RefuseHdr444`].
+pub fn vt444_kernel_parameters(meta: &VtFrameMeta) -> [f32; 8] {
+    let (kr, kb) = match meta.color_space {
+        5 | 6 => (0.299, 0.114),
+        _ => (0.2126, 0.0722),
+    };
+    let kg = 1.0 - kr - kb;
+    let unit = if meta.ten_bit != 0 {
+        64.0 / 65535.0
+    } else {
+        1.0 / 255.0
+    };
+    let scale = if meta.ten_bit != 0 { 4.0 } else { 1.0 };
+    let (offset, yscale, cscale) = if meta.color_range == 2 {
+        (
+            0.0,
+            1.0 / ((256.0 * scale - 1.0) * unit),
+            1.0 / ((256.0 * scale - 1.0) * unit),
+        )
+    } else {
+        (
+            16.0 * scale * unit,
+            1.0 / (219.0 * scale * unit),
+            1.0 / (224.0 * scale * unit),
+        )
+    };
+    [
+        offset,
+        yscale,
+        128.0 * scale * unit,
+        cscale,
+        2.0 * (1.0 - kr),
+        -2.0 * kb * (1.0 - kb) / kg,
+        -2.0 * kr * (1.0 - kr) / kg,
+        2.0 * (1.0 - kb),
+    ]
 }
 
 /// One NAL unit slice extracted from an Annex-B bitstream (start code stripped).
@@ -500,6 +725,288 @@ pub fn annex_b_to_length_prefixed(
 ) -> Result<Vec<u8>, &'static str> {
     annex_b_to_length_prefixed_au(codec, bitstream, strip_param_sets)?
         .ok_or("access unit contained only stripped parameter sets")
+}
+
+/// Per-frame dynamic HDR metadata extracted from an access unit before VideoToolbox submission:
+/// the HDR10+ scene peak and the Dolby Vision summary, mirroring what the FFmpeg path reads
+/// from frame side data (`media::Frame::hdr10_plus_peak` / `dolby_vision`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VtDynamicMetadata {
+    pub hdr10_plus_peak: Option<f32>,
+    pub dolby_vision: Option<VtDolbyVision>,
+}
+
+/// Sentinel stopping [`for_each_annex_b_unit`] once both dynamic-metadata pieces are found.
+const DYNAMIC_SCAN_DONE: &str = "vt-dynamic-metadata-scan-done";
+
+/// Extracts HDR10+ and Dolby Vision dynamic metadata from one access unit on the submit-side
+/// thread (where the AU already passes for framing), allocation-free: a bounded scan of NAL
+/// headers until both pieces are found or the AU ends. HEVC only: HDR10+ from a prefix-SEI
+/// `user_data_registered_itu_t_t35` message (terminal provider `0x003C`, application 4) and
+/// Dolby Vision from the type-62 RPU NAL. AV1 carries HDR10+/DV in T.35 metadata OBUs and
+/// H.264 SEI differs; those stay `None` here rather than guessing at OBU parsing. Malformed or
+/// truncated messages yield `None` for that piece instead of an error: a picture without
+/// dynamic metadata must decode exactly as before.
+pub fn extract_dynamic_metadata(codec: VtCodec, bitstream: &[u8]) -> VtDynamicMetadata {
+    let mut found = VtDynamicMetadata::default();
+    if codec != VtCodec::Hevc {
+        return found;
+    }
+    let _ = for_each_annex_b_unit(bitstream, |payload| {
+        if found.hdr10_plus_peak.is_some() && found.dolby_vision.is_some() {
+            return Err(DYNAMIC_SCAN_DONE);
+        }
+        if payload.len() < 2 {
+            return Ok(());
+        }
+        let nal_type = (payload[0] >> 1) & 0x3F;
+        if nal_type == 39 && found.hdr10_plus_peak.is_none() {
+            found.hdr10_plus_peak = hdr10_plus_peak_from_sei(payload);
+        } else if nal_type == 62 && found.dolby_vision.is_none() {
+            found.dolby_vision = dolby_vision_from_rpu(&payload[2..]);
+        }
+        Ok(())
+    });
+    found
+}
+
+/// First window's largest MaxSCL of an HDR10+ SEI NAL payload (after the 2-byte NAL header),
+/// in nits. FFmpeg stores MaxSCL as a rational `raw/100000` of the 10000-nit PQ peak, and
+/// `media::Frame::hdr10_plus_peak` maps it back with `10000 * num/den`, i.e. `raw / 10` here.
+fn hdr10_plus_peak_from_sei(payload: &[u8]) -> Option<f32> {
+    // After the 2-byte HEVC NAL header.
+    let mut reader = RbspReader::new(payload.get(2..)?);
+    loop {
+        let first = reader.byte()?;
+        if first == 0x80 {
+            return None; // rbsp_trailing_bits: no HDR10+ message in this SEI
+        }
+        let payload_type = sei_varlen(&mut reader, first)?;
+        let size_first = reader.byte()?;
+        let payload_size = sei_varlen(&mut reader, size_first)?;
+        if payload_type == 4 {
+            // user_data_registered_itu_t_t35: HDR10+ is country US, provider 0x003C,
+            // provider-oriented code 0x0001, application identifier 4.
+            let start = reader.consumed;
+            // Bound every T.35 read to this message's declared payload end, so a
+            // truncated or short payload can never borrow bits from the next message.
+            let end = start.checked_add((payload_size as usize).checked_mul(8)?)?;
+            if let Some(peak) = hdr10_plus_peak_from_t35(&mut reader, end) {
+                return Some(peak);
+            }
+            // Not HDR10+ (or malformed): resync at this message's end.
+            if reader.consumed > end {
+                return None;
+            }
+            reader.skip(end - reader.consumed)?;
+        } else {
+            reader.skip((payload_size as usize).checked_mul(8)?)?;
+        }
+    }
+}
+
+/// Skips one reshaping coefficient exactly as FFmpeg's `get_se_coef` reads it: Exp-Golomb
+/// integer plus `coef_log2_denom` fraction bits (fixed point), or one 32-bit float.
+fn skip_se_coef(reader: &mut RbspReader<'_>, fixed: bool, denom_bits: u32) -> Option<()> {
+    if fixed {
+        reader.se()?;
+        reader.bits(denom_bits)?;
+    } else {
+        reader.bits(32)?;
+    }
+    Some(())
+}
+
+/// Same walk for FFmpeg's `get_ue_coef` (NLQ parameters).
+fn skip_ue_coef(reader: &mut RbspReader<'_>, fixed: bool, denom_bits: u32) -> Option<()> {
+    if fixed {
+        reader.ue()?;
+        reader.bits(denom_bits)?;
+    } else {
+        reader.bits(32)?;
+    }
+    Some(())
+}
+
+/// [`VtDolbyVision`] from one HEVC RPU payload (after the 2-byte NAL header), walking only
+/// the fields FFmpeg's `ff_dovi_rpu_parse` needs to reach L1 and the source maximum: the
+/// `0x19` prefix byte, type-2 header, reshaping mapping (skipped by count), display-management
+/// data, and its version-1 extension blocks. Anything this stateless walk cannot do — a
+/// `use_prev_vdr_rpu` frame, compressed DM above level 1, an unsupported `rpu_format`, a
+/// mapping method past polynomial/MMR — yields `None`, never a guessed peak.
+fn dolby_vision_from_rpu(payload: &[u8]) -> Option<VtDolbyVision> {
+    let mut reader = RbspReader::new(payload);
+    if reader.byte()? != 25 {
+        return None; // RPU NAL prefix byte
+    }
+    if reader.bits(6)? != 2 {
+        return None; // rpu_type
+    }
+    if reader.bits(11)? & 0x700 != 0 {
+        return None; // rpu_format: only the format FFmpeg parses here
+    }
+    let profile = reader.bits(4)? as u8;
+    reader.bits(4)?; // vdr_rpu_level
+    if reader.bit()? == 0 {
+        return None; // vdr_seq_info_present_flag: FFmpeg rejects RPUs without it
+    }
+    reader.bit()?; // chroma_resampling_explicit_filter_flag (no filter idc follows)
+    let (fixed, denom_bits) = match reader.bits(2)? {
+        0 => {
+            let denom = reader.ue()?;
+            if !(13..=32).contains(&denom) {
+                return None;
+            }
+            (true, denom)
+        }
+        1 => (false, 32),
+        _ => return None,
+    };
+    reader.bits(2)?; // vdr_rpu_normalized_idc
+    let bl_full_range = reader.bit()? as u8;
+    let bl_bit_depth_minus8 = reader.ue()?;
+    if bl_bit_depth_minus8 > 8 {
+        return None;
+    }
+    let el_bit_depth_minus8 = reader.ue()? & 0xFF;
+    if el_bit_depth_minus8 > 8 {
+        return None;
+    }
+    if reader.ue()? > 8 {
+        return None; // vdr_bit_depth_minus8
+    }
+    let bl_bit_depth = bl_bit_depth_minus8 + 8;
+    let el_bit_depth = el_bit_depth_minus8 + 8;
+    reader.bit()?; // spatial_resampling_filter_flag
+    let dm_compression = reader.bits(3)?;
+    if dm_compression > 1 {
+        return None;
+    }
+    reader.bit()?; // el_spatial_resampling_filter_flag
+    let disable_residual = reader.bit()?;
+    let dm_present = reader.bit()?;
+    if reader.bit()? == 1 {
+        // use_prev_vdr_rpu_flag: the mapping lives in an earlier RPU; a stateless
+        // per-frame extractor cannot reuse it, so this frame carries no DV summary.
+        return None;
+    }
+
+    // rpu_data_mapping: walked by count, values discarded.
+    reader.ue()?; // vdr_rpu_id
+    reader.ue()?; // mapping_color_space
+    reader.ue()?; // mapping_chroma_format_idc
+    let mut num_pivots = [0u32; 3];
+    for slot in &mut num_pivots {
+        let minus2 = reader.ue()?;
+        if minus2 >= 32 {
+            return None; // bounded walk: implausible pivot count
+        }
+        *slot = minus2 + 2;
+        reader.skip((*slot * bl_bit_depth) as usize)?;
+    }
+    let use_nlq = disable_residual == 0;
+    if use_nlq {
+        if reader.bits(3)? != 0 {
+            return None; // nlq_method_idc: only linear deadzone is walked
+        }
+        reader.skip((2 * bl_bit_depth) as usize)?;
+    }
+    if reader.ue()? > 0xFFFE || reader.ue()? > 0xFFFE {
+        return None; // num_x/y_partitions_minus1 (FFmpeg validates the +1 sums)
+    }
+    for pivots in num_pivots {
+        for _ in 0..pivots - 1 {
+            match reader.ue()? {
+                0 => {
+                    // Polynomial: order, coefficients.
+                    let order_minus1 = reader.ue()?;
+                    if order_minus1 > 1 {
+                        return None;
+                    }
+                    if order_minus1 == 0 && reader.bit()? == 1 {
+                        return None; // linear interpolation: FFmpeg rejects it here too
+                    }
+                    for _ in 0..=order_minus1 + 1 {
+                        skip_se_coef(&mut reader, fixed, denom_bits)?;
+                    }
+                }
+                1 => {
+                    // MMR: order, constant, coefficients.
+                    let order_minus1 = reader.bits(2)?;
+                    if order_minus1 > 2 {
+                        return None;
+                    }
+                    skip_se_coef(&mut reader, fixed, denom_bits)?;
+                    for _ in 0..order_minus1 + 1 {
+                        for _ in 0..7 {
+                            skip_se_coef(&mut reader, fixed, denom_bits)?;
+                        }
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+    if use_nlq {
+        for _ in 0..3 {
+            reader.skip(el_bit_depth as usize)?;
+            skip_ue_coef(&mut reader, fixed, denom_bits)?;
+            skip_ue_coef(&mut reader, fixed, denom_bits)?;
+            skip_ue_coef(&mut reader, fixed, denom_bits)?;
+        }
+    }
+
+    let mut source_max_pq = 0u16;
+    let mut l1_max_pq: Option<u16> = None;
+    if dm_present == 1 {
+        let affected = reader.ue()?;
+        if affected != reader.ue()? {
+            return None; // affected_dm_metadata_id != current_dm_metadata_id
+        }
+        reader.ue()?; // scene_refresh_flag
+        if dm_compression == 0 {
+            reader.skip(9 * 16 + 3 * 32 + 9 * 16)?; // ycc_to_rgb, offsets, rgb_to_lms
+            reader.skip(16 + 16 + 16 + 32)?; // signal_eotf and its parameters
+            if !(8..=16).contains(&reader.bits(5)?) {
+                return None; // signal_bit_depth
+            }
+            reader.skip(2 + 2 + 2)?; // signal_color_space, chroma_format, full_range
+            reader.skip(12)?; // source_min_pq
+            source_max_pq = reader.bits(12)? as u16;
+            reader.skip(10)?; // source_diagonal
+        }
+        // Version-1 extension blocks: ue(byte length), u8 level, payload. Only L1's
+        // maximum PQ (12 bits after its minimum) is taken; other blocks skip by length.
+        let num_ext_blocks = reader.ue()?;
+        if num_ext_blocks > 64 {
+            return None; // bounded walk
+        }
+        reader.align();
+        for _ in 0..num_ext_blocks {
+            let block_len = reader.ue()? as usize;
+            let level = reader.bits(8)?;
+            let start = reader.consumed;
+            let block_bits = block_len.checked_mul(8)?;
+            if level == 1 {
+                if block_bits >= 36 {
+                    reader.skip(12)?; // min_pq
+                    l1_max_pq = Some(reader.bits(12)? as u16);
+                }
+                break;
+            }
+            let end = start.checked_add(block_bits)?;
+            if reader.consumed > end {
+                return None;
+            }
+            reader.skip(end - reader.consumed)?;
+        }
+    }
+    Some(VtDolbyVision::of(
+        profile,
+        bl_full_range,
+        l1_max_pq,
+        source_max_pq,
+    ))
 }
 
 /// Strips `OBU_TEMPORAL_DELIMITER` (`obu_type == 2`) OBUs from an AV1 temporal unit into a
@@ -711,8 +1218,12 @@ fn parse_av1_sequence_header(payload: &[u8]) -> Option<ParsedSeqHeader> {
 
     let frame_width_bits_minus_1 = br.read_bits(4)? as usize;
     let frame_height_bits_minus_1 = br.read_bits(4)? as usize;
-    let max_frame_width = br.read_bits(frame_width_bits_minus_1 + 1)?.saturating_add(1);
-    let max_frame_height = br.read_bits(frame_height_bits_minus_1 + 1)?.saturating_add(1);
+    let max_frame_width = br
+        .read_bits(frame_width_bits_minus_1 + 1)?
+        .saturating_add(1);
+    let max_frame_height = br
+        .read_bits(frame_height_bits_minus_1 + 1)?
+        .saturating_add(1);
 
     let frame_id_numbers_present = if reduced_still { false } else { br.read_bit()? };
     if frame_id_numbers_present {
@@ -1049,9 +1560,97 @@ pub mod native {
             color_range: *mut i32,
             color_trc: *mut i32,
             ten_bit: *mut i32,
+            pixel_format: *mut u32,
         );
         fn nj_vt_release_pixel_buffer(pixel_buffer: *mut c_void);
         fn nj_vt_destroy(session: *mut c_void);
+        // The Metal biplanar 4:4:4 presenter (`src/metal/vt444_presenter.m`): converts one
+        // native 4:4:4 biplanar `CVPixelBufferRef` through `CVMetalTextureCache` into the
+        // presenter's next BGRA IOSurface ring slot, returning 0 with the slot's buffer in
+        // `out_slot_buffer` (owned by the presenter's ring, never released by the caller),
+        // or -1 when the picture or the conversion cannot be made.
+        fn nj_vt444_draw(
+            metal_layer: *mut c_void,
+            shared_queue: *mut c_void,
+            pixel_buffer: *mut c_void,
+            parameters: *const f32,
+            out_slot_buffer: *mut *mut c_void,
+        ) -> i32;
+        // Read-only plane access for the `"gpu"` renderer's plane-shader presenter
+        // (`vt444_presenter.m`): locks the buffer (balanced by `nj_vt444_unlock` in
+        // the guard's drop) and returns both plane bases and row bytes, or -1.
+        fn nj_vt444_lock_planes(
+            pixel_buffer: *mut c_void,
+            plane0: *mut *mut c_void,
+            plane1: *mut *mut c_void,
+            row_bytes0: *mut i32,
+            row_bytes1: *mut i32,
+        ) -> i32;
+        fn nj_vt444_unlock(pixel_buffer: *mut c_void);
+    }
+
+    /// A native 4:4:4 biplanar picture locked read-only for the plane shader: both
+    /// plane bases and row bytes, valid until dropped (the drop unlocks). The plane
+    /// shader reads them synchronously into its transfer buffer, so the lock is held
+    /// only across that copy; CoreVideo may synchronize the IOSurface on lock.
+    pub struct Vt444LockedPlanes {
+        pub plane0: *mut u8,
+        pub plane1: *mut u8,
+        pub row_bytes: [i32; 2],
+        raw: *mut c_void,
+    }
+
+    /// Locks `buffer`'s planes read-only (see [`Vt444LockedPlanes`]), or `None` when
+    /// it is not a two-plane buffer or cannot be locked.
+    ///
+    /// # Safety
+    /// `buffer` must be a live retained `CVPixelBufferRef` of a native 4:4:4 biplanar
+    /// format, locked and read on the presenting thread while the guard lives.
+    pub unsafe fn lock_vt444_planes(buffer: *mut c_void) -> Option<Vt444LockedPlanes> {
+        let (mut plane0, mut plane1) = (std::ptr::null_mut(), std::ptr::null_mut());
+        let (mut row0, mut row1) = (0, 0);
+        // SAFETY: the caller guarantees the live retained buffer above.
+        let locked =
+            unsafe { nj_vt444_lock_planes(buffer, &mut plane0, &mut plane1, &mut row0, &mut row1) };
+        (locked == 0 && !plane0.is_null() && !plane1.is_null()).then_some(Vt444LockedPlanes {
+            plane0: plane0.cast(),
+            plane1: plane1.cast(),
+            row_bytes: [row0, row1],
+            raw: buffer,
+        })
+    }
+
+    impl Drop for Vt444LockedPlanes {
+        fn drop(&mut self) {
+            if !self.raw.is_null() {
+                // SAFETY: locked by `lock_vt444_planes` for this guard, unlocked once here.
+                unsafe { nj_vt444_unlock(self.raw) };
+                self.raw = std::ptr::null_mut();
+            }
+        }
+    }
+
+    /// Converts one native 4:4:4 biplanar picture into the Metal presenter's next output
+    /// slot and returns that slot's `CVPixelBufferRef` (owned by the presenter's ring
+    /// until the slot is reused, so SDL's texture wraps it exactly as a MetalFX slot), or
+    /// `None` when the conversion cannot be made.
+    ///
+    /// # Safety
+    /// `layer` must be the live Metal renderer's `CAMetalLayer` (or null for the system
+    /// default device), `shared_queue` its shared `MTLCommandQueue` (or null for the
+    /// presenter's private, waited queue), and `buffer` a live retained `CVPixelBufferRef`
+    /// of a native 4:4:4 biplanar format, all on the presenting thread.
+    pub unsafe fn draw_vt444(
+        layer: *mut c_void,
+        shared_queue: *mut c_void,
+        buffer: *mut c_void,
+        parameters: &[f32; 8],
+    ) -> Option<*mut c_void> {
+        let mut slot = std::ptr::null_mut();
+        // SAFETY: the caller guarantees the layer, queue, buffer and parameters above.
+        let drawn =
+            unsafe { nj_vt444_draw(layer, shared_queue, buffer, parameters.as_ptr(), &mut slot) };
+        (drawn == 0 && !slot.is_null()).then_some(slot)
     }
 
     /// Retained `CVPixelBufferRef` owned by Rust; releases via `CFRelease` on drop.
@@ -1091,10 +1690,11 @@ pub mod native {
             (width > 0 && height > 0).then_some((width, height))
         }
 
-        /// Per-buffer CoreVideo color attachments (`YCbCrMatrix`, `TransferFunction`,
-        /// `ColorPrimaries`, and pixel-format full-vs-video range / bit depth).
+        /// Per-buffer CoreVideo facts (`YCbCrMatrix`, `TransferFunction`, `ColorPrimaries`,
+        /// pixel-format full-vs-video range / bit depth, and the buffer's actual pixel format).
         pub fn color_info(&self) -> VtColorInfo {
             let (mut color_space, mut color_range, mut color_trc, mut ten_bit) = (0, 0, 0, -1);
+            let mut pixel_format = 0u32;
             // SAFETY: `self.raw` is a live retained `CVPixelBufferRef` and outputs are valid locals.
             unsafe {
                 nj_vt_pixel_buffer_color(
@@ -1103,6 +1703,7 @@ pub mod native {
                     &mut color_range,
                     &mut color_trc,
                     &mut ten_bit,
+                    &mut pixel_format,
                 );
             }
             VtColorInfo {
@@ -1110,6 +1711,7 @@ pub mod native {
                 color_range,
                 color_trc,
                 ten_bit: (ten_bit >= 0).then_some(ten_bit),
+                pixel_format,
             }
         }
     }
@@ -1150,9 +1752,7 @@ pub mod native {
         // SAFETY: `ctx` is an `Arc::as_ptr` kept alive by `VtSession` until `nj_vt_destroy`
         // completes `VTDecompressionSessionWaitForAsynchronousFrames` and invalidates the session.
         let state = unsafe { &*(ctx as *const CallbackState) };
-        if status == 0
-            && pixel_buffer.is_null()
-            && (info_flags & VT_DECODE_INFO_FRAME_DROPPED) != 0
+        if status == 0 && pixel_buffer.is_null() && (info_flags & VT_DECODE_INFO_FRAME_DROPPED) != 0
         {
             // Real-time frame drop reported with `noErr`: session is still responsive.
             state.dropped_frames.fetch_add(1, Ordering::Relaxed);

@@ -2154,6 +2154,8 @@
 ["Windows or Linux keeps this combination.", "Bu kombinasyon Windows veya Linux’a ayrılmıştır."]
 ["pmset could not put this Mac to sleep.", "pmset bu Mac’i uyku moduna geçiremedi."]
 ["Not seen on this network? Check both devices are on the same network, or add the PC by address.", "Bu ağda görünmüyor mu? İki cihazın da aynı ağda olduğunu kontrol edin veya bilgisayarı adresiyle ekleyin."]
+["Native decoders", "Yerel çözücüler"]
+["Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.", "Kullanılabildikleri yerde FFmpeg yerine yerleşik donanım çözücülerini kullanır ve çözemedikleri bir akışta otomatik olarak FFmpeg'e geri döner. GPU'nuzda oynatma takılırsa kapatın; değişiklik bir sonraki akıştan itibaren geçerlidir."]
 ["Approval installs Nightjar’s USB helper if needed. Any app running under your account can then access devices of this model without another prompt.", "Onay verirseniz gerekirse Nightjar’ın USB yardımcısı yüklenir. Hesabınızda çalışan tüm uygulamalar bundan sonra bu modeldeki cihazlara tekrar sormadan erişebilir."]
 ["The USB helper is installed, but macOS doesn’t start it. Allow it under Login Items in System Settings > General, then try again.", "USB yardımcısı yüklü, ancak macOS onu başlatmıyor. Sistem Ayarları > Genel bölümünde, Giriş Öğeleri altında izin verin, sonra yeniden deneyin."]
 ["Remove the USB helper", "USB yardımcısını kaldır"]

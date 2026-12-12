@@ -53,11 +53,6 @@ final class MediaCodecSession {
     // Follow the content rate for Game's frame rate vote (host frame times, scheduled or not).
     volatile boolean trackContentRate;
     private boolean hevcLowLatencyAutoNoticeShown;
-    // Whether the async drain/callback and Choreographer threads ended at stop() time. Both joins
-    // are bounded and abandon a thread still inside the decoder; cleanup()'s re-joins find nulled
-    // fields, so cleanup gates the release on these recorded results as well as its own joins.
-    private boolean asyncThreadsEnded = true;
-    private boolean choreographerThreadEnded = true;
 
     MediaCodecSession(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
@@ -816,10 +811,10 @@ final class MediaCodecSession {
         r.prepareForStop();
 
         // Wait for the Choreographer looper to shut down (if we have one)
-        choreographerThreadEnded = r.vsyncPacer.joinChoreographerThread();
+        r.vsyncPacer.joinChoreographerThread();
 
         // Shut down the async callback thread (if active) before codec release.
-        asyncThreadsEnded = r.asyncMode.stopAndJoin();
+        r.asyncMode.stopAndJoin();
 
         // Wait for the renderer thread to shut down, bounded: a thread hung in the decoder must
         // not hang teardown (often the connection's stop path) forever.
@@ -850,14 +845,11 @@ final class MediaCodecSession {
         // dequeue/present on this decoder: releasing or destroying under it is what the
         // worker gate already prevents for the input worker, so gate on both threads.
         boolean rendererEnded = r.rendererThread == null || !r.rendererThread.isAlive();
-        // Join the async drain and Choreographer threads before deciding, including the
-        // ended-ness recorded at stop() time: both joins are bounded and abandon a thread
-        // still inside releaseOutputBuffer on this decoder, and their fields are nulled by
-        // that first join, so a bare re-join here would wrongly report them ended.
+        // Both components retain their live workers. Recheck them here so a callback
+        // or drain that exited after stop's timeout no longer ties up the decoder.
         boolean asyncEnded = r.asyncMode.stopAndJoin();
         boolean choreographerEnded = r.vsyncPacer.joinChoreographerThread();
-        boolean mayRelease = workerEnded && rendererEnded && asyncThreadsEnded && asyncEnded
-                && choreographerThreadEnded && choreographerEnded;
+        boolean mayRelease = workerEnded && rendererEnded && asyncEnded && choreographerEnded;
         // Stop latency/callback thread BEFORE releasing MediaCodec and Vulkan so 1 Hz ticks and
         // OnFrameRenderedListener callbacks cannot race teardown.
         r.telemetry.stopLatencyThread();
