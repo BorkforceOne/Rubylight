@@ -1,1 +1,0 @@
-- **NVIDIA encoding.** Rubylight skips redundant checks while preparing frames and waiting for encoded video. If the NVIDIA output worker stops after a driver error, the host now reports the original error more reliably.

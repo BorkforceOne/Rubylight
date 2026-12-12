@@ -1,1 +1,0 @@
-- **Packet tracking.** With delay-based congestion control enabled, the host waits for a valid timing report from the client before it starts tracking individual video packets.
