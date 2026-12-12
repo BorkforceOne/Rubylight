@@ -24,12 +24,12 @@ export function codecName(stream: StreamSession): string {
   return (CODEC_NAMES as readonly string[])[stream.video_format] ?? 'Unknown video format';
 }
 
-const CHROMA: Record<string, string> = { '420': '4:2:0', '444': '4:4:4', packed_444: 'Packed 4:4:4' };
+const CHROMA = { '420': '4:2:0', '444': '4:4:4', packed_444: 'Packed 4:4:4' };
 
 /** A stream's colour format, such as `Packed 4:4:4 10-bit`; null when the host did not report it. */
 export function colorFormat(stream: StreamSession): string | null {
-  const chroma = stream.chroma ? CHROMA[stream.chroma] : undefined;
-  if (!chroma) return null;
+  if (!stream.chroma || !Object.hasOwn(CHROMA, stream.chroma)) return null;
+  const chroma = CHROMA[stream.chroma];
   return stream.bit_depth ? `${chroma} ${stream.bit_depth}-bit` : chroma;
 }
 
@@ -74,7 +74,8 @@ export function pipelinePhases(stages: StageTimings | undefined, measured: boole
   const timed = PHASES.map(({ id, label, parts }) => {
     let ms = 0;
     for (const part of parts) {
-      const timing = stages[part];
+      // Older hosts reported hardware and collection time together as `encode`.
+      const timing = part === 'encode_hw' && !stages.encode_hw && !stages.collect ? stages.encode : stages[part];
       const mean = typeof timing === 'object' && timing ? timing.mean_ms : 0;
       if (Number.isFinite(mean) && mean > 0) ms += mean;
     }
