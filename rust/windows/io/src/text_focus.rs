@@ -210,6 +210,47 @@ fn post(thread: u32, message: u32) {
     }
 }
 
+#[derive(Default)]
+struct Wakes {
+    focus: bool,
+    text: bool,
+    set: bool,
+}
+
+/// Wait for one message and coalesce the queued wakes. None ends the watch.
+fn next_wakes(control: &Control) -> Option<Wakes> {
+    // UI Automation can run a nested message loop that consumes the quit.
+    // Check the stop flag before blocking again. Release the lock first.
+    if control.state().stop {
+        return None;
+    }
+    // SAFETY: Both queue calls write a live local. Dispatch only messages
+    // retrieved from this thread's queue, which includes COM's own window.
+    unsafe {
+        let mut message = MSG::default();
+        if GetMessageW(&mut message, None, 0, 0).0 <= 0 {
+            return None;
+        }
+        let mut wakes = Wakes::default();
+        loop {
+            match message.message {
+                // A quit reissued by PostQuitMessage bypasses the wake
+                // filter. PM_REMOVE already took it out of the queue.
+                WM_QUIT => return None,
+                WAKE_FOCUS => wakes.focus = true,
+                WAKE_TEXT => wakes.text = true,
+                WAKE_SET => wakes.set = true,
+                _ => {
+                    DispatchMessageW(&message);
+                }
+            }
+            if !PeekMessageW(&mut message, None, WAKE_FOCUS, WAKE_SET, PM_REMOVE).as_bool() {
+                return Some(wakes);
+            }
+        }
+    }
+}
+
 unsafe fn run(
     report: &dyn Fn(Option<Focused>),
     failed: &dyn Fn(anyhow::Error),
@@ -247,31 +288,15 @@ unsafe fn run(
             if let Err(error) = watcher.apply(watch, report) {
                 failed(error);
             }
-            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-                let (mut focus, mut text, mut set) = (false, false, false);
-                loop {
-                    match message.message {
-                        WAKE_FOCUS => focus = true,
-                        WAKE_TEXT => text = true,
-                        WAKE_SET => set = true,
-                        // COM's own window in this apartment.
-                        _ => {
-                            DispatchMessageW(&message);
-                        }
-                    }
-                    if !PeekMessageW(&mut message, None, WAKE_FOCUS, WAKE_SET, PM_REMOVE).as_bool()
-                    {
-                        break;
-                    }
-                }
-                if set {
+            while let Some(wakes) = next_wakes(control) {
+                if wakes.set {
                     let watch = control.state().watch;
                     if let Err(error) = watcher.apply(watch, report) {
                         failed(error);
                     }
-                } else if focus && watcher.registered {
+                } else if wakes.focus && watcher.registered {
                     watcher.focus_moved(report);
-                } else if text {
+                } else if wakes.text {
                     watcher.text_changed(report);
                 }
             }
