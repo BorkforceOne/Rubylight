@@ -1,0 +1,2 @@
+# Virtual display scaling
+- **Keep leaves the virtual display's scale alone again.** Since 7.8.6, a virtual display with **Virtual display scaling** on Keep (the default) was set to the Recommended scale on every connect, so a 1440p stream came up at 175% and a scale picked in Windows was lost at the next connect. Keep now uses the scale Windows remembers for the display, as the setting says; choose Recommended or a percentage, or set **PC display scaling** in Nightjar, to have the host set one.
