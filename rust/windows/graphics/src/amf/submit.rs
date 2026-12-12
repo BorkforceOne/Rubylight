@@ -10,7 +10,7 @@ const SLOW_QUEUE_DRAIN: Duration = Duration::from_millis(8);
 /// The pre-existing queue-drain bound. Recovery/IDR frames keep it: they must
 /// go through, so blocking there is correct and expiry still fails the encode.
 pub(super) const QUEUE_DRAIN_LEGACY_BUDGET: Duration = Duration::from_millis(100);
-/// How long a non-IDR submission may wait for queue capacity before it is
+/// How long an ordinary submission may wait for queue capacity before it is
 /// shed instead: one negotiated frame interval (`1 s / fps`), clamped to
 /// [`QUERY_TIMEOUT`] below (one driver poll) and the legacy bound above.
 /// Derivation source: `Negotiated::fps_millihz`, the same rate `SetDuration`
@@ -23,8 +23,12 @@ pub(super) fn capacity_wait_budget(fps_millihz: u32) -> Duration {
     let interval_ns = 1_000_000_000_000u64 / u64::from(fps_millihz);
     Duration::from_nanos(interval_ns).clamp(QUERY_TIMEOUT, QUEUE_DRAIN_LEGACY_BUDGET)
 }
-/// Whether an expired capacity wait sheds the frame: never for an effective
-/// IDR (explicit, HDR/recovery, or rollover), which must reach the encoder.
+/// A long-term reference repair is an inter frame, but the client cannot
+/// resume decoding until it arrives. Both queue waits must protect it.
+fn recovery_submission(idr: bool, ltr_repair: bool) -> bool {
+    idr || ltr_repair
+}
+/// An expired capacity wait may shed only an ordinary frame.
 pub(super) fn should_skip_submit(must_submit: bool, elapsed: Duration, budget: Duration) -> bool {
     !must_submit && elapsed >= budget
 }
@@ -56,7 +60,7 @@ pub(super) fn input_full_deadline(
 pub(super) fn skip_escalation_due(consecutive_skips: u64, span: Duration) -> bool {
     consecutive_skips > 0 && span >= UNRETURNED_AFTER
 }
-/// Outcome of [`Encoder::wait_capacity`]: the queue drained, or a non-IDR
+/// Outcome of [`Encoder::wait_capacity`]: the queue drained, or an ordinary
 /// submission was shed before it was prepared (the encoder's reference chain
 /// only ever contains frames actually submitted, so shedding is safe). The
 /// carried output is whatever completed during the wait, either way.
@@ -572,7 +576,9 @@ impl Encoder {
             }
             acknowledge_keyframe(true, result, &mut self.recover, &mut self.hdr_metadata);
             let accepted = Instant::now();
-            self.last_accepted = Some(accepted);
+            // This replaces an earlier picture. A capacity poll may do this
+            // while the new input is still waiting and may yet be shed.
+            // Keep the new-picture stamp unchanged for the host's retry check.
             self.drain_telemetry.record_submit_accepted();
             self.in_flight.push_back(Submission {
                 pts: cut.pts,
@@ -612,15 +618,16 @@ impl Encoder {
     ) -> Result<Vec<Encoded>> {
         let started = Instant::now();
         let repeat = std::mem::take(&mut self.repeat);
-        // Snapshot of the effective IDR for the capacity wait: a recovery
+        // Snapshot of the recovery state for the capacity wait: a recovery
         // frame must never be shed. The authoritative resolution below still
         // runs after the wait; a recovery raised by the wait's own polls
         // (an unreturned frame) then applies to the next frame instead of
         // this shed one, never to a frame already encoded.
-        let must_submit = idr
+        let needs_idr = idr
             || self.hdr_metadata.needs_idr()
             || self.recover
             || self.references.needs_idr_rollover(self.index as u64 + 1);
+        let must_submit = recovery_submission(needs_idr, self.invalidation_pending());
         let mut output = match self.wait_capacity(must_submit)? {
             CapacityWait::Ready(output) => output,
             // Shed before anything was prepared: index, references and the
@@ -775,6 +782,9 @@ impl Encoder {
                 10_000_000_000 / i64::from(self.config.fps_millihz()),
             );
             let (plan, idr) = self.prepare_surface(surface.0, idr)?;
+            // Polling may have changed the reference chain, and preparation
+            // can turn a rejected LTR request into an IDR.
+            let must_submit = recovery_submission(idr, plan.after_invalidation);
             // Taken before attachment: if SubmitInput sheds this frame, its
             // focus effects are undone below, so the next frame at this same
             // index does not inherit a discarded frame's settle count, map
@@ -827,7 +837,7 @@ impl Encoder {
                 full_retries += 1;
                 let wait_started = *full_started.get_or_insert_with(Instant::now);
                 let deadline = *full_deadline
-                    .get_or_insert_with(|| input_full_deadline(wait_started, idr, budget));
+                    .get_or_insert_with(|| input_full_deadline(wait_started, must_submit, budget));
                 // This input's references are planned: a re-encode now would
                 // drop the ones it may name.
                 self.preparing = true;
@@ -841,7 +851,7 @@ impl Encoder {
                     let _ = self
                         .drain_telemetry
                         .record_input_full_wait(elapsed, full_retries);
-                    if should_skip_submit(idr, elapsed, budget) {
+                    if should_skip_submit(must_submit, elapsed, budget) {
                         // Nothing was accepted: `references.accepted`, the
                         // backlog and `index` below all stay untouched, and
                         // the surface drops unsubmitted as on any early
@@ -1025,7 +1035,7 @@ mod queue_drain_tests {
         // An IDR/recovery frame blocks to the legacy bound, however long.
         assert!(!should_skip_submit(true, Duration::from_secs(1), budget));
         assert!(!should_skip_submit(true, budget, budget));
-        // A non-IDR frame is shed only once the budget has elapsed.
+        // An ordinary frame is shed only once the budget has elapsed.
         assert!(!should_skip_submit(
             false,
             Duration::from_millis(15),
@@ -1037,6 +1047,36 @@ mod queue_drain_tests {
             Duration::from_millis(100),
             budget
         ));
+    }
+
+    #[test]
+    fn both_queue_waits_protect_a_non_idr_ltr_repair_until_accepted() {
+        use butterpollo_media_policy::ltr::{Counter, References};
+
+        let mut references = References::new(2, Counter::Explicit);
+        references.accepted(1, &references.plan(1, true));
+        references.accepted(2, &references.plan(2, false));
+        assert!(references.invalidate(2, 2));
+        let pending = recovery_submission(false, references.invalidation_pending());
+        let repair = references.plan(3, false);
+        assert!(repair.reference.is_some());
+        let prepared = recovery_submission(false, repair.after_invalidation);
+        let start = Instant::now();
+        let budget = capacity_wait_budget(120_000);
+        assert!(!should_skip_submit(pending, budget, budget));
+        assert_eq!(
+            input_full_deadline(start, prepared, budget),
+            start + QUEUE_DRAIN_LEGACY_BUDGET
+        );
+        assert!(!should_skip_submit(
+            prepared,
+            QUEUE_DRAIN_LEGACY_BUDGET,
+            budget
+        ));
+
+        references.accepted(3, &repair);
+        let ordinary = recovery_submission(false, references.invalidation_pending());
+        assert!(should_skip_submit(ordinary, budget, budget));
     }
 
     #[test]

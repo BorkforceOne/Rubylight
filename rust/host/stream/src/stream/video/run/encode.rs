@@ -270,8 +270,6 @@ pub(super) fn encode_frame(
             separated
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
-    *pointer_left_out = leave_pointer_out;
-    s.client_cursor.observe_frame(cursor_gen);
     sync_cursor_policy(latest, capture_wake, s, runtime_config, last_cursor_policy);
     if should_skip_cursor_only_encode(
         fresh,
@@ -285,6 +283,8 @@ pub(super) fn encode_frame(
         rebuilt,
         repeat_due,
     ) {
+        // The cursor update went out of band and no video pixels changed.
+        s.client_cursor.observe_frame(cursor_gen);
         return Ok(EncodeStep::Skipped);
     }
     // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
@@ -381,7 +381,6 @@ pub(super) fn encode_frame(
         pointer_toggled,
         menu.dirty,
     ));
-    menu.dirty = false;
     // A map that failed on a frame turned focus off in
     // the encoder; keep it off for the stream, loudly.
     if let Some(error) = active.take_focus_failure() {
@@ -445,7 +444,15 @@ pub(super) fn encode_frame(
             let output = recovery.output(output, Instant::now)?;
             let last_submitted = active.last_submitted();
             let dropped = active.take_dropped();
-            match encode_outcome(submitted_before, last_submitted, dropped) {
+            let outcome = encode_outcome(submitted_before, last_submitted, dropped);
+            outcome.observe_ui(
+                menu,
+                &s.client_cursor,
+                cursor_gen,
+                pointer_left_out,
+                leave_pointer_out,
+            );
+            match outcome {
                 EncodeOutcome::Dropped => Ok(EncodeStep::Dropped {
                     output,
                     begin,
@@ -528,6 +535,25 @@ enum EncodeOutcome {
     Accepted,
     Shed,
     Dropped,
+}
+impl EncodeOutcome {
+    /// Keep a refused picture's changes pending. On a static desktop these
+    /// flags wake admission before the next idle repeat and force conversion
+    /// of the changed pixels. A deliberate budget drop still consumes its tick.
+    fn observe_ui(
+        &self,
+        menu: &mut crate::couch_menu::VideoOverlay,
+        cursor: &butterpollo_input_policy::client_cursor::ClientCursor,
+        cursor_gen: u64,
+        pointer_left_out: &mut bool,
+        leave_pointer_out: bool,
+    ) {
+        if !matches!(self, Self::Shed) {
+            menu.dirty = false;
+            *pointer_left_out = leave_pointer_out;
+            cursor.observe_frame(cursor_gen);
+        }
+    }
 }
 fn encode_outcome(before: Option<Instant>, after: Option<Instant>, dropped: bool) -> EncodeOutcome {
     if dropped {
@@ -632,6 +658,41 @@ mod tests {
         assert!(!submit_accepted(Some(taken), Some(taken)));
         assert!(!submit_accepted(None, None));
         assert!(!submit_accepted(Some(taken), None));
+    }
+
+    #[test]
+    fn a_shed_picture_preserves_menu_and_cursor_changes_for_the_retry() {
+        use butterpollo_input_policy::client_cursor::{ClientCursor, CursorShapeRequest};
+
+        let mut menu = crate::couch_menu::VideoOverlay::default();
+        menu.dirty = true;
+        let cursor = ClientCursor::default();
+        let enable = CursorShapeRequest {
+            enabled: true,
+            max_edge: 96,
+            want_position: false,
+            want_state: false,
+        };
+        assert_eq!(cursor.on_request(&enable.encode(), true, 1), Some(true));
+        let generation = cursor.toggle_gen();
+        let mut pointer_left_out = false;
+        let stamp = Instant::now();
+        let shed = encode_outcome(Some(stamp), Some(stamp), false);
+        shed.observe_ui(&mut menu, &cursor, generation, &mut pointer_left_out, true);
+        assert!(menu.dirty);
+        assert!(cursor.needs_frame());
+        assert!(!pointer_left_out);
+
+        let retry = encode_outcome(Some(stamp), Some(stamp + Duration::from_millis(8)), false);
+        retry.observe_ui(&mut menu, &cursor, generation, &mut pointer_left_out, true);
+        assert!(!menu.dirty);
+        assert!(!cursor.needs_frame());
+        assert!(pointer_left_out);
+
+        // A toggle during submission still needs a picture of its own.
+        cursor.end(1);
+        retry.observe_ui(&mut menu, &cursor, generation, &mut pointer_left_out, true);
+        assert!(cursor.needs_frame());
     }
 
     #[test]
