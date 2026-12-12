@@ -432,10 +432,15 @@ fn a_persistent_stall_backs_off_and_fails_the_session_at_the_recovery_budget() -
 #[test]
 fn a_short_stall_resumes_from_polling_without_recreation() -> Result<()> {
     let mut stream = Stream::new()?;
+    stream.encoder.as_mut().unwrap().limit = Some(1);
     let start = Instant::now();
     stream.inject(Some(100))?;
     stream.step(start)?;
     assert!(stream.recovery.pending(stream.encoder.as_ref().unwrap()));
+    // Admission finds the encoder full. A capture or repeat wait then
+    // collects its output before the next full-queue poll.
+    let full_at = start + Duration::from_millis(10);
+    stream.step(full_at)?;
     let before =
         stream
             .recovery
@@ -443,6 +448,7 @@ fn a_short_stall_resumes_from_polling_without_recreation() -> Result<()> {
                 start + Duration::from_millis(99)
             })?;
     assert!(before.is_empty());
+    assert_eq!(stream.recovery.backlog_since, Some(full_at));
     let after =
         stream
             .recovery
@@ -450,6 +456,7 @@ fn a_short_stall_resumes_from_polling_without_recreation() -> Result<()> {
                 start + Duration::from_millis(100)
             })?;
     assert_eq!(after.len(), 1);
+    assert!(stream.recovery.backlog_since.is_none());
     assert!(after[0].idr);
     assert_eq!(stream.recovery.backlog(stream.encoder.as_ref().unwrap()), 0);
     assert!(stream.waits.is_empty());
