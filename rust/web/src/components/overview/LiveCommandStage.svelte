@@ -72,22 +72,23 @@
   };
 
   let rows = $state<HTMLElement>();
+  const detailsId = $props.id();
   let detailsOpen = $state(false);
   let quitting = $state(false);
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(copyTimer));
 
-  /** Toggles the inline breakdown for a single stream, or opens the first device row's figures. */
+  /** Show the device named in the header, even while an earlier stream is stopping. */
   function showDetails() {
     if (single) {
       detailsOpen = !detailsOpen;
       return;
     }
-    const details = rows?.querySelector('details');
+    const details = rows?.children.item(streams.indexOf(lead))?.querySelector('details');
     if (!details) return;
     details.open = true;
-    details.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    details.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     details.querySelector('summary')?.focus({ preventScroll: true });
   }
 
@@ -142,10 +143,10 @@
     <div class="what">
       <p class="eyebrow">Live now{#if single?.uptime_seconds}{' · '}<span class="num">{duration(single.uptime_seconds)}</span>{/if}</p>
       <h2>{title}</h2>
-      <ul class="pills" aria-label="Stream format">
-        {#each pills as pill (pill)}<li class="num">{pill}</li>{/each}
-      </ul>
     </div>
+    <ul class="pills" aria-label="Stream format">
+      {#each pills as pill (pill)}<li class="num">{pill}</li>{/each}
+    </ul>
     {#if game && cover}
       <a class="cover" href={cover.uuid ? `/library/${encodeURIComponent(cover.uuid)}` : '/library'} use:link aria-label="{game.name}: game page">
         <AppCover name={game.name} uuid={cover.uuid} path={cover.path} />
@@ -159,7 +160,8 @@
   </div>
 
   <div class="deck">
-    <Button icon="info" onclick={showDetails}>Stream details</Button>
+    <Button icon="info" onclick={showDetails} expanded={single ? detailsOpen : undefined}
+      controls={single && detailsOpen ? detailsId : undefined}>Stream details</Button>
     <Button icon={copied ? 'check' : 'copy'} onclick={copyDiagnostics}>{copied ? 'Copied' : 'Copy diagnostics'}</Button>
     {#if single || status?.appRunning}
       <span class="end">
@@ -176,7 +178,7 @@
   </div>
 
   {#if single && detailsOpen}
-    <div class="drawer" role="region" aria-label="Stream details">
+    <div class="drawer" id={detailsId} role="region" aria-label="Stream details">
       <dl class="metrics">
         <div>
           <dt>Frame rate</dt>
@@ -200,12 +202,14 @@
         </div>
         <div>
           <dt>Present to sent</dt>
-          <dd class="value num">{presentToSent ? ms(presentToSent.mean_ms) : timing(single.performance.frame_age_mean_ms)}</dd>
+          <dd class="value num">{presentToSent ? ms(presentToSent.mean_ms) : '–'}</dd>
           <dd class="sub">
             {#if presentToSent}
               99% below <span class="num">{ms(presentToSent.p99_ms)}</span>
+            {:else if single.performance.stages?.frames === 0}
+              No new pictures in the last <span class="num">{single.performance.stages.window_seconds}</span> seconds.
             {:else}
-              Average frame age
+              No timing available
             {/if}
           </dd>
         </div>
@@ -379,12 +383,12 @@
   }
   .main {
     display: grid;
-    grid-template: 'top cover' auto 'what cover' 1fr / minmax(0, 1fr) auto;
-    gap: var(--space-5) var(--space-6);
+    grid-template: 'top cover' auto 'what cover' 1fr 'pills cover' auto / minmax(0, 1fr) auto;
+    gap: var(--space-4) var(--space-6);
     padding-block: var(--space-5);
   }
   .main.bare {
-    grid-template: 'top' auto 'what' auto / minmax(0, 1fr);
+    grid-template: 'top' auto 'what' auto 'pills' auto / minmax(0, 1fr);
   }
   .what {
     grid-area: what;
@@ -403,10 +407,11 @@
     text-wrap: balance;
   }
   .pills {
+    grid-area: pills;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin: var(--space-2) 0 0;
+    margin: 0;
     padding: 0;
     list-style: none;
   }
@@ -520,7 +525,7 @@
       border-radius: var(--radius);
     }
     .main {
-      grid-template: 'top top' auto 'what cover' auto / minmax(0, 1fr) 72px;
+      grid-template: 'top top' auto 'what cover' auto 'pills pills' auto / minmax(0, 1fr) 72px;
       gap: var(--space-4);
       padding-block: var(--space-4);
     }

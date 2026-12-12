@@ -422,8 +422,32 @@ fn resetting_decreases_coalesce_below_twenty_percent_until_the_interval_elapses(
 
 #[test]
 fn repeat_frames_defer_while_encoder_is_busy_unless_recovering() {
-    assert!(defer_repeat_for_busy_encoder(true, false, true));
-    assert!(!defer_repeat_for_busy_encoder(true, true, true));
-    assert!(!defer_repeat_for_busy_encoder(true, false, false));
-    assert!(!defer_repeat_for_busy_encoder(false, false, true));
+    let age = Duration::from_millis(5);
+    assert!(defer_repeat_for_busy_encoder(false, 1, 2, age));
+    assert!(!defer_repeat_for_busy_encoder(true, 1, 2, age));
+    assert!(!defer_repeat_for_busy_encoder(false, 1, 1, age));
+}
+
+#[test]
+fn a_still_desktop_cannot_keep_a_stalled_encoder_out_of_recovery() {
+    let limit = crate::stream_policy::encoder_stall_limit(0);
+    let mut encoding = 1;
+    for since_submit in [limit - Duration::from_nanos(1), limit] {
+        if !defer_repeat_for_busy_encoder(false, encoding, DEFAULT_LIMIT, since_submit) {
+            encoding += 1;
+        }
+        assert_eq!(encoding, if since_submit < limit { 1 } else { 2 });
+    }
+    // The following tick must reach backpressure immediately, even though
+    // the repeat just reset the submission clock.
+    assert!(!defer_repeat_for_busy_encoder(
+        false,
+        encoding,
+        DEFAULT_LIMIT,
+        Duration::ZERO
+    ));
+    assert_eq!(
+        backpressure(encoding, 0, DEFAULT_LIMIT),
+        Backpressure::Encoder
+    );
 }

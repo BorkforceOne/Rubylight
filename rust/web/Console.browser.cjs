@@ -77,6 +77,9 @@ async function fixture(t, options = {}) {
     if (url.pathname === '/api/display-devices') return reply([]);
     if (url.pathname === '/api/apps') return reply({ apps: options.apps ?? [] });
     if (url.pathname === '/api/session/status') return reply({ activeSessions: 0, appRunning: false });
+    if (url.pathname === '/api/session-guests') return reply({ guests: [], waiting: [], policy: 'ask', default_permission: 'controller',
+      owner: null, owner_name: null, max_guests: 4, version: 1, keyboard_mouse: null });
+    if (url.pathname === '/api/session-guests/invites') return reply({ links: [], friends: [], max_links: 8, default_seconds: 86400 });
     if (url.pathname === '/api/rtsp/sessions') return reply({ status: true, sessions: options.streams || [] });
     if (url.pathname === '/api/logs/tail') return reply({ offset: 0, text: '', reset: false });
     if (url.pathname === '/api/updates') return reply({
@@ -625,7 +628,8 @@ test('the stream card shows present to sent across the metrics, also on a phone'
   const spread = (mean_ms, p99_ms) => ({ mean_ms, p95_ms: p99_ms, p99_ms });
   const stream = {
     uuid: 'stream', device_name: 'Living room', role: 'stream', state: 'RUNNING', width: 2560, height: 1440,
-    fps: 120, video_format: 1, hdr: false, vrr: false, encoder: 'amf', encoder_bitrate_kbps: 50_000,
+    fps: 120, video_format: 1, hdr: true, vrr: true, chroma: 'packed_444', bit_depth: 10,
+    encoder: 'amf', capture_backend: 'wgc', encoder_bitrate_kbps: 50_000,
     pyrowave_minimum_kbps: null, pyrowave_recommended_kbps: null, audio_channels: 2, frames_sent: 1200,
     bytes_sent: 0, idr_requests: 1, uptime_seconds: 10, warnings: [],
     performance: {
@@ -645,10 +649,32 @@ test('the stream card shows present to sent across the metrics, also on a phone'
       not_measured: ['game', 'network', 'decode', 'present'],
     },
   };
-  const { page } = await fixture(t, { streams: [stream] });
+  // A single stream uses the stage's own drawer. A second device adds per-stream cards.
+  const streams = [stream];
+  const { page } = await fixture(t, { streams, api: (_, path) => path === '/api/session/status'
+    ? { json: { activeSessions: streams.length, appRunning: true, appName: 'Skybound' } } : null });
   await page.goto(base + '/');
+  const showDetails = page.getByRole('button', { name: 'Stream details', exact: true });
+  await showDetails.click();
+  const details = page.getByRole('region', { name: 'Stream details' });
+  assert.match(await details.innerText(), /Present to sent\s+4\.3 ms\s+99% below 7\.5 ms/);
+  assert.equal(await showDetails.getAttribute('aria-expanded'), 'true');
+  assert.equal(await showDetails.getAttribute('aria-controls'), await details.getAttribute('id'));
+  await page.setViewportSize({ width: 360, height: 800 });
+  const format = page.getByRole('list', { name: 'Stream format' });
+  await format.getByText('Packed 4:4:4 10-bit', { exact: true }).waitFor();
+  assert(await format.evaluate(list => Array.from(list.children).every(item =>
+    item.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1)));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  streams.unshift({ ...stream, uuid: 'second', device_name: 'Tablet', state: 'STOPPING', chroma: '420', bit_depth: 8, hdr: false });
+  await page.reload();
   const card = page.getByRole('article', { name: 'Stream to Living room' });
-  await card.locator('summary', { hasText: 'Stream details & performance' }).click();
+  await card.getByText('Packed 4:4:4 10-bit', { exact: true }).waitFor();
+  await page.getByRole('article', { name: 'Stream to Tablet' }).getByText('4:2:0 8-bit', { exact: true }).waitFor();
+  // The header follows the running stream even while another device is disconnecting.
+  await showDetails.click();
+  assert(await card.locator('summary', { hasText: 'Stream details & performance' }).evaluate(node =>
+    node === document.activeElement && node.parentElement.open));
   const label = card.getByText('Present to sent', { exact: true });
   await label.waitFor();
   const row = label.locator('xpath=..');
@@ -673,6 +699,11 @@ test('the stream card shows present to sent across the metrics, also on a phone'
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await card.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'stream-card-mobile.png') });
   }
+  streams.shift();
+  stream.performance.stages.frames = 0;
+  await page.reload();
+  await showDetails.click();
+  assert.match(await details.innerText(), /Present to sent\s+–\s+No new pictures/);
 });
 
 

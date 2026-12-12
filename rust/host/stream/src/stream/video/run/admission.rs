@@ -18,6 +18,21 @@ pub(super) enum Admission {
     Wait,
 }
 
+/// Recheck after collecting output. A due repeat only needs the watchdog
+/// while an input is still pending. Otherwise return to admission immediately.
+fn repeat_wait_deadline(
+    now: Instant,
+    period: Duration,
+    timed_until: Option<Instant>,
+    pending: bool,
+) -> Option<Instant> {
+    if let Some(due) = timed_until.filter(|&due| due > now) {
+        Some(due.min(now + period))
+    } else {
+        pending.then(|| now + OUTPUT_EVENT_WATCHDOG.min(period))
+    }
+}
+
 /// Waits on the fixed grid cadence before polling capture when arrival pacing is disabled.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn wait_grid_cadence(
@@ -180,15 +195,20 @@ pub(super) fn check_admission(
     } else {
         Instant::now()
     };
-    let is_repeat = last_image
-        .as_ref()
-        .is_some_and(|previous| std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
-    let encoder_busy = encoder.as_ref().is_some_and(|e| recovery.pending(e));
-    let busy_repeat =
-        encoder_backlog::defer_repeat_for_busy_encoder(is_repeat, recovering, encoder_busy);
-    let timed_repeat = is_repeat
+    let timed_repeat = !fresh
         && (s.config.vrr_low_latency || rates.limit_static_rate || arrival_pacing)
         && Instant::now() < reencode_at;
+    let busy_repeat = !fresh
+        && !timed_repeat
+        && encoder.as_ref().is_some_and(|active| {
+            recovery.pending(active)
+                && encoder_backlog::defer_repeat_for_busy_encoder(
+                    recovering,
+                    recovery.backlog(active),
+                    active.backlog_limit(),
+                    encoded_at.elapsed(),
+                )
+        });
     if !rebuild_encoder && (timed_repeat || busy_repeat) {
         AdmissionTrace::measure(admission_trace, AdmissionWait::Repeat, || -> Result<()> {
             if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
@@ -203,14 +223,13 @@ pub(super) fn check_admission(
                 )?;
             }
             let now = Instant::now();
-            let cap = if now < reencode_at {
-                reencode_at.min(now + period)
-            } else {
-                // Deferred only because the encoder already has a frame in flight: wake
-                // immediately on either a new capture or encoder output completion.
-                now + OUTPUT_EVENT_WATCHDOG.min(period)
+            let pending = encoder.as_ref().is_some_and(|e| recovery.pending(e));
+            let Some(cap) =
+                repeat_wait_deadline(now, period, timed_repeat.then_some(reencode_at), pending)
+            else {
+                return Ok(());
             };
-            let (until, output) = if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
+            let (until, output) = if pending {
                 output_wait(encoder.as_ref(), now, cap)
             } else {
                 (cap, None)
@@ -439,4 +458,20 @@ pub(super) fn advance_pacing(
         }
         latest.update_claim_grid(capture_wake, *grid_period, cadence.deadline());
     }
+}
+
+#[test]
+fn repeat_wait_ends_when_the_last_output_is_collected_and_the_repeat_is_due() {
+    let now = Instant::now();
+    let period = Duration::from_millis(16);
+    assert_eq!(
+        repeat_wait_deadline(now, period, None, true),
+        Some(now + OUTPUT_EVENT_WATCHDOG)
+    );
+    assert_eq!(repeat_wait_deadline(now, period, None, false), None);
+    assert_eq!(repeat_wait_deadline(now, period, Some(now), false), None);
+    assert_eq!(
+        repeat_wait_deadline(now, period, Some(now + period * 2), false),
+        Some(now + period)
+    );
 }

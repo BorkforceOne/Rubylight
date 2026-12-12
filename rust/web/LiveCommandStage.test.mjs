@@ -52,9 +52,20 @@ test('the pills name the colour format after the codec when the host reports it'
     ['2400×1080', '120 fps', 'HDR', 'HEVC', 'Packed 4:4:4 10-bit', 'AMD AMF']);
   assert.equal(telemetry.colorFormat(stream({ chroma: '444', bit_depth: 8 })), '4:4:4 8-bit');
   assert.equal(telemetry.colorFormat(stream({ chroma: '420', bit_depth: 10 })), '4:2:0 10-bit');
+  assert.equal(telemetry.colorFormat(stream({ chroma: '420', bit_depth: undefined })), '4:2:0');
   // An older host that sends neither, or a chroma format the console does not know, shows nothing.
   assert.equal(telemetry.colorFormat(stream()), null);
   assert.equal(telemetry.colorFormat(stream({ chroma: 'future', bit_depth: 8 })), null);
+  assert.equal(telemetry.colorFormat(stream({ chroma: 'constructor', bit_depth: 8 })), null);
+  assert.match(telemetry.diagnosticsText(stream({ chroma: 'packed_444', bit_depth: 10 }), null),
+    /Picture: 2400×1080, 120 fps, HDR, HEVC, Packed 4:4:4 10-bit, AMD AMF/);
+});
+
+test('older timing reports include encoding once, even across a host upgrade', () => {
+  const legacy = stages({ encode_hw: undefined, collect: undefined, encode: timing(1.8) });
+  const encode = report => telemetry.pipelinePhases(report, true).find(phase => phase.id === 'encode');
+  assert.equal(encode(legacy).ms, 2);
+  assert.equal(encode(stages({ encode: timing(1.8) })).ms, encode(stages()).ms);
 });
 
 test('the pipeline groups the host’s stages into four phases, proportional, and never invents one', () => {

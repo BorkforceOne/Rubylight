@@ -155,8 +155,8 @@ function liveStream() {
     host_processing_mean_ms: 3.2 + 0.3 * Math.sin(second / 4) + (second % 17 === 0 ? 0.6 : 0), host_processing_max_ms: 4.4, frame_age_mean_ms: 0.8,
     rtt_ms: 3.4 + 0.45 * Math.sin(second / 5) + (second % 19 === 0 ? 0.9 : 0), jitter_ms: 0.55 + 0.15 * Math.cos(second / 6) }));
   const timed = (mean_ms) => ({ mean_ms, p95_ms: mean_ms * 1.3, p99_ms: mean_ms * 1.6 });
-  const stages = { frames: 1190, window_seconds: 10, capture: timed(0.42), hold: timed(0.08), claim: timed(0.05), convert: timed(0.31),
-    encode: timed(1.84), queue: timed(0.06), packetize: timed(0.12), send_queue: timed(0.09), send: timed(0.23),
+  const stages = { frames: 1190, window_seconds: 10, delivery: timed(0.12), capture: timed(0.30), hold: timed(0.08), claim: timed(0.05), convert: timed(0.31),
+    encode_hw: timed(1.6), collect: timed(0.24), queue: timed(0.06), packetize: timed(0.12), send_queue: timed(0.09), send: timed(0.23),
     present_to_sent: timed(3.2), moonlight_host: timed(2.9) };
   return {
     uuid: 'phone', device_name: 'Pixel 9', role: 'stream', state: 'RUNNING', width: 2400, height: 1080, fps: 120,
@@ -268,6 +268,8 @@ if (pair) {
 if (pair === 'pin') {
   replies['/api/clients/pending'] = { requests: [{ uniqueid: 'deck', name: 'Steam Deck', address: '192.168.4.31', age_seconds: 12 }] };
 }
+replies['/api/session-guests'] = { guests: [], waiting: [], policy: 'ask', default_permission: 'controller',
+  owner: null, owner_name: null, max_guests: 4, version: 1, keyboard_mouse: null };
 // Home's invites: one link not used yet and one friend's device paired from a link (Unix seconds).
 replies['/api/session-guests/invites'] = {
   links: [{ id: 1, permission: 'controller', created: Math.floor(Date.now() / 1000) - 3600, expires: Math.floor(Date.now() / 1000) + 23 * 3600 }],

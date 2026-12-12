@@ -27,8 +27,10 @@ export interface StageTimings {
   hold: StageTiming;
   claim: StageTiming;
   convert: StageTiming;
-  encode_hw: StageTiming;
-  collect: StageTiming;
+  encode_hw?: StageTiming;
+  collect?: StageTiming;
+  /** Older hosts combined hardware encode and collection in this field. */
+  encode?: StageTiming;
   queue: StageTiming;
   packetize: StageTiming;
   send_queue: StageTiming;

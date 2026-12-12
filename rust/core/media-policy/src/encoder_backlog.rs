@@ -15,17 +15,20 @@ pub const OUTPUT_THREAD_QUERY_TIMEOUT: Duration = Duration::from_millis(50);
 /// event instead of 1 ms blocking `QueryOutput` polling.
 pub const OUTPUT_THREAD_OVERLAP_MARGIN: Duration = Duration::from_micros(500);
 
-/// Defer synthetic repeat-frame submission whenever the hardware encoder already has a frame
-/// in flight (unless a recovery/IDR/menu-update requires an immediate encode). Prevents high
-/// `minimum_fps_target` settings (e.g. 240 Hz) from filling the encoder queue with repeats
-/// behind real game frames when VCN/NVENC is saturated.
+/// A due repeat on a busy encoder normally waits for the real frame in flight.
+/// At capacity, leave the wait to normal backpressure so it can detect stalls.
+/// With room left, a driver may need another input to produce any output. Give
+/// it one stall window to drain before allowing that repeat through admission.
 #[must_use]
-pub const fn defer_repeat_for_busy_encoder(
-    is_repeat: bool,
+pub fn defer_repeat_for_busy_encoder(
     recovering: bool,
-    encoder_pending: bool,
+    encoding: usize,
+    encoder_limit: usize,
+    since_submit: Duration,
 ) -> bool {
-    is_repeat && !recovering && encoder_pending
+    !recovering
+        && encoding < encoder_limit
+        && since_submit < crate::stream_policy::encoder_stall_limit(0)
 }
 
 /// Whether a poll that can block for [`QUERY_TIMEOUT`] still returns by

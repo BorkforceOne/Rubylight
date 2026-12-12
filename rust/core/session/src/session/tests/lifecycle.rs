@@ -60,6 +60,23 @@ fn warnings_survive_preparation_and_clear_after_recovery() {
     assert_eq!(other.info()["warnings"], serde_json::json!([]));
 }
 #[test]
+fn console_keeps_the_coded_depth_when_hdr_falls_back_to_sdr() {
+    let session = Session::new(
+        launch("colour", Role::Stream),
+        Negotiated {
+            codec: 1,
+            hdr: true,
+            chroma_packing: 2,
+            ..Default::default()
+        },
+    );
+    assert!(session.disable_hdr());
+    let info = session.info();
+    assert_eq!(info["hdr"], false);
+    assert_eq!(info["chroma"], "packed_444");
+    assert_eq!(info["bit_depth"], 10);
+}
+#[test]
 fn a_capped_stream_reports_its_display_size_beside_the_coded_picture() {
     let mut config = Negotiated {
         width: 2560,

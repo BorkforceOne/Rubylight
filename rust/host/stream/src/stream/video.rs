@@ -444,6 +444,11 @@ impl EncoderRecovery {
     ) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
         #[cfg(any(debug_assertions, test))]
         let output = self.stall.output(output, now())?;
+        // A capture or repeat wait can collect the next frame before
+        // poll_full runs again. Any output ends the previous stall.
+        if !output.is_empty() {
+            self.backlog_since = None;
+        }
         encoder_progress(&mut self.failing, !output.is_empty(), now())?;
         Ok(output)
     }
@@ -513,7 +518,6 @@ impl EncoderRecovery {
         // and unnecessarily restarts the encoder.
         let output = self.collect(encoder, warnings, &now)?;
         if !output.is_empty() {
-            self.backlog_since = None;
             return Ok(Some(output));
         }
         // collect can have dropped a failed encoder or requested device
