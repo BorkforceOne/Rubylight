@@ -295,14 +295,7 @@ impl Encoder {
         )?;
         // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
         // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
-        let actual_av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
-            coded.codec,
-            session.api,
-            coded.sdr_10bit,
-            coded.hdr,
-            coded.yuv444,
-            config.chroma_packing,
-        );
+        let actual_av1_8_to_10 = session.av1_nv12.is_some();
         let converter = if planned_av1_8_to_10 != actual_av1_8_to_10
             && let Some(compute) = compute
         {
@@ -671,10 +664,13 @@ impl Encoder {
         if self.gpu.device.as_raw() != image.gpu.device.as_raw() {
             bail!("NVENC capture device changed; recreate the encoder");
         }
-        let shareable = crate::compute::shareable(&image.texture);
+        // Only the D3D12 queue opens NT handles. D3D11 conversion can skip
+        // the texture GetDesc call even when the RTX pool rotates surfaces.
+        let on_compute = self.compute.is_some();
+        let shareable = on_compute && crate::compute::shareable(&image.texture);
         let pool_action = self.rtx_pool.evaluate(
             format_444_rtx::PoolSurfaceDesc::from_image(image, shareable),
-            self.compute.is_some(),
+            on_compute,
         );
         if pool_action == format_444_rtx::PoolAction::DrainAndRebuildSession {
             self.last_converted = None;
@@ -774,26 +770,17 @@ impl Encoder {
                 self.session.drain()?;
             }
             let converter = self.compute.as_deref_mut().unwrap();
-            let compute = converter.compute().clone();
-            let texture = compute.open(&image.texture)?;
+            let texture = converter.compute().open(&image.texture)?;
             let pointer = image
                 .cursor
                 .as_ref()
                 .map(|cursor| converter.pointer(cursor))
                 .transpose()?;
-            let mut converter_config = self.config.clone();
-            if butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
-                self.session.stream.codec,
-                self.session.api,
-                self.session.stream.sdr_10bit,
-                self.session.stream.hdr,
-                self.session.stream.yuv444,
-                self.config.chroma_packing,
-            ) {
-                converter_config.sdr_10bit = false;
-            }
-            converter.values =
-                crate::gpu_color::frame_constants(&converter_config, image, self.luminance);
+            converter.values = crate::gpu_color::frame_constants(
+                self.session.conversion_config(&self.config),
+                image,
+                self.luminance,
+            );
             converter.set_overlay(self.overlay.as_ref());
             let converted = converter.convert(
                 &texture,
@@ -801,20 +788,18 @@ impl Encoder {
                 pointer.as_ref(),
                 image,
             )?;
-            let size = readback_size(&self.session.stream, self.session.vbv_increase);
             let slot_key = converted.texture.as_raw() as usize;
             let slot = self.session.resource_slot(
                 &converted.texture,
                 Some((converted.fence.as_raw(), converted.value)),
-                || {
-                    let buffer = crate::compute::focus_buffer(
-                        &compute.device,
+                |size| {
+                    crate::compute::focus_buffer(
+                        &converter.compute().device,
                         D3D12_HEAP_TYPE_READBACK,
                         u64::from(size),
                         D3D12_RESOURCE_STATE_COPY_DEST,
                     )
-                    .context("NVENC D3D12 output buffer")?;
-                    Ok((buffer, size))
+                    .context("NVENC D3D12 output buffer")
                 },
             )?;
             let kept = Kept::D3d12 {
@@ -856,20 +841,9 @@ impl Encoder {
         }
         if format_changed || self.source != Some(source) {
             self.session.clear_inputs()?;
-            let mut converter_config = self.config.clone();
-            if butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
-                self.session.stream.codec,
-                self.session.api,
-                self.session.stream.sdr_10bit,
-                self.session.stream.hdr,
-                self.session.stream.yuv444,
-                self.config.chroma_packing,
-            ) {
-                converter_config.sdr_10bit = false;
-            }
             self.converter = Some(crate::gpu_color::Converter::new(
                 &self.gpu,
-                &converter_config,
+                self.session.conversion_config(&self.config),
                 source,
             )?);
             self.source = Some(source);

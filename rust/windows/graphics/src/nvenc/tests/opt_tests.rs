@@ -613,6 +613,43 @@ fn auto_split_forces_multi_engine_above_500_mpix_per_sec_even_at_1440p_p1() -> R
 }
 
 #[test]
+fn input_settings_follow_the_opened_api_and_are_reused_for_each_frame() -> Result<()> {
+    let stream = Negotiated {
+        codec: 2,
+        sdr_10bit: true,
+        ss_audio_codec_accept: Some("EAC3".into()),
+        ..Default::default()
+    };
+    for fallback in [false, true] {
+        reset();
+        if fallback {
+            state(|d| {
+                d.reject_open = Some(ApiVersion(13, 0));
+                d.reject_initialize = Some(ApiVersion(12, 2));
+            });
+        }
+        let encoder = session(&stream, ApiVersion(13, 0))?;
+        let input = encoder.conversion_config(&stream);
+        assert!(stream.ten_bit() && encoder.stream.ten_bit());
+        assert_eq!(input.ten_bit(), fallback);
+        assert_eq!(ptr::eq(input, &stream), fallback);
+        assert_eq!(
+            encoder.api,
+            if fallback {
+                ApiVersion(12, 1)
+            } else {
+                ApiVersion(13, 0)
+            }
+        );
+        assert_eq!(buffer_format(input), encoder.input_buffer_format());
+        assert!(ptr::eq(input, encoder.conversion_config(&stream)));
+        drop(encoder);
+        assert_clean();
+    }
+    Ok(())
+}
+
+#[test]
 fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Result<()> {
     reset();
     let av1_sdr10 = Negotiated {
@@ -642,6 +679,7 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
         ..av1_sdr10.clone()
     };
     let encoder = session(&av1_hdr, ApiVersion(13, 0))?;
+    assert!(ptr::eq(encoder.conversion_config(&av1_hdr), &av1_hdr));
     // SAFETY: AV1 was configured.
     let av1 = unsafe { initialized().1.encodeCodecConfig.av1Config };
     assert_eq!(av1.inputBitDepth, 10);
@@ -656,6 +694,7 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
         ..av1_sdr10
     };
     let encoder = session(&hevc_sdr10, ApiVersion(13, 0))?;
+    assert!(ptr::eq(encoder.conversion_config(&hevc_sdr10), &hevc_sdr10));
     // SAFETY: HEVC was configured.
     let hevc = unsafe { initialized().1.encodeCodecConfig.hevcConfig };
     assert_eq!(hevc.inputBitDepth, 10);
@@ -700,6 +739,7 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
                 raw.chroma_packing,
                 &tuning,
             )?;
+            assert!(ptr::eq(encoder.conversion_config(&raw), &raw));
             let (init, cfg) = initialized();
             // SAFETY: AV1 was configured.
             let av1 = unsafe { cfg.encodeCodecConfig.av1Config };
@@ -779,6 +819,43 @@ fn dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly() -> Re
 }
 
 #[test]
+fn async_worker_rearms_only_after_the_last_output_is_collected() -> Result<()> {
+    reset();
+    state(|driver| {
+        driver.asynchronous = true;
+        driver.hold_event = true;
+    });
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    assert!(encoder.start_output_thread()?);
+    let slot = input(&mut encoder, 503)?;
+    for idr in [true, false, false] {
+        encoder.submit(slot, None, idr, Instant::now())?;
+        // Poll while the fake driver deliberately withholds completion.
+        for _ in 0..8 {
+            assert!(encoder.poll()?.is_empty());
+            assert!(!encoder.async_output_event().unwrap().is_set());
+        }
+        encoder.slots[slot].event.as_ref().unwrap().set()?;
+        encoder.wait_oldest(Duration::from_secs(2))?;
+        assert!(encoder.async_output_event().unwrap().is_set());
+        let frames = encoder.poll()?;
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].idr, idr);
+        assert!(
+            !encoder
+                .output_thread
+                .as_ref()
+                .unwrap()
+                .ready_signal()
+                .is_set()
+        );
+    }
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+
+#[test]
 fn dedicated_nvenc_output_thread_drain_and_close_return_immediately_after_fatal_exit() -> Result<()>
 {
     reset();
@@ -800,6 +877,7 @@ fn dedicated_nvenc_output_thread_drain_and_close_return_immediately_after_fatal_
         format!("{err:#}").contains("lock completed output"),
         "{err:#}"
     );
+    assert!(encoder.async_output_event().unwrap().is_set());
 
     // Subsequent drain while pending frames remain must fail immediately instead
     // of stalling for DRAIN_TIMEOUT (100 ms) waiting on a dead worker's event.

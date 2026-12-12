@@ -238,7 +238,7 @@ impl Session {
         &mut self,
         resource: &ID3D12Resource,
         wait: Option<(*mut c_void, u64)>,
-        output: impl FnOnce() -> Result<(ID3D12Resource, u32)>,
+        output: impl FnOnce(u32) -> Result<ID3D12Resource>,
     ) -> Result<usize> {
         let key = resource.as_raw() as usize;
         if let Some(index) = self.slots.iter().position(|slot| slot.input.key == key) {
@@ -248,7 +248,8 @@ impl Session {
             self.surfaces_444.record_hit(key);
             return Ok(index);
         }
-        let (buffer, size) = output()?;
+        let size = encoder::readback_size(&self.stream, self.vbv_increase);
+        let buffer = output(size)?;
         self.slot(Input {
             key,
             raw: resource.as_raw(),

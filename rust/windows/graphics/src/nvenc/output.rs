@@ -397,26 +397,11 @@ impl Session {
     /// DPB tracking, and scene-cut re-encode strictly on the session thread.
     fn collect_from_output_thread(&mut self) -> Result<()> {
         while let Some(front) = self.pending.front() {
-            let extracted = match self
-                .output_thread
-                .as_ref()
-                .and_then(output_thread::OutputThread::try_pop)
-            {
-                Some(Ok(extracted)) => extracted,
-                Some(Err(error)) => return Err(error),
-                None => {
-                    if self
-                        .output_thread
-                        .as_ref()
-                        .is_some_and(output_thread::OutputThread::has_exited)
-                    {
-                        bail!("NVENC output thread exited with pending frames");
-                    }
-                    if front.submitted.elapsed() > COMPLETION_TIMEOUT {
-                        bail!("NVENC completion timed out");
-                    }
-                    break;
+            let Some(extracted) = self.output_thread.as_ref().unwrap().try_pop()? else {
+                if front.submitted.elapsed() > COMPLETION_TIMEOUT {
+                    bail!("NVENC completion timed out");
                 }
+                break;
             };
             let index = front.slot;
             if extracted.slot != index || extracted.frame != front.frame {
