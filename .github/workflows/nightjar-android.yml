@@ -201,7 +201,7 @@ jobs:
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       - name: Build debug and release APKs
         run: >-
-          bash gradlew --no-daemon --build-cache --max-workers=4
+          bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:assembleDebug :app:assembleRelease
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
@@ -248,7 +248,7 @@ jobs:
       # The release variant lints as the release scripts build it; debug is the dev build.
       - name: Lint debug and release
         run: >-
-          bash gradlew --no-daemon --build-cache --max-workers=4
+          bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:lintDebug :app:lintRelease
   unit-tests:
     name: unit-tests (${{ matrix.shard }}/2)
@@ -283,7 +283,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - name: Run the unit tests
         run: >-
-          bash gradlew --no-daemon --build-cache --max-workers=4
+          bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PtestShard=${{ matrix.shard }}/2 :app:testDebugUnitTest
   native:
     runs-on: ubuntu-latest
