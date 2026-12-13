@@ -96,15 +96,15 @@ pub fn output_scale(output: &str) -> Result<u32> {
         .context("display is unavailable for reading its scale")?;
     dpi_scale(monitor)
 }
-/// The scale a virtual display is put on: the configured percent, or, when
-/// none is configured (0), Windows' recommended scale for this size (the
-/// negative-configuration nearest-step rule), so a fresh virtual display
-/// starts from the default instead of a scale Windows recalled for it.
-fn virtual_scale_target(configured: i64, width: u32, height: u32) -> Result<u32> {
+/// The scale a virtual display is put on: the configured percent, or None for
+/// Keep (0), which leaves the scale Windows remembers for the display, as the
+/// setting says. Keep is the default, so it must not act as Recommended: the
+/// nearest-step rule puts a 1440p display at 175 % on every launch.
+fn virtual_scale_target(configured: i64, width: u32, height: u32) -> Result<Option<u32>> {
     if configured == 0 {
-        scale_percent(-1, width, height)
+        Ok(None)
     } else {
-        scale_percent(configured, width, height)
+        scale_percent(configured, width, height).map(Some)
     }
 }
 
@@ -131,26 +131,15 @@ fn journaled_virtual_scale(monitor: &Monitor, percent: u32) -> Result<()> {
 }
 
 pub fn virtual_scale(output: &str, configured: i64, width: u32, height: u32) -> Result<()> {
-    let percent = virtual_scale_target(configured, width, height)?;
-    let apply = |output: &str| -> Result<()> {
-        let monitors = monitors()?;
-        let monitor = monitors
-            .iter()
-            .find(|m| m.display_name == output)
-            .context("virtual display is unavailable for scaling")?;
-        journaled_virtual_scale(monitor, percent)
+    let Some(percent) = virtual_scale_target(configured, width, height)? else {
+        return Ok(());
     };
-    if configured == 0 {
-        // The reset to Windows' default is best-effort: a display whose
-        // scale cannot be read keeps the scale Windows shows, as before,
-        // rather than failing every unconfigured virtual stream.
-        if let Err(error) = apply(output) {
-            tracing::warn!(error = %format!("{error:#}"), "the virtual display's scale was not reset to the Windows default");
-        }
-        Ok(())
-    } else {
-        apply(output)
-    }
+    let monitors = monitors()?;
+    let monitor = monitors
+        .iter()
+        .find(|m| m.display_name == output)
+        .context("virtual display is unavailable for scaling")?;
+    journaled_virtual_scale(monitor, percent)
 }
 /// The percent `dd_virtual_display_scale` asks of a display of this size: the
 /// value itself, or for a negative one the scale nearest to what Windows
@@ -584,13 +573,17 @@ mod tests {
         assert!(highest_refresh_in(&modes, Some((2560, 1600)), (3840, 2160)).is_err());
     }
     #[test]
-    fn an_unconfigured_virtual_display_resets_to_the_windows_default_scale() {
-        // 1080p: recommended 125 %; 4K: 250 % (nearest step to min-side/864).
-        assert_eq!(virtual_scale_target(0, 1920, 1080).unwrap(), 125);
-        assert_eq!(virtual_scale_target(0, 3840, 2160).unwrap(), 250);
-        // An explicit configuration is untouched by the reset rule.
-        assert_eq!(virtual_scale_target(150, 1920, 1080).unwrap(), 150);
-        assert_eq!(virtual_scale_target(-1, 1920, 1080).unwrap(), 125);
+    fn keep_leaves_a_virtual_display_at_the_scale_windows_remembers() {
+        // Keep (0, the default) sets nothing at any size: not the 175 %
+        // Recommended gives a 1440p display.
+        assert_eq!(virtual_scale_target(0, 1920, 1080).unwrap(), None);
+        assert_eq!(virtual_scale_target(0, 2560, 1440).unwrap(), None);
+        assert_eq!(virtual_scale_target(0, 3840, 2160).unwrap(), None);
+        // Recommended picks the nearest step to min-side/864, and a
+        // percentage is applied as set.
+        assert_eq!(virtual_scale_target(-1, 1920, 1080).unwrap(), Some(125));
+        assert_eq!(virtual_scale_target(-1, 2560, 1440).unwrap(), Some(175));
+        assert_eq!(virtual_scale_target(150, 1920, 1080).unwrap(), Some(150));
     }
     #[test]
     fn ccd_rotation_maps_to_inverse_gdi_devmode_orientation() {
