@@ -462,6 +462,37 @@ class NightjarPlayWorkflow(unittest.TestCase):
 
 
 class MirrorAndReleaseWorkflows(unittest.TestCase):
+    def test_promoted_releases_reach_the_feeds_and_play_despite_skipped_builds(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        jobs = release['jobs']
+        for job in ('play', 'pages-repos'):
+            # Implicit success() also checks the skipped build ancestors on a promotion.
+            gate = jobs[job]['if']
+            self.assertIn('!cancelled()', gate)
+            self.assertIn("needs.preflight.result == 'success'", gate)
+            self.assertIn("needs.release.result == 'success'", gate)
+        self.assertIn("needs.release.outputs.published == 'true'", jobs['pages-repos']['env']['PUBLISH_PAGES'])
+
+    def test_feed_refresh_uses_verified_public_files_and_preserves_dry_run(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        inputs = (release.get('on') or release[True])['workflow_dispatch']['inputs']
+        self.assertIs(inputs['refresh_repositories']['default'], False)
+        self.assertIs(inputs['dry_run']['default'], True)
+        jobs = release['jobs']
+        self.assertIn('!inputs.refresh_repositories', jobs['preflight']['if'])
+        self.assertIn("needs.preflight.result == 'success'", jobs['release']['if'])
+        feeds = jobs['pages-repos']
+        self.assertIn("github.ref == 'refs/heads/main'", feeds['if'])
+        self.assertIn("needs.release.result == 'skipped'", feeds['if'])
+        self.assertIn('!inputs.dry_run', feeds['env']['PUBLISH_PAGES'])
+        for step in feeds['steps']:
+            if step.get('uses', '').startswith('actions/download-artifact@'):
+                self.assertIn('!inputs.refresh_repositories', step['if'])
+        fetch = next(s['run'] for s in feeds['steps'] if s.get('if') == 'inputs.refresh_repositories')
+        self.assertIn('.isDraft == false and .isPrerelease == false', fetch)
+        self.assertIn('test "$expected" = "sha256:$actual"', fetch)
+        self.assertIn('grep -Fxq "$actual  $name" "$sums"', fetch)
+
     def test_mirror_gate_watches_nextest_and_returns_from_function(self):
         mirror = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8'))
         gate = next(s['run'] for s in mirror['jobs']['mirror']['steps'] if s.get('id') == 'gate')
