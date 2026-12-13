@@ -14,9 +14,9 @@ on:
     paths: ['client/**', '!client/**/*.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', '!client/.github/**', '.config/nextest.toml', '.github/workflows/nightjar-android.yml']
   workflow_dispatch:
 
-# A newer push to the same wip/ branch replaces its run; every run of main keeps its own group.
+# A newer push to the same branch (including main and wip/**) supersedes any in-flight run.
 concurrency:
-  group: nightjar-android-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: nightjar-android-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -48,6 +48,7 @@ jobs:
           python3 scripts/test_gen_design_tokens.py
           python3 scripts/test_play_upload.py
           python3 scripts/test_ci_gradle.py
+          python3 scripts/test_gradle_shards.py
           node --test scripts/check-doc-links.test.mjs scripts/build-release.test.mjs scripts/add-device-results.test.mjs scripts/device-docs.test.mjs scripts/device-results-issue.test.mjs
           node scripts/check-doc-links.mjs
           node scripts/device-docs.mjs --check
@@ -161,18 +162,27 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # Match the wrapper before falling back to an older build after a Gradle file changes.
+      # Split stable Gradle dependencies from the rolling build cache so source edits refresh
+      # build-cache-1 on main without re-uploading immutable modules-2 and wrapper archives.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gradle-cache
-        with: &gradle-build
-          path: &gradle-build-paths |
+        with:
+          path: &gradle-dependency-paths |
             ~/.gradle/caches/modules-2
-            ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
           key: gradle-build-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-${{ hashFiles('client/**/*.gradle', 'client/gradle.properties') }}
           restore-keys: |
             gradle-build-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
             gradle-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
+      - &restore-gradle-buildcache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle-buildcache
+        with:
+          path: &gradle-buildcache-path ~/.gradle/caches/build-cache-1
+          key: gradle-buildcache-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-${{ github.sha }}
+          restore-keys: |
+            gradle-buildcache-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
+            gradle-buildcache-
       # The protocol crate's compiled dependencies for the tests and the four Android targets.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
@@ -212,9 +222,14 @@ jobs:
           if-no-files-found: error
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
-        with:
-          path: *gradle-build-paths
+        with: &save-gradle-dependencies
+          path: *gradle-dependency-paths
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && github.ref == 'refs/heads/main' && steps.gradle-buildcache.outputs.cache-hit != 'true'
+        with:
+          path: *gradle-buildcache-path
+          key: ${{ steps.gradle-buildcache.outputs.cache-primary-key }}
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -227,22 +242,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # Lint and JVM tests resolve different artifacts. Keep their downloads under each job's
-      # own key, without duplicating transforms or the build cache. A cold job can still use the
-      # APK cache: cache versions include the paths, so that fallback must use the build paths.
+      # Lint and JVM tests resolve different artifacts. Keep their dependency downloads under each
+      # job's own key (falling back to build's dependencies on a cold job) and restore build-cache-1
+      # read-only so shared compilation tasks hit the build job's rolling cache without duplicating it.
       - &restore-gradle-dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gradle-cache
         with:
-          path: &gradle-dependency-paths |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper
+          path: *gradle-dependency-paths
           key: gradle-${{ github.job }}-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-${{ hashFiles('client/**/*.gradle', 'client/gradle.properties') }}
-          restore-keys: gradle-${{ github.job }}-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
-      - &restore-gradle-build-fallback
-        if: steps.gradle-cache.outputs.cache-matched-key == ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *gradle-build
+          restore-keys: |
+            gradle-${{ github.job }}-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
+            gradle-build-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
+      - *restore-gradle-buildcache
       - name: Configure a disposable signing key for the release variants
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
@@ -259,9 +271,7 @@ jobs:
           :app:lintDebug :app:lintRelease
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
-        with: &save-gradle-dependencies
-          path: *gradle-dependency-paths
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+        with: *save-gradle-dependencies
   unit-tests:
     name: unit-tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
@@ -280,7 +290,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - *restore-gradle-dependencies
-      - *restore-gradle-build-fallback
+      - *restore-gradle-buildcache
       # Robolectric downloads its instrumented SDKs outside Gradle. These large jars survive
       # app version bumps, so cache them separately by the Robolectric dependency declaration.
       - name: Identify the Robolectric dependency

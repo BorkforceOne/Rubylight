@@ -1,8 +1,8 @@
 name: Nightjar iOS
 
 # Nightjar's ios.yml for client/ in this repo: main's CI gates the iOS build (device .ipa,
-# simulator .app, and live iOS Simulator launch smoke test) before the nightjar mirror runs
-# its own copy (client/.github/workflows/ios.yml).
+# simulator .app, and live iOS Simulator launch smoke test) before the nightjar mirror publishes
+# to RamazanKara/nightjar.
 on:
   push:
     # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
@@ -25,18 +25,79 @@ on:
       - '.github/workflows/nightjar-ios.yml'
   workflow_dispatch:
 
-# A newer push to the same wip/ branch replaces its run; every run of main keeps its own group.
+# Coalesce superseded runs on main and wip/ branches so rapid pushes do not queue-starve Apple runners.
 concurrency:
-  group: nightjar-ios-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: nightjar-ios-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  ios:
-    name: iOS on macos-15-intel
-    runs-on: macos-15-intel
+  ios-device:
+    name: iOS device on macos-15
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+      # Pinned to the host's compiler (rust-toolchain.toml), as in the mirror.
+      RUSTUP_TOOLCHAIN: '1.98.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    defaults:
+      run:
+        working-directory: client/protocol
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          bash ../scripts/install-apple-build-tools.sh nasm
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          rustup target add aarch64-apple-ios
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+      # Compiled dependencies, after the toolchain, isolated from the simulator job.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'client/protocol -> target'
+          key: ios-device-${{ hashFiles('client/protocol/Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Static media libraries built by ios-deps.sh (SDL3, Opus, libde265, dav1d, decode-only FFmpeg)
+      # for iphoneos, restored and saved apart so later packaging/verification failures keep a warm cache.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: media-cache
+        with:
+          path: client/protocol/target/ios-native/iphoneos-*/prefix
+          key: ios-media-device-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
+      - name: Build static iOS device media libraries
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        run: bash desktop-media/ios-deps.sh "$PWD/target/ios-native" iphoneos arm64
+      # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.media-cache.outputs.cache-hit != 'true'
+        with:
+          path: client/protocol/target/ios-native/iphoneos-*/prefix
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
+      - name: Build and verify device .ipa (aarch64-apple-ios)
+        run: |
+          python3 desktop/package-ios.py --ipa
+          ipa=$(ls target/aarch64-apple-ios/release/Nightjar-*-ios-arm64.ipa)
+          python3 desktop/tests/verify_ios_bundle.py --platform device --arch arm64 "$ipa"
+          python3 -m unittest discover -s desktop/tests -p "test_package_ios.py"
+          mkdir -p "$RUNNER_TEMP/ios-artifacts"
+          cp "$ipa" "$RUNNER_TEMP/ios-artifacts/"
+      - name: Upload iOS .ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightjar-ios-device
+          path: ${{ runner.temp }}/ios-artifacts
+          retention-days: 7
+
+  ios-simulator:
+    name: iOS simulator on macos-15
+    runs-on: macos-15
     timeout-minutes: 75
     env:
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
@@ -64,38 +125,34 @@ jobs:
           fi
           echo "SIM_ARCH=$sim_arch" >> "$GITHUB_ENV"
           echo "SIM_TRIPLE=$sim_triple" >> "$GITHUB_ENV"
-          rustup target add aarch64-apple-ios "$sim_triple"
+          rustup target add "$sim_triple"
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
           xcrun --sdk iphonesimulator --show-sdk-path
           xcrun simctl list runtimes available
-      # Compiled dependencies, after the toolchain. Before the media cache below: post steps run
-      # in reverse, so the media prefix is saved before rust-cache prunes target/.
+      # Compiled dependencies, after the toolchain, isolated from the device job.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ios-${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ios-simulator-${{ hashFiles('client/protocol/Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Static media libraries built by ios-deps.sh (SDL3, Opus, dav1d, decode-only FFmpeg) for
-      # both iphoneos and iphonesimulator prefixes.
+      # Static media libraries built by ios-deps.sh (SDL3, Opus, libde265, dav1d, decode-only FFmpeg)
+      # for iphonesimulator, restored and saved apart so later build/smoke failures keep a warm cache.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: media-cache
         with:
-          path: client/protocol/target/ios-native/*/prefix
-          key: ios-media-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
-      - name: Build and verify device .ipa (aarch64-apple-ios)
-        run: |
-          python3 desktop/package-ios.py --ipa
-          ipa=$(ls target/aarch64-apple-ios/release/Nightjar-*-ios-arm64.ipa)
-          python3 desktop/tests/verify_ios_bundle.py --platform device --arch arm64 "$ipa"
-          python3 -m unittest discover -s desktop/tests -p "test_package_ios.py"
-          mkdir -p "$RUNNER_TEMP/ios-artifacts"
-          cp "$ipa" "$RUNNER_TEMP/ios-artifacts/"
-      - name: Build and verify simulator .app
-        run: |
-          python3 desktop/package-ios.py --debug --simulator --arch "$SIM_ARCH"
-          python3 desktop/tests/verify_ios_bundle.py --platform simulator --arch "$SIM_ARCH" "target/$SIM_TRIPLE/debug/Nightjar.app"
-      - name: Smoke-test Nightjar.app on a booted iOS Simulator
+          path: client/protocol/target/ios-native/iphonesimulator-*/prefix
+          key: ios-media-simulator-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
+      - name: Build static iOS Simulator media libraries
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        run: bash desktop-media/ios-deps.sh "$PWD/target/ios-native" iphonesimulator "$SIM_ARCH"
+      # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.media-cache.outputs.cache-hit != 'true'
+        with:
+          path: client/protocol/target/ios-native/iphonesimulator-*/prefix
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
+      # Start booting the Simulator before compiling Nightjar.app so boot overlaps with compilation.
+      - name: Select and start booting iOS Simulator
         run: |
           set -euo pipefail
           udid=$(python3 - <<'PY'
@@ -151,9 +208,18 @@ jobs:
           print(udid)
           PY
           )
-          echo "$(date -u +%H:%M:%S) Using iOS Simulator UDID: $udid"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "$(date -u +%H:%M:%S) Booting iOS Simulator UDID: $udid"
           xcrun simctl boot "$udid" || true
-          echo "$(date -u +%H:%M:%S) Waiting for Simulator boot..."
+      - name: Build and verify simulator .app
+        run: |
+          python3 desktop/package-ios.py --debug --simulator --arch "$SIM_ARCH"
+          python3 desktop/tests/verify_ios_bundle.py --platform simulator --arch "$SIM_ARCH" "target/$SIM_TRIPLE/debug/Nightjar.app"
+      - name: Smoke-test Nightjar.app on a booted iOS Simulator
+        run: |
+          set -euo pipefail
+          udid="$SIM_UDID"
+          echo "$(date -u +%H:%M:%S) Waiting for Simulator boot ($udid)..."
           xcrun simctl bootstatus "$udid" -b
           echo "$(date -u +%H:%M:%S) Installing Nightjar.app..."
           xcrun simctl install "$udid" "target/$SIM_TRIPLE/debug/Nightjar.app"
@@ -185,15 +251,9 @@ jobs:
           xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/ios-artifacts/ios-simulator-launch.png"
           xcrun simctl terminate "$udid" io.github.ramazankara.nightjar.ios || true
           xcrun simctl shutdown "$udid" || true
-      - name: Upload iOS .ipa and Simulator screenshot
+      - name: Upload iOS Simulator screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: nightjar-ios
+          name: nightjar-ios-simulator
           path: ${{ runner.temp }}/ios-artifacts
           retention-days: 7
-      # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.media-cache.outputs.cache-hit != 'true'
-        with:
-          path: client/protocol/target/ios-native/*/prefix
-          key: ${{ steps.media-cache.outputs.cache-primary-key }}

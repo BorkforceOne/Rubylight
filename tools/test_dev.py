@@ -8,8 +8,8 @@ ROOT = dev.ROOT
 CARGO = dev.shutil.which("cargo") or dev.shutil.which("cargo", path=str(pathlib.Path.home() / ".cargo/bin"))
 
 
-def checks(*paths):
-    planned, unchecked = dev.plan(paths, ROOT)
+def checks(*paths, platform='win32'):
+    planned, unchecked = dev.plan(paths, ROOT, platform=platform)
     return {c.name: c for c in planned}, unchecked
 
 
@@ -227,7 +227,8 @@ class WarmTargets(unittest.TestCase):
         self.assertEqual(dev.claim_target(unknown, ROOT), 1)
 
     def test_its_own_last_build_is_kept(self):
-        (self.target / dev.STAMP).write_text(str(ROOT).upper() + '\\')
+        stamped = (str(ROOT).upper() + '\\') if os.name == 'nt' else (str(ROOT) + '/')
+        (self.target / dev.STAMP).write_text(stamped)
         self.assertEqual(dev.claim_target(self.target, ROOT), 0)
         self.assertEqual(len(self.left()), 8)
 
@@ -368,7 +369,7 @@ class EnvironmentAndNextest(unittest.TestCase):
                 'CARGO_HOME': str(cargo_home),
                 'RUBYLIGHT_MSYS_ROOT': str(msys_root),
                 'BUTTERPOLLO_PYROWAVE_ROOT': str(pyrowave),
-                'PATH': f'{msys_root / "ucrt64/bin"};{os.environ.get("PATH", "")}',
+                'PATH': f'{msys_root / "ucrt64/bin"}{os.pathsep}{os.environ.get("PATH", "")}',
                 'NIGHTJAR_ALLOW_UNTRANSLATED': '1',
                 'RUSTUP_TOOLCHAIN': 'stable',
                 'CARGO_TARGET_DIR': str(base / 'ambient-target'),
@@ -377,9 +378,10 @@ class EnvironmentAndNextest(unittest.TestCase):
                 os.environ.pop('RUSTFLAGS', None)
                 os.environ.pop('CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS', None)
                 env = dev.host_env(target, lock_directory=base / 'locks', fast=False)
-                self.assertEqual(env['LIBCLANG_PATH'], str(msys_root / 'ucrt64/bin'))
-                self.assertEqual(env['BUTTERPOLLO_VULKAN_INCLUDE'], str(msys_root / 'ucrt64/include'))
-                self.assertEqual(env['BUTTERPOLLO_PYROWAVE_ROOT'], str(pyrowave))
+                if os.name == 'nt':
+                    self.assertEqual(env['LIBCLANG_PATH'], str(msys_root / 'ucrt64/bin'))
+                    self.assertEqual(env['BUTTERPOLLO_VULKAN_INCLUDE'], str(msys_root / 'ucrt64/include'))
+                    self.assertEqual(env['BUTTERPOLLO_PYROWAVE_ROOT'], str(pyrowave))
                 # Default omits CARGO_TARGET_DIR / CARGO_BUILD_TARGET_DIR so sccache shares across pool slots.
                 self.assertNotIn('CARGO_TARGET_DIR', env)
                 self.assertNotIn('CARGO_BUILD_TARGET_DIR', env)
@@ -392,13 +394,17 @@ class EnvironmentAndNextest(unittest.TestCase):
                 if os.name == 'nt':
                     self.assertEqual(env['RUSTUP_TOOLCHAIN'], dev.HOST_TOOLCHAIN)
                     self.assertIn('-Clink-arg=-fuse-ld=lld', env['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'])
-                # Python 3.13 (preferred_python parent) and cargo_bin must precede ucrt64\bin on PATH.
-                parts = [dev.path_key(p) for p in env['PATH'].split(os.pathsep)]
-                sys_dir = dev.path_key(pathlib.Path(dev.preferred_python()).parent)
-                ucrt_dir = dev.path_key(msys_root / 'ucrt64/bin')
-                cargo_dir = dev.path_key(cargo_home / 'bin')
-                self.assertLess(parts.index(sys_dir), parts.index(ucrt_dir))
-                self.assertLess(parts.index(cargo_dir), parts.index(ucrt_dir))
+                    # Python 3.13 (preferred_python parent) and cargo_bin must precede ucrt64\bin on PATH.
+                    parts = [dev.path_key(p) for p in env['PATH'].split(os.pathsep)]
+                    sys_dir = dev.path_key(pathlib.Path(dev.preferred_python()).parent)
+                    ucrt_dir = dev.path_key(msys_root / 'ucrt64/bin')
+                    cargo_dir = dev.path_key(cargo_home / 'bin')
+                    self.assertLess(parts.index(sys_dir), parts.index(ucrt_dir))
+                    self.assertLess(parts.index(cargo_dir), parts.index(ucrt_dir))
+                else:
+                    self.assertEqual(env['RUSTUP_TOOLCHAIN'], dev.pinned_toolchain_channel())
+                    self.assertNotEqual(env['RUSTUP_TOOLCHAIN'], dev.HOST_TOOLCHAIN)
+                    self.assertNotIn('CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS', env)
 
                 if os.name == 'nt':
                     (msys_root / 'ucrt64/bin/gcc.exe').unlink()
@@ -656,9 +662,14 @@ class EnvironmentAndNextest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bin_dir = pathlib.Path(directory, 'bin')
             bin_dir.mkdir()
-            (bin_dir / 'only-here.cmd').write_text('@exit /b 7\n')
+            if os.name == 'nt':
+                (bin_dir / 'only-here.cmd').write_text('@exit /b 7\n')
+            else:
+                exe = bin_dir / 'only-here'
+                exe.write_text('#!/bin/sh\nexit 7\n')
+                exe.chmod(0o755)
             log = pathlib.Path(directory, 'check.log')
-            env = dict(os.environ, PATH=f'{bin_dir};{os.environ["PATH"]}')
+            env = dict(os.environ, PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}')
             self.assertEqual(dev.run(['only-here', 'x'], log, directory, env), 7)
             self.assertEqual(dev.run(['no-such-program-here'], log, directory), 127)
             self.assertIn('no-such-program-here is not on PATH', log.read_text(encoding='utf-8'))
@@ -1198,7 +1209,7 @@ class HandRunCargo(unittest.TestCase):
         self.assertTrue(slot.name.startswith('incr-') and slot.name.endswith('-host.lock'), slot.name)
 
     def test_local_mode_scopes_tests_to_edited_crates_and_checks_dependants(self):
-        planned, _ = dev.plan(['rust/windows/display/src/lib.rs'], ROOT, local=True)
+        planned, _ = dev.plan(['rust/windows/display/src/lib.rs'], ROOT, local=True, platform='win32')
         host = next(c for c in planned if c.name == 'host')
         self.assertEqual(host.items, ['butterpollo-win-display'])
         self.assertIn('butterpollo', host.check_only)
@@ -1237,6 +1248,116 @@ class HandRunCargo(unittest.TestCase):
                 code2 = dev.run_test_suite_cli(root, 'mini', jobs=2)
             self.assertEqual(code2, 1, out2.getvalue())
             self.assertIn('boom', out2.getvalue())
+
+
+class LinuxTier0(unittest.TestCase):
+    def test_core_change_runs_portable_crates_and_marks_windows_only_dependants_skipped(self):
+        planned, _ = checks('rust/core/config/src/lib.rs', platform='linux')
+        self.assertEqual(
+            planned['host'].items,
+            ['butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session'],
+        )
+        self.assertEqual(planned['host'].skip, '')
+        self.assertIn('host-windows', planned)
+        self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
+        self.assertIn('butterpollo', planned['host-windows'].items)
+        self.assertIn('butterpollo-win-display', planned['host-windows'].items)
+        self.assertIn('rubylight-interop', planned['host-windows'].items)
+        self.assertNotIn('butterpollo-config', planned['host-windows'].items)
+
+    def test_local_mode_on_linux_scopes_portable_crates_only(self):
+        planned_list, _ = dev.plan(['rust/core/config/src/lib.rs'], ROOT, local=True, platform='linux')
+        planned = {c.name: c for c in planned_list}
+        self.assertEqual(planned['host'].items, ['butterpollo-config'])
+        self.assertEqual(
+            planned['host'].check_only,
+            ['butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session'],
+        )
+        self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
+
+    def test_windows_only_crates_and_service_are_explicitly_skipped_on_linux(self):
+        for path in (
+            'rust/windows/display/src/lib.rs',
+            'rust/host/src/main.rs',
+            'rust/vulkan-layer/src/lib.rs',
+            'rust/setup/src/main.rs',
+        ):
+            with self.subTest(path=path):
+                planned, _ = checks(path, platform='linux')
+                self.assertNotIn('host', planned)
+                self.assertIn('host-windows', planned)
+                self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
+        svc, _ = checks('rust/service/src/supervisor.rs', platform='linux')
+        self.assertTrue(svc['service'].skip.startswith('windows-only:'))
+        self.assertIn('release-py', svc)
+        self.assertIn('release-py-win', svc)
+        self.assertTrue(svc['release-py-win'].skip.startswith('windows-only:'))
+        self.assertIn('test_release.py', svc['release-py-win'].items)
+        self.assertNotIn('test_release.py', svc['release-py'].items)
+        drv, _ = checks('rust/drivers/rubylight-vdisplay/src/lib.rs', platform='linux')
+        self.assertTrue(drv['drivers'].skip.startswith('windows-only:'))
+        self.assertEqual(drv['drivers'].items, ['rubylight-vdisplay'])
+
+    def test_android_gradle_plan_and_command_on_linux(self):
+        with mock.patch.object(dev, 'android_sdk_dir', return_value=None):
+            planned, _ = checks('client/app/src/test/java/com/limelight/AppViewLifecycleTest.java', platform='linux')
+            self.assertEqual(planned['app'].items, ['com.limelight.AppViewLifecycleTest'])
+            self.assertIn('Android SDK unavailable', planned['app'].skip)
+        with mock.patch.object(dev, 'android_sdk_dir', return_value=pathlib.Path('/fake/sdk')):
+            planned, _ = checks('client/app/src/test/java/com/limelight/AppViewLifecycleTest.java', platform='linux')
+            self.assertEqual(planned['app'].skip, '')
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('CI', None)
+            os.environ.pop('RUBYLIGHT_ANDROID_ALL_ABIS', None)
+            linux_cmd = dev.gradle_command(ROOT, ['com.limelight.GameQualityTest'], platform='linux')
+            self.assertEqual(linux_cmd[0], str(ROOT / 'client' / 'gradlew'))
+            self.assertNotIn('cmd', linux_cmd)
+            self.assertIn(f'-PabiFilters={dev.ANDROID_DEV_ABI}', linux_cmd)
+            self.assertIn(f'-PrustProfile={dev.ANDROID_DEV_PROFILE}', linux_cmd)
+            self.assertEqual(linux_cmd[-2:], ['--tests', 'com.limelight.GameQualityTest'])
+            win_cmd = dev.gradle_command(ROOT, ['com.limelight.GameQualityTest'], platform='win32')
+            self.assertEqual(win_cmd[:3], ['cmd', '/c', str(ROOT / 'client' / 'gradlew.bat')])
+            self.assertFalse(any(a.startswith('-PabiFilters=') for a in win_cmd))
+
+    def test_i18n_inputs_plan_and_execute_i18n_check(self):
+        for path in (
+            'rust/assets/locale/en.json',
+            'client/protocol/desktop-config/src/strings/de.jsonl',
+            'client/app/src/main/res/values/strings.xml',
+            'tools/i18n.py',
+        ):
+            with self.subTest(path=path):
+                planned, _ = checks(path, platform='linux')
+                self.assertIn('i18n', planned)
+                self.assertEqual(planned['i18n'].kind, 'i18n')
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(dev, 'run', return_value=0) as run_mock:
+            ok = dev.execute(dev.Check('i18n', 'i18n', ['tools/i18n.py check']), ROOT, pathlib.Path(td) / 'i18n.log', None)
+            self.assertTrue(ok)
+            cmd = run_mock.call_args.args[0]
+            self.assertEqual(cmd[1:], [str(ROOT / 'tools/i18n.py'), 'check'])
+
+    def test_non_windows_envs_use_pinned_toolchain_and_never_set_global_rustflags(self):
+        if os.name == 'nt':
+            self.skipTest('non-Windows env check')
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            sdk = base / 'sdk'
+            sdk.mkdir()
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(dev, 'android_sdk_dir', return_value=sdk):
+                os.environ.pop('RUSTFLAGS', None)
+                os.environ.pop('ANDROID_HOME', None)
+                os.environ.pop('ANDROID_SDK_ROOT', None)
+                h_env = dev.host_env(base / 'h', lock_directory=base / 'locks')
+                c_env = dev.client_env(base / 'c', lock_directory=base / 'locks')
+                g_env = dev.gradle_env(lock_directory=base / 'locks', target=base / 'g')
+            channel = dev.pinned_toolchain_channel()
+            for env in (h_env, c_env, g_env):
+                self.assertEqual(env['RUSTUP_TOOLCHAIN'], channel)
+                self.assertNotEqual(env['RUSTUP_TOOLCHAIN'], dev.HOST_TOOLCHAIN)
+                self.assertNotIn('RUSTFLAGS', env)
+            self.assertEqual(g_env['ANDROID_HOME'], str(sdk))
+            self.assertEqual(g_env['ANDROID_SDK_ROOT'], str(sdk))
 
 
 if __name__ == '__main__':

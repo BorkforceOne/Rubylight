@@ -102,6 +102,17 @@ The core crates under `rust/core` (`butterpollo-config`, `butterpollo-session`, 
 
 ## Development checks
 
+### Tiered workflow
+
+Development and release verification follow four tiers so fast cross-platform work stays local while Windows-only, GPU, and signing checks run on the appropriate machines:
+
+| Tier | Environment | What runs |
+| --- | --- | --- |
+| **Tier 0** | Linux / local dev host | `python3 tools/dev.py check --local` — `rust/core/*` crates, Nightjar `client/protocol/*`, single-ABI Android `android-dev` / JVM tests (when Android SDK is installed), web console (`rust/web`), and Python/doc/architecture gates (`i18n.py`, `arch_check.py`, `code_map.py`, `generated_docs.py`, `generate-settings.py`, `gen_design_tokens.py`). Uses the pinned `rust-toolchain.toml` (`1.98.1`, native host triple, no `cargo +stable` overrides) and an NVMe-backed user cache directory (`~/.cache/rubylight-build` and `~/.cache/rubylight-target-pool`, respecting `XDG_CACHE_HOME`, `RUBYLIGHT_LOCK_DIRECTORY`, and `RUBYLIGHT_TARGET_POOL` — never `/tmp` tmpfs). Windows-only host/driver/service crates are explicitly reported as `windows-only` on Linux. |
+| **Tier 1** | Remote Windows build worker | Incremental/dirty remote checks for Windows host, driver, and service crates (`rust/windows/*`, `rust/host/*`, `rust/service`, `rust/setup`, Windows-only `rust/release` tests), full pre-push `tools\dev.ps1 check`, and `rust\build.ps1`. Keep short `TEMP`/`TMP` (e.g. `D:\t`), run process-launching/GUI checks in an interactive desktop session (not SSH session 0), and prefer loopback (`127.0.0.1`/`[::1]`) listens to avoid Windows Defender Firewall prompts. |
+| **Tier 2** | Radeon / hardware workstation | Isolated end-to-end streaming (`rust/release/e2e.py`, `protocol.py`), `rust/release/check.ps1`, `tools/hw/laptop-host.ps1`, and attached device checks. Exit code 3 is an AMD encoder hang: stop immediately and investigate, never retry. |
+| **Tier 3** | CI & release | `python3 tools/release_prep.py <version>` (idempotent manifest-backed prep, `service_inputs.py`, `bump.py`, `client/app/build.gradle` bump, 3-tier changelog drafts + 500-char Play changelog, contributor/port-credit audits, `prev-tag..HEAD` review packet, static gates), `python3 tools/ci.py --json`, single trusted Nightjar `dry_run=true` -> Windows Defender scan -> verified exact-SHA promotion on stable tag push, SignPath/Certum signing, `previous_service.py` reuse, and post-publish `check.ps1` + `smoke.ps1` remote asset verification (`VALIDATION.json` + `REAL-CLIENT.json`). |
+
 After the build script has configured the SDK paths in the same PowerShell session, the ordinary Rust checks are:
 
 ```powershell
@@ -202,8 +213,8 @@ whose files are older would get the other checkout's build (the
 `MAX_BITRATE_KBPS` failures of 2026-11-18 in the shared `C:\src\rl-target`).
 Registry and git dependencies stay built.
 
-The shared directory defaults to `C:\src\butterpollo-release` on Windows.
-Set `RUBYLIGHT_LOCK_DIRECTORY` consistently for all build callers when using
+The shared directory defaults to `C:\src\butterpollo-release` on Windows (and `$XDG_CACHE_HOME/rubylight-build` or `~/.cache/rubylight-build` on Linux/macOS, with target pool `~/.cache/rubylight-target-pool` so builds use NVMe storage rather than `/tmp` tmpfs).
+Set `RUBYLIGHT_LOCK_DIRECTORY` (and `RUBYLIGHT_TARGET_POOL` if needed) consistently for all build callers when using
 another machine directory; pass the same `-LockDirectory` to release checks.
 With a private lock directory (tests), the target pool and the Gradle lane
 move beside it too, so a test never touches the machine's slots.

@@ -1,4 +1,4 @@
-import contextlib, http.server, io, json, os, pathlib, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
+import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
 from unittest import mock
 
 import yaml
@@ -41,15 +41,58 @@ class Filters(unittest.TestCase):
 
     def test_rust_windows_and_macos_cache_keys_stay_aligned(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        key_exprs = []
         for job_name in ('test', 'lint', 'windows'):
             job = rw['jobs'][job_name]
             self.assertIn('-fuse-ld=lld', job['env']['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'], job_name)
-            rc_step = next(s for s in job['steps'] if str(s.get('uses', '')).startswith('Swatinem/rust-cache@'))
-            self.assertIn("hashFiles('Cargo.toml')", rc_step['with']['key'], job_name)
-            sh_restore = next(s for s in job['steps'] if s.get('id') == 'shader-cache')
+            steps = job['steps']
+            key_idx, key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'rust-cache-key')
+            rc_idx, rc_step = next((i, s) for i, s in enumerate(steps) if str(s.get('uses', '')).startswith('Swatinem/rust-cache@'))
+            self.assertLess(key_idx, rc_idx, job_name)
+            rc_with = rc_step['with']
+            self.assertNotIn('restore-keys', rc_with, job_name)
+            self.assertNotIn("hashFiles('Cargo.toml')", rc_with['key'], job_name)
+            self.assertIn('steps.rust-cache-key.outputs.key', rc_with['key'], job_name)
+            m = re.search(r'python -c "([^"]+)"', key_step['run'])
+            self.assertIsNotNone(m, f'{job_name}: missing python -c snippet in rust-cache-key')
+            key_exprs.append(m.group(1))
+            sh_restore = next(s for s in steps if s.get('id') == 'shader-cache')
             self.assertIn('shader-cache', sh_restore['with']['path'], job_name)
             if job_name == 'windows':
+                self.assertIn("SIGNPATH_ENABLED != 'true'", key_step['if'])
+                self.assertIn("SIGNPATH_ENABLED != 'true'", rc_step['if'])
                 self.assertIn("SIGNPATH_ENABLED != 'true'", sh_restore['if'])
+        # All three jobs compute the exact same normalized digest.
+        self.assertEqual(len(set(key_exprs)), 1)
+        expr = key_exprs[0]
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            cargo_text = (ci.ROOT / 'Cargo.toml').read_text(encoding='utf-8')
+            toolchain_text = (ci.ROOT / 'rust-toolchain.toml').read_text(encoding='utf-8')
+            (tmp / 'Cargo.toml').write_text(cargo_text, encoding='utf-8')
+            (tmp / 'rust-toolchain.toml').write_text(toolchain_text, encoding='utf-8')
+
+            def run_key():
+                out = subprocess.run([sys.executable, '-c', expr], cwd=tmp, capture_output=True, text=True, check=True)
+                digest = out.stdout.strip()
+                self.assertRegex(digest, r'^[0-9a-f]{16}$')
+                return digest
+
+            base = run_key()
+            # Version bumps (bump.py) must not invalidate the Swatinem/rust-cache restore prefix.
+            bumped = re.sub(r'(?m)^version = "[^"]+"$', 'version = "99.0.0-rc.1"', cargo_text, count=1)
+            self.assertNotEqual(bumped, cargo_text)
+            (tmp / 'Cargo.toml').write_text(bumped, encoding='utf-8')
+            self.assertEqual(run_key(), base)
+            # Profile edits must rotate the cache prefix.
+            profile_changed = cargo_text.replace('lto = "thin"', 'lto = "fat"', 1)
+            self.assertNotEqual(profile_changed, cargo_text)
+            (tmp / 'Cargo.toml').write_text(profile_changed, encoding='utf-8')
+            self.assertNotEqual(run_key(), base)
+            # Toolchain edits must also rotate the cache prefix.
+            (tmp / 'Cargo.toml').write_text(cargo_text, encoding='utf-8')
+            (tmp / 'rust-toolchain.toml').write_text(toolchain_text.replace('1.98.1', '1.99.0', 1), encoding='utf-8')
+            self.assertNotEqual(run_key(), base)
         for wf_path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml',
                         'client/.github/workflows/release.yml'):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
@@ -62,6 +105,42 @@ class Filters(unittest.TestCase):
                 if 'key: ios-media-' in line:
                     self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
                     self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
+
+    def test_rust_windows_web_lint_job_is_parallel_and_blocks_publish(self):
+        rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        jobs = rw['jobs']
+        self.assertIn('test', jobs)
+        self.assertIn('lint', jobs)
+        self.assertIn('web-lint', jobs)
+
+        lint_job = jobs['lint']
+        web_job = jobs['web-lint']
+        self.assertEqual(lint_job['runs-on'], 'windows-2022')
+        self.assertEqual(web_job['runs-on'], 'ubuntu-24.04')
+        self.assertEqual(web_job['needs'], lint_job['needs'])
+        self.assertEqual(web_job['if'], lint_job['if'])
+
+        # Windows-only release tests remain in lint; web console checks moved to web-lint.
+        lint_runs = '\n'.join(s.get('run', '') for s in lint_job['steps'])
+        self.assertIn('python tools/dev.py test-suite rust/release', lint_runs)
+        self.assertFalse(any(str(s.get('uses', '')).startswith('actions/setup-node@') for s in lint_job['steps']))
+        self.assertFalse(any(s.get('name') == 'Check the web console' for s in lint_job['steps']))
+
+        node_step = next(s for s in web_job['steps'] if str(s.get('uses', '')).startswith('actions/setup-node@'))
+        self.assertEqual(node_step['with']['cache-dependency-path'], 'rust/web/package-lock.json')
+        web_step = next(s for s in web_job['steps'] if s.get('name') == 'Check the web console')
+        self.assertEqual(web_step['working-directory'], 'rust/web')
+        for cmd in ('npm ci --no-audit --no-fund', 'npm run check', 'node --test "*.test.mjs"'):
+            self.assertIn(cmd, web_step['run'])
+
+        # SignPath wait loop still watches exact job names test and lint.
+        wait_step = next(s for s in jobs['windows']['steps'] if s.get('name') == 'Wait for tests and clippy')
+        self.assertIn('.name == "test" or .name == "lint"', wait_step['run'])
+
+        # rc, certum, and publish all require web-lint to pass.
+        for downstream in ('rc', 'certum', 'publish'):
+            self.assertIn('web-lint', jobs[downstream]['needs'], downstream)
+            self.assertIn("needs.web-lint.result == 'success'", jobs[downstream]['if'], downstream)
 
 
 class Watch(unittest.TestCase):

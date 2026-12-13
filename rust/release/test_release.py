@@ -777,7 +777,7 @@ class Signing(unittest.TestCase):
         # the release publish made, without signing anything.
         job = lambda name: re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         publish = job('publish')
-        self.assertIn('    needs: [tag, test, lint, windows, certum]\n', publish)
+        self.assertIn('    needs: [tag, test, lint, web-lint, windows, certum]\n', publish)
         self.assertNotIn('nvidia', publish)
         self.assertNotIn('nvidia', job('certum').split('steps:')[0])
         assets = job('nvidia-assets')
@@ -833,10 +833,10 @@ class Signing(unittest.TestCase):
         self.assertIn('.\\client\\scripts\\certum-login.ps1', certum)
         self.assertIn('.\\rust\\release\\sign-local.ps1 -Tag "v$env:VERSION" -From unsigned -NoUpload', certum)
         self.assertIn('name: rubylight-signed', certum)
-        for other in ('tag', 'test', 'lint', 'windows', 'nvidia', 'publish', 'nvidia-assets'):
+        for other in ('tag', 'test', 'lint', 'web-lint', 'windows', 'nvidia', 'publish', 'nvidia-assets'):
             self.assertNotIn('CERTUM_TOTP_SECRET', job(other), other)
         publish = job('publish')
-        self.assertIn('needs: [tag, test, lint, windows, certum]', publish)
+        self.assertIn('needs: [tag, test, lint, web-lint, windows, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
         self.assertIn("CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}", publish)
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
@@ -2177,6 +2177,68 @@ class SmokeDefaults(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(exit_file.read_text(encoding='utf-8').strip(), '1')
             self.assertIn('smoke boom', out.read_text(encoding='utf-8'))
+
+    def test_upload_verifies_remote_real_client_asset_and_supports_no_upload(self):
+        script = (ROOT / 'rust/release/smoke.ps1').read_text(encoding='utf-8')
+        params = re.search(r'(?ms)^param\((.*?)^\)', script)[1]
+        self.assertIn('[switch] $NoUpload', params)
+        # Session 0 forwarding must preserve switch parameters like -NoUpload.
+        relaunch = script[script.index('(Get-Process -Id $PID).SessionId -eq 0'):script.index('$tag = $Version')]
+        self.assertIn('$value -is [switch]', relaunch)
+        # Upload section must fail non-zero rather than merely warning.
+        tail = script[script.index('$uploadFailed = $false'):]
+        self.assertNotIn('Write-Warning "not uploaded', tail)
+        self.assertIn('if ($Version -and -not $NoUpload)', tail)
+        self.assertIn('& gh release upload $tag -R RamazanKara/Rubylight --clobber $upload', tail)
+        self.assertIn('& gh release view $tag -R RamazanKara/Rubylight --json assets', tail)
+        self.assertIn("_.name -eq 'REAL-CLIENT.json'", tail)
+        self.assertIn('if (-not $result.passed -or $uploadFailed) { exit 1 }', tail)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'no pwsh')
+    def test_upload_verification_block_exits_nonzero_on_missing_or_failed_asset(self):
+        script = (ROOT / 'rust/release/smoke.ps1').read_text(encoding='utf-8')
+        tail = script[script.index('$uploadFailed = $false'):]
+        with tempfile.TemporaryDirectory() as td:
+            d = pathlib.Path(td)
+            out_json = d / 'smoke.json'
+            out_json.write_text('{"passed": true}\n', encoding='utf-8')
+            cases = [
+                # (no_upload, upload_rc, view_rc, view_json, expected_rc)
+                (False, 0, 0, '{"assets":[{"name":"REAL-CLIENT.json"}]}', 0),
+                (False, 1, 0, '{"assets":[{"name":"REAL-CLIENT.json"}]}', 1),
+                (False, 0, 1, '{}', 1),
+                (False, 0, 0, '{"assets":[{"name":"VALIDATION.json"}]}', 1),
+                (True, 1, 1, '{}', 0),
+            ]
+            for no_upload, upload_rc, view_rc, view_json, expected_rc in cases:
+                with self.subTest(no_upload=no_upload, upload_rc=upload_rc, view_rc=view_rc, view_json=view_json):
+                    driver = d / 'driver.ps1'
+                    driver.write_text(
+                        f"$Version = '7.8.9'\n"
+                        f"$tag = 'v7.8.9'\n"
+                        f"$Out = '{out_json}'\n"
+                        f"$NoUpload = ${str(no_upload).lower()}\n"
+                        f"$result = @{{ passed = $true }}\n"
+                        "function gh {\n"
+                        "    if ($args[1] -eq 'upload') {\n"
+                        f"        $global:LASTEXITCODE = {upload_rc}\n"
+                        "        return\n"
+                        "    }\n"
+                        "    if ($args[1] -eq 'view') {\n"
+                        f"        $global:LASTEXITCODE = {view_rc}\n"
+                        f"        Write-Output '{view_json}'\n"
+                        "        return\n"
+                        "    }\n"
+                        "    $global:LASTEXITCODE = 1\n"
+                        "}\n"
+                        + tail,
+                        encoding='utf-8',
+                    )
+                    res = subprocess.run(
+                        ['pwsh', '-NoProfile', '-File', str(driver)],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
 
 if __name__ == '__main__':
     unittest.main()

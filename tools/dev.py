@@ -39,12 +39,39 @@ def default_log_root():
 _IMPORT_LOG_ROOT = default_log_root()
 LOG_ROOT = _IMPORT_LOG_ROOT
 HOST_TOOLCHAIN = '1.98.1-x86_64-pc-windows-gnu'
+DEFAULT_TOOLCHAIN_CHANNEL = '1.98.1'
 NEXTEST_CONFIG = '.config/nextest.toml'
 DIGEST_MAX_LINES = 40
 CLIENT_WORKSPACE = 'client/protocol'
+ANDROID_DEV_ABI = 'arm64-v8a'
+ANDROID_DEV_PROFILE = 'android-dev'
 # Files that change how every host crate builds.
 HOST_WIDE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', '.cargo/',
              'rust/assets/version_info.rs')
+# Host workspace members that depend on Windows APIs or Windows host crates and cannot run on Linux/macOS.
+WINDOWS_ONLY_HOST_PREFIXES = (
+    'rust/windows/',
+    'rust/host',
+    'rust/vulkan-layer',
+    'rust/setup',
+    'rust/probes',
+    'tests/host',
+    'tests/interop',
+)
+WINDOWS_ONLY_DRIVER_DIRS = (
+    'rust/drivers/rubylight-vdisplay',
+    'rust/drivers/rubylight-vgamepad',
+)
+# rust/release Python test suites that exercise Windows-only APIs or PowerShell scripts.
+WINDOWS_ONLY_RELEASE_SUITES = frozenset({'test_release.py', 'test_linkspeed.py'})
+# Locale tables and validator checked by tools/i18n.py check.
+I18N_INPUTS = (
+    'rust/assets/locale/',
+    'client/protocol/desktop-config/src/strings/',
+    'client/app/src/main/res/values',
+    'tools/i18n.py',
+    'tools/i18n_glossary.json',
+)
 # The Windows service's workspace and what else goes into its executable
 # (rust/release/service_inputs.py), plus the toolchain and Cargo settings its
 # tests and clippy run with here.
@@ -140,6 +167,61 @@ def under(path, entries):
     return any(path.startswith(e) if e.endswith('/') else path == e for e in entries)
 
 
+def pinned_toolchain_channel(root=ROOT):
+    """Pinned Rust toolchain channel from rust-toolchain.toml (e.g. '1.98.1')."""
+    try:
+        data = tomllib.loads((pathlib.Path(root) / 'rust-toolchain.toml').read_text(encoding='utf-8'))
+        channel = data.get('toolchain', {}).get('channel')
+        if isinstance(channel, str) and channel.strip():
+            return channel.strip()
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_TOOLCHAIN_CHANNEL
+
+
+def is_windows_only_host_dir(rel):
+    """Whether a host workspace member directory requires Windows."""
+    rel = posix(rel).rstrip('/')
+    for prefix in WINDOWS_ONLY_HOST_PREFIXES:
+        if prefix.endswith('/'):
+            if rel.startswith(prefix):
+                return True
+        elif rel == prefix or rel.startswith(prefix + '/'):
+            return True
+    return False
+
+
+def android_sdk_dir(root=ROOT, env=None):
+    """Return an existing Android SDK root from env, client/local.properties, or ~/Android/Sdk."""
+    env = os.environ if env is None else env
+    for key in ('ANDROID_HOME', 'ANDROID_SDK_ROOT'):
+        val = env.get(key, '').strip()
+        if val and pathlib.Path(val).is_dir():
+            return pathlib.Path(val).resolve()
+    local_props = pathlib.Path(root) / 'client' / 'local.properties'
+    if local_props.is_file():
+        try:
+            for line in local_props.read_text(encoding='utf-8', errors='replace').splitlines():
+                stripped = line.strip()
+                if stripped.startswith('sdk.dir='):
+                    raw = stripped.split('=', 1)[1].strip().replace('\\:', ':').replace('\\\\', '\\')
+                    if raw and pathlib.Path(raw).is_dir():
+                        return pathlib.Path(raw).resolve()
+        except OSError:
+            pass
+    default_sdk = pathlib.Path.home() / 'Android' / 'Sdk'
+    if default_sdk.is_dir():
+        return default_sdk.resolve()
+    return None
+
+
+def _is_i18n_input(path):
+    return any(
+        path.startswith(entry) if (entry.endswith('/') or entry.endswith('values')) else path == entry
+        for entry in I18N_INPUTS
+    )
+
+
 def gradle_tests(root, sources):
     """Gradle --tests filters for the unit tests covering the changed app sources."""
     tests = [p for p in (root / 'client/app/src').glob('test*/**/*') if p.suffix in ('.java', '.kt')]
@@ -172,8 +254,10 @@ def gradle_tests(root, sources):
     return sorted(filters), uncovered
 
 
-def plan(paths, root=ROOT, fast=False, local=False):
+def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     """The checks for a list of repository-relative paths, and the paths no check covers."""
+    platform = sys.platform if platform is None else platform
+    is_windows = platform == 'win32'
     paths = sorted({posix(p) for p in paths})
     host, host_default = workspace(root, '.')
     client, client_default = workspace(root, CLIENT_WORKSPACE)
@@ -183,7 +267,8 @@ def plan(paths, root=ROOT, fast=False, local=False):
     interop_in_host = 'tests/interop' in host
 
     host_dirs, client_dirs, client_all, service = set(), set(), False, False
-    app_sources, gradle_all, web, release, tools, interop_hit, arch_hit, notes = [], False, False, set(), False, False, False, []
+    wdk_drivers = set()
+    app_sources, gradle_all, web, release, tools, interop_hit, arch_hit, i18n, notes = [], False, False, set(), False, False, False, False, []
     for path in paths:
         hit = False
         if path.endswith('.md'):
@@ -201,6 +286,11 @@ def plan(paths, root=ROOT, fast=False, local=False):
             hit = True
             if d.startswith('rust/core') or d.startswith('rust/host'):
                 interop_hit = True
+        if not is_windows:
+            for drv in WINDOWS_ONLY_DRIVER_DIRS:
+                if path == drv or path.startswith(drv + '/'):
+                    wdk_drivers.add(pathlib.PurePosixPath(drv).name)
+                    hit = True
         if path in ('rust/core/src/update_recovery.rs', 'rust/core/src/update_files.rs', 'rust/core/src/state/file.rs') and 'rust/core/session' in host:
             host_dirs.add('rust/core/session')
             interop_hit = True
@@ -237,6 +327,9 @@ def plan(paths, root=ROOT, fast=False, local=False):
                         and (root / 'rust/release' / suite).is_file():
                     release.add(suite)
             hit = True
+        if _is_i18n_input(path):
+            i18n = True
+            hit = True
         if path.startswith('tools/'):
             tools = True
             hit = True
@@ -245,18 +338,41 @@ def plan(paths, root=ROOT, fast=False, local=False):
 
     checks = []
     if host_dirs:
-        crates = sorted(host[d][0] for d in dependants(host, host_dirs) if d in host)
-        if interop_in_host and interop_hit:
-            crates = sorted(set(crates) | {host['tests/interop'][0]})
-        if local and not fast:
-            direct = sorted(host[d][0] for d in host_dirs if d in host)
-            if direct and len(direct) < len(crates):
-                extra = [c for c in crates if c not in direct]
-                checks.append(Check('host', 'host', direct, check_only=extra))
+        dep_dirs = [d for d in dependants(host, host_dirs) if d in host]
+        if interop_in_host and interop_hit and 'tests/interop' not in dep_dirs:
+            dep_dirs.append('tests/interop')
+        if is_windows:
+            crates = sorted(host[d][0] for d in dep_dirs)
+            if local and not fast:
+                direct = sorted(host[d][0] for d in host_dirs if d in host)
+                if direct and len(direct) < len(crates):
+                    extra = [c for c in crates if c not in direct]
+                    checks.append(Check('host', 'host', direct, check_only=extra))
+                else:
+                    checks.append(Check('host', 'host', crates))
             else:
                 checks.append(Check('host', 'host', crates))
         else:
-            checks.append(Check('host', 'host', crates))
+            portable_crates = sorted(host[d][0] for d in dep_dirs if not is_windows_only_host_dir(d))
+            win_crates = sorted(host[d][0] for d in dep_dirs if is_windows_only_host_dir(d))
+            if portable_crates:
+                if local and not fast:
+                    direct = sorted(host[d][0] for d in host_dirs
+                                    if d in host and not is_windows_only_host_dir(d))
+                    if direct and len(direct) < len(portable_crates):
+                        extra = [c for c in portable_crates if c not in direct]
+                        checks.append(Check('host', 'host', direct, check_only=extra))
+                    else:
+                        checks.append(Check('host', 'host', portable_crates))
+                else:
+                    checks.append(Check('host', 'host', portable_crates))
+            if win_crates:
+                checks.append(Check('host-windows', 'host', win_crates,
+                                    skip='windows-only: ' + ', '.join(win_crates)))
+    if wdk_drivers:
+        ordered_drivers = sorted(wdk_drivers)
+        checks.append(Check('drivers', 'driver', ordered_drivers,
+                            skip='windows-only: ' + ', '.join(ordered_drivers)))
     if client_dirs or client_all:
         # A lock file change checks the default members; a crate changed with it still gets its own check.
         dirs = dependants(client, client_dirs) | (set(client_default) if client_all else set())
@@ -272,11 +388,18 @@ def plan(paths, root=ROOT, fast=False, local=False):
             checks.append(Check('client-protocol', 'client', crates))
     if interop_hit and not interop_in_host:
         if (interop / 'Cargo.toml').is_file():
-            checks.append(Check('interop', 'interop', ['tests/interop']))
+            if is_windows:
+                checks.append(Check('interop', 'interop', ['tests/interop']))
+            else:
+                checks.append(Check('interop', 'interop', ['tests/interop'], skip='windows-only: tests/interop'))
         else:
             checks.append(Check('interop', 'interop', skip='tests/interop does not exist yet'))
     if service:
-        checks.append(Check('service', 'service', ['butterpollo-service']))
+        if is_windows:
+            checks.append(Check('service', 'service', ['butterpollo-service']))
+        else:
+            checks.append(Check('service', 'service', ['butterpollo-service'],
+                                skip='windows-only: butterpollo-service'))
     if fast:
         if gradle_all or app_sources:
             checks.append(Check('app', 'gradle', skip='skipped in --fast'))
@@ -286,25 +409,39 @@ def plan(paths, root=ROOT, fast=False, local=False):
             checks.append(Check('release-py', 'python', skip='skipped in --fast'))
         if tools:
             checks.append(Check('tools-py', 'tools', ['tools/test_*.py']))
+        if i18n:
+            checks.append(Check('i18n', 'i18n', ['tools/i18n.py check']))
         checks.append(Check('code-map', 'code_map', ['docs/code-map.md', 'client/docs/code-map.md']))
         checks.append(Check('arch-check', 'arch', ['tools/arch_check.py']))
         checks.append(Check('generated-docs', 'generated', [d.path for d in generated_docs.DOCS]))
         return checks, notes
+    sdk_skip = '' if (is_windows or android_sdk_dir(root) is not None) else 'Android SDK unavailable (set ANDROID_HOME or ANDROID_SDK_ROOT)'
     if gradle_all:
-        checks.append(Check('app', 'gradle', []))
+        checks.append(Check('app', 'gradle', [], skip=sdk_skip))
     elif app_sources:
         filters, uncovered = gradle_tests(root, app_sources)
         if filters:
-            checks.append(Check('app', 'gradle', filters))
+            checks.append(Check('app', 'gradle', filters, skip=sdk_skip))
         if uncovered:
             checks.append(Check('app-uncovered', 'gradle',
                                 skip='no unit tests cover ' + ', '.join(sorted(set(uncovered)))))
     if web:
         checks.append(Check('web', 'web', ['check', 'node --test', 'build']))
     if release:
-        checks.append(Check('release-py', 'python', sorted(release)))
+        if is_windows:
+            checks.append(Check('release-py', 'python', sorted(release)))
+        else:
+            portable_rel = [s for s in sorted(release) if s not in WINDOWS_ONLY_RELEASE_SUITES]
+            win_rel = [s for s in sorted(release) if s in WINDOWS_ONLY_RELEASE_SUITES]
+            if portable_rel:
+                checks.append(Check('release-py', 'python', portable_rel))
+            if win_rel:
+                checks.append(Check('release-py-win', 'python', win_rel,
+                                    skip='windows-only: ' + ', '.join(win_rel)))
     if tools:
         checks.append(Check('tools-py', 'tools', ['tools/test_*.py']))
+    if i18n:
+        checks.append(Check('i18n', 'i18n', ['tools/i18n.py check']))
     # A generated doc, its generator or its sources: is the doc still what they generate?
     generated = generated_docs.affected(paths)
     if generated:
@@ -721,9 +858,9 @@ def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False, 
     env = _strip_target_dir_env(tool_env(fast=fast, lock_directory=lock_directory))
     sys_exe_dir = _python_dir(env)
     cargo_bin = _cargo_bin_dir(env)
-    msys = _msys_ucrt_dir(env)
-    pyrowave = _pyrowave_dir(env)
     if os.name == 'nt':
+        msys = _msys_ucrt_dir(env)
+        pyrowave = _pyrowave_dir(env)
         required = (
             cargo_bin / 'cargo.exe',
             msys / 'bin' / 'gcc.exe',
@@ -734,10 +871,13 @@ def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False, 
             if not need.exists():
                 raise RuntimeError(f'rl-env: {need} is missing')
         env['RUSTUP_TOOLCHAIN'] = HOST_TOOLCHAIN
-    env['PATH'] = prepend_path(env.get('PATH', ''), [sys_exe_dir, str(cargo_bin), str(msys / 'bin'), str(pyrowave / 'bin')])
-    env['LIBCLANG_PATH'] = str(msys / 'bin')
-    env['BUTTERPOLLO_VULKAN_INCLUDE'] = str(msys / 'include')
-    env['BUTTERPOLLO_PYROWAVE_ROOT'] = str(pyrowave)
+        env['PATH'] = prepend_path(env.get('PATH', ''), [sys_exe_dir, str(cargo_bin), str(msys / 'bin'), str(pyrowave / 'bin')])
+        env['LIBCLANG_PATH'] = str(msys / 'bin')
+        env['BUTTERPOLLO_VULKAN_INCLUDE'] = str(msys / 'include')
+        env['BUTTERPOLLO_PYROWAVE_ROOT'] = str(pyrowave)
+    else:
+        env['RUSTUP_TOOLCHAIN'] = pinned_toolchain_channel()
+        env['PATH'] = prepend_path(env.get('PATH', ''), [sys_exe_dir, str(cargo_bin)])
     shader_pool = (pathlib.Path(env[build_lock.POOL_ENV]).resolve()
                    if env.get(build_lock.POOL_ENV) else build_lock.pool_directory(lock_directory))
     env.setdefault('BUTTERPOLLO_SHADER_CACHE_DIR', str(shader_pool / 'shader-cache'))
@@ -757,9 +897,13 @@ def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False
     env = _strip_target_dir_env(tool_env(fast=fast, lock_directory=lock_directory))
     sys_exe_dir = _python_dir(env)
     cargo_bin = _cargo_bin_dir(env)
-    msys_bin = _msys_ucrt_dir(env) / 'bin'
-    env['PATH'] = prepend_path(env.get('PATH', ''), [sys_exe_dir, str(cargo_bin), str(msys_bin)])
-    env['LIBCLANG_PATH'] = str(msys_bin)
+    if os.name == 'nt':
+        msys_bin = _msys_ucrt_dir(env) / 'bin'
+        env['PATH'] = prepend_path(env.get('PATH', ''), [sys_exe_dir, str(cargo_bin), str(msys_bin)])
+        env['LIBCLANG_PATH'] = str(msys_bin)
+    else:
+        env['RUSTUP_TOOLCHAIN'] = pinned_toolchain_channel()
+        env['PATH'] = prepend_path(env.get('PATH', ''), [sys_exe_dir, str(cargo_bin)])
     if set_target_dir_env and target is not None:
         env['CARGO_TARGET_DIR'] = str(target)
     env['CARGO_BUILD_JOBS'] = str(build_lock.cargo_jobs(lock_directory))
@@ -833,6 +977,15 @@ def gradle_env(fast=False, lock_directory=None, target=None):
         if extra:
             env['PATH'] = prepend_path(env.get('PATH', ''), extra)
         apply_gnu_lld(env)
+    else:
+        extra = [str(p) for p in (_cargo_bin_dir(env),) if p.is_dir()]
+        if extra:
+            env['PATH'] = prepend_path(env.get('PATH', ''), extra)
+        env.setdefault('RUSTUP_TOOLCHAIN', pinned_toolchain_channel())
+        sdk = android_sdk_dir(env=env)
+        if sdk is not None:
+            env.setdefault('ANDROID_HOME', str(sdk))
+            env.setdefault('ANDROID_SDK_ROOT', str(sdk))
     apply_sccache(env, start_server=True)
     short = short_windows_temp(env)
     if short:
@@ -867,20 +1020,26 @@ def default_gradle_test_forks(cpus=None, memory_gb=None):
     return None
 
 
-def gradle_command(root, items, test_list_path=None, temp_dir=None, daemon=None, max_workers=None, unit_test_forks=None):
+def gradle_command(root, items, test_list_path=None, temp_dir=None, daemon=None, max_workers=None,
+                   unit_test_forks=None, platform=None):
     """The app tests for these classes (via --tests or -PrubylightTestList), or the whole suite + lint."""
     # By its full path: with NoDefaultCurrentDirectoryInExePath set, cmd
     # doesn't look in its working folder for a bare gradlew.bat.
+    platform = sys.platform if platform is None else platform
+    is_windows = platform == 'win32'
     if daemon is None:
         daemon = not (os.environ.get('CI') or os.environ.get('RUBYLIGHT_GRADLE_NO_DAEMON', '').strip() == '1')
     workers = max_workers if max_workers is not None else (2 if os.environ.get('CI') else 4)
-    command = ['cmd', '/c', str(root / 'client' / 'gradlew.bat')]
+    command = ['cmd', '/c', str(root / 'client' / 'gradlew.bat')] if is_windows else [str(root / 'client' / 'gradlew')]
     if not daemon:
         command.append('--no-daemon')
     command.append(f'--max-workers={workers}')
     forks = unit_test_forks if unit_test_forks is not None else default_gradle_test_forks()
     if forks and forks > 2:
         command.append(f'-PunitTestForks={forks}')
+    if not is_windows and not os.environ.get('CI') and os.environ.get('RUBYLIGHT_ANDROID_ALL_ABIS', '').strip() != '1':
+        command.append(f'-PabiFilters={ANDROID_DEV_ABI}')
+        command.append(f'-PrustProfile={ANDROID_DEV_PROFILE}')
     if temp_dir:
         command.append(f'-Djava.io.tmpdir={temp_dir}')
     command.append(GRADLE_TASK)
@@ -1084,6 +1243,8 @@ def doctest_crates(root, manifest_dir, crates):
 
 
 def start_user_idle(root, env):
+    if os.name != 'nt':
+        return None
     idle = root / 'rust/release/user_idle.py'
     if not idle.is_file():
         return None
@@ -1396,12 +1557,13 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             try:
                 command = gradle_command(root, check.items, temp_dir=normalized)
             except ValueError:
-                fd, raw = tempfile.mkstemp(prefix='rubylight-tests-', suffix='.txt', dir=env.get('TEMP'))
+                fd, raw = tempfile.mkstemp(prefix='rubylight-tests-', suffix='.txt', dir=env.get('TEMP') or env.get('TMPDIR'))
                 os.close(fd)
                 list_path = pathlib.Path(raw)
                 command = gradle_command(root, check.items, test_list_path=list_path, temp_dir=normalized)
             if '--no-daemon' not in command and not _ensure_gradle_daemon(root, env, temp_dir=normalized):
-                command = [*command[:3], '--no-daemon', *command[3:]]
+                prefix_len = 3 if sys.platform == 'win32' else 1
+                command = [*command[:prefix_len], '--no-daemon', *command[prefix_len:]]
             return run(command, log, root / 'client', env) == 0
         finally:
             if list_path is not None:
@@ -1435,6 +1597,10 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         env = tool_env(fast=fast, lock_directory=lock_directory)
         py = preferred_python(env)
         return run([py, str(root / 'tools/arch_check.py')], log, root, env=env) == 0
+    if check.kind == 'i18n':
+        env = tool_env(fast=fast, lock_directory=lock_directory)
+        py = preferred_python(env)
+        return run([py, str(root / 'tools/i18n.py'), 'check'], log, root, env=env) == 0
     raise ValueError(check.kind)
 
 
@@ -1509,7 +1675,7 @@ def extract_failure_lines(kind, log_text):
             elif stripped.startswith(('error during build:', '[vite]')) or re.match(r'^file:\s*\S+:\d+:\d+', stripped):
                 out.append(stripped)
             i += 1
-    elif kind in ('python', 'tools', 'code_map', 'arch', 'generated'):
+    elif kind in ('python', 'tools', 'code_map', 'arch', 'generated', 'i18n'):
         pending_test = None
         for line in lines:
             stripped = line.strip()
@@ -1602,7 +1768,7 @@ def main(argv=None):
     parser.add_argument('--lock-directory', type=pathlib.Path, help='shared machine lock directory')
     parser.add_argument('--lock-timeout', type=float, default=1800, help='maximum build wait in seconds')
     parser.add_argument('--pool', type=pathlib.Path,
-                        help='warm target pool (default: C:\\src\\rl-target-pool with the machine locks, else beside them)')
+                        help='warm target pool (default: machine pool with the machine locks, else beside them)')
     args = parser.parse_args(argv)
     if args.lock_timeout < 0:
         parser.error('--lock-timeout must be nonnegative')

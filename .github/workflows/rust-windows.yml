@@ -97,9 +97,9 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
-  # Tests, clippy and the release build (windows) run in parallel. A signed
-  # release waits for tests and clippy before it asks SignPath, and publish
-  # needs all three.
+  # Tests, clippy, web console checks (web-lint) and the release build (windows)
+  # run in parallel. A signed release waits for tests and clippy before it asks
+  # SignPath, and publish needs all four.
   test:
     needs: tag
     if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
@@ -141,11 +141,20 @@ jobs:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
-      # id); include root Cargo.toml so [profile.*] changes rotate cleanly.
+      # id); hash normalized [profile.*], [patch.*] and rust-toolchain.toml
+      # (excluding workspace.package.version) so caches survive version bumps.
+      - name: Compute Rust cache key
+        id: rust-cache-key
+        run: |
+          $key = python -c "import hashlib, json, pathlib, tomllib; c = tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8')); t = tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text(encoding='utf-8')); p = json.dumps({'profile': c.get('profile', {}), 'patch': c.get('patch', {}), 'toolchain': t}, sort_keys=True); print(hashlib.sha256(p.encode('utf-8')).hexdigest()[:16])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = "$key".Trim()
+          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected Rust cache key: $key" }
+          "key=$key" >> $env:GITHUB_OUTPUT
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
-          key: ${{ hashFiles('Cargo.toml') }}
+          key: profile-${{ steps.rust-cache-key.outputs.key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust
         run: |
@@ -164,7 +173,7 @@ jobs:
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
-  # Clippy, the web console and the release tooling tests.
+  # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
     needs: tag
     if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
@@ -186,21 +195,6 @@ jobs:
         id: msys
         with:
           components: rustfmt clippy
-      # The web console build needs Vite 7's Node.
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: rust/web/package-lock.json
-      - name: Check the web console
-        working-directory: rust/web
-        run: |
-          npm ci --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test "*.test.mjs"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       # The release suites import numpy/Pillow/requests/cryptography through the
       # modules under test; without these they used to skip silently at import.
       - name: Install Python test dependencies
@@ -222,11 +216,20 @@ jobs:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
-      # id); include root Cargo.toml so [profile.*] changes rotate cleanly.
+      # id); hash normalized [profile.*], [patch.*] and rust-toolchain.toml
+      # (excluding workspace.package.version) so caches survive version bumps.
+      - name: Compute Rust cache key
+        id: rust-cache-key
+        run: |
+          $key = python -c "import hashlib, json, pathlib, tomllib; c = tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8')); t = tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text(encoding='utf-8')); p = json.dumps({'profile': c.get('profile', {}), 'patch': c.get('patch', {}), 'toolchain': t}, sort_keys=True); print(hashlib.sha256(p.encode('utf-8')).hexdigest()[:16])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = "$key".Trim()
+          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected Rust cache key: $key" }
+          "key=$key" >> $env:GITHUB_OUTPUT
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
-          key: ${{ hashFiles('Cargo.toml') }}
+          key: profile-${{ steps.rust-cache-key.outputs.key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint Rust
         run: |
@@ -245,6 +248,28 @@ jobs:
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
+  # Web console typecheck, build check and unit tests (parallel with Windows lint).
+  web-lint:
+    needs: tag
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      # The web console build needs Vite 7's Node.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
+      - name: Check the web console
+        working-directory: rust/web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          node --test "*.test.mjs"
   # The release build and package, and a release's signing.
   windows:
     needs: tag
@@ -305,12 +330,22 @@ jobs:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
       # Compiled dependencies (not the workspace crates), keyed on Cargo.lock,
-      # Cargo.toml ([profile.*]) and the toolchain; only main saves. The target is $RUNNER_TEMP's.
+      # normalized Cargo.toml ([profile.*]/[patch.*]) and rust-toolchain.toml
+      # (excluding workspace.package.version); only main saves. The target is $RUNNER_TEMP's.
+      - name: Compute Rust cache key
+        id: rust-cache-key
+        if: env.SIGNPATH_ENABLED != 'true'
+        run: |
+          $key = python -c "import hashlib, json, pathlib, tomllib; c = tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8')); t = tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text(encoding='utf-8')); p = json.dumps({'profile': c.get('profile', {}), 'patch': c.get('patch', {}), 'toolchain': t}, sort_keys=True); print(hashlib.sha256(p.encode('utf-8')).hexdigest()[:16])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = "$key".Trim()
+          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected Rust cache key: $key" }
+          "key=$key" >> $env:GITHUB_OUTPUT
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: env.SIGNPATH_ENABLED != 'true'
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
-          key: ${{ hashFiles('Cargo.toml') }}
+          key: profile-${{ steps.rust-cache-key.outputs.key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The release list the package takes the previous release's service from
       # (rust/release/previous_service.py), read here so that the build itself
@@ -554,8 +589,8 @@ jobs:
   # together only the newest run's RC is published. RCs stay until the next full
   # release, which removes them. Full releases stay manual (tag and publish).
   rc:
-    needs: [test, lint, windows]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.lint.result == 'success' && needs.windows.result == 'success' }}
+    needs: [test, lint, web-lint, windows]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.lint.result == 'success' && needs.web-lint.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -623,8 +658,8 @@ jobs:
   # driver's catalog and the installer in SignPath's order. Only this job sees the
   # secrets; publish never publishes without its signed files.
   certum:
-    needs: [tag, test, lint, windows]
-    if: ${{ !cancelled() && vars.CERTUM_SIGNING == 'true' && needs.tag.result == 'success' && needs.tag.outputs.sign != 'true' && (needs.tag.outputs.run || (needs.test.result == 'success' && needs.lint.result == 'success' && needs.windows.result == 'success')) }}
+    needs: [tag, test, lint, web-lint, windows]
+    if: ${{ !cancelled() && vars.CERTUM_SIGNING == 'true' && needs.tag.result == 'success' && needs.tag.outputs.sign != 'true' && (needs.tag.outputs.run || (needs.test.result == 'success' && needs.lint.result == 'success' && needs.web-lint.result == 'success' && needs.windows.result == 'success')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     environment: release-signing
@@ -668,9 +703,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
-    needs: [tag, test, lint, windows, certum]
+    needs: [tag, test, lint, web-lint, windows, certum]
     # With CERTUM_SIGNING nothing is published unless certum signed it.
-    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.test.result == 'success' && needs.lint.result == 'success' && needs.windows.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.test.result == 'success' && needs.lint.result == 'success' && needs.web-lint.result == 'success' && needs.windows.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

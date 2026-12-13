@@ -1,6 +1,6 @@
 """GitHub CI as a check lane for a pushed wip/** branch: start or find its runs, watch them, print the result.
 
-python tools/ci.py <branch> [--dispatch host,android,macos,ios,tools|all] [--timeout SECONDS] [--no-wait]
+python tools/ci.py <branch> [--dispatch host,android,macos,ios,tools|all] [--timeout SECONDS] [--no-wait] [--json]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
@@ -9,13 +9,15 @@ matches what the push changed, as on main: docs-only pushes run nothing. GitHub
 compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch
 starts the named workflows on the branch anyway (workflow_dispatch ignores path
-filters). Exit codes: 0 all runs passed, 1 a run failed or was cancelled,
-2 no run to watch, 3 timed out.
+filters). On failures, fetches failed job log tails and emits a bounded <=40-line
+structured failure digest (and machine-readable JSON with --json). Exit codes:
+0 all runs passed, 1 a run failed or was cancelled, 2 no run to watch, 3 timed out.
 """
 import argparse, json, pathlib, re, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = 'RamazanKara/Rubylight'
+DIGEST_MAX_LINES = 40
 WORKFLOWS = {
     'host': 'rust-windows.yml',
     'android': 'nightjar-android.yml',
@@ -23,6 +25,15 @@ WORKFLOWS = {
     'ios': 'nightjar-ios.yml',
     'tools': 'developer-tools.yml',
 }
+WORKFLOW_NAMES = {
+    'host': 'Rubylight Windows',
+    'android': 'Nightjar Android',
+    'macos': 'Nightjar macOS',
+    'ios': 'Nightjar iOS',
+    'tools': 'Developer workflow checks',
+}
+_ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+_ISO_TS_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s*')
 
 
 def run(*command, check=True):
@@ -116,9 +127,193 @@ def runs_for(branch, sha):
     return [r for r in data if r['headSha'] == sha]
 
 
-def failed_jobs(run_id):
+def failed_jobs_detail(run_id):
+    """Return failed jobs for a run with conclusion and failed step names."""
     data = json.loads(gh('run', 'view', str(run_id), '--json', 'jobs', check=False) or '{}')
-    return [j['name'] for j in data.get('jobs', []) if j.get('conclusion') not in ('success', 'skipped', None)]
+    out = []
+    for job in data.get('jobs', []):
+        conclusion = job.get('conclusion')
+        if conclusion not in ('success', 'skipped', None):
+            steps = [
+                s['name']
+                for s in job.get('steps', [])
+                if s.get('conclusion') not in ('success', 'skipped', None) and s.get('name')
+            ]
+            out.append({
+                'name': job.get('name', ''),
+                'conclusion': conclusion or '',
+                'failed_steps': steps,
+            })
+    return out
+
+
+def failed_jobs(run_id):
+    return [j['name'] for j in failed_jobs_detail(run_id)]
+
+
+def parse_failed_log(raw_text):
+    """Parse `gh run view <id> --log-failed` output into {job_name: [clean_line, ...]}."""
+    if not raw_text or not raw_text.strip():
+        return {}
+    stripped_whole = raw_text.strip()
+    if stripped_whole.startswith('{') and stripped_whole.endswith('}'):
+        try:
+            parsed = json.loads(stripped_whole)
+            if isinstance(parsed, dict) and set(parsed.keys()) <= {'jobs'}:
+                return {}
+        except ValueError:
+            pass
+    by_job = {}
+    for raw in raw_text.splitlines():
+        line = _ANSI_RE.sub('', raw).rstrip('\r')
+        parts = line.split('\t', 2)
+        if len(parts) == 3:
+            job_name, _step_name, body = parts
+        elif len(parts) == 2:
+            job_name, body = parts
+        else:
+            job_name, body = '', line
+        body = _ISO_TS_RE.sub('', body)
+        by_job.setdefault(job_name.strip(), []).append(body)
+    return by_job
+
+
+def fetch_failed_logs(run_id):
+    raw = gh('run', 'view', str(run_id), '--log-failed', check=False)
+    return parse_failed_log(raw)
+
+
+def extract_log_diagnostics(lines, tail_fallback=8):
+    """Extract high-signal failure diagnostics (or a clean log tail) from CI job log lines."""
+    out = []
+    exit_notes = []
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if not stripped or stripped.startswith(('##[group]', '##[endgroup]', '##[command]')):
+            i += 1
+            continue
+        if stripped.startswith('##[error]'):
+            msg = stripped[len('##[error]'):].strip()
+            if msg.startswith('Process completed with exit code'):
+                exit_notes.append(msg)
+            elif msg:
+                out.append(msg)
+            i += 1
+            continue
+        m_err = re.match(r'^error(?:\[([^\]]+)\])?:\s*(.+)$', stripped)
+        if m_err and not m_err.group(2).startswith(('could not compile', 'aborting due to')):
+            code = f'[{m_err.group(1)}]' if m_err.group(1) else ''
+            msg = m_err.group(2)
+            loc = None
+            for j in range(i + 1, min(i + 4, len(lines))):
+                m_loc = re.match(r'^\s*-->\s+((?:[A-Za-z]:)?.+?:\d+:\d+)\s*$', lines[j])
+                if m_loc:
+                    loc = m_loc.group(1)
+                    break
+            out.append(f'{loc}: error{code}: {msg}' if loc else f'error{code}: {msg}')
+        elif re.match(r'^[^\s].*?\.(?:rs|c|cpp|h|hpp|java|kt|svelte|ts|tsx|js|mjs):\d+:\d+:\s*(?:error|warning|Error)', stripped):
+            out.append(stripped)
+        elif m_java := re.match(r'^(.+?\.java):(\d+):\s*error:\s*(.+)$', stripped):
+            out.append(f'{m_java.group(1)}:{m_java.group(2)}:1: error: {m_java.group(3)}')
+        elif m_kt := re.match(r'^e:\s*(?:file:///)?(.+?\.kt):(\d+):(\d+)\s+(.+)$', stripped):
+            out.append(f'{m_kt.group(1)}:{m_kt.group(2)}:{m_kt.group(3)}: error: {m_kt.group(4)}')
+        elif m_fmt := re.match(r'^Diff in (.+?) at line (\d+):', stripped):
+            out.append(f'{m_fmt.group(1)}:{m_fmt.group(2)}:1: rustfmt diff')
+        elif re.match(r'^(?:FAIL|TIMEOUT|LEAK)\s+\[[^\]]+\]\s+\S+', stripped):
+            out.append(stripped)
+        elif m_test := re.match(r'^test\s+(\S+)\s+\.\.\.\s+FAILED$', stripped):
+            out.append(f'FAILED test {m_test.group(1)}')
+        elif m_panic := re.match(r"^thread '[^']+' panicked at ((?:[A-Za-z]:)?[^:]+:\d+:\d+):$", stripped):
+            detail = lines[i + 1].strip() if i + 1 < len(lines) else ''
+            out.append(f'{m_panic.group(1)}: panicked: {detail}' if detail else f'{m_panic.group(1)}: panicked')
+        elif re.match(r'^\S.*?>\s*\S.*?\s+FAILED$', stripped):
+            out.append(stripped)
+        elif stripped == '* What went wrong:' and i + 1 < len(lines) and lines[i + 1].strip():
+            out.append(lines[i + 1].strip())
+        elif re.match(r'^(?:FAIL|ERROR):\s+.+$', stripped):
+            out.append(stripped)
+        elif stripped.startswith(('AssertionError', 'RuntimeError:', 'SyntaxError:', 'ImportError:', 'error during build:')):
+            out.append(stripped)
+        elif re.match(r'^(?:[✖✗]\s+|not ok \d+\s+-\s+)', stripped):
+            out.append(stripped)
+        elif any(tok in stripped for tok in ('undefined reference to', 'ld.lld: error:', 'ld.lld.exe: error:', 'error: linking with')):
+            out.append(stripped)
+        i += 1
+    deduped = list(dict.fromkeys(out))
+    if not deduped:
+        tail = [
+            line.strip()
+            for line in lines
+            if line.strip() and not line.strip().startswith(('##[group]', '##[endgroup]', '##[command]', '##[error]'))
+        ]
+        deduped = list(dict.fromkeys(tail[-tail_fallback:] if tail_fallback > 0 else []))
+    if not deduped and exit_notes:
+        deduped = list(dict.fromkeys(exit_notes))
+    return deduped
+
+
+def format_failure_digest(failed_entries, max_lines=DIGEST_MAX_LINES):
+    """Build a bounded (<= max_lines) diagnostic digest across failed CI runs and jobs."""
+    if not failed_entries or max_lines <= 0:
+        return []
+    blocks = []
+    for workflow, url, jobs_detail, logs_by_job in failed_entries:
+        if jobs_detail:
+            for job in jobs_detail:
+                jname = job['name']
+                job_lines = logs_by_job.get(jname) or (logs_by_job.get('') if len(jobs_detail) == 1 else None) or []
+                extracted = extract_log_diagnostics(job_lines)
+                if not extracted and job.get('failed_steps'):
+                    extracted = [f'failed step: {step}' for step in job['failed_steps']]
+                header = f'FAIL {workflow} / {jname} ({url}):' if jname else f'FAIL {workflow} ({url}):'
+                blocks.append((f'{workflow}/{jname}' if jname else workflow, header, extracted))
+        elif logs_by_job:
+            for jname, job_lines in logs_by_job.items():
+                extracted = extract_log_diagnostics(job_lines)
+                header = f'FAIL {workflow} / {jname} ({url}):' if jname else f'FAIL {workflow} ({url}):'
+                blocks.append((f'{workflow}/{jname}' if jname else workflow, header, extracted))
+        else:
+            blocks.append((workflow, f'FAIL {workflow} ({url}):', []))
+    if not blocks:
+        return []
+    lines = []
+    if len(blocks) == 1:
+        _, header, extracted = blocks[0]
+        lines.append(header)
+        lines.extend(f'  {item}' for item in extracted)
+    else:
+        per_block = max(1, (max_lines - 1) // len(blocks) - 1)
+        overflow = []
+        for tag, header, extracted in blocks:
+            lines.append(header)
+            shown = extracted[:per_block]
+            lines.extend(f'  {item}' for item in shown)
+            overflow.extend(f'  [{tag}] {item}' for item in extracted[per_block:])
+        lines.extend(overflow)
+    if len(lines) > max_lines:
+        omitted = len(lines) - (max_lines - 1)
+        lines = lines[:max_lines - 1] + [f'... (+{omitted} more diagnostic lines; see run URL)']
+    return lines
+
+
+def _run_payload(workflow_name, run_info, failed_jobs_list=None):
+    result = run_info['conclusion'] or run_info['status']
+    return {
+        'workflow': workflow_name,
+        'database_id': run_info['databaseId'],
+        'status': run_info['status'],
+        'conclusion': run_info.get('conclusion') or '',
+        'result': result,
+        'event': run_info.get('event') or '',
+        'seconds': seconds(run_info),
+        'url': run_info['url'],
+        'failed_jobs': failed_jobs_list if failed_jobs_list is not None else [],
+    }
+
+
+def _emit_json(payload):
+    print(json.dumps(payload, indent=2))
 
 
 def seconds(run_info):
@@ -139,15 +334,34 @@ def main(argv=None):
     parser.add_argument('--settle', type=float, default=90, help='how long to wait for expected runs to appear')
     parser.add_argument('--poll', type=float, default=30)
     parser.add_argument('--no-wait', action='store_true', help='print the runs found so far and exit')
+    parser.add_argument('--json', action='store_true', dest='json_output',
+                        help='emit machine-readable JSON summary with bounded failure digest')
+    parser.add_argument('--digest-lines', type=int, default=DIGEST_MAX_LINES,
+                        help=f'maximum lines in failure digest (default {DIGEST_MAX_LINES}, 0 disables log fetch)')
     args = parser.parse_args(argv)
+    if args.digest_lines < 0:
+        parser.error('--digest-lines must be nonnegative')
     branch = args.branch.removeprefix('refs/heads/').removeprefix('origin/')
     if branch == 'main':
         parser.error('main has its own CI; this lane is for wip/** branches')
+    as_json = args.json_output
+
+    def say(*a, **k):
+        if not as_json:
+            print(*a, **k)
+
     sha = remote_head(branch)
     if not sha:
-        print(f'origin has no branch {branch}; push it first (this tool pushes nothing).')
+        msg = f'origin has no branch {branch}; push it first (this tool pushes nothing).'
+        if as_json:
+            _emit_json({
+                'branch': branch, 'sha': None, 'status': 'no_branch', 'exit_code': 2,
+                'error': msg, 'expected': [], 'missing': [], 'runs': [], 'failure_digest': [],
+            })
+        else:
+            print(msg)
         return 2
-    print(f'{branch} at {sha[:9]} on origin')
+    say(f'{branch} at {sha[:9]} on origin')
     wanted = [w for w in (WORKFLOWS if args.dispatch == 'all' else args.dispatch.split(',')) if w]
     unknown = [w for w in wanted if w not in WORKFLOWS]
     if unknown:
@@ -158,17 +372,16 @@ def main(argv=None):
         before = {r['databaseId'] for r in runs_for(branch, sha)}
         for key in wanted:
             gh('workflow', 'run', WORKFLOWS[key], '--ref', branch)
-            print(f'started {WORKFLOWS[key]} on {branch}')
+            say(f'started {WORKFLOWS[key]} on {branch}')
         hint = wanted
     else:
         files = branch_files(sha)
         hint = expected(branch, files) if files is not None else []
         if not branch_matches(path_filter(WORKFLOWS['host'])[0], branch):
-            print(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
-        print('expected by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint) or 'none (docs only)'))
-    names = {'host': 'Rubylight Windows', 'android': 'Nightjar Android', 'macos': 'Nightjar macOS',
-             'ios': 'Nightjar iOS', 'tools': 'Developer workflow checks'}
-    want_names = {names[k] for k in hint}
+            say(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
+        say('expected by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint) or 'none (docs only)'))
+    want_names = {WORKFLOW_NAMES[k] for k in hint}
+    expected_names = sorted(want_names)
     started = time.monotonic()
     last = None
     while True:
@@ -182,7 +395,7 @@ def main(argv=None):
         state = sorted((n, r['status'], r['conclusion']) for n, r in latest.items())
         if state != last:
             for n, status, conclusion in state:
-                print(f'  {n}: {conclusion or status}', flush=True)
+                say(f'  {n}: {conclusion or status}', flush=True)
             last = state
         missing = want_names - set(latest)
         settled = time.monotonic() - started >= args.settle
@@ -190,28 +403,80 @@ def main(argv=None):
         if args.no_wait or (latest and done and (not missing or settled)) or (not latest and settled):
             break
         if time.monotonic() - started >= args.timeout:
-            print(f'timed out after {args.timeout:g} s')
+            msg = f'timed out after {args.timeout:g} s'
+            if as_json:
+                _emit_json({
+                    'branch': branch, 'sha': sha, 'status': 'timeout', 'exit_code': 3,
+                    'error': msg, 'expected': expected_names, 'missing': sorted(missing),
+                    'runs': [_run_payload(n, r) for n, r in sorted(latest.items())],
+                    'failure_digest': [],
+                })
+            else:
+                print(msg)
             return 3
         time.sleep(args.poll)
     if not latest:
-        print(f'No workflow ran for {sha[:9]}. GitHub filters each push by what that push changed: '
-              f'use --dispatch {",".join(hint) or "all"} to run them anyway.')
+        msg = (f'No workflow ran for {sha[:9]}. GitHub filters each push by what that push changed: '
+               f'use --dispatch {",".join(hint) or "all"} to run them anyway.')
+        if as_json:
+            _emit_json({
+                'branch': branch, 'sha': sha, 'status': 'no_runs', 'exit_code': 2,
+                'error': msg, 'expected': expected_names, 'missing': sorted(missing),
+                'runs': [], 'failure_digest': [],
+            })
+        else:
+            print(msg)
         return 2
     if missing and not args.no_wait:
-        print('Not started: ' + ', '.join(sorted(missing)) + ' (the last push did not touch their paths; --dispatch runs them).')
-    print()
-    print(f'{"workflow":<28} {"result":<10} {"time":>6}  url')
+        say('Not started: ' + ', '.join(sorted(missing)) + ' (the last push did not touch their paths; --dispatch runs them).')
+    say()
+    say(f'{"workflow":<28} {"result":<10} {"time":>6}  url')
     bad = False
+    run_payloads = []
+    failed_entries = []
     for name, r in sorted(latest.items()):
         result = r['conclusion'] or r['status']
-        bad |= r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral')
-        print(f'{name:<28} {result:<10} {seconds(r):>5}s  {r["url"]}')
-        if r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral'):
-            for job in failed_jobs(r['databaseId']):
-                print(f'    failed job: {job}')
-    if args.no_wait and not all(r['status'] == 'completed' for r in latest.values()):
-        return 0
-    return 1 if bad else 2 if missing and not args.no_wait else 0
+        is_failed = r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral')
+        bad |= is_failed
+        say(f'{name:<28} {result:<10} {seconds(r):>5}s  {r["url"]}')
+        jobs_detail = []
+        if is_failed:
+            jobs_detail = failed_jobs_detail(r['databaseId'])
+            for job in jobs_detail:
+                say(f'    failed job: {job["name"]}')
+            logs_by_job = fetch_failed_logs(r['databaseId']) if args.digest_lines > 0 else {}
+            failed_entries.append((name, r['url'], jobs_detail, logs_by_job))
+        run_payloads.append(_run_payload(name, r, jobs_detail))
+    digest = format_failure_digest(failed_entries, max_lines=args.digest_lines) if failed_entries else []
+    if digest and not as_json:
+        print()
+        for line in digest:
+            print(line)
+    in_progress = args.no_wait and not all(r['status'] == 'completed' for r in latest.values())
+    if in_progress:
+        exit_code = 0
+        overall = 'in_progress'
+    elif bad:
+        exit_code = 1
+        overall = 'failed'
+    elif missing and not args.no_wait:
+        exit_code = 2
+        overall = 'missing'
+    else:
+        exit_code = 0
+        overall = 'passed'
+    if as_json:
+        _emit_json({
+            'branch': branch,
+            'sha': sha,
+            'status': overall,
+            'exit_code': exit_code,
+            'expected': expected_names,
+            'missing': sorted(missing),
+            'runs': run_payloads,
+            'failure_digest': digest,
+        })
+    return exit_code
 
 
 if __name__ == '__main__':

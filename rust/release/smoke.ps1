@@ -23,8 +23,10 @@ probe that stops early or draws too slowly pulls the session average below
 
 Run it after check.ps1 installed the release on the host. Writes -Out
 (JSON), uploads it to the release as REAL-CLIENT.json when -Version is given
-and the GitHub CLI is signed in here, and exits 1 when a run fails. If the
-laptop is offline, the release simply has no REAL-CLIENT.json.
+and -NoUpload is not set, confirms REAL-CLIENT.json is listed on the remote
+release via gh release view --json assets, and exits 1 if a run or upload
+verification fails. If the laptop is offline, the release simply has no
+REAL-CLIENT.json.
 
 .EXAMPLE
 pwsh rust/release/smoke.ps1 -Version v2.2.2
@@ -41,7 +43,8 @@ param(
     [int] $Seconds = 60,
     [double] $MinFps = 115,
     [double] $MaxHostMs = 5,
-    [string] $Out = (Join-Path $PWD "smoke-$(if ($Version) { $Version } else { 'host' }).json")
+    [string] $Out = (Join-Path $PWD "smoke-$(if ($Version) { $Version } else { 'host' }).json"),
+    [switch] $NoUpload
 )
 $ErrorActionPreference = 'Stop'
 
@@ -64,7 +67,11 @@ if ((Get-Process -Id $PID).SessionId -eq 0) {
     $bound['Out'] = [IO.Path]::GetFullPath($Out)
     $forward = foreach ($key in $bound.Keys) {
         $value = $bound[$key]
-        "-$key " + $(if ($value -is [array]) { ($value | ForEach-Object { & $quote $_ }) -join ',' } else { & $quote $value })
+        if ($value -is [switch]) {
+            if ($value.IsPresent) { "-$key" }
+        } else {
+            "-$key " + $(if ($value -is [array]) { ($value | ForEach-Object { & $quote $_ }) -join ',' } else { & $quote $value })
+        }
     }
     $qOut, $qExit = (& $quote $output), (& $quote $exitFile)
     $command = "`$code = 1; try { & $(& $quote $PSCommandPath) $($forward -join ' ') *> $qOut; `$code = [int]`$LASTEXITCODE } catch { `$_ | Out-String | Add-Content -LiteralPath $qOut }; Set-Content -LiteralPath $qExit `$code"
@@ -205,10 +212,38 @@ $result = [ordered]@{
     passed = -not ($runs | Where-Object { -not $_.passed })
 }
 $result | ConvertTo-Json -Depth 5 | Set-Content $Out -Encoding utf8
-if ($Version -and (Get-Command gh -ErrorAction SilentlyContinue)) {
-    $upload = Join-Path ([IO.Path]::GetTempPath()) 'REAL-CLIENT.json'
-    Copy-Item $Out $upload -Force
-    try { gh release upload $tag -R RamazanKara/Rubylight --clobber $upload } catch { Write-Warning "not uploaded: $_" }
+$uploadFailed = $false
+if ($Version -and -not $NoUpload) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        Write-Error "gh CLI is required to upload REAL-CLIENT.json for $tag (pass -NoUpload to skip)" -ErrorAction Continue
+        $uploadFailed = $true
+    } else {
+        $upload = Join-Path ([IO.Path]::GetTempPath()) 'REAL-CLIENT.json'
+        Copy-Item $Out $upload -Force
+        & gh release upload $tag -R RamazanKara/Rubylight --clobber $upload
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "gh release upload failed for $tag (exit $LASTEXITCODE)" -ErrorAction Continue
+            $uploadFailed = $true
+        } else {
+            $assetsRaw = & gh release view $tag -R RamazanKara/Rubylight --json assets
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "gh release view failed while verifying REAL-CLIENT.json for $tag (exit $LASTEXITCODE)" -ErrorAction Continue
+                $uploadFailed = $true
+            } else {
+                try {
+                    $assetsJson = $assetsRaw | ConvertFrom-Json
+                    $listed = @($assetsJson.assets | Where-Object { $_.name -eq 'REAL-CLIENT.json' })
+                    if ($listed.Count -eq 0) {
+                        Write-Error "REAL-CLIENT.json is missing from remote release assets for $tag" -ErrorAction Continue
+                        $uploadFailed = $true
+                    }
+                } catch {
+                    Write-Error "failed to parse gh release view assets JSON for ${tag}: $_" -ErrorAction Continue
+                    $uploadFailed = $true
+                }
+            }
+        }
+    }
 }
 Write-Host "smoke test $(if ($result.passed) { 'passed' } else { 'FAILED' }): $Out"
-if (-not $result.passed) { exit 1 }
+if (-not $result.passed -or $uploadFailed) { exit 1 }

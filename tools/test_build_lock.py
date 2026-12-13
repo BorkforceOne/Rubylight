@@ -549,6 +549,30 @@ try { 'acquired' } finally { Exit-CheckLocks $held -NoPause }
                 self.assertEqual(build_lock.gradle_lane(), expected / 'gradle-lane')
             self.assertEqual(build_lock.pool_directory(build_lock.DEFAULT_DIRECTORY), build_lock.DEFAULT_POOL)
 
+    def test_non_windows_defaults_use_user_cache_dir_and_respect_xdg_and_env_overrides(self):
+        if sys.platform == 'win32':
+            self.skipTest('non-Windows cache defaults only')
+        xdg = self.root / 'xdg-cache'
+        with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(xdg)}):
+            self.assertEqual(build_lock.default_directory(), xdg / 'rubylight-build')
+            self.assertEqual(build_lock.lock_directory(), (xdg / 'rubylight-build').resolve())
+            self.assertEqual(build_lock.pool_directory(), xdg / 'rubylight-target-pool')
+            self.assertEqual(build_lock.gradle_lane(), (xdg / 'rubylight-build').resolve() / 'gradle-lane')
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('XDG_CACHE_HOME', None)
+            home_cache = pathlib.Path.home() / '.cache'
+            self.assertEqual(build_lock.default_directory(), home_cache / 'rubylight-build')
+            self.assertEqual(build_lock.pool_directory(), home_cache / 'rubylight-target-pool')
+            self.assertFalse(str(build_lock.default_directory()).startswith('/tmp'))
+            self.assertFalse(str(build_lock.pool_directory()).startswith('/tmp'))
+        custom_lock = self.root / 'custom-locks'
+        custom_pool = self.root / 'custom-pool'
+        with mock.patch.dict(os.environ, {build_lock.POOL_ENV: str(custom_pool)}):
+            self.assertEqual(build_lock.pool_directory(), custom_pool.resolve())
+        with mock.patch.dict(os.environ, {'RUBYLIGHT_LOCK_DIRECTORY': str(custom_lock)}):
+            self.assertEqual(build_lock.lock_directory(), custom_lock.resolve())
+            self.assertEqual(build_lock.pool_directory(), custom_lock.resolve() / 'target-pool')
+
     def test_concurrent_stage_leases_keep_lanes_held_thread_safe_and_preserve_external_lanes(self):
         os.environ[build_lock.CARGO_SLOTS_ENV] = '2'
         os.environ[build_lock.LANES_ENV] = 'external-parent-lane'
