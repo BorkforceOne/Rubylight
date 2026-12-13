@@ -303,6 +303,11 @@ CompositorHeartbeat.java, with its test CompositorHeartbeatTest.java) is ported 
 fork's app/src/main/java/com/limelight/ui/CompositorHeartbeat.java and its test, branch
 Artemide_Experimental_Async, commit 784b4eca.
 
+The base CPU work and rest intervals for Balanced, Strong and Sustained and the
+battery temperature limits in client/app/src/main/java/com/limelight/binding/video/
+DecoderCpuWarmup.java follow derflacco's app/src/main/java/com/limelight/perf/
+CpuWarmUp.java, branch Artemide_Experimental_Async, commit bfdadbb8 (GPL-3.0).
+
 jvanderv42's Nightjar fork (gyroscope mapping)
 
 Nightjar's per-controller gyroscope mapping, the Flydigi Apex 4 and Vader 4 Pro preset

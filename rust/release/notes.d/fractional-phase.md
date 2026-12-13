@@ -1,0 +1,1 @@
+- Fixed a recurring hitch when streaming a 120 fps game at 60 fps to a fixed 120 Hz screen. Rubylight now stops repeating a capture timing adjustment that leaves the frame in the same position relative to the next refresh.
