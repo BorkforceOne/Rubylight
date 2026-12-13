@@ -24,6 +24,8 @@
   let loadError = $state('');
   /** Why this PC offers no Sleep PC; null when it does. */
   let sleepUnavailable = $state<string | null>(null);
+  /** Why this PC offers no Hibernate PC; null when it does. */
+  let hibernateUnavailable = $state<string | null>(null);
   let editing = $state<string | null>(null);
   let editorDirty = $state(false);
   let editorSaving = $state(false);
@@ -85,6 +87,7 @@
       knownDevices = new Set(list.map(client => client.uuid));
       clients = list;
       sleepUnavailable = result.sleep_unavailable ?? null;
+      hibernateUnavailable = result.hibernate_unavailable ?? null;
       loadError = '';
       // A device removed elsewhere closes its editor, unless it holds unsaved changes.
       if (editing && !editorDirty && !list.some((client) => client.uuid === editing)) closeEditor();
@@ -338,7 +341,7 @@
             </div>
           </div>
           {#if open}
-            <DeviceEditor {client} {sleepUnavailable} bind:dirty={editorDirty} bind:saving={editorSaving} disabled={busy !== ''} onsaved={load} />
+            <DeviceEditor {client} {sleepUnavailable} {hibernateUnavailable} bind:dirty={editorDirty} bind:saving={editorSaving} disabled={busy !== ''} onsaved={load} />
           {/if}
         </li>
       {/each}

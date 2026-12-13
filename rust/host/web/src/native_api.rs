@@ -245,6 +245,10 @@ pub fn router() -> Router<Shared> {
             &path("/power/shutdown"),
             post(power::shutdown).fallback(unknown),
         )
+        .route(
+            &path("/power/hibernate"),
+            post(power::hibernate).fallback(unknown),
+        )
         .route(&path("/update"), get(power::update).fallback(unknown))
         .route(
             &path("/update/install"),
@@ -560,6 +564,12 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::STREAM_DOCTOR_V2))
         // Physical monitor privacy curtain read/toggle, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
+        // While full hibernation (S4 + full hiberfile) is enabled on this PC.
+        .chain(
+            h.power
+                .hibernate_supported()
+                .then_some(feature::POWER_HIBERNATE),
+        )
         // While this host can run Nucleus Co-op sessions.
         .chain(coop.then_some(feature::COOP))
         // Where the host installs its own updates; installing needs Host control.
@@ -584,6 +594,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             coop_join: client.allows_coop_join(),
             restart_shutdown: client.allows_restart_shutdown(),
             pairing_approve: client.allows_pairing_approve(),
+            sleep: client.allows_sleep(),
         },
     }
 }

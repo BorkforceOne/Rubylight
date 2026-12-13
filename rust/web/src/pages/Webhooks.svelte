@@ -21,6 +21,7 @@
     'session.ended': 'A stream ended',
     'power.restart': 'A device restarted the PC',
     'power.shutdown': 'A device shut down the PC',
+    'power.hibernate': 'A device hibernated the PC',
     'update.started': 'A device started an update',
   };
 

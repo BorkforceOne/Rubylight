@@ -57,20 +57,23 @@ pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) 
     Ok(json(StatusCode::OK, &power))
 }
 fn offer(h: &Shared, client: &Client, local: IpAddr) -> Power {
-    let offer = h.power.power_tokens.lock().unwrap().offer(
+    let hibernate_unavailable = h.power.hibernate_unavailable();
+    let offer = h.power.power_tokens.lock().unwrap().offer_actions(
         &authority(client),
+        hibernate_unavailable.as_deref(),
         || idle_or_busy(h),
         Instant::now(),
         power_action::os_random,
     );
-    let availability = || Availability {
-        available: offer.reason.is_none(),
-        reason: offer.reason.clone(),
+    let to_avail = |reason: &Option<String>| Availability {
+        available: reason.is_none(),
+        reason: reason.clone(),
     };
     let refusal = h.power.last_refusal(&client.uuid, Instant::now());
     Power {
-        restart: availability(),
-        shutdown: availability(),
+        restart: to_avail(&offer.restart_shutdown_reason),
+        shutdown: to_avail(&offer.restart_shutdown_reason),
+        hibernate: to_avail(&offer.hibernate_reason),
         token: offer.token.clone(),
         token_lifetime_s: power_action::TOKEN_LIFETIME.as_secs() as u32,
         wake_from_off: wake_from_off(h, local),
@@ -107,6 +110,14 @@ pub async fn shutdown(
     request: Request,
 ) -> Reply {
     power(h, c, end, request, Action::Shutdown).await
+}
+pub async fn hibernate(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    Extension(end): Extension<ConnectionEnd>,
+    request: Request,
+) -> Reply {
+    power(h, c, end, request, Action::Hibernate).await
 }
 async fn power(
     h: Shared,
@@ -171,8 +182,13 @@ fn power_blocking(
             return;
         }
     };
-    let decision = h.power.power_tokens.lock().unwrap().power(
+    let hibernate_unavailable = (action == Action::Hibernate)
+        .then(|| h.power.hibernate_unavailable())
+        .flatten();
+    let decision = h.power.power_tokens.lock().unwrap().power_action(
+        action,
         &authority(&client),
+        hibernate_unavailable.as_deref(),
         token,
         || idle_or_busy(h),
         Instant::now(),
@@ -181,7 +197,10 @@ fn power_blocking(
         Ok(gate) => gate,
         Err(refusal) => {
             let failure = match refusal {
-                Refused::NotAllowed => permission_required("Restart and shut down PC"),
+                Refused::NotAllowed => permission_required(action.permission_label()),
+                Refused::Unavailable(reason) => {
+                    Failure::new(ErrorCode::TemporarilyUnavailable, format!("{reason}."))
+                }
                 Refused::Busy(busy) => Failure::new(ErrorCode::HostInUse, busy.message()),
                 Refused::Token => Failure::new(ErrorCode::TokenExpired, TOKEN_EXPIRED),
             };
@@ -217,12 +236,12 @@ fn power_blocking(
         return;
     }
     // A grant revoked meanwhile is obeyed.
-    if !caller(h, connection).is_ok_and(|c| c.uuid == client.uuid && c.allows_restart_shutdown()) {
+    if !caller(h, connection)
+        .is_ok_and(|c| c.uuid == client.uuid && action.allowed_by(&authority(&c)))
+    {
         tracing::warn!(what, client = name, %peer, "power: the grant was revoked; not going ahead");
-        h.power.set_last_refusal(
-            &client.uuid,
-            Some(power_action::RESTART_SHUTDOWN_OFF.into()),
-        );
+        h.power
+            .set_last_refusal(&client.uuid, Some(action.off_message().into()));
         return;
     }
     // A browser guest or a controller session doesn't wait for the gate.

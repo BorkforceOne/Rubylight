@@ -54,13 +54,14 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     v
                 })
                 .collect();
-            // Sleep PC is the PC's: the console shows why it is unavailable
-            // instead of the device's toggle.
+            // Sleep/Hibernate PC are the PC's: the console shows why Sleep is unavailable
+            // and still exposes the allow_sleep grant whenever Hibernate is available.
             json!({
                 "status": true,
                 "clients": clients,
                 "named_certs": clients,
                 "sleep_unavailable": h.power.unavailable(),
+                "hibernate_unavailable": h.power.hibernate_unavailable(),
             })
         }
         ("POST", "/api/clients/unpair") => {

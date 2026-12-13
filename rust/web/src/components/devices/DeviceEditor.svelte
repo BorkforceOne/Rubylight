@@ -34,6 +34,7 @@
   let {
     client,
     sleepUnavailable = null,
+    hibernateUnavailable = null,
     dirty = $bindable(false),
     saving = $bindable(false),
     disabled = false,
@@ -42,6 +43,8 @@
     client: Client;
     /** Why this PC offers no Sleep PC; null when it does. */
     sleepUnavailable?: string | null;
+    /** Why this PC offers no Hibernate PC; null when it does. */
+    hibernateUnavailable?: string | null;
     dirty?: boolean;
     saving?: boolean;
     disabled?: boolean;
@@ -339,7 +342,7 @@
       Host control, Sleep PC, USB, Approve new devices (for later devices), File transfer and Restart and shut down PC are granted on their own, never with Everything.
     </p>
     <details bind:open={permissionsOpen}><summary>Custom permissions</summary>
-      <DevicePermissions bind:draft {sleepUnavailable} />
+      <DevicePermissions bind:draft {sleepUnavailable} {hibernateUnavailable} />
     </details>
   </section>
 

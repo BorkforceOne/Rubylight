@@ -26,6 +26,7 @@ async fn an_unpaired_request_gets_403_not_paired_on_every_endpoint() {
         ("GET", "/power"),
         ("POST", "/power/restart"),
         ("POST", "/power/shutdown"),
+        ("POST", "/power/hibernate"),
         ("GET", "/update"),
         ("POST", "/update/install"),
         ("GET", "/folders"),

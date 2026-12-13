@@ -434,6 +434,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::PcRestart | Feature::PcShutdown => {
             Unsupported(Some(Reason::RestartShutdownPermission))
         }
+        // Hibernate is only offered when the test backend reports S4 + full hiberfile.
+        Feature::PcHibernate => Unsupported(None),
         Feature::PairingApprove => Unsupported(Some(Reason::PairingApprovePermission)),
         // Update installation requires Host control, which this client lacks.
         Feature::HostUpdate => Unsupported(None),

@@ -28,6 +28,7 @@ pub const EVENTS: &[&str] = &[
     "session.ended",
     "power.restart",
     "power.shutdown",
+    "power.hibernate",
     "update.started",
 ];
 pub const HEADER_EVENT: &str = "X-Rubylight-Event";

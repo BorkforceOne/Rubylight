@@ -74,7 +74,7 @@ Create the administrator account when asked; the first account must be created o
 & "C:\Program Files\Rubylight\butterpollo.exe" --creds NAME PASSWORD
 ```
 
-Use a password of at least 8 characters. Browsers that are signed in must sign in again. A host upgraded from Butterpollo keeps its original install folder.
+Use a password of at least 8 characters. This minimum applies even when console access is limited to this PC (`origin_web_ui_allowed = pc`), so widening console access to the local network or internet later cannot leave a weak password in place. Browsers that are signed in must sign in again. A host upgraded from Butterpollo keeps its original install folder.
 
 **Home** starts with pairing: until a device is paired it shows the QR code and the PIN entry side by side, with **Connection help**. After that it shows whether the PC is ready to play, where to start a game (open Nightjar or Moonlight on the device and choose this PC), the current stream and your games. **PC details** opens the checks of the video encoder, virtual display, audio, screen capture and wake from a device; a check that fails shows without it. An encoder and an active monitor are enough for a first desktop stream; a virtual display showing **Off** is normal when you stream a monitor.
 

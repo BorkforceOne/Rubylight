@@ -58,7 +58,11 @@ impl Backend for Native {
         butterpollo_win_io::power::suspend()
     }
     fn power_off(&self, action: Action) -> Result<()> {
-        butterpollo_win_io::power::power_off(action == Action::Restart)
+        match action {
+            Action::Restart => butterpollo_win_io::power::power_off(true),
+            Action::Shutdown => butterpollo_win_io::power::power_off(false),
+            Action::Hibernate => butterpollo_win_io::power::hibernate(),
+        }
     }
     fn native(&self) -> bool {
         true
@@ -102,6 +106,13 @@ fn unavailable(states: &Result<SleepStates>) -> Option<String> {
         Err(error) => Some(format!("{error:#}")),
     }
 }
+/// Why Hibernate PC is unavailable, `None` on a PC with S4 and a full hibernation file.
+fn hibernate_unavailable(states: &Result<SleepStates>) -> Option<String> {
+    match states {
+        Ok(states) => states.hibernate_unavailable().map(str::to_owned),
+        Err(error) => Some(format!("{error:#}")),
+    }
+}
 
 pub struct PowerActions {
     tokens: Mutex<Tokens>,
@@ -134,16 +145,34 @@ impl PowerActions {
     pub fn unavailable(&self) -> Option<String> {
         unavailable(&self.backend().states())
     }
-    /// Once at startup: whether Sleep PC is available, and why not.
+    /// Native `power.hibernate`: only a PC with S4 and a full hibernation file.
+    pub fn hibernate_supported(&self) -> bool {
+        self.hibernate_unavailable().is_none()
+    }
+    /// Why Hibernate PC is unavailable here; `None` when it is.
+    pub fn hibernate_unavailable(&self) -> Option<String> {
+        hibernate_unavailable(&self.backend().states())
+    }
+    /// Once at startup: whether Sleep PC and Hibernate PC are available, and why not.
     pub fn log_availability(&self) {
         match self.backend().states() {
-            Err(error) => tracing::warn!("Sleep PC is unavailable: {error:#}"),
-            Ok(states) => match states.unavailable() {
-                Some(reason) => {
-                    tracing::info!(states = %states.describe(), "Sleep PC is unavailable: {reason}")
+            Err(error) => tracing::warn!("Sleep/Hibernate PC unavailable: {error:#}"),
+            Ok(states) => {
+                match states.unavailable() {
+                    Some(reason) => {
+                        tracing::info!(states = %states.describe(), "Sleep PC is unavailable: {reason}")
+                    }
+                    None => tracing::info!(states = %states.describe(), "Sleep PC is available"),
                 }
-                None => tracing::info!(states = %states.describe(), "Sleep PC is available"),
-            },
+                match states.hibernate_unavailable() {
+                    Some(reason) => {
+                        tracing::info!(states = %states.describe(), "Hibernate PC is unavailable: {reason}")
+                    }
+                    None => {
+                        tracing::info!(states = %states.describe(), "Hibernate PC is available")
+                    }
+                }
+            }
         }
     }
     /// Why `uuid`'s last accepted restart or shutdown did not happen, for
