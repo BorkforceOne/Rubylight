@@ -2,7 +2,7 @@ import copy, csv, json, pathlib, tempfile, unittest
 from unittest.mock import Mock, patch
 from soak_result import audio_windows, fault_outcome, load_limit, resource_growth, video_windows
 try:
-    from soak import cases, gpu_load_command, hdr_skip_reason, login_host, main
+    from soak import cases, gpu_load_command, hdr_skip_reason, login_host, main, soak_status
     from e2e_host import stage_fault_host
     import requests
 except ModuleNotFoundError as exc:
@@ -14,6 +14,12 @@ except ModuleNotFoundError as exc:
 
 
 class SoakMeasurements(unittest.TestCase):
+    def test_only_a_gpu_hang_stops_the_hardware_batch(self):
+        self.assertEqual(soak_status(dict(passed=False, gpu_hang='encoder stalled')), ('HANG', 3))
+        self.assertEqual(soak_status(dict(passed=False)), ('FAIL', 1))
+        self.assertEqual(soak_status(dict(passed=False, limited='decoder starved')), ('LIMITED', 0))
+        self.assertEqual(soak_status(dict(passed=True)), ('PASS', 0))
+
     def test_restarted_host_uses_fresh_session_and_tokens(self):
         with requests.Session() as admin:
             admin.trust_env = False

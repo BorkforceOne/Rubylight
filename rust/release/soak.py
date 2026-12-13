@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import requests, urllib3
 from e2e_host import INSTALLED_LOG, installed_idle, prepare, receiver_environment, stage_fault_host
 from e2e_result import evaluate
-from gpu_hang import Guard
+from gpu_hang import EXIT_GPU_HANG, Guard
 from soak_result import audio_windows, fault_outcome, load_limit, resource_growth, video_windows
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -29,6 +29,17 @@ def hdr_skip_reason(case, display):
 class GpuHang(RuntimeError):
     """The video engine hung (gpu_hang.py): the soak stops instead of running
     its remaining cases on a GPU that Windows is resetting."""
+
+
+def soak_status(report):
+    # tools/hw/run.py stops the whole batch only on the dedicated hang code.
+    if report.get('gpu_hang'):
+        return 'HANG', EXIT_GPU_HANG
+    if report['passed']:
+        return 'PASS', 0
+    if report.get('limited'):
+        return 'LIMITED', 0
+    return 'FAIL', 1
 
 
 def write(path, value):
@@ -509,9 +520,9 @@ def main():
         if complete and not report['passed'] and all(r['passed'] or r.get('limited') for r in report['results']):
             report['limited'] = next(r['limited'] for r in report['results'] if r.get('limited'))
         write(run / 'result.json', report)
-    status = 'PASS' if report['passed'] else 'LIMITED' if report.get('limited') else 'FAIL'
+    status, code = soak_status(report)
     print(f"{status}: {run / 'result.json'}", flush=True)
-    return 0 if report['passed'] or report.get('limited') else 1
+    return code
 
 
 if __name__ == '__main__':
