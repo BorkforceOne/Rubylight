@@ -362,9 +362,9 @@ fn restore_mode_rate_with(
     let current = mode(&monitor.display_name)?;
     let refresh = Topology::query()?.refresh(identity)?;
     if (current.dmPelsWidth, current.dmPelsHeight) == (applied.0, applied.1)
-        && refresh.0 == applied.2
+        && butterpollo_media_policy::display_policy::refresh_matches_exact(refresh.0, applied.2)
     {
-        Topology::set_mode_rate(
+        Topology::set_mode_rate_exact(
             identity,
             previous.0,
             previous.1,

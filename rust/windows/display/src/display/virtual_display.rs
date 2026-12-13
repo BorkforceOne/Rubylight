@@ -2,8 +2,9 @@
 //! heartbeats.
 
 use super::modes::{
-    ModeOutcome, Timing, current_timing, format_timing, lists_rate, mode_outcome, offered_rates,
-    refresh_retry, supported_modes, timing_drifted, timing_matches,
+    ModeOutcome, Timing, current_timing, format_timing, lists_rate, mode_outcome,
+    mode_outcome_exact, offered_rates, refresh_retry, supported_modes, timing_drifted,
+    timing_matches, timing_matches_exact,
 };
 use super::rubylight_vdd::{self, Control};
 use super::topology::{Route, activate_target, is_rubylight_monitor, is_virtual_monitor};
@@ -19,9 +20,11 @@ pub use driver::{
 use driver::{apply_render_adapter, reresolve_render_adapter};
 pub use lease::joinable_mode;
 use lease::reshape;
-pub(super) use lease::{DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease};
+pub(super) use lease::{
+    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, retime_lease_exclusive,
+};
 #[cfg(test)]
-use lease::{Leases, join, joined_lease, lease, lease_or_join, take_name};
+use lease::{Leases, join, joined_lease, lease, lease_or_join, retime, take_name};
 use presence::{
     Heartbeat, cloned_with_physical, connected, heartbeat, lease_exists, listed, listed_by_path,
     not_active, retry_busy, still_duplicated, wait_for_monitor, wait_listed,
@@ -427,17 +430,39 @@ impl VirtualDisplay {
     /// continues at the display's mode and its card reports the difference.
     /// Returns whether Windows shows the mode.
     pub(super) fn apply_mode(&self, stage: &str) -> bool {
+        self.apply_mode_with(stage, false)
+    }
+    /// Like [`Self::apply_mode`], but requires exact refresh matching (e.g. for
+    /// switching between fractional and integer rates or rolling back a retime).
+    pub(super) fn apply_mode_exact(&self, stage: &str) -> bool {
+        self.apply_mode_with(stage, true)
+    }
+    fn apply_mode_with(&self, stage: &str, exact: bool) -> bool {
         let (width, height, rate) = self.mode;
-        let result = Topology::set_mode_rate(
-            &self.name,
-            width,
-            height,
-            butterpollo_media_policy::framegen::Rate(rate),
-        );
+        let result = if exact {
+            Topology::set_mode_rate_exact(
+                &self.name,
+                width,
+                height,
+                butterpollo_media_policy::framegen::Rate(rate),
+            )
+        } else {
+            Topology::set_mode_rate(
+                &self.name,
+                width,
+                height,
+                butterpollo_media_policy::framegen::Rate(rate),
+            )
+        };
         let actual = current_timing(&self.name);
         let requested = format_timing(self.mode);
         let mut size_applied = true;
-        let applied = match mode_outcome(self.mode, actual.as_ref().ok().copied()) {
+        let outcome = if exact {
+            mode_outcome_exact(self.mode, actual.as_ref().ok().copied())
+        } else {
+            mode_outcome(self.mode, actual.as_ref().ok().copied())
+        };
+        let applied = match outcome {
             // Applied tolerates rational rates: log what Windows shows.
             ModeOutcome::Applied => {
                 tracing::info!(
@@ -465,7 +490,7 @@ impl VirtualDisplay {
                     !matches!(outcome, ModeOutcome::Kept((w, h, _)) if (w, h) == (width, height));
                 size_applied = !wrong_size;
                 let mut fell_back = false;
-                if let Some(fallback) = refresh_retry(self.mode, &outcome, &offered) {
+                if !exact && let Some(fallback) = refresh_retry(self.mode, &outcome, &offered) {
                     let retried = Topology::set_mode_rate(
                         &self.name,
                         width,
@@ -742,14 +767,17 @@ fn ensure_applied_mode_offered(display: &mut impl lease::SharedDisplay) -> bool 
     if display.offered().contains(&mode) {
         return true;
     }
-    if lists_rate(&display.listed_rates(), mode.2) {
+    // Only skip offering via whole-Hz GDI listing for integer rates: an integer
+    // 60/120 Hz mode must not satisfy 59.94/119.88 Hz, and a GDI floor (59 Hz)
+    // cannot distinguish exact fractional rates.
+    if mode.2.is_multiple_of(1000) && lists_rate(&display.listed_rates(), mode.2) {
         display.offered().push(mode);
         return true;
     }
     if !display.offer_mode() {
         return false;
     }
-    display.offered().push(mode);
+    lease::record_offered(display, mode);
     wait_listed(
         || lists_rate(&display.listed_rates(), mode.2),
         MODE_LIST_WAIT,
@@ -837,6 +865,23 @@ mod offered_mode_tests {
         };
         assert!(ensure_applied_mode_offered(&mut matching));
         assert_eq!(matching.offers.get(), 0);
+
+        // Fractional 59.94 / 119.88 Hz must still be offered even when integer
+        // [60, 120] is already listed, pruning higher rates from `offered`.
+        for (rate, expected_gdi) in [(59_940, 59), (119_880, 119)] {
+            let mut fractional = MockDisplay {
+                created: (3840, 2160, 120_000),
+                mode: (3840, 2160, rate),
+                offered: vec![(3840, 2160, 120_000)],
+                listed: RefCell::new(vec![60, 120]),
+                offers: Cell::new(0),
+            };
+            assert!(ensure_applied_mode_offered(&mut fractional));
+            assert_eq!(fractional.offers.get(), 1);
+            assert!(fractional.offered.contains(&(3840, 2160, rate)));
+            assert!(!fractional.offered.contains(&(3840, 2160, 120_000)));
+            assert!(fractional.listed.borrow().contains(&expected_gdi));
+        }
     }
 }
 

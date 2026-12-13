@@ -80,6 +80,11 @@ pub(in crate::display) trait SharedDisplay {
     fn listed_rates(&self) -> Vec<u32>;
     /// Set that mode in Windows; whether Windows shows it.
     fn apply(&self, stage: &str) -> bool;
+    /// Set that mode in Windows using exact refresh matching (e.g. fractional
+    /// refinement `120.00 -> 119.88` or returning `119.88 -> 120.00`).
+    fn apply_exact(&self, stage: &str) -> bool {
+        self.apply(stage)
+    }
     /// That mode's size, when Windows showed it after it was last set.
     fn applied_size(&self) -> Option<(u32, u32)>;
     /// Its monitor, switched back on when Windows left it off.
@@ -109,6 +114,9 @@ impl SharedDisplay for VirtualDisplay {
     }
     fn apply(&self, stage: &str) -> bool {
         self.apply_mode(stage)
+    }
+    fn apply_exact(&self, stage: &str) -> bool {
+        self.apply_mode_exact(stage)
     }
     fn applied_size(&self) -> Option<(u32, u32)> {
         VirtualDisplay::applied_size(self)
@@ -178,6 +186,15 @@ pub(in crate::display) fn joined_monitor(
     }
     Ok(monitor)
 }
+/// Record `mode` as offered on the driver, pruning any previously offered higher
+/// rates at the same resolution to mirror `rubylight_vdisplay_proto::modes::union_history`.
+pub(super) fn record_offered(display: &mut impl SharedDisplay, mode: Timing) {
+    let offered = display.offered();
+    offered.retain(|&(w, h, r)| (w, h) != (mode.0, mode.1) || r <= mode.2);
+    if !offered.contains(&mode) {
+        offered.push(mode);
+    }
+}
 /// Raise a leased display's refresh in place for a stream that asks for more
 /// than its launch did, keeping the display and what runs on it ([`raise`]).
 /// A shared display too: a faster refresh serves the streams on it.
@@ -186,6 +203,44 @@ pub(in crate::display) fn raise_lease(
     rate: u32,
 ) -> Option<u32> {
     raise(&mut *crate::lock_unpoisoned(display), rate)
+}
+/// Retime a leased virtual display in place to `rate` (millihertz), allowing
+/// downward fractional refinements (`120.00 -> 119.88`, `60.00 -> 59.94`) only
+/// when this lease is the sole owner of the display. When another stream shares
+/// the lease, falls back to monotonic [`raise_lease`] so the other stream is
+/// never slowed down. Serializes ownership with [`DISPLAYS`] before locking the
+/// display so a concurrent join waits for the retime to finish.
+pub(in crate::display) fn retime_lease_exclusive(display: &DisplayLease, rate: u32) -> Option<u32> {
+    let displays = crate::lock_unpoisoned(&DISPLAYS);
+    if std::sync::Arc::strong_count(display) > 1 {
+        drop(displays);
+        return raise_lease(display, rate);
+    }
+    let mut locked = crate::lock_unpoisoned(display);
+    drop(displays);
+    retime(&mut *locked, rate)
+}
+/// Retime an exclusively owned display in place to `rate` (millihertz): no-op
+/// when already within exact tolerance, delegates upward moves to [`raise`],
+/// and offers + applies exact downward moves with full driver rollback on
+/// refusal.
+pub(super) fn retime(display: &mut impl SharedDisplay, rate: u32) -> Option<u32> {
+    let (_, previous) = display.modes();
+    if timing_matches_exact(previous, (previous.0, previous.1, rate)) {
+        return Some(previous.2);
+    }
+    if rate > previous.2 {
+        return raise(display, rate);
+    }
+    display.set_mode((previous.0, previous.1, rate));
+    let (listed, _) = offer_listed(display, None);
+    if listed && display.apply_exact("stream request") {
+        return Some(rate);
+    }
+    display.set_mode(previous);
+    let _ = offer_listed(display, None);
+    display.apply_exact("stream retime refused");
+    None
 }
 /// Raise the refresh in place toward `rate`: the refresh (millihertz)
 /// the display has now, or None when Windows refused every rate above the
@@ -197,9 +252,18 @@ fn raise(display: &mut impl SharedDisplay, rate: u32) -> Option<u32> {
     if rate <= previous.2 {
         return Some(previous.2);
     }
+    // Leaving a fractional mode for an integer one (e.g. 119.88 -> 120.00) must
+    // use exact matching so Windows actually commits the integer timing.
+    let exact = !previous.2.is_multiple_of(1000);
     display.set_mode((previous.0, previous.1, rate));
     let (listed, listed_hz) = offer_listed(display, None);
-    if listed && display.apply("stream request") {
+    if listed
+        && (if exact {
+            display.apply_exact("stream request")
+        } else {
+            display.apply("stream request")
+        })
+    {
         return Some(rate);
     }
     let mut fallbacks: Vec<u32> = listed_hz
@@ -211,12 +275,21 @@ fn raise(display: &mut impl SharedDisplay, rate: u32) -> Option<u32> {
     fallbacks.dedup();
     for candidate in fallbacks {
         display.set_mode((previous.0, previous.1, candidate));
-        if display.apply("stream request") {
+        let applied = if exact {
+            display.apply_exact("stream request")
+        } else {
+            display.apply("stream request")
+        };
+        if applied {
             return Some(candidate);
         }
     }
     display.set_mode(previous);
-    display.apply("stream raise refused");
+    if exact {
+        display.apply_exact("stream raise refused");
+    } else {
+        display.apply("stream raise refused");
+    }
     None
 }
 /// Give the display another size at its refresh in place, for a stream that
@@ -253,8 +326,8 @@ fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> 
     let (_, mode) = display.modes();
     let repeated = display.offered().contains(&mode);
     let accepted = display.offer_mode();
-    if accepted && !repeated {
-        display.offered().push(mode);
+    if accepted {
+        record_offered(display, mode);
     }
     let display = &*display;
     let turn = turn_from.is_some();

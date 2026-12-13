@@ -377,7 +377,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                         if !restore_mode_needed(entry.mode_rate_requested, now, applied, previous) {
                             return Ok(());
                         }
-                        crate::display::Topology::set_mode_rate(
+                        crate::display::Topology::set_mode_rate_exact(
                             id,
                             previous.0,
                             previous.1,
@@ -563,7 +563,7 @@ pub(super) fn restore_mode_needed(
     previous: Mode,
 ) -> bool {
     let size = |mode: Mode| (mode.0, mode.1);
-    let rate_matches = |a: u32, b: u32| a.abs_diff(b) <= 100;
+    let rate_matches = butterpollo_media_policy::display_policy::refresh_matches_exact;
     let mode_matches = |a: Mode, b: Mode| size(a) == size(b) && rate_matches(a.2, b.2);
     mode_matches(current, applied)
         || (requested

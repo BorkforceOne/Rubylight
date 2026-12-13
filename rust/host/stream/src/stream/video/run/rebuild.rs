@@ -122,7 +122,6 @@ fn follow_rate_change(
     stream: &butterpollo_media_policy::rtsp::Negotiated,
 ) {
     use butterpollo_media_policy::framegen::{Policy, Rate};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     let s = thread.s;
     if s.launch.nucleus.is_some() || prepared.is_game_window() {
@@ -228,46 +227,42 @@ fn follow_rate_change(
 
     if is_virtual && !prepared.has_monitor_override() && prepared.active_streams() <= 1 {
         let (width, height) = stream.display_size();
+        let request = butterpollo_media_policy::display_policy::display_request_rate(
+            runtime_config,
+            width,
+            height,
+            framegen.display_rate,
+            stream.hdr,
+            true,
+        )
+        .ok();
         let target_rate = if device_mode.is_some() {
             framegen.display_rate
         } else {
-            butterpollo_media_policy::display_policy::display_request_rate(
-                runtime_config,
-                width,
-                height,
-                framegen.display_rate,
-                stream.hdr,
-                true,
-            )
-            .ok()
-            .and_then(|request| request.refresh)
-            .map_or(framegen.display_rate, Rate)
+            request
+                .as_ref()
+                .and_then(|request| request.refresh)
+                .map_or(framegen.display_rate, Rate)
         };
-        static RETIME_GEN: AtomicU64 = AtomicU64::new(0);
-        let gen_token = RETIME_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+        let requested_hdr = request.and_then(|request| request.hdr);
+        let gen_token = prepared.next_live_retime_gen();
+        let display = Arc::clone(prepared);
+        let stream_rate = stream.fps_millihz();
         let client_name = s.launch.client.name.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("retime-display".into())
             .spawn(move || {
-                if RETIME_GEN.load(Ordering::Acquire) != gen_token {
+                if display.live_retime_gen() != gen_token {
                     return;
                 }
-                let result = butterpollo_win_io::input::on_input_desktop(|| {
-                    butterpollo_win_display::display::Topology::set_mode_rate(
-                        &output,
-                        width,
-                        height,
-                        target_rate,
-                    )
+                let applied = butterpollo_win_io::input::on_input_desktop(|| {
+                    display.retime_virtual_live(target_rate, stream_rate, requested_hdr)
                 });
-                if let Err(error) = result {
+                if applied.is_none() {
                     tracing::warn!(
                         client = %client_name,
                         output = %output,
-                        width,
-                        height,
                         rate = ?target_rate.rational(),
-                        error = %format!("{error:#}"),
                         "virtual display refresh could not follow live FPS change"
                     );
                 }

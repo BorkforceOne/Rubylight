@@ -1,6 +1,8 @@
 //! Display identities, topology queries, and desktop route changes.
 
-use super::modes::{apply_mode_with, timing_matches};
+use super::modes::{
+    apply_mode_with, gdi_fallback_candidates, timing_matches, timing_matches_exact,
+};
 pub use super::monitor::Monitor;
 use super::*;
 
@@ -306,6 +308,27 @@ impl Topology {
         height: u32,
         rate: butterpollo_media_policy::framegen::Rate,
     ) -> Result<()> {
+        Self::set_mode_rate_with(name, width, height, rate, false)
+    }
+    /// Set a display's exact mode and refresh (symmetric
+    /// [`timing_matches_exact`] check), used for restoring recorded timings and
+    /// switching owned virtual displays cleanly between fractional and integer
+    /// rates (`59.940 <-> 60.000`, `119.880 <-> 120.000`).
+    pub fn set_mode_rate_exact(
+        name: &str,
+        width: u32,
+        height: u32,
+        rate: butterpollo_media_policy::framegen::Rate,
+    ) -> Result<()> {
+        Self::set_mode_rate_with(name, width, height, rate, true)
+    }
+    fn set_mode_rate_with(
+        name: &str,
+        width: u32,
+        height: u32,
+        rate: butterpollo_media_policy::framegen::Rate,
+        exact: bool,
+    ) -> Result<()> {
         if width == 0 || height == 0 || rate.0 == 0 {
             bail!("invalid display mode");
         }
@@ -320,10 +343,13 @@ impl Topology {
         let applied = || -> Result<bool> {
             let current = mode(&monitor.display_name)?;
             let actual = Self::query()?.refresh(&monitor.device_id)?;
-            Ok(timing_matches(
-                (width, height, rate.0),
-                (current.dmPelsWidth, current.dmPelsHeight, actual.0),
-            ))
+            let requested = (width, height, rate.0);
+            let shown = (current.dmPelsWidth, current.dmPelsHeight, actual.0);
+            Ok(if exact {
+                timing_matches_exact(requested, shown)
+            } else {
+                timing_matches(requested, shown)
+            })
         };
         if applied()? {
             return Ok(());
@@ -350,34 +376,68 @@ impl Topology {
                 path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
             }
         }
-        topology.restore()?;
-        super::end_trace::committed("mode", false);
-        if applied()? {
-            return Ok(());
-        }
-        // Windows reported success with another refresh rate: a TV whose native
-        // timing is 4K60 turns 1080p120 into 60 Hz, and a 240 Hz monitor can
-        // fall back to its 120 Hz default. The mode list applies the rate.
-        let hz = rate.0.saturating_add(500) / 1000;
-        tracing::debug!(output = %monitor.display_name, hz, "display rate applied through the mode list");
-        let mut next = mode(&monitor.display_name)?;
-        next.dmPelsWidth = width;
-        next.dmPelsHeight = height;
-        next.dmDisplayFrequency = hz;
-        next.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-        apply_mode_with(&monitor.display_name, &next, CDS_TYPE(0))?;
-        super::end_trace::committed("mode from the mode list", false);
-        if !applied()? {
-            let current = mode(&monitor.display_name)?;
-            bail!(
-                "display kept {}x{}@{} instead of {width}x{height}@{:.3}",
-                current.dmPelsWidth,
-                current.dmPelsHeight,
-                current.dmDisplayFrequency,
-                f64::from(rate.0) / 1000.
+        let ccd_result = topology.restore();
+        if ccd_result.is_ok() {
+            super::end_trace::committed("mode", false);
+            if applied()? {
+                return Ok(());
+            }
+        } else if let Err(error) = &ccd_result {
+            tracing::debug!(
+                output = %monitor.display_name,
+                requested = %super::modes::format_timing((width, height, rate.0)),
+                error = %format!("{error:#}"),
+                "SetDisplayConfig did not apply display rate; trying GDI mode list"
             );
         }
-        Ok(())
+        // Windows reported success with another refresh rate (or rejected the
+        // rational target timing): a TV whose native timing is 4K60 turns
+        // 1080p120 into 60 Hz, a 240 Hz monitor can fall back to 120 Hz, and
+        // fractional NTSC modes (59.94 / 119.88) are listed under truncated GDI
+        // labels (59 / 119). Try each GDI candidate and verify CCD readback.
+        let mut last_gdi_error = None;
+        for hz in gdi_fallback_candidates(rate.0) {
+            tracing::debug!(output = %monitor.display_name, hz, "display rate applied through the mode list");
+            let mut next = mode(&monitor.display_name)?;
+            next.dmPelsWidth = width;
+            next.dmPelsHeight = height;
+            next.dmDisplayFrequency = hz;
+            next.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+            match apply_mode_with(&monitor.display_name, &next, CDS_TYPE(0)) {
+                Ok(()) => {
+                    super::end_trace::committed("mode from the mode list", false);
+                    if applied()? {
+                        return Ok(());
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(
+                        output = %monitor.display_name,
+                        hz,
+                        error = %format!("{error:#}"),
+                        "GDI fallback candidate did not apply"
+                    );
+                    last_gdi_error = Some(error);
+                }
+            }
+        }
+        if let Err(ccd_error) = ccd_result
+            && last_gdi_error.is_some()
+        {
+            return Err(ccd_error);
+        }
+        let current = mode(&monitor.display_name)?;
+        let actual_mhz = Self::query()
+            .and_then(|t| t.refresh(&monitor.device_id))
+            .map(|r| r.0)
+            .unwrap_or_else(|_| current.dmDisplayFrequency.saturating_mul(1000));
+        bail!(
+            "display kept {}x{}@{:.3} instead of {width}x{height}@{:.3}",
+            current.dmPelsWidth,
+            current.dmPelsHeight,
+            f64::from(actual_mhz) / 1000.,
+            f64::from(rate.0) / 1000.
+        );
     }
     pub fn monitors(&self) -> Vec<Monitor> {
         self.monitors_filtered(false, true)

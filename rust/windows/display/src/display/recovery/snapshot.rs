@@ -287,7 +287,7 @@ impl Snapshot {
                     "mode {}x{}@{:.3}",
                     n.mode.width, n.mode.height, n.mode.refresh_hz
                 ),
-                Topology::set_mode_rate(
+                Topology::set_mode_rate_exact(
                     &m.display_name,
                     n.mode.width,
                     n.mode.height,
@@ -360,7 +360,7 @@ impl Snapshot {
             if mode_failures.contains(&n.device_id) {
                 continue;
             }
-            if let Err(error) = Topology::set_mode_rate(
+            if let Err(error) = Topology::set_mode_rate_exact(
                 &n.device_id,
                 n.mode.width,
                 n.mode.height,

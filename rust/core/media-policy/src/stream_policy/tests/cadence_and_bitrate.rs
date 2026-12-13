@@ -541,6 +541,27 @@ fn a_stream_runs_at_the_rate_its_request_asks_for() {
     let mut explicit = Negotiated::from_sdp(b"a=x-nv-video[0].maxFPS:59940\n").unwrap();
     apply(&mut explicit, 60_000, &Config::default());
     assert_eq!(explicit.fps_millihz(), 59_940);
+    // Even with `limit_framerate=true`, RTSP fractional refinement of the integer
+    // launch rate (e.g. 60 -> 59.94, 120 -> 119.88) is preserved while genuine
+    // rate jumps (e.g. 60 -> 119.88) are still clamped to the launch rate.
+    for (launch, sdp_x100, expected) in [
+        (60_000, 5994, 59_940),
+        (120_000, 11988, 119_880),
+        (24_000, 2398, 23_980),
+        (60_000, 11988, 60_000),
+    ] {
+        let sdp = format!(
+            "a=x-nv-video[0].maxFPS:{}\na=x-nv-video[0].clientRefreshRateX100:{sdp_x100}\n",
+            (sdp_x100 + 50) / 100
+        );
+        let mut refined = Negotiated::from_sdp(sdp.as_bytes()).unwrap();
+        apply(&mut refined, launch, &limited);
+        assert_eq!(
+            refined.fps_millihz(),
+            expected,
+            "launch {launch}, clientRefreshRateX100 {sdp_x100}"
+        );
+    }
 }
 
 #[test]

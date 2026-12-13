@@ -131,7 +131,13 @@ pub fn apply(stream: &mut Negotiated, launch_millihz: u32, config: &Config) {
     // where `limit_framerate` only aligns encoder timestamps to the launch
     // rate. Turned on here, the stream is encoded at the launch rate.
     let limit = config.boolean("limit_framerate", false);
-    if limit && (1..=4_000_000).contains(&launch_millihz) {
+    // Preserve an RTSP fractional refinement of an integer launch rate (e.g.
+    // launch=60000 refined by clientRefreshRateX100:5994 -> 59940) even when
+    // `limit_framerate` is enabled, while still clamping genuine rate jumps.
+    let refines_launch_fractional = launch_millihz.is_multiple_of(1000)
+        && !stream.fps_millihz().is_multiple_of(1000)
+        && stream.fps_millihz().saturating_add(500) / 1000 == launch_millihz / 1000;
+    if limit && (1..=4_000_000).contains(&launch_millihz) && !refines_launch_fractional {
         stream.rate_millihz = launch_millihz;
     } else if (1000..=4_000_000).contains(&launch_millihz)
         && stream.fps_millihz() == stream.fps.saturating_mul(1000)

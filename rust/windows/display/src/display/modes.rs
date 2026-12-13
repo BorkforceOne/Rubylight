@@ -227,17 +227,27 @@ pub(super) fn commit_rotated_mode(display_name: &str, ccd_rotation: u32) -> Resu
 }
 /// Width, height and refresh in millihertz.
 pub(super) type Timing = (u32, u32, u32);
-/// Whether a display shows a mode: the same size, and a refresh within half a
-/// hertz, as Windows reports rational rates such as 59.94 Hz.
+/// Strict, symmetric timing check (same size and refresh within
+/// [`EXACT_RATE_TOLERANCE_MHZ`](butterpollo_media_policy::display_policy::EXACT_RATE_TOLERANCE_MHZ)):
+/// used for exact restoration, settle-drift detection, and explicit fractional targets.
+pub fn timing_matches_exact(expected: (u32, u32, u32), actual: (u32, u32, u32)) -> bool {
+    (expected.0, expected.1) == (actual.0, actual.1)
+        && butterpollo_media_policy::display_policy::refresh_matches_exact(expected.2, actual.2)
+}
+/// Whether a display shows a mode: same size, strict exact refresh for explicit
+/// fractional requests (`59.94`, `119.88`, `23.976`), and nominal half-hertz
+/// tolerance when an integer request lands on a monitor's rational timing.
 pub fn timing_matches(requested: (u32, u32, u32), actual: (u32, u32, u32)) -> bool {
-    (requested.0, requested.1) == (actual.0, actual.1) && requested.2.abs_diff(actual.2) <= 500
+    (requested.0, requested.1) == (actual.0, actual.1)
+        && butterpollo_media_policy::display_policy::refresh_matches(requested.2, actual.2)
 }
 /// Whether a timing re-read after an operation still shows the timing read
-/// before it: a settle that retimed the display drifts, a read that only
-/// became possible (or impossible) also counts, and two failed reads do not.
+/// before it: a settle that retimed the display (including `59.940 <-> 60.000`)
+/// drifts, a read that only became possible (or impossible) also counts, and
+/// two failed reads do not.
 pub(super) fn timing_drifted(before: Option<Timing>, after: Option<Timing>) -> bool {
     match (before, after) {
-        (Some(before), Some(after)) => !timing_matches(before, after),
+        (Some(before), Some(after)) => !timing_matches_exact(before, after),
         (before, after) => before != after,
     }
 }
@@ -270,8 +280,21 @@ pub(super) enum ModeOutcome {
     Unknown,
 }
 pub(super) fn mode_outcome(requested: Timing, actual: Option<Timing>) -> ModeOutcome {
+    mode_outcome_with(requested, actual, false)
+}
+pub(super) fn mode_outcome_exact(requested: Timing, actual: Option<Timing>) -> ModeOutcome {
+    mode_outcome_with(requested, actual, true)
+}
+fn mode_outcome_with(requested: Timing, actual: Option<Timing>, exact: bool) -> ModeOutcome {
+    let matched = |actual| {
+        if exact {
+            timing_matches_exact(requested, actual)
+        } else {
+            timing_matches(requested, actual)
+        }
+    };
     match actual {
-        Some(actual) if timing_matches(requested, actual) => ModeOutcome::Applied,
+        Some(actual) if matched(actual) => ModeOutcome::Applied,
         Some(actual) => ModeOutcome::Kept(actual),
         None => ModeOutcome::Unknown,
     }
@@ -287,22 +310,42 @@ pub(super) fn offered_rates(modes: &[(u32, u32, u32)], width: u32, height: u32) 
     rates.dedup();
     rates
 }
-/// Whether the refreshes (whole hertz) a display lists at a size include
-/// `rate` (millihertz): Windows truncates or rounds a rational rate such as
-/// 59.94 Hz to a whole one.
+/// Whether the refreshes (whole hertz from GDI `EnumDisplaySettingsW`) a display
+/// lists at a size include `rate` (millihertz): Windows truncates fractional
+/// NTSC rates (`59.94 -> 59`, `119.88 -> 119`, `23.976 -> 23`), so an integer
+/// `60` or `120` must not satisfy a fractional `59_940` or `119_880` request.
 pub(super) fn lists_rate(offered_hz: &[u32], rate: u32) -> bool {
-    offered_hz
-        .iter()
-        .any(|hz| hz.saturating_mul(1000).abs_diff(rate) < 1000)
+    let expected = rate / 1000;
+    expected > 0 && offered_hz.contains(&expected)
+}
+/// Whole-hertz GDI `dmDisplayFrequency` candidates to try if `SetDisplayConfig`
+/// did not land on `rate_mhz`. Fractional NTSC rates prefer Windows' truncated
+/// GDI label (`59` for `59_940`, `119` for `119_880`) before the rounded label.
+pub(super) fn gdi_fallback_candidates(rate_mhz: u32) -> Vec<u32> {
+    let truncated = rate_mhz / 1000;
+    let rounded = rate_mhz.saturating_add(500) / 1000;
+    let mut candidates = Vec::with_capacity(2);
+    if !rate_mhz.is_multiple_of(1000) {
+        if truncated > 0 {
+            candidates.push(truncated);
+        }
+        if rounded > 0 && rounded != truncated {
+            candidates.push(rounded);
+        }
+    } else if rounded > 0 {
+        candidates.push(rounded);
+    }
+    candidates
 }
 /// The refresh (millihertz) to retry a refused mode's resolution at: the fastest offered
 /// rate below the refused one, else the slowest offered. None when the resolution is not
 /// offered at all.
 pub(super) fn fallback_rate(offered_hz: &[u32], refused_mhz: u32) -> Option<u32> {
+    let same_truncated = (!refused_mhz.is_multiple_of(1000)).then_some(refused_mhz / 1000);
     let below = offered_hz
         .iter()
         .copied()
-        .filter(|hz| hz.saturating_mul(1000) < refused_mhz)
+        .filter(|&hz| hz.saturating_mul(1000) < refused_mhz && Some(hz) != same_truncated)
         .max();
     below
         .or_else(|| offered_hz.iter().copied().min())
@@ -445,6 +488,33 @@ mod tests {
         );
         assert_eq!(mode_outcome(requested, None), ModeOutcome::Unknown);
         assert!(timing_matches((1920, 1080, 60_000), (1920, 1080, 59_940)));
+        assert!(!timing_matches((1920, 1080, 59_940), (1920, 1080, 60_000)));
+        assert!(!timing_matches(
+            (3840, 2160, 119_880),
+            (3840, 2160, 120_000)
+        ));
+        assert!(!timing_matches((1920, 1080, 23_980), (1920, 1080, 24_000)));
+        assert!(timing_matches((1920, 1080, 23_980), (1920, 1080, 23_976)));
+        assert!(!timing_matches_exact(
+            (1920, 1080, 60_000),
+            (1920, 1080, 59_940)
+        ));
+        assert!(!timing_matches_exact(
+            (1920, 1080, 59_940),
+            (1920, 1080, 60_000)
+        ));
+        assert!(timing_matches_exact(
+            (1920, 1080, 59_940),
+            (1920, 1080, 59_941)
+        ));
+        assert_eq!(
+            mode_outcome((3840, 2160, 59_940), Some((3840, 2160, 60_000))),
+            ModeOutcome::Kept((3840, 2160, 60_000))
+        );
+        assert_eq!(
+            mode_outcome_exact((3840, 2160, 120_000), Some((3840, 2160, 119_880))),
+            ModeOutcome::Kept((3840, 2160, 119_880))
+        );
         assert!(!timing_matches(
             (1920, 1080, 116_000),
             (1920, 1080, 120_000)
@@ -454,9 +524,18 @@ mod tests {
     #[test]
     fn a_settle_that_retimes_the_display_is_detected_as_drift() {
         let applied = Some((3840, 2160, 1_000_000));
-        // Untouched, and the same mode read back as a rational rate: no drift.
+        // Untouched, or within exact 5 mHz rational rounding: no drift.
         assert!(!timing_drifted(applied, applied));
         assert!(!timing_drifted(
+            Some((1920, 1080, 59_940)),
+            Some((1920, 1080, 59_941))
+        ));
+        // Settle snapping between 59.940 and 60.000 (either way) IS drift.
+        assert!(timing_drifted(
+            Some((1920, 1080, 59_940)),
+            Some((1920, 1080, 60_000))
+        ));
+        assert!(timing_drifted(
             Some((1920, 1080, 60_000)),
             Some((1920, 1080, 59_940))
         ));
@@ -486,10 +565,24 @@ mod tests {
         let rates = [59, 120];
         assert!(lists_rate(&rates, 120_000));
         assert!(lists_rate(&rates, 59_940));
+        // Integer 60/120 must NOT satisfy fractional 59.94/119.88 Hz.
+        assert!(!lists_rate(&[60, 120], 59_940));
+        assert!(!lists_rate(&[60, 120], 119_880));
+        assert!(lists_rate(&[59, 60, 119, 120], 119_880));
         // The shared display before the driver published the VRR stream's rate.
         assert!(!lists_rate(&rates, 1_000_000));
         assert!(!lists_rate(&rates, 121_000));
         assert!(!lists_rate(&[], 120_000));
+    }
+    #[test]
+    fn gdi_fallback_prefers_truncated_ntsc_labels_for_fractional_rates() {
+        assert_eq!(gdi_fallback_candidates(59_940), [59, 60]);
+        assert_eq!(gdi_fallback_candidates(119_880), [119, 120]);
+        assert_eq!(gdi_fallback_candidates(23_976), [23, 24]);
+        assert_eq!(gdi_fallback_candidates(29_970), [29, 30]);
+        assert_eq!(gdi_fallback_candidates(239_760), [239, 240]);
+        assert_eq!(gdi_fallback_candidates(60_000), [60]);
+        assert_eq!(gdi_fallback_candidates(120_000), [120]);
     }
     #[test]
     fn a_refused_rate_falls_back_to_the_fastest_slower_one() {
@@ -497,6 +590,8 @@ mod tests {
         assert_eq!(fallback_rate(&[60, 120, 240], 1_000_000), Some(240_000));
         assert_eq!(fallback_rate(&[60, 120, 240], 120_000), Some(60_000));
         assert_eq!(fallback_rate(&[144, 240], 120_000), Some(144_000));
+        // Refused fractional 239.76 Hz skips its own truncated 239 Hz label.
+        assert_eq!(fallback_rate(&[60, 120, 239], 239_760), Some(120_000));
         assert_eq!(fallback_rate(&[], 1_000_000), None);
     }
     #[test]

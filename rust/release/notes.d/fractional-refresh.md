@@ -1,0 +1,2 @@
+# Fractional refresh rates
+- **Virtual and physical displays now apply exact 59.94 / 119.88 / 23.976 Hz modes.** Clients reporting fractional NTSC refresh rates (`clientRefreshRateX100` or fractional launch/manual rates) now retime an owned virtual display down from 60 / 120 / 240 Hz instead of staying on the integer refresh, keep the fractional frame limiter rate across reconnects and `limit_framerate=true`, route live FPS changes through the display lease, and restore physical displays accurately back to 60.00 Hz when a stream ends.

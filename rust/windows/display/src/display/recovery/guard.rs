@@ -1,8 +1,8 @@
 //! Per-stream display settings guard for physical and virtual displays.
 
-use super::super::modes::supported_modes;
+use super::super::modes::{format_timing, supported_modes};
 use super::super::virtual_display::{
-    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease,
+    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, retime_lease_exclusive,
 };
 use super::super::*;
 use super::{
@@ -217,7 +217,26 @@ impl Guard {
                         actual_mode,
                     )?;
                     settings.mode = Some((original, actual_mode));
-                    applied?;
+                    if let Err(error) = applied {
+                        // A physical monitor that only exposes nominal 60.00/120.00 Hz
+                        // must not fail launch when a client asks for 59.94/119.88 Hz
+                        // and the monitor accepted the resolution at its nominal rate.
+                        let nominal_fractional_fallback = !fps.is_multiple_of(1000)
+                            && (actual_mode.0, actual_mode.1) == (width, height)
+                            && actual_mode.2.abs_diff(fps)
+                                <= butterpollo_media_policy::display_policy::NOMINAL_RATE_TOLERANCE_MHZ;
+                        if nominal_fractional_fallback {
+                            tracing::warn!(
+                                output = %guard.output,
+                                requested = %format_timing(requested),
+                                actual = %format_timing(actual_mode),
+                                error = %format!("{error:#}"),
+                                "physical display does not support the exact fractional refresh; keeping its nominal refresh"
+                            );
+                        } else {
+                            return Err(error);
+                        }
+                    }
                 }
             }
             // A stream that leaves the mode as it is, or requests none, takes
@@ -372,6 +391,24 @@ impl Guard {
         rate: butterpollo_media_policy::framegen::Rate,
     ) -> Option<u32> {
         raise_lease(self.virtual_display.as_ref()?, rate.0)
+    }
+    /// Retime this guard's exclusively owned virtual display in place to `rate`
+    /// (including downward fractional refinements like `120.00 -> 119.88` or
+    /// `60.00 -> 59.94`). If another stream shares the lease, falls back to
+    /// monotonic raising so the other stream is never slowed down.
+    pub fn retime_virtual_rate(
+        &self,
+        rate: butterpollo_media_policy::framegen::Rate,
+    ) -> Option<u32> {
+        retime_lease_exclusive(self.virtual_display.as_ref()?, rate.0)
+    }
+    /// The virtual display's active `(width, height, refresh_mhz)` mode.
+    pub fn virtual_current_mode(&self) -> Option<(u32, u32, u32)> {
+        Some(
+            crate::lock_unpoisoned(self.virtual_display.as_ref()?)
+                .modes()
+                .1,
+        )
     }
     /// Give this guard's own virtual display another size at the stream's
     /// refresh without recreating it, for a stream that turned between

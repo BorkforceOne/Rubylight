@@ -598,7 +598,7 @@ pub(super) fn prepare_launch_display(
         );
         match retained {
             Ok(lease) => {
-                lease.follow_settings(app.as_ref(), launch, &stream, &config)?;
+                lease.follow_resume_settings(app.as_ref(), launch, &stream, &config)?;
                 return lease.resume(&h.directory, &config, launch.warnings.clone());
             }
             // Dropped here, after the lock: releasing restores Windows.

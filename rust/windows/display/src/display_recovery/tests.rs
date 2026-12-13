@@ -61,6 +61,30 @@ fn a_hand_set_mode_with_the_same_refresh_survives_a_crashed_apply() {
 }
 
 #[test]
+fn restore_mode_needed_distinguishes_59_94_from_60_00() {
+    let original = (3840, 2160, 60_000);
+    let applied = (3840, 2160, 59_940);
+    // Still at the stream's 59.940 Hz mode (or within 5 mHz): restore 60.000 Hz.
+    assert!(restore_mode_needed(false, applied, applied, original));
+    assert!(restore_mode_needed(
+        false,
+        (3840, 2160, 59_941),
+        applied,
+        original
+    ));
+    // User already put 60.000 Hz back by hand: do not treat 60.000 as 59.940.
+    assert!(!restore_mode_needed(false, original, applied, original));
+    // Conversely, if stream set 60.000 over 120.000 and user switched to 59.940 by hand,
+    // crash recovery must keep the user's 59.940 choice.
+    assert!(!restore_mode_needed(
+        true,
+        (3840, 2160, 59_940),
+        (3840, 2160, 60_000),
+        (3840, 2160, 120_000)
+    ));
+}
+
+#[test]
 fn a_requested_mode_entry_keeps_its_marker_until_released() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("display-recovery.json");

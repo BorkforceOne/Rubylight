@@ -107,6 +107,12 @@ pub struct Ready {
     /// Effective refresh rate in millihertz (initialized from `mode.2` and updated by `retime`
     /// so subsequent `/resume` calls match a retimed display without retiming again).
     effective_rate: std::sync::atomic::AtomicU32,
+    /// Stream refresh rate (millihertz) that `framegen` / the RTSS limiter was resolved for.
+    /// Checked in [`Self::matches`] so a reconnect whose `/resume` rate differed from the
+    /// retained display's `effective_rate` never skips reconciling the limiter.
+    framegen_rate: std::sync::atomic::AtomicU32,
+    /// Per-display generation token for asynchronous live FPS retiming.
+    live_retime_gen: AtomicU64,
     display_hdr: Option<bool>,
     virtual_mode: bool,
     client_display: Option<HostDisplay>,
@@ -219,6 +225,8 @@ impl Ready {
             target,
             mode,
             effective_rate: std::sync::atomic::AtomicU32::new(mode.2),
+            framegen_rate: std::sync::atomic::AtomicU32::new(mode.2),
+            live_retime_gen: AtomicU64::new(0),
             display_hdr,
             virtual_mode,
             client_display,
@@ -303,6 +311,8 @@ impl Ready {
             target,
             mode,
             effective_rate: std::sync::atomic::AtomicU32::new(mode.2),
+            framegen_rate: std::sync::atomic::AtomicU32::new(mode.2),
+            live_retime_gen: AtomicU64::new(0),
             display_hdr,
             virtual_mode: false,
             client_display: None,
@@ -421,6 +431,26 @@ impl Ready {
         self.mode_report.publish(actual);
     }
 
+    /// Like [`Self::follow_settings`], but preserves a retained display's exact
+    /// fractional `effective_rate` (e.g. `59.940` Hz) when `/resume` only carries
+    /// the rounded integer rate (`60` fps), so `resume()` does not briefly
+    /// reacquire RTSS at `60.000` before RTSP `ANNOUNCE` confirms `59.940`.
+    pub fn follow_resume_settings(
+        &self,
+        app: Option<&butterpollo_session::state::App>,
+        launch: &Launch,
+        stream: &Negotiated,
+        config: &Config,
+    ) -> Result<()> {
+        let effective = self.effective_rate.load(Ordering::Acquire);
+        if keeps_fractional_launch_rate(effective, stream) {
+            let mut preserved = stream.clone();
+            preserved.rate_millihz = effective;
+            return self.follow_settings(app, launch, &preserved, config);
+        }
+        self.follow_settings(app, launch, stream, config)
+    }
+
     pub fn follow_settings(
         &self,
         app: Option<&butterpollo_session::state::App>,
@@ -434,6 +464,8 @@ impl Ready {
         let mut prepared = self._state.lock().unwrap();
         prepared.framegen = framegen.clone();
         *self.framegen.lock().unwrap() = framegen;
+        self.framegen_rate
+            .store(stream.fps_millihz(), Ordering::Release);
         prepared.machine.hold_layout_while_paused = holds_layout_while_paused(
             config,
             prepared
@@ -488,7 +520,9 @@ impl Ready {
             self.mode.3,
             self.mode.4,
         );
-        mode == stream_mode(stream) && self.matches_display_hdr(stream, config)
+        mode == stream_mode(stream)
+            && self.framegen_rate.load(Ordering::Acquire) == stream.fps_millihz()
+            && self.matches_display_hdr(stream, config)
     }
 
     pub fn resumes(&self, stream: &Negotiated, config: &Config) -> bool {
@@ -572,6 +606,50 @@ impl Ready {
 
     pub fn capture(&self) -> String {
         self.framegen.lock().unwrap().capture.clone()
+    }
+
+    pub fn next_live_retime_gen(&self) -> u64 {
+        self.live_retime_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn live_retime_gen(&self) -> u64 {
+        self.live_retime_gen.load(Ordering::Acquire)
+    }
+
+    /// Retime this stream's exclusively owned virtual display in place during a
+    /// live FPS change, going through the virtual display lease so missing
+    /// driver modes are offered, `VirtualDisplay` mode state stays synchronized,
+    /// actual current dimensions are preserved, and shared leases are never lowered.
+    pub fn retime_virtual_live(
+        &self,
+        rate: Rate,
+        stream_rate: u32,
+        requested_hdr: Option<bool>,
+    ) -> Option<u32> {
+        if self.has_monitor_override() || self.active.load(Ordering::Acquire) > 1 {
+            return None;
+        }
+        let prepared = self._state.lock().unwrap();
+        if prepared.joined || !prepared.virtual_mode {
+            return None;
+        }
+        let guard = prepared.display.as_ref()?;
+        if !guard.is_virtual() {
+            return None;
+        }
+        let (width, height) = guard
+            .virtual_current_mode()
+            .map_or(prepared.recovery_dimensions, |(w, h, _)| (w, h));
+        let applied = guard.retime_virtual_rate(rate);
+        prepared.mode_report.retime(
+            (Some((width, height)), Some(rate.0), requested_hdr),
+            stream_rate,
+        );
+        prepared.mode_report.publish(applied_mode(&prepared.output));
+        if applied.is_some() {
+            self.effective_rate.store(stream_rate, Ordering::Release);
+        }
+        applied
     }
 }
 
@@ -952,6 +1030,25 @@ pub(super) fn refines_integer_launch_rate(launch_rate: u32, stream: &Negotiated)
         && stream_rate.saturating_add(500) / 1000 == launch_rate / 1000
 }
 
+/// Whether `retime` may lower an exclusively owned virtual display's refresh
+/// from `current_display_mhz` to `target_display_mhz` during integer-to-fractional
+/// RTSP refinement (e.g. `120_000 -> 119_880`, `60_000 -> 59_940`, `240_000 -> 239_760`).
+/// Preserves faster retained displays, fixed 480 Hz / VRR modes, and explicit
+/// per-device display overrides.
+pub(super) fn should_retime_virtual_downward(
+    launch_rate: u32,
+    stream: &Negotiated,
+    device_mode_override: bool,
+    current_display_mhz: u32,
+    target_display_mhz: u32,
+) -> bool {
+    !device_mode_override
+        && refines_integer_launch_rate(launch_rate, stream)
+        && target_display_mhz < current_display_mhz
+        && current_display_mhz.is_multiple_of(1000)
+        && target_display_mhz.saturating_add(500) / 1000 == current_display_mhz / 1000
+}
+
 pub fn retime(
     preparation: StreamPreparation,
     h: &Shared,
@@ -968,7 +1065,9 @@ pub fn retime(
         );
         return Ok(Err(preparation));
     }
-    if keeps_fractional_launch_rate(launch_rate, stream) {
+    if keeps_fractional_launch_rate(launch_rate, stream)
+        && display.framegen_rate.load(Ordering::Acquire) == launch_rate
+    {
         return Ok(Ok(preparation));
     }
     let (virtual_mode, joined) = {
@@ -989,7 +1088,11 @@ pub fn retime(
         {
             return Ok(Raise::NotOwned);
         }
-        let (display_width, display_height) = prepared.recovery_dimensions;
+        let (display_width, display_height) = prepared
+            .display
+            .as_ref()
+            .and_then(Guard::virtual_current_mode)
+            .map_or(prepared.recovery_dimensions, |(w, h, _)| (w, h));
         let request = butterpollo_media_policy::display_policy::display_request_rate(
             config,
             display_width,
@@ -1010,14 +1113,43 @@ pub fn retime(
             let Some(guard) = &prepared.display else {
                 return Ok(Raise::NotOwned);
             };
-            let Some(applied) = guard.raise_virtual_rate(rate) else {
+            let allow_downward = !display.has_monitor_override()
+                && display.active.load(Ordering::Acquire) <= 1
+                && guard.virtual_current_mode().is_some_and(|(_, _, current)| {
+                    should_retime_virtual_downward(
+                        launch_rate,
+                        stream,
+                        device_mode.is_some(),
+                        current,
+                        rate.0,
+                    )
+                });
+            let result = if allow_downward {
+                guard.retime_virtual_rate(rate)
+            } else {
+                guard.raise_virtual_rate(rate)
+            };
+            let Some(applied) = result else {
+                prepared.mode_report.retime(
+                    (
+                        Some((display_width, display_height)),
+                        Some(rate.0),
+                        request.hdr,
+                    ),
+                    stream.fps_millihz(),
+                );
+                prepared.mode_report.publish(applied_mode(&prepared.output));
+                if refines_integer_launch_rate(launch_rate, stream) {
+                    prepared.framegen = framegen.clone();
+                }
                 return Ok(Raise::Refused(rate));
             };
+            let reported_rate = if allow_downward { rate.0 } else { applied };
             (
                 applied,
                 (
                     Some((display_width, display_height)),
-                    Some(applied),
+                    Some(reported_rate),
                     request.hdr,
                 ),
             )
@@ -1056,6 +1188,22 @@ pub fn retime(
             );
             return Ok(Err(preparation));
         }
+        Raise::Refused(rate) if refines_integer_launch_rate(launch_rate, stream) => {
+            // Keep the virtual display at its launch refresh when Windows refuses
+            // the fractional refinement, but still align the frame limiter to the
+            // negotiated stream rate so RTSS does not stay stuck at integer 60/120.
+            tracing::warn!(
+                client = %launch.client.name,
+                launch_millihz = launch_rate,
+                stream_millihz = stream.fps_millihz(),
+                wanted = %rate,
+                "the virtual display could not be retimed to the stream's fractional rate; keeping its current refresh while the frame limiter follows the negotiated rate"
+            );
+            display
+                .effective_rate
+                .store(stream.fps_millihz(), Ordering::Release);
+            applied_mode(&display.output()).map_or(launch_rate, |m| m.2)
+        }
         Raise::Refused(rate) => {
             tracing::warn!(
                 client = %launch.client.name,
@@ -1077,6 +1225,9 @@ pub fn retime(
         "the stream asks for another rate than its launch; the display and the frame limiter follow it"
     );
     *display.framegen.lock().unwrap() = framegen.clone();
+    display
+        .framegen_rate
+        .store(stream.fps_millihz(), Ordering::Release);
     {
         let mut prepared = display._state.lock().unwrap();
         display.active.fetch_add(1, Ordering::AcqRel);
