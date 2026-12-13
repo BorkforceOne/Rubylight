@@ -1,8 +1,10 @@
-import copy, csv, pathlib, tempfile, unittest
+import copy, csv, json, pathlib, tempfile, unittest
+from unittest.mock import Mock, patch
 from soak_result import audio_windows, fault_outcome, load_limit, resource_growth, video_windows
 try:
-    from soak import cases, gpu_load_command, hdr_skip_reason
+    from soak import cases, gpu_load_command, hdr_skip_reason, login_host, main
     from e2e_host import stage_fault_host
+    import requests
 except ModuleNotFoundError as exc:
     # A missing module under test is an error, never a skip; only a missing
     # third-party dependency (requests/urllib3, via soak/e2e_host) skips.
@@ -12,6 +14,41 @@ except ModuleNotFoundError as exc:
 
 
 class SoakMeasurements(unittest.TestCase):
+    def test_restarted_host_uses_fresh_session_and_tokens(self):
+        with requests.Session() as admin:
+            admin.trust_env = False
+            admin.cookies.set('session', 'old')
+            admin.headers.update({'X-CSRF-Token': 'stale', 'Accept': 'application/json'})
+            responses = [Mock(), Mock()]
+            responses[0].json.return_value = {'csrf_token': 'anonymous'}
+            responses[1].json.return_value = {'csrf_token': 'authenticated'}
+            with patch.object(admin, 'send', side_effect=responses) as send:
+                login_host(admin, 'https://127.0.0.1')
+            token, login = [call.args[0] for call in send.call_args_list]
+            self.assertNotIn('X-CSRF-Token', token.headers)
+            self.assertNotIn('Cookie', token.headers)
+            self.assertNotIn('Cookie', login.headers)
+            self.assertEqual(login.headers['X-CSRF-Token'], 'anonymous')
+            self.assertEqual(admin.headers['X-CSRF-Token'], 'authenticated')
+            self.assertEqual(admin.headers['Accept'], 'application/json')
+
+    def test_startup_failure_preserves_original_error_in_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name in ('butterpollo.exe', 'client.exe', 'gpu_load.exe', 'audio_probe.exe', 'motion_probe.exe'):
+                (root / name).touch()
+            argv = ['soak.py', '--package', directory, '--client', str(root / 'client.exe'),
+                    '--gpu-load', str(root / 'gpu_load.exe'), '--work', str(root / 'work')]
+            with (patch('sys.argv', argv), patch('soak.wait_idle'), patch('soak.socket.socket'),
+                  patch('soak.prepare', return_value=({}, {}, {'warning': None})),
+                  patch('soak.create_job', return_value=(Mock(), 1)), patch('soak.subprocess') as processes,
+                  patch('builtins.print')):
+                processes.Popen.return_value.poll.return_value = 1
+                self.assertEqual(main(), 1)
+            report = json.loads(next((root / 'work').glob('*/result.json')).read_text())
+            self.assertFalse(report['passed'])
+            self.assertIn('isolated host did not become ready', report['fatal'])
+
     def test_fault_host_stages_packaged_audio_runtime_without_changing_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

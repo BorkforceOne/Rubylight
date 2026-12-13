@@ -124,12 +124,26 @@ def cases(mode, only=None):
     return rows
 
 
+def login_host(admin, web):
+    # The debug process starts a new session even when it reuses the release
+    # host's profile and URL. Get its own token before logging in.
+    admin.cookies.clear()
+    admin.headers.pop('X-CSRF-Token', None)
+    anon = admin.get(web + '/api/csrf-token', timeout=10)
+    anon.raise_for_status()
+    admin.headers['X-CSRF-Token'] = anon.json()['csrf_token']
+    login = admin.post(web + '/api/auth/login', json={'username': 'test', 'password': 'rust-smoke-only'}, timeout=10)
+    login.raise_for_status()
+    admin.headers['X-CSRF-Token'] = login.json()['csrf_token']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=['short', 'long'], default='short')
     parser.add_argument('--package', required=True, type=pathlib.Path)
     parser.add_argument('--client', required=True, type=pathlib.Path)
     parser.add_argument('--gpu-load', required=True, type=pathlib.Path)
+    parser.add_argument('--debug-host', type=pathlib.Path, help='debug butterpollo.exe to stage for fault cases')
     parser.add_argument('--work', required=True, type=pathlib.Path)
     # A/B runs of a few cases at their normal length, e.g. --only hevc-60-load,hevc-120-load.
     parser.add_argument('--only', type=lambda text: [name for name in text.split(',') if name])
@@ -142,6 +156,8 @@ def main():
         parser.error(str(error))
     for name in ('package', 'client', 'gpu_load', 'work'):
         setattr(args, name, getattr(args, name).resolve())
+    if args.debug_host is not None and not args.debug_host.is_file():
+        parser.error(f'missing debug host: {args.debug_host}')
     for path in (args.package / 'butterpollo.exe', args.client, args.gpu_load,
                  args.client.parent / 'audio_probe.exe', args.client.parent / 'motion_probe.exe'):
         if not path.is_file():
@@ -195,6 +211,7 @@ def main():
     host_log = run / 'config/logs/butterpollo.log'
     paired = None
     resources = []
+    skipped_cases = 0
     try:
         def start_host(binary, environment, name):
             offset = host_log.stat().st_size if host_log.exists() else 0
@@ -205,10 +222,7 @@ def main():
                 if process.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError('isolated host did not become ready within 90 seconds')
                 time.sleep(.2)
-            anon = admin.get(web + '/api/csrf-token', timeout=10); anon.raise_for_status()
-            admin.headers['X-CSRF-Token'] = anon.json()['csrf_token']
-            login = admin.post(web + '/api/auth/login', json={'username': 'test', 'password': 'rust-smoke-only'}, timeout=10)
-            login.raise_for_status(); admin.headers['X-CSRF-Token'] = login.json()['csrf_token']
+            login_host(admin, web)
             return process
 
         host = start_host(args.package / 'butterpollo.exe', env, 'host.stdout.log')
@@ -237,7 +251,9 @@ def main():
         pairing = spawn([sys.executable, ROOT.parent / 'tests/interop.py', prime, 'hevc', '1920', '1080', '60', '8', '20000', '4'],
                         prime / 'client.log', client_env)
         try:
-            pairing.wait(timeout=75)
+            code = pairing.wait(timeout=75)
+            if code:
+                raise RuntimeError(f"pairing exited with code {code}, see {prime / 'client.log'}")
             paired = json.loads((prime / 'pairing.json').read_text())
         finally:
             stop(pairing); stop(motion); stop(tone)
@@ -246,14 +262,13 @@ def main():
         last_disconnect = None
         settled_baseline = snapshot(host.pid)
         fault_dir = run / 'faults'
-        skipped_cases = 0
         for case in selected:
             if case.get('resume'):
                 installed_idle()
             else:
                 wait_idle(host.pid, run / 'overlap.jsonl')
             if case.get('fault') and case['fault'] != 'wgc-helper' and not fault_dir.exists():
-                debug_host = ROOT.parents[1] / 'target/qa/debug/butterpollo.exe'
+                debug_host = args.debug_host or ROOT.parents[1] / 'target/qa/debug/butterpollo.exe'
                 if not debug_host.is_file():
                     report['skipped'].append(dict(name=case['name'], reason='build the debug host for isolated fault injection'))
                     write(run / 'result.json', report)
