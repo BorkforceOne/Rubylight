@@ -408,51 +408,44 @@ fn output_range_preserves_optional_input_and_limited_driver_defaults() -> Result
 }
 
 #[test]
-fn preanalysis_is_rewritten_off_and_still_on_is_reported() {
-    for codec in 0..=2 {
-        let name = [
-            "EnablePreAnalysis",
-            "HevcEnablePreAnalysis",
-            "Av1EnablePreAnalysis",
-        ][codec as usize];
-        // The driver kept it off: nothing is rewritten.
-        let mut writes: Vec<(String, i64)> = Vec::new();
-        let guard = PreanalysisGuard::disable(codec, Some(0), |property, value| {
-            writes.push((property.to_string(), value));
-            Ok(())
-        });
-        assert!(writes.is_empty());
-        assert!(!guard.still_on(Some(0)));
+fn preanalysis_depth_is_only_set_while_the_component_is_active() {
+    for name in [
+        "EnablePreAnalysis",
+        "HevcEnablePreAnalysis",
+        "Av1EnablePreAnalysis",
+    ] {
+        for state in [Some(0), None] {
+            let guard = PreanalysisGuard::disable(name, state, |property, _| {
+                panic!("unexpected write to {property} with pre-analysis {state:?}")
+            });
+            assert!(!guard.still_on(state));
+        }
 
-        // Init or a preset left it on: the flag and its lookahead depth go off.
-        let mut writes: Vec<(String, i64)> = Vec::new();
-        let guard = PreanalysisGuard::disable(codec, Some(1), |property, value| {
-            writes.push((property.to_string(), value));
-            Ok(())
-        });
-        assert_eq!(
-            writes,
-            [
-                (name.to_string(), 0),
-                ("PALookAheadBufferDepth".to_string(), 0)
-            ]
-        );
-        assert!(!guard.still_on(Some(0)));
-        assert!(guard.still_on(Some(1)));
-        // An unreadable readback cannot prove the driver turned it off.
-        assert!(guard.still_on(None));
-
-        // A refused write does not stop the depth write; readback decides.
-        let mut writes: Vec<(String, i64)> = Vec::new();
-        let guard = PreanalysisGuard::disable(codec, Some(2), |property, value| {
-            writes.push((property.to_string(), value));
-            if property == "PALookAheadBufferDepth" {
-                bail!("mock rejected")
-            }
-            Ok(())
-        });
-        assert_eq!(writes.len(), 2);
-        assert!(guard.still_on(Some(2)));
+        // Even a driver rejecting the depth must get the disable request.
+        for refused in [None, Some("PALookAheadBufferDepth"), Some(name)] {
+            let mut writes = Vec::new();
+            let guard = PreanalysisGuard::disable(name, Some(1), |property, value| {
+                writes.push((property.to_string(), value.type_));
+                if refused == Some(property) {
+                    bail!("mock rejected")
+                }
+                Ok(())
+            });
+            assert_eq!(
+                writes,
+                [
+                    (
+                        "PALookAheadBufferDepth".to_string(),
+                        AMF_VARIANT_TYPE_AMF_VARIANT_INT64
+                    ),
+                    (name.to_string(), AMF_VARIANT_TYPE_AMF_VARIANT_BOOL),
+                ]
+            );
+            // Driver readback decides whether the mitigation worked.
+            assert!(!guard.still_on(Some(0)));
+            assert!(guard.still_on(Some(1)));
+            assert!(guard.still_on(None));
+        }
     }
 }
 

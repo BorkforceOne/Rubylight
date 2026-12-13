@@ -35,30 +35,28 @@ pub(super) struct OutputRange {
 }
 /// Post-Init pre-analysis state: an Adrenalin preset can turn pre-analysis
 /// back on after the pre-Init property asked for off, adding lookahead
-/// buffering between capture and VCN. Re-write the flag and its depth once,
-/// then let the caller report the effective value.
+/// buffering between capture and VCN. Clear the depth while the component
+/// is active, then disable it and check what the driver kept.
 pub(super) struct PreanalysisGuard {
     was_on: bool,
 }
 impl PreanalysisGuard {
     pub(super) fn disable(
-        codec: u8,
+        name: &str,
         actual: Option<i64>,
-        mut write: impl FnMut(&str, i64) -> Result<()>,
+        mut write: impl FnMut(&str, AMFVariantStruct) -> Result<()>,
     ) -> Self {
-        let name = match codec {
-            0 => "EnablePreAnalysis",
-            1 => "HevcEnablePreAnalysis",
-            _ => "Av1EnablePreAnalysis",
-        };
         let was_on = actual.is_some_and(|value| value != 0);
         if was_on {
-            for (property, value) in [(name, 0), ("PALookAheadBufferDepth", 0)] {
+            for (property, value) in [
+                ("PALookAheadBufferDepth", int(0)),
+                (name, gpu::boolean(false)),
+            ] {
                 if let Err(error) = write(property, value) {
                     tracing::warn!(
                         error = %format!("{error:#}"),
                         property,
-                        "AMF pre-analysis stays as the driver set it"
+                        "AMF refused a pre-analysis setting after Init"
                     );
                 }
             }
@@ -735,16 +733,17 @@ impl Encoder {
                 _ => "Av1EnablePreAnalysis",
             };
             let guard =
-                PreanalysisGuard::disable(config.codec, e.read(preanalysis), |property, value| {
-                    e.property_raw(property, int(value))
+                PreanalysisGuard::disable(preanalysis, e.read(preanalysis), |property, value| {
+                    e.property_raw(property, value)
                 });
-            if guard.still_on(e.read(preanalysis)) {
+            let actual = e.read(preanalysis);
+            if guard.still_on(actual) {
                 tracing::warn!(
                     setting = preanalysis,
                     "AMF pre-analysis is still on after Init; its lookahead can delay every frame. Update the AMD driver."
                 );
             }
-            let lookahead = match e.read(preanalysis) {
+            let lookahead = match actual {
                 Some(0) => Some(0),
                 Some(_) => e
                     .read("PALookAheadBufferDepth")
