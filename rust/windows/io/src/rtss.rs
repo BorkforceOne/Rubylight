@@ -2,14 +2,16 @@
 //! message loop outside the streaming process. The profile's unknown fields survive.
 
 use crate::{
-    ipc::Pipe,
+    ipc::{Descriptor, MESSAGE_LIMIT},
     process::{Process, Target},
+    text::to_wide,
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
     ffi::{CStr, c_char},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -305,6 +307,371 @@ enum Response {
         message: String,
     },
 }
+struct PipeWait<'a> {
+    started: Instant,
+    deadline: Instant,
+    step: &'a str,
+    peer: Option<&'a OwnedHandle>,
+}
+
+/// Overlapped message-mode pipe for the RTSS helper: blocks in
+/// `WaitForMultipleObjects` on the overlapped event and optional peer process
+/// handle instead of polling `PIPE_NOWAIT` every 2 ms.
+struct RtssPipe {
+    handle: OwnedHandle,
+    event: OwnedHandle,
+}
+
+impl RtssPipe {
+    fn raw(handle: &OwnedHandle) -> windows::Win32::Foundation::HANDLE {
+        windows::Win32::Foundation::HANDLE(handle.as_raw_handle())
+    }
+
+    fn owned(handle: windows::Win32::Foundation::HANDLE) -> OwnedHandle {
+        // SAFETY: callers pass a newly created owned handle that nothing else closes.
+        unsafe { OwnedHandle::from_raw_handle(handle.0) }
+    }
+
+    fn new_event() -> Result<OwnedHandle> {
+        use windows::Win32::System::Threading::CreateEventW;
+        use windows::core::PCWSTR;
+        // SAFETY: manual-reset, initially non-signaled anonymous event.
+        let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }?;
+        Ok(Self::owned(event))
+    }
+
+    fn server(prefix: &str) -> Result<(Self, String)> {
+        use windows::Win32::{
+            Security::{
+                Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+            },
+            Storage::FileSystem::{
+                FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+            },
+            System::{
+                Com::CoCreateGuid,
+                Pipes::{
+                    CreateNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS,
+                    PIPE_TYPE_MESSAGE, PIPE_WAIT,
+                },
+            },
+        };
+        use windows::core::{BOOL, PCWSTR};
+
+        let sid = crate::process::user_sid().context("helper needs a signed-in user")?;
+        let sddl = to_wide(&format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{sid})"));
+        let mut descriptor = Descriptor(PSECURITY_DESCRIPTOR::default());
+        let event = Self::new_event()?;
+        // SAFETY: `sddl` and `wide` stay alive through the Win32 calls; `descriptor` owns the
+        // allocated security descriptor until return; `handle` is wrapped once in `OwnedHandle`.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl.as_ptr()),
+                1,
+                &mut descriptor.0,
+                None,
+            )?;
+            let name = format!("{prefix}{:?}", CoCreateGuid()?);
+            let wide = to_wide(&name);
+            let security = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0.0,
+                bInheritHandle: BOOL(0),
+            };
+            let handle = CreateNamedPipeW(
+                PCWSTR(wide.as_ptr()),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                16 * 1024,
+                16 * 1024,
+                0,
+                Some(&security),
+            );
+            ensure!(
+                !handle.is_invalid(),
+                "create helper pipe: {}",
+                windows::core::Error::from_thread()
+            );
+            Ok((
+                Self {
+                    handle: Self::owned(handle),
+                    event,
+                },
+                name,
+            ))
+        }
+    }
+
+    fn client(name: &str, parent: u32, prefix: &str) -> Result<Self> {
+        use windows::Win32::{
+            Foundation::{GENERIC_READ, GENERIC_WRITE},
+            Storage::FileSystem::{
+                CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_MODE, OPEN_EXISTING,
+            },
+            System::Pipes::{
+                GetNamedPipeServerProcessId, PIPE_READMODE_MESSAGE, PIPE_WAIT,
+                SetNamedPipeHandleState,
+            },
+        };
+        use windows::core::PCWSTR;
+
+        ensure!(
+            name.starts_with(prefix) && name.len() < 128 && !name.contains('\0'),
+            "invalid helper pipe name"
+        );
+        let wide = to_wide(name);
+        let event = Self::new_event()?;
+        // SAFETY: `wide` outlives `CreateFileW`, and the opened pipe handle is wrapped in `OwnedHandle`.
+        unsafe {
+            let handle = CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_MODE(0),
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                None,
+            )?;
+            let handle = Self::owned(handle);
+            let mut actual = 0;
+            GetNamedPipeServerProcessId(Self::raw(&handle), &mut actual)?;
+            ensure!(
+                actual == parent && parent != 0,
+                "helper pipe server identity mismatch"
+            );
+            SetNamedPipeHandleState(
+                Self::raw(&handle),
+                Some(&(PIPE_READMODE_MESSAGE | PIPE_WAIT)),
+                None,
+                None,
+            )?;
+            Ok(Self { handle, event })
+        }
+    }
+
+    fn connect(&self, expected_pid: u32, wait: &PipeWait<'_>) -> Result<()> {
+        use windows::Win32::{
+            Foundation::ERROR_PIPE_CONNECTED,
+            System::{
+                IO::OVERLAPPED,
+                Pipes::{ConnectNamedPipe, GetNamedPipeClientProcessId},
+                Threading::ResetEvent,
+            },
+        };
+        use windows::core::HRESULT;
+
+        // SAFETY: `self.event` and `self.handle` are open owned handles; `overlapped` stays pinned
+        // on the stack until `wait_overlapped` completes or cancels the I/O.
+        unsafe {
+            ResetEvent(Self::raw(&self.event))?;
+            let mut overlapped = OVERLAPPED {
+                hEvent: Self::raw(&self.event),
+                ..Default::default()
+            };
+            match ConnectNamedPipe(Self::raw(&self.handle), Some(&mut overlapped)) {
+                Ok(()) => {}
+                Err(error) if error.code() == HRESULT::from_win32(ERROR_PIPE_CONNECTED.0) => {}
+                Err(error) => {
+                    self.wait_overlapped(Err(error), &mut overlapped, wait)?;
+                }
+            }
+            let mut actual = 0;
+            GetNamedPipeClientProcessId(Self::raw(&self.handle), &mut actual)?;
+            ensure!(
+                actual == expected_pid && expected_pid != 0,
+                "helper pipe client identity mismatch"
+            );
+            Ok(())
+        }
+    }
+
+    fn send(&self, message: &impl Serialize, wait: &PipeWait<'_>) -> Result<()> {
+        let bytes = serde_json::to_vec(message)?;
+        ensure!(
+            bytes.len() <= MESSAGE_LIMIT,
+            "helper message exceeds its bound"
+        );
+        use windows::Win32::{
+            Storage::FileSystem::WriteFile,
+            System::{IO::OVERLAPPED, Threading::ResetEvent},
+        };
+        // SAFETY: `bytes` and `overlapped` outlive the overlapped write and any `CancelIoEx` +
+        // `GetOverlappedResult(..., true)` drain before returning.
+        unsafe {
+            ResetEvent(Self::raw(&self.event))?;
+            let mut overlapped = OVERLAPPED {
+                hEvent: Self::raw(&self.event),
+                ..Default::default()
+            };
+            let started = WriteFile(
+                Self::raw(&self.handle),
+                Some(&bytes),
+                None,
+                Some(&mut overlapped),
+            );
+            let written = self.wait_overlapped(started, &mut overlapped, wait)?;
+            ensure!(
+                written as usize == bytes.len(),
+                "incomplete helper message write"
+            );
+            Ok(())
+        }
+    }
+
+    fn receive<T: DeserializeOwned>(&self, wait: &PipeWait<'_>) -> Result<T> {
+        use windows::Win32::{
+            Foundation::ERROR_MORE_DATA,
+            Storage::FileSystem::ReadFile,
+            System::{IO::OVERLAPPED, Threading::ResetEvent},
+        };
+        use windows::core::HRESULT;
+
+        let mut bytes = vec![0u8; MESSAGE_LIMIT];
+        // SAFETY: `bytes` and `overlapped` outlive the overlapped read and any `CancelIoEx` +
+        // `GetOverlappedResult(..., true)` drain before returning.
+        let read = unsafe {
+            ResetEvent(Self::raw(&self.event))?;
+            let mut overlapped = OVERLAPPED {
+                hEvent: Self::raw(&self.event),
+                ..Default::default()
+            };
+            let started = ReadFile(
+                Self::raw(&self.handle),
+                Some(&mut bytes),
+                None,
+                Some(&mut overlapped),
+            );
+            match self.wait_overlapped(started, &mut overlapped, wait) {
+                Ok(read) => read as usize,
+                Err(error)
+                    if error
+                        .downcast_ref::<windows::core::Error>()
+                        .is_some_and(|e| e.code() == HRESULT::from_win32(ERROR_MORE_DATA.0)) =>
+                {
+                    bail!("oversized helper message");
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        bytes.truncate(read);
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// Waits for `started` (an immediate overlapped I/O call result) to finish,
+    /// cancelling and draining the `OVERLAPPED` before returning on peer exit,
+    /// timeout, or failure.
+    ///
+    /// # Safety
+    ///
+    /// `overlapped` and all buffers passed to the I/O operation must remain valid
+    /// and immovable until this function returns, and `overlapped.hEvent` must be
+    /// `Self::raw(&self.event)`.
+    unsafe fn wait_overlapped(
+        &self,
+        started: windows::core::Result<()>,
+        overlapped: &mut windows::Win32::System::IO::OVERLAPPED,
+        wait: &PipeWait<'_>,
+    ) -> Result<u32> {
+        use windows::Win32::{
+            Foundation::{
+                ERROR_BROKEN_PIPE, ERROR_IO_PENDING, HANDLE, WAIT_EVENT, WAIT_OBJECT_0,
+                WAIT_TIMEOUT,
+            },
+            System::{
+                IO::{CancelIoEx, GetOverlappedResult},
+                Threading::WaitForMultipleObjects,
+            },
+        };
+        use windows::core::HRESULT;
+
+        let pending = match started {
+            Ok(()) => false,
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_IO_PENDING.0) => true,
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_BROKEN_PIPE.0) => {
+                bail!("RTSS helper exited during {}", wait.step);
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let mut transferred = 0u32;
+        if !pending {
+            // SAFETY: caller upholds `overlapped` validity and I/O already completed synchronously.
+            unsafe {
+                GetOverlappedResult(Self::raw(&self.handle), overlapped, &mut transferred, true)
+            }?;
+            return Ok(transferred);
+        }
+
+        let timeout_ms = wait
+            .deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u128::from(u32::MAX - 1)) as u32;
+        let mut handles = [Self::raw(&self.event), HANDLE::default()];
+        let slice = match wait.peer {
+            Some(peer) => {
+                handles[1] = Self::raw(peer);
+                &handles[..2]
+            }
+            None => &handles[..1],
+        };
+        // SAFETY: `handles` holds open handles for the duration of the wait.
+        let waited = unsafe { WaitForMultipleObjects(slice, false, timeout_ms) };
+        if waited == WAIT_OBJECT_0 {
+            // SAFETY: the event signaled; retrieve the completed byte count without blocking.
+            return unsafe {
+                GetOverlappedResult(Self::raw(&self.handle), overlapped, &mut transferred, false)
+            }
+            .map(|()| transferred)
+            .map_err(|error| {
+                if error.code() == HRESULT::from_win32(ERROR_BROKEN_PIPE.0) {
+                    anyhow::anyhow!("RTSS helper exited during {}", wait.step)
+                } else {
+                    error.into()
+                }
+            });
+        }
+
+        // Cancel and synchronously wait for the kernel to stop referencing `overlapped` and any
+        // caller stack/heap buffers before returning.
+        // SAFETY: `self.handle` is open and `overlapped` is still pinned in this call frame.
+        unsafe {
+            let _ = CancelIoEx(Self::raw(&self.handle), Some(overlapped));
+            let drained =
+                GetOverlappedResult(Self::raw(&self.handle), overlapped, &mut transferred, true);
+            if wait.peer.is_some() && waited == WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
+                bail!("RTSS helper exited during {}", wait.step);
+            }
+            if waited == WAIT_TIMEOUT {
+                if drained.is_ok() {
+                    return Ok(transferred);
+                }
+                return Err(HelperTimeout(format!(
+                    "RTSS helper timed out after {} ms in {}; RTSS may be unresponsive",
+                    wait.started.elapsed().as_millis(),
+                    wait.step,
+                ))
+                .into());
+            }
+            let _ = drained;
+            Err(windows::core::Error::from_thread().into())
+        }
+    }
+}
+
+fn open_peer_sync(pid: u32) -> Option<OwnedHandle> {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: newly opened handle is wrapped once in `OwnedHandle`.
+    unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }
+        .ok()
+        .map(RtssPipe::owned)
+}
+
 fn call(request: &Request) -> Result<Reply> {
     // Reject untrusted or reparse-point RTSS roots before spawning the helper.
     let _pinned = pin_binary(
@@ -315,7 +682,7 @@ fn call(request: &Request) -> Result<Reply> {
     )?;
     // The user helper cannot write the service's config directory. Keep that
     // directory private and exchange bounded messages over an owned pipe.
-    let (pipe, name) = Pipe::server(PIPE_PREFIX)?;
+    let (pipe, name) = RtssPipe::server(PIPE_PREFIX)?;
     let program = std::env::current_exe()?;
     let worker = Process::spawn(
         &program,
@@ -332,42 +699,56 @@ fn call(request: &Request) -> Result<Reply> {
     )
     .context("start RTSS helper in the signed-in user's session")?;
     let started = Instant::now();
-    let check = |deadline: Instant, step: &str| -> Result<()> {
-        ensure!(
-            worker.exit_code()?.is_none(),
-            "RTSS helper exited during {step}"
-        );
-        if Instant::now() >= deadline {
-            return Err(HelperTimeout(format!(
-                "RTSS helper timed out after {} ms in {step}; RTSS may be unresponsive",
-                started.elapsed().as_millis()
-            ))
-            .into());
-        }
-        std::thread::sleep(Duration::from_millis(2));
-        Ok(())
-    };
-    let mut step = String::from("starting");
-    let mut deadline = started + STARTUP;
-    while !pipe.connected(worker.pid)? {
-        check(deadline, &step)?;
+    let peer = open_peer_sync(worker.pid);
+    if peer.is_none() && worker.exit_code()?.is_some() {
+        bail!("RTSS helper exited during starting");
     }
-    pipe.send(request)?;
+    let mut step = String::from("starting");
+    pipe.connect(
+        worker.pid,
+        &PipeWait {
+            started,
+            deadline: started + STARTUP,
+            step: &step,
+            peer: peer.as_ref(),
+        },
+    )?;
+    pipe.send(
+        request,
+        &PipeWait {
+            started,
+            deadline: Instant::now() + TIMEOUT,
+            step: "sending the request",
+            peer: peer.as_ref(),
+        },
+    )?;
     step = "reading the request".into();
-    deadline = Instant::now() + step_timeout(&step);
+    let mut deadline = Instant::now() + step_timeout(&step);
     let response = loop {
-        match pipe.receive::<Response>()? {
-            Some(Response::Step { step: next }) => {
+        match pipe.receive::<Response>(&PipeWait {
+            started,
+            deadline,
+            step: &step,
+            peer: peer.as_ref(),
+        })? {
+            Response::Step { step: next } => {
                 step = next;
                 deadline = Instant::now() + step_timeout(&step);
             }
-            Some(response) => break response,
-            None => check(deadline, &step)?,
+            response => break response,
         }
     };
     // Let the helper close only after the reply has been read. Closing a named
     // pipe with unread data can discard the result, even on successful exit.
-    pipe.send(&())?;
+    pipe.send(
+        &(),
+        &PipeWait {
+            started,
+            deadline: Instant::now() + TIMEOUT,
+            step: "acknowledging reply",
+            peer: peer.as_ref(),
+        },
+    )?;
     ensure!(
         worker.wait(Duration::from_millis(500))? == 0,
         "RTSS helper failed during shutdown"
@@ -391,18 +772,27 @@ fn helper_target(service: bool, session: impl FnOnce() -> Result<u32>) -> Result
     })
 }
 pub fn worker(name: &str, parent: u32) -> Result<()> {
-    let pipe = Pipe::client(name, parent, PIPE_PREFIX)?;
-    let deadline = Instant::now() + TIMEOUT;
-    let request = loop {
-        if let Some(request) = pipe.receive::<Request>()? {
-            break request;
-        }
-        ensure!(Instant::now() < deadline, "RTSS request timed out");
-        std::thread::sleep(Duration::from_millis(2));
-    };
+    let pipe = RtssPipe::client(name, parent, PIPE_PREFIX)?;
+    let started = Instant::now();
+    let peer = open_peer_sync(parent);
+    let request: Request = pipe.receive(&PipeWait {
+        started,
+        deadline: started + TIMEOUT,
+        step: "reading request",
+        peer: peer.as_ref(),
+    })?;
     let report = |step: &str| {
         // Progress only; the reply below reports any failure.
-        let _ = pipe.send(&Response::Step { step: step.into() });
+        let now = Instant::now();
+        let _ = pipe.send(
+            &Response::Step { step: step.into() },
+            &PipeWait {
+                started: now,
+                deadline: now + TIMEOUT,
+                step,
+                peer: peer.as_ref(),
+            },
+        );
     };
     let response = match execute(&request, &report) {
         Ok(reply) => Response::Done { reply },
@@ -410,15 +800,23 @@ pub fn worker(name: &str, parent: u32) -> Result<()> {
             message: format!("{error:#}").chars().take(700).collect(),
         },
     };
-    pipe.send(&response)?;
-    let deadline = Instant::now() + TIMEOUT;
-    while pipe.receive::<()>()?.is_none() {
-        ensure!(
-            Instant::now() < deadline,
-            "RTSS reply acknowledgement timed out"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    let now = Instant::now();
+    pipe.send(
+        &response,
+        &PipeWait {
+            started: now,
+            deadline: now + TIMEOUT,
+            step: "sending reply",
+            peer: peer.as_ref(),
+        },
+    )?;
+    let now = Instant::now();
+    let _: () = pipe.receive(&PipeWait {
+        started: now,
+        deadline: now + TIMEOUT,
+        step: "awaiting reply acknowledgement",
+        peer: peer.as_ref(),
+    })?;
     Ok(())
 }
 /// RTSSHooks' profile and flag calls; tests substitute a simulated RTSS.
@@ -823,3 +1221,139 @@ fn wait_ready_with(
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ipc_tests {
+    use super::*;
+
+    #[test]
+    fn overlapped_rtss_pipe_round_trips_messages_and_times_out_cleanly() {
+        let (server, name) = RtssPipe::server(PIPE_PREFIX).unwrap();
+        let pid = std::process::id();
+        let client_name = name.clone();
+        let client = std::thread::spawn(move || {
+            let client = RtssPipe::client(&client_name, pid, PIPE_PREFIX).unwrap();
+            let now = Instant::now();
+            let req: Request = client
+                .receive(&PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "client read",
+                    peer: None,
+                })
+                .unwrap();
+            assert!(req.reload);
+            client
+                .send(
+                    &Response::Step {
+                        step: "SaveProfile".into(),
+                    },
+                    &PipeWait {
+                        started: now,
+                        deadline: now + Duration::from_secs(2),
+                        step: "client step",
+                        peer: None,
+                    },
+                )
+                .unwrap();
+            client
+                .send(
+                    &Response::Done {
+                        reply: Reply {
+                            flags: 0,
+                            values: BTreeMap::new(),
+                        },
+                    },
+                    &PipeWait {
+                        started: now,
+                        deadline: now + Duration::from_secs(2),
+                        step: "client reply",
+                        peer: None,
+                    },
+                )
+                .unwrap();
+            let _: () = client
+                .receive(&PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "client ack",
+                    peer: None,
+                })
+                .unwrap();
+        });
+
+        let now = Instant::now();
+        server
+            .connect(
+                pid,
+                &PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "starting",
+                    peer: None,
+                },
+            )
+            .unwrap();
+        server
+            .send(
+                &Request {
+                    root: PathBuf::from(r"C:\RTSS"),
+                    set: BTreeMap::new(),
+                    disabled: Some(false),
+                    reload: true,
+                },
+                &PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "sending request",
+                    peer: None,
+                },
+            )
+            .unwrap();
+        let step: Response = server
+            .receive(&PipeWait {
+                started: now,
+                deadline: now + Duration::from_secs(2),
+                step: "reading request",
+                peer: None,
+            })
+            .unwrap();
+        assert!(matches!(step, Response::Step { step } if step == "SaveProfile"));
+        let done: Response = server
+            .receive(&PipeWait {
+                started: now,
+                deadline: now + Duration::from_secs(2),
+                step: "SaveProfile",
+                peer: None,
+            })
+            .unwrap();
+        assert!(matches!(done, Response::Done { .. }));
+        server
+            .send(
+                &(),
+                &PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "server ack",
+                    peer: None,
+                },
+            )
+            .unwrap();
+        client.join().unwrap();
+
+        // A second server with no client must return `HelperTimeout` cleanly on deadline.
+        let (idle_server, _) = RtssPipe::server(PIPE_PREFIX).unwrap();
+        let err = idle_server
+            .connect(
+                pid,
+                &PipeWait {
+                    started: Instant::now(),
+                    deadline: Instant::now() + Duration::from_millis(20),
+                    step: "starting",
+                    peer: None,
+                },
+            )
+            .unwrap_err();
+        assert!(err.downcast_ref::<HelperTimeout>().is_some(), "{err:#}");
+    }
+}

@@ -671,11 +671,9 @@ fn owned_among(all: &[Owned], monitors: &[Monitor], name: &str) -> Option<Owned>
 
 /// The Rubylight monitor behind the GDI display `name`, if this process created it.
 pub fn owned_display(name: &str) -> Result<Option<Owned>> {
-    Ok(owned_among(
-        &crate::lock_unpoisoned(&OWNED),
-        &monitors()?,
-        name,
-    ))
+    let listed = monitors()?;
+    let all = crate::lock_unpoisoned(&OWNED);
+    Ok(owned_among(&all, &listed, name))
 }
 
 #[cfg(test)]

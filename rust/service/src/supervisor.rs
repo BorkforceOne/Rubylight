@@ -20,7 +20,7 @@ use windows_service::{
         ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
         ServiceType, SessionChangeReason,
     },
-    service_control_handler::{self, ServiceControlHandlerResult},
+    service_control_handler::{self, ServiceControlHandlerResult, ServiceStatusHandle},
     service_dispatcher,
 };
 /// The service's name, kept from Apollo for migration compatibility; setup
@@ -167,9 +167,49 @@ fn now_ms() -> u64 {
         })
 }
 
-fn shutdown_child(process: Process) {
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StopTracker {
+    checkpoint: u32,
+}
+
+impl StopTracker {
+    fn next_if_stopping(&mut self, stopping: bool) -> Option<u32> {
+        if !stopping {
+            return None;
+        }
+        self.checkpoint = self.checkpoint.saturating_add(1);
+        Some(self.checkpoint)
+    }
+
+    fn ensure_started(&mut self) -> Option<u32> {
+        (self.checkpoint == 0).then(|| {
+            self.checkpoint = 1;
+            1
+        })
+    }
+}
+
+fn report_stop_if_stopping(
+    reporter: &ServiceStatusHandle,
+    tracker: &mut StopTracker,
+    stop: &AtomicBool,
+) -> Result<()> {
+    if let Some(checkpoint) = tracker.next_if_stopping(stop.load(Ordering::Acquire)) {
+        reporter.set_service_status(status(ServiceState::StopPending, checkpoint))?;
+    }
+    Ok(())
+}
+
+fn ensure_stop_pending(reporter: &ServiceStatusHandle, tracker: &mut StopTracker) -> Result<()> {
+    if let Some(checkpoint) = tracker.ensure_started() {
+        reporter.set_service_status(status(ServiceState::StopPending, checkpoint))?;
+    }
+    Ok(())
+}
+
+fn shutdown_child(process: Process, mut on_progress: impl FnMut()) {
     let started = Instant::now();
-    match process.shutdown_host() {
+    match process.shutdown_host_with(&mut on_progress) {
         Ok(outcome) => tracing::info!(
             pid = process.pid,
             elapsed_ms = started.elapsed().as_millis(),
@@ -212,11 +252,23 @@ fn status(state: ServiceState, checkpoint: u32) -> ServiceStatus {
         process_id: None,
     }
 }
-/// Wait up to `timeout` for a worker that ends with the service.
-fn join_bounded(worker: std::thread::JoinHandle<()>, timeout: Duration, what: &str) {
+/// Wait up to `timeout` for a worker that ends with the service, invoking
+/// `on_progress` every `tick` while it stays alive.
+fn join_bounded_with(
+    worker: std::thread::JoinHandle<()>,
+    timeout: Duration,
+    what: &str,
+    tick: Duration,
+    mut on_progress: impl FnMut(),
+) {
     let started = Instant::now();
+    let mut next_tick = started + tick;
     while !worker.is_finished() && started.elapsed() < timeout {
         std::thread::sleep(Duration::from_millis(50));
+        if !worker.is_finished() && Instant::now() >= next_tick {
+            on_progress();
+            next_tick = Instant::now() + tick;
+        }
     }
     if worker.is_finished() {
         let _ = worker.join();
@@ -353,6 +405,7 @@ fn supervise() -> Result<()> {
     // then wakes this loop.
     let mut restorer: Option<std::thread::JoinHandle<()>> = None;
     let restoring = Arc::new(AtomicBool::new(false));
+    let mut stop_tracker = StopTracker::default();
     loop {
         wake.reset()?;
         if stop.load(Ordering::Acquire) {
@@ -361,7 +414,12 @@ fn supervise() -> Result<()> {
         let current = crate::process::console_session();
         if current != session {
             if let Some(process) = child.take() {
-                shutdown_child(process);
+                shutdown_child(process, || {
+                    let _ = report_stop_if_stopping(&reporter, &mut stop_tracker, &stop);
+                });
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
             }
             session = current;
             restart = RestartPolicy::default();
@@ -416,7 +474,12 @@ fn supervise() -> Result<()> {
                     "the host's session journal stopped beating; it is wedged and will be restarted"
                 );
                 let process = child.take().expect("child checked above");
-                shutdown_child(process);
+                shutdown_child(process, || {
+                    let _ = report_stop_if_stopping(&reporter, &mut stop_tracker, &stop);
+                });
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 match restart.failure(Instant::now()) {
                     Some(delay) => retry_at = Instant::now() + delay,
                     None => {
@@ -507,18 +570,37 @@ fn supervise() -> Result<()> {
             return Err(windows::core::Error::from_thread().into());
         }
     }
-    reporter.set_service_status(status(ServiceState::StopPending, 1))?;
+    ensure_stop_pending(&reporter, &mut stop_tracker)?;
     // Also when the host's exit stopped the service: the tasks that run end.
     let _ = stopping.set();
+    stop.store(true, Ordering::Release);
     if let Some(process) = child.take() {
-        shutdown_child(process);
+        shutdown_child(process, || {
+            let _ = report_stop_if_stopping(&reporter, &mut stop_tracker, &stop);
+        });
     }
     // The restore's task has ended with its job; its worker reads what is left.
     if let Some(worker) = restorer.take() {
-        join_bounded(worker, Duration::from_secs(10), "the co-op restore");
+        join_bounded_with(
+            worker,
+            Duration::from_secs(10),
+            "the co-op restore",
+            crate::process::STOP_CHECKPOINT_INTERVAL,
+            || {
+                let _ = report_stop_if_stopping(&reporter, &mut stop_tracker, &stop);
+            },
+        );
     }
     if let Some(worker) = driver_repair {
-        join_bounded(worker, Duration::from_secs(10), "the driver watch");
+        join_bounded_with(
+            worker,
+            Duration::from_secs(10),
+            "the driver watch",
+            crate::process::STOP_CHECKPOINT_INTERVAL,
+            || {
+                let _ = report_stop_if_stopping(&reporter, &mut stop_tracker, &stop);
+            },
+        );
     }
     // All process and job handles are released before SCM observes STOPPED.
     reporter.set_service_status(status(ServiceState::Stopped, 0))?;
@@ -700,5 +782,32 @@ mod tests {
         // host's read and could swallow the give-up before it was shown).
         assert!(marker.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn stop_tracker_and_bounded_join_advance_checkpoints_while_waiting() {
+        let mut tracker = StopTracker::default();
+        assert_eq!(tracker.next_if_stopping(false), None);
+        assert_eq!(tracker.ensure_started(), Some(1));
+        assert_eq!(tracker.ensure_started(), None);
+        assert_eq!(tracker.next_if_stopping(true), Some(2));
+        assert_eq!(tracker.next_if_stopping(true), Some(3));
+
+        // Transitioning to stop pending mid-shutdown starts at checkpoint 1, and ensure_started
+        // preserves progress instead of resetting back to 1.
+        let mut mid_shutdown = StopTracker::default();
+        assert_eq!(mid_shutdown.next_if_stopping(true), Some(1));
+        assert_eq!(mid_shutdown.ensure_started(), None);
+        assert_eq!(mid_shutdown.next_if_stopping(true), Some(2));
+
+        let worker = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(120)));
+        let mut ticks = 0u32;
+        join_bounded_with(
+            worker,
+            Duration::from_secs(1),
+            "test worker",
+            Duration::from_millis(30),
+            || ticks += 1,
+        );
+        assert!(ticks >= 2, "expected periodic ticks, got {ticks}");
     }
 }

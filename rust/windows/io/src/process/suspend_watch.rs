@@ -211,24 +211,58 @@ pub fn watch(profile: &Path) -> Result<()> {
 
 /// Tell this host's helper that nothing is suspended any more, and let it go.
 pub fn release() {
-    let mut slot = WATCH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some((mut child, done)) = slot.take() else {
+    let taken = {
+        let mut slot = WATCH
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.take()
+    };
+    let Some((child, done)) = taken else {
         return;
     };
-    // SAFETY: the event is owned and open.
+    // Drop `WATCH` before waiting on the process so concurrent `watch()`/`release()` callers are
+    // never serialized behind up to 500 ms + 2 s of helper teardown.
+    release_child(
+        child,
+        done,
+        std::time::Duration::from_millis(500),
+        std::time::Duration::from_secs(2),
+    );
+}
+
+fn release_child(
+    mut child: Child,
+    done: OwnedHandle,
+    grace: std::time::Duration,
+    kill_wait: std::time::Duration,
+) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    // SAFETY: `done` is an owned, open event handle.
     let _ = unsafe { SetEvent(raw(&done)) };
-    // Hold the event until the helper saw it, so a new one cannot reset it first.
-    for _ in 0..20 {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
-        }
+    let process = HANDLE(child.as_raw_handle());
+    let grace_ms = grace.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+    // SAFETY: `process` belongs to `child`, which outlives the wait.
+    if unsafe { WaitForSingleObject(process, grace_ms) } == WAIT_OBJECT_0 {
+        let _ = child.try_wait();
+        return true;
     }
-    tracing::warn!("the Quick Suspend watchdog did not exit within 500 ms; stopping it");
+    tracing::warn!(
+        "the Quick Suspend watchdog did not exit within {} ms; stopping it",
+        grace_ms
+    );
     let _ = child.kill();
-    let _ = child.wait();
+    let kill_ms = kill_wait.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+    // SAFETY: `process` belongs to `child`; bound the post-kill wait so an unkillable child
+    // cannot hang `release()`.
+    if unsafe { WaitForSingleObject(process, kill_ms) } == WAIT_OBJECT_0 {
+        let _ = child.try_wait();
+    } else {
+        tracing::warn!(
+            "the Quick Suspend watchdog did not exit within {} ms after kill",
+            kill_ms
+        );
+    }
+    false
 }
 
 /// The helper's work: wait for the host `host_pid` to exit or to say nothing
@@ -468,5 +502,30 @@ mod tests {
         unsafe { SetEvent(raw(&done)).unwrap() };
         assert_eq!(watch.join().unwrap().unwrap(), None);
         drop(other_host);
+    }
+
+    #[test]
+    fn release_drops_watch_lock_before_waiting_and_kills_stuck_child() {
+        use std::os::windows::process::CommandExt;
+        let child = Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >nul"])
+            .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+            .spawn()
+            .unwrap();
+        let done = done_event(u32::MAX - 19).unwrap();
+        // SAFETY: `done` is an owned manual-reset event handle.
+        unsafe { ResetEvent(raw(&done)).unwrap() };
+        {
+            let mut slot = WATCH
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some((child, done));
+        }
+        let releaser = std::thread::spawn(release);
+        // `release()` waits ~500 ms before killing the non-cooperating child; `WATCH` must remain
+        // unlocked during that wait.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(WATCH.try_lock().is_ok());
+        releaser.join().unwrap();
     }
 }

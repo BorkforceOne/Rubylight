@@ -112,12 +112,7 @@ fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
             let mut adapter = first;
             while let Some(row) = adapter.as_ref() {
                 if physical_only {
-                    let mut interface = MIB_IF_ROW2 {
-                        InterfaceLuid: row.Luid,
-                        ..Default::default()
-                    };
-                    let hardware = GetIfEntry2(&mut interface).0 == 0
-                        && interface.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
+                    let hardware = is_hardware_interface(row.Luid);
                     if !is_physical_lan(row.IfType, hardware) {
                         adapter = row.Next;
                         continue;
@@ -129,21 +124,10 @@ fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
                     std::ptr::null_mut()
                 };
                 while let Some(ip) = unicast.as_ref() {
-                    let address = socket2::SockAddr::try_init(|storage, length| {
-                        let size =
-                            (ip.Address.iSockaddrLength.max(0) as usize).min(*length as usize);
-                        if !ip.Address.lpSockaddr.is_null() {
-                            std::ptr::copy_nonoverlapping(
-                                ip.Address.lpSockaddr.cast::<u8>(),
-                                storage.cast::<u8>(),
-                                size,
-                            );
-                        }
-                        *length = size as i32;
-                        Ok(())
-                    })
-                    .ok()
-                    .and_then(|(_, address)| address.as_socket());
+                    let address = unicast_socket_address(
+                        ip.Address.lpSockaddr.cast(),
+                        ip.Address.iSockaddrLength,
+                    );
                     if let Some(address) = address.map(|a| a.ip().to_canonical())
                         && !address.is_loopback()
                         && !address.is_unspecified()
@@ -360,12 +344,7 @@ pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
                         // a PPP link without one is no LAN uplink.
                         || (row.IfType == 23 && !row.FirstGatewayAddress.is_null()))
                 {
-                    let mut interface = MIB_IF_ROW2 {
-                        InterfaceLuid: row.Luid,
-                        ..Default::default()
-                    };
-                    let hardware = GetIfEntry2(&mut interface).0 == 0
-                        && interface.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
+                    let hardware = is_hardware_interface(row.Luid);
                     let hyper_v = !row.Description.is_null()
                         && row
                             .Description
@@ -720,9 +699,80 @@ pub fn routed_mtu(peer: SocketAddr) -> Option<u32> {
     }
 }
 
+fn is_hardware_interface(luid: windows::Win32::NetworkManagement::Ndis::NET_LUID_LH) -> bool {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetIfEntry2Ex, MIB_IF_ROW2, MibIfEntryNormalWithoutStatistics,
+    };
+    let mut interface = MIB_IF_ROW2 {
+        InterfaceLuid: luid,
+        ..Default::default()
+    };
+    // Without statistics: avoid per-interface NDIS driver counter queries when
+    // only the hardware flag is needed.
+    // SAFETY: `interface` is stack-allocated and initialized with `InterfaceLuid`.
+    unsafe { GetIfEntry2Ex(MibIfEntryNormalWithoutStatistics, &mut interface) }.0 == 0
+        && interface.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+}
+
+/// Converts a Windows `SOCKET_ADDRESS` payload into a `SocketAddr`.
+///
+/// # Safety
+///
+/// If `sockaddr` is non-null, it must be valid for reads of up to `sockaddr_len.max(0)` bytes.
+unsafe fn unicast_socket_address(
+    sockaddr: *const u8,
+    sockaddr_len: i32,
+) -> Option<std::net::SocketAddr> {
+    if sockaddr.is_null() || sockaddr_len <= 0 {
+        return None;
+    }
+    // SAFETY: caller guarantees `sockaddr` is readable for at least `size` bytes when non-null.
+    unsafe {
+        socket2::SockAddr::try_init(|storage, length| {
+            let max_len = (*length).max(0) as usize;
+            let requested = sockaddr_len as usize;
+            if requested > max_len {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "sockaddr length exceeds storage",
+                ));
+            }
+            std::ptr::copy_nonoverlapping(sockaddr, storage.cast::<u8>(), requested);
+            *length = requested as i32;
+            Ok(())
+        })
+    }
+    .ok()
+    .and_then(|(_, address)| address.as_socket())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn null_or_empty_sockaddr_is_rejected_without_reading_uninitialized_storage() {
+        // SAFETY: passing null pointers does not dereference memory.
+        unsafe {
+            assert_eq!(unicast_socket_address(std::ptr::null(), 0), None);
+            assert_eq!(unicast_socket_address(std::ptr::null(), 16), None);
+        }
+        let dummy = [0u8; 16];
+        // SAFETY: `dummy` is valid for 16 bytes; negative/zero lengths are rejected before copying.
+        unsafe {
+            assert_eq!(unicast_socket_address(dummy.as_ptr(), 0), None);
+            assert_eq!(unicast_socket_address(dummy.as_ptr(), -1), None);
+            assert_eq!(unicast_socket_address(dummy.as_ptr(), i32::MAX), None);
+        }
+        let valid: socket2::SockAddr =
+            std::net::SocketAddr::from(([192, 168, 1, 50], 47989)).into();
+        // SAFETY: `valid.as_ptr()` is initialized for `valid.len()` bytes.
+        let parsed = unsafe { unicast_socket_address(valid.as_ptr().cast(), valid.len()) };
+        assert_eq!(
+            parsed,
+            Some(std::net::SocketAddr::from(([192, 168, 1, 50], 47989)))
+        );
+    }
 
     #[test]
     fn only_hardware_ethernet_and_wifi_adapters_are_advertised() {

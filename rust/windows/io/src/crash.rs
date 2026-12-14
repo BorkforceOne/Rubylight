@@ -73,16 +73,36 @@ struct Startup {
     directory: PathBuf,
 }
 
-fn dump(exceptions: *const EXCEPTION_POINTERS) -> bool {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DumpOutcome {
+    NotStarted,
+    Completed,
+    Aborted,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PanicHookAction {
+    RunPrevious,
+    TerminateImmediately,
+}
+
+fn panic_hook_action(outcome: DumpOutcome) -> PanicHookAction {
+    match outcome {
+        DumpOutcome::Aborted => PanicHookAction::TerminateImmediately,
+        DumpOutcome::NotStarted | DumpOutcome::Completed => PanicHookAction::RunPrevious,
+    }
+}
+
+fn dump_outcome(exceptions: *const EXCEPTION_POINTERS) -> DumpOutcome {
     let Some(reporter) = REPORTER.get() else {
-        return false;
+        return DumpOutcome::NotStarted;
     };
     // SAFETY: GetCurrentThreadId has no preconditions.
     let thread = unsafe { GetCurrentThreadId() };
     while let Err(owner) = WRITING.compare_exchange(0, thread, Ordering::Acquire, Ordering::Relaxed)
     {
         if owner == thread {
-            return false;
+            return DumpOutcome::NotStarted;
         }
         // A second crashing thread must not exit the process during a report.
         // SAFETY: Sleep has no preconditions.
@@ -96,7 +116,7 @@ fn dump(exceptions: *const EXCEPTION_POINTERS) -> bool {
     let mut written = 0;
     // SAFETY: the stdin pipe handle is owned by the reporter child, which lives in REPORTER for the
     // rest of the process, and `request` and `written` outlive the call.
-    let result = unsafe {
+    let sent = unsafe {
         WriteFile(
             HANDLE(reporter.child.stdin.as_ref().unwrap().as_raw_handle()),
             Some(&request),
@@ -105,10 +125,21 @@ fn dump(exceptions: *const EXCEPTION_POINTERS) -> bool {
         )
         .is_ok()
             && written as usize == request.len()
-            && reporter.wait()
+    };
+    let outcome = if !sent {
+        DumpOutcome::NotStarted
+    } else if reporter.wait() {
+        DumpOutcome::Completed
+    } else {
+        // The helper may have died or been terminated while peer threads stay suspended.
+        DumpOutcome::Aborted
     };
     WRITING.store(0, Ordering::Release);
-    result
+    outcome
+}
+
+fn dump(exceptions: *const EXCEPTION_POINTERS) -> bool {
+    dump_outcome(exceptions) == DumpOutcome::Completed
 }
 unsafe extern "system" fn unhandled(exceptions: *const EXCEPTION_POINTERS) -> i32 {
     dump(exceptions);
@@ -177,8 +208,17 @@ pub fn initialize(directory: &Path) -> Result<()> {
         if let Some(reporter) = REPORTER.get() {
             let _ = std::fs::write(reporter.directory.join("panic.txt"), info.to_string());
         }
-        dump(std::ptr::null());
-        previous(info);
+        if panic_hook_action(dump_outcome(std::ptr::null())) == PanicHookAction::RunPrevious {
+            previous(info);
+        } else {
+            // Peer threads may still be suspended after a timed-out or terminated helper, so
+            // invoking `previous` can deadlock on heap, loader, or stderr locks.
+            // SAFETY: GetCurrentProcess returns the current process pseudo-handle.
+            unsafe {
+                let _ = TerminateProcess(GetCurrentProcess(), 101);
+            }
+            std::process::abort();
+        }
     }));
     Ok(())
 }
@@ -610,5 +650,21 @@ mod tests {
     #[test]
     fn report_does_not_need_the_target_process_heap() {
         report("heap");
+    }
+
+    #[test]
+    fn aborted_dump_skips_previous_panic_hook_to_avoid_suspended_thread_deadlock() {
+        assert_eq!(
+            panic_hook_action(DumpOutcome::NotStarted),
+            PanicHookAction::RunPrevious
+        );
+        assert_eq!(
+            panic_hook_action(DumpOutcome::Completed),
+            PanicHookAction::RunPrevious
+        );
+        assert_eq!(
+            panic_hook_action(DumpOutcome::Aborted),
+            PanicHookAction::TerminateImmediately
+        );
     }
 }

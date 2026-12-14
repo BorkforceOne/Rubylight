@@ -6,8 +6,68 @@ pub(in crate::display) type DisplayLease = std::sync::Arc<std::sync::Mutex<Virtu
 /// The displays streams lease, by id; a shared display has one entry for all.
 pub(super) type Leases<D> =
     std::collections::BTreeMap<String, std::sync::Weak<std::sync::Mutex<D>>>;
-static DISPLAYS: std::sync::Mutex<Leases<VirtualDisplay>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub(super) struct LeaseRegistry<D> {
+    displays: std::sync::Mutex<Leases<D>>,
+    /// Per-ID creation locks so creating one virtual display never stalls
+    /// creation, joining, or lookup of another display ID.
+    creating:
+        std::sync::Mutex<std::collections::BTreeMap<String, std::sync::Weak<std::sync::Mutex<()>>>>,
+}
+impl<D: SharedDisplay> LeaseRegistry<D> {
+    pub(super) const fn new() -> Self {
+        Self {
+            displays: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            creating: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+        }
+    }
+    fn creating_slot(&self, id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+        let mut slots = crate::lock_unpoisoned(&self.creating);
+        slots.retain(|_, slot| slot.strong_count() != 0);
+        if let Some(slot) = slots.get(id).and_then(std::sync::Weak::upgrade) {
+            return slot;
+        }
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(()));
+        slots.insert(id.to_owned(), std::sync::Arc::downgrade(&slot));
+        slot
+    }
+    pub(super) fn lease_or_join(
+        &self,
+        id: &str,
+        joins: bool,
+        requested: Timing,
+        create: impl FnOnce() -> Result<D>,
+    ) -> Result<(std::sync::Arc<std::sync::Mutex<D>>, Option<u32>, bool)> {
+        let slot = self.creating_slot(id);
+        let _creating = crate::lock_unpoisoned(&slot);
+        let existing = {
+            let mut displays = crate::lock_unpoisoned(&self.displays);
+            displays.retain(|_, lease| lease.strong_count() != 0);
+            displays.get(id).and_then(std::sync::Weak::upgrade)
+        };
+        if let Some(display) = existing {
+            if joins {
+                return Ok((display, None, true));
+            }
+            let (created, current) = crate::lock_unpoisoned(&display).modes();
+            let needed = join(created, current, requested)?;
+            return Ok((display, needed, true));
+        }
+        let created = create()?;
+        let display = std::sync::Arc::new(std::sync::Mutex::new(created));
+        let mut displays = crate::lock_unpoisoned(&self.displays);
+        displays.insert(id.into(), std::sync::Arc::downgrade(&display));
+        Ok((display, None, false))
+    }
+    pub(super) fn joinable_mode(&self, id: &str) -> Option<Timing> {
+        let display = {
+            let displays = crate::lock_unpoisoned(&self.displays);
+            displays.get(id)?.upgrade()?
+        };
+        let (_, current) = crate::lock_unpoisoned(&display).modes();
+        Some(current)
+    }
+}
+static REGISTRY: LeaseRegistry<VirtualDisplay> = LeaseRegistry::new();
 /// The display `id` for a stream at this mode, the refresh (millihertz)
 /// it still has to be raised to when the stream joins a slower shared one
 /// ([`joined_monitor`] does that once the display is on), and whether this
@@ -22,18 +82,15 @@ pub(in crate::display) fn display_lease(
     // A display dropped under the lock, by a failed creation or a refused join
     // that held the last stream's lease, puts the scales back elsewhere.
     crate::display_recovery::while_leasing(|| {
-        lease_or_join(
-            &mut crate::lock_unpoisoned(&DISPLAYS),
-            id,
-            options.joins,
-            (width, height, fps),
-            || VirtualDisplay::create_options(id, width, height, fps, options.clone()),
-        )
+        REGISTRY.lease_or_join(id, options.joins, (width, height, fps), || {
+            VirtualDisplay::create_options(id, width, height, fps, options.clone())
+        })
     })
 }
 /// A stream's lease: one that `joins` takes the live display as it is, any other
 /// attaches to a live shared display (raising its refresh when needed) or creates
 /// a new one. Returns `(display, needed_refresh_millihz, attached_existing)`.
+#[cfg(test)]
 pub(super) fn lease_or_join<D: SharedDisplay>(
     displays: &mut Leases<D>,
     id: &str,
@@ -49,13 +106,12 @@ pub(super) fn lease_or_join<D: SharedDisplay>(
 /// The mode the live display `id` runs at, for a stream that joins it; None
 /// when no stream holds it any more and the stream has to make its own.
 pub fn joinable_mode(id: &str) -> Option<Timing> {
-    crate::display_recovery::while_leasing(|| {
-        joined_lease(&crate::lock_unpoisoned(&DISPLAYS), id).map(|(_, mode)| mode)
-    })
+    crate::display_recovery::while_leasing(|| REGISTRY.joinable_mode(id))
 }
 /// A stream beside a running game takes that game's display as it is: at the
 /// mode it runs at now, whatever size the stream has (the encoder scales) and
 /// with no refresh to raise, which would retime the display under the game.
+#[cfg(test)]
 pub(super) fn joined_lease<D: SharedDisplay>(
     displays: &Leases<D>,
     id: &str,
@@ -137,6 +193,7 @@ pub(super) fn take_name(name: &mut String, generation: &mut u64, listed: &str) {
         *generation = generation.wrapping_add(1);
     }
 }
+#[cfg(test)]
 pub(super) fn lease<D: SharedDisplay>(
     displays: &mut Leases<D>,
     id: &str,
@@ -208,10 +265,10 @@ pub(in crate::display) fn raise_lease(
 /// downward fractional refinements (`120.00 -> 119.88`, `60.00 -> 59.94`) only
 /// when this lease is the sole owner of the display. When another stream shares
 /// the lease, falls back to monotonic [`raise_lease`] so the other stream is
-/// never slowed down. Serializes ownership with [`DISPLAYS`] before locking the
+/// never slowed down. Serializes ownership with [`REGISTRY`] before locking the
 /// display so a concurrent join waits for the retime to finish.
 pub(in crate::display) fn retime_lease_exclusive(display: &DisplayLease, rate: u32) -> Option<u32> {
-    let displays = crate::lock_unpoisoned(&DISPLAYS);
+    let displays = crate::lock_unpoisoned(&REGISTRY.displays);
     if std::sync::Arc::strong_count(display) > 1 {
         drop(displays);
         return raise_lease(display, rate);
@@ -383,4 +440,83 @@ fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> 
 pub(super) fn join(_created: Timing, current: Timing, requested: Timing) -> Result<Option<u32>> {
     let (_width, _height, rate) = requested;
     Ok((rate > current.2).then_some(rate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DummyDisplay(Timing);
+    impl SharedDisplay for DummyDisplay {
+        fn modes(&self) -> (Timing, Timing) {
+            (self.0, self.0)
+        }
+        fn set_mode(&mut self, mode: Timing) {
+            self.0 = mode;
+        }
+        fn offer_mode(&self) -> bool {
+            true
+        }
+        fn offered(&mut self) -> &mut Vec<Timing> {
+            unreachable!("not used in lease registry tests")
+        }
+        fn listed_rates(&self) -> Vec<u32> {
+            vec![self.0.2 / 1000]
+        }
+        fn apply(&self, _: &str) -> bool {
+            true
+        }
+        fn applied_size(&self) -> Option<(u32, u32)> {
+            Some((self.0.0, self.0.1))
+        }
+        fn switch_on(&mut self) -> Result<Monitor> {
+            unreachable!("not used in lease registry tests")
+        }
+    }
+
+    #[test]
+    fn creating_one_display_id_does_not_block_other_ids_or_joinable_mode() {
+        let registry = std::sync::Arc::new(LeaseRegistry::<DummyDisplay>::new());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mode_a = (1920, 1080, 60_000);
+        let mode_b = (2560, 1440, 120_000);
+
+        let reg_a = std::sync::Arc::clone(&registry);
+        let first = std::thread::spawn(move || {
+            reg_a.lease_or_join("client-a", false, mode_a, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok(DummyDisplay(mode_a))
+            })
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // Different display IDs and joinable_mode queries proceed without waiting on client-a.
+        assert_eq!(registry.joinable_mode("client-a"), None);
+        let (b_lease, _, b_attached) = registry
+            .lease_or_join("client-b", false, mode_b, || Ok(DummyDisplay(mode_b)))
+            .unwrap();
+        assert!(!b_attached);
+        assert_eq!(registry.joinable_mode("client-b"), Some(mode_b));
+
+        // Same display ID shares the in-flight creation once it finishes.
+        let reg_a2 = std::sync::Arc::clone(&registry);
+        let second = std::thread::spawn(move || {
+            reg_a2.lease_or_join("client-a", false, mode_a, || {
+                panic!("second caller for client-a must join the created display")
+            })
+        });
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        release_tx.send(()).unwrap();
+
+        let (a1, _, a1_attached) = first.join().unwrap().unwrap();
+        let (a2, _, a2_attached) = second.join().unwrap().unwrap();
+        assert!(!a1_attached);
+        assert!(a2_attached);
+        assert!(std::sync::Arc::ptr_eq(&a1, &a2));
+        drop(b_lease);
+    }
 }

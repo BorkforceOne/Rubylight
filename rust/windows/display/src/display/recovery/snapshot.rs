@@ -331,15 +331,30 @@ impl Snapshot {
             )
             .context("cannot restore the cloned displays")?;
         // Shift surviving node coordinates to `(0, 0)` when a saved origin monitor
-        // is disconnected so Windows accepts the layout.
+        // is disconnected so Windows accepts the layout, accounting for live
+        // preserved displays so they never collide at `(0, 0)` or overlap.
         let mut present: Vec<String> = ids.clone();
         for m in &current_basic {
             if preserve(&m.device_id) && !present.contains(&m.device_id) {
                 present.push(m.device_id.clone());
             }
         }
-        let adjusted = crate::display_arrangement::present_layout(self, &present);
         topology = Topology::query()?;
+        let preserved_live = if excluded.is_empty() {
+            Vec::new()
+        } else {
+            let preserved_monitors: Vec<_> = topology
+                .basic_monitors()
+                .into_iter()
+                .filter(|m| preserve(&m.device_id))
+                .collect();
+            if preserved_monitors.is_empty() {
+                Vec::new()
+            } else {
+                topology.nodes_of_monitors(&preserved_monitors)?
+            }
+        };
+        let adjusted = adjust_positions_for_restore(self, &present, &preserved_live, preserve);
         topology
             .set_positions(
                 &adjusted
@@ -440,4 +455,179 @@ const RESTORED_EXCEPT: &str = "display layout restored except";
 /// wrong moment, can pass on the next try.
 pub(crate) fn restore_was_refused(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains(RESTORED_EXCEPT)
+}
+
+fn rects_overlap(
+    a: &butterpollo_media_policy::topology::Node,
+    b: &butterpollo_media_policy::topology::Node,
+) -> bool {
+    let ax0 = i64::from(a.desired_position.x);
+    let ay0 = i64::from(a.desired_position.y);
+    let ax1 = ax0 + i64::from(a.mode.width.max(1));
+    let ay1 = ay0 + i64::from(a.mode.height.max(1));
+    let bx0 = i64::from(b.desired_position.x);
+    let by0 = i64::from(b.desired_position.y);
+    let bx1 = bx0 + i64::from(b.mode.width.max(1));
+    let by1 = by0 + i64::from(b.mode.height.max(1));
+    ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0
+}
+
+fn adjust_positions_for_restore(
+    snapshot: &Snapshot,
+    present: &[String],
+    preserved_live: &[butterpollo_media_policy::topology::Node],
+    preserve: impl Fn(&str) -> bool,
+) -> Snapshot {
+    let mut with_preserved = snapshot.clone();
+    let mut present = present.to_vec();
+    for live in preserved_live {
+        if !present.iter().any(|id| id == &live.device_id) {
+            present.push(live.device_id.clone());
+        }
+        if let Some(existing) = with_preserved
+            .nodes
+            .iter_mut()
+            .find(|n| n.device_id.eq_ignore_ascii_case(&live.device_id))
+        {
+            existing.active = live.active;
+            existing.desired_position = live.desired_position;
+            existing.mode = live.mode.clone();
+        } else {
+            with_preserved.nodes.push(live.clone());
+        }
+    }
+    let mut adjusted = crate::display_arrangement::present_layout(&with_preserved, &present);
+    if preserved_live.is_empty() {
+        return adjusted;
+    }
+    let preserved_at_origin = preserved_live
+        .iter()
+        .any(|p| p.active && (p.desired_position.x, p.desired_position.y) == (0, 0));
+    let max_preserved_right = preserved_live
+        .iter()
+        .filter(|p| p.active)
+        .map(|p| i64::from(p.desired_position.x) + i64::from(p.mode.width.max(1)))
+        .max();
+    let Some(right_edge) = max_preserved_right else {
+        return adjusted;
+    };
+    let overlap_x = adjusted
+        .nodes
+        .iter()
+        .filter(|n| n.active && !preserve(&n.device_id))
+        .filter(|n| {
+            preserved_live
+                .iter()
+                .any(|p| p.active && rects_overlap(n, p))
+        })
+        .map(|n| i64::from(n.desired_position.x))
+        .min();
+    if let Some(overlap_x) = overlap_x {
+        let min_x = if preserved_at_origin {
+            adjusted
+                .nodes
+                .iter()
+                .filter(|n| n.active && !preserve(&n.device_id))
+                .map(|n| i64::from(n.desired_position.x))
+                .min()
+                .unwrap_or(overlap_x)
+        } else {
+            overlap_x
+        };
+        let shift = right_edge.saturating_sub(min_x);
+        if shift > 0 {
+            for node in &mut adjusted.nodes {
+                if !preserve(&node.device_id) && i64::from(node.desired_position.x) >= min_x {
+                    node.desired_position.x =
+                        i32::try_from(i64::from(node.desired_position.x).saturating_add(shift))
+                            .unwrap_or(i32::MAX);
+                }
+            }
+        }
+    }
+    adjusted
+}
+
+#[cfg(test)]
+mod w25_tests {
+    use super::*;
+    use butterpollo_media_policy::topology::{Kind, Mode, Node, Position};
+
+    fn node(id: &str, x: i32, y: i32, w: u32, h: u32) -> Node {
+        Node {
+            id: id.into(),
+            device_id: id.into(),
+            label: id.into(),
+            kind: Kind::Physical,
+            active: true,
+            primary: x == 0 && y == 0,
+            desired_position: Position { x, y },
+            mode: Mode {
+                width: w,
+                height: h,
+                refresh_hz: 60.0,
+            },
+        }
+    }
+
+    #[test]
+    fn restore_does_not_shift_surviving_display_onto_origin_held_by_preserved_virtual_display() {
+        let snapshot = Snapshot {
+            version: 1,
+            nodes: vec![node("A", 0, 0, 1920, 1080), node("B", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        // Saved origin display A is disconnected; preserved concurrent display R sits at (0, 0).
+        let preserved = [node("R", 0, 0, 1280, 720)];
+        let adjusted =
+            adjust_positions_for_restore(&snapshot, &["B".into(), "R".into()], &preserved, |id| {
+                id == "R"
+            });
+        let b = adjusted.nodes.iter().find(|n| n.device_id == "B").unwrap();
+        assert_eq!(b.desired_position, Position { x: 1920, y: 0 });
+    }
+
+    #[test]
+    fn restore_shifts_surviving_display_to_origin_when_preserved_display_is_elsewhere() {
+        let snapshot = Snapshot {
+            version: 1,
+            nodes: vec![node("A", 0, 0, 1920, 1080), node("B", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let preserved = [node("R", 3840, 0, 1280, 720)];
+        let adjusted =
+            adjust_positions_for_restore(&snapshot, &["B".into(), "R".into()], &preserved, |id| {
+                id == "R"
+            });
+        let b = adjusted.nodes.iter().find(|n| n.device_id == "B").unwrap();
+        assert_eq!(b.desired_position, Position { x: 0, y: 0 });
+    }
+
+    #[test]
+    fn restore_avoids_overlap_when_saved_surviving_display_also_used_origin_held_by_preserved() {
+        let snapshot = Snapshot {
+            version: 1,
+            nodes: vec![node("B", 0, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let preserved = [node("R", 0, 0, 1280, 720)];
+        let adjusted =
+            adjust_positions_for_restore(&snapshot, &["B".into(), "R".into()], &preserved, |id| {
+                id == "R"
+            });
+        let b = adjusted.nodes.iter().find(|n| n.device_id == "B").unwrap();
+        assert_eq!(b.desired_position, Position { x: 1280, y: 0 });
+    }
 }

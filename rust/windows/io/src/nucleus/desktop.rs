@@ -31,6 +31,9 @@ pub struct Win32 {
     unthrottled: BTreeMap<u32, (OwnedHandle, PROCESS_POWER_THROTTLING_STATE)>,
     /// Whether a frame's removal still waits on its window ([`take_frame`]).
     unframing: Arc<AtomicBool>,
+    /// Cached UI Automation host on a dedicated COM thread so `button` does not
+    /// recreate `CUIAutomation` every tick while keeping `Win32: Send`.
+    automation: Option<AutomationClient>,
 }
 
 impl Drop for Win32 {
@@ -218,6 +221,78 @@ fn class_of(window: HWND) -> Option<String> {
 const DIALOG_CLASS: &str = "#32770";
 /// How the class of a WinForms window starts (`WindowsForms10.Window.8.app...`).
 const FORM_CLASS: &str = "WindowsForms10.";
+
+/// A lazy single-thread host for [`Automation`] so COM apartment setup and
+/// `CUIAutomation` instantiation happen once per `Win32` desktop rather than
+/// on every `button` poll, while keeping `Win32: Send`.
+struct AutomationClient {
+    sender: Option<std::sync::mpsc::Sender<AutomationRequest>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+struct AutomationRequest {
+    candidates: Vec<u64>,
+    name: String,
+    reply: std::sync::mpsc::SyncSender<std::result::Result<Option<u64>, &'static str>>,
+}
+
+impl AutomationClient {
+    fn start() -> Result<Self> {
+        let (sender, receiver) = std::sync::mpsc::channel::<AutomationRequest>();
+        let thread = std::thread::Builder::new()
+            .name("rubylight-uia".into())
+            .spawn(move || {
+                let mut cached = Automation::new();
+                while let Ok(request) = receiver.recv() {
+                    crate::input::follow_input_desktop();
+                    if cached.is_none() {
+                        cached = Automation::new();
+                    }
+                    let result = match cached.as_ref() {
+                        Some(automation) => Ok(request.candidates.into_iter().find(|&id| {
+                            control_name(automation, hwnd(id)).as_deref()
+                                == Some(request.name.as_str())
+                        })),
+                        None => Err(
+                            "UI Automation is unavailable, so the co-op helper's buttons can't be found",
+                        ),
+                    };
+                    let _ = request.reply.send(result);
+                }
+            })?;
+        Ok(Self {
+            sender: Some(sender),
+            thread: Some(thread),
+        })
+    }
+
+    fn find_button(&self, candidates: Vec<u64>, name: &str) -> Result<Option<u64>> {
+        let Some(sender) = self.sender.as_ref() else {
+            bail!("UI Automation worker is closed");
+        };
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        sender
+            .send(AutomationRequest {
+                candidates,
+                name: name.to_owned(),
+                reply: reply_tx,
+            })
+            .map_err(|_| anyhow::anyhow!("UI Automation worker exited"))?;
+        let response = reply_rx
+            .recv()
+            .map_err(|_| anyhow::anyhow!("UI Automation worker exited before replying"))?;
+        response.map_err(|message| anyhow::anyhow!("{message}"))
+    }
+}
+
+impl Drop for AutomationClient {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 /// UI Automation on this thread, for reading WinForms control names.
 struct Automation {
@@ -561,9 +636,7 @@ impl Desktop for Win32 {
             return Ok(None);
         }
         crate::input::follow_input_desktop();
-        let Some(automation) = Automation::new() else {
-            bail!("UI Automation is unavailable, so the co-op helper's buttons can't be found");
-        };
+        let mut candidates = Vec::new();
         for window in top_level(Some(processes))? {
             if !window.visible {
                 continue;
@@ -572,15 +645,33 @@ impl Desktop for Win32 {
                 let button = class_of(child).is_some_and(|class| {
                     class.starts_with(FORM_CLASS) && class.contains(".BUTTON.")
                 });
-                if button
-                    && pressable(child)
-                    && control_name(&automation, child).as_deref() == Some(name)
-                {
-                    return Ok(Some(child.0 as usize as u64));
+                if button && pressable(child) {
+                    candidates.push(child.0 as usize as u64);
                 }
             }
         }
-        Ok(None)
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        for _ in 0..2 {
+            if self.automation.is_none() {
+                self.automation = Some(AutomationClient::start()?);
+            }
+            match self
+                .automation
+                .as_ref()
+                .expect("initialized above")
+                .find_button(candidates.clone(), name)
+            {
+                Ok(found) => return Ok(found),
+                Err(_) => {
+                    // Respawn once if the UI Automation worker exited unexpectedly; if UIA is
+                    // unavailable on this desktop, bail via the second attempt.
+                    self.automation = None;
+                }
+            }
+        }
+        bail!("UI Automation is unavailable, so the co-op helper's buttons can't be found")
     }
     fn to_front(&mut self, window: u64) -> bool {
         crate::lossless::to_front_quietly(hwnd(window))
@@ -790,3 +881,23 @@ fn forced_aslr(pid: u32) -> Result<bool> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod automation_cache_tests {
+    use super::*;
+
+    #[test]
+    fn win32_is_send_and_reuses_automation_worker_across_queries() {
+        fn assert_send<T: Send>() {}
+        assert_send::<Win32>();
+
+        let mut desktop = Win32::default();
+        assert!(desktop.button(&BTreeSet::new(), "Play").unwrap().is_none());
+        assert!(desktop.automation.is_none());
+
+        let client = AutomationClient::start().unwrap();
+        assert_eq!(client.find_button(Vec::new(), "Play").unwrap(), None);
+        assert_eq!(client.find_button(Vec::new(), "Play").unwrap(), None);
+        drop(client);
+    }
+}

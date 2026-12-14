@@ -304,6 +304,10 @@ fn acquire_state<A: Associations>(
             }
             return Err(error);
         }
+    } else if had_pending {
+        // Clear `stale` and stamp this host's PID in the journal when adopting a
+        // crashed stream's already-applied ICC profile without mutating Windows.
+        record(previous.clone(), &applied)?;
     }
     *held = Some(State {
         users: 1,
@@ -439,3 +443,51 @@ fn restore_lease(identity: &str, state: &State) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod w24_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn acquire_state_records_adoption_when_pending_profile_already_matches_display() {
+        let display = crate::display::monitor("virtual", 0, true);
+        let api = FakeAssoc("crashed-cal.icm");
+        let recorded = RefCell::new(None);
+        let mut held = None;
+        acquire_state(
+            &mut held,
+            &display,
+            "crashed-cal.icm".into(),
+            true,
+            || Ok(&api),
+            |before, applied| {
+                *recorded.borrow_mut() = Some((before, applied.to_owned()));
+                Ok(())
+            },
+            || Some(Some("orig.icm".into())),
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(
+            recorded.into_inner(),
+            Some((Some("orig.icm".into()), "crashed-cal.icm".into()))
+        );
+        let state = held.expect("lease acquired");
+        assert_eq!(state.previous.as_deref(), Some("orig.icm"));
+        assert_eq!(state.applied, "crashed-cal.icm");
+    }
+
+    struct FakeAssoc(&'static str);
+    impl Associations for FakeAssoc {
+        fn get(&self, _: &Monitor, _: bool) -> Result<Option<String>> {
+            Ok(Some(self.0.into()))
+        }
+        fn add(&self, _: &Monitor, _: bool, _: &str) -> Result<()> {
+            panic!("add must not be called when profile already matches");
+        }
+        fn remove(&self, _: &Monitor, _: bool, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+}

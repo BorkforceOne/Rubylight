@@ -432,7 +432,7 @@ fn put_left_layout_back(before: &Snapshot) -> Result<()> {
         return Ok(());
     }
     tracing::info!("putting the user's layout back after a stream's end was cut short");
-    present_layout(before, &connected).restore_excluding(&leased)
+    before.restore_excluding(&leased)
 }
 /// `before` for what is `connected`, for when a watch is done waiting. With the display at
 /// the origin gone for good, the others would have nothing there, which Windows refuses
@@ -787,7 +787,7 @@ fn fix_post_unplug_strays(before: &Snapshot) -> Result<bool> {
         "Windows switched on physical display(s) that were off before the stream after virtual display disconnect; restoring original layout"
     );
     let connected = connected()?;
-    if let Err(error) = present_layout(before, &connected).restore_excluding(&leased) {
+    if let Err(error) = before.restore_excluding(&leased) {
         tracing::warn!(
             error = %format!("{error:#}"),
             "post-disconnect layout restore failed; switching off stray displays directly"

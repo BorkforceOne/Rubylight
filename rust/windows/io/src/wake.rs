@@ -55,7 +55,9 @@ pub fn adapters() -> Result<Vec<Adapter>> {
                     InterfaceLuid: row.Luid,
                     ..Default::default()
                 };
-                let entry = GetIfEntry2(&mut interface).0 == 0;
+                // Without statistics: avoid per-adapter driver counter queries when only the
+                // interface metadata and flags are read.
+                let entry = GetIfEntry2Ex(MibIfEntryNormalWithoutStatistics, &mut interface).0 == 0;
                 let flags = if entry {
                     interface.InterfaceAndOperStatusFlags._bitfield
                 } else {

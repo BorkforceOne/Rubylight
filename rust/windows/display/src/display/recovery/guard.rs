@@ -40,6 +40,47 @@ pub struct Guard {
     /// A recovered display's HDR and mode still to be restored.
     pub(super) restore_pending: bool,
 }
+
+fn display_slot(identity: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static SLOTS: std::sync::Mutex<
+        std::collections::BTreeMap<String, std::sync::Weak<std::sync::Mutex<()>>>,
+    > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut slots = crate::lock_unpoisoned(&SLOTS);
+    slots.retain(|_, slot| slot.strong_count() != 0);
+    if let Some(slot) = slots.get(identity).and_then(std::sync::Weak::upgrade) {
+        return slot;
+    }
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(()));
+    slots.insert(identity.to_owned(), std::sync::Arc::downgrade(&slot));
+    slot
+}
+
+fn clone_settings(settings: &super::Settings) -> super::Settings {
+    super::Settings {
+        users: settings.users,
+        mode: settings.mode,
+        color: settings.color.clone(),
+        rotation: settings.rotation,
+        scale: settings.scale,
+    }
+}
+
+struct SettingsCommit<'a> {
+    identity: &'a str,
+    local: super::Settings,
+}
+
+impl Drop for SettingsCommit<'_> {
+    fn drop(&mut self) {
+        let mut all = crate::lock_unpoisoned(&SETTINGS);
+        if let Some(target) = all.get_mut(self.identity) {
+            target.mode = self.local.mode;
+            target.color = self.local.color.clone();
+            target.rotation = self.local.rotation;
+            target.scale = self.local.scale;
+        }
+    }
+}
 impl Guard {
     #[allow(clippy::too_many_arguments)] // Native display lease parameters.
     pub fn new(
@@ -135,10 +176,20 @@ impl Guard {
             identity: chosen.device_id.clone(),
             restore_pending: false,
         };
-        let result = (|| -> Result<()> {
+        let display_lock = display_slot(&guard.identity);
+        let _display_lock = crate::lock_unpoisoned(&display_lock);
+        let local = {
             let mut all = crate::lock_unpoisoned(&SETTINGS);
             let settings = all.entry(guard.identity.clone()).or_default();
             settings.users += 1;
+            clone_settings(settings)
+        };
+        let mut commit = SettingsCommit {
+            identity: &guard.identity,
+            local,
+        };
+        let result = (|| -> Result<()> {
+            let settings = &mut commit.local;
             // The first user takes over what an earlier stream left pending
             // on this display, so that its original values come back.
             let pending = if settings.users == 1 {
@@ -146,6 +197,8 @@ impl Guard {
             } else {
                 Default::default()
             };
+            let mut journaled = false;
+            let mut adopted = false;
             if (physical_resolution.is_some() || physical_refresh.is_some())
                 && guard.virtual_display.is_none()
             {
@@ -190,6 +243,7 @@ impl Guard {
                     }
                 } else {
                     let original = pending.mode.map_or(current, |(original, _)| original);
+                    journaled = true;
                     crate::display_recovery::mode_rate_requested(
                         &guard.identity,
                         &guard.output,
@@ -246,6 +300,7 @@ impl Guard {
                 settings.mode = pending
                     .mode
                     .filter(|(original, applied)| original != applied);
+                adopted |= settings.mode.is_some();
             }
             // The same for a rotation and a scale an earlier stream left: the
             // display is read only when one is pending.
@@ -254,19 +309,24 @@ impl Guard {
                     && let Some(original) = pending.rotation
                 {
                     settings.rotation = adopt(Some(original), rotation(&guard.identity)?);
+                    adopted |= settings.rotation.is_some();
                 }
                 if settings.scale.is_none()
                     && let Some(original) = pending.scale
                 {
                     settings.scale = adopt(Some(original), dpi_scale(&chosen)?);
+                    adopted |= settings.scale.is_some();
                 }
             }
+            let mut hdr_journaled = false;
             lease_hdr(
                 settings,
                 &chosen,
                 effective_hdr,
                 pending.hdr,
                 |before, applied| {
+                    hdr_journaled = true;
+                    journaled = true;
                     crate::display_recovery::hdr(&guard.identity, &guard.output, before, applied)?;
                     if guard.virtual_display.is_some() {
                         crate::display_recovery::mark_virtual(&guard.identity)?;
@@ -274,8 +334,17 @@ impl Guard {
                     Ok(())
                 },
                 set_hdr,
-            )
+            )?;
+            if !hdr_journaled && pending.hdr.is_some() && settings.color.is_some() {
+                adopted = true;
+            }
+            if adopted && !journaled {
+                crate::display_recovery::adopt(&guard.identity, &guard.output)?;
+            }
+            Ok(())
         })();
+        drop(commit);
+        drop(_display_lock);
         result?;
         if let Some(display) = &guard.virtual_display {
             let mut display = crate::lock_unpoisoned(display);
@@ -293,22 +362,33 @@ impl Guard {
         }
         let requested = butterpollo_media_policy::display_policy::rotation_code(degrees)
             .with_context(|| format!("{degrees}° is not a display rotation"))?;
+        let display_lock = display_slot(&self.identity);
+        let _display_lock = crate::lock_unpoisoned(&display_lock);
         let current = rotation(&self.identity)?;
-        let mut all = crate::lock_unpoisoned(&SETTINGS);
-        let settings = all
-            .get_mut(&self.identity)
-            .context("display has no settings lease")?;
-        let users = settings.users;
-        let turned = lease_setting(
+        let (users, mut rot) = {
+            let all = crate::lock_unpoisoned(&SETTINGS);
+            let settings = all
+                .get(&self.identity)
+                .context("display has no settings lease")?;
+            (settings.users, settings.rotation)
+        };
+        let result = lease_setting(
             users,
-            &mut settings.rotation,
+            &mut rot,
             current,
             requested,
             |before, applied| {
                 crate::display_recovery::rotation(&self.identity, &self.output, before, applied)
             },
             |rotation| set_rotation(&self.identity, rotation),
-        )?;
+        );
+        {
+            let mut all = crate::lock_unpoisoned(&SETTINGS);
+            if let Some(settings) = all.get_mut(&self.identity) {
+                settings.rotation = rot;
+            }
+        }
+        let turned = result?;
         if turned {
             tracing::info!(output = %self.output, degrees, "display turned for the stream");
         } else if current != requested {
@@ -326,6 +406,8 @@ impl Guard {
         if self.virtual_display.is_some() {
             bail!("a virtual display's scale is set with the display, not leased");
         }
+        let display_lock = display_slot(&self.identity);
+        let _display_lock = crate::lock_unpoisoned(&display_lock);
         let desktop = mode(&self.output)?;
         let requested = super::super::modes::scale_percent(
             configured,
@@ -338,14 +420,16 @@ impl Guard {
             .find(|m| m.device_id == self.identity)
             .context("display is unavailable for scaling")?;
         let current = dpi_scale(monitor)?;
-        let mut all = crate::lock_unpoisoned(&SETTINGS);
-        let settings = all
-            .get_mut(&self.identity)
-            .context("display has no settings lease")?;
-        let users = settings.users;
-        let scaled = lease_setting(
+        let (users, mut scale) = {
+            let all = crate::lock_unpoisoned(&SETTINGS);
+            let settings = all
+                .get(&self.identity)
+                .context("display has no settings lease")?;
+            (settings.users, settings.scale)
+        };
+        let result = lease_setting(
             users,
-            &mut settings.scale,
+            &mut scale,
             current,
             requested,
             |before, requested| {
@@ -357,16 +441,38 @@ impl Guard {
                 )
             },
             |percent| set_dpi_scale(monitor, percent),
-        )?;
+        );
+        let scaled = match result {
+            Ok(scaled) => scaled,
+            Err(error) => {
+                let mut all = crate::lock_unpoisoned(&SETTINGS);
+                if let Some(settings) = all.get_mut(&self.identity) {
+                    settings.scale = scale;
+                }
+                return Err(error);
+            }
+        };
         if scaled {
             // Windows may clamp or round the requested scale to a supported
             // percentage; record the landed scale so teardown and crash
             // recovery restore the original only while the display still has it.
-            let applied = record_landed_scale(&mut settings.scale, dpi_scale(monitor), requested);
+            let applied = record_landed_scale(&mut scale, dpi_scale(monitor), requested);
+            {
+                let mut all = crate::lock_unpoisoned(&SETTINGS);
+                if let Some(settings) = all.get_mut(&self.identity) {
+                    settings.scale = scale;
+                }
+            }
             crate::display_recovery::scale(&self.identity, &self.output, current, applied)?;
             tracing::info!(output = %self.output, scale = applied, "display scaled for the stream");
-        } else if current != requested {
-            tracing::warn!(output = %self.output, scale = current, "another stream uses this display; keeping its scale");
+        } else {
+            let mut all = crate::lock_unpoisoned(&SETTINGS);
+            if let Some(settings) = all.get_mut(&self.identity) {
+                settings.scale = scale;
+            }
+            if current != requested {
+                tracing::warn!(output = %self.output, scale = current, "another stream uses this display; keeping its scale");
+            }
         }
         Ok(())
     }
@@ -471,21 +577,30 @@ impl Guard {
                 // A display switched back on can have another desktop name,
                 // which the heartbeat's own lookup may not have caught.
                 display.name = chosen.display_name.clone();
-                {
-                    let mut settings = crate::lock_unpoisoned(&SETTINGS);
-                    if chosen.device_id != self.identity {
+                if chosen.device_id != self.identity {
+                    let old_slot = display_slot(&self.identity);
+                    let _old_lock = crate::lock_unpoisoned(&old_slot);
+                    let released = {
+                        let mut settings = crate::lock_unpoisoned(&SETTINGS);
                         if let Some(old) = settings.get_mut(&self.identity) {
                             old.users -= 1;
                             if old.users == 0 {
                                 settings.remove(&self.identity);
                             }
                         }
-                        if !settings.contains_key(&self.identity) {
-                            crate::display_recovery::release(&self.identity)?;
-                        }
-                        settings.entry(chosen.device_id.clone()).or_default().users += 1;
-                        self.identity = chosen.device_id.clone();
+                        !settings.contains_key(&self.identity)
+                    };
+                    if released {
+                        crate::display_recovery::release(&self.identity)?;
                     }
+                    drop(_old_lock);
+                    let new_slot = display_slot(&chosen.device_id);
+                    let _new_lock = crate::lock_unpoisoned(&new_slot);
+                    crate::lock_unpoisoned(&SETTINGS)
+                        .entry(chosen.device_id.clone())
+                        .or_default()
+                        .users += 1;
+                    self.identity = chosen.device_id.clone();
                 }
                 let restored = restore_recovered(&mut display, &self.identity, self.hdr);
                 // Capture moves to the display even when its HDR or mode
@@ -619,18 +734,25 @@ fn restore_recovered(
             .into_iter()
             .find(|m| display.owns_monitor(m))
             .context("recovered display unavailable")?;
-        let mut settings = crate::lock_unpoisoned(&SETTINGS);
-        if let Some(color) = settings.get_mut(identity).and_then(|s| s.color.as_mut()) {
-            color.0 = chosen.clone();
+        let slot = display_slot(identity);
+        let _display_lock = crate::lock_unpoisoned(&slot);
+        {
+            let mut settings = crate::lock_unpoisoned(&SETTINGS);
+            if let Some(color) = settings.get_mut(identity).and_then(|s| s.color.as_mut()) {
+                color.0 = chosen.clone();
+            }
         }
         if chosen.hdr_enabled != hdr {
             crate::display_recovery::hdr(identity, &chosen.display_name, chosen.hdr_enabled, hdr)?;
             crate::display_recovery::mark_virtual(identity)?;
-            let state = settings
-                .get_mut(identity)
-                .context("recovered display has no settings lease")?;
-            if state.color.is_none() {
-                state.color = Some((chosen.clone(), chosen.hdr_enabled, hdr));
+            {
+                let mut settings = crate::lock_unpoisoned(&SETTINGS);
+                let state = settings
+                    .get_mut(identity)
+                    .context("recovered display has no settings lease")?;
+                if state.color.is_none() {
+                    state.color = Some((chosen.clone(), chosen.hdr_enabled, hdr));
+                }
             }
             set_hdr(&chosen, hdr)?;
         }
@@ -639,16 +761,20 @@ fn restore_recovered(
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        let mut all = crate::lock_unpoisoned(&SETTINGS);
-        let Some(settings) = all.get_mut(&self.identity) else {
-            return;
+        let slot = display_slot(&self.identity);
+        let display_lock = crate::lock_unpoisoned(&slot);
+        let settings = {
+            let mut all = crate::lock_unpoisoned(&SETTINGS);
+            let Some(settings) = all.get_mut(&self.identity) else {
+                return;
+            };
+            settings.users -= 1;
+            if settings.users != 0 {
+                return;
+            }
+            all.remove(&self.identity).unwrap()
         };
-        settings.users -= 1;
-        if settings.users != 0 {
-            return;
-        }
-        let settings = all.remove(&self.identity).unwrap();
-        // A scale put back is checked once the settings lock is free.
+        // A scale put back is checked once the display lock is free.
         let scale_put_back = std::cell::Cell::new(None);
         // A physical display that is off or unplugged now keeps its journal
         // entry: Windows remembers HDR and modes per display, and the next
@@ -708,7 +834,7 @@ impl Drop for Guard {
         if restored && let Err(e) = crate::display_recovery::release(&self.identity) {
             tracing::warn!(error=%e,"display recovery journal cleanup failed");
         }
-        drop(all);
+        drop(display_lock);
         if let Some(previous) = scale_put_back.get()
             && let Err(e) = crate::display_recovery::settle_scale(&self.identity, previous)
         {
@@ -733,5 +859,35 @@ mod tests {
             175
         );
         assert_eq!(fallback, Some((125, 175)));
+    }
+
+    #[test]
+    fn guard_drop_releases_global_settings_before_running_restore() {
+        let id = "wsi26-guard-drop-test";
+        {
+            let mut all = crate::lock_unpoisoned(&SETTINGS);
+            all.insert(
+                id.into(),
+                super::super::Settings {
+                    users: 1,
+                    rotation: Some((1, 2)),
+                    ..Default::default()
+                },
+            );
+        }
+        let guard = Guard {
+            output: "DISPLAY-TEST".into(),
+            virtual_display: None,
+            attached_existing: false,
+            identity: id.into(),
+            generation: 0,
+            hdr: None,
+            restore_pending: false,
+        };
+        drop(guard);
+        assert!(
+            !crate::display::leased_displays().contains(&id.to_owned()),
+            "SETTINGS must be updated and unlocked before Guard::drop returns"
+        );
     }
 }

@@ -109,34 +109,52 @@ pub(crate) fn keep_on_input_desktop() {
 }
 
 pub(crate) fn on_input_desktop<T: Send>(work: impl FnOnce() -> T + Send) -> T {
-    if !must_follow(
-        thread_desktop_name().as_deref(),
-        input_desktop_name().as_deref(),
-    ) {
+    on_input_desktop_with(
+        must_follow(
+            thread_desktop_name().as_deref(),
+            input_desktop_name().as_deref(),
+        ),
+        work,
+        follow_input_desktop,
+        |job| {
+            std::thread::scope(|scope| {
+                let worker = std::thread::Builder::new()
+                    .name("input-desktop".into())
+                    .spawn_scoped(scope, job)?;
+                Ok(worker
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            })
+        },
+    )
+}
+
+fn on_input_desktop_with<T: Send>(
+    need_move: bool,
+    work: impl FnOnce() -> T + Send,
+    follow: impl FnOnce() -> bool + Send,
+    run_scoped: impl FnOnce(Box<dyn FnOnce() -> Option<T> + Send + '_>) -> std::io::Result<Option<T>>,
+) -> T {
+    if !need_move {
         return work();
     }
     let mut work = Some(work);
     let slot = &mut work;
-    let done = std::thread::scope(|scope| {
-        let worker = std::thread::Builder::new()
-            .name("input-desktop".into())
-            .spawn_scoped(scope, move || {
-                if !follow_input_desktop() {
-                    tracing::warn!("display work could not move to the input desktop");
-                }
-                slot.take().map(|work| work())
-            });
-        match worker {
-            Ok(worker) => worker
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(error) => {
-                tracing::warn!(%error, "display work could not start on the input desktop");
-                None
-            }
+    let done = run_scoped(Box::new(move || {
+        if !follow() {
+            tracing::warn!("display work could not move to the input desktop");
         }
-    });
-    done.expect("scoped input-desktop work ran")
+        slot.take().map(|work| work())
+    }));
+    match done {
+        Ok(Some(value)) => value,
+        Ok(None) => work.take().expect("unstarted display work")(),
+        Err(error) => {
+            tracing::warn!(%error, "display work could not start on the input desktop");
+            // The thread never started, so the work is still in `work`.
+            work.take().expect("unstarted display work")()
+        }
+    }
 }
 
 pub(crate) fn open_interface(guid: GUID) -> Result<HANDLE> {
@@ -275,4 +293,26 @@ pub(crate) fn minimized_windows() -> std::collections::BTreeSet<isize> {
         }
         found
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_input_desktop_falls_back_to_calling_thread_when_spawn_fails() {
+        let ran = on_input_desktop_with(
+            true,
+            || 42usize,
+            || true,
+            |_| Err(std::io::Error::other("simulated thread exhaustion")),
+        );
+        assert_eq!(ran, 42);
+    }
+
+    #[test]
+    fn on_input_desktop_runs_scoped_work_when_spawn_succeeds() {
+        let ran = on_input_desktop_with(true, || 99usize, || false, |job| Ok(job()));
+        assert_eq!(ran, 99);
+    }
 }

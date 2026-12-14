@@ -349,6 +349,16 @@ fn change(id: &str, output: &str, update: impl FnOnce(&mut Entry)) -> Result<()>
     })
 }
 
+/// Claim an existing pending recovery entry for `id` in the live host so
+/// deferred `recover_pending()` passes do not revert settings a new stream
+/// adopted without issuing a new mutation.
+pub fn adopt(id: &str, output: &str) -> Result<()> {
+    if PATH.get().is_none() {
+        return Ok(());
+    }
+    change(id, output, |_| {})
+}
+
 /// Mark `id` as a Rubylight virtual display, so recovery expires its entry
 /// at once when the device is absent instead of keeping a driver-owned
 /// display that departed with its host. Call alongside the change that
@@ -361,11 +371,12 @@ pub fn mark_virtual(id: &str) -> Result<()> {
     })
 }
 
-/// [`change`] for an update that spans entries.
-fn change_journal(update: impl FnOnce(&mut Journal)) -> Result<()> {
-    let path = PATH.get().context("display recovery is not initialized")?;
-    let guard = lock(path)?;
-    let current_pid = std::process::id();
+fn update_journal_at(
+    path: &Path,
+    current_pid: u32,
+    current_started: u64,
+    update: impl FnOnce(&mut Journal),
+) -> Result<(Journal, Journal)> {
     let mut journal: Journal = if path.exists() {
         match read_journal(path) {
             Ok(mut existing) => {
@@ -393,10 +404,20 @@ fn change_journal(update: impl FnOnce(&mut Journal)) -> Result<()> {
     };
     let prior = journal.clone();
     journal.pid = current_pid;
-    journal.started = identity(journal.pid)?.context("host identity unavailable")?;
+    journal.started = current_started;
     update(&mut journal);
     journal.entries.retain(|_, entry| entry.pending());
     butterpollo_session::state::write_json(path, &journal)?;
+    Ok((prior, journal))
+}
+
+/// [`change`] for an update that spans entries.
+fn change_journal(update: impl FnOnce(&mut Journal)) -> Result<()> {
+    let path = PATH.get().context("display recovery is not initialized")?;
+    let guard = lock(path)?;
+    let current_pid = std::process::id();
+    let current_started = identity(current_pid)?.context("host identity unavailable")?;
+    let (prior, journal) = update_journal_at(path, current_pid, current_started, update)?;
     PENDING_STARTUP.store(
         has_pending_recovery_entries(&journal, current_pid),
         Ordering::Release,
@@ -692,3 +713,72 @@ pub fn release_profile(id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod adoption_tests {
+    use super::*;
+
+    #[test]
+    fn adopting_stale_entry_clears_stale_and_stamps_current_host_while_leaving_other_stale_entries()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let pid = std::process::id();
+        let started = identity(pid)?.unwrap();
+        let initial = Journal {
+            pid: 0,
+            started: 0,
+            entries: BTreeMap::from([
+                (
+                    "adopted".into(),
+                    Entry {
+                        output: r"\\.\DISPLAY1".into(),
+                        hdr: Some((false, true)),
+                        stale: true,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "leftover".into(),
+                    Entry {
+                        output: r"\\.\DISPLAY2".into(),
+                        hdr: Some((false, true)),
+                        stale: false,
+                        ..Default::default()
+                    },
+                ),
+            ]),
+        };
+        butterpollo_session::state::write_json(&path, &initial)?;
+
+        let (_, updated) = update_journal_at(&path, pid, started, |journal| {
+            let entry = journal.entries.entry("adopted".into()).or_default();
+            entry.output = r"\\.\DISPLAY1".into();
+            entry.stale = false;
+            entry.absent_since_unix_ms = None;
+        })?;
+        assert_eq!(updated.pid, pid);
+        assert_eq!(updated.started, started);
+        assert!(!updated.entries["adopted"].stale);
+        assert!(updated.entries["leftover"].stale);
+
+        let mut recovered_ids = Vec::new();
+        let ran = recover_pending_at(&path, |p| {
+            let mut j = read_journal(p)?;
+            for (id, entry) in j.entries.iter() {
+                if entry.stale {
+                    recovered_ids.push(id.clone());
+                }
+            }
+            j.entries.retain(|_, entry| !entry.stale);
+            butterpollo_session::state::write_json(p, &j)
+        })?;
+        assert!(ran);
+        assert_eq!(recovered_ids, ["leftover"]);
+        let after = read_journal(&path)?;
+        assert!(after.entries.contains_key("adopted"));
+        assert!(!after.entries["adopted"].stale);
+        assert!(!path_has_pending_recovery(&path));
+        Ok(())
+    }
+}
