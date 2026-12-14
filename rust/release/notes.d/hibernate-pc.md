@@ -1,2 +1,0 @@
-# Hibernate PC
-- **Hibernate PC from paired devices.** Devices granted **Sleep and hibernate PC** can now hibernate an idle PC (when Windows has full hibernation enabled, including Modern Standby laptops where Sleep PC is unavailable) through the native API (`POST /api/native/v1/power/hibernate`, `power.hibernate`). Power confirmation tokens are scoped to the actions each device is allowed to run.
