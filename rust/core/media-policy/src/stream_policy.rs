@@ -203,7 +203,7 @@ fn share_breakdown(stream: &Negotiated, ceiling: u64) -> BitrateBudget {
             fec_reserved = budget.saturating_sub(after_fec);
             budget = after_fec;
         }
-        let audio = u64::from(stream.audio_channels) * if stream.audio_quality { 256 } else { 96 };
+        let audio = u64::from(crate::audio_passthrough::negotiated_audio_kbps(stream));
         if stream.codec == 3 {
             // PyroWave's bitrate is the stream's whole wire budget, as
             // Vibeshine takes it: audio with its 50% parity and control come

@@ -61,7 +61,9 @@ pub struct PartyVoiceSlot {
     speaking: AtomicBool,
     /// Last packet RMS stored as `f32::to_bits()`.
     rms_bits: AtomicU32,
-    /// Monotonic total mono samples written into `samples`.
+    /// Monotonic sample position the producer has started writing up to (seqlock head).
+    write_head: AtomicU64,
+    /// Monotonic total mono samples written and published into `samples`.
     write_pos: AtomicU64,
     /// Circular sample storage (`f32::to_bits()`), written by one producer and read by N audio threads.
     samples: [AtomicU32; VOICE_RING_LEN],
@@ -82,6 +84,7 @@ impl PartyVoiceSlot {
             mic_active: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
             rms_bits: AtomicU32::new(0.0f32.to_bits()),
+            write_head: AtomicU64::new(0),
             write_pos: AtomicU64::new(0),
             samples: std::array::from_fn(|_| AtomicU32::new(0.0f32.to_bits())),
         }
@@ -178,7 +181,11 @@ impl PartyVoiceSlot {
         if pcm.is_empty() {
             return Some(false);
         }
-        let mut pos = self.write_pos.load(Ordering::Relaxed);
+        let start = self.write_pos.load(Ordering::Relaxed);
+        let end = start.wrapping_add(pcm.len() as u64);
+        self.write_head.store(end, Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::SeqCst);
+        let mut pos = start;
         let mut energy = 0.0f32;
         for &raw in pcm {
             let s = if raw.is_finite() {
@@ -193,6 +200,7 @@ impl PartyVoiceSlot {
         if let Some((slot_id, generation)) = expected
             && !self.matches(slot_id, generation)
         {
+            self.write_head.store(start, Ordering::Release);
             return None;
         }
         let rms = (energy / pcm.len() as f32).sqrt();
@@ -200,33 +208,56 @@ impl PartyVoiceSlot {
         let now_speaking = rms >= VAD_RMS_THRESHOLD;
         let prev_active = self.mic_active.swap(true, Ordering::Release);
         let prev_speaking = self.speaking.swap(now_speaking, Ordering::Release);
-        self.write_pos.store(pos, Ordering::Release);
+        self.write_pos.store(end, Ordering::Release);
         Some(!prev_active || prev_speaking != now_speaking)
     }
 
     /// Reads up to `out.len()` frames for one consumer whose private cursor is `read_pos`.
     /// Returns the number of voice samples read; remaining samples in `out` are untouched.
     fn read_for_consumer(&self, read_pos: &mut u64, out: &mut [f32]) -> usize {
-        let write_pos = self.write_pos.load(Ordering::Acquire);
         let frames = out.len();
-        let avail = write_pos.wrapping_sub(*read_pos);
-        if avail == 0 {
+        if frames == 0 {
             return 0;
         }
-        // Catch up on startup or overrun so latency never drifts past one packet.
-        let max_safe = (VOICE_RING_LEN - frames.min(VOICE_RING_LEN / 2)) as u64;
-        if avail > max_safe {
-            *read_pos = write_pos.wrapping_sub(frames.min(VOICE_RING_LEN / 2) as u64);
+        let target = frames.min(VOICE_RING_LEN / 2) as u64;
+        // Catch up so consumer drift stays bounded (~4 packets, at most half the ring),
+        // preserving at least VOICE_RING_LEN / 2 samples of wrap-around headroom.
+        let max_safe = frames.saturating_mul(4).min(VOICE_RING_LEN / 2) as u64;
+        for attempt in 0..2 {
+            let write_pos = self.write_pos.load(Ordering::Acquire);
+            let avail = write_pos.wrapping_sub(*read_pos);
+            if avail == 0 {
+                return 0;
+            }
+            if avail > max_safe {
+                *read_pos = write_pos.wrapping_sub(target);
+            }
+            let to_read = (write_pos.wrapping_sub(*read_pos) as usize).min(frames);
+            let start = *read_pos;
+            let mut cursor = start;
+            for dst in &mut out[..to_read] {
+                let bits =
+                    self.samples[(cursor as usize) & VOICE_RING_MASK].load(Ordering::Relaxed);
+                *dst = f32::from_bits(bits);
+                cursor = cursor.wrapping_add(1);
+            }
+            std::sync::atomic::fence(Ordering::SeqCst);
+            let head_after = self.write_head.load(Ordering::Relaxed);
+            let pos_after = self.write_pos.load(Ordering::Acquire);
+            if head_after.wrapping_sub(start) <= VOICE_RING_LEN as u64
+                && pos_after.wrapping_sub(start) <= VOICE_RING_LEN as u64
+            {
+                *read_pos = cursor;
+                return to_read;
+            }
+            if attempt == 1 {
+                out[..to_read].fill(0.0);
+                *read_pos = pos_after;
+                return 0;
+            }
+            *read_pos = pos_after.wrapping_sub(target.min(pos_after));
         }
-        let to_read = (write_pos.wrapping_sub(*read_pos) as usize).min(frames);
-        let mut cursor = *read_pos;
-        for dst in &mut out[..to_read] {
-            let bits = self.samples[(cursor as usize) & VOICE_RING_MASK].load(Ordering::Relaxed);
-            *dst = f32::from_bits(bits);
-            cursor = cursor.wrapping_add(1);
-        }
-        *read_pos = cursor;
-        to_read
+        0
     }
 }
 
@@ -946,6 +977,45 @@ mod tests {
         assert!(
             pkt.iter().all(|&s| s == 0.0),
             "unread samples from prior generation must not play after same-slot_id ABA reuse"
+        );
+    }
+
+    #[test]
+    fn party_voice_slot_caps_stale_drift_and_guards_ring_wrap() {
+        let slot = PartyVoiceSlot::new();
+        let gen1 = slot.assign(1);
+        let frames = PACKET_FRAMES;
+
+        // Push 10 packets (= 100 ms) with distinct in-range amplitudes; max_safe caps backlog at <= 4 packets.
+        for p in 1..=10u32 {
+            let amp = p as f32 * 0.05;
+            let chunk = vec![amp; frames];
+            assert!(slot.push_mono_for(1, gen1, &chunk).is_some());
+        }
+        let mut read_cursor = 0u64;
+        let mut out = vec![0.0f32; frames];
+        let read = slot.read_for_consumer(&mut read_cursor, &mut out);
+        assert_eq!(read, frames);
+        let first_val = out[0];
+        assert!(
+            first_val >= 0.30,
+            "consumer must advance past >4-packet backlog, got packet amp {first_val}"
+        );
+
+        // Overflow ring well past VOICE_RING_LEN while consumer holds stale cursor.
+        let packets_per_ring = (VOICE_RING_LEN / frames) + 4;
+        for p in 11..=(11 + packets_per_ring as u32) {
+            let amp = ((p % 19) + 1) as f32 * 0.04;
+            let chunk = vec![amp; frames];
+            let _ = slot.push_mono_for(1, gen1, &chunk);
+        }
+        out.fill(0.0);
+        let read2 = slot.read_for_consumer(&mut read_cursor, &mut out);
+        assert_eq!(read2, frames);
+        let marker = out[0];
+        assert!(
+            out.iter().all(|&s| (s - marker).abs() < 1e-6),
+            "read across wrapped ring mixed samples from different generations"
         );
     }
 }

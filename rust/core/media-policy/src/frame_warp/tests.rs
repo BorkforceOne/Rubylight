@@ -738,3 +738,42 @@ fn stage_measured_defers_lens_fitting_to_fit_job_and_discards_stale_epoch() {
         "LensFast/Lens must learn via off-lock FitJob and apply on publish_fit"
     );
 }
+
+#[test]
+fn measurer_reuses_and_invalidates_cached_thumbnail_stats() {
+    let mut measurer = Measurer::default();
+    assert!(measurer.previous_stats.is_none());
+    let f1 = scene(128, 72, 0.0, 0.0, 0);
+    let m1 = measurer.measure(&f1);
+    assert!(m1.shift.is_none());
+    measurer.keep(f1.clone(), true, Resets::default());
+    assert!(
+        measurer.previous_stats.is_some(),
+        "kept baseline must retain cached thumbnail stats"
+    );
+
+    let f2 = scene(128, 72, 2.0, 0.0, 16_667);
+    let m2 = measurer.measure(&f2);
+    assert!(m2.shift.is_some());
+    assert!(m2.scene.is_some());
+    assert_eq!(m2.scene, confidence::scene_change(&f1, &f2));
+
+    // Rejecting clears cached stats; re-keeping restores them; advancing resets clears them.
+    measurer.keep(f2.clone(), false, Resets::default());
+    assert!(
+        measurer.previous_stats.is_none(),
+        "rejected measurement must clear cached baseline stats"
+    );
+    measurer.measure(&f2);
+    measurer.keep(f2.clone(), true, Resets::default());
+    assert!(measurer.previous_stats.is_some());
+    let reset = Resets {
+        thumbnail: 1,
+        ..Resets::default()
+    };
+    measurer.keep(f2, true, reset);
+    assert!(
+        measurer.previous_stats.is_none(),
+        "reset must invalidate cached thumbnail stats"
+    );
+}

@@ -50,6 +50,7 @@ const CORRELATION_CUT: f32 = 0.25;
 const MOTION_SURE: f32 = 0.3;
 /// The coarse block picture: columns and rows.
 const BLOCKS: (usize, usize) = (16, 9);
+const BLOCK_COUNT: usize = BLOCKS.0 * BLOCKS.1;
 /// The HUD's steadiness moves this far toward each new mask's overlap with the last.
 const HUD_RATE: f32 = 0.5;
 
@@ -73,29 +74,89 @@ impl Scene {
     }
 }
 
-/// How alike `prev` and `cur` are; `None` when their sizes differ.
-pub fn scene_change(prev: &Thumbnail, cur: &Thumbnail) -> Option<Scene> {
-    if (prev.width, prev.height) != (cur.width, cur.height)
-        || prev.luma.len() != cur.luma.len()
-        || cur.luma.is_empty()
-    {
+/// Precomputed per-thumbnail histogram and coarse block luma means for [`scene_change_stats`].
+#[derive(Clone, Debug)]
+pub(crate) struct ThumbnailStats {
+    width: usize,
+    height: usize,
+    len: usize,
+    at_us: u64,
+    sample: [u8; 3],
+    histogram: [u32; BINS],
+    blocks: [f32; BLOCK_COUNT],
+    block_mean: f32,
+}
+
+impl ThumbnailStats {
+    pub(crate) fn matches(&self, t: &Thumbnail) -> bool {
+        let len = t.luma.len();
+        self.width == t.width
+            && self.height == t.height
+            && self.len == len
+            && self.at_us == t.at_us
+            && len > 0
+            && self.sample == [t.luma[0], t.luma[len / 2], t.luma[len - 1]]
+    }
+}
+
+/// Computes the luma histogram and coarse [`BLOCKS`] means of `t` in a single pass
+/// without heap allocations.
+pub(crate) fn thumbnail_stats(t: &Thumbnail) -> Option<ThumbnailStats> {
+    if t.width == 0 || t.height == 0 || t.luma.is_empty() || t.luma.len() != t.width * t.height {
         return None;
     }
-    let histogram = |t: &Thumbnail| {
-        let mut bins = [0u32; BINS];
-        for value in &t.luma {
-            bins[usize::from(*value) * BINS / 256] += 1;
+    let (columns, rows) = BLOCKS;
+    let mut histogram = [0u32; BINS];
+    let mut sums = [0.0f32; BLOCK_COUNT];
+    let mut counts = [0u32; BLOCK_COUNT];
+    for y in 0..t.height {
+        let row = (y * rows / t.height).min(rows - 1);
+        let row_offset = y * t.width;
+        let block_row = row * columns;
+        for x in 0..t.width {
+            let value = t.luma[row_offset + x];
+            histogram[usize::from(value) * BINS / 256] += 1;
+            let column = (x * columns / t.width).min(columns - 1);
+            let idx = block_row + column;
+            sums[idx] += f32::from(value);
+            counts[idx] += 1;
         }
-        bins
-    };
-    let (a, b) = (histogram(prev), histogram(cur));
-    let overlap: u32 = a.iter().zip(&b).map(|(x, y)| (*x).min(*y)).sum();
-    let histogram = overlap as f32 / cur.luma.len() as f32;
-    let (pa, pb) = (blocks(prev), blocks(cur));
-    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
-    let (ma, mb) = (mean(&pa), mean(&pb));
+    }
+    let mut blocks = [0.0f32; BLOCK_COUNT];
+    let mut sum_means = 0.0f32;
+    for ((dst, sum), count) in blocks.iter_mut().zip(sums).zip(counts) {
+        let mean = sum / count.max(1) as f32;
+        *dst = mean;
+        sum_means += mean;
+    }
+    let len = t.luma.len();
+    Some(ThumbnailStats {
+        width: t.width,
+        height: t.height,
+        len,
+        at_us: t.at_us,
+        sample: [t.luma[0], t.luma[len / 2], t.luma[len - 1]],
+        histogram,
+        blocks,
+        block_mean: sum_means / BLOCK_COUNT as f32,
+    })
+}
+
+/// How alike two thumbnails are from their precomputed [`ThumbnailStats`].
+pub(crate) fn scene_change_stats(prev: &ThumbnailStats, cur: &ThumbnailStats) -> Option<Scene> {
+    if (prev.width, prev.height) != (cur.width, cur.height) || prev.len != cur.len || cur.len == 0 {
+        return None;
+    }
+    let overlap: u32 = prev
+        .histogram
+        .iter()
+        .zip(&cur.histogram)
+        .map(|(x, y)| (*x).min(*y))
+        .sum();
+    let histogram = overlap as f32 / cur.len as f32;
+    let (ma, mb) = (prev.block_mean, cur.block_mean);
     let (mut ab, mut aa, mut bb) = (0.0f32, 0.0f32, 0.0f32);
-    for (x, y) in pa.iter().zip(&pb) {
+    for (x, y) in prev.blocks.iter().zip(&cur.blocks) {
         ab += (x - ma) * (y - mb);
         aa += (x - ma) * (x - ma);
         bb += (y - mb) * (y - mb);
@@ -116,23 +177,17 @@ pub fn scene_change(prev: &Thumbnail, cur: &Thumbnail) -> Option<Scene> {
     })
 }
 
-/// The mean luma of each block of the [`BLOCKS`] grid.
-fn blocks(t: &Thumbnail) -> Vec<f32> {
-    let (columns, rows) = BLOCKS;
-    let mut sums = vec![0.0f32; columns * rows];
-    let mut counts = vec![0u32; columns * rows];
-    for y in 0..t.height {
-        let row = (y * rows / t.height.max(1)).min(rows - 1);
-        for x in 0..t.width {
-            let column = (x * columns / t.width.max(1)).min(columns - 1);
-            sums[row * columns + column] += f32::from(t.luma[y * t.width + x]);
-            counts[row * columns + column] += 1;
-        }
+/// How alike `prev` and `cur` are; `None` when their sizes differ.
+pub fn scene_change(prev: &Thumbnail, cur: &Thumbnail) -> Option<Scene> {
+    if (prev.width, prev.height) != (cur.width, cur.height)
+        || prev.luma.len() != cur.luma.len()
+        || cur.luma.is_empty()
+    {
+        return None;
     }
-    sums.iter()
-        .zip(&counts)
-        .map(|(sum, count)| sum / (*count).max(1) as f32)
-        .collect()
+    let prev = thumbnail_stats(prev)?;
+    let cur = thumbnail_stats(cur)?;
+    scene_change_stats(&prev, &cur)
 }
 
 /// The calibration and confidence states of design 04.

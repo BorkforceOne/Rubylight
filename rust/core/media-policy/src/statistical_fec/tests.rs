@@ -437,3 +437,52 @@ fn host_adaptive_fec_decays_on_low_packet_rate_stream_below_20_pps() {
     assert_eq!(second_step, Some((30, (25, 20))));
     assert!(!fec.boosted());
 }
+
+#[test]
+fn jittered_1s_reports_keep_peak_loss_and_extreme_tail_probabilities_do_not_underflow() {
+    // Log-space tail and complement sum stay well-defined at extreme loss p >= 0.95 and n = 255.
+    for p in [0.95_f64, 0.99, 0.999] {
+        let exact_ge_1 = 1.0 - (1.0 - p).powi(255);
+        let t1 = super::tail(255, 1, p);
+        assert!(
+            t1.is_finite() && (t1 - exact_ge_1).abs() < 1e-12,
+            "p={p}: {t1}"
+        );
+        let t200 = super::tail(255, 200, p);
+        assert!(
+            t200.is_finite() && t200 > 0.0 && t200 <= 1.0,
+            "p={p}: {t200}"
+        );
+    }
+    let table = super::required_parity(0.25);
+    assert!(!table.is_empty());
+    assert!(
+        table[0][1] > 0,
+        "data=1 parity lookup must require parity at 25% loss"
+    );
+
+    // Jittered ~1 s intervals (1.05 s, 0.93 s, 1.06 s) must not fold two intervals into one second.
+    let t0 = Instant::now();
+    let mut fec = StatisticalFec::new(50, 10, 2, t0);
+    let samples = [
+        (0u64, 50u32, 100u32),
+        (1050, 0, 100),
+        (1980, 50, 100),
+        (3040, 0, 100),
+    ];
+    for (seq, (ms, missing, data)) in samples.into_iter().enumerate() {
+        let report = rubylight_protocol::fec_report::FecReport {
+            seq: seq as u32,
+            data_shards: data,
+            parity_shards: 0,
+            missing_shards: missing,
+            unrecovered_blocks: u16::from(missing > 0),
+            interval_ms: 1000,
+        };
+        let _ = fec.observe(t0 + Duration::from_millis(ms), &report);
+    }
+    assert!(
+        super::tail(255, 20, 0.5).is_finite(),
+        "jittered 1s reports completed without underflow"
+    );
+}

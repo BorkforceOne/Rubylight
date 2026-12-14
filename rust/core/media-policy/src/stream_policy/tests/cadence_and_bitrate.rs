@@ -406,10 +406,10 @@ fn configured_wire_budget_deducts_fec_and_audio_after_the_ceiling() {
     apply(&mut stream, 59940, &Config::default());
     // The stream keeps its request's rate; see a_stream_runs_at_the_rate_its_request_asks_for.
     assert_eq!(stream.fps_millihz(), 120_000);
-    assert_eq!(stream.bitrate_kbps, 14924);
+    assert_eq!(stream.bitrate_kbps, 15244);
     let config = Config::parse("max_bitrate=15000\n").unwrap();
     apply(&mut stream, 59940, &config);
-    assert_eq!(stream.bitrate_kbps, 10924);
+    assert_eq!(stream.bitrate_kbps, 11244);
     let mut legacy = Negotiated {
         bitrate_kbps: 20000,
         ..Default::default()
@@ -428,8 +428,8 @@ fn configured_wire_budget_deducts_fec_and_audio_after_the_ceiling() {
     };
     apply(&mut pyro, 120000, &Config::default());
     // Audio with its 50% parity and control, without generic 20% FEC, as
-    // Vibeshine takes them off a PyroWave total: 192 * 3 / 2 + 500.
-    assert_eq!(pyro.bitrate_kbps, 799212);
+    // Vibeshine takes them off a PyroWave total: 96 * 3 / 2 + 500.
+    assert_eq!(pyro.bitrate_kbps, 799356);
 }
 
 #[test]
@@ -525,7 +525,7 @@ fn a_stream_runs_at_the_rate_its_request_asks_for() {
         let mut stream = artemis_announce(request);
         apply(&mut stream, 60_000, &limited);
         assert_eq!(stream.fps_millihz(), 60_000, "request {request}");
-        assert_eq!(stream.bitrate_kbps, 31_308);
+        assert_eq!(stream.bitrate_kbps, 31_404);
     }
     let mut stream = artemis_announce(120);
     apply(&mut stream, 0, &limited);
@@ -591,7 +591,7 @@ fn a_warp_stream_request_keeps_the_clients_bitrate() {
     let config = Config::default();
     let mut plain = artemis_announce(60);
     apply(&mut plain, 60_000, &config);
-    assert_eq!(plain.bitrate_kbps, 31_308);
+    assert_eq!(plain.bitrate_kbps, 31_404);
     for warp in [2, 4] {
         let mut warped = artemis_announce(60 * warp);
         let uncapped = uncapped_bitrate_kbps(&warped, 60_000, &config);
@@ -606,7 +606,7 @@ fn a_warp_stream_request_keeps_the_clients_bitrate() {
         60_000,
         &Config::parse("max_bitrate=30000\n").unwrap(),
     );
-    assert_eq!(capped.bitrate_kbps, 23_308);
+    assert_eq!(capped.bitrate_kbps, 23_404);
 }
 #[derive(Debug)]
 struct ClientPort {
@@ -1115,4 +1115,56 @@ fn fixed_grid_unsmooth_and_out_of_window_captures_do_not_corrupt_cadence() {
         "59.94 Hz: p50 {:.2} ms",
         sim.steady_age_p50_ms
     );
+}
+
+#[test]
+fn share_breakdown_uses_negotiated_audio_kbps_for_pcm_dolby_and_hq_opus() {
+    use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_EAC3, CODEC_OPUS, CODEC_PCM};
+
+    let wire_kbps = 100_000u32;
+    let cases = [
+        (
+            "5.1 24-bit 96 kHz PCM",
+            CODEC_PCM,
+            6u8,
+            false,
+            96_000u32,
+            24u8,
+        ),
+        ("AC-3 5.1", CODEC_AC3, 6, false, 0, 0),
+        ("E-AC-3", CODEC_EAC3, 6, false, 0, 0),
+        ("7.1.4 HQ Opus", CODEC_OPUS, 12, true, 0, 0),
+    ];
+    for (label, codec, channels, quality, pcm_hz, pcm_bits) in cases {
+        let mut stream = artemis_announce(60);
+        stream.configured_bitrate_kbps = wire_kbps;
+        stream.audio_codec = codec;
+        stream.audio_channels = channels;
+        stream.audio_quality = quality;
+        stream.audio_pcm_rate_hz = pcm_hz;
+        stream.audio_pcm_bits = pcm_bits;
+
+        let expected_audio = crate::audio_passthrough::negotiated_audio_kbps(&stream);
+        apply(&mut stream, wire_kbps, &Config::default());
+        let explained = explain_bitrate(&stream, &Config::default(), wire_kbps);
+        assert_eq!(
+            explained.audio_reserved_kbps, expected_audio,
+            "{label}: explain_bitrate audio_reserved_kbps mismatch"
+        );
+
+        let mut pw = artemis_announce(60);
+        pw.configured_bitrate_kbps = wire_kbps;
+        pw.codec = 3;
+        pw.audio_codec = codec;
+        pw.audio_channels = channels;
+        pw.audio_quality = quality;
+        pw.audio_pcm_rate_hz = pcm_hz;
+        pw.audio_pcm_bits = pcm_bits;
+        let pw_explained = explain_bitrate(&pw, &Config::default(), wire_kbps);
+        assert_eq!(
+            pw_explained.audio_reserved_kbps,
+            (expected_audio * 3).div_ceil(2),
+            "{label} (PyroWave 1.5x): audio_reserved_kbps mismatch"
+        );
+    }
 }

@@ -523,13 +523,25 @@ pub(super) fn report<D: Device>(shared: &Shared<D>) {
             }
         }
         // Drain back-to-back queued HID/bulk reports onto subsequent waiting URBs immediately
-        // instead of sleeping for `shared.period` between reports. Periodic endpoints return
-        // `interrupt_queued() == false` so ping-pong URBs stay paced at `shared.period`.
-        let more_ready = sent
-            && link
-                .pending
-                .iter()
-                .any(|t| device.interrupt_queued(t.endpoint));
+        // instead of sleeping for `shared.period` between reports (including 1-URB-in-flight
+        // callers whose `link.pending` emptied when `transfer_in` succeeded). Periodic
+        // endpoints return `interrupt_queued() == false` so ping-pong URBs stay paced at
+        // `shared.period`.
+        let mut endpoints = served;
+        for transfer in &link.pending {
+            endpoints |= 1u32 << (transfer.endpoint & 31);
+        }
+        let mut more_ready = false;
+        if sent {
+            while endpoints != 0 {
+                let ep = endpoints.trailing_zeros() as u8;
+                endpoints &= endpoints - 1;
+                if device.interrupt_queued(ep) {
+                    more_ready = true;
+                    break;
+                }
+            }
+        }
         drop(device);
         if sent {
             link.changed = more_ready;

@@ -630,3 +630,89 @@ fn staged_chunks_and_lens_offload_matches_synchronous_learning_for_stick_and_gyr
     );
     assert_eq!(staged_g.lag_us, sync_g.lag_us);
 }
+
+#[test]
+fn v2_rescale_scales_thumbnail_gains_by_thumbnail_ratio_not_picture_ratio() {
+    let req = RequestV2::new(FrameWarpRequest {
+        enabled: true,
+        controller: Some(0),
+        mask_max_width: 480,
+        lens: true,
+    });
+    let mut learners = V2Learners::new(&req, [1920.0, 1080.0], [256.0, 144.0]);
+    assert_eq!(learners.thumb, [256.0, 144.0]);
+
+    // Picture-only change (1080p -> 4K) preserves tracked thumbnail scale `[256, 144]`.
+    learners.rescale([3840.0, 2160.0], [256.0, 144.0]);
+    assert_eq!(learners.thumb, [256.0, 144.0]);
+
+    // Thumbnail change (256x144 -> 128x72) updates `thumb` independently of picture size.
+    learners.rescale([3840.0, 2160.0], [128.0, 72.0]);
+    assert_eq!(learners.thumb, [128.0, 72.0]);
+
+    // FrameWarpHost initializes v2_thumb dynamically on measured thumbnails and rescales cleanly.
+    let mut host = FrameWarpHost::new((1920, 1080));
+    host.set_prior(Prior {
+        mouse_gain: Some([1.0, 1.0]),
+        mouse_lag_us: Some(20_000),
+        focal: Some(960.0),
+        picture_width: 1920,
+        picture_height: 1080,
+        ..Prior::default()
+    });
+    assert_eq!(host.on_request(&req.encode()), Some(true));
+    assert!(host.take_model().is_some());
+    host.on_mouse(60, 0, 0);
+    assert!(host.on_measured(
+        &Measured {
+            size: (256, 144),
+            at_us: 16_667,
+            shift: Some((
+                0,
+                Motion {
+                    dx: 60.0 * 256.0 / 1920.0,
+                    dy: 0.0,
+                    confidence: 0.95,
+                    cells: [None; crate::frame_warp::motion::CELLS],
+                }
+            )),
+            resets: host.resets.thumbnail,
+            scene: None,
+        },
+        16_667
+    ));
+    assert_eq!(host.v2_thumb(), [256.0, 144.0]);
+    for i in 2..=12u64 {
+        let t = i * 16_667;
+        host.on_mouse(60, 0, t - 20_000);
+        assert!(host.on_measured(
+            &Measured {
+                size: (128, 72),
+                at_us: t,
+                shift: Some((
+                    t - 16_667,
+                    Motion {
+                        dx: 60.0 * 128.0 / 1920.0,
+                        dy: 0.0,
+                        confidence: 0.95,
+                        cells: [None; crate::frame_warp::motion::CELLS],
+                    }
+                )),
+                resets: host.resets.thumbnail,
+                scene: None,
+            },
+            t
+        ));
+    }
+    assert_eq!(host.v2_thumb(), [128.0, 72.0]);
+    if let Some(job) = host.fit_job(300_000) {
+        host.publish_fit(job.run());
+    }
+    let decoded = Model::decode(&host.take_model().expect("model after thumb resize"))
+        .expect("valid v2 model");
+    assert!(
+        (decoded.mouse_gain[0] - 1.0).abs() < 0.05,
+        "mouse_gain should stay ~1.0 after 256x144 -> 128x72 thumb rescale, got {:?}",
+        decoded.mouse_gain
+    );
+}

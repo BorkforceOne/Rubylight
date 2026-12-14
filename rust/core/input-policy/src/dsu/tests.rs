@@ -520,3 +520,39 @@ fn subscribers_and_prune_tolerate_now_earlier_than_registration_instant() {
     subs_after.sort();
     assert_eq!(subs_after, vec![address(10), address(13)]);
 }
+
+#[test]
+fn apply_mask_sweeps_multiple_disconnected_controllers_and_keeps_others() {
+    let mut slots = Slots::default();
+    let pad_report = |id: u8, active: u16| Input::Controller {
+        id: u16::from(id),
+        active,
+        buttons: 0,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    };
+    assert_eq!(slots.apply_mask("a", &pad_report(0, 0b0111), 0), 1 << 0);
+    assert_eq!(slots.apply_mask("a", &pad_report(1, 0b0111), 0), 1 << 1);
+    assert_eq!(slots.apply_mask("a", &pad_report(2, 0b0111), 0), 1 << 2);
+    assert_eq!(slots.apply_mask("b", &pad_report(0, 0b0001), 0), 1 << 3);
+
+    // Session "a" disconnects controllers 1 and 2 in one report while reporting controller 0.
+    let mask = slots.apply_mask("a", &pad_report(0, 0b0001), 0);
+    assert_eq!(mask, (1 << 1) | (1 << 2));
+    assert!(
+        slots.pad(0).is_some(),
+        "session a controller 0 stays connected"
+    );
+    assert!(slots.pad(1).is_none(), "controller 1 must be released");
+    assert!(slots.pad(2).is_none(), "controller 2 must be released");
+    assert!(slots.pad(3).is_some(), "session b slot must stay untouched");
+
+    // Reusing freed slot for controller 4 in session "a" succeeds, then active=0 clears all "a" slots.
+    assert_eq!(slots.apply_mask("a", &pad_report(4, 0b1_0001), 0), 1 << 1);
+    let cleared = slots.apply_mask("a", &pad_report(4, 0), 0);
+    assert_eq!(cleared, (1 << 0) | (1 << 1));
+    assert!(slots.pad(0).is_none());
+    assert!(slots.pad(1).is_none());
+    assert!(slots.pad(3).is_some());
+}

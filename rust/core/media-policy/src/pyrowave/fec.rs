@@ -228,9 +228,20 @@ pub struct DetailFec {
     /// table a 4K picture's records size to about a megabyte.
     seen: RecordMap,
     building: RecordMap,
+    /// Uniformly sampled record hashes used to reject moving VRR frames before
+    /// hashing all 10k-20k wavelet records.
+    sample_seen: RecordMap,
+    sample_building: RecordMap,
+    sample_mask: u32,
 }
 /// Record hashes by index, hashed as [`IndexHasher`] hashes them.
 type RecordMap = HashMap<u32, (u64, usize), BuildHasherDefault<IndexHasher>>;
+/// Minimum record count above which [`DetailFec::observe`] runs a uniform
+/// coarse+fine sample pass before hashing the entire frame.
+const SAMPLE_THRESHOLD: usize = 128;
+/// Target number of records checked in the fast sample pass on large frames.
+const SAMPLE_TARGET: usize = 128;
+
 /// A record index hashed as itself spread by a Fibonacci multiplier: two
 /// lookups a record, where SipHash spends its full word round on each.
 #[derive(Default)]
@@ -260,6 +271,9 @@ impl DetailFec {
             stable: 0.,
             seen: RecordMap::default(),
             building: RecordMap::default(),
+            sample_seen: RecordMap::default(),
+            sample_building: RecordMap::default(),
+            sample_mask: 0,
         }
     }
     pub fn observe(
@@ -279,6 +293,7 @@ impl DetailFec {
         // full-frame hash pass on moving gameplay.
         if elapsed <= self.nominal * 1.15 {
             self.seen.clear();
+            self.sample_seen.clear();
             self.stable = 0.;
             self.interval = elapsed;
             return Ok((0, 0));
@@ -293,26 +308,80 @@ impl DetailFec {
                 &parsed
             }
         };
+        let update_interval = |interval: &mut f64| {
+            *interval = if *interval > 0. {
+                *interval * 0.8 + elapsed * 0.2
+            } else {
+                elapsed
+            };
+        };
+        if records.len() > SAMPLE_THRESHOLD {
+            if self.sample_seen.is_empty() {
+                self.sample_mask = ((records.len() / SAMPLE_TARGET)
+                    .max(1)
+                    .next_power_of_two()
+                    .min(256)
+                    - 1) as u32;
+            }
+            let mask = self.sample_mask;
+            self.sample_building.clear();
+            let (mut sample_total, mut sample_unchanged) = (0usize, 0usize);
+            for r in records {
+                if ((r.index.wrapping_mul(0x9e37_79b9)) >> 20) & mask != 0 {
+                    continue;
+                }
+                let hash = record_hash(&frame[r.offset..r.offset + r.size]);
+                if self.sample_seen.get(&r.index) == Some(&(hash, r.size)) {
+                    sample_unchanged += r.size;
+                }
+                sample_total += r.size;
+                self.sample_building.insert(r.index, (hash, r.size));
+            }
+            std::mem::swap(&mut self.sample_seen, &mut self.sample_building);
+            if sample_total > 0 && sample_unchanged * 4 < sample_total * 3 {
+                self.seen.clear();
+                update_interval(&mut self.interval);
+                self.stable = 0.;
+                return Ok((0, 0));
+            }
+        } else {
+            self.sample_seen.clear();
+        }
+        let total: usize = records.iter().map(|r| r.size).sum();
+        if total == 0 {
+            self.seen.clear();
+            update_interval(&mut self.interval);
+            self.stable = 0.;
+            return Ok((0, 0));
+        }
+        let had_seen = !self.seen.is_empty();
         if self.building.capacity() < records.len() {
             self.building.reserve(records.len());
         }
         self.building.clear();
-        let (mut total, mut unchanged) = (0, 0);
+        let (mut unchanged, mut changed) = (0usize, 0usize);
         for r in records.iter() {
             let hash = record_hash(&frame[r.offset..r.offset + r.size]);
             if self.seen.get(&r.index) == Some(&(hash, r.size)) {
                 unchanged += r.size;
+            } else {
+                changed += r.size;
+                // Bail early on large frames once >25% of bytes differ, avoiding
+                // hashing and map-building the remaining megabytes. Small frames
+                // populate the full map so single-frame transitions stay exact.
+                if had_seen && records.len() > SAMPLE_THRESHOLD && changed * 4 > total {
+                    self.seen.clear();
+                    self.building.clear();
+                    update_interval(&mut self.interval);
+                    self.stable = 0.;
+                    return Ok((0, 0));
+                }
             }
-            total += r.size;
             self.building.insert(r.index, (hash, r.size));
         }
         std::mem::swap(&mut self.seen, &mut self.building);
-        self.interval = if self.interval > 0. {
-            self.interval * 0.8 + elapsed * 0.2
-        } else {
-            elapsed
-        };
-        if total == 0 || unchanged * 4 < total * 3 {
+        update_interval(&mut self.interval);
+        if unchanged * 4 < total * 3 {
             self.stable = 0.;
             return Ok((0, 0));
         }

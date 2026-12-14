@@ -507,3 +507,96 @@ fn repeated_identical_audio_output_reports_are_deduplicated() {
     assert!(pad.output(3, &report));
     assert!(pad.take_feedback().is_empty());
 }
+
+#[test]
+fn uac_volume_cache_and_chunked_iso_zero_alloc_paths_preserve_samples() {
+    let mut pad = DualSense::new(0, 3);
+    pad.capabilities(crate::haptics::CAPABILITY);
+
+    // Build 384 frames (8 * 48-frame 1 ms ISO packets) so Packetizer emits at least one full packet.
+    let mut iso_buf = Vec::with_capacity(384 * 8);
+    for i in 0..384i16 {
+        let spk = (i + 1) * 50;
+        let hap = (i + 1) * 25;
+        iso_buf.extend_from_slice(&spk.to_le_bytes());
+        iso_buf.extend_from_slice(&(-spk).to_le_bytes());
+        iso_buf.extend_from_slice(&hap.to_le_bytes());
+        iso_buf.extend_from_slice(&(-hap).to_le_bytes());
+    }
+    // Enable speaker playback and waveform haptics, and set left speaker gain to -6 dB.
+    pad.audio_flags = controller_audio::PLAYBACK;
+    pad.waveform = true;
+    let minus_6db = (-6i16 * 256).to_le_bytes();
+    assert_eq!(
+        pad.control(
+            &crate::usbip::Setup {
+                request_type: 0x21,
+                request: 0x01,
+                value: 0x0201,
+                index: 0x0200,
+                length: 2,
+            },
+            &minus_6db,
+        ),
+        Some(vec![])
+    );
+
+    // Send 48-frame (384-byte) ISO packets (within DualSense's <=392-byte HS ISO packet limit).
+    for chunk in iso_buf.chunks(384) {
+        assert_eq!(pad.iso(1, false, chunk, chunk.len()), Some(vec![]));
+    }
+    let spk = pad.take_speaker();
+    assert!(
+        !spk.is_empty(),
+        "384 speaker frames must emit at least one speaker packet"
+    );
+    let spk_pkt = &spk[0].samples;
+    let first_left = i16::from_le_bytes([spk_pkt[0], spk_pkt[1]]);
+    let first_right = i16::from_le_bytes([spk_pkt[2], spk_pkt[3]]);
+    assert!(
+        (first_left - 25).abs() <= 1,
+        "left speaker expected ~25 after -6 dB attenuation, got {first_left}"
+    );
+    assert_eq!(first_right, -50, "right speaker untouched at 0 dB");
+
+    let pcm = pad.take_pcm();
+    assert!(
+        !pcm.is_empty(),
+        "waveform haptics must emit at least one packet"
+    );
+    assert_eq!(
+        i16::from_le_bytes([pcm[0].samples[0], pcm[0].samples[1]]),
+        25
+    );
+    assert_eq!(
+        i16::from_le_bytes([pcm[0].samples[2], pcm[0].samples[3]]),
+        -25
+    );
+
+    // Master mute control zeros speaker output cleanly.
+    let mute = [1u8];
+    assert_eq!(
+        pad.control(
+            &crate::usbip::Setup {
+                request_type: 0x21,
+                request: 0x01,
+                value: 0x0100,
+                index: 0x0200,
+                length: 1,
+            },
+            &mute,
+        ),
+        Some(vec![])
+    );
+    // Push 2 full packets (480 frames) after mute so the second packet comes solely from post-mute samples
+    // even with 144 unmuted frames carried over in `speaker_packetizer.pending`.
+    for chunk in iso_buf.chunks(384) {
+        assert_eq!(pad.iso(1, false, chunk, chunk.len()), Some(vec![]));
+    }
+    for chunk in iso_buf[..240 * 8].chunks(384) {
+        assert_eq!(pad.iso(1, false, chunk, chunk.len()), Some(vec![]));
+    }
+    let muted_spk = pad.take_speaker();
+    assert!(muted_spk.len() >= 2);
+    assert!(muted_spk.last().unwrap().samples.iter().all(|&b| b == 0));
+}

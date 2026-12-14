@@ -224,10 +224,15 @@ fn measure<S: Fn(usize, usize) -> bool + Copy>(
     let mut horizontal = [[None; GRID]; GRID];
     for cell in 0..GRID {
         let (y0, y1) = (y_edges[cell], y_edges[cell + 1]);
-        let shifts: Vec<f32> = (0..GRID)
-            .filter_map(|band| first[band][cell].map(|s| s.at))
-            .collect();
-        let shift_y = median(&shifts).unwrap_or(0.0).round() as isize;
+        let mut shifts = [0.0f32; GRID];
+        let mut shift_count = 0usize;
+        for band in &first {
+            if let Some(s) = band[cell] {
+                shifts[shift_count] = s.at;
+                shift_count += 1;
+            }
+        }
+        let shift_y = median(&shifts[..shift_count]).unwrap_or(0.0).round() as isize;
         let Buffers {
             before,
             across,
@@ -250,8 +255,13 @@ fn measure<S: Fn(usize, usize) -> bool + Copy>(
         }
     }
     let column_shift: [isize; GRID] = core::array::from_fn(|band| {
-        let shifts: Vec<f32> = horizontal[band].iter().flatten().map(|s| s.at).collect();
-        median(&shifts).unwrap_or(0.0).round() as isize
+        let mut shifts = [0.0f32; GRID];
+        let mut shift_count = 0usize;
+        for s in horizontal[band].iter().flatten() {
+            shifts[shift_count] = s.at;
+            shift_count += 1;
+        }
+        median(&shifts[..shift_count]).unwrap_or(0.0).round() as isize
     });
     // A band that did not move across measures as it did the first time.
     let mut vertical = first;
@@ -268,13 +278,19 @@ fn measure<S: Fn(usize, usize) -> bool + Copy>(
             );
         }
     }
-    let mut cells = Vec::with_capacity(GRID * GRID);
+    let mut xs = [0.0f32; CELLS];
+    let mut ys = [0.0f32; CELLS];
+    let mut corrs = [0.0f32; CELLS];
+    let mut cell_count = 0usize;
     let mut each = [None; CELLS];
     for band in 0..GRID {
         for cell in 0..GRID {
             if let (Some(x), Some(y)) = (horizontal[band][cell], vertical[band][cell]) {
                 let correlation = x.correlation.min(y.correlation);
-                cells.push((x.at, y.at, correlation));
+                xs[cell_count] = x.at;
+                ys[cell_count] = y.at;
+                corrs[cell_count] = correlation;
+                cell_count += 1;
                 each[cell * GRID + band] = Some(CellShift {
                     dx: x.at,
                     dy: y.at,
@@ -284,21 +300,24 @@ fn measure<S: Fn(usize, usize) -> bool + Copy>(
             }
         }
     }
-    if cells.len() < 3 {
+    if cell_count < 3 {
         return None;
     }
-    let dx = median(&cells.iter().map(|c| c.0).collect::<Vec<_>>())?;
-    let dy = median(&cells.iter().map(|c| c.1).collect::<Vec<_>>())?;
-    let agreeing: Vec<f32> = cells
-        .iter()
-        .filter(|c| (c.0 - dx).abs() <= AGREE && (c.1 - dy).abs() <= AGREE)
-        .map(|c| c.2)
-        .collect();
-    if agreeing.len() < 3 {
+    let dx = median(&xs[..cell_count])?;
+    let dy = median(&ys[..cell_count])?;
+    let mut agreeing_count = 0usize;
+    let mut correlation_sum = 0.0f32;
+    for i in 0..cell_count {
+        if (xs[i] - dx).abs() <= AGREE && (ys[i] - dy).abs() <= AGREE {
+            agreeing_count += 1;
+            correlation_sum += corrs[i];
+        }
+    }
+    if agreeing_count < 3 {
         return None;
     }
-    let mean_correlation = agreeing.iter().sum::<f32>() / agreeing.len() as f32;
-    let confidence = (agreeing.len() as f32 / (GRID * GRID) as f32) * mean_correlation;
+    let mean_correlation = correlation_sum / agreeing_count as f32;
+    let confidence = (agreeing_count as f32 / CELLS as f32) * mean_correlation;
     Some(Motion {
         dx,
         dy,

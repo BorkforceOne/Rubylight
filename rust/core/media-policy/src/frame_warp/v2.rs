@@ -87,6 +87,8 @@ pub(super) struct V2Learners {
     omega: [f64; 2],
     /// Picture pixels per thumbnail pixel, x and y.
     pub(super) scale: [f64; 2],
+    /// Thumbnail dimensions in thumbnail pixels, x and y.
+    pub(super) thumb: [f64; 2],
     gyro_pad: bool,
 }
 
@@ -168,7 +170,7 @@ pub struct V2State {
 }
 
 impl V2Learners {
-    fn new(request: &RequestV2, scale: [f64; 2]) -> Self {
+    fn new(request: &RequestV2, scale: [f64; 2], thumb: [f64; 2]) -> Self {
         Self {
             yaw: YawChoice::new(request.axes.yaw),
             mouse: Rls::new(Kind::Mouse),
@@ -178,6 +180,7 @@ impl V2Learners {
             lens: LensFast::default(),
             omega: [0.0; 2],
             scale,
+            thumb,
             gyro_pad: request.gyro_pad().is_some(),
         }
     }
@@ -265,11 +268,11 @@ impl V2Learners {
         .fold(0.0, f64::max)
     }
 
-    fn rescale(&mut self, scale: [f64; 2]) {
-        if scale == self.scale {
+    fn rescale(&mut self, scale: [f64; 2], thumb: [f64; 2]) {
+        if scale == self.scale && thumb == self.thumb {
             return;
         }
-        let ratio = [self.scale[0] / scale[0], self.scale[1] / scale[1]];
+        let ratio = [thumb[0] / self.thumb[0], thumb[1] / self.thumb[1]];
         let carry = |rls: &Rls| match rls.fit() {
             Some(fit) => Rls::warm(
                 rls.kind(),
@@ -285,6 +288,7 @@ impl V2Learners {
         self.joint_sg = [JointStickGyro::new(), JointStickGyro::new()];
         self.lens.clear();
         self.scale = scale;
+        self.thumb = thumb;
     }
 
     fn feed(
@@ -482,11 +486,11 @@ impl V2Learners {
 }
 
 impl V2State {
-    fn new(request: RequestV2, generation: u16, scale: [f64; 2]) -> Self {
+    fn new(request: RequestV2, generation: u16, scale: [f64; 2], thumb: [f64; 2]) -> Self {
         Self {
             request,
             gyro: GyroHistory::new(request.gyro_pad(), request.axes),
-            learners: V2Learners::new(&request, scale),
+            learners: V2Learners::new(&request, scale, thumb),
             confidence: Confidence::new(false),
             hud: HudStability::default(),
             chunk: None,
@@ -565,9 +569,10 @@ impl V2State {
         self.learners.best_fit()
     }
 
-    /// A new thumbnail scale: what was learned carries over in picture pixels, warm.
-    fn rescale(&mut self, scale: [f64; 2]) {
-        self.learners.rescale(scale);
+    /// A new thumbnail scale: what was learned carries over at constant angular/fractional-screen
+    /// sensitivity (scaled by `new_thumb / old_thumb`), warm.
+    fn rescale(&mut self, scale: [f64; 2], thumb: [f64; 2]) {
+        self.learners.rescale(scale, thumb);
         self.chunk = None;
         self.pending_chunks.clear();
         self.pending_at_us = None;
@@ -815,6 +820,14 @@ impl FrameWarpHost {
         ]
     }
 
+    /// Thumbnail size in thumbnail pixels.
+    fn v2_thumb(&self) -> [f64; 2] {
+        [
+            self.thumbnail.0.max(1) as f64,
+            self.thumbnail.1.max(1) as f64,
+        ]
+    }
+
     /// After a request: one that turns Frame Warp on keeps (the same request again, not
     /// starting) or makes the [`V2State`], and the model goes out again; a stop drops it.
     pub(super) fn v2_request(&mut self, request: RequestV2, starting: bool) {
@@ -825,7 +838,12 @@ impl FrameWarpHost {
         if starting || self.v2.as_ref().is_none_or(|v2| v2.request != request) {
             // The generations go on counting, so a new state's first model is a new one.
             let generation = self.v2.as_ref().map_or(0, |v2| v2.generation);
-            let mut v2 = Box::new(V2State::new(request, generation, self.v2_scale()));
+            let mut v2 = Box::new(V2State::new(
+                request,
+                generation,
+                self.v2_scale(),
+                self.v2_thumb(),
+            ));
             v2.warm(&self.v2_warm());
             self.v2 = Some(v2);
         }
@@ -869,8 +887,9 @@ impl FrameWarpHost {
     /// The thumbnail or picture size changed.
     pub(super) fn v2_resized(&mut self) {
         let scale = self.v2_scale();
+        let thumb = self.v2_thumb();
         if let Some(v2) = self.v2.as_mut() {
-            v2.rescale(scale);
+            v2.rescale(scale, thumb);
         }
     }
 

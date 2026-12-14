@@ -34,7 +34,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 
 pub use calibrate::{Calibrator, Prior};
-use confidence::{Scene, scene_change};
+use confidence::{Scene, ThumbnailStats, scene_change_stats, thumbnail_stats};
 pub use history::InputHistory;
 pub use lens::Lens;
 use mask::MaskTracker;
@@ -624,6 +624,8 @@ pub struct Measured {
 #[derive(Debug, Default)]
 pub struct Measurer {
     previous: Option<Thumbnail>,
+    previous_stats: Option<ThumbnailStats>,
+    last_stats: Option<ThumbnailStats>,
     /// [`Resets::thumbnail`] as of the last hold; `previous` was kept under it.
     previous_resets: u64,
     /// The HUD the GPU found, per thumbnail pixel, left out of the motion measurement.
@@ -642,11 +644,22 @@ impl Measurer {
     /// The shift from the previous thumbnail to `thumbnail`: the motion estimate, outside the
     /// lock.
     pub fn measure(&mut self, thumbnail: &Thumbnail) -> Measured {
+        let cur_stats = thumbnail_stats(thumbnail);
         let scene = self
             .previous
             .as_ref()
             .filter(|previous| thumbnail.at_us > previous.at_us)
-            .and_then(|previous| scene_change(previous, thumbnail));
+            .and_then(|previous| {
+                let prev_stats = self
+                    .previous_stats
+                    .as_ref()
+                    .filter(|stats| stats.matches(previous))
+                    .cloned()
+                    .or_else(|| thumbnail_stats(previous))?;
+                let cur_stats = cur_stats.as_ref()?;
+                scene_change_stats(&prev_stats, cur_stats)
+            });
+        self.last_stats = cur_stats;
         let shift = self
             .previous
             .as_ref()
@@ -676,7 +689,17 @@ impl Measurer {
     /// said to ([`FrameWarpHost::on_measured`]).
     pub fn keep(&mut self, thumbnail: Thumbnail, keep: bool, resets: Resets) {
         self.catch_up(resets);
-        self.previous = keep.then_some(thumbnail);
+        if keep {
+            self.previous_stats = self
+                .last_stats
+                .take()
+                .filter(|stats| stats.matches(&thumbnail));
+            self.previous = Some(thumbnail);
+        } else {
+            self.last_stats = None;
+            self.previous_stats = None;
+            self.previous = None;
+        }
     }
 
     /// After the host took a HUD mask ([`FrameWarpHost::on_hud`]): its pixels, as
@@ -691,6 +714,8 @@ impl Measurer {
     pub fn catch_up(&mut self, resets: Resets) {
         if resets.thumbnail != self.previous_resets {
             self.previous = None;
+            self.previous_stats = None;
+            self.last_stats = None;
             self.still.clear();
             self.both = None;
             self.previous_resets = resets.thumbnail;

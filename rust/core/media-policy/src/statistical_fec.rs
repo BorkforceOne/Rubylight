@@ -110,7 +110,8 @@ pub struct StatisticalFec {
     maximum: u8,
     fallback: u8,
     minimum_parity: usize,
-    origin: Instant,
+    bucket_start: Instant,
+    bucket_epoch: u64,
     buckets: [Bucket; WINDOW_SECONDS],
     /// Sequence number and arrival of the last accepted report.
     last: Option<(u32, Instant)>,
@@ -136,7 +137,8 @@ impl StatisticalFec {
             maximum,
             fallback,
             minimum_parity,
-            origin: now,
+            bucket_start: now,
+            bucket_epoch: 0,
             buckets: [Bucket::default(); WINDOW_SECONDS],
             last: None,
             resumed: None,
@@ -213,6 +215,7 @@ impl StatisticalFec {
             return Err(Rejected::Implausible);
         }
         let mut gap = false;
+        let was_empty = self.last.is_none();
         if let Some((seq, at)) = self.last {
             let delta = report.seq.wrapping_sub(seq);
             if delta == 0 || delta >= 1 << 31 {
@@ -226,7 +229,23 @@ impl StatisticalFec {
             }
         }
         self.last = Some((report.seq, now));
-        let second = now.saturating_duration_since(self.origin).as_secs();
+        if was_empty || gap {
+            self.bucket_start = now;
+            self.bucket_epoch = 0;
+        } else {
+            let elapsed = now.saturating_duration_since(self.bucket_start);
+            if elapsed >= Duration::from_millis(750) {
+                let steps = (elapsed + Duration::from_millis(250)).as_secs().max(1);
+                self.bucket_epoch = self.bucket_epoch.saturating_add(steps);
+                let next_nominal = self.bucket_start + Duration::from_secs(steps);
+                self.bucket_start = if now >= next_nominal {
+                    next_nominal + (now - next_nominal) / 4
+                } else {
+                    next_nominal - (next_nominal - now) / 4
+                };
+            }
+        }
+        let second = self.bucket_epoch;
         let bucket = &mut self.buckets[second as usize % WINDOW_SECONDS];
         if bucket.second != Some(second) {
             *bucket = Bucket {
@@ -364,20 +383,35 @@ fn required_parity(loss: f64) -> Vec<[u8; MAX_BLOCK_SHARDS + 1]> {
 
 /// P(X > k) for X ~ Binomial(n, p).
 fn tail(n: usize, k: usize, p: f64) -> f64 {
-    if k >= n {
+    if k >= n || p <= 0. || p.is_nan() {
         return 0.;
     }
     if p >= 1. {
         return 1.;
     }
-    let odds = p / (1. - p);
-    let mut term = (1. - p).powi(n as i32);
-    let mut cdf = term;
-    for i in 0..k {
-        term *= (n - i) as f64 / (i + 1) as f64 * odds;
-        cdf += term;
+    if p <= 0.5 {
+        let ln_odds = (p / (1. - p)).ln();
+        let mut ln_term = (n as f64) * (1. - p).ln();
+        let mut cdf = ln_term.exp();
+        for i in 0..k {
+            ln_term += ((n - i) as f64 / (i + 1) as f64).ln() + ln_odds;
+            cdf += ln_term.exp();
+        }
+        (1. - cdf).clamp(0., 1.)
+    } else {
+        // Complement Y = n - X ~ Binomial(n, 1 - p): P(X > k) = P(Y <= n - k - 1).
+        // Starts from p^n (never underflows for p > 0.5) and sums upper terms directly.
+        let q = 1. - p;
+        let ln_inv_odds = (q / p).ln();
+        let mut ln_term = (n as f64) * p.ln();
+        let mut upper = ln_term.exp();
+        let limit = n - k - 1;
+        for j in 0..limit {
+            ln_term += ((n - j) as f64 / (j + 1) as f64).ln() + ln_inv_odds;
+            upper += ln_term.exp();
+        }
+        upper.clamp(0., 1.)
     }
-    (1. - cdf).max(0.)
 }
 
 /// Host-driven adaptive video FEC for stock Moonlight clients (`FecChoice::Host` with

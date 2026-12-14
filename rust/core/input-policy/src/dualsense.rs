@@ -78,6 +78,7 @@ pub struct DualSense {
     protocol: u8,
     mute: [u8; 2],
     volume: [[i16; 5]; 2],
+    volume_gains: [[f32; 2]; 2],
     rumble: Option<[u8; 4]>,
     rgb: Option<[u8; 3]>,
     triggers: [Option<[u8; 11]>; 2],
@@ -124,6 +125,7 @@ impl DualSense {
             protocol: 1,
             mute: [0; 2],
             volume: [[0; 5]; 2],
+            volume_gains: [[1.0; 2]; 2],
             rumble: None,
             rgb: None,
             triggers: [None; 2],
@@ -711,6 +713,7 @@ impl Device for DualSense {
             }
             (2, 0, 1) if length == 2 => {
                 self.volume[control][channel] = i16::from_le_bytes([data[0], data[1]]);
+                self.volume_gains[control] = volume_gains(&self.volume[control]);
                 Some(vec![])
             }
             _ => None,
@@ -753,51 +756,77 @@ impl Device for DualSense {
                 return Some(vec![0; n]);
             }
             let mut samples = self.capture.read(n, Instant::now());
-            audio_volume(&mut samples, &self.volume[1], false);
+            audio_volume(&mut samples, self.volume_gains[1], false);
             return Some(samples);
         }
         if self.audio_flags & controller_audio::PLAYBACK != 0 {
-            let mut stereo: Vec<_> = data
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .flat_map(|f| f[..4].iter().copied())
-                .collect();
-            audio_volume(&mut stereo, &self.volume[0], self.mute[0] != 0);
             let now = Instant::now();
-            for samples in self.speaker_packetizer.push(&stereo, now) {
-                self.push_speaker_samples(samples, now);
+            let frames = data.as_chunks::<8>().0;
+            let mut packetizer = std::mem::take(&mut self.speaker_packetizer);
+            if frames.is_empty() {
+                packetizer.push_with(&[], now, |_| {});
+            } else {
+                let mut stereo = [0u8; 196];
+                for chunk in frames.chunks(49) {
+                    let len = copy_stereo_slice::<0>(chunk, &mut stereo);
+                    audio_volume(&mut stereo[..len], self.volume_gains[0], self.mute[0] != 0);
+                    packetizer.push_with(&stereo[..len], now, |samples| {
+                        self.push_speaker_samples(samples, now);
+                    });
+                }
             }
+            self.speaker_packetizer = packetizer;
         }
         if self.waveform {
             // Windows/game audio already applies volume. Preserve only the two
             // actuator channels byte-for-byte; speaker sound travels separately.
-            let mut stereo: Vec<_> = data
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .flat_map(|frame| frame[4..8].iter().copied())
-                .collect();
-            actuator_gain(&mut stereo, self.haptics_gain);
             let now = Instant::now();
-            for samples in self.packetizer.push(&stereo, now) {
-                self.push_pcm_samples(samples, now);
+            let frames = data.as_chunks::<8>().0;
+            let mut packetizer = std::mem::take(&mut self.packetizer);
+            if frames.is_empty() {
+                packetizer.push_with(&[], now, |_| {});
+            } else {
+                let mut stereo = [0u8; 196];
+                for chunk in frames.chunks(49) {
+                    let len = copy_stereo_slice::<4>(chunk, &mut stereo);
+                    actuator_gain(&mut stereo[..len], self.haptics_gain);
+                    packetizer.push_with(&stereo[..len], now, |samples| {
+                        self.push_pcm_samples(samples, now);
+                    });
+                }
             }
+            self.packetizer = packetizer;
         }
         Some(vec![])
     }
 }
-fn audio_volume(samples: &mut [u8], volume: &[i16; 5], muted: bool) {
+fn copy_stereo_slice<const OFFSET: usize>(frames: &[[u8; 8]], out: &mut [u8; 196]) -> usize {
+    for (frame, dst) in frames.iter().zip(out.as_chunks_mut::<4>().0) {
+        dst.copy_from_slice(&frame[OFFSET..OFFSET + 4]);
+    }
+    frames.len() * 4
+}
+
+fn volume_gains(volume: &[i16; 5]) -> [f32; 2] {
+    std::array::from_fn(|channel| {
+        let db = (i32::from(volume[0]) + i32::from(volume[channel + 1])) as f32 / 256.;
+        if db == 0. {
+            1.0
+        } else {
+            10_f32.powf(db.clamp(-100., 40.) / 20.)
+        }
+    })
+}
+
+fn audio_volume(samples: &mut [u8], gains: [f32; 2], muted: bool) {
     if muted {
         samples.fill(0);
         return;
     }
-    for channel in 0..2 {
-        let db = (i32::from(volume[0]) + i32::from(volume[channel + 1])) as f32 / 256.;
-        if db == 0. {
+    for (channel, gain) in gains.into_iter().enumerate() {
+        if gain == 1.0 {
             continue;
         }
-        let gain = 10_f32.powf(db.clamp(-100., 40.) / 20.);
         for frame in samples.as_chunks_mut::<4>().0 {
             let at = channel * 2;
             let sample = i16::from_le_bytes([frame[at], frame[at + 1]]);
