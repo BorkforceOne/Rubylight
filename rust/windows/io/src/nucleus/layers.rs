@@ -672,9 +672,13 @@ mod lock_retry_tests {
     #[test]
     fn polling_retries_apply_folder_acl_restriction_only_once() {
         let dir = tempfile::tempdir().unwrap();
+        let mut owners = vec![crate::process::default_owner().unwrap()];
+        owners.extend(crate::process::user_sid());
+        owners.sort();
+        owners.dedup();
         let locks = Locks {
             folder: dir.path().join("locks"),
-            owners: vec![crate::process::user_sid().unwrap()],
+            owners,
             create: create_test_dir,
             restrict: count_restrict,
         };

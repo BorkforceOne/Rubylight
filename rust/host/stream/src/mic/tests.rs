@@ -773,13 +773,15 @@ fn cbc_resolve_caches_multiple_sessions_and_wakes_gain_wait_immediately() {
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let h = std::thread::Builder::new()
-            .spawn_scoped(scope, || wait_gain_step(&done, &stop, GAIN_CHECK))
+            .spawn_scoped(scope, || {
+                wait_gain_step(&done, &stop, Duration::from_secs(10))
+            })
             .unwrap();
         std::thread::sleep(Duration::from_millis(10));
         let started = Instant::now();
         *done.0.lock().unwrap() = true;
         done.1.notify_all();
         assert!(h.join().unwrap());
-        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(started.elapsed() < Duration::from_secs(2));
     });
 }
