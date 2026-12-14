@@ -776,6 +776,18 @@ impl Pacer {
         presented: Instant,
         source_interval: Option<Duration>,
     ) -> Pace {
+        self.decide_capture(now, presented, source_interval, true)
+    }
+
+    /// Like [`Self::decide`], with the capture's desktop update flag. A pointer-only
+    /// acquisition can share the previous picture's start and still carry new motion.
+    pub fn decide_capture(
+        &mut self,
+        now: Instant,
+        presented: Instant,
+        source_interval: Option<Duration>,
+        desktop_updated: bool,
+    ) -> Pace {
         let threshold = if self.source_phase.is_some() {
             0.90
         } else {
@@ -960,17 +972,23 @@ impl Pacer {
         if now >= allowed {
             return Pace::Claim;
         }
-        // A long pause is a static desktop, not the source cadence. A 1:1 or
-        // slower source has no surplus frames to hold past `allowed` for, even
-        // during credit repayment.
+        // A 1:1 source has no surplus pictures to wait for. But WGC can publish
+        // a second composition of the picture we just claimed. Spending the
+        // next slot on it puts the game a frame behind. Give the next picture
+        // the usual bounded prediction window to replace that composition.
+        let second_composition = desktop_updated
+            && self.source_phase.is_some()
+            && self.picture == self.claimed_picture
+            && self.picture.is_some_and(|start| start < presented);
         if self.prediction
             && let Some(interval) = source_interval.filter(|interval| {
                 *interval >= self.prediction_floor && *interval <= self.period * 4
             })
-            && !(interval >= self.period.mul_f64(0.875)
-                && self
+            && (second_composition
+                || interval < self.period.mul_f64(0.875)
+                || self
                     .source_rate
-                    .is_some_and(|rate| rate >= self.period.mul_f64(0.90)))
+                    .is_none_or(|rate| rate < self.period.mul_f64(0.90)))
         {
             let (since, late) = self.picture_due(presented, interval);
             let next = since + interval;

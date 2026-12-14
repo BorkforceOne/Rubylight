@@ -673,6 +673,91 @@ fn dropped_240hz_refreshes_bound_prediction_before_late_send_gap() {
 }
 
 #[test]
+fn occasional_second_wgc_compositions_do_not_take_a_120_hz_games_next_slot() {
+    // At 120 fps an occasional second composition is too sparse to make the
+    // source look faster. It still belongs to the picture just encoded.
+    for every in [20, 30, 60] {
+        let frames: Vec<_> = (0..2400)
+            .map(|i| i as f64 * PERIOD + 0.65 * noise(i, 101))
+            .collect();
+        let mut captures = Vec::new();
+        for (i, &at) in frames.iter().enumerate() {
+            captures.push(at);
+            if i >= 120 && i % every == 0 {
+                captures.push(at + 0.95);
+            }
+        }
+        let claims = simulate_captures(PERIOD, &captures, |_| 0.48, |p| p.with_source_phase(true));
+        assert_eq!(
+            game_frames_shown(&claims, &frames),
+            (0, 0, 0),
+            "every {every}"
+        );
+        assert_eq!(claims.len(), frames.len(), "every {every}");
+        assert!(claims.iter().all(|(claim, at)| claim - at < 0.481));
+    }
+}
+
+#[test]
+fn only_a_second_composition_of_a_claimed_picture_gets_the_extra_wait() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(8_333_333);
+    let delay = Duration::from_micros(480);
+    let second = Duration::from_micros(950);
+    for (offset, desktop_updated, expect_wait) in [
+        (second, true, true),
+        // A cursor-only acquisition also shares the previous picture's start.
+        (second, false, false),
+        // The game switches to 240 Hz. Its first new picture arrives while
+        // the recent median still says 120 Hz.
+        (period / 2, true, false),
+    ] {
+        let mut cadence = crate::capture_policy::Freshness::default();
+        let mut pacer = Pacer::new(start, period).with_source_phase(true);
+        let at = |ns| start + Duration::from_nanos(ns);
+        let mut observe = |pacer: &mut Pacer, time: Duration, updated| {
+            cadence.observe_capture(
+                time.as_nanos() as u64,
+                delay.as_nanos() as u64,
+                None,
+                updated,
+            );
+            pacer.observe_source(start + time);
+            pacer.observe_source_rate(cadence.mean_interval().map(Duration::from_nanos));
+            pacer.observe_picture(
+                cadence.picture_start().map(at),
+                cadence.late_picture_interval().map(Duration::from_nanos),
+            );
+            cadence.picture_interval().map(Duration::from_nanos)
+        };
+        for i in 0..=16 {
+            observe(&mut pacer, period * i, true);
+        }
+        let last = start + period * 16;
+        pacer.claimed(last + delay);
+        let interval = observe(&mut pacer, period * 16 + offset, desktop_updated);
+        assert_eq!(interval, Some(period));
+        let presented = last + offset;
+        let now = presented + delay;
+        let allowed = pacer.allowed_at(now);
+        let Pace::WaitUntil(due) = pacer.decide_capture(now, presented, interval, desktop_updated)
+        else {
+            panic!("must respect the stream rate");
+        };
+        if expect_wait {
+            assert!(due > last + period && due <= last + period + period / 4);
+        } else {
+            assert_eq!(due, allowed);
+        }
+        // If the game stops here, the final update still goes out.
+        assert_eq!(
+            pacer.decide_capture(due, presented, interval, desktop_updated),
+            Pace::Claim
+        );
+    }
+}
+
+#[test]
 fn one_to_one_120hz_jittery_wgc_avoids_false_faster_latch_and_prediction_holds() {
     // G0-P0-780M-CADENCE: noisy 120 Hz WGC timestamps on a 120 fps stream must
     // not latch `faster = true` or hold an available frame past `allowed` when

@@ -109,8 +109,13 @@ pub(super) fn check_admission(
     if pace_candidate
         && invalidation_clear
         && let interval = pacing.picture_interval
-        && let butterpollo_media_policy::stream_policy::Pace::WaitUntil(deadline) =
-            pacer.decide(Instant::now(), raw_image.captured, interval)
+        && let butterpollo_media_policy::stream_policy::Pace::WaitUntil(deadline) = pacer
+            .decide_capture(
+                Instant::now(),
+                raw_image.captured,
+                interval,
+                raw_image.desktop_updated,
+            )
     {
         AdmissionTrace::measure(
             admission_trace,
