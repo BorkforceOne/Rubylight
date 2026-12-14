@@ -4,10 +4,28 @@ use super::{PROBE_ANSWER, PROBE_FLAG, PROBE_RETRY, Probe, process::run_child, st
 use crate::state::Shared;
 use butterpollo_session::neural;
 use std::{
+    collections::HashMap,
     io::Write,
     path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex, Weak},
     time::{Duration, Instant},
 };
+
+static PROBE_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+fn probe_lock(directory: &Path) -> Arc<Mutex<()>> {
+    let mut locks = PROBE_LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    locks.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(lock) = locks.get(directory).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(directory.to_owned(), Arc::downgrade(&lock));
+    lock
+}
 
 /// The settings that pick the GPU a stream uses: the display, and the
 /// Graphics card setting's name and PnP identity.
@@ -62,36 +80,80 @@ fn capability_of(
 /// settings is given while that asks again in the background; the first
 /// answer, and one after the settings changed, is waited for.
 pub(super) fn gpu_capability(h: &Shared, serve: bool) -> Result<neural::Capable, String> {
-    let setting = gpu_setting(h);
-    {
-        let mut state = h.neural.lock();
-        if let Some((at, probed, result, whole)) = &state.probe
-            && *probed == setting
-        {
-            let result = result.clone();
-            if (result.is_ok() && *whole) || at.elapsed() < PROBE_RETRY {
-                return result;
-            }
-            if serve {
-                if !std::mem::replace(&mut state.probing, true) {
-                    let h = h.clone();
-                    std::thread::spawn(move || {
-                        /// Ends the background check however it ends.
-                        struct Ending<'a>(&'a Shared);
-                        impl Drop for Ending<'_> {
-                            fn drop(&mut self) {
-                                self.0.neural.lock().probing = false;
-                            }
-                        }
-                        let _ending = Ending(&h);
-                        let _ = probe_gpu(&h, setting);
-                    });
-                }
-                return result;
-            }
-        }
+    gpu_capability_with(h, serve, probe_gpu)
+}
+
+fn cached_probe_or_refresh(
+    h: &Shared,
+    setting: &GpuSetting,
+    serve: bool,
+    run_probe_fn: fn(&Shared, GpuSetting) -> Result<neural::Capable, String>,
+) -> Option<Result<neural::Capable, String>> {
+    let mut state = h.neural.lock();
+    let (at, probed, result, whole) = state.probe.as_ref()?;
+    if *probed != *setting {
+        return None;
     }
-    probe_gpu(h, setting)
+    let result = result.clone();
+    if (result.is_ok() && *whole) || at.elapsed() < PROBE_RETRY {
+        return Some(result);
+    }
+    if serve {
+        if !std::mem::replace(&mut state.probing, true) {
+            let h = h.clone();
+            let setting = setting.clone();
+            std::thread::spawn(move || {
+                /// Ends the background check however it ends.
+                struct Ending<'a>(&'a Shared);
+                impl Drop for Ending<'_> {
+                    fn drop(&mut self) {
+                        self.0.neural.lock().probing = false;
+                    }
+                }
+                let _ending = Ending(&h);
+                let lock = probe_lock(&h.directory);
+                let _probe_guard = lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let current_setting = gpu_setting(&h);
+                if current_setting == setting && cached_probe_hit(&h, &current_setting).is_none() {
+                    let _ = run_probe_fn(&h, current_setting);
+                }
+            });
+        }
+        return Some(result);
+    }
+    None
+}
+
+fn cached_probe_hit(h: &Shared, setting: &GpuSetting) -> Option<Result<neural::Capable, String>> {
+    let state = h.neural.lock();
+    let (at, probed, result, whole) = state.probe.as_ref()?;
+    if *probed == *setting && ((result.is_ok() && *whole) || at.elapsed() < PROBE_RETRY) {
+        Some(result.clone())
+    } else {
+        None
+    }
+}
+
+fn gpu_capability_with(
+    h: &Shared,
+    serve: bool,
+    run_probe_fn: fn(&Shared, GpuSetting) -> Result<neural::Capable, String>,
+) -> Result<neural::Capable, String> {
+    let setting = gpu_setting(h);
+    if let Some(cached) = cached_probe_or_refresh(h, &setting, serve, run_probe_fn) {
+        return cached;
+    }
+    let lock = probe_lock(&h.directory);
+    let _probe_guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let setting = gpu_setting(h);
+    if let Some(cached) = cached_probe_or_refresh(h, &setting, serve, run_probe_fn) {
+        return cached;
+    }
+    run_probe_fn(h, setting)
 }
 
 /// [`gpu_capability`]'s check itself, held for `setting` unless the
@@ -339,4 +401,60 @@ fn run_probe(h: &Shared) -> Result<Probe, String> {
     })
     .map_err(|e| format!("the GPU check failed: {e:#}"))?;
     answer.ok_or_else(|| "the GPU check gave no answer".into())
+}
+
+#[cfg(test)]
+mod hsc21_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn concurrent_cold_gpu_probes_serialize_and_reuse_first_result() {
+        static PROBES: AtomicUsize = AtomicUsize::new(0);
+        static ENTERED: std::sync::OnceLock<Mutex<Option<std::sync::mpsc::Sender<()>>>> =
+            std::sync::OnceLock::new();
+        static GATE: std::sync::OnceLock<Mutex<Option<std::sync::mpsc::Receiver<()>>>> =
+            std::sync::OnceLock::new();
+
+        fn fake_probe(h: &Shared, setting: GpuSetting) -> Result<neural::Capable, String> {
+            PROBES.fetch_add(1, Ordering::Relaxed);
+            if let Some(tx) = ENTERED.get().and_then(|m| m.lock().unwrap().take()) {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = GATE.get().and_then(|m| m.lock().unwrap().take()) {
+                let _ = rx.recv();
+            }
+            let result = Ok(neural::Capable {
+                gpu: "Test GPU".into(),
+                streams: None,
+            });
+            h.neural.lock().probe = Some((Instant::now(), setting, result.clone(), true));
+            result
+        }
+
+        let f = Fixture::new();
+        PROBES.store(0, Ordering::Relaxed);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel();
+        *ENTERED.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(entered_tx);
+        *GATE.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(gate_rx);
+
+        let h1 = f.host.clone();
+        let h2 = f.host.clone();
+        let first = std::thread::spawn(move || gpu_capability_with(&h1, false, fake_probe));
+        entered_rx.recv().unwrap();
+
+        let second = std::thread::spawn(move || gpu_capability_with(&h2, false, fake_probe));
+        std::thread::sleep(Duration::from_millis(15));
+        gate_tx.send(()).unwrap();
+
+        assert_eq!(first.join().unwrap().unwrap().gpu, "Test GPU");
+        assert_eq!(second.join().unwrap().unwrap().gpu, "Test GPU");
+        assert_eq!(
+            PROBES.load(Ordering::Relaxed),
+            1,
+            "concurrent cold callers must not spawn duplicate probes"
+        );
+    }
 }

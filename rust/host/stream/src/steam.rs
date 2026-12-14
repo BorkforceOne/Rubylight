@@ -81,6 +81,10 @@ pub fn catalog(settings: &Settings) -> Result<(Vec<PathBuf>, steam::Discovery)> 
 }
 /// Sync the managed Steam apps now.
 pub fn sync(h: &Shared) -> Result<Outcome> {
+    let _sync = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
+    sync_inner(h)
+}
+fn sync_inner(h: &Shared) -> Result<Outcome> {
     let settings = Settings::from_config(&h.config.read().unwrap());
     let (_, discovery) = butterpollo_win_io::library::in_background(|| catalog(&settings))?;
     sync_beside(
@@ -251,27 +255,115 @@ impl CoverBudget {
 /// User-controlled Steam artwork/icon/grid files are inspected and read while
 /// impersonating the active session user when running as SYSTEM so SYSTEM never
 /// discloses admin/SYSTEM-only files to unprivileged users.
+fn file_stat(path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Some((meta.len(), modified))
+}
+
 fn cover(h: &Shared, game: &Game, budget: &CoverBudget) -> Option<PathBuf> {
-    let folder = h.directory.join("covers");
-    let png = folder.join(format!("steam_{}.png", game.appid));
-    let mut source = game.artwork().map(Path::to_owned);
-    let mut user_sourced = source.is_some();
-    if !game.shortcut {
-        let small = source.as_deref().is_none_or(|path| {
-            let Some(bytes) = butterpollo_win_io::steam::read_user_artwork(
+    cover_with(
+        h,
+        game,
+        budget,
+        |path| {
+            butterpollo_win_io::steam::stat_user_artwork(
                 path,
                 butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
-            ) else {
-                return false;
-            };
-            let Ok((w, h)) = butterpollo_win_graphics::image::dimensions_bytes(&bytes) else {
-                return false;
-            };
-            w < 600 || h < 900
-        });
-        if small
-            && let Some(download) = store_portrait(&folder, game.appid, source.as_deref(), budget)
+            )
+        },
+        |path| {
+            butterpollo_win_io::steam::read_user_artwork(
+                path,
+                butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
+            )
+        },
+        |bytes| butterpollo_win_graphics::image::dimensions_bytes(bytes).ok(),
+        store_portrait,
+        |bytes, png| butterpollo_win_graphics::image::to_png_bytes(bytes, png).map(|_| ()),
+        |src, png| butterpollo_win_graphics::image::to_png(src, png).map(|_| ()),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cover_with(
+    h: &Shared,
+    game: &Game,
+    budget: &CoverBudget,
+    stat_user: impl Fn(&Path) -> Option<(u64, u64)>,
+    read_user: impl Fn(&Path) -> Option<Vec<u8>>,
+    dim_bytes: impl Fn(&[u8]) -> Option<(u32, u32)>,
+    portrait: impl Fn(&Path, u32, Option<&Path>, &CoverBudget) -> Option<PathBuf>,
+    to_png_bytes: impl FnOnce(&[u8], &Path) -> Result<()>,
+    to_png: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Option<PathBuf> {
+    let folder = h.directory.join("covers");
+    let png = folder.join(format!("steam_{}.png", game.appid));
+    let meta = folder.join(format!("steam_{}.png.meta", game.appid));
+    let local = game.artwork().map(Path::to_owned);
+    let local_stat = local.as_deref().and_then(&stat_user);
+    let local_tag = match (local.as_deref(), local_stat) {
+        (Some(path), Some((size, modified))) => {
+            format!("local={}|{}|{}\n", path.display(), size, modified)
+        }
+        (Some(path), None) => format!("local={}|missing\n", path.display()),
+        (None, _) => "local=none\n".to_owned(),
+    };
+    let saved_meta = png
+        .is_file()
+        .then(|| std::fs::read_to_string(&meta).ok())
+        .flatten();
+    if let (Some(saved), Some(local_path), Some((size, modified))) =
+        (saved_meta.as_deref(), local.as_deref(), local_stat)
+    {
+        let stamp = format!(
+            "version=2\npath={}\nsize={size}\nmtime={modified}\n{local_tag}",
+            local_path.display(),
+        );
+        if saved == stamp {
+            return Some(png);
+        }
+    }
+    if !game.shortcut
+        && let Some(saved) = saved_meta.as_deref()
+    {
+        let cached_portrait = folder.join(format!("steam_{}_600x900_2x.jpg", game.appid));
+        let cached_portrait_meta = folder.join(format!("steam_{}_600x900_2x.jpg.meta", game.appid));
+        if cached_portrait.is_file()
+            && let Some((psz, pmt)) = file_stat(&cached_portrait)
         {
+            let portrait_stamp = format!("version=1\nsize={psz}\nmtime={pmt}\n");
+            let expected = format!(
+                "version=2\npath={}\nsize={psz}\nmtime={pmt}\n{local_tag}",
+                cached_portrait.display(),
+            );
+            if saved == expected
+                && std::fs::read_to_string(&cached_portrait_meta).is_ok_and(|s| s == portrait_stamp)
+            {
+                return Some(png);
+            }
+        }
+    }
+
+    let mut source = local.clone();
+    let mut user_sourced = source.is_some();
+    let mut local_bytes: Option<Vec<u8>> = None;
+    if !game.shortcut {
+        let small = match local.as_deref() {
+            None => true,
+            Some(path) => {
+                local_bytes = read_user(path);
+                local_bytes
+                    .as_deref()
+                    .and_then(&dim_bytes)
+                    .is_some_and(|(w, h)| w < 600 || h < 900)
+            }
+        };
+        if small && let Some(download) = portrait(&folder, game.appid, source.as_deref(), budget) {
             source = Some(download);
             user_sourced = false;
         }
@@ -279,46 +371,30 @@ fn cover(h: &Shared, game: &Game, budget: &CoverBudget) -> Option<PathBuf> {
     let Some(source) = source else {
         return png.is_file().then_some(png);
     };
-    let meta = folder.join(format!("steam_{}.png.meta", game.appid));
-    let (size, modified) = if user_sourced {
-        match butterpollo_win_io::steam::stat_user_artwork(
-            &source,
-            butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
-        ) {
-            Some(stat) => stat,
-            None => return png.is_file().then_some(png),
-        }
+    let Some((size, modified)) = (if user_sourced {
+        local_stat
     } else {
-        let Ok(m) = std::fs::metadata(&source) else {
-            return png.is_file().then_some(png);
-        };
-        let modified = m
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        (m.len(), modified)
+        file_stat(&source)
+    }) else {
+        return png.is_file().then_some(png);
     };
     let stamp = format!(
-        "version=1\npath={}\nsize={size}\nmtime={modified}\n",
+        "version=2\npath={}\nsize={size}\nmtime={modified}\n{local_tag}",
         source.display(),
     );
-    if png.is_file() && std::fs::read_to_string(&meta).is_ok_and(|saved| saved == stamp) {
+    if saved_meta.as_deref() == Some(stamp.as_str()) {
         return Some(png);
     }
     let converted = if user_sourced {
-        let Some(bytes) = butterpollo_win_io::steam::read_user_artwork(
-            &source,
-            butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
-        ) else {
+        let Some(bytes) = local_bytes.or_else(|| read_user(&source)) else {
             return png.is_file().then_some(png);
         };
-        butterpollo_win_graphics::image::to_png_bytes(&bytes, &png)
+        to_png_bytes(&bytes, &png)
     } else {
-        butterpollo_win_graphics::image::to_png(&source, &png)
+        to_png(&source, &png)
     };
     match converted {
-        Ok(_) => {
+        Ok(()) => {
             let _ = butterpollo_session::state::atomic_write(&meta, stamp.as_bytes());
             Some(png)
         }
@@ -391,12 +467,37 @@ fn store_portrait(
     local: Option<&Path>,
     budget: &CoverBudget,
 ) -> Option<PathBuf> {
-    let file = folder.join(format!("steam_{appid}_600x900_2x.jpg"));
-    let valid = |path: &Path| {
+    store_portrait_with(folder, appid, local, budget, |path| {
         butterpollo_win_graphics::image::dimensions(path).is_ok_and(|(w, h)| w >= 600 && h >= 900)
+    })
+}
+
+fn store_portrait_with(
+    folder: &Path,
+    appid: u32,
+    local: Option<&Path>,
+    budget: &CoverBudget,
+    valid: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let file = folder.join(format!("steam_{appid}_600x900_2x.jpg"));
+    let file_meta = folder.join(format!("steam_{appid}_600x900_2x.jpg.meta"));
+    let write_portrait_meta = |path: &Path| {
+        if let Some((size, modified)) = file_stat(path) {
+            let stamp = format!("version=1\nsize={size}\nmtime={modified}\n");
+            let _ = butterpollo_session::state::atomic_write(&file_meta, stamp.as_bytes());
+        }
     };
-    if file.is_file() && valid(&file) {
-        return Some(file);
+    if file.is_file() {
+        if let Some((size, modified)) = file_stat(&file) {
+            let stamp = format!("version=1\nsize={size}\nmtime={modified}\n");
+            if std::fs::read_to_string(&file_meta).is_ok_and(|saved| saved == stamp) {
+                return Some(file);
+            }
+        }
+        if valid(&file) {
+            write_portrait_meta(&file);
+            return Some(file);
+        }
     }
     let failed = folder.join(format!("steam_{appid}_600x900_2x.jpg.failed"));
     let failures = std::fs::read(&failed).map_or(0, |marker| portrait_failures(&marker));
@@ -432,6 +533,7 @@ fn store_portrait(
     });
     match result {
         Ok(()) => {
+            write_portrait_meta(&file);
             let _ = std::fs::remove_file(&failed);
             Some(file)
         }
@@ -490,15 +592,54 @@ fn fingerprint(settings: &Settings, roots: &[PathBuf]) -> u64 {
     }
     hasher.finish()
 }
+const WATCH_ERROR_BACKOFF_BASE: Duration = Duration::from_secs(30);
+const WATCH_ERROR_BACKOFF_CAP: Duration = Duration::from_secs(300);
+
 struct Watch {
     fingerprint: u64,
     synced: Option<Instant>,
+    failed: Option<(u64, Instant, u32)>,
 }
+
+impl Watch {
+    fn is_due(&self, current: u64, now: Instant) -> bool {
+        if let Some((failed_fp, failed_at, failures)) = self.failed
+            && failed_fp == current
+        {
+            let shift = failures.saturating_sub(1).min(4);
+            let wait = WATCH_ERROR_BACKOFF_BASE
+                .saturating_mul(1u32 << shift)
+                .min(WATCH_ERROR_BACKOFF_CAP);
+            return now.saturating_duration_since(failed_at) >= wait;
+        }
+        self.fingerprint != current
+            || self
+                .synced
+                .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(300))
+    }
+
+    fn record_ok(&mut self, current: u64, now: Instant) {
+        self.fingerprint = current;
+        self.synced = Some(now);
+        self.failed = None;
+    }
+
+    fn record_err(&mut self, current: u64, now: Instant) {
+        let failures = match self.failed {
+            Some((fp, _, count)) if fp == current => count.saturating_add(1),
+            _ => 1,
+        };
+        self.failed = Some((current, now, failures));
+    }
+}
+
 static WATCH: Mutex<Watch> = Mutex::new(Watch {
     fingerprint: 0,
     synced: None,
+    failed: None,
 });
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SYNC: Mutex<()> = Mutex::new(());
 
 /// Panic-safe RAII guard ensuring `RUNNING` clears even if a sync panics.
 struct RunningGuard(&'static std::sync::atomic::AtomicBool);
@@ -530,24 +671,20 @@ pub fn watch(h: &Shared, roots: &Roots) {
     let Some(_running) = RunningGuard::acquire(&RUNNING) else {
         return;
     };
-    let current = butterpollo_win_io::library::in_background(|| fingerprint(&settings, roots));
-    let due = {
-        let watch = WATCH.lock().unwrap();
-        watch.fingerprint != current
-            || watch
-                .synced
-                .is_none_or(|at| at.elapsed() >= Duration::from_secs(300))
+    let Ok(_sync) = SYNC.try_lock() else {
+        return;
     };
+    let current = butterpollo_win_io::library::in_background(|| fingerprint(&settings, roots));
+    let now = Instant::now();
+    let due = WATCH.lock().unwrap().is_due(current, now);
     if due {
-        match sync(h) {
+        match sync_inner(h) {
             Ok(_) => {
-                let mut watch = WATCH.lock().unwrap();
-                watch.fingerprint = current;
-                watch.synced = Some(Instant::now());
+                WATCH.lock().unwrap().record_ok(current, Instant::now());
             }
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "Steam auto-sync skipped");
-                WATCH.lock().unwrap().synced = Some(Instant::now());
+                WATCH.lock().unwrap().record_err(current, Instant::now());
             }
         }
     }
@@ -677,3 +814,140 @@ pub fn launch(h: &Shared, appid: u32) -> Result<Value> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hsc13_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn make_bmp(width: u32, height: u32) -> Vec<u8> {
+        let mut bmp = vec![0u8; 54 + (width * height * 3) as usize];
+        let size = bmp.len() as u32;
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[2..6].copy_from_slice(&size.to_le_bytes());
+        bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bmp[18..22].copy_from_slice(&width.to_le_bytes());
+        bmp[22..26].copy_from_slice(&height.to_le_bytes());
+        bmp[26..28].copy_from_slice(&1u16.to_le_bytes());
+        bmp[28..30].copy_from_slice(&24u16.to_le_bytes());
+        bmp
+    }
+
+    #[test]
+    fn cover_and_store_portrait_hit_meta_without_reading_or_decoding_image_bytes() {
+        let f = Fixture::new();
+        let grid = f.host.directory.join("grid");
+        std::fs::create_dir_all(&grid).unwrap();
+        let local_path = grid.join("local.bmp");
+        std::fs::write(&local_path, make_bmp(600, 900)).unwrap();
+
+        let game = Game {
+            appid: 777,
+            name: "Sample".into(),
+            portrait_path: Some(local_path.clone()),
+            installed: true,
+            ..Default::default()
+        };
+        let budget = CoverBudget::new(10, Duration::from_secs(60));
+        let reads = AtomicUsize::new(0);
+        let decodes = AtomicUsize::new(0);
+
+        let stat_user = |p: &Path| file_stat(p);
+        let read_user = |p: &Path| {
+            reads.fetch_add(1, Ordering::Relaxed);
+            std::fs::read(p).ok()
+        };
+        let dim_bytes = |b: &[u8]| {
+            decodes.fetch_add(1, Ordering::Relaxed);
+            butterpollo_win_graphics::image::dimensions_bytes(b).ok()
+        };
+
+        let png = cover_with(
+            &f.host,
+            &game,
+            &budget,
+            stat_user,
+            read_user,
+            dim_bytes,
+            |_, _, _, _| None,
+            |_, out| {
+                std::fs::create_dir_all(out.parent().unwrap())?;
+                std::fs::write(out, b"png")?;
+                Ok(())
+            },
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert!(png.is_file());
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        assert_eq!(decodes.load(Ordering::Relaxed), 1);
+
+        // Second pass with unchanged source hits `.meta` before reading or decoding.
+        let png2 = cover_with(
+            &f.host,
+            &game,
+            &budget,
+            stat_user,
+            read_user,
+            dim_bytes,
+            |_, _, _, _| unreachable!("portrait fallback should not run on local meta hit"),
+            |_, _| unreachable!("should not re-encode on meta hit"),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(png2, png);
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        assert_eq!(decodes.load(Ordering::Relaxed), 1);
+
+        // Cached store portrait hits `.jpg.meta` without re-decoding image dimensions.
+        let covers = f.host.directory.join("covers");
+        let portrait_file = covers.join("steam_888_600x900_2x.jpg");
+        std::fs::write(&portrait_file, make_bmp(600, 900)).unwrap();
+        let valid_calls = AtomicUsize::new(0);
+        let first = store_portrait_with(&covers, 888, None, &budget, |_| {
+            valid_calls.fetch_add(1, Ordering::Relaxed);
+            true
+        })
+        .unwrap();
+        assert_eq!(first, portrait_file);
+        assert_eq!(valid_calls.load(Ordering::Relaxed), 1);
+        let second = store_portrait_with(&covers, 888, None, &budget, |_| {
+            valid_calls.fetch_add(1, Ordering::Relaxed);
+            true
+        })
+        .unwrap();
+        assert_eq!(second, portrait_file);
+        assert_eq!(
+            valid_calls.load(Ordering::Relaxed),
+            1,
+            "second portrait lookup must hit .meta without decoding dimensions"
+        );
+    }
+
+    #[test]
+    fn watch_backs_off_exponentially_on_error_and_resets_when_fingerprint_changes() {
+        let start = Instant::now();
+        let mut watch = Watch {
+            fingerprint: 0,
+            synced: None,
+            failed: None,
+        };
+        assert!(watch.is_due(11, start));
+        watch.record_err(11, start);
+        assert!(!watch.is_due(11, start + Duration::from_secs(29)));
+        assert!(watch.is_due(11, start + Duration::from_secs(30)));
+
+        watch.record_err(11, start + Duration::from_secs(30));
+        assert!(!watch.is_due(11, start + Duration::from_secs(89)));
+        assert!(watch.is_due(11, start + Duration::from_secs(90)));
+
+        // Different fingerprint bypasses backoff immediately.
+        assert!(watch.is_due(12, start + Duration::from_secs(31)));
+
+        watch.record_ok(12, start + Duration::from_secs(100));
+        assert!(!watch.is_due(12, start + Duration::from_secs(399)));
+        assert!(watch.is_due(12, start + Duration::from_secs(400)));
+    }
+}

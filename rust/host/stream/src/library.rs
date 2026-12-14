@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -43,12 +43,21 @@ fn lock_caches() -> MutexGuard<'static, HashMap<PathBuf, Cache>> {
 fn settings(h: &Shared) -> library::Settings {
     library::Settings::from_config(&h.config.read().unwrap())
 }
+#[cfg(any(test, not(feature = "test-support")))]
+fn non_steam_settings(settings: &library::Settings) -> library::Settings {
+    let mut non_steam = settings.clone();
+    non_steam.steam = false;
+    non_steam
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 fn scan_installed(settings: library::Settings) -> Scan {
     // Only the files are read in background mode, which must hold no lock: what the scan keeps and
-    // Playnite's catalog are locked after it.
+    // Playnite's catalog are locked after it. Steam is scanned once below (`discover_checked_with`
+    // + `collections`), so skip duplicate Steam discovery inside `library::discover`.
+    let non_steam = non_steam_settings(&settings);
     let (discovery, steam, collections) = butterpollo_win_io::library::in_background(|| {
-        let discovery = butterpollo_win_io::library::discover(&settings);
+        let discovery = butterpollo_win_io::library::discover(&non_steam);
         // The launcher scan leaves Steam's tools out; an app for one is still installed.
         let roots = butterpollo_win_io::steam::roots();
         (
@@ -178,8 +187,84 @@ pub fn invalidate(h: &Shared) {
     }
     if let Some(cache) = lock_discovery_caches().get_mut(&h.directory) {
         cache.stale = true;
+        cache.generation = cache.generation.wrapping_add(1);
     }
     installed(h);
+}
+
+enum ColdState {
+    Pending,
+    Ready(Vec<library::Game>, Value),
+}
+
+struct ColdDiscovery {
+    key: String,
+    state: Mutex<ColdState>,
+    done: Condvar,
+    #[cfg(test)]
+    waiters: std::sync::atomic::AtomicUsize,
+}
+
+impl ColdDiscovery {
+    fn new(key: String) -> Self {
+        Self {
+            key,
+            state: Mutex::new(ColdState::Pending),
+            done: Condvar::new(),
+            #[cfg(test)]
+            waiters: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn finish(&self, games: Vec<library::Game>, sources: Value) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        *state = ColdState::Ready(games, sources);
+        self.done.notify_all();
+    }
+
+    fn wait(&self) -> (Vec<library::Game>, Value) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(test)]
+        self.waiters
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        loop {
+            match &*state {
+                ColdState::Ready(games, sources) => return (games.clone(), sources.clone()),
+                ColdState::Pending => {
+                    state = self
+                        .done
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+    }
+}
+
+struct ColdGuard {
+    directory: PathBuf,
+    cold: Arc<ColdDiscovery>,
+    done: bool,
+}
+
+impl Drop for ColdGuard {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        {
+            let mut caches = lock_discovery_caches();
+            if let Some(cache) = caches.get_mut(&self.directory)
+                && cache
+                    .cold
+                    .as_ref()
+                    .is_some_and(|c| Arc::ptr_eq(c, &self.cold))
+            {
+                cache.cold = None;
+            }
+        }
+        self.cold.finish(Vec::new(), json!([]));
+    }
 }
 
 /// One host's cached launcher discovery, for the Add games list: the games and source
@@ -193,6 +278,8 @@ struct DiscoveryCache {
     /// Something changed (an import) or the settings moved: scan again soon.
     stale: bool,
     settings: String,
+    generation: u64,
+    cold: Option<Arc<ColdDiscovery>>,
 }
 static DISCOVERY_CACHES: LazyLock<Mutex<HashMap<PathBuf, DiscoveryCache>>> =
     LazyLock::new(Default::default);
@@ -210,86 +297,123 @@ fn lock_discovery_caches() -> MutexGuard<'static, HashMap<PathBuf, DiscoveryCach
 /// reads `disabled` (and lists no games) instead of its last state.
 fn discovery_games(h: &Shared) -> (Vec<library::Game>, Value) {
     let settings = settings(h);
+    discovery_games_with(h, settings, |settings| {
+        butterpollo_win_io::library::in_background(|| {
+            butterpollo_win_io::library::discover(settings)
+        })
+    })
+}
+
+fn discovery_games_with(
+    h: &Shared,
+    settings: library::Settings,
+    run_discover: impl Fn(&library::Settings) -> butterpollo_win_io::library::Discovery,
+) -> (Vec<library::Game>, Value) {
     let key = format!("{settings:?}");
-    let mut caches = lock_discovery_caches();
-    let cache = caches.entry(h.directory.clone()).or_default();
-    let fresh = !cache.stale
-        && cache.settings == key
-        && cache.games.is_some()
-        && cache.at.is_some_and(|at| at.elapsed() < SCAN_EVERY);
-    if fresh {
-        return (
-            cache.games.clone().unwrap_or_default(),
-            cache.sources.clone().unwrap_or_else(|| json!([])),
-        );
-    }
-    // Served stale only under the settings it ran with (expiry, or `stale` after an
-    // import), or while a scan is already running: its result is dropped if the
-    // settings moved on since it started, and the next request rescans. Settings
-    // that moved with no scan running fall through to the scan below.
-    if cache.games.is_some() && (cache.settings == key || cache.running) {
-        if !cache.running {
-            cache.running = true;
-            cache.stale = false;
-            cache.settings = key.clone();
-            let directory = h.directory.clone();
-            let scanner = settings.clone();
-            let scan_key = key.clone();
-            let spawned = std::thread::Builder::new()
-                .name("library-discovery".into())
-                .spawn(move || {
-                    let catalog = std::panic::catch_unwind(move || {
-                        butterpollo_win_io::library::in_background(|| {
-                            butterpollo_win_io::library::discover(&scanner)
-                        })
-                    });
-                    let mut caches = lock_discovery_caches();
-                    let cache = caches.entry(directory).or_default();
-                    match catalog {
-                        Ok(catalog) if cache.settings == scan_key => {
-                            cache.sources = serde_json::to_value(&catalog.sources).ok();
-                            cache.games = Some(catalog.games);
-                            cache.at = Some(Instant::now());
-                        }
-                        // The settings moved on while this scan ran: keeping its
-                        // games under the new settings would serve the old answer
-                        // as fresh, so the next request rescans under those.
-                        Ok(_) => {}
-                        Err(_) => {
-                            tracing::error!("the launcher discovery panicked");
-                            if cache.settings == scan_key {
-                                cache.at = retry_soon();
+    let (cold, started_gen) = {
+        let mut caches = lock_discovery_caches();
+        let cache = caches.entry(h.directory.clone()).or_default();
+        let fresh = !cache.stale
+            && cache.settings == key
+            && cache.games.is_some()
+            && cache.at.is_some_and(|at| at.elapsed() < SCAN_EVERY);
+        if fresh {
+            return (
+                cache.games.clone().unwrap_or_default(),
+                cache.sources.clone().unwrap_or_else(|| json!([])),
+            );
+        }
+        // Served stale only under the settings it ran with (expiry, or `stale` after an
+        // import), or while a scan is already running: its result is dropped if the
+        // settings moved on since it started, and the next request rescans. Settings
+        // that moved with no scan running fall through to the scan below.
+        if cache.games.is_some() && (cache.settings == key || cache.running) {
+            if !cache.running {
+                cache.running = true;
+                cache.stale = false;
+                cache.settings = key.clone();
+                let refresh_gen = cache.generation;
+                let directory = h.directory.clone();
+                let scanner = settings.clone();
+                let scan_key = key.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("library-discovery".into())
+                    .spawn(move || {
+                        let catalog = std::panic::catch_unwind(move || {
+                            butterpollo_win_io::library::in_background(|| {
+                                butterpollo_win_io::library::discover(&scanner)
+                            })
+                        });
+                        let mut caches = lock_discovery_caches();
+                        let cache = caches.entry(directory).or_default();
+                        match catalog {
+                            Ok(catalog)
+                                if cache.settings == scan_key
+                                    && cache.generation == refresh_gen =>
+                            {
+                                cache.sources = serde_json::to_value(&catalog.sources).ok();
+                                cache.games = Some(catalog.games);
+                                cache.at = Some(Instant::now());
+                            }
+                            // The settings moved on or an invalidation happened while this
+                            // scan ran: keeping its games would serve stale state as fresh.
+                            Ok(_) => {}
+                            Err(_) => {
+                                tracing::error!("the launcher discovery panicked");
+                                if cache.settings == scan_key && cache.generation == refresh_gen {
+                                    cache.at = retry_soon();
+                                }
                             }
                         }
-                    }
+                        cache.running = false;
+                    });
+                if let Err(error) = spawned {
+                    tracing::error!(%error, "the launcher discovery could not start");
                     cache.running = false;
-                });
-            if let Err(error) = spawned {
-                tracing::error!(%error, "the launcher discovery could not start");
-                cache.running = false;
-                cache.at = retry_soon();
+                    cache.at = retry_soon();
+                }
+            }
+            return (
+                cache.games.clone().unwrap_or_default(),
+                cache.sources.clone().unwrap_or_else(|| json!([])),
+            );
+        }
+        if let Some(inflight) = cache.cold.as_ref().filter(|c| c.key == key).cloned() {
+            drop(caches);
+            return inflight.wait();
+        }
+        let cold = Arc::new(ColdDiscovery::new(key.clone()));
+        let started_gen = cache.generation;
+        cache.cold = Some(cold.clone());
+        (cold, started_gen)
+    };
+    let mut guard = ColdGuard {
+        directory: h.directory.clone(),
+        cold: cold.clone(),
+        done: false,
+    };
+    // Run cold discovery with `DISCOVERY_CACHES` unlocked so `library::invalidate` and
+    // other library/app mutations never block behind a slow launcher scan.
+    let catalog = run_discover(&settings);
+    let sources = serde_json::to_value(&catalog.sources).unwrap_or_else(|_| json!([]));
+    let games = catalog.games;
+    {
+        let mut caches = lock_discovery_caches();
+        let cache = caches.entry(h.directory.clone()).or_default();
+        if cache.cold.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cold)) {
+            cache.cold = None;
+            if cache.generation == started_gen {
+                cache.sources = Some(sources.clone());
+                cache.games = Some(games.clone());
+                cache.at = Some(Instant::now());
+                cache.stale = false;
+                cache.settings = key;
             }
         }
-        return (
-            cache.games.clone().unwrap_or_default(),
-            cache.sources.clone().unwrap_or_else(|| json!([])),
-        );
     }
-    // Nothing cached yet, or the settings moved: scan now, under the lock, so
-    // concurrent first requests coalesce onto this one scan instead of each
-    // starting their own.
-    let catalog = butterpollo_win_io::library::in_background(|| {
-        butterpollo_win_io::library::discover(&settings)
-    });
-    cache.sources = serde_json::to_value(&catalog.sources).ok();
-    cache.games = Some(catalog.games.clone());
-    cache.at = Some(Instant::now());
-    cache.stale = false;
-    cache.settings = key;
-    (
-        catalog.games,
-        cache.sources.clone().unwrap_or_else(|| json!([])),
-    )
+    guard.done = true;
+    cold.finish(games.clone(), sources.clone());
+    (games, sources)
 }
 fn refresh(
     directory: &Path,
@@ -1077,3 +1201,97 @@ pub(crate) fn import_games(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hsc14_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn non_steam_settings_disables_duplicate_steam_scan() {
+        let mut settings =
+            library::Settings::from_config(&butterpollo_config::config::Config::default());
+        settings.steam = true;
+        let non_steam = non_steam_settings(&settings);
+        assert!(settings.steam);
+        assert!(!non_steam.steam);
+    }
+
+    #[test]
+    fn cold_discovery_releases_global_cache_lock_coalesces_callers_and_respects_invalidate() {
+        let f = Fixture::new();
+        let settings = settings(&f.host);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+
+        let host_bg = f.host.clone();
+        let settings_bg = settings.clone();
+        let calls_bg = calls.clone();
+        let entered_bg = entered.clone();
+        let release_bg = release.clone();
+        let first = std::thread::spawn(move || {
+            discovery_games_with(&host_bg, settings_bg, |_| {
+                calls_bg.fetch_add(1, Ordering::Relaxed);
+                assert!(
+                    DISCOVERY_CACHES.try_lock().is_ok(),
+                    "cold discovery must not hold DISCOVERY_CACHES lock"
+                );
+                entered_bg.store(true, Ordering::Release);
+                while !release_bg.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                butterpollo_win_io::library::Discovery {
+                    sources: vec![],
+                    games: vec![library::Game::new(
+                        library::Source::Local,
+                        "one".into(),
+                        "One".into(),
+                        Path::new("."),
+                        None,
+                    )],
+                }
+            })
+        });
+
+        while !entered.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let cold_ref = lock_discovery_caches()
+            .get(&f.host.directory)
+            .and_then(|c| c.cold.clone())
+            .expect("cold scan must be registered while running");
+        // Coalesced second caller joins the in-flight cold scan instead of starting another.
+        let host_waiter = f.host.clone();
+        let settings_waiter = settings.clone();
+        let calls_waiter = calls.clone();
+        let second = std::thread::spawn(move || {
+            discovery_games_with(&host_waiter, settings_waiter, |_| {
+                calls_waiter.fetch_add(1, Ordering::Relaxed);
+                unreachable!("concurrent cold caller must coalesce")
+            })
+        });
+        while cold_ref.waiters.load(Ordering::Acquire) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(cold_ref);
+
+        // `invalidate` does not block while cold discovery is running, and prevents pre-invalidate
+        // results from being cached as fresh.
+        invalidate(&f.host);
+        release.store(true, Ordering::Release);
+
+        let (g1, _) = first.join().unwrap();
+        let (g2, _) = second.join().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(g1.len(), 1);
+        assert_eq!(g2.len(), 1);
+        assert!(
+            lock_discovery_caches()
+                .get(&f.host.directory)
+                .is_some_and(|c| c.games.is_none() && c.stale),
+            "invalidated mid-flight cold discovery must not populate fresh cache"
+        );
+    }
+}

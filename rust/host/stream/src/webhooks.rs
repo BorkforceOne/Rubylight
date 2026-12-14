@@ -157,6 +157,28 @@ struct Queue {
     forgotten: Arc<AtomicBool>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct HooksCacheKey {
+    raw: String,
+    secrets_epoch: u64,
+    secrets_stamp: Option<(u64, u128)>,
+}
+
+struct CachedHooks {
+    key: HooksCacheKey,
+    hooks: Vec<Webhook>,
+}
+
+fn secrets_stamp(directory: &std::path::Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(webhook::secrets_path(directory)).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Some((meta.len(), modified))
+}
+
 pub struct Webhooks {
     client: reqwest::Client,
     policy: Policy,
@@ -166,6 +188,7 @@ pub struct Webhooks {
     /// Each hook's queue, by URL.
     queues: Mutex<HashMap<String, Queue>>,
     status: Arc<Mutex<HashMap<String, Status>>>,
+    hooks_cache: Mutex<Option<CachedHooks>>,
     /// Unit tests bind local receivers on 127.0.0.1; production always blocks loopback and
     /// link-local targets, and SSRF tests opt in here.
     #[cfg(any(test, feature = "test-support"))]
@@ -189,9 +212,41 @@ impl Webhooks {
             runtime: tokio::runtime::Handle::try_current().ok(),
             queues: Mutex::default(),
             status: Arc::default(),
+            hooks_cache: Mutex::default(),
             #[cfg(any(test, feature = "test-support"))]
             block_local: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    fn hooks_for_with(
+        &self,
+        raw: &str,
+        directory: &std::path::Path,
+        load: impl FnOnce(&str, &std::path::Path) -> Vec<Webhook>,
+    ) -> Vec<Webhook> {
+        let key = HooksCacheKey {
+            raw: raw.to_owned(),
+            secrets_epoch: webhook::secrets_epoch(),
+            secrets_stamp: secrets_stamp(directory),
+        };
+        {
+            let guard = self.hooks_cache.lock().unwrap();
+            if let Some(cached) = guard.as_ref()
+                && cached.key == key
+            {
+                return cached.hooks.clone();
+            }
+        }
+        let hooks = load(raw, directory);
+        if webhook::secrets_epoch() == key.secrets_epoch
+            && secrets_stamp(directory) == key.secrets_stamp
+        {
+            *self.hooks_cache.lock().unwrap() = Some(CachedHooks {
+                key,
+                hooks: hooks.clone(),
+            });
+        }
+        hooks
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -577,17 +632,25 @@ impl Host {
     /// Raises `event` for the hooks that subscribe to it. Cheap when none do;
     /// never call it while holding `paired` or `config`.
     pub fn webhook(&self, event: &str, data: Value) {
+        self.webhook_with(event, data, webhook::load_from_profile_raw);
+    }
+
+    fn webhook_with(
+        &self,
+        event: &str,
+        data: Value,
+        load: impl FnOnce(&str, &std::path::Path) -> Vec<Webhook>,
+    ) {
         debug_assert!(webhook::EVENTS.contains(&event), "{event}");
-        let (hooks, name) = {
+        let (raw, name) = {
             let config = self.config.read().unwrap();
-            if config.get("webhooks", "[]").trim() == "[]" {
+            let raw = config.get("webhooks", "[]");
+            if raw.trim() == "[]" {
                 return;
             }
-            (
-                webhook::load_from_profile(&config, &self.directory),
-                crate::network::host_name(&config),
-            )
+            (raw.to_owned(), crate::network::host_name(&config))
         };
+        let hooks = self.webhooks.hooks_for_with(&raw, &self.directory, load);
         if hooks.is_empty() {
             return;
         }
@@ -608,3 +671,66 @@ impl Host {
 pub mod test_support;
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod hsc18_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn host_webhook_drops_config_lock_before_loading_and_caches_until_secret_rotation() {
+        let f = Fixture::new();
+        let raw = serde_json::json!([{
+            "url": "https://example.test/hook",
+            "events": ["app.started"],
+        }])
+        .to_string();
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("webhooks".into(), raw);
+        let secrets_path = webhook::secrets_path(&f.host.directory);
+        webhook::save_secrets(
+            &secrets_path,
+            &std::collections::BTreeMap::from([(
+                "https://example.test/hook".into(),
+                "secret-a".into(),
+            )]),
+        )
+        .unwrap();
+
+        let loads = &AtomicUsize::new(0);
+        let host = &f.host;
+        let load = |raw: &str, dir: &std::path::Path| {
+            loads.fetch_add(1, Ordering::Relaxed);
+            assert!(
+                host.config.try_write().is_ok(),
+                "self.config lock must be dropped before loading webhook secrets from disk"
+            );
+            webhook::load_from_profile_raw(raw, dir)
+        };
+
+        f.host.webhook_with("app.started", Value::Null, load);
+        f.host.webhook_with("app.started", Value::Null, load);
+        assert_eq!(
+            loads.load(Ordering::Relaxed),
+            1,
+            "cache hit must avoid extra disk reads"
+        );
+
+        // Rotating to a secret of identical byte length still invalidates the cache.
+        webhook::save_secrets(
+            &secrets_path,
+            &std::collections::BTreeMap::from([(
+                "https://example.test/hook".into(),
+                "secret-b".into(),
+            )]),
+        )
+        .unwrap();
+        f.host.webhook_with("app.started", Value::Null, load);
+        assert_eq!(loads.load(Ordering::Relaxed), 2);
+    }
+}

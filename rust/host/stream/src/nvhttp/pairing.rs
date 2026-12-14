@@ -369,7 +369,7 @@ async fn do_pair_peer(
     } else {
         bail!("unknown pairing phase")
     };
-    tokio::task::spawn_blocking(move || -> Result<Vec<(String, String)>> {
+    let result = tokio::task::spawn_blocking(move || -> Result<Vec<(String, String)>> {
         let mut pairings = h.pairings.lock().unwrap();
         pairings.expire();
         let p = pairings
@@ -427,11 +427,7 @@ async fn do_pair_peer(
                                 extra,
                             },
                         )
-                        .map_err(|error| {
-                            // Moonlight hears only the generic words below.
-                            tracing::error!(error = %format!("{error:#}"), "a Moonlight device could not be saved");
-                            error.context(crate::pairing_approvals::NotSaved)
-                        })?;
+                        .map_err(|error| error.context(crate::pairing_approvals::NotSaved))?;
                     drop(state);
                     tracing::info!(client=%p.name,"Client paired and saved");
                     let mut paired = serde_json::json!({"device": crate::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
@@ -466,7 +462,16 @@ async fn do_pair_peer(
         result
     })
     .await
-    .context("pairing step stopped")?
+    .context("pairing step stopped")?;
+    if let Err(error) = &result
+        && error.is::<crate::pairing_approvals::NotSaved>()
+    {
+        // Log on the async task (outside `spawn_blocking`) so both production and
+        // task-scoped test log subscribers record the underlying save error while
+        // Moonlight hears only the generic `NotSaved` wording.
+        tracing::error!(error = %format!("{error:#}"), "a Moonlight device could not be saved");
+    }
+    result
 }
 
 /// The end of a pairing that answered an invite: the invite is spent, and the device is paired as
@@ -489,9 +494,13 @@ pub(super) fn complete_invite_pairing(
     certificate: &str,
     peer: std::net::IpAddr,
 ) -> Result<()> {
+    let der = crypto::certificate_der(certificate)?;
     let mut state = h.paired.write().unwrap();
-    let same = |c: &&Client| c.cert.trim() == certificate.trim();
-    let existing = state.clients.iter().find(same).map(|c| c.uuid.clone());
+    let existing = state
+        .clients
+        .iter()
+        .find(|c| c.der().is_ok_and(|b| crypto::equal(&b, &der)))
+        .map(|c| c.uuid.clone());
     let uuid = existing
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -670,5 +679,56 @@ mod notice_tests {
         assert!(!same_peer(ip("fd00:1:2:3::1"), ip("fd00:1:2:4::1")));
         assert!(same_peer(ip("::ffff:10.0.0.2"), ip("10.0.0.2")));
         assert!(!same_peer(ip("10.0.0.2"), ip("10.0.0.3")));
+    }
+
+    #[test]
+    fn complete_invite_pairing_matches_existing_client_by_der_without_burning_invite() {
+        let f = crate::state::test_support::Fixture::new();
+        let identity = crypto::Identity::generate().unwrap();
+        let uuid = "paired-full-uuid";
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .add(
+                &f.host.paired_path,
+                Client {
+                    name: "Steam Deck".into(),
+                    cert: identity.certificate.clone(),
+                    uuid: uuid.into(),
+                    perm: u32::MAX,
+                    enabled: true,
+                    extra: Default::default(),
+                },
+            )
+            .unwrap();
+
+        let created = crate::invites::create(&f.host, None, None, None).unwrap();
+        let reformatted = format!(
+            "  {}\r\n",
+            identity.certificate.trim().replace('\n', "\r\n")
+        );
+        complete_invite_pairing(
+            &f.host,
+            created.id,
+            "Steam Deck Renamed",
+            &reformatted,
+            "127.0.0.1".parse().unwrap(),
+        )
+        .unwrap();
+
+        let paired = f.host.paired.read().unwrap();
+        assert_eq!(paired.clients.len(), 1);
+        assert_eq!(paired.clients[0].uuid, uuid);
+        assert_eq!(paired.clients[0].perm, u32::MAX);
+        assert!(
+            butterpollo_session::invites::invited_guest(&paired.clients[0]).is_none(),
+            "existing full client must not be marked as an invite guest"
+        );
+        drop(paired);
+        assert!(
+            crate::invites::revoke(&f.host, created.id),
+            "single-use invite must stay unspent when redeemed by an already-paired client"
+        );
     }
 }

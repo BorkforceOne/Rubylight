@@ -493,6 +493,26 @@ fn remember_placements(h: &Shared, clients: &[String]) {
 }
 
 pub fn disconnect(h: &Shared, client: Option<&str>) {
+    disconnect_with(h, client, |empty| {
+        if empty {
+            display::restore_positions()
+        } else {
+            layout(h).and_then(|saved| {
+                if saved.placements.is_empty() {
+                    Ok(())
+                } else {
+                    display::apply_layout(&saved.compose(&nodes(h)?)?)
+                }
+            })
+        }
+    });
+}
+
+fn disconnect_with(
+    h: &Shared,
+    client: Option<&str>,
+    restore_topology: impl FnOnce(bool) -> Result<()>,
+) {
     let removed_ids: Vec<String> = {
         let monitors = h.monitors.lock().unwrap_or_else(PoisonError::into_inner);
         monitors
@@ -501,9 +521,11 @@ pub fn disconnect(h: &Shared, client: Option<&str>) {
             .cloned()
             .collect()
     };
-    // Capture where the user dragged the remote monitor in Windows Display Settings
-    // before its virtual display is torn down.
-    remember_placements(h, &removed_ids);
+    if !removed_ids.is_empty() {
+        // Capture where the user dragged the remote monitor in Windows Display Settings
+        // before its virtual display is torn down.
+        remember_placements(h, &removed_ids);
+    }
     let canceled = h
         .sessions
         .lock()
@@ -520,6 +542,9 @@ pub fn disconnect(h: &Shared, client: Option<&str>) {
         .partition(|(id, _)| client.is_some_and(|c| c != id));
     *monitors = kept;
     drop(monitors);
+    if removed.is_empty() {
+        return;
+    }
     // While their displays still exist to be named.
     for lease in removed.values() {
         if let Err(error) = display_arrangement::retain(&lease.current_output(), false) {
@@ -532,18 +557,7 @@ pub fn disconnect(h: &Shared, client: Option<&str>) {
     let _layout = layout_turn();
     // From what is left now, not from what this call left behind.
     let empty = h.monitors.lock().unwrap().is_empty();
-    let result = if empty {
-        display::restore_positions()
-    } else {
-        layout(h).and_then(|saved| {
-            if saved.placements.is_empty() {
-                Ok(())
-            } else {
-                display::apply_layout(&saved.compose(&nodes(h)?)?)
-            }
-        })
-    };
-    if let Err(error) = result {
+    if let Err(error) = restore_topology(empty) {
         tracing::warn!(%error,"remote display topology restoration failed");
     }
 }
@@ -640,5 +654,19 @@ mod device_config_tests {
                 &["mon1".into()],
             )
             .expect("layout must remain valid with exactly one primary client");
+    }
+
+    #[test]
+    fn disconnect_without_removed_monitors_skips_display_topology_reapply() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut called = false;
+        disconnect_with(&f.host, Some("regular-client"), |_| {
+            called = true;
+            Ok(())
+        });
+        assert!(
+            !called,
+            "disconnecting a client with no active remote monitor must not reapply display layout"
+        );
     }
 }

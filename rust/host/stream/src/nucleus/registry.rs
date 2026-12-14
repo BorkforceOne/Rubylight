@@ -535,6 +535,15 @@ impl Registry {
         else {
             return own_status(self.pc().as_ref(), app).map_err(|no| no.missing);
         };
+        if let Some(status) = self
+            .own_statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(exe)
+            .filter(|status| status.at.elapsed() < OWN_STATUS_TTL)
+        {
+            return status.status.clone();
+        }
         refuse_path(exe)?;
         let pc = self.pc();
         let modified = apps::probe_as_user(pc.as_ref(), || {
@@ -544,18 +553,6 @@ impl Registry {
         })
         .ok()
         .flatten();
-        let fresh = |status: &&OwnStatus| {
-            status.modified == modified && status.at.elapsed() < OWN_STATUS_TTL
-        };
-        if let Some(status) = self
-            .own_statuses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(exe)
-            .filter(fresh)
-        {
-            return status.status.clone();
-        }
         let status = own_status(pc.as_ref(), app);
         let lasting = status.as_ref().err().is_none_or(|no| no.lasting);
         let status = status.map_err(|no| no.missing);
@@ -565,6 +562,12 @@ impl Registry {
             .unwrap_or_else(PoisonError::into_inner);
         statuses.retain(|_, status| status.at.elapsed() < OWN_STATUS_TTL);
         if lasting {
+            let changed = statuses
+                .get(exe)
+                .is_some_and(|prev| prev.modified != modified);
+            if changed {
+                tracing::debug!(exe, "Nucleus app executable changed; refreshed own status");
+            }
             statuses.insert(
                 exe.to_string(),
                 OwnStatus {
@@ -584,5 +587,47 @@ impl Registry {
 fn stop(instances: Vec<Arc<dyn Instance>>) {
     for instance in instances {
         instance.stop();
+    }
+}
+
+#[cfg(test)]
+mod hsc22_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn own_status_cache_hit_within_ttl_skips_user_impersonation_probes() {
+        let dir = std::env::temp_dir().join(format!("nucleus-hsc22-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("indie.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let app = App {
+            name: "Indie".into(),
+            cmd: format!("\"{}\"", exe.display()),
+            working_dir: String::new(),
+            prep: Vec::new(),
+            computed_id: None,
+            aliases: Vec::new(),
+            extra: BTreeMap::new(),
+        };
+
+        let pc = Arc::new(fake::Pc::installed());
+        let registry = Registry::new(pc.clone());
+        pc.catalog.lock().unwrap().games.clear();
+
+        let first = registry.own_status(&app).unwrap();
+        assert!(first.is_some());
+        let probes_after_miss = pc.user_probes.load(Ordering::Relaxed);
+        assert!(probes_after_miss >= 4);
+
+        let second = registry.own_status(&app).unwrap();
+        assert_eq!(second, first);
+        assert_eq!(
+            pc.user_probes.load(Ordering::Relaxed),
+            probes_after_miss,
+            "fresh OWN_STATUS_TTL cache hit must not run user impersonation metadata probes"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

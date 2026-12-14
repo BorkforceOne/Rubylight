@@ -5,7 +5,7 @@ use igd_next::{
     aio::{Gateway, Provider},
 };
 use reqwest::{Client, Url};
-use std::{collections::HashMap, net::SocketAddr, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, sync::LazyLock, time::Duration};
 use xml::reader::{EventReader, XmlEvent};
 use xmltree::Element;
 
@@ -44,12 +44,19 @@ pub(super) async fn bytes(mut response: reqwest::Response) -> Result<Vec<u8>> {
     }
     Ok(result)
 }
-fn client() -> Result<Client> {
-    Ok(Client::builder()
+static SHARED_CLIENT: LazyLock<Result<Client, String>> = LazyLock::new(|| {
+    Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
-        .build()?)
+        .build()
+        .map_err(|error| error.to_string())
+});
+
+fn client() -> Result<&'static Client> {
+    SHARED_CLIENT
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("building UPnP HTTP client: {error}"))
 }
 pub(super) struct Bounded;
 impl Provider for Bounded {
@@ -57,6 +64,7 @@ impl Provider for Bounded {
         let request = async {
             let response = client()?
                 .post(url)
+                .timeout(Duration::from_secs(3))
                 .header("SOAPAction", action)
                 .header("Content-Type", "text/xml")
                 .body(body.to_owned())
@@ -207,7 +215,7 @@ pub(super) async fn discover(options: SearchOptions) -> Result<Gateway<Bounded>>
                 })
             });
             if let Some(location) = location
-                && let Ok(gateway) = from_location(&client, location, peer).await {
+                && let Ok(gateway) = from_location(client, location, peer).await {
                 return Ok(gateway);
             }
         }
@@ -243,7 +251,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = client().unwrap();
         let gateway = from_location(
-            &client,
+            client,
             Url::parse(&format!("http://{addr}/root.xml")).unwrap(),
             addr,
         )
@@ -256,7 +264,7 @@ mod tests {
         );
         assert!(
             from_location(
-                &client,
+                client,
                 Url::parse(&format!("http://{addr}/deep.xml")).unwrap(),
                 addr
             )
@@ -264,5 +272,12 @@ mod tests {
             .is_err()
         );
         server.abort();
+    }
+
+    #[test]
+    fn upnp_client_is_shared_across_calls() {
+        let first = client().unwrap();
+        let second = client().unwrap();
+        assert!(std::ptr::eq(first, second));
     }
 }

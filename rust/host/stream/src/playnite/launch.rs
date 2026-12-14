@@ -162,10 +162,7 @@ impl Launch {
     /// End the game: close the windows of the processes started in its
     /// folder since the launch, then end them.
     pub fn stop(mut self, timeout: Duration) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.stop_worker();
         let state = self.state.lock().unwrap();
         if state.install_dir.trim().is_empty() || state.phase == Phase::Exited {
             return;
@@ -180,6 +177,48 @@ impl Launch {
             butterpollo_win_io::process::stop_processes(&tracker.tracked, timeout);
         }
     }
+
+    fn stop_worker(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for Launch {
+    fn drop(&mut self) {
+        self.stop_worker();
+    }
+}
+
+struct ProcessPoll {
+    processes: Vec<butterpollo_session::steam::Process>,
+    alive: Option<bool>,
+    fullscreen_running: bool,
+}
+
+fn enumerate_for_poll(
+    check_game: bool,
+    install_dir: &str,
+    exe: &str,
+    session_processes: impl FnOnce() -> Result<Vec<butterpollo_session::steam::Process>>,
+    mut image_path: impl FnMut(u32) -> Option<String>,
+) -> Result<ProcessPoll> {
+    let processes = session_processes()?;
+    let alive = check_game.then(|| {
+        processes.iter().any(|p| {
+            image_path(p.pid).is_some_and(|path| playnite::game_process(&path, install_dir, exe))
+        })
+    });
+    let fullscreen_running = processes
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case("Playnite.FullscreenApp.exe"));
+    Ok(ProcessPoll {
+        processes,
+        alive,
+        fullscreen_running,
+    })
 }
 fn run(
     program: &Path,
@@ -260,7 +299,6 @@ fn run(
     let mut checked = requested;
     let mut reconnect_at = requested;
     let mut pipe = Some(pipe);
-    let shared = state;
     // What to bring to the front: the game (false) or the fullscreen menu.
     let mut focus: Option<(bool, playnite::Focus)> = None;
     let mut watch = state.lock().unwrap().watch.take();
@@ -276,9 +314,9 @@ fn run(
         };
         match message {
             Ok(line) => {
-                let mut state = state.lock().unwrap();
-                state.status(id, playnite::parse(&line));
-                if matches!(state.phase, Phase::Exited | Phase::Stopping) {
+                let mut guard = state.lock().unwrap();
+                guard.status(id, playnite::parse(&line));
+                if matches!(guard.phase, Phase::Exited | Phase::Stopping) {
                     return;
                 }
             }
@@ -292,74 +330,96 @@ fn run(
                 );
             }
         }
-        let mut state = state.lock().unwrap();
-        if state.start_timeout(requested.elapsed()) {
-            tracing::warn!(
-                id,
-                fullscreen,
-                "Playnite did not confirm startup within 120 seconds; leaving the stream open for a slow launch or a Playnite dialog"
-            );
-        }
+        let (should_check, check_game, install_dir, exe) = {
+            let mut guard = state.lock().unwrap();
+            if guard.start_timeout(requested.elapsed()) {
+                tracing::warn!(
+                    id,
+                    fullscreen,
+                    "Playnite did not confirm startup within 120 seconds; leaving the stream open for a slow launch or a Playnite dialog"
+                );
+            }
+            let should_check =
+                (guard.verifying() || fullscreen) && checked.elapsed() >= Duration::from_secs(1);
+            let check_game = guard.verifying() && guard.has_process_hint();
+            (
+                should_check,
+                check_game,
+                guard.install_dir.clone(),
+                guard.exe.clone(),
+            )
+        };
+        let scanned = if should_check {
+            checked = Instant::now();
+            Some(enumerate_for_poll(
+                check_game,
+                &install_dir,
+                &exe,
+                butterpollo_win_io::playnite::session_processes,
+                butterpollo_win_io::process::image_path,
+            ))
+        } else {
+            None
+        };
+        let mut cached_processes = None;
         let mut reconnect = false;
         let mut relaunch = false;
-        if (state.verifying() || fullscreen) && checked.elapsed() >= Duration::from_secs(1) {
-            checked = Instant::now();
-            let previous = state.phase.clone();
-            match butterpollo_win_io::playnite::session_processes() {
-                Ok(processes) => {
-                    let alive = (state.verifying() && state.has_process_hint()).then(|| {
-                        processes.iter().any(|p| {
-                            butterpollo_win_io::process::image_path(p.pid).is_some_and(|path| {
-                                playnite::game_process(&path, &state.install_dir, &state.exe)
-                            })
-                        })
-                    });
-                    state.poll(checked, alive);
-                    let fullscreen_running = processes
-                        .iter()
-                        .any(|p| p.name.eq_ignore_ascii_case("Playnite.FullscreenApp.exe"));
-                    state.poll_fullscreen(fullscreen_running);
-                    relaunch = state.relaunch_menu(fullscreen_running);
-                    reconnect = fullscreen
-                        && fullscreen_running
-                        && pipe.is_none()
-                        && checked >= reconnect_at;
+        let (install_dir, exe, running) = {
+            let mut guard = state.lock().unwrap();
+            if let Some(scan) = scanned {
+                let previous = guard.phase.clone();
+                match scan {
+                    Ok(poll) => {
+                        guard.poll(checked, poll.alive);
+                        guard.poll_fullscreen(poll.fullscreen_running);
+                        relaunch = guard.relaunch_menu(poll.fullscreen_running);
+                        reconnect = fullscreen
+                            && poll.fullscreen_running
+                            && pipe.is_none()
+                            && checked >= reconnect_at;
+                        cached_processes = Some(poll.processes);
+                    }
+                    Err(error) => {
+                        tracing::warn!(id, error = %format!("{error:#}"), "Playnite game process check failed; keeping the stream open");
+                        guard.poll(checked, None);
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(id, error = %format!("{error:#}"), "Playnite game process check failed; keeping the stream open");
-                    state.poll(checked, None);
+                match guard.phase {
+                    Phase::Exited => {
+                        tracing::info!(id, "Playnite game exit confirmed; ending the stream");
+                        return;
+                    }
+                    Phase::Untracked if previous != Phase::Untracked => tracing::warn!(
+                        id,
+                        "Playnite game could not be tracked; the stream stays until ended manually"
+                    ),
+                    _ => {}
                 }
             }
-            match state.phase {
-                Phase::Exited => {
-                    tracing::info!(id, "Playnite game exit confirmed; ending the stream");
-                    return;
-                }
-                Phase::Untracked if previous != Phase::Untracked => tracing::warn!(
-                    id,
-                    "Playnite game could not be tracked; the stream stays until ended manually"
-                ),
-                _ => {}
+            if !fullscreen && pipe.is_none() && guard.phase == Phase::Untracked {
+                return;
             }
-        }
-        if !fullscreen && pipe.is_none() && state.phase == Phase::Untracked {
-            return;
-        }
-        // A game that started wins over the menu it started from.
-        let game = std::mem::take(&mut state.focus_game);
-        if std::mem::take(&mut state.focus_menu) || game {
-            focus = playnite::Focus::arm(settings, Instant::now()).map(|f| (!game, f));
-        }
-        let (install_dir, exe) = (state.install_dir.clone(), state.exe.clone());
-        let running = state.phase == Phase::Running && state.has_process_hint();
-        drop(state);
+            // A game that started wins over the menu it started from.
+            let game = std::mem::take(&mut guard.focus_game);
+            if std::mem::take(&mut guard.focus_menu) || game {
+                focus = playnite::Focus::arm(settings, Instant::now()).map(|f| (!game, f));
+            }
+            (
+                guard.install_dir.clone(),
+                guard.exe.clone(),
+                guard.phase == Phase::Running && guard.has_process_hint(),
+            )
+        };
         // The game's settings files wait for its processes. They are looked
         // for without the state held: the stream's thread reads it.
         if running
             && let Some(watch) = &mut watch
             && watch.due(Instant::now())
         {
-            match butterpollo_win_io::playnite::session_processes() {
+            match cached_processes
+                .map(Ok)
+                .unwrap_or_else(butterpollo_win_io::playnite::session_processes)
+            {
                 Ok(processes) => {
                     let found = watch.scan(
                         Instant::now(),
@@ -369,7 +429,7 @@ fn run(
                     );
                     if !found.is_empty() {
                         tracing::info!(id, processes = ?found, "Playnite game processes recorded for its settings files");
-                        shared.lock().unwrap().game_processes.extend(found);
+                        state.lock().unwrap().game_processes.extend(found);
                     }
                 }
                 Err(error) => {
@@ -383,7 +443,7 @@ fn run(
                 butterpollo_win_io::playnite::launch(program, &["--startfullscreen"], environment)
         {
             tracing::error!(error = %format!("{error:#}"), "Playnite fullscreen mode could not start again; ending the stream");
-            shared.lock().unwrap().phase = Phase::Exited;
+            state.lock().unwrap().phase = Phase::Exited;
             return;
         }
         if let Some((menu, budget)) = &mut focus
@@ -402,7 +462,7 @@ fn run(
                 && connected.send(&command).is_ok()
             {
                 // Only restore the environment; replaying a launch could start a game twice.
-                shared.lock().unwrap().pipe_closed = false;
+                state.lock().unwrap().pipe_closed = false;
                 pipe = Some(connected);
                 tracing::info!("Playnite fullscreen pipe reconnected; stream environment restored");
             }
@@ -481,4 +541,82 @@ pub fn close_fullscreen(timeout: Duration) {
         .map(|p| (p.pid, p.started))
         .collect();
     butterpollo_win_io::process::stop_processes(&fullscreen, timeout);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_poll_runs_with_launch_state_unlocked_and_launch_drop_stops_worker() {
+        let shared = Arc::new(Mutex::new(LaunchState::default()));
+        let (install_dir, exe, check_game) = {
+            let mut state = shared.lock().unwrap();
+            state.phase = Phase::Running;
+            state.install_dir = r"C:\Games\Sample".into();
+            (
+                state.install_dir.clone(),
+                state.exe.clone(),
+                state.has_process_hint(),
+            )
+        };
+        let poll = enumerate_for_poll(
+            check_game,
+            &install_dir,
+            &exe,
+            || {
+                assert!(
+                    shared.try_lock().is_ok(),
+                    "session_processes must not run with LaunchState locked"
+                );
+                Ok(vec![
+                    butterpollo_session::steam::Process {
+                        pid: 42,
+                        parent: 0,
+                        started: 1,
+                        name: "game.exe".into(),
+                    },
+                    butterpollo_session::steam::Process {
+                        pid: 43,
+                        parent: 0,
+                        started: 1,
+                        name: "Playnite.FullscreenApp.exe".into(),
+                    },
+                ])
+            },
+            |pid| {
+                assert!(
+                    shared.try_lock().is_ok(),
+                    "image_path must not run with LaunchState locked"
+                );
+                (pid == 42).then(|| r"C:\Games\Sample\game.exe".into())
+            },
+        )
+        .unwrap();
+        assert_eq!(poll.alive, Some(true));
+        assert!(poll.fullscreen_running);
+        assert_eq!(poll.processes.len(), 2);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let stop_bg = stop.clone();
+        let finished_bg = finished.clone();
+        let worker = std::thread::spawn(move || {
+            while !stop_bg.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            finished_bg.store(true, Ordering::Release);
+        });
+        let launch = Launch {
+            state: shared,
+            stop,
+            worker: Some(worker),
+            baseline: Vec::new(),
+        };
+        drop(launch);
+        assert!(
+            finished.load(Ordering::Acquire),
+            "dropping Launch must signal stop and join its worker"
+        );
+    }
 }

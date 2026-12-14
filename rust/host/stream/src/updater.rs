@@ -250,10 +250,7 @@ pub fn installing(h: &Shared) -> bool {
 }
 
 pub fn busy(h: &Shared) -> bool {
-    let sessions = h.sessions.lock().unwrap();
-    let busy = !sessions.active.is_empty() || !sessions.pending.is_empty();
-    drop(sessions);
-    busy || h.current_app.lock().unwrap().is_some() || !h.monitors.lock().unwrap().is_empty()
+    crate::power_action::busy_excluding_install(h).is_some()
 }
 
 /// Queue the latest release. `immediately` is the user's "Install now": it does not
@@ -615,9 +612,6 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 /// Hold `update.lock` across spawning setup and recording its identity in
 /// `update-result.json` so setup cannot race ahead of the write and service
 /// recovery cannot mark the update failed while setup is still starting. Setup's
@@ -649,4 +643,33 @@ fn installing_record(version: &str, install: &Path, setup: Option<(u32, u64)>) -
         record["setup_started"] = json!(started);
     }
     record
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod hsc16_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+
+    #[test]
+    fn updater_busy_includes_teardown_settling_and_guests_but_ignores_installing_phase() {
+        let f = Fixture::new();
+        assert!(!busy(&f.host));
+
+        f.host.webrtc_links.put(
+            "guest".into(),
+            Box::new(crate::webrtc_bridge::DummyMediaLink),
+        );
+        assert!(busy(&f.host), "active webrtc link must make updater busy");
+        f.host.webrtc_links.discard("guest");
+        assert!(!busy(&f.host));
+
+        *f.host.updates.lock().unwrap() = json!({ "phase": "installing" });
+        assert!(
+            !busy(&f.host),
+            "updater::busy excludes installing phase so install handoff does not block itself"
+        );
+    }
 }

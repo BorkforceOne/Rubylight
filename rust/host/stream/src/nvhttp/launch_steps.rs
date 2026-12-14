@@ -368,6 +368,7 @@ pub(super) fn replace_launch_app(
         // running app, so not under its lock.
         drop(current);
         h.settle_move();
+        h.party_audio.teardown(&h.directory);
         // Frozen, a paused game cannot close itself: it runs again first.
         crate::quick_suspend::resume_for(h, "another app replaces the game");
         current = h.current_app.lock().unwrap();
@@ -386,6 +387,9 @@ pub(super) fn replace_launch_app(
         let previous = current.take();
         drop(current);
         drop(canceled);
+        // Matches `Host::stop_app`: end the launcher watch and wake the guest
+        // sweeper when a launch replaces the running app cleanly.
+        h.notes.end_launch();
         // Stopping the app waits for it to exit, never under the lock
         // that every serverinfo and app list request takes.
         h.end_app(previous, AppStop::Replaced(&launch.client.uuid));
@@ -393,6 +397,7 @@ pub(super) fn replace_launch_app(
             || std::mem::take(&mut *h.app_display.lock().unwrap()),
             || h.app_audio.lock().unwrap().take(),
         );
+        h.device_guests.wake_sweeper();
         if !wait_for_teardown(&h.sessions, &stopped, Duration::from_secs(10)) {
             return Err(LaunchFailure(503, STILL_CLOSING).into());
         }
@@ -909,5 +914,51 @@ mod launch_mode_rate_tests {
         assert!(parse_launch_mode_rate("0.0001").is_err());
         assert!(parse_launch_mode_rate("0.5").is_err());
         assert!(parse_launch_mode_rate("abc").is_err());
+    }
+
+    #[test]
+    fn replacing_the_running_app_tears_down_party_audio_and_ends_launch_notes() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::{launcher_prompt::Window, remote::Owner, session::Role};
+
+        let f = Fixture::new();
+        let app = f.host.apps.read().unwrap()[0].clone();
+        let mut running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        running.owner = "owner".into();
+        *f.host.current_app.lock().unwrap() = Some(running);
+
+        let windows = [Window {
+            process: "steam.exe".into(),
+            title: "Updating".into(),
+            foreground: false,
+        }];
+        for _ in 0..2 {
+            f.host.notes.look(
+                "owner",
+                1,
+                std::time::Duration::from_secs(3),
+                false,
+                &windows,
+            );
+        }
+        assert!(f.host.notes.launcher_notice("owner").is_some());
+
+        let journal = butterpollo_win_io::audio_party_route::journal_path(&f.host.directory);
+        std::fs::write(&journal, "not a journal").unwrap();
+
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.app_id = app.id() + 1;
+        assert!(super::replace_launch_app(&f.host, &launch, false, Owner::None).is_err());
+        super::replace_launch_app(&f.host, &launch, false, Owner::None).unwrap();
+
+        assert!(
+            f.host.notes.launcher_notice("owner").is_none(),
+            "replacing the app must clear the previous launcher notice"
+        );
+        assert!(
+            !journal.exists(),
+            "replacing the app must run party-audio teardown recovery"
+        );
     }
 }

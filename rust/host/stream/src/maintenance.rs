@@ -309,13 +309,22 @@ pub fn golden_status(h: &Shared, compare: bool) -> Result<Value> {
 /// baseline read then can miss the monitor for good, and one restored then is undone.
 const DISPLAYS_SETTLING: &str =
     "the last stream's display layout is still going back; try again in a few seconds";
-pub fn capture_golden(h: &Shared) -> Result<Value> {
-    if h.sessions.lock().unwrap().owns_capture() || !h.monitors.lock().unwrap().is_empty() {
-        bail!("disconnect all streams and remote monitors before capturing a baseline");
+
+fn ensure_display_idle<'a>(h: &'a Shared, verb: &str) -> Result<std::sync::MutexGuard<'a, ()>> {
+    let transition = h.launch_transition.try_lock().map_err(|_| {
+        anyhow::anyhow!("a stream is starting or stopping; wait before {verb} a baseline")
+    })?;
+    if h.sessions.lock().unwrap().owns_capture() || h.has_displays_to_release() {
+        bail!("disconnect all streams and remote monitors before {verb} a baseline");
     }
     if crate::display_session::displays_settling() {
         bail!(DISPLAYS_SETTLING);
     }
+    Ok(transition)
+}
+
+pub fn capture_golden(h: &Shared) -> Result<Value> {
+    let _transition = ensure_display_idle(h, "capturing")?;
     butterpollo_session::state::write_json(
         &h.directory.join("display-baseline-rust.json"),
         &butterpollo_win_display::display::Snapshot::capture()?,
@@ -327,12 +336,7 @@ pub fn capture_golden(h: &Shared) -> Result<Value> {
     Ok(json!({"status":true}))
 }
 pub fn restore_golden(h: &Shared) -> Result<Value> {
-    if h.sessions.lock().unwrap().owns_capture() || !h.monitors.lock().unwrap().is_empty() {
-        bail!("disconnect all streams and remote monitors before restoring a baseline");
-    }
-    if crate::display_session::displays_settling() {
-        bail!(DISPLAYS_SETTLING);
-    }
+    let _transition = ensure_display_idle(h, "restoring")?;
     let snapshot = baseline(h)?.context("saved display baseline is unavailable")?;
     snapshot.restore_excluding(&display_exclusions(&h.config.read().unwrap())?)?;
     Ok(json!({"status":true}))
@@ -433,6 +437,14 @@ mod tests {
         assert!(format!("{:#}", captured.unwrap_err()).contains("still going back"));
         assert!(!f.host.directory.join("display-baseline-rust.json").exists());
         assert!(format!("{:#}", restored.unwrap_err()).contains("still going back"));
+
+        let _transition = f.host.launch_transition.lock().unwrap();
+        assert!(
+            format!("{:#}", capture_golden(&f.host).unwrap_err()).contains("starting or stopping")
+        );
+        assert!(
+            format!("{:#}", restore_golden(&f.host).unwrap_err()).contains("starting or stopping")
+        );
     }
 
     #[test]

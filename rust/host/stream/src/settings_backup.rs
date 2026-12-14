@@ -160,11 +160,9 @@ pub fn inspect(directory: &Path, bytes: &[u8]) -> Result<Value> {
 }
 
 /// Saves the current state, stages the pending archive and asks for a
-/// restart. Refused while a device streams or connects.
+/// restart. Refused while the host is not idle (stream, launch/stop, app, display, or update).
 pub fn restore(h: &Shared, token: &str) -> Result<Value> {
-    if crate::auto_lock::devices_connected(h) {
-        bail!(Busy);
-    }
+    let _idle = crate::power_action::idle(h).ok_or(Busy)?;
     let directory = &h.directory;
     let path = pending(directory, token)?;
     // The pending file is checked again: it sat on disk since `inspect`.
@@ -304,5 +302,34 @@ mod tests {
         );
         assert!(file_name(true).ends_with("-with-secrets.zip"));
         assert!(file_name(false).starts_with("rubylight-settings-"));
+    }
+
+    #[test]
+    fn restore_refuses_when_host_is_busy_with_transition_app_or_update() {
+        let f = crate::state::test_support::Fixture::new();
+
+        {
+            let _transition = f.host.launch_transition.lock().unwrap();
+            let err = restore(&f.host, "missing-token").unwrap_err();
+            assert!(
+                err.is::<Busy>(),
+                "held launch_transition must refuse: {err}"
+            );
+        }
+
+        *f.host.current_app.lock().unwrap() = Some(
+            crate::process::RunningApp::with_environment(
+                &butterpollo_session::state::App::desktop(),
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        let err = restore(&f.host, "missing-token").unwrap_err();
+        assert!(err.is::<Busy>(), "running app must refuse: {err}");
+        *f.host.current_app.lock().unwrap() = None;
+
+        *f.host.updates.lock().unwrap() = json!({ "phase": "installing" });
+        let err = restore(&f.host, "missing-token").unwrap_err();
+        assert!(err.is::<Busy>(), "installing update must refuse: {err}");
     }
 }

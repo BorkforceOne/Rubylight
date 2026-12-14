@@ -210,15 +210,14 @@ pub fn port_forward(h: Shared, bind: IpAddr) -> Option<PortForward> {
             let description = description.clone();
             let secret = nonce_secret.clone();
             tokio::spawn(async move {
-                if cleaning.load(Ordering::Acquire) {
+                finish_startup_cleanup(&cleaning, &done, async {
                     tokio::select! {
                         biased;
                         () = wait_stop(&stop_flag, &stopped) => {}
                         () = cleanup_guests(&record, bind, &description, secret.as_bytes()) => {}
                     }
-                }
-                cleaning.store(false, Ordering::Release);
-                done.notify_one();
+                })
+                .await;
             })
         };
         let mut next_search = Instant::now();
@@ -313,6 +312,18 @@ pub fn port_forward(h: Shared, bind: IpAddr) -> Option<PortForward> {
         stop,
         stop_flag,
     })
+}
+
+async fn finish_startup_cleanup(
+    cleaning: &std::sync::atomic::AtomicBool,
+    done: &tokio::sync::Notify,
+    cleanup_future: impl std::future::Future<Output = ()>,
+) {
+    if cleaning.load(Ordering::Acquire) {
+        cleanup_future.await;
+        cleaning.store(false, Ordering::Release);
+        done.notify_one();
+    }
 }
 
 /// One round of mapping `wanted` (the streaming ports `stream` and the guests' `guest`): UPnP
@@ -504,5 +515,43 @@ pub(super) async fn renew(
     }
     if bind.is_ipv6() {
         renew_pinholes(held, bind, guest, wanted, nonce_secret, record).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[tokio::test]
+    async fn clean_boot_without_leases_does_not_trigger_extra_cleanup_round() {
+        let cleaning = AtomicBool::new(false);
+        let done = tokio::sync::Notify::new();
+        let mut ran = false;
+        finish_startup_cleanup(&cleaning, &done, async {
+            ran = true;
+        })
+        .await;
+        assert!(!ran);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), done.notified())
+                .await
+                .is_err(),
+            "clean boot must not pre-store a cleanup_done permit"
+        );
+
+        let cleaning = AtomicBool::new(true);
+        finish_startup_cleanup(&cleaning, &done, async {
+            ran = true;
+        })
+        .await;
+        assert!(ran);
+        assert!(!cleaning.load(Ordering::Acquire));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), done.notified())
+                .await
+                .is_ok(),
+            "unclean boot cleanup must notify loop once finished"
+        );
     }
 }

@@ -239,10 +239,9 @@ pub fn idle_or_busy(h: &Shared) -> Result<MutexGuard<'_, ()>, Busy> {
         None => Ok(gate),
     }
 }
-/// What [`idle_or_busy`] checks once it holds the gate. Browser guests and
-/// controller sessions don't take the gate, so an accepted request checks
-/// this again right before it goes ahead.
-pub fn busy_beside_gate(h: &Shared) -> Option<Busy> {
+/// What [`busy_beside_gate`] and [`crate::updater::busy`] share without gating on
+/// an in-progress update install itself.
+pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
     if let Some(busy) = streaming(h, None) {
         return Some(busy);
     }
@@ -266,10 +265,7 @@ pub fn busy_beside_gate(h: &Shared) -> Option<Busy> {
             .unwrap_or_else(|| "A co-op game".to_owned());
         return Some(Busy::App(name));
     }
-    if ending
-        || !h.monitors.lock().unwrap().is_empty()
-        || crate::display_session::displays_settling()
-    {
+    if ending || h.has_displays_to_release() || crate::display_session::displays_settling() {
         return Some(Busy::Ending);
     }
     if !h.webrtc_links.is_empty() {
@@ -279,6 +275,13 @@ pub fn busy_beside_gate(h: &Shared) -> Option<Busy> {
         return Some(Busy::Controller);
     }
     None
+}
+
+/// What [`idle_or_busy`] checks once it holds the gate. Browser guests and
+/// controller sessions don't take the gate, so an accepted request checks
+/// this again right before it goes ahead.
+pub fn busy_beside_gate(h: &Shared) -> Option<Busy> {
+    busy_excluding_install(h).or_else(|| crate::updater::installing(h).then_some(Busy::Transition))
 }
 /// The devices that stream or start a stream, but `except` (with both its screens).
 pub fn streaming(h: &Shared, except: Option<&str>) -> Option<Busy> {
@@ -447,3 +450,27 @@ fn sleep_blocking(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hsc16_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use serde_json::json;
+
+    #[test]
+    fn busy_guards_report_installing_updates_and_monitors_creating_and_settling() {
+        let f = Fixture::new();
+        assert!(idle(&f.host).is_some());
+
+        *f.host.updates.lock().unwrap() = json!({ "phase": "installing" });
+        assert_eq!(busy_beside_gate(&f.host), Some(Busy::Transition));
+        assert!(matches!(idle_or_busy(&f.host), Err(Busy::Transition)));
+        assert!(
+            busy_excluding_install(&f.host).is_none(),
+            "updater's own install check excludes installing phase"
+        );
+
+        *f.host.updates.lock().unwrap() = json!({ "phase": "idle" });
+        assert!(idle(&f.host).is_some());
+    }
+}

@@ -29,6 +29,15 @@ pub fn found(h: &Shared, uuid: &str) -> bool {
 /// [`status`], waiting for the game's own check up to `wait`: a write's
 /// answer waits for none.
 pub fn status_waiting(h: &Shared, uuid: &str, wait: Duration) -> Value {
+    status_waiting_with(h, uuid, wait, accepted)
+}
+
+fn status_waiting_with(
+    h: &Shared,
+    uuid: &str,
+    wait: Duration,
+    read_accepted: impl FnOnce(&Shared) -> bool,
+) -> Value {
     let app = app(h, uuid);
     // Only what is held and System32: the game's folder, which may be on a
     // share that stalls, is looked into by the game's own check's thread.
@@ -62,11 +71,12 @@ pub fn status_waiting(h: &Shared, uuid: &str, wait: Duration) -> Value {
     let game = looked.check.filter(|_| {
         idle && capability.is_ok() && app.as_ref().is_some_and(|app| !app.extra.contains_key(KEY))
     });
-    let state = h.neural.lock();
     let setting = app.as_ref().and_then(|app| app.extra.get(KEY));
     let legacy = app.as_ref().and_then(|app| app.extra.get(LEGACY_KEY));
+    let is_accepted = read_accepted(h);
+    let job = h.neural.lock().jobs.get(uuid).cloned();
     neural::status_json(StatusInput {
-        accepted: accepted(h),
+        accepted: is_accepted,
         capability: match &capability {
             Ok(capable) => Ok(capable),
             Err((why, reason)) => Err((why, reason.as_str())),
@@ -75,6 +85,32 @@ pub fn status_waiting(h: &Shared, uuid: &str, wait: Duration) -> Value {
         setting,
         legacy,
         game: game.as_ref(),
-        job: state.jobs.get(uuid),
+        job: job.as_ref(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+
+    #[test]
+    fn status_waiting_reads_accepted_file_without_holding_neural_lock() {
+        let f = Fixture::new();
+        f.host
+            .neural
+            .fake_hardware
+            .store(true, std::sync::atomic::Ordering::Release);
+        *f.host.neural.probe.lock().unwrap() = Some(super::super::Probe {
+            gpus: vec![],
+            error: Some("no amd".into()),
+        });
+        let value = status_waiting_with(&f.host, "missing", Duration::ZERO, |h| {
+            // Re-acquiring `h.neural.lock()` here would deadlock if `status_waiting` still held it.
+            assert!(h.neural.lock().jobs.is_empty());
+            false
+        });
+        assert_eq!(value["found"], false);
+        assert_eq!(value["accepted"], false);
+    }
 }

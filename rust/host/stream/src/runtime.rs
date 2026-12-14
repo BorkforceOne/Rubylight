@@ -603,6 +603,7 @@ pub async fn maintain(
             butterpollo_win_io::audio_route::warm_steam_speakers(&config, &directory);
         });
     }
+    tokio::task::spawn_blocking(crate::lossless::recover_on_startup);
     let mut update_at = Some(Instant::now());
     // The settings revision the release check last read: a save can change
     // the interval, and it wakes the loop, so the check follows the revision
@@ -612,13 +613,11 @@ pub async fn maintain(
     // first look asks whether any are recorded.
     let mut removal_at = Instant::now();
     let mut steam_at = Instant::now() + Duration::from_secs(5);
-    let mut launcher_at = Instant::now();
-    let launcher_reading = Arc::new(AtomicBool::new(false));
     // A launched game's window brought back after a mode switch left it minimised or behind its
-    // store client (issue #131): every couple of seconds while an app runs, off the stream's
-    // thread, and only while a look can still do anything.
-    let mut focus_at = Instant::now() + crate::launch_focus::EVERY;
-    let focus_reading = Arc::new(AtomicBool::new(false));
+    // store client (issue #131), plus launcher prompts and curtain state: run in one exclusive
+    // pass sharing a single OS process/window snapshot per tick.
+    let mut look_at = Instant::now();
+    let looking = Arc::new(AtomicBool::new(false));
     let mut wake_at = Instant::now();
     let waking = Arc::new(AtomicBool::new(false));
     let library_ticking = Arc::new(AtomicBool::new(false));
@@ -688,17 +687,14 @@ pub async fn maintain(
             start_deferred(&h);
         }
         hotkey.poll(&h);
-        if Instant::now() >= launcher_at && !resting {
-            launcher_at = crate::launch_curtain::next_look(&h, crate::launcher_watch::EVERY);
+        if Instant::now() >= look_at && !resting {
+            look_at = crate::launch_curtain::next_look(&h, crate::launch_focus::EVERY);
             let h = h.clone();
-            spawn_exclusive(&launcher_reading, move || crate::launcher_watch::watch(&h));
-        }
-        if Instant::now() >= focus_at && !resting {
-            focus_at = crate::launch_curtain::next_look(&h, crate::launch_focus::EVERY);
-            let h = h.clone();
-            spawn_exclusive(&focus_reading, move || {
-                crate::launch_focus::watch(&h);
-                crate::launch_curtain::tick(&h);
+            spawn_exclusive(&looking, move || {
+                let mut desktop: crate::launch_focus::DesktopSnapshot = Default::default();
+                crate::launcher_watch::watch_with(&h, &mut desktop);
+                crate::launch_focus::watch_with(&h, &mut desktop);
+                crate::launch_curtain::tick_with(&h, &mut desktop);
             });
         }
         if Instant::now() >= wake_at {
