@@ -952,7 +952,10 @@ mod wedged_reap_tests {
 
         f.host.session_tick();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while f.host.current_app.lock().unwrap().is_some() && Instant::now() < deadline {
+        while (f.host.current_app.lock().unwrap().is_some()
+            || f.host.app_audio.lock().unwrap().is_some())
+            && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(f.host.current_app.lock().unwrap().is_none());
