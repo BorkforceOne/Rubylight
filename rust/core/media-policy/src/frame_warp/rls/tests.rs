@@ -280,3 +280,133 @@ fn chunks_another_input_turned_teach_nothing() {
     assert_eq!(rls.fit(), None);
     let _ = history;
 }
+
+#[test]
+fn fifteen_seconds_of_stillness_keeps_lock_covariance_bounded_and_resists_noisy_twitch() {
+    let (gain, lag) = (-0.12, 50_000u64);
+    let history = mouse_turns(2_000_000);
+    let moves = chunks(2_000_000, |t| {
+        let (x, y) = history.mouse_at(t.saturating_sub(lag));
+        [gain * x as f64, gain * y as f64]
+    });
+    let mut rls = Rls::new(Kind::Mouse);
+    lock_time(&mut rls, &moves, mouse_input(&history)).expect("a lock");
+    let before_fit = rls.locked_fit().expect("locked fit before stillness");
+    let (place, _, _) = rls.best.expect("best before stillness");
+    let p_before = [
+        rls.cells[place.curve][place.lag][0].p,
+        rls.cells[place.curve][place.lag][1].p,
+    ];
+    let p_cap = P_COLD / Kind::Mouse.unit();
+    assert!(p_before[0] < p_cap * 1e-3 && p_before[1] < p_cap * 1e-3);
+
+    // 15+ seconds (~500 chunks at 33 ms) of zero motion / zero input.
+    for _ in 0..500 {
+        rls.update([0.0, 0.0], |_, _| Some([0.0, 0.0]));
+    }
+    assert!(rls.locked(), "stillness must not drop lock");
+    let after_still = rls.locked_fit().expect("locked fit after stillness");
+    assert_eq!(after_still, before_fit);
+    assert_eq!(rls.cells[place.curve][place.lag][0].p, p_before[0]);
+    assert_eq!(rls.cells[place.curve][place.lag][1].p, p_before[1]);
+
+    // A single tiny noisy opposite-sign twitch must not blow up gain.
+    rls.update([2.0, 0.0], |_, _| Some([2.0, 0.0]));
+    assert!(rls.locked());
+    let after_twitch = rls.locked_fit().expect("locked fit after twitch");
+    assert!(
+        (after_twitch.gain[0] / gain - 1.0).abs() < 0.06,
+        "gain exploded after stillness twitch: {after_twitch:?}"
+    );
+    assert!(rls.cells[place.curve][place.lag][0].p < p_cap * 1e-3);
+}
+
+#[test]
+fn pure_horizontal_pan_does_not_blow_up_vertical_covariance() {
+    let (gain, lag) = (-0.12, 48_000u64);
+    let history = mouse_turns(2_000_000);
+    let moves = chunks(2_000_000, |t| {
+        let (x, y) = history.mouse_at(t.saturating_sub(lag));
+        [gain * x as f64, gain * y as f64]
+    });
+    let mut rls = Rls::new(Kind::Mouse);
+    lock_time(&mut rls, &moves, mouse_input(&history)).expect("a lock");
+    let (place, _, _) = rls.best.expect("best");
+    let py_before = rls.cells[place.curve][place.lag][1].p;
+    let gy_before = rls.cells[place.curve][place.lag][1].gain;
+    let p_cap = P_COLD / Kind::Mouse.unit();
+    assert!(py_before < p_cap * 1e-2, "py_before={py_before}");
+
+    // 15+ seconds of pure horizontal panning (zero Y input, zero Y motion).
+    for _ in 0..500 {
+        rls.update([gain * 80.0, 0.0], |_, _| Some([80.0, 0.0]));
+    }
+    assert!(rls.locked());
+    let py_after = rls.cells[place.curve][place.lag][1].p;
+    assert_eq!(
+        py_after, py_before,
+        "vertical covariance wound up during horizontal pan: {py_before} -> {py_after}"
+    );
+    assert_eq!(rls.cells[place.curve][place.lag][1].gain, gy_before);
+    let fit = rls.locked_fit().expect("still locked");
+    assert!((fit.gain[1] / gain - 1.0).abs() < 0.1, "{fit:?}");
+
+    // Subsequent tiny noisy vertical twitch must not explode vertical gain.
+    rls.update([0.0, 2.0], |_, _| Some([0.0, 2.0]));
+    let after_twitch = rls
+        .locked_fit()
+        .expect("still locked after vertical twitch");
+    assert!(
+        (after_twitch.gain[1] / gain - 1.0).abs() < 0.15,
+        "vertical gain exploded: {after_twitch:?}"
+    );
+}
+
+#[test]
+fn locked_and_warm_locked_are_never_true_when_best_is_none() {
+    // 1) Natural decay path: lock warm, then feed slow sub-CHECK mouse moves with zero
+    //    screen motion (misses stays 0 while `mm` decays below 1e-9 so `select()` sets
+    //    `best = None`). Lock flags must stay strictly consistent with `best`.
+    let (gain, lag) = (-0.12, 40_000u64);
+    let history = mouse_turns(1_000_000);
+    let moves = chunks(1_000_000, |t| {
+        let (x, y) = history.mouse_at(t.saturating_sub(lag));
+        [gain * x as f64, gain * y as f64]
+    });
+    let mut rls = Rls::warm(Kind::Mouse, [gain; 2], 48_000, None);
+    lock_time(&mut rls, &moves, mouse_input(&history)).expect("warm lock");
+    assert!(rls.locked() && rls.warm_locked());
+
+    // |gain * 5.0| = 0.6 < CHECK (2.0), so misses stay 0 while `mm` fades out on both axes.
+    for _ in 0..4_000 {
+        rls.update([0.0, 0.0], |_, _| Some([5.0, 5.0]));
+        assert_eq!(rls.locked(), rls.locked_fit().is_some());
+        if rls.best.is_none() {
+            assert!(!rls.locked && !rls.warm_locked);
+            assert!(!rls.locked() && !rls.warm_locked());
+            break;
+        }
+    }
+    assert!(
+        rls.best.is_none(),
+        "expected mm to decay until best became None"
+    );
+    assert!(!rls.locked && !rls.warm_locked);
+    assert!(!rls.locked() && !rls.warm_locked());
+    assert!(rls.locked_fit().is_none());
+
+    // 2) Direct invariant check on `decide()` and `select()` when `best` becomes `None`.
+    let mut direct = Rls::new(Kind::Mouse);
+    direct.locked = true;
+    direct.warm_locked = true;
+    direct.best = None;
+    assert!(!direct.locked() && !direct.warm_locked());
+    direct.decide();
+    assert!(!direct.locked && !direct.warm_locked);
+
+    direct.locked = true;
+    direct.warm_locked = true;
+    direct.select();
+    assert!(direct.best.is_none());
+    assert!(!direct.locked && !direct.warm_locked);
+}

@@ -492,3 +492,31 @@ fn auxiliary_events_do_not_allocate_slots_without_controller_or_arrival() {
         Some(0)
     );
 }
+
+#[test]
+fn subscribers_and_prune_tolerate_now_earlier_than_registration_instant() {
+    let mut clients = Clients::default();
+    let earlier = Instant::now();
+    let later = earlier + Duration::from_millis(50);
+
+    // Register all three modes (all slots, specific slot, specific MAC) at `later`.
+    clients.register(address(10), 0, 0, [0; 6], later);
+    clients.register(address(11), 1, 2, [0; 6], later);
+    clients.register(address(12), 2, 0, mac(2), later);
+
+    // Calling prune() with `now < at` (concurrent recv/send timestamp race) must not panic
+    // and must keep every registration active.
+    clients.prune(earlier);
+    assert!(!clients.is_empty());
+
+    // Calling subscribers() with `now < at` must not panic and must return all active clients.
+    let mut subs = clients.subscribers(2, earlier);
+    subs.sort();
+    assert_eq!(subs, vec![address(10), address(11), address(12)]);
+
+    // Calling register() with an earlier timestamp also prunes internally and must not panic.
+    clients.register(address(13), 0, 0, [0; 6], earlier);
+    let mut subs_after = clients.subscribers(0, earlier);
+    subs_after.sort();
+    assert_eq!(subs_after, vec![address(10), address(13)]);
+}

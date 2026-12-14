@@ -190,7 +190,9 @@ impl V2State {
     }
 
     fn any_locked(&self) -> bool {
-        self.mouse.locked() || self.stick_locked_fit().is_some() || self.gyro_locked_fit().is_some()
+        self.mouse.locked_fit().is_some()
+            || self.stick_locked_fit().is_some()
+            || self.gyro_locked_fit().is_some()
     }
 
     fn any_warm(&self) -> bool {
@@ -307,7 +309,11 @@ impl V2State {
                     if history.mouse_between(a, b) != (0, 0) || history.stick_active(a, b) {
                         return None;
                     }
-                    Some(gyro.angle(a, b, yaw_z))
+                    Some(if gyro.active(a, b) {
+                        gyro.angle(a, b, yaw_z)
+                    } else {
+                        [0.0; 2]
+                    })
                 });
                 joint.update(m, |(deadzone, exponent), lag| {
                     let (a, b) = span(lag);
@@ -315,9 +321,13 @@ impl V2State {
                         return None;
                     }
                     let u_s = history.stick_integral(a, b, deadzone, exponent);
-                    let u_g = gyro.angle(a, b, yaw_z);
-                    let any_s = u_s[0] != 0.0 || u_s[1] != 0.0;
                     let any_g = gyro.active(a, b);
+                    let u_g = if any_g {
+                        gyro.angle(a, b, yaw_z)
+                    } else {
+                        [0.0; 2]
+                    };
+                    let any_s = u_s[0] != 0.0 || u_s[1] != 0.0;
                     (any_s || any_g).then_some((u_s, u_g))
                 });
             }

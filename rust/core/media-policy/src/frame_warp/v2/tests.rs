@@ -479,3 +479,49 @@ fn a_version_1_prior_reads_and_a_version_2_one_round_trips() {
     });
     assert_eq!(host.prior_v2().unwrap().gyro_gain, None);
 }
+
+#[test]
+fn fifteen_seconds_of_stillness_preserves_v2_lock_and_avoids_twitch_gain_jump() {
+    let (gain, lag) = (-0.12, 48_000u64);
+    let turn_end = 1_500_000u64;
+    let still_end = 17_000_000u64;
+    let history = mouse_turns(turn_end);
+    let mut inputs = mouse_inputs(turn_end);
+    // Small single-count twitch after 15.5 seconds of complete stillness.
+    inputs.push((still_end + 10_000, Input::Mouse(2, 0)));
+    let mut stream = Stream::new(request(None, 0), inputs);
+
+    let offset = |t: u64| {
+        let clamped = t.saturating_sub(lag).min(turn_end);
+        let (x, y) = history.mouse_at(clamped);
+        let mut out = [gain * x as f64, gain * y as f64];
+        // Inject an opposite-sign noisy measurement right after the post-stillness twitch.
+        if t >= still_end + lag + 10_000 {
+            out[0] += 2.0;
+        }
+        out
+    };
+
+    // Lock over initial turns.
+    stream.run(turn_end, &offset, |_| None);
+    let locked_model = stream.model();
+    assert!(locked_model.mouse_locked, "{locked_model:?}");
+    assert!(near(locked_model.mouse_gain[0], gain * SCALE, 0.05));
+
+    // Stream 15.5 seconds of stillness + post-stillness noisy twitch.
+    stream.run(still_end + 200_000, &offset, |_| None);
+    let v2 = stream.host.v2().expect("v2 active");
+    assert!(v2.any_locked(), "lock dropped during stillness");
+    assert!(v2.locked_fits()[0].is_some(), "mouse lock dropped");
+    assert!(
+        stream.meta().confidence() > 0.9,
+        "confidence dropped during stillness: {:?}",
+        stream.meta()
+    );
+    let final_model = stream.model();
+    assert!(final_model.mouse_locked, "{final_model:?}");
+    assert!(
+        near(final_model.mouse_gain[0], gain * SCALE, 0.08),
+        "gain exploded after stillness twitch: {final_model:?}"
+    );
+}

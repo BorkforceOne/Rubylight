@@ -584,8 +584,9 @@ impl Clients {
 
     /// The clients that want `slot`'s pad data; drops those that stopped asking.
     pub fn subscribers(&mut self, slot: u8, now: Instant) -> Vec<SocketAddr> {
-        let fresh =
-            |at: &Option<Instant>| at.is_some_and(|at| now.duration_since(at) < CLIENT_TIMEOUT);
+        let fresh = |at: &Option<Instant>| {
+            at.is_some_and(|at| now.saturating_duration_since(at) < CLIENT_TIMEOUT)
+        };
         self.prune(now);
         let address = mac(slot);
         self.clients
@@ -603,7 +604,7 @@ impl Clients {
 
     /// Drops clients whose every registration timed out.
     pub fn prune(&mut self, now: Instant) {
-        let fresh = |at: &Instant| now.duration_since(*at) < CLIENT_TIMEOUT;
+        let fresh = |at: &Instant| now.saturating_duration_since(*at) < CLIENT_TIMEOUT;
         self.clients.retain(|_, c| {
             c.macs.retain(|(_, at)| fresh(at));
             c.all.as_ref().is_some_and(fresh)
