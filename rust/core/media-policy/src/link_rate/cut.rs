@@ -56,6 +56,7 @@ impl LinkRate {
         period: Duration,
         current_kbps: u32,
     ) {
+        self.expire_encoder_floor(now);
         let from_kbps = if self.state == State::Full {
             current_kbps.min(self.ceiling_kbps)
         } else {
@@ -150,6 +151,7 @@ impl LinkRate {
         self.overshoots = 0;
         let observed = offered.min(self.ceiling_total(fec, period));
         self.encoder_floor = Some(observed);
+        self.encoder_floor_at = Some(now);
         self.current = observed.max(cur);
         self.good = self.current;
         self.confirmed = None;
@@ -358,6 +360,7 @@ impl LinkRate {
         period: Duration,
         current_kbps: u32,
     ) {
+        self.expire_encoder_floor(now);
         let from_kbps = if self.state == State::Full {
             current_kbps.min(self.ceiling_kbps)
         } else {

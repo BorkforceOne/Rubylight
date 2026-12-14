@@ -299,25 +299,19 @@ impl Tokens {
                 "End all applications and sessions before requesting sleep",
             );
         };
-        match self.tokens.get(&caller.uuid) {
-            Some((token, expires, scope))
-                if *expires > now && *token == request.token && (scope & SCOPE_SLEEP) != 0 =>
-            {
-                self.tokens.remove(&caller.uuid);
+        if self.consume_token(&caller.uuid, &request.token, SCOPE_SLEEP, now) {
+            Decision {
+                response: Response::status(
+                    202,
+                    "Sleep request accepted; native completion is not confirmed",
+                ),
+                gate: Some(gate),
             }
-            _ => {
-                return refuse(
-                    409,
-                    "Sleep token expired or already used; confirm the action again",
-                );
-            }
-        }
-        Decision {
-            response: Response::status(
-                202,
-                "Sleep request accepted; native completion is not confirmed",
-            ),
-            gate: Some(gate),
+        } else {
+            refuse(
+                409,
+                "Sleep token expired or already used; confirm the action again",
+            )
         }
     }
 }
@@ -584,18 +578,34 @@ impl Tokens {
             return Err(Refused::Unavailable(reason.to_owned()));
         }
         let gate = idle().map_err(Refused::Busy)?;
-        match self.tokens.get(&caller.uuid) {
-            Some((live, expires, scope))
-                if *expires > now
-                    && valid_token(token)
-                    && live == token
-                    && (scope & action.scope_bit()) != 0 =>
-            {
-                self.tokens.remove(&caller.uuid);
-                Ok(gate)
-            }
-            _ => Err(Refused::Token),
+        if self.consume_token(&caller.uuid, token, action.scope_bit(), now) {
+            Ok(gate)
+        } else {
+            Err(Refused::Token)
         }
+    }
+
+    /// Constant-time check for an unexpired, action-scoped token, consuming it on match.
+    fn consume_token(
+        &mut self,
+        uuid: &str,
+        candidate: &str,
+        required_scope: u8,
+        now: Instant,
+    ) -> bool {
+        let matched = match self.tokens.get(uuid) {
+            Some((live, expires, scope)) => {
+                *expires > now
+                    && valid_token(candidate)
+                    && butterpollo_crypto::crypto::equal(live.as_bytes(), candidate.as_bytes())
+                    && (scope & required_scope) != 0
+            }
+            None => false,
+        };
+        if matched {
+            self.tokens.remove(uuid);
+        }
+        matched
     }
 }
 

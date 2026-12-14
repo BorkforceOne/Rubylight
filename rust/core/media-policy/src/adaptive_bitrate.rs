@@ -165,14 +165,20 @@ impl WireBudget {
         // PyroWave skips encoding below 16 image bytes. Records must first
         // pay for whole wire packets and their minimum critical parity;
         // legacy framing also reserves parity inside its picture allowance.
+        let scheme = if self.fec_gf16 {
+            crate::fec_gf16::FecScheme::Gf16
+        } else {
+            crate::fec_gf16::FecScheme::Gf8
+        };
         let fits = |kbps| {
-            crate::pyrowave::budget_with_minimum(
+            crate::pyrowave::budget_with_minimum_for(
                 kbps,
                 period,
                 self.packet_size,
                 records,
                 fec.min(255) as u32,
                 self.min_fec,
+                scheme,
             ) >= 16
         };
         if !fits(ceiling) {

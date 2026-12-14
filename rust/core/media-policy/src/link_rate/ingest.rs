@@ -135,18 +135,21 @@ impl LinkRate {
                 // share is taken from the data packets and scaled up to all of
                 // them: 5 % of the data lost is 6 % of the block.
                 let missing = (excess * u64::from(total)).div_ceil(data);
-                self.events.missing += missing;
+                self.events.missing = self.events.missing.saturating_add(missing);
                 self.events.lost(status.frame);
-                self.ring[status.frame as usize % RING].missing +=
-                    u32::try_from(missing).unwrap_or(u32::MAX);
+                let slot = &mut self.ring[status.frame as usize % RING];
+                slot.missing = slot
+                    .missing
+                    .saturating_add(u32::try_from(missing).unwrap_or(u32::MAX));
             }
             return;
         }
         let missing = total - received;
         if missing > 0 {
-            self.events.missing += u64::from(missing);
+            self.events.missing = self.events.missing.saturating_add(u64::from(missing));
             self.events.lost(status.frame);
-            self.ring[status.frame as usize % RING].missing += missing;
+            let slot = &mut self.ring[status.frame as usize % RING];
+            slot.missing = slot.missing.saturating_add(missing);
         }
     }
 

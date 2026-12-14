@@ -276,6 +276,7 @@ impl Negotiated {
             fps,
             bitrate_kbps: video.clamp(1, u64::from(u32::MAX)) as u32,
             configured_bitrate_kbps: bitrate_kbps,
+            launch_fec: 0,
             codec: match codec {
                 WebRtcCodec::H264 => 0,
                 WebRtcCodec::Hevc => 1,

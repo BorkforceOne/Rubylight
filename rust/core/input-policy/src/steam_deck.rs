@@ -249,12 +249,12 @@ pub struct SteamDeck {
 }
 impl SteamDeck {
     /// `serial` is what Steam keeps the controller's settings under; at most
-    /// 20 characters are reported.
+    /// 20 ASCII characters are reported.
     pub fn new(serial: &str) -> Self {
         Self {
             state: State::default(),
             packet: 0,
-            serial: serial.chars().take(20).collect(),
+            serial: serial.chars().filter(char::is_ascii).take(20).collect(),
             command: 0,
             rumble: None,
         }
@@ -599,5 +599,16 @@ mod tests {
         let first = deck.interrupt(3).unwrap();
         let second = deck.interrupt(3).unwrap();
         assert_eq!((long(&first, 4), long(&second, 4)), (1, 2));
+    }
+
+    #[test]
+    fn non_ascii_serial_never_overflows_feature_report() {
+        let mut deck = SteamDeck::new(&format!("{}DECK-1234567890-EXTRA", "é".repeat(25)));
+        let mut ask = [0u8; 64];
+        ask[0] = 0xae;
+        deck.control(&setup(0x21, 9, 0x300, 2, 64), &ask);
+        let reply = deck.control(&setup(0xa1, 1, 0x300, 2, 64), &[]).unwrap();
+        assert_eq!(reply.len(), 64);
+        assert_eq!(&reply[..23], b"\xae\x14\x01DECK-1234567890-EXTR");
     }
 }

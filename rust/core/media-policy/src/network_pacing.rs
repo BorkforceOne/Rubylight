@@ -489,7 +489,7 @@ pub fn batch_payload_limit_with_overhead(
     maximum: usize,
 ) -> usize {
     let wire_packet = datagram.saturating_add(wire_overhead) as u64;
-    let packets = (bps / 8000 / wire_packet).max(1);
+    let packets = (bps / 8000 / wire_packet.max(1)).max(1);
     packets
         .saturating_mul(datagram as u64)
         .min(maximum as u64)
@@ -600,7 +600,8 @@ pub fn video_frame_wire_rate_bps(
             .sum()
     });
     let datagram = packetizer.packet_size + 16 + if packetizer.key.is_some() { 32 } else { 0 };
-    (packets as f64 * (datagram + overhead(ipv6)) as f64 * 8. / period.as_secs_f64()).ceil() as u64
+    (packets as f64 * (datagram + overhead(ipv6)) as f64 * 8. / period.as_secs_f64().max(1e-6))
+        .ceil() as u64
 }
 
 /// Pace used to size and send a recovery picture (an IDR keyframe or

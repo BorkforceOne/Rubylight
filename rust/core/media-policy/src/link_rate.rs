@@ -119,15 +119,15 @@ mod tests;
 use types::LARGE_FRAME_LEAD;
 pub use types::{
     CONFIRM_AFTER, CONFIRM_MAX, Change, ChangeKind, DELIVERED_PERCENT, EDGE_PERCENT,
-    ENCODER_OVERSHOOT_PERCENT, EVALUATE_EVERY, EVIDENCE_WINDOW, Evidence, FENCE_MARGIN,
-    FORGET_BAD_AFTER, FULL_AFTER, HELD_FOR, HOLD, HOST_LOSS_HOLD, INCIDENT_GAP, KEYFRAME_REQUESTS,
-    KNEE_BACKOFF_PERCENT, KNEE_CAP_PERCENT, KNEE_CUT_PERCENT, KNEE_MAX_HOLD, KNEE_PERCENT,
-    KNEE_QUIET, LATCH_WATCH, LOSS_MIN_PACKETS, LOSS_SHARE_PERCENT, LOSS_WINDOW, LOSS_WINDOWS,
-    MAX_CUT_PERCENT, MAX_HOLD, MIN_CUT_PERCENT, MIN_FENCE, NEAR_BAD_PERCENT, NEAR_STEP_DIVISOR,
-    PIPELINE_FRAMES, PROBE_EVERY, PROBE_STEP_DIVISOR, QUEUE_CUT_PERCENT, QUEUE_FLOOR_WINDOW,
-    QUEUE_FULL_MARGIN, QUEUE_GROWTH_MARGIN, QUEUE_HOLD, QUEUE_MARGIN, QUEUE_RAISED, QUEUE_SETTLE,
-    REPEAT_CUT_FLOOR_BPS, RETRY_FIRST, RETRY_MAX, SEND_LOSS_FRAMES, State, UNKNOWN_SHARE_PERCENT,
-    UNRECOVERABLE_FRAMES, WATCH_EVENT_GAP, WATCH_EVENT_SPAN,
+    ENCODER_FLOOR_HOLD, ENCODER_OVERSHOOT_PERCENT, EVALUATE_EVERY, EVIDENCE_WINDOW, Evidence,
+    FENCE_MARGIN, FORGET_BAD_AFTER, FULL_AFTER, HELD_FOR, HOLD, HOST_LOSS_HOLD, INCIDENT_GAP,
+    KEYFRAME_REQUESTS, KNEE_BACKOFF_PERCENT, KNEE_CAP_PERCENT, KNEE_CUT_PERCENT, KNEE_MAX_HOLD,
+    KNEE_PERCENT, KNEE_QUIET, LATCH_WATCH, LOSS_MIN_PACKETS, LOSS_SHARE_PERCENT, LOSS_WINDOW,
+    LOSS_WINDOWS, MAX_CUT_PERCENT, MAX_HOLD, MIN_CUT_PERCENT, MIN_FENCE, NEAR_BAD_PERCENT,
+    NEAR_STEP_DIVISOR, PIPELINE_FRAMES, PROBE_EVERY, PROBE_STEP_DIVISOR, QUEUE_CUT_PERCENT,
+    QUEUE_FLOOR_WINDOW, QUEUE_FULL_MARGIN, QUEUE_GROWTH_MARGIN, QUEUE_HOLD, QUEUE_MARGIN,
+    QUEUE_RAISED, QUEUE_SETTLE, REPEAT_CUT_FLOOR_BPS, RETRY_FIRST, RETRY_MAX, SEND_LOSS_FRAMES,
+    State, UNKNOWN_SHARE_PERCENT, UNRECOVERABLE_FRAMES, WATCH_EVENT_GAP, WATCH_EVENT_SPAN,
 };
 use types::{
     Confirmed, EVENT_CAP, Events, FLOOR_BUCKETS, Fence, PENDING_CAP, RING, Sent, Step,
@@ -165,8 +165,10 @@ pub struct LinkRate {
     /// failed step was made: how long an overshoot can hide on this path.
     queue_peak: Duration,
     /// Total wire bits per second the encoder was seen to send after a cut
-    /// asked for less (see [`ENCODER_OVERSHOOT_PERCENT`]); cuts stop here.
+    /// asked for less (see [`ENCODER_OVERSHOOT_PERCENT`]); cuts stop here until
+    /// [`ENCODER_FLOOR_HOLD`] elapses or the stream returns to `Full`.
     encoder_floor: Option<u64>,
+    encoder_floor_at: Option<Instant>,
     /// Evidence rounds in a row whose frames ran above the target.
     overshoots: u8,
     /// Probe steps above `good` not yet confirmed clean, oldest first.
@@ -324,6 +326,7 @@ impl LinkRate {
             host_loss_at: None,
             queue_peak: Duration::ZERO,
             encoder_floor: None,
+            encoder_floor_at: None,
             overshoots: 0,
             pending: [None; PENDING_CAP],
             confirmed: None,
@@ -475,6 +478,20 @@ impl LinkRate {
         self.confirmed = None;
         self.learned = None;
         self.next_retry = None;
+        self.encoder_floor = None;
+        self.encoder_floor_at = None;
+    }
+
+    pub(super) fn encoder_floor_expired(&self, now: Instant) -> bool {
+        self.encoder_floor_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= ENCODER_FLOOR_HOLD)
+    }
+
+    pub(super) fn expire_encoder_floor(&mut self, now: Instant) {
+        if self.encoder_floor_expired(now) {
+            self.encoder_floor = None;
+            self.encoder_floor_at = None;
+        }
     }
 
     fn is_active(&self) -> bool {
@@ -561,7 +578,10 @@ impl LinkRate {
             "bad_kbps": self.bad.map_or(0, |bad| self.kbps_of(bad)),
             "learned_kbps": self.learned.map_or(0, |learned| self.kbps_of(learned)),
             "host_limited": self.host_limited(now),
-            "encoder_floor_kbps": self.encoder_floor.map_or(0, |floor| self.kbps_of(floor)),
+            "encoder_floor_kbps": self
+                .encoder_floor
+                .filter(|_| !self.encoder_floor_expired(now))
+                .map_or(0, |floor| self.kbps_of(floor)),
             "steps_down": self.steps_down,
             "held_cuts": self.held_cuts,
             "probes": self.probes,

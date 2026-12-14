@@ -30,6 +30,7 @@ impl LinkRate {
             self.observe_rtt(now, rtt);
             self.events.roll(now);
             self.events.prune(now);
+            self.expire_encoder_floor(now);
             if let Some(why) = self.triggered(now) {
                 self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);

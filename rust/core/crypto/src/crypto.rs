@@ -432,6 +432,17 @@ impl ConsoleCertificate {
         if !rest.is_empty() || leaf.is_ca() || leaf.issuer() != root.subject() {
             return false;
         }
+        let now = time::OffsetDateTime::now_utc();
+        let renew_by = now + time::Duration::days(30);
+        let valid_window = |cert: &x509_parser::certificate::X509Certificate<'_>| {
+            let validity = cert.validity();
+            let not_before = validity.not_before.to_datetime();
+            let not_after = validity.not_after.to_datetime();
+            not_before <= now && not_after > renew_by
+        };
+        if !valid_window(&root) || !valid_window(&leaf) {
+            return false;
+        }
         let Ok(key) = rcgen::KeyPair::from_pem(key_pem) else {
             return false;
         };
@@ -804,5 +815,109 @@ mod tests {
         let tag = sealer.seal_aad(&nonce, aad, &mut buf).unwrap();
         assert!(sealer.open_aad(&nonce, aad, &tag, &mut buf));
         assert_eq!(&buf, b"hello-world-roam");
+    }
+
+    #[test]
+    fn console_certificate_load_regenerates_expired_near_expiry_or_future_dated_certs() {
+        use rcgen::{
+            BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
+            KeyPair, KeyUsagePurpose,
+        };
+
+        let make_pair = |root_not_before: time::OffsetDateTime,
+                         root_not_after: time::OffsetDateTime,
+                         leaf_not_before: time::OffsetDateTime,
+                         leaf_not_after: time::OffsetDateTime| {
+            let mut root = CertificateParams::default();
+            root.distinguished_name
+                .push(DnType::CommonName, CONSOLE_ROOT_NAME);
+            root.distinguished_name
+                .push(DnType::OrganizationalUnitName, hex::encode(random::<8>()));
+            root.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+            root.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+            root.not_before = root_not_before;
+            root.not_after = root_not_after;
+            let root_key = KeyPair::generate().unwrap();
+            let root_pem = root.self_signed(&root_key).unwrap().pem();
+            let issuer = Issuer::new(root, root_key);
+
+            let mut leaf =
+                CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into(), "::1".into()])
+                    .unwrap();
+            leaf.distinguished_name
+                .push(DnType::CommonName, "localhost");
+            leaf.is_ca = IsCa::ExplicitNoCa;
+            leaf.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+            leaf.not_before = leaf_not_before;
+            leaf.not_after = leaf_not_after;
+            let key = KeyPair::generate().unwrap();
+            let cert_pem = leaf.signed_by(&key, &issuer).unwrap().pem();
+            (
+                format!("{cert_pem}{root_pem}"),
+                key.serialize_pem(),
+                root_pem,
+            )
+        };
+
+        let now = time::OffsetDateTime::now_utc();
+        let valid_start = now - time::Duration::days(1);
+        let valid_end = now + time::Duration::days(365);
+
+        let cases = [
+            (
+                "expired leaf",
+                (
+                    valid_start,
+                    valid_end,
+                    now - time::Duration::days(10),
+                    now - time::Duration::hours(1),
+                ),
+            ),
+            (
+                "expired root",
+                (
+                    now - time::Duration::days(10),
+                    now - time::Duration::hours(1),
+                    valid_start,
+                    valid_end,
+                ),
+            ),
+            (
+                "leaf inside 30-day renewal margin",
+                (
+                    valid_start,
+                    valid_end,
+                    valid_start,
+                    now + time::Duration::days(10),
+                ),
+            ),
+            (
+                "future not_before clock skew",
+                (
+                    valid_start,
+                    valid_end,
+                    now + time::Duration::days(2),
+                    valid_end,
+                ),
+            ),
+        ];
+
+        for (label, (rb, ra, lb, la)) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (chain, key, root) = make_pair(rb, ra, lb, la);
+            std::fs::write(dir.path().join("console.pem"), &chain).unwrap();
+            std::fs::write(dir.path().join("console.key"), &key).unwrap();
+            std::fs::write(dir.path().join("console-root.pem"), &root).unwrap();
+
+            let loaded = ConsoleCertificate::load(dir.path()).unwrap();
+            assert_ne!(
+                loaded.chain_pem, chain,
+                "{label}: stale console certificate should be regenerated"
+            );
+            // Newly generated certificate passes matches_saved and is kept on reload.
+            let reloaded = ConsoleCertificate::load(dir.path()).unwrap();
+            assert_eq!(reloaded.chain_pem, loaded.chain_pem, "{label}");
+        }
     }
 }

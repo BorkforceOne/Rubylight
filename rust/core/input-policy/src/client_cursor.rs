@@ -194,6 +194,8 @@ struct State {
     /// stream lifetime so disable/re-enable cycles never reset below in-flight
     /// unreliable packets. Positions and states share it.
     pos_seq: u32,
+    /// Monotonically increasing identifier for each enabled [`Session`].
+    next_session_id: u64,
 }
 
 /// The stream's next `0x5542` seq.
@@ -203,6 +205,7 @@ fn next_seq(pos_seq: &mut u32) -> u32 {
 }
 
 struct Session {
+    id: u64,
     /// The control peer that enabled it.
     owner: usize,
     max_edge: u16,
@@ -306,8 +309,9 @@ struct BlankShape {
 }
 
 impl Session {
-    fn new(owner: usize, request: &CursorShapeRequest) -> Self {
+    fn new(id: u64, owner: usize, request: &CursorShapeRequest) -> Self {
         Self {
+            id,
             owner,
             max_edge: request.max_edge,
             want_position: request.want_position,
@@ -361,7 +365,9 @@ impl ClientCursor {
         let mut state = self.state.lock().unwrap();
         let was_active = state.session.is_some();
         if request.enabled {
-            state.session = Some(Session::new(owner, &request));
+            let id = state.next_session_id.wrapping_add(1);
+            state.next_session_id = id;
+            state.session = Some(Session::new(id, owner, &request));
             self.pos_dirty.store(false, Ordering::Release);
             self.toggle_gen.fetch_add(1, Ordering::Release);
         } else if state.session.as_ref().is_some_and(|s| s.owner == owner) {
@@ -599,12 +605,56 @@ impl ClientCursor {
         now: Instant,
         scale: impl FnOnce(&str) -> Option<anyhow::Result<u32>>,
     ) -> Option<Vec<u8>> {
+        let plan = {
+            let mut state = self.state.lock().unwrap();
+            let plan = plan_take(&mut state, owner, now, scale);
+            if !state.session.as_ref().is_some_and(|s| s.dirty) {
+                self.dirty.store(false, Ordering::Release);
+            }
+            plan
+        };
+        let (session_id, noted, max_edge, display_scale, keep_original) = match plan {
+            TakePlan::Ready(payload) => return payload,
+            TakePlan::Convert {
+                session_id,
+                noted,
+                max_edge,
+                display_scale,
+                keep_original,
+            } => (session_id, noted, max_edge, display_scale, keep_original),
+        };
+        let prepared = prepare_shape(&noted, max_edge, display_scale, keep_original);
+        #[cfg(test)]
+        tests::ON_PREPARE.with(|hook| {
+            if let Some(f) = hook.borrow_mut().as_mut() {
+                f();
+            }
+        });
         let mut state = self.state.lock().unwrap();
-        let taken = take_shape(&mut state, owner, now, scale);
-        if !state.session.as_ref().is_some_and(|s| s.dirty) {
-            self.dirty.store(false, Ordering::Release);
+        let session = state
+            .session
+            .as_mut()
+            .filter(|s| s.owner == owner && s.id == session_id)?;
+        if session.dirty {
+            // A newer pointer shape or output landed while converting outside the lock.
+            return None;
         }
-        taken
+        let (shown, payload, image_miss) = match prepared {
+            PreparedShape::Simple(shape, shown) => (shown, shape.encode(), false),
+            PreparedShape::Image { id, hash, encoded } => {
+                if session.cache_hit_or_insert(id, hash) {
+                    (Shown::Id(id), CursorShape::Show { id }.encode(), false)
+                } else {
+                    (Shown::Id(id), encoded, true)
+                }
+            }
+        };
+        if session.shown == Some(shown) && !image_miss {
+            return None;
+        }
+        session.shown = Some(shown);
+        session.sent_at = Some(now);
+        payload
     }
 
     /// Whether the control loop should look for a shape.
@@ -720,7 +770,9 @@ impl ClientCursor {
     /// display, and any change beyond the position. Nothing before the session's first frame.
     pub fn take_state(&self, owner: usize) -> Option<(Vec<u8>, bool)> {
         let mut state = self.state.lock().unwrap();
-        let State { session, pos_seq } = &mut *state;
+        let State {
+            session, pos_seq, ..
+        } = &mut *state;
         let session = session
             .as_mut()
             .filter(|s| s.owner == owner && s.want_state)?;
@@ -770,20 +822,43 @@ fn injected_position(x: i16, y: i16, width: i16, height: i16) -> (u16, u16) {
     )
 }
 
-/// The message to send control peer `owner` now; see [`ClientCursor::take`].
-fn take_shape(
+enum TakePlan {
+    Ready(Option<Vec<u8>>),
+    Convert {
+        session_id: u64,
+        noted: Noted,
+        max_edge: u16,
+        display_scale: u16,
+        keep_original: bool,
+    },
+}
+
+enum PreparedShape {
+    Image {
+        id: u32,
+        hash: u64,
+        encoded: Option<Vec<u8>>,
+    },
+    Simple(CursorShape, Shown),
+}
+
+/// Decides under the lock whether [`ClientCursor::take`] can answer immediately
+/// or needs out-of-lock pixel conversion/shrinking/encoding.
+fn plan_take(
     state: &mut State,
     owner: usize,
     now: Instant,
     scale: impl FnOnce(&str) -> Option<anyhow::Result<u32>>,
-) -> Option<Vec<u8>> {
-    let session = state.session.as_mut().filter(|s| s.owner == owner)?;
+) -> TakePlan {
+    let Some(session) = state.session.as_mut().filter(|s| s.owner == owner) else {
+        return TakePlan::Ready(None);
+    };
     if !session.dirty
         || session
             .sent_at
             .is_some_and(|at| now.saturating_duration_since(at) < INTERVAL)
     {
-        return None;
+        return TakePlan::Ready(None);
     }
     let noted = session.noted.clone().flatten();
     if let Some(noted) = &noted
@@ -794,7 +869,7 @@ fn take_shape(
     {
         let Some(percent) = scale(&noted.output) else {
             session.scale_pending = true;
-            return None;
+            return TakePlan::Ready(None);
         };
         let percent = match percent {
             Ok(percent) => percent,
@@ -807,46 +882,56 @@ fn take_shape(
     }
     session.dirty = false;
     session.scale_pending = false;
-    let shape = match noted {
-        None => CursorShape::Hide,
-        Some(noted) => {
-            let display_scale = session.scale.as_ref().map_or(MIN_SCALE, |s| s.1);
-            let keep_original = session.max_edge > LEGACY_MAX_EDGE;
-            match image(&noted, session.max_edge, display_scale, keep_original) {
-                Converted::Hidden => CursorShape::Hide,
-                Converted::Unusable(why) => {
-                    tracing::warn!(
-                        width = noted.width,
-                        height = noted.height,
-                        why,
-                        "pointer shape not sent; the device draws its own"
-                    );
-                    CursorShape::Default
-                }
-                Converted::Image(image) => session.define(image),
-            }
+    let Some(noted) = noted else {
+        if session.shown == Some(Shown::Hide) {
+            return TakePlan::Ready(None);
         }
+        session.shown = Some(Shown::Hide);
+        session.sent_at = Some(now);
+        return TakePlan::Ready(CursorShape::Hide.encode());
     };
-    let shown = match &shape {
-        CursorShape::Hide => Shown::Hide,
-        CursorShape::Default => Shown::Default,
-        CursorShape::Show { id } | CursorShape::Image { id, .. } => Shown::Id(*id),
-    };
-    // A change back to what the device shows sends nothing.
-    if session.shown == Some(shown) && !matches!(shape, CursorShape::Image { .. }) {
-        return None;
+    let display_scale = session.scale.as_ref().map_or(MIN_SCALE, |s| s.1);
+    let keep_original = session.max_edge > LEGACY_MAX_EDGE;
+    TakePlan::Convert {
+        session_id: session.id,
+        noted,
+        max_edge: session.max_edge,
+        display_scale,
+        keep_original,
     }
-    session.shown = Some(shown);
-    session.sent_at = Some(now);
-    shape.encode()
+}
+
+/// Converts, shrinks, hashes, and wire-encodes a pointer shape without holding `state`.
+fn prepare_shape(
+    noted: &Noted,
+    max_edge: u16,
+    display_scale: u16,
+    keep_original: bool,
+) -> PreparedShape {
+    match image(noted, max_edge, display_scale, keep_original) {
+        Converted::Hidden => PreparedShape::Simple(CursorShape::Hide, Shown::Hide),
+        Converted::Unusable(why) => {
+            tracing::warn!(
+                width = noted.width,
+                height = noted.height,
+                why,
+                "pointer shape not sent; the device draws its own"
+            );
+            PreparedShape::Simple(CursorShape::Default, Shown::Default)
+        }
+        Converted::Image(image) => {
+            let hash = hash(&image);
+            let id = ((hash as u32) ^ ((hash >> 32) as u32)).max(1);
+            let encoded = CursorShape::Image { id, image }.encode();
+            PreparedShape::Image { id, hash, encoded }
+        }
+    }
 }
 
 impl Session {
-    /// SHOW for an id the device still caches with this image, IMAGE otherwise; the id
-    /// becomes the most recently used.
-    fn define(&mut self, image: CursorImage) -> CursorShape {
-        let hash = hash(&image);
-        let id = ((hash as u32) ^ ((hash >> 32) as u32)).max(1);
+    /// Updates the session LRU cache for `(id, hash)` and returns `true` when
+    /// the device already holds this exact image (`SHOW`).
+    fn cache_hit_or_insert(&mut self, id: u32, hash: u64) -> bool {
         let cached = self.sent.iter().position(|&(sent, _)| sent == id);
         let same = cached.is_some_and(|at| self.sent[at].1 == hash);
         if let Some(at) = cached {
@@ -856,11 +941,7 @@ impl Session {
         if self.sent.len() > CACHE_ENTRIES {
             self.sent.remove(0);
         }
-        if same {
-            CursorShape::Show { id }
-        } else {
-            CursorShape::Image { id, image }
-        }
+        same
     }
 }
 
@@ -982,6 +1063,25 @@ fn straight(noted: &Noted) -> Result<Vec<u8>, Converted> {
     Ok(rgba)
 }
 
+/// Zero-allocation early-exit check for whether `noted` draws nothing (`straight`'s `Hidden`).
+fn is_shape_blank(noted: &Noted) -> bool {
+    let (width, height) = (noted.width as usize, noted.height as usize);
+    if width == 0 || height == 0 || width > 1024 || height > 1024 {
+        return false;
+    }
+    if noted.pixels.len() != width * height * 4 {
+        return false;
+    }
+    let pixels = noted.pixels.as_chunks::<4>().0;
+    if noted.logic {
+        !pixels
+            .iter()
+            .any(|p| p[3] == 255 || (p[3] == 128 && p[..3] != [0, 0, 0]))
+    } else {
+        !pixels.iter().any(|p| p[3] != 0)
+    }
+}
+
 /// Whether `noted` draws nothing ([`straight`]'s `Hidden`), worked out once a shape: `known`
 /// keeps the answer for the shape it was worked out for, the same pixels by identity.
 fn shape_blank(known: &mut Option<BlankShape>, noted: &Noted) -> bool {
@@ -993,7 +1093,7 @@ fn shape_blank(known: &mut Option<BlankShape>, noted: &Noted) -> bool {
     }
     #[cfg(test)]
     tests::BLANK_SCANS.with(|scans| scans.set(scans.get() + 1));
-    let blank = matches!(straight(noted), Err(Converted::Hidden));
+    let blank = is_shape_blank(noted);
     *known = Some(BlankShape {
         pixels: noted.pixels.clone(),
         width: noted.width,

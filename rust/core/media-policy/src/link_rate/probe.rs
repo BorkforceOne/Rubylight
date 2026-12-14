@@ -226,6 +226,7 @@ impl LinkRate {
         self.failed_at = None;
         self.queue_peak = Duration::ZERO;
         self.encoder_floor = None;
+        self.encoder_floor_at = None;
         self.overshoots = 0;
         self.hold = HOLD;
         self.forget_knee();

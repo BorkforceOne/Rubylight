@@ -716,3 +716,65 @@ fn v2_rescale_scales_thumbnail_gains_by_thumbnail_ratio_not_picture_ratio() {
         decoded.mouse_gain
     );
 }
+
+#[test]
+fn prior_v2_rescales_and_saves_newly_locked_fits_across_resolution_change() {
+    let saved = PriorV2 {
+        base: Prior {
+            mouse_gain: Some([-0.12, -0.12]),
+            mouse_lag_us: Some(48_000),
+            focal: Some(960.0),
+            picture_width: 1920,
+            picture_height: 1080,
+            ..Prior::default()
+        },
+        gyro_gain: Some([-400.0, -400.0]),
+        gyro_lag_us: Some(40_000),
+        gyro_yaw_z: Some(true),
+        confident_at: None,
+    };
+    let inputs = stick_states(1_600_000)
+        .into_iter()
+        .map(|(t, s)| (t, Input::Stick(s)))
+        .collect();
+    let mut stream = Stream::new(request(None, 0), inputs);
+    stream.host.set_picture((3840, 2160), (0, 0, 3840, 2160));
+    stream.host.set_prior_v2(saved);
+
+    let stick_hist = stick_flicks(1_800_000);
+    let (stick_gain, stick_lag) = (-110.0, 36_000u64);
+    let offset = |t: u64| {
+        let s = stick_hist.stick_integral(0, t.saturating_sub(stick_lag), 0.15, 1.0);
+        [stick_gain * s[0], stick_gain * s[1]]
+    };
+    stream.run(1_500_000, &offset, |_| None);
+
+    assert!(
+        stream.host.v2().unwrap().locked_fits()[1].is_some(),
+        "v2 stick fit should lock"
+    );
+    let updated = stream.host.prior_v2().expect("prior_v2 present");
+    assert_eq!(
+        (updated.base.picture_width, updated.base.picture_height),
+        (3840, 2160)
+    );
+    assert!(
+        updated.base.stick_gain.is_some(),
+        "newly learned stick fit must not be discarded across resolution change"
+    );
+    assert!(
+        (updated.base.mouse_gain.unwrap()[0] - (-0.24)).abs() < 1e-4,
+        "saved mouse gain must rescale from 1080p to 4K: {:?}",
+        updated.base.mouse_gain
+    );
+    assert!(
+        (updated.base.focal.unwrap() - 1920.0).abs() < 1e-2,
+        "saved focal length must rescale from 1080p to 4K: {:?}",
+        updated.base.focal
+    );
+    assert!(
+        (updated.gyro_gain.unwrap()[0] - (-800.0)).abs() < 1e-2,
+        "saved gyro gain must rescale from 1080p to 4K: {:?}",
+        updated.gyro_gain
+    );
+}

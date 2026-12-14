@@ -3,6 +3,9 @@ use super::*;
 thread_local! {
     /// How often this thread worked out whether a shape draws nothing (`shape_blank`).
     pub(super) static BLANK_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Optional hook invoked right after `take()` finishes out-of-lock shape preparation.
+    pub(super) static ON_PREPARE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn request(enabled: bool, max_edge: u16) -> [u8; 4] {
@@ -1572,4 +1575,102 @@ fn cursor_session_toggle_requests_immediate_frame_pass() {
     // Ending an active owner's session marks `needs_frame` too.
     cursor.end(7);
     assert!(cursor.needs_frame());
+}
+
+#[test]
+fn take_releases_state_lock_during_shrink_and_drops_superseded_shapes() {
+    let cursor = Arc::new(ClientCursor::default());
+    cursor.on_request(&request(true, 96), true, 1);
+
+    let first = solid(256, 256, [10, 20, 30, 255]);
+    let second = solid(64, 64, [40, 50, 60, 255]);
+    assert!(cursor.note(Some(pointer(&first, 256, 256)), "D1"));
+
+    // Verify `self.state.lock()` is NOT held during out-of-lock image preparation.
+    let lock_free = Arc::new(AtomicBool::new(false));
+    {
+        let cursor = cursor.clone();
+        let lock_free = lock_free.clone();
+        ON_PREPARE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                lock_free.store(cursor.state.try_lock().is_ok(), Ordering::Relaxed);
+            }));
+        });
+    }
+    let payload = cursor.take(1, Instant::now(), scale(100));
+    ON_PREPARE.with(|slot| *slot.borrow_mut() = None);
+    assert!(
+        lock_free.load(Ordering::Relaxed),
+        "state.lock() must not be held while preparing/encoding cursor"
+    );
+    assert!(payload.is_some());
+
+    // A newer shape arriving during out-of-lock preparation supersedes the in-flight shape.
+    let t1 = Instant::now() + INTERVAL;
+    let third = solid(48, 48, [70, 80, 90, 255]);
+    assert!(cursor.note(Some(pointer(&second, 64, 64)), "D1"));
+    {
+        let cursor = cursor.clone();
+        let third = third.clone();
+        ON_PREPARE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                assert!(cursor.note(Some(pointer(&third, 48, 48)), "D1"));
+            }));
+        });
+    }
+    let superseded = cursor.take(1, t1, scale(100));
+    ON_PREPARE.with(|slot| *slot.borrow_mut() = None);
+    assert_eq!(superseded, None);
+    assert!(cursor.queued());
+    match decoded(cursor.take(1, t1, scale(100))) {
+        CursorShape::Image { image, .. } => assert_eq!((image.width, image.height), (48, 48)),
+        other => panic!("expected latest 48x48 cursor image, got {other:?}"),
+    }
+}
+
+#[test]
+fn is_shape_blank_matches_straight_for_opaque_transparent_logic_and_invalid_inputs() {
+    let mk = |w, h, logic, pixels: Vec<u8>| Noted {
+        width: w,
+        height: h,
+        hotspot: [0, 0],
+        logic,
+        pixels: pixels.into(),
+        output: "D1".into(),
+    };
+    let cases = [
+        mk(1024, 1024, false, vec![0; 1024 * 1024 * 4]),
+        mk(1024, 1024, true, [0, 0, 0, 128].repeat(1024 * 1024)),
+        mk(
+            2,
+            2,
+            false,
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1],
+        ),
+        mk(
+            2,
+            2,
+            true,
+            vec![0, 0, 0, 128, 0, 0, 0, 0, 255, 255, 255, 128, 0, 0, 0, 0],
+        ),
+        mk(
+            2,
+            2,
+            true,
+            vec![0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        mk(0, 4, false, vec![]),
+        mk(1025, 1, false, vec![0; 1025 * 4]),
+        mk(2, 2, false, vec![0; 4]),
+    ];
+    for noted in &cases {
+        assert_eq!(
+            is_shape_blank(noted),
+            matches!(straight(noted), Err(Converted::Hidden)),
+            "{}x{} logic={}",
+            noted.width,
+            noted.height,
+            noted.logic
+        );
+    }
 }

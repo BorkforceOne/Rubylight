@@ -134,3 +134,52 @@ fn wire_budget_with_gf16_stays_monotonic_past_four_block_threshold() {
     );
     assert!(budget.video_bps(chosen, 20, period) + budget.audio_bps <= total);
 }
+
+#[test]
+fn pyrowave_minimum_encoder_kbps_respects_fec_gf16() {
+    let period = Duration::from_secs_f64(1. / 60.);
+    let base = Negotiated {
+        codec: 3,
+        pyrowave_records: true,
+        packet_size: 1392,
+        min_fec: 2,
+        fec_gf16: false,
+        ..Default::default()
+    };
+    let gf8 = WireBudget::of(&base);
+    let gf16 = WireBudget::of(&Negotiated {
+        fec_gf16: true,
+        ..base
+    });
+    let min_gf8 = gf8.minimum_encoder_kbps(100_000, 20, period).unwrap();
+    let min_gf16 = gf16.minimum_encoder_kbps(100_000, 20, period).unwrap();
+    assert!(
+        crate::pyrowave::budget_with_minimum_for(
+            min_gf16,
+            period,
+            1392,
+            true,
+            20,
+            2,
+            crate::fec_gf16::FecScheme::Gf16,
+        ) >= 16
+    );
+    assert!(
+        crate::pyrowave::budget_with_minimum_for(
+            min_gf16 - 1,
+            period,
+            1392,
+            true,
+            20,
+            2,
+            crate::fec_gf16::FecScheme::Gf16,
+        ) < 16
+    );
+    assert!(
+        min_gf16 > min_gf8,
+        "GF(2^16) needs an extra parity-covered packet at minimum: gf16={min_gf16} gf8={min_gf8}"
+    );
+    // A ceiling between the GF8 and GF16 floors is viable for GF8 but not GF16.
+    assert!(gf8.minimum_encoder_kbps(min_gf16 - 1, 20, period).is_some());
+    assert_eq!(gf16.minimum_encoder_kbps(min_gf16 - 1, 20, period), None);
+}

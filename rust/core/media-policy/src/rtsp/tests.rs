@@ -659,3 +659,10 @@ fn chroma_and_bit_depth_name_the_coded_picture_for_the_console() {
     n.hdr = true;
     assert_eq!((n.chroma(), n.bit_depth()), ("packed_444", 10));
 }
+
+#[test]
+fn webrtc_negotiated_sets_launch_fec_to_zero() {
+    let n = Negotiated::webrtc(1920, 1080, 60, WebRtcCodec::Hevc, false, 25_000, 2);
+    assert_eq!(n.min_fec, 0);
+    assert_eq!(n.launch_fec, 0);
+}

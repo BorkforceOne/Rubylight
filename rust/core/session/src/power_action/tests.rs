@@ -564,3 +564,35 @@ fn hibernate_reuses_sleep_grant_and_isolates_token_scope_from_restart_shutdown()
         .is_some()
     );
 }
+
+#[test]
+fn single_char_token_mismatches_are_rejected_without_spending_the_live_token() {
+    let mut tokens = Tokens::default();
+    let now = Instant::now();
+    let sleeper = phone(true);
+    let sleep_tok = token(&mut tokens, &sleeper, now);
+    let mut wrong_tail = sleep_tok.clone();
+    wrong_tail.pop();
+    wrong_tail.push(if sleep_tok.ends_with('0') { '1' } else { '0' });
+    assert_eq!(
+        sleep(&mut tokens, &post(&wrong_tail), Some(&sleeper), now).status,
+        409
+    );
+    assert_eq!(
+        sleep(&mut tokens, &post(&sleep_tok), Some(&sleeper), now).status,
+        202
+    );
+
+    let restarter = granted(true);
+    let power_tok = tokens
+        .offer(&restarter, free, now, || bytes(0xcd))
+        .token
+        .unwrap();
+    let mut wrong_head = power_tok.clone();
+    wrong_head.replace_range(0..1, if power_tok.starts_with('0') { "1" } else { "0" });
+    assert_eq!(
+        tokens.power(&restarter, &wrong_head, free, now),
+        Err(Refused::Token)
+    );
+    assert_eq!(tokens.power(&restarter, &power_tok, free, now), Ok(()));
+}

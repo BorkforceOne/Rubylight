@@ -690,5 +690,27 @@ fn periodic_ping_matches_length_and_type_regardless_of_payload_bytes() {
     assert!(!is_periodic_ping(&[3, 0, 0, 0, 1, 2, 3, 4]));
 }
 
+#[test]
+fn zero_packet_size_and_zero_period_do_not_divide_by_zero() {
+    assert_eq!(
+        batch_payload_limit_with_overhead(100_000_000, 0, 0, 65_507),
+        0
+    );
+    let packetizer = crate::packet::VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+        packet_size: 1392,
+        fec_percent: 20,
+        min_fec: 2,
+        key: None,
+    };
+    let clamped = video_frame_wire_rate_bps(&packetizer, 1024, Duration::ZERO, false, false);
+    let one_us =
+        video_frame_wire_rate_bps(&packetizer, 1024, Duration::from_micros(1), false, false);
+    assert_eq!(clamped, one_us);
+    assert!(clamped < u64::MAX);
+}
+
 mod high_hz;
 mod link_and_burst;

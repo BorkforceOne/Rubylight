@@ -251,6 +251,9 @@ pub const NEAR_BAD_PERCENT: u64 = 90;
 pub const CONFIRM_AFTER: Duration = EVIDENCE_WINDOW;
 /// `bad` is forgotten after this long clean at 95 % of it or more.
 pub const FORGET_BAD_AFTER: Duration = Duration::from_secs(60);
+/// `encoder_floor` expires after this long so transient complex-scene overshoots
+/// do not permanently block lower cuts if link capacity later drops.
+pub const ENCODER_FLOOR_HOLD: Duration = Duration::from_secs(60);
 /// `Full` again after this long clean at the ceiling.
 pub const FULL_AFTER: Duration = Duration::from_secs(10);
 /// A control ping this recent counts as fresh feedback.
