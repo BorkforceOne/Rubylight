@@ -235,6 +235,8 @@ def run(args):
     with open(OUT / 'results.jsonl', 'a') as f:
         f.write(json.dumps(result) + '\n')
     print(json.dumps(result), flush=True)
+    if result['pass'] is False:
+        raise SystemExit(1)
 
 
 def restart_time(args):

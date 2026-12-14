@@ -21,6 +21,7 @@
   let busy = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
+  let requestId = 0;
 
   const busyStates = ['download', 'check', 'remove'];
   const working = $derived(!!component && busyStates.includes(component.state));
@@ -36,20 +37,25 @@
 
   async function load(asPoll = false) {
     clearTimeout(timer);
+    const id = ++requestId;
     const was = component?.state;
     try {
       const next = await api.nvidiaComponent.status();
-      if (!alive) return;
+      if (!alive || id !== requestId) return;
       component = next;
       loadError = '';
     } catch (error) {
-      if (!alive) return;
+      if (!alive || id !== requestId) return;
       loadError = reason(error);
       // A poll, not someone at the console (sleep after idle).
-      if (was && busyStates.includes(was)) timer = setTimeout(() => void marked(() => load(true)), 2000);
+      if (was && busyStates.includes(was)) {
+        clearTimeout(timer);
+        timer = setTimeout(() => void marked(() => load(true)), 2000);
+      }
       return;
     }
     if (busyStates.includes(component.state)) {
+      clearTimeout(timer);
       timer = setTimeout(() => void marked(() => load(true)), 1000);
     } else if (was && busyStates.includes(was)) {
       // The settings and the app editor show what the GPU and driver offer now.

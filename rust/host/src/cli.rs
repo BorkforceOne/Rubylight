@@ -104,6 +104,14 @@ pub struct Args {
     pub restore_nucleus_at_console: bool,
     #[arg(long, hide = true)]
     pub virtual_display_installed: bool,
+    /// Directory for host-side timing records (overrides `BUTTERPOLLO_TIMING_RECORD`
+    /// when started through an elevation wrapper that drops caller env vars).
+    #[arg(long, hide = true)]
+    pub timing_record: Option<PathBuf>,
+    /// Tracing EnvFilter expression (fallback when `RUST_LOG` is unset, e.g. under
+    /// an elevation wrapper that drops caller env vars).
+    #[arg(long, hide = true)]
+    pub rust_log: Option<String>,
 }
 
 pub fn run() -> Result<()> {

@@ -184,13 +184,15 @@ impl SendQueue {
     #[cfg(test)]
     pub fn next_batch(&mut self, now: Instant) -> Batch {
         let mut batch = Batch::default();
-        self.fill_batch(now, &mut batch);
+        self.fill_batch(now, Duration::ZERO, &mut batch);
         batch
     }
 
-    /// Everything unpaced, plus (when due) up to one millisecond of media at the pacing rate and
-    /// always at least one datagram. `batch` is emptied first; its allocation is reused.
-    pub fn fill_batch(&mut self, now: Instant, batch: &mut Batch) {
+    /// Everything unpaced, plus (when within `early` of `due`) up to one batch of media at the
+    /// pacing rate and always at least one datagram. `batch` is emptied first; its allocation is
+    /// reused. Idle `due` anchoring uses `now` (never `now + early`), so the next group does not
+    /// inherit the timer's early-wake margin.
+    pub fn fill_batch(&mut self, now: Instant, early: Duration, batch: &mut Batch) {
         batch.packets.clear();
         batch.packets.extend(self.immediate.drain(..));
         (batch.paced_bytes, batch.paced_packets, batch.rate_bps) = (0, 0, 0);
@@ -198,7 +200,7 @@ impl SendQueue {
             if std::mem::take(&mut self.idle) {
                 self.due = self.due.max(now);
             }
-            if now >= self.due {
+            if self.due <= now || self.due.saturating_duration_since(now) <= early {
                 batch.rate_bps = self.rate();
                 let datagram = self.paced.front().map_or(0, |p| p.data.len());
                 let limit = network_pacing::batch_payload_limit_for_period(
@@ -242,5 +244,46 @@ impl SendQueue {
             .checked_sub(CATCH_UP_CREDIT)
             .unwrap_or(completed);
         self.due = (self.due + interval).max(floor);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    #[test]
+    fn idle_fill_batch_with_early_send_anchors_due_to_real_now() {
+        let now = Instant::now();
+        let period = Duration::from_micros(16_667);
+        let mut queue = SendQueue::new(
+            Pacing::Paced {
+                configured_kbps: 12_000,
+                link_bps: 0,
+                wireless: false,
+            },
+            1_000,
+            period,
+            false,
+            now - Duration::from_millis(20),
+        );
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9000);
+        for _ in 0..3 {
+            queue.push(Outgoing {
+                destination: addr,
+                data: vec![0; 1100],
+                paced: true,
+            });
+        }
+        let mut batch = Batch::default();
+        queue.fill_batch(now, Duration::from_millis(1), &mut batch);
+        assert_eq!(batch.paced_packets, 1);
+        queue.sent(now, &batch);
+        let due = queue.due(now).unwrap();
+        assert!(
+            due > now && due < now + Duration::from_millis(1),
+            "idle anchoring must use real now, not now + early ({:?})",
+            due - now
+        );
     }
 }

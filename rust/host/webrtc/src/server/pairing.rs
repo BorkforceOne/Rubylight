@@ -123,15 +123,20 @@ impl Connection {
         // never seal one again on this connection, so a keyed request here is
         // refused before any PIN: reconnecting mints a fresh challenge. An
         // unkeyed request seals nothing and is unaffected.
-        if sealed_to.is_some() && self.challenge.nonce().is_none() {
-            tracing::info!(peer = %self.peer.address, "WebRTC pairing refused: this connection's challenge nonce is spent, so a sealed pairing reply cannot be bound to it");
-            out.push(Self::error(
-                ErrorCode::PairingFailed,
-                "request-pairing",
-                "Reconnect and pair again: this connection already used its challenge",
-            ));
-            return;
-        }
+        let pairing_nonce = if sealed_to.is_some() {
+            let Some(nonce) = self.challenge.nonce() else {
+                tracing::info!(peer = %self.peer.address, "WebRTC pairing refused: this connection's challenge nonce is spent, so a sealed pairing reply cannot be bound to it");
+                out.push(Self::error(
+                    ErrorCode::PairingFailed,
+                    "request-pairing",
+                    "Reconnect and pair again: this connection already used its challenge",
+                ));
+                return;
+            };
+            Some(nonce.to_owned())
+        } else {
+            None
+        };
         let name = if name.trim().is_empty() {
             "WebRTC client"
         } else {
@@ -189,6 +194,7 @@ impl Connection {
         let (request_id, entered) = self.clients.begin_pairing(&self.h, pin, name, address);
         let deadline = tokio::time::Instant::now() + self.limits.pairing;
         let notice_id = request_id.clone();
+        self.pairing_nonce = pairing_nonce;
         self.pairing = Some(Pairing {
             request_id,
             sealed_to,
@@ -205,6 +211,7 @@ impl Connection {
     }
 
     pub(super) fn cancel_pairing(&mut self) {
+        self.pairing_nonce = None;
         if let Some(pairing) = self.pairing.take() {
             self.clients.cancel_pairing(&self.h, &pairing.request_id);
         }
@@ -227,6 +234,7 @@ impl Connection {
         outcome: Outcome,
         out: &mut Vec<ServerMessage>,
     ) -> Flow {
+        let pairing_nonce = self.pairing_nonce.take();
         let Some(pairing) = self.pairing.take() else {
             return Flow::Continue;
         };
@@ -248,6 +256,22 @@ impl Connection {
                 ));
             }
             Outcome::Entered(Ok((entered, name, _, approver))) => {
+                let seal_nonce = if pairing.sealed_to.is_some() {
+                    let Some(nonce) =
+                        pairing_nonce.or_else(|| self.challenge.nonce().map(str::to_owned))
+                    else {
+                        self.clients.cancel_pairing(&self.h, &pairing.request_id);
+                        tracing::warn!(peer = %self.peer.address, "WebRTC pairing failed: connection challenge nonce is missing for sealed reply");
+                        out.push(failure(
+                            ErrorCode::PairingFailed,
+                            "Pairing failed: the encrypted pairing reply could not be prepared",
+                        ));
+                        return Flow::Continue;
+                    };
+                    Some(nonce)
+                } else {
+                    None
+                };
                 let clients = self.clients.clone();
                 let h = self.h.clone();
                 let request_id = pairing.request_id;
@@ -287,15 +311,16 @@ impl Connection {
                         // sealing does not fail in practice; if it ever did,
                         // the pairing fails instead of falling back to plain.
                         let sealed_to = pairing.sealed_to.clone();
-                        let nonce = self.challenge.nonce().unwrap_or_default().to_owned();
-                        let sealed = sealed_to.as_deref().and_then(|key| {
-                            butterpollo_crypto::pairing_seal::seal_paired_credentials(
-                                key,
-                                &credentials.client_id,
-                                &nonce,
-                                &credentials.secret,
-                            )
-                        });
+                        let sealed = sealed_to.as_deref().zip(seal_nonce.as_deref()).and_then(
+                            |(key, nonce)| {
+                                butterpollo_crypto::pairing_seal::seal_paired_credentials(
+                                    key,
+                                    &credentials.client_id,
+                                    nonce,
+                                    &credentials.secret,
+                                )
+                            },
+                        );
                         if sealed_to.is_some() && sealed.is_none() {
                             tracing::warn!(device = %name, peer = %self.peer.address, "WebRTC pairing failed: the reply could not be sealed to the client's ephemeral key");
                             out.push(failure(
@@ -338,5 +363,112 @@ impl Connection {
             }
         }
         Flow::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Limits, Opened, Peer};
+    use super::*;
+    use crate::clients::Registered;
+    use butterpollo_stream::state::test_support::Fixture;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn failed_authenticate_while_sealed_pairing_is_pending_keeps_nonce_and_seals_reply() {
+        let f = Fixture::new();
+        let h = f.host.clone();
+        let clients = crate::WebRtcRuntime::for_host(&h).clients;
+        let client_key = butterpollo_crypto::pairing_seal::PairingEphemeralKey::generate().unwrap();
+        let request = format!(
+            r#"{{"version":2,"type":"request-pairing","pin":"4321","clientName":"TV","pairingPublicKey":"{}"}}"#,
+            client_key.public_key_hex().unwrap()
+        );
+        let peer = Peer {
+            address: ([192, 168, 1, 9], 5000).into(),
+            local: ([192, 168, 1, 2], 8000).into(),
+            this_pc: false,
+            opened: Opened::PlainApp,
+        };
+        let Registered { id, closed: _ } = clients.open(peer.address.ip()).unwrap();
+        let mut state = Connection::new(h.clone(), clients.clone(), Limits::default(), peer, id);
+        let nonce = state.challenge.nonce().unwrap().to_owned();
+        let mut out = Vec::new();
+
+        let _ = state.handle(&request, &mut out).await;
+        assert!(state.pairing.is_some());
+        assert_eq!(state.pairing_nonce.as_deref(), Some(nonce.as_str()));
+
+        // Intervening `authenticate` during pending pairing is refused without spending nonce.
+        let auth = r#"{"version":2,"type":"authenticate","clientId":"00000000000000000000000000000000","proof":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
+        let _ = state.handle(auth, &mut out).await;
+        assert!(matches!(
+            out.last(),
+            Some(ServerMessage::Error {
+                request_type,
+                code: ErrorCode::AuthenticationFailed,
+                ..
+            }) if request_type == "authenticate"
+        ));
+        assert_eq!(state.challenge.nonce(), Some(nonce.as_str()));
+
+        out.clear();
+        let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None)));
+        let _ = state.finish_pairing(outcome, &mut out).await;
+        let Some(ServerMessage::Paired {
+            client_id,
+            client_secret: None,
+            paired_sealed: Some(blob),
+        }) = out
+            .iter()
+            .find(|m| matches!(m, ServerMessage::Paired { .. }))
+        else {
+            panic!("expected sealed paired reply, got {out:?}");
+        };
+        let opened = client_key
+            .unseal_paired(client_id, &nonce, blob)
+            .expect("sealed reply must decrypt with original auth-required nonce");
+        assert_eq!(opened.client_id, *client_id);
+        assert_eq!(opened.secret.len(), 64);
+    }
+
+    #[tokio::test]
+    async fn sealed_pairing_with_missing_nonce_fails_before_committing_paired_device() {
+        let f = Fixture::new();
+        let h = f.host.clone();
+        let clients = crate::WebRtcRuntime::for_host(&h).clients;
+        let client_key = butterpollo_crypto::pairing_seal::PairingEphemeralKey::generate().unwrap();
+        let peer = Peer {
+            address: ([192, 168, 1, 9], 5000).into(),
+            local: ([192, 168, 1, 2], 8000).into(),
+            this_pc: false,
+            opened: Opened::PlainApp,
+        };
+        let Registered { id, closed: _ } = clients.open(peer.address.ip()).unwrap();
+        let mut state = Connection::new(h.clone(), clients.clone(), Limits::default(), peer, id);
+        let (request_id, entered) = clients.begin_pairing(&h, "4321", "TV", peer.address.ip());
+        state.challenge.discard();
+        state.pairing = Some(Pairing {
+            request_id,
+            sealed_to: Some(client_key.public_key_hex().unwrap()),
+            entered,
+            deadline: tokio::time::Instant::now() + Duration::from_secs(60),
+        });
+
+        let mut out = Vec::new();
+        let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None)));
+        let _ = state.finish_pairing(outcome, &mut out).await;
+        assert!(matches!(
+            out.as_slice(),
+            [ServerMessage::Error {
+                request_type,
+                code: ErrorCode::PairingFailed,
+                ..
+            }] if request_type == "request-pairing"
+        ));
+        assert!(
+            h.paired.read().unwrap().clients.is_empty(),
+            "must not commit orphaned paired device when nonce is missing"
+        );
     }
 }

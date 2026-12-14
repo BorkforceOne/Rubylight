@@ -43,6 +43,9 @@ pub(super) struct Connection {
     pub(super) challenge: Challenge,
     pub(super) client: Option<Authenticated>,
     pub(super) pairing: Option<Pairing>,
+    /// Challenge nonce snapshotted when a sealed `request-pairing` starts so an intervening
+    /// `authenticate` cannot invalidate credential sealing.
+    pub(super) pairing_nonce: Option<String>,
     /// What the last `capabilities` was built from: the encoder probe and the frame rate offer.
     pub(super) offered: Option<(EncoderProbe, FrameRateOffer)>,
     pub(super) limits: Limits,
@@ -96,6 +99,7 @@ impl Connection {
             peer,
             client: None,
             pairing: None,
+            pairing_nonce: None,
             offered: None,
             limits,
             unauthenticated_until: tokio::time::Instant::now() + limits.unauthenticated,
@@ -653,6 +657,14 @@ impl Connection {
             ));
             return;
         }
+        if self.pairing.is_some() {
+            out.push(Self::error(
+                ErrorCode::AuthenticationFailed,
+                "authenticate",
+                "Cannot authenticate while a pairing request is pending",
+            ));
+            return;
+        }
         let client_id = client_id.to_ascii_lowercase();
         // The proof is checked first, so a device that does not hold the
         // secret learns nothing about the paired list.
@@ -681,7 +693,6 @@ impl Connection {
             out.push(Self::error(code, "authenticate", "Could not authenticate"));
             return;
         }
-        self.cancel_pairing();
         tracing::info!(device = %client.name, peer = %self.peer.address, "WebRTC device authenticated");
         self.client = Some(Authenticated {
             client_id,

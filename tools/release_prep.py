@@ -1101,6 +1101,39 @@ def run_release_prep(
         nj_desktop_bullets = list(notes_step.get("captured_nightjar_desktop") or [])
 
     # ------------------------------------------------------------------
+    # Validate release bump / notes inputs BEFORE Step (b1) mutates files
+    # ------------------------------------------------------------------
+    cur_nj_ver, cur_nj_code = read_gradle_version(root)
+    if nightjar_code is not None:
+        if nightjar_code <= 0:
+            errors.append(f"invalid --nightjar-code {nightjar_code}; must be positive")
+        target_nj_code = nightjar_code
+        if nightjar_code < cur_nj_code:
+            warnings.append(
+                f"--nightjar-code {nightjar_code} is lower than current versionCode {cur_nj_code}"
+            )
+    elif (
+        nightjar_bump_step.get("done")
+        and nightjar_bump_step.get("to_version") == version
+        and nightjar_bump_step.get("to_code") == cur_nj_code
+    ):
+        target_nj_code = cur_nj_code
+    elif cur_nj_ver == version:
+        target_nj_code = cur_nj_code
+    else:
+        target_nj_code = cur_nj_code + 1
+
+    changelog_en_text: str | None = None
+    if changelog_en is not None:
+        if not changelog_en.is_file():
+            errors.append(f"--changelog-en file not found: {changelog_en}")
+        else:
+            changelog_en_text = (
+                changelog_en.read_text(encoding="utf-8").replace("\r\n", "\n").strip("\n")
+                + "\n"
+            )
+
+    # ------------------------------------------------------------------
     # Step (b1): Host bump via rust/release/bump.py (idempotent)
     # ------------------------------------------------------------------
     current_host_ver = read_cargo_version(root)
@@ -1134,6 +1167,14 @@ def run_release_prep(
             "to_version": version,
             "fragments_pending": host_frag_names,
         })
+    elif errors:
+        host_bump_step.update({
+            "done": bool(host_bump_step.get("done")),
+            "status": "blocked_by_prior_errors",
+            "from_version": current_host_ver,
+            "to_version": version,
+            "fragments_pending": host_frag_names,
+        })
     else:
         bump_proc = run_cmd(
             [sys.executable, str(root / "rust/release/bump.py"), version],
@@ -1163,26 +1204,6 @@ def run_release_prep(
     # ------------------------------------------------------------------
     # Step (b2): Atomic Nightjar client/app/build.gradle bump (idempotent)
     # ------------------------------------------------------------------
-    cur_nj_ver, cur_nj_code = read_gradle_version(root)
-    if nightjar_code is not None:
-        if nightjar_code <= 0:
-            errors.append(f"invalid --nightjar-code {nightjar_code}; must be positive")
-        target_nj_code = nightjar_code
-        if nightjar_code < cur_nj_code:
-            warnings.append(
-                f"--nightjar-code {nightjar_code} is lower than current versionCode {cur_nj_code}"
-            )
-    elif (
-        nightjar_bump_step.get("done")
-        and nightjar_bump_step.get("to_version") == version
-        and nightjar_bump_step.get("to_code") == cur_nj_code
-    ):
-        target_nj_code = cur_nj_code
-    elif cur_nj_ver == version:
-        target_nj_code = cur_nj_code
-    else:
-        target_nj_code = cur_nj_code + 1
-
     if cur_nj_ver == version and cur_nj_code == target_nj_code:
         nightjar_bump_step.update({
             "done": True,
@@ -1201,7 +1222,16 @@ def run_release_prep(
             "from_code": cur_nj_code,
             "to_code": target_nj_code,
         })
-    elif not errors:
+    elif errors:
+        nightjar_bump_step.update({
+            "done": bool(nightjar_bump_step.get("done")),
+            "status": "blocked_by_prior_errors",
+            "from_version": cur_nj_ver,
+            "to_version": version,
+            "from_code": cur_nj_code,
+            "to_code": target_nj_code,
+        })
+    else:
         changed = write_gradle_version(root, version, target_nj_code)
         nightjar_bump_step.update({
             "done": True,
@@ -1275,11 +1305,8 @@ def run_release_prep(
     play_over_limit = False
     nj_notes_status = "no_fragments"
 
-    if changelog_en is not None:
-        play_text = (
-            changelog_en.read_text(encoding="utf-8").replace("\r\n", "\n").strip("\n")
-            + "\n"
-        )
+    if changelog_en_text is not None:
+        play_text = changelog_en_text
         play_raw_chars = len(play_text.rstrip("\n"))
         play_over_limit = play_raw_chars > play_limit
     elif nj_en_bullets:
@@ -1302,6 +1329,8 @@ def run_release_prep(
                 atomic_write_text(m_dir / "play-changelog-en-draft.txt", play_text)
         elif not mutate:
             nj_notes_status = "would_assemble" if dry_run else "audit_only_pending"
+        elif errors:
+            nj_notes_status = "blocked_by_prior_errors"
         else:
             nj_cmd = [
                 sys.executable,

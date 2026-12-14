@@ -134,8 +134,8 @@
     try {
       await api.config.patch({ [key]: on });
       config = { ...config, [key]: on };
-      if (on) await syncAll(false);
       await load();
+      if (on) await syncAll(false);
     } catch (reason) {
       failed('Saving the launcher setting failed', reason, 'danger');
     } finally {
@@ -249,7 +249,8 @@
     };
     let steamError: unknown = null;
     const steamSource = catalog?.sources.find((source) => source.source === 'steam');
-    const syncSteam = Boolean(steamSource && steamSource.state !== 'disabled' && !notInstalled(steamSource, catalog?.games ?? []));
+    const steamEnabled = flag('steam_enabled', steamSource ? steamSource.state !== 'disabled' : false);
+    const syncSteam = Boolean(steamEnabled && (!steamSource || !notInstalled(steamSource, catalog?.games ?? [])));
     try {
       const [steam, launchers] = await Promise.all([
         syncSteam

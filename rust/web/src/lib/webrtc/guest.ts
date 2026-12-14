@@ -35,6 +35,14 @@ export function inviteToken(hash: string): string | null {
 export const gamepads = (permission: Permission) => permission !== 'view';
 export const keyboardMouse = (permission: Permission) => permission === 'controller-keyboard-mouse';
 
+type Receiver = RTCRtpReceiver & { jitterBufferTarget?: number | null; playoutDelayHint?: number | null };
+
+/** No playout delay: the host sends each frame the moment it exists. */
+export function noPlayoutDelay(receiver: Receiver) {
+  if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
+  if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
+}
+
 /** How long a join may take to reach an offer before it is given up and retried. */
 export const JOIN_TIMEOUT_MS = 15_000;
 /** How long the `input` channel may take to open once the picture connected. */
@@ -253,8 +261,7 @@ export class GuestStream {
       }
     };
     pc.ontrack = (event) => {
-      const receiver = event.receiver as RTCRtpReceiver & { jitterBufferTarget?: number | null };
-      if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
+      noPlayoutDelay(event.receiver);
       media.addTrack(event.track);
     };
     pc.ondatachannel = (event) => {

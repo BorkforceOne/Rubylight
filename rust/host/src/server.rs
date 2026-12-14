@@ -208,6 +208,14 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         Some(directory) => directory.clone(),
         None => butterpollo_session::paths::portable_profile()?,
     };
+    if let Some(dir) = &args.timing_record {
+        let resolved = if dir == std::path::Path::new("@parent") {
+            directory.parent().unwrap_or(&directory).join("record")
+        } else {
+            dir.clone()
+        };
+        butterpollo_stream::timing_record::set_directory(resolved);
+    }
     let h = state::Host::load(directory, assets, args.port)?;
     butterpollo_stream::dvr_store::recover_at_start(&h);
     // Crash reporting must not keep the host from starting, e.g. when the
@@ -258,7 +266,10 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     // for a stdout nobody reads is wasted work.
     let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
     tracing_subscriber::registry()
-        .with(logging::layer(log_level))
+        .with(logging::layer_with_override(
+            log_level,
+            args.rust_log.as_deref(),
+        ))
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(writer)

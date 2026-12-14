@@ -408,11 +408,16 @@ pub(super) fn send_due(
     last_peer: &mut Option<SocketAddr>,
 ) {
     let mut now = Instant::now();
-    // The pacing timer wakes up to its learned lead early; that is on schedule.
-    while queue.due(now).is_some_and(|due| due <= now + EARLY_SEND) {
-        queue.fill_batch(now + EARLY_SEND, batch);
+    // The pacing timer wakes up to its learned lead early; that is on schedule for the first
+    // paced batch, after which follow-up batches wait until `due <= now`.
+    let mut early = EARLY_SEND;
+    while queue.due(now).is_some_and(|due| due <= now + early) {
+        queue.fill_batch(now, early, batch);
         if batch.packets.is_empty() {
             break;
+        }
+        if batch.paced_packets > 0 {
+            early = Duration::ZERO;
         }
         if let Some(last) = batch.packets.last()
             && *last_peer != Some(last.destination)

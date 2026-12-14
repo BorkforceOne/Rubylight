@@ -17,12 +17,31 @@ fn directives(level: &str) -> &str {
     }
 }
 
-/// The filter layer for the subscriber, from RUST_LOG or the saved level.
+/// The filter layer for the subscriber, from RUST_LOG, an optional CLI override, or the saved level.
 pub fn layer(level: &str) -> reload::Layer<EnvFilter, Registry> {
-    let environment = EnvFilter::try_from_default_env();
-    let fixed = environment.is_ok();
+    layer_with_override(level, None)
+}
+
+/// The filter layer for the subscriber, preferring `RUST_LOG`, then `rust_log`, then `level`.
+pub fn layer_with_override(
+    level: &str,
+    rust_log: Option<&str>,
+) -> reload::Layer<EnvFilter, Registry> {
+    let environment = EnvFilter::try_from_default_env().ok().or_else(|| {
+        rust_log
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|s| match EnvFilter::try_new(s) {
+                Ok(filter) => Some(filter),
+                Err(error) => {
+                    eprintln!("ignoring invalid --rust-log filter {s:?}: {error}");
+                    None
+                }
+            })
+    });
+    let fixed = environment.is_some();
     let (layer, handle) =
-        reload::Layer::new(environment.unwrap_or_else(|_| EnvFilter::new(directives(level))));
+        reload::Layer::new(environment.unwrap_or_else(|| EnvFilter::new(directives(level))));
     if !fixed {
         let _ = FILTER.set(handle);
     }
@@ -58,5 +77,11 @@ mod tests {
         assert_eq!(super::directives("info"), "info");
         assert_eq!(super::directives("trace"), "trace");
         assert!(super::directives("debug").starts_with("info,butterpollo=debug,butterpollo_stream=debug,butterpollo_webrtc=debug,butterpollo_web=debug"));
+    }
+
+    #[test]
+    fn layer_with_override_accepts_valid_filter_and_ignores_invalid() {
+        let _valid = super::layer_with_override("info", Some("info,pacing=trace"));
+        let _invalid = super::layer_with_override("info", Some("invalid[[filter"));
     }
 }

@@ -73,6 +73,64 @@ ELEVATED_REQUEST_DIR = pathlib.Path(r'C:\src\butterpollo-release\webrtc-e2e')
 ELEVATED_STAGING = pathlib.Path(r'C:\tests\webrtc-host')
 ELEVATED_TASK_NAME = 'RubylightWebrtcE2eHost'
 ELEVATED_LAUNCHER = r'C:\ProgramData\ButterpolloRelease\system_launch.exe'
+MAX_ELEVATED_TR_LEN = 261
+# Mirrors rust/tests/webrtc_client/elevated_tasks.ps1 ($plain*$last).
+_TR_PLAIN_ARG = re.compile(r"""^[^\s"'&|<>^%\x00-\x1f]*[^\s"'&|<>^%\x00-\x1f\\]$""")
+
+
+def _join_host_path(base, *parts):
+    base_str = str(base)
+    sep = '\\' if ('\\' in base_str or (len(base_str) >= 2 and base_str[1] == ':')) else os.sep
+    return sep.join([base_str.rstrip('\\/'), *parts])
+
+
+def _parent_and_name(path_str):
+    path_cls = (
+        pathlib.PureWindowsPath
+        if ('\\' in path_str or (len(path_str) >= 2 and path_str[1] == ':'))
+        else pathlib.Path
+    )
+    parsed = path_cls(path_str)
+    return str(parsed.parent), parsed.name
+
+
+def _elevated_host_command(profile, record_dir=None, rust_log=''):
+    prefix = f"{ELEVATED_LAUNCHER} {_join_host_path(ELEVATED_STAGING, 'butterpollo.exe')}"
+    profile_str = str(profile)
+    record_str = str(record_dir) if record_dir is not None else ''
+    profile_parent, _ = _parent_and_name(profile_str)
+    can_parent_record = False
+    if record_str:
+        rec_parent, rec_name = _parent_and_name(record_str)
+        can_parent_record = rec_name == 'record' and rec_parent == profile_parent
+
+    def build_args(include_assets, record_arg):
+        cli = ['--config-dir', profile_str]
+        if include_assets:
+            cli += ['--assets', _join_host_path(ELEVATED_STAGING, 'assets', 'web')]
+        cli += ['--bind', '127.0.0.1', '--no-tray']
+        if record_arg:
+            cli += ['--timing-record', record_arg]
+        if rust_log:
+            cli += ['--rust-log', rust_log]
+        return cli
+
+    candidates = [build_args(True, record_str), build_args(False, record_str)]
+    if can_parent_record:
+        candidates.append(build_args(False, '@parent'))
+
+    for cli in candidates:
+        for arg in cli:
+            if not _TR_PLAIN_ARG.match(arg):
+                raise ValueError(f'unsafe elevated host argument for schtasks /TR: {arg!r}')
+        cmd = f"{prefix} {' '.join(cli)}"
+        if len(cmd) <= MAX_ELEVATED_TR_LEN:
+            return cmd
+
+    shortest = f"{prefix} {' '.join(candidates[-1])}"
+    raise ValueError(
+        f'elevated host command exceeds {MAX_ELEVATED_TR_LEN} chars ({len(shortest)}): {shortest}'
+    )
 
 
 def _is_admin():
@@ -308,13 +366,18 @@ try:
         window_source = window_source_size(config['output_name']) or dict(width=display['width'], height=args.noise_height or 128)
 
     log_offset = log.stat().st_size if (virtual_display and log.exists()) else 0
-    host_env = dict(env, BUTTERPOLLO_TIMING_RECORD=str(case / 'record')) if args.record else env
-    if args.record:
-        (case / 'record').mkdir()
+    record_dir = (case / 'record') if args.record else None
+    host_env = dict(env, BUTTERPOLLO_TIMING_RECORD=str(record_dir)) if record_dir else env
+    if record_dir:
+        record_dir.mkdir()
     host = None
     if virtual_display and not _is_admin() and ELEVATED_REQUEST_DIR.is_dir():
         _stage_elevated_host(args.package)
-        tr = f"{ELEVATED_LAUNCHER} {ELEVATED_STAGING / 'butterpollo.exe'} --config-dir {profile} --assets {ELEVATED_STAGING / 'assets' / 'web'} --bind 127.0.0.1 --no-tray"
+        tr = _elevated_host_command(
+            profile,
+            record_dir=record_dir,
+            rust_log=host_env.get('RUST_LOG', ''),
+        )
         res = _run_elevated_steps([
             {'args': ['/Create', '/TN', ELEVATED_TASK_NAME, '/TR', tr, '/SC', 'ONCE', '/ST', '23:59', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/F']},
             {'args': ['/Run', '/TN', ELEVATED_TASK_NAME]},
