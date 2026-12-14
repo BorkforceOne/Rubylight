@@ -61,8 +61,9 @@ struct StreamFences {
     /// Bitmask of axes (`lt=0, rt=1, ls=2, rs=3`) last seen non-zero for each controller slot,
     /// so only axes that actually transitioned non-zero -> zero on reliable ENet get fenced.
     controller_nonzero_axes: [u8; 16],
-    /// Brief fence on axes that returned to neutral via reliable ENet `(zero_axes_mask, until)`.
-    controller_zero_fence: [Option<(u8, Instant)>; 16],
+    /// Independent fences per axis (`lt=0, rt=1, ls=2, rs=3`) after returning to neutral via
+    /// reliable ENet, so subsequent unrelated button or axis transitions cannot wipe an active fence.
+    controller_zero_fence: [[Option<Instant>; 4]; 16],
     /// Brief fence after a reliable ENet gyro park `(0, 0, 0)` per controller slot.
     gyro_park_until: [Option<Instant>; 16],
     /// Brief fence after a reliable ENet touch UP/CANCEL/HOVER_LEAVE per `(controller, bucket)`.
@@ -94,14 +95,22 @@ impl StreamFences {
                 let dropped_axes = prev_nonzero & zero_axes;
                 self.controller_state[slot] = Some((active_mask, buttons));
                 self.controller_nonzero_axes[slot] = !zero_axes & 0x0F;
-                self.controller_zero_fence[slot] =
-                    (dropped_axes != 0).then_some((dropped_axes, now + RELIABLE_FENCE));
+                let until = now + RELIABLE_FENCE;
+                for (axis, fence) in self.controller_zero_fence[slot].iter_mut().enumerate() {
+                    let bit = 1u8 << axis;
+                    if dropped_axes & bit != 0 {
+                        *fence = Some(fence.map_or(until, |prev| prev.max(until)));
+                    } else if zero_axes & bit == 0 {
+                        // Newer reliable ENet state explicitly moved this axis away from neutral.
+                        *fence = None;
+                    }
+                }
             }
             ReliableInput::ControllerArrival { controller } if usize::from(controller) < 16 => {
                 let slot = usize::from(controller);
                 self.controller_state[slot] = None;
                 self.controller_nonzero_axes[slot] = 0;
-                self.controller_zero_fence[slot] = None;
+                self.controller_zero_fence[slot] = [None; 4];
                 self.gyro_park_until[slot] = None;
                 self.touch_end_until[slot] = [None; 4];
             }
@@ -143,11 +152,11 @@ impl StreamFences {
                 {
                     return false;
                 }
-                if let Some((zero_axes, until)) = self.controller_zero_fence[slot]
-                    && now < until
-                {
-                    let nonzero = controller_payload_nonzero_axes(payload);
-                    if nonzero & zero_axes != 0 {
+                let nonzero = controller_payload_nonzero_axes(payload);
+                for axis in 0..4 {
+                    if nonzero & (1 << axis) != 0
+                        && self.controller_zero_fence[slot][axis].is_some_and(|until| now < until)
+                    {
                         return false;
                     }
                 }
@@ -753,6 +762,158 @@ mod tests {
                     &fresh_move[..fresh_move_len],
                     &mut plain,
                     t0 + Duration::from_millis(6),
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn unrelated_button_or_other_axis_does_not_wipe_active_zero_axis_fence() {
+        let keys = DirectInputKeys::derive(&RIKEY);
+        let mut table = DirectInputTable::default();
+        table.insert(1usize, &RIKEY, addr(50000));
+        let t0 = Instant::now();
+        let mut plain = [0u8; MAX_PAYLOAD_BYTES];
+
+        // Start with both left and right sticks deflected via direct UDP.
+        let (both_deflected, both_len) = seal(
+            &keys,
+            1,
+            &controller_payload(0, 1, 0, 0, 0, (12000, 0), (9000, 0)),
+        );
+        assert!(
+            table
+                .open_into_at(addr(50000), &both_deflected[..both_len], &mut plain, t0)
+                .is_some()
+        );
+
+        // 1. Reliable ENet returns left stick (bit 2) to neutral while right stick (bit 3) stays deflected.
+        table.note_reliable_input(
+            1usize,
+            ReliableInput::Controller {
+                controller: 0,
+                active_mask: 1,
+                buttons: 0,
+                zero_axes: 0b0111,
+            },
+            t0 + Duration::from_millis(1),
+        );
+
+        // 2. 2 ms later, reliable ENet releases the right stick (bit 3) too; LS fence must remain intact!
+        table.note_reliable_input(
+            1usize,
+            ReliableInput::Controller {
+                controller: 0,
+                active_mask: 1,
+                buttons: 0,
+                zero_axes: 0b1111,
+            },
+            t0 + Duration::from_millis(3),
+        );
+
+        // Delayed pre-release left-stick packet at t0 + 5 ms must still be fenced out.
+        let (stale_ls, stale_ls_len) = seal(
+            &keys,
+            2,
+            &controller_payload(0, 1, 0, 0, 0, (11000, 0), (0, 0)),
+        );
+        assert!(
+            table
+                .open_into_at(
+                    addr(50000),
+                    &stale_ls[..stale_ls_len],
+                    &mut plain,
+                    t0 + Duration::from_millis(5),
+                )
+                .is_none(),
+            "releasing RS must not wipe active LS neutral fence"
+        );
+
+        // 3. Unrelated button press with all axes still zero must NOT wipe either fence.
+        table.note_reliable_input(
+            1usize,
+            ReliableInput::Controller {
+                controller: 0,
+                active_mask: 1,
+                buttons: 0x1000,
+                zero_axes: 0b1111,
+            },
+            t0 + Duration::from_millis(6),
+        );
+        let (stale_ls_btn, stale_ls_btn_len) = seal(
+            &keys,
+            3,
+            &controller_payload(0, 1, 0x1000, 0, 0, (11000, 0), (0, 0)),
+        );
+        assert!(
+            table
+                .open_into_at(
+                    addr(50000),
+                    &stale_ls_btn[..stale_ls_btn_len],
+                    &mut plain,
+                    t0 + Duration::from_millis(7),
+                )
+                .is_none(),
+            "button press must not wipe active LS neutral fence"
+        );
+
+        // 4. Newer reliable ENet state where LS itself becomes non-zero clears only the LS fence
+        //    while leaving the RS fence intact.
+        table.note_reliable_input(
+            1usize,
+            ReliableInput::Controller {
+                controller: 0,
+                active_mask: 1,
+                buttons: 0x1000,
+                zero_axes: 0b1011,
+            },
+            t0 + Duration::from_millis(8),
+        );
+        let (fresh_ls, fresh_ls_len) = seal(
+            &keys,
+            4,
+            &controller_payload(0, 1, 0x1000, 0, 0, (7000, 0), (0, 0)),
+        );
+        assert!(
+            table
+                .open_into_at(
+                    addr(50000),
+                    &fresh_ls[..fresh_ls_len],
+                    &mut plain,
+                    t0 + Duration::from_millis(8),
+                )
+                .is_some()
+        );
+        let (stale_rs, stale_rs_len) = seal(
+            &keys,
+            5,
+            &controller_payload(0, 1, 0x1000, 0, 0, (7000, 0), (6000, 0)),
+        );
+        assert!(
+            table
+                .open_into_at(
+                    addr(50000),
+                    &stale_rs[..stale_rs_len],
+                    &mut plain,
+                    t0 + Duration::from_millis(9),
+                )
+                .is_none(),
+            "clearing LS fence on reliable LS deflection must leave RS fence active"
+        );
+
+        // 5. After RS fence expiry, fresh RS deflection is allowed.
+        let (fresh_rs, fresh_rs_len) = seal(
+            &keys,
+            6,
+            &controller_payload(0, 1, 0x1000, 0, 0, (7000, 0), (5000, 0)),
+        );
+        assert!(
+            table
+                .open_into_at(
+                    addr(50000),
+                    &fresh_rs[..fresh_rs_len],
+                    &mut plain,
+                    t0 + RELIABLE_FENCE + Duration::from_millis(5),
                 )
                 .is_some()
         );
