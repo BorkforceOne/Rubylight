@@ -125,7 +125,7 @@ const pct = (a, q) => { if (!a.length) return null; const s = [...a].sort((x, y)
 
 // The 5 s "stream timings" lines and the "WebRTC input summary" lines after `offset`.
 function hostLog(logPath, offset = 0) {
-  const text = fs.readFileSync(logPath, 'utf8').slice(offset);
+  const text = fs.readFileSync(logPath).subarray(Math.max(0, offset || 0)).toString('utf8');
   const lines = text.split(/\r?\n/);
   const timings = lines.filter(l => l.includes('stream timings')).map(fields);
   const inputs = lines.filter(l => l.includes('WebRTC input summary')).map(fields);

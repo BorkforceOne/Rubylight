@@ -372,10 +372,10 @@ async fn guest(
             return refused("timeout", "The page did not send its invite in time.");
         }
     };
-    let uplink_kbps = {
-        let link = butterpollo_win_io::net::routed_link(peer);
-        link.bps / 1000
-    };
+    let link = tokio::task::spawn_blocking(move || butterpollo_win_io::net::routed_link(peer))
+        .await
+        .unwrap_or_default();
+    let uplink_kbps = link.bps / 1000;
     let Admission {
         id,
         slot: seat,
@@ -920,6 +920,7 @@ mod tests {
             input: InputHandle::probe().0,
             session: Arc::downgrade(&session),
             bind: IpAddr::from([127, 0, 0, 1]),
+            networked_owner: true,
         });
         let guest_id = guests.seat_for_test();
         let (bridge, _linked) = test_bridge(

@@ -58,6 +58,7 @@
   const defaults: ReadonlyMap<string, Setting> = $derived(new Map(described.map((setting) => [setting.key, setting])));
   // What this PC can run decides which encoder, NVIDIA and virtual display settings apply, as in All settings.
   const values = $derived(withHostGates(currentValues(described, edits, config), host.metadata));
+  const hasCoverApiKey = $derived(Boolean(String(values.steamgriddb_api_key ?? '').trim()));
   const changes = $derived(stored ? computeChanges(defaults, edits, stored, new Set(covered)) : {});
   const pending = $derived(new Set([...Object.keys(changes), ...Object.keys(invalid)]));
   const invalidCount = $derived(Object.keys(invalid).length);
@@ -258,6 +259,7 @@
     changed={has(changes, setting.key)}
     resetting={edits[setting.key] === null && has(config, setting.key)}
     differs={differsFromDefault(setting, edits, config)}
+    {hasCoverApiKey}
     invalidText={invalid[setting.key]}
     onchange={(value) => edit(setting.key, value)}
     onreset={() => reset(setting.key)}

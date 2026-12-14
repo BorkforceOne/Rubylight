@@ -46,9 +46,11 @@ assert 'hevc-behind' in skipped or 'hevc-behind' in cases, 'the stream with the 
 assert ({'pyrowave', 'pyrowave-hdr-444'} - skipped) <= {s['codec'] for s in streams if s.get('mode') == '1920x1080x60' and not s.get('vrr', False)}, '1080p60 SDR and HDR PyroWave results are required'
 assert all(s.get('audio_continuous') == 1 and s.get('motion_coverage', 0) >= .95 for s in streams), 'real audio and motion measurements are required'
 # A stream that failed once and passed when run again is recorded with both runs.
+case = lambda s: s.get('case') or key(s)
 for failed in (json.loads(p.read_text()) for p in results if p.parent.name.endswith('-failed')):
-    case = lambda s: s.get('case') or key(s)
-    next(s for s in streams if case(s) == case(failed))['first_attempt_failed'] = failed
+    match = next((s for s in streams if case(s) == case(failed)), None)
+    if match is not None:
+        match['first_attempt_failed'] = failed
 protocol = json.loads((work / 'protocol' / 'result.json').read_text())
 assert protocol['passed'], 'a protocol check failed'
 

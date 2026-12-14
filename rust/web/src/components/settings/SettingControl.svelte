@@ -29,6 +29,7 @@
     describedby,
     daily,
     pnp,
+    hasCoverApiKey,
   }: {
     setting: Setting;
     /** On the control the row's label points at. */
@@ -52,6 +53,7 @@
      * and a setter (null clears it). Kept only for cards that share a name.
      */
     pnp?: { value: string; onchange: (value: string | null) => void };
+    hasCoverApiKey?: boolean;
   } = $props();
 
   const control = $derived(setting.control);
@@ -308,7 +310,7 @@
 {:else if control.kind === 'folders'}
   <FoldersControl {id} {value} {onchange} {oninvalid} />
 {:else if control.kind === 'rom-profiles'}
-  <RomProfilesControl {id} {value} {onchange} {oninvalid} />
+  <RomProfilesControl {id} {value} {onchange} {oninvalid} {hasCoverApiKey} />
 {:else if control.kind === 'json'}
   <textarea
     {id}

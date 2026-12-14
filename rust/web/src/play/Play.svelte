@@ -17,7 +17,7 @@
   import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { buttonChanges, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
+  import { buttonChanges, CachedRect, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
   import { RefusedError, SignallingError } from '../lib/webrtc/signalling';
   import { readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
@@ -83,16 +83,34 @@
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
+  const videoRect = new CachedRect();
+  const surfaceRect = new CachedRect();
+  $effect(() => {
+    videoRect.setElement(video);
+    return () => videoRect.destroy();
+  });
+  $effect(() => {
+    surfaceRect.setElement(surface);
+    return () => surfaceRect.destroy();
+  });
 
-  function syncCursor() {
+  function syncCursor(event?: Event) {
+    if (event) {
+      videoRect.invalidate();
+      surfaceRect.invalidate();
+    }
     cursorCss = cursor.css;
     const ov = cursor.overlay;
     if (!ov || !video || !surface) {
       overlayCursor = null;
       return;
     }
-    const vRect = video.getBoundingClientRect();
-    const sRect = surface.getBoundingClientRect();
+    const vRect = videoRect.read();
+    const sRect = surfaceRect.read();
+    if (!vRect || !sRect) {
+      overlayCursor = null;
+      return;
+    }
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = choice ? shownSize(size, choice) : size;
     const pos = overlayPosition(
@@ -632,9 +650,12 @@
       return;
     }
     if (route.capture) surface?.setPointerCapture(event.pointerId);
-    const size = { width: video.videoWidth, height: video.videoHeight };
-    const shown = choice ? shownSize(size, choice) : size;
-    stream?.send(positionMessage(event.clientX, event.clientY, video.getBoundingClientRect(), size, shown));
+    const box = videoRect.read();
+    if (box) {
+      const size = { width: video.videoWidth, height: video.videoHeight };
+      const shown = choice ? shownSize(size, choice) : size;
+      stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
+    }
     pressed(event.buttons);
   }
 
@@ -698,6 +719,8 @@
 <svelte:document
   onfullscreenchange={() => {
     fullscreen = !!document.fullscreenElement;
+    videoRect.invalidate();
+    surfaceRect.invalidate();
     syncCursor();
   }}
   onpointerlockchange={syncPointerLock}

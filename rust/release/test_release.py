@@ -1570,6 +1570,40 @@ class DemoContent(unittest.TestCase):
         self.assertFalse(self.evaluate(client.replace('fps=60.000', 'fps=50.000'), 0, 'hevc', '1920x1080x60', content=kept)['passed'])
         self.assertFalse(self.evaluate(client, 0, 'pyrowave', '1920x1080x60', content=kept)['passed'])
 
+    def test_player_closes_log_and_kills_stalled_process_on_failure_and_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            clip = root / 'clip.y4m'
+            clip.write_bytes(b'YUV4MPEG2 W1920 H1080 F60:1 C420jpeg\nFRAME\n' + b'\x00' * (1920 * 1080 * 3 // 2))
+            log1 = root / 'spawn-fail.log'
+            with mock.patch.object(self.content._user32, 'GetForegroundWindow', return_value=42), \
+                    mock.patch.object(self.content.subprocess, 'Popen', side_effect=FileNotFoundError('no ffplay')):
+                with self.assertRaises(FileNotFoundError):
+                    self.content.Player('ffplay', clip, 1920, 1080, 0, 0, log1)
+            # File must be unlocked/closed so another open/unlink succeeds.
+            log1.unlink()
+
+            log2 = root / 'stalled.log'
+            proc = mock.Mock(pid=4321)
+            proc.poll.return_value = None
+            proc.wait.side_effect = [subprocess.TimeoutExpired('ffplay', 10), 0]
+            with mock.patch.object(self.content._user32, 'GetForegroundWindow', return_value=42), \
+                    mock.patch.object(self.content.subprocess, 'Popen', return_value=proc), \
+                    mock.patch.object(self.content, 'end_with_this_process', return_value=99), \
+                    mock.patch.object(self.content, 'keep_timer_resolution'), \
+                    mock.patch.object(self.content, 'find_window', return_value=77), \
+                    mock.patch.object(self.content, 'toggle_pause'), \
+                    mock.patch.object(self.content, 'send_to_back'), \
+                    mock.patch.object(self.content, 'give_focus_back'), \
+                    mock.patch.object(self.content._kernel32, 'CloseHandle') as close_handle:
+                player = self.content.Player('ffplay', clip, 1920, 1080, 0, 0, log2)
+                player.stop()
+            proc.terminate.assert_called_once_with()
+            proc.kill.assert_called_once_with()
+            close_handle.assert_called_once_with(99)
+            self.assertTrue(player.log_file.closed)
+            log2.unlink()
+
 
 class SinkVolume(unittest.TestCase):
     """rc.4's tone checks ran into Steam Streaming Speakers at 2 % volume: the result says so, the check never changes it."""

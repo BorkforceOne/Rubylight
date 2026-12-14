@@ -21,6 +21,7 @@ mod handle;
 mod pacing;
 mod worker;
 
+use engine::share_av1_without_temporal_delimiters;
 pub use engine::{Engine, strip_av1_temporal_delimiters};
 pub use handle::{AudioSender, CandidateSender, ControlSender, Feed, Followers, MediaHandle};
 pub use pacing::{Batch, SendQueue};
@@ -217,7 +218,7 @@ impl FrameData {
     /// The buffer every transport sends from, ready for `codec`.
     pub(crate) fn share(self, codec: VideoCodec) -> Result<Arc<[u8]>> {
         Ok(match (self, codec) {
-            (Self::Owned(data), VideoCodec::Av1) => strip_av1_temporal_delimiters(data)?.into(),
+            (Self::Owned(data), VideoCodec::Av1) => share_av1_without_temporal_delimiters(data)?,
             (Self::Owned(data), _) => data.into(),
             (Self::Shared(data), _) => data,
         })

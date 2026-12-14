@@ -342,6 +342,7 @@ fn guest_bwe_recovery_and_departure_restore_owner_target_without_new_owner_bwe_e
         input: crate::input::InputHandle::probe().0,
         session: Arc::downgrade(&session),
         bind: "127.0.0.1".parse().unwrap(),
+        networked_owner: true,
     });
     let guest = guests.seat_for_test();
     let (bridge, _events) = bridge();

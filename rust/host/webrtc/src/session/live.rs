@@ -279,6 +279,7 @@ fn start_live(
                 input,
                 session: Arc::downgrade(&session),
                 bind: media.bind(),
+                networked_owner: true,
             },
         )
     });

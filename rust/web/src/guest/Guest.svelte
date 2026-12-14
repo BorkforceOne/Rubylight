@@ -10,7 +10,7 @@
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
-  import { buttonChanges, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
+  import { buttonChanges, CachedRect, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
 
   type Phase = 'name' | 'joining' | 'waiting' | 'streaming' | 'ended';
 
@@ -61,16 +61,40 @@
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
+  const videoRect = new CachedRect();
+  const surfaceRect = new CachedRect();
+  const playerRect = new CachedRect();
+  $effect(() => {
+    videoRect.setElement(video);
+    return () => videoRect.destroy();
+  });
+  $effect(() => {
+    surfaceRect.setElement(surface);
+    return () => surfaceRect.destroy();
+  });
+  $effect(() => {
+    playerRect.setElement(player);
+    return () => playerRect.destroy();
+  });
 
-  function syncCursor() {
+  function syncCursor(event?: Event) {
+    if (event) {
+      videoRect.invalidate();
+      surfaceRect.invalidate();
+      playerRect.invalidate();
+    }
     cursorCss = cursor.css;
     const ov = cursor.overlay;
     if (!ov || !video || !surface) {
       overlayCursor = null;
       return;
     }
-    const vRect = video.getBoundingClientRect();
-    const sRect = surface.getBoundingClientRect();
+    const vRect = videoRect.read();
+    const sRect = surfaceRect.read();
+    if (!vRect || !sRect) {
+      overlayCursor = null;
+      return;
+    }
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = joined ? shownSize(size, joined) : size;
     const pos = overlayPosition(
@@ -279,7 +303,7 @@
   }
 
   const inWakeBand = (event: PointerEvent) =>
-    event.clientY - (player?.getBoundingClientRect().top ?? 0) <= WAKE_BAND_PX;
+    event.clientY - (playerRect.read()?.top ?? 0) <= WAKE_BAND_PX;
 
   // A view-only guest gets the bar on any move, like a video player. While playing or typing,
   // mouse and touch only wake `.bar` when starting or hovering inside the top wake band.
@@ -337,9 +361,12 @@
       return;
     }
     if (route.capture) surface?.setPointerCapture(event.pointerId);
-    const size = { width: video.videoWidth, height: video.videoHeight };
-    const shown = joined ? shownSize(size, joined) : size;
-    stream?.send(positionMessage(event.clientX, event.clientY, video.getBoundingClientRect(), size, shown));
+    const box = videoRect.read();
+    if (box) {
+      const size = { width: video.videoWidth, height: video.videoHeight };
+      const shown = joined ? shownSize(size, joined) : size;
+      stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
+    }
     pressed(event.buttons);
   }
 
@@ -403,6 +430,9 @@
 <svelte:document
   onfullscreenchange={() => {
     fullscreen = !!document.fullscreenElement;
+    videoRect.invalidate();
+    surfaceRect.invalidate();
+    playerRect.invalidate();
     syncCursor();
   }}
   onpointerlockchange={syncPointerLock}

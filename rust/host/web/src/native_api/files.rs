@@ -210,7 +210,7 @@ impl Recheck {
             at: Instant::now(),
         }
     }
-    fn check(&mut self) -> Result<(), Failure> {
+    pub(super) fn check(&mut self) -> Result<(), Failure> {
         let now = Instant::now();
         if now.duration_since(self.at) < PACE_CHECK {
             return Ok(());
@@ -229,18 +229,6 @@ async fn paced(wait: Duration, recheck: &mut Recheck) -> Result<(), Failure> {
             return Ok(());
         }
         tokio::time::sleep((until - now).min(PACE_CHECK)).await;
-    }
-}
-/// [`paced`] on a blocking thread.
-fn paced_blocking(wait: Duration, recheck: &mut Recheck) -> Result<(), Failure> {
-    let until = Instant::now() + wait;
-    loop {
-        recheck.check()?;
-        let now = Instant::now();
-        if now >= until {
-            return Ok(());
-        }
-        std::thread::sleep((until - now).min(PACE_CHECK));
     }
 }
 fn transfer_dir(h: &Shared) -> Option<PathBuf> {

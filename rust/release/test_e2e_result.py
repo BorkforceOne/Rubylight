@@ -154,6 +154,11 @@ class ReleaseMeasurements(unittest.TestCase):
             self.assertIn('Warp-style', run.stderr)
             (work / 'held-warp').rename(warp)
             # The keyframe-request stream is required unless skipped on purpose.
+            # A stale -failed directory for a skipped stream is ignored rather than aborting validation.
+            stale_failed = work / 'e2e-hevc-recovery-failed'
+            stale_failed.mkdir()
+            (stale_failed / 'result.json').write_text(json.dumps(dict(
+                case='hevc-recovery', codec='hevc', mode='1920x1080x60', vrr=False, passed=False)))
             recovery = work / 'e2e-hevc-False-16'
             recovery.rename(work / 'held')
             run = subprocess.run(command, capture_output=True, text=True)
@@ -161,6 +166,9 @@ class ReleaseMeasurements(unittest.TestCase):
             self.assertIn('keyframe-request', run.stderr)
             run = subprocess.run(command + ['--skipped', 'hevc-recovery'], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
+            for p in stale_failed.iterdir():
+                p.unlink()
+            stale_failed.rmdir()
             (work / 'held').rename(recovery)
             # So is the stream with the strip behind a repainting window.
             behind.rename(work / 'held-behind')

@@ -50,34 +50,40 @@ fn read_leb128(data: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// Parse one AV1 OBU at `at`, returning `(end, keep)` where `keep` is false for temporal delimiters.
+fn parse_av1_obu(data: &[u8], at: usize) -> Result<(usize, bool)> {
+    const OBU_TEMPORAL_DELIMITER: u8 = 2;
+    let header = data[at];
+    if header & 0x80 != 0 {
+        bail!("AV1 OBU with the forbidden bit set at byte {at}");
+    }
+    let obu_type = (header >> 3) & 0x0f;
+    let header_len = 1 + usize::from(header & 0x04 != 0);
+    let (payload, size_len) = if header & 0x02 != 0 {
+        let size = data.get(at + header_len..).and_then(read_leb128);
+        size.ok_or_else(|| anyhow!("AV1 OBU size is cut off at byte {at}"))?
+    } else {
+        (data.len().saturating_sub(at + header_len), 0)
+    };
+    let end = at + header_len + size_len + payload;
+    if end > data.len() {
+        bail!(
+            "AV1 OBU at byte {at} runs {} bytes past the access unit",
+            end - data.len()
+        );
+    }
+    Ok((end, obu_type != OBU_TEMPORAL_DELIMITER))
+}
+
 /// Drop the temporal-delimiter OBUs: RFC 9628 says not to send them, and the receiver adds its
 /// own. Other OBUs pass byte for byte, moved down in the frame's own buffer.
 pub fn strip_av1_temporal_delimiters(mut data: Vec<u8>) -> Result<Vec<u8>> {
-    const OBU_TEMPORAL_DELIMITER: u8 = 2;
     // Where the next kept OBU goes.
     let mut kept = 0;
     let mut at = 0;
     while at < data.len() {
-        let header = data[at];
-        if header & 0x80 != 0 {
-            bail!("AV1 OBU with the forbidden bit set at byte {at}");
-        }
-        let obu_type = (header >> 3) & 0x0f;
-        let header_len = 1 + usize::from(header & 0x04 != 0);
-        let (payload, size_len) = if header & 0x02 != 0 {
-            let size = data.get(at + header_len..).and_then(read_leb128);
-            size.ok_or_else(|| anyhow!("AV1 OBU size is cut off at byte {at}"))?
-        } else {
-            (data.len().saturating_sub(at + header_len), 0)
-        };
-        let end = at + header_len + size_len + payload;
-        if end > data.len() {
-            bail!(
-                "AV1 OBU at byte {at} runs {} bytes past the access unit",
-                end - data.len()
-            );
-        }
-        if obu_type != OBU_TEMPORAL_DELIMITER {
+        let (end, keep) = parse_av1_obu(&data, at)?;
+        if keep {
             if kept != at {
                 data.copy_within(at..end, kept);
             }
@@ -87,6 +93,31 @@ pub fn strip_av1_temporal_delimiters(mut data: Vec<u8>) -> Result<Vec<u8>> {
     }
     data.truncate(kept);
     Ok(data)
+}
+
+/// Share an AV1 access unit as `Arc<[u8]>` with temporal-delimiter OBUs removed.
+///
+/// When temporal delimiters appear only as a leading prefix (the normal hardware-encoder layout),
+/// slices `&data[start..]` directly into `Arc<[u8]>` in a single copy instead of shifting the
+/// `Vec` in place first and copying again into `Arc`.
+pub(crate) fn share_av1_without_temporal_delimiters(data: Vec<u8>) -> Result<Arc<[u8]>> {
+    let mut at = 0;
+    let mut kept_start: Option<usize> = None;
+    let mut middle_td = false;
+    while at < data.len() {
+        let (end, keep) = parse_av1_obu(&data, at)?;
+        if keep {
+            kept_start.get_or_insert(at);
+        } else if kept_start.is_some() {
+            middle_td = true;
+        }
+        at = end;
+    }
+    if !middle_td {
+        let start = kept_start.unwrap_or(data.len());
+        return Ok(Arc::from(&data[start..]));
+    }
+    Ok(strip_av1_temporal_delimiters(data)?.into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -66,16 +66,21 @@ export function connectedMessage(pad: PadSnapshot): PadMessage {
   };
 }
 
+function padButtons(pad: PadSnapshot): number {
+  return BUTTON_BITS.reduce((mask, [index, bit]) => (pad.buttons[index]?.pressed ? mask | (1 << bit) : mask), 0);
+}
+
+const sameNumber = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
+
 export function stateMessage(pad: PadSnapshot, seq: number): PadMessage {
   const value = (index: number) => pad.buttons[index]?.value ?? 0;
   const axis = (index: number) => pad.axes[index] ?? 0;
-  const buttons = BUTTON_BITS.reduce((mask, [index, bit]) => (pad.buttons[index]?.pressed ? mask | (1 << bit) : mask), 0);
   return {
     v: 2,
     type: 'gamepad-state',
     controllerId: pad.index,
     seq,
-    buttons,
+    buttons: padButtons(pad),
     leftTrigger: value(6),
     rightTrigger: value(7),
     leftStickX: axis(0),
@@ -103,12 +108,25 @@ export function rumble(text: string) {
   else void actuator.playEffect('dual-rumble', { duration: 1000, strongMagnitude, weakMagnitude }).catch(() => {});
 }
 
+type KnownPad = {
+  id: string;
+  hasState: boolean;
+  buttons: number;
+  leftTrigger: number;
+  rightTrigger: number;
+  leftStickX: number;
+  leftStickY: number;
+  rightStickX: number;
+  rightStickY: number;
+  at: number;
+};
+
 /**
  * The pads the page has announced and what it sent for each. `poll` takes `getGamepads()` and
  * says what to send: announcements and unplugs on `control`, changed or due states on `gamepad`.
  */
 export class Pads {
-  private known = new Map<number, { id: string; state: string; at: number }>();
+  private known = new Map<number, KnownPad>();
   private seq = 0;
 
   poll(pads: readonly (PadSnapshot | null)[], now: number): { control: PadMessage[]; gamepad: PadMessage[] } {
@@ -126,14 +144,58 @@ export class Pads {
       }
       if (!known) {
         control.push(connectedMessage(pad));
-        known = { id, state: '', at: -Infinity };
+        known = {
+          id,
+          hasState: false,
+          buttons: 0,
+          leftTrigger: 0,
+          rightTrigger: 0,
+          leftStickX: 0,
+          leftStickY: 0,
+          rightStickX: 0,
+          rightStickY: 0,
+          at: -Infinity,
+        };
         this.known.set(pad.index, known);
       }
-      const state = stateMessage(pad, 0);
-      const key = JSON.stringify(state);
-      if (key !== known.state || now - known.at >= KEEPALIVE_MS) {
-        gamepad.push({ ...state, seq: ++this.seq });
-        known.state = key;
+      const buttons = padButtons(pad);
+      const leftTrigger = pad.buttons[6]?.value ?? 0;
+      const rightTrigger = pad.buttons[7]?.value ?? 0;
+      const leftStickX = pad.axes[0] ?? 0;
+      const leftStickY = pad.axes[1] ?? 0;
+      const rightStickX = pad.axes[2] ?? 0;
+      const rightStickY = pad.axes[3] ?? 0;
+      const changed =
+        !known.hasState ||
+        known.buttons !== buttons ||
+        !sameNumber(known.leftTrigger, leftTrigger) ||
+        !sameNumber(known.rightTrigger, rightTrigger) ||
+        !sameNumber(known.leftStickX, leftStickX) ||
+        !sameNumber(known.leftStickY, leftStickY) ||
+        !sameNumber(known.rightStickX, rightStickX) ||
+        !sameNumber(known.rightStickY, rightStickY);
+      if (changed || now - known.at >= KEEPALIVE_MS) {
+        gamepad.push({
+          v: 2,
+          type: 'gamepad-state',
+          controllerId: pad.index,
+          seq: ++this.seq,
+          buttons,
+          leftTrigger,
+          rightTrigger,
+          leftStickX,
+          leftStickY,
+          rightStickX,
+          rightStickY,
+        });
+        known.hasState = true;
+        known.buttons = buttons;
+        known.leftTrigger = leftTrigger;
+        known.rightTrigger = rightTrigger;
+        known.leftStickX = leftStickX;
+        known.leftStickY = leftStickY;
+        known.rightStickX = rightStickX;
+        known.rightStickY = rightStickY;
         known.at = now;
       }
     }

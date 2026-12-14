@@ -11,6 +11,7 @@ fn owner() -> Owner {
         input: InputHandle::probe().0,
         session: Weak::new(),
         bind: IpAddr::from([0, 0, 0, 0]),
+        networked_owner: true,
     }
 }
 
@@ -614,6 +615,7 @@ fn guest_departure_and_replacement_restore_shared_bitrate_and_followers_uplink()
         input: InputHandle::probe().0,
         session: Arc::downgrade(&session),
         bind: IpAddr::from([127, 0, 0, 1]),
+        networked_owner: true,
     });
     let (_, token) = guests
         .create(Permission::Controller, MIN_LIFETIME, None)
@@ -678,6 +680,7 @@ fn guest_bwe_respects_bitrate_adaptation_off_even_on_departure() {
         input: InputHandle::probe().0,
         session: Arc::downgrade(&session),
         bind: IpAddr::from([127, 0, 0, 1]),
+        networked_owner: true,
     });
     guests.set_bitrate_adaptation(false);
     let seat = guests.seat_for_test();
@@ -685,4 +688,38 @@ fn guest_bwe_respects_bitrate_adaptation_off_even_on_departure() {
     assert_eq!(session.bitrate.load(Ordering::Acquire), initial);
     guests.left(seat);
     assert_eq!(session.bitrate.load(Ordering::Acquire), initial);
+}
+
+#[test]
+fn pc_owned_guest_room_does_not_overcount_owner_stream_on_uplink_budget() {
+    let guests = Guests::default();
+    guests.owner_started(Owner {
+        networked_owner: false,
+        ..owner()
+    });
+    let (_, token) = guests.create(Permission::View, MIN_LIFETIME, None).unwrap();
+    let now = Instant::now();
+    // Test owner encodes at 20 Mbps. Without a networked owner stream, the first guest needs
+    // 20 Mbps (not 40 Mbps), so a 25 Mbps uplink admits it.
+    let first = guests
+        .join_at(v4(9), &token, "Sam", now, unix_now(), 25_000)
+        .expect("first guest fits on 25 Mbps without a networked owner stream");
+    assert_eq!(guests.status().guests.len(), 1);
+    // A second guest needs 40 Mbps total (2 guests), so 35 Mbps is over budget while 45 Mbps fits.
+    assert_eq!(
+        guests
+            .join_at(v4(10), &token, "Sam", now, unix_now(), 35_000)
+            .err(),
+        Some(JoinError::OverBudget)
+    );
+    assert!(
+        guests
+            .join_at(v4(10), &token, "Sam", now, unix_now(), 45_000)
+            .is_ok()
+    );
+    // Rejoining replaces the existing seat (still 2 streams = 40 Mbps).
+    let rejoined = guests
+        .join_at(v4(9), &token, "Sam", now, unix_now(), 45_000)
+        .expect("rejoin is net-zero streams");
+    assert_eq!(rejoined.slot, first.slot);
 }

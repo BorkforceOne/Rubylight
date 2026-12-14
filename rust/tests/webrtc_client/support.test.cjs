@@ -109,3 +109,21 @@ test('the probe splits each glass-to-glass sample at the frame arrival', () => {
   probe.g2g.length = 0; probe.g2g.push({ms: 20, wait: undefined});
   assert.equal(probe.g2gSummary().arrival_median_ms, null);
 });
+
+test('hostLog slices by byte offset rather than UTF-16 code units', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rl-hostlog-'));
+  const log = path.join(dir, 'butterpollo.log');
+  try {
+    const prefix = 'INFO — café 🚀 initial\n';
+    const tail = 'INFO WebRTC input summary count=7\n';
+    fs.writeFileSync(log, prefix + tail, 'utf8');
+    const byteOffset = Buffer.byteLength(prefix, 'utf8');
+    assert.notEqual(byteOffset, prefix.length);
+    const sliced = support.hostLog(log, byteOffset);
+    assert.equal(sliced.text, tail);
+    assert.deepEqual(sliced.inputs, [{count: 7}]);
+    assert.equal(support.hostLog(log).text, prefix + tail);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});

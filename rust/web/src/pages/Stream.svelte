@@ -29,7 +29,7 @@
     type StreamOption,
   } from '../lib/webrtc/client';
   import { CursorController } from '../lib/webrtc/cursor';
-  import { buttonChanges, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
+  import { buttonChanges, CachedRect, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
   import { RefusedError } from '../lib/webrtc/signalling';
 
   // The socket opens on the click to connect, not with the page: one tab or browser holds it,
@@ -54,6 +54,11 @@
   let title = $state('');
   let video = $state<HTMLVideoElement>();
   let surface = $state<HTMLDivElement>();
+  const videoRect = new CachedRect();
+  $effect(() => {
+    videoRect.setElement(video);
+    return () => videoRect.destroy();
+  });
   let stream: ConsoleStream | null = null;
   let gone = false;
   /** The mouse buttons the host holds, as a `MouseEvent.buttons` mask. */
@@ -358,9 +363,11 @@
 
   function position(event: PointerEvent) {
     if (phase !== 'streaming' || !video) return;
+    const box = videoRect.read();
+    if (!box) return;
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = choice ? shownSize(size, choice) : size;
-    stream?.send(positionMessage(event.clientX, event.clientY, video.getBoundingClientRect(), size, shown));
+    stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
   }
 
   $effect(() => {

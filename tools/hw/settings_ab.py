@@ -37,8 +37,10 @@ def set_prefs(setting, arm, defaults=False):
         prefs = f.pset(prefs, key, 'boolean', value)
     with tempfile.NamedTemporaryFile('w', newline='\n', suffix='.xml', delete=False) as t:
         t.write(prefs)
-    f.adb('push', t.name, '/data/local/tmp/nj-ab-prefs.xml')
-    os.unlink(t.name)
+    try:
+        f.adb('push', t.name, '/data/local/tmp/nj-ab-prefs.xml')
+    finally:
+        os.unlink(t.name)
     f.run_as(f'cp /data/local/tmp/nj-ab-prefs.xml {path}')
     f.sh('rm -f /data/local/tmp/nj-ab-prefs.xml')
     got = f.run_as(f'cat {path}')
@@ -82,6 +84,7 @@ def run(args):
     f.take_locks(args.lock_wait)
     host = motion = None
     load_cpu = None
+    load_started = False
     try:
         f.installed_host_idle()
         f.sh('input keyevent KEYCODE_WAKEUP'); f.sh('svc power stayon true'); f.sh('wm dismiss-keyguard', check=False)
@@ -91,11 +94,12 @@ def run(args):
         f.sh('logcat -c', check=False)
         f.run_as('rm -f files/butterpollo-latency.csv files/butterpollo-latency.csv.tmp')
         host = f.start_host(tag)
-        motion = subprocess.Popen([str(f.MOTION_PROBE), f.primary_monitor()['display_name'], str(args.seconds + 40),
-                                   str(OUT / f'{tag}-motion.json'), '60', '128'],
-                                  stdout=open(OUT / f'{tag}-motion.log', 'w'), stderr=subprocess.STDOUT,
-                                  creationflags=0x08000000,
-                                  env=dict(os.environ, PATH=r'C:\msys64\ucrt64\bin;' + os.environ['PATH']))
+        with open(OUT / f'{tag}-motion.log', 'w') as motion_log:
+            motion = subprocess.Popen([str(f.MOTION_PROBE), f.primary_monitor()['display_name'], str(args.seconds + 40),
+                                       str(OUT / f'{tag}-motion.json'), '60', '128'],
+                                      stdout=motion_log, stderr=subprocess.STDOUT,
+                                      creationflags=0x08000000,
+                                      env=dict(os.environ, PATH=r'C:\msys64\ucrt64\bin;' + os.environ['PATH']))
         time.sleep(1.5)
         if motion.poll() is not None:
             raise SystemExit(f'motion probe exited {motion.returncode}')
@@ -106,6 +110,7 @@ def run(args):
         if args.load:
             loops = ' '.join('(while :; do :; done) &' for _ in range(STRESS_JOBS))
             # Detached busy loops; the stream's own threads compete with them for the CPUs.
+            load_started = True
             f.sh(f"nohup sh -c '{loops} sleep {args.seconds}; kill 0' >/dev/null 2>&1 &", check=False)
             load_cpu = check_load(STRESS_JOBS)
             f.log(f'{tag}: load verified, device CPU {load_cpu}% busy')
@@ -118,10 +123,12 @@ def run(args):
             f.log(f'close failed: {e}')
         time.sleep(4)
         f.sh(f'am force-stop {f.PACKAGE}')
-        f.sh('pkill -f "while :" ; true', check=False)
+        if load_started:
+            f.sh('pkill -f "while :" ; true', check=False)
+            load_started = False
         time.sleep(2)
         f.stop_host(host); host = None
-        motion.terminate(); motion = None
+        f.stop_process(motion); motion = None
         text = f.run_as('cat files/butterpollo-latency.csv', check=False)
         if 'frame_number' not in text:
             text = f.run_as('cat files/butterpollo-latency.csv.tmp', check=False)
@@ -130,8 +137,10 @@ def run(args):
         import shutil
         shutil.copy(f.PROFILE / 'logs' / 'butterpollo.log', OUT / f'{tag}-host.log')
     finally:
-        if motion is not None:
-            motion.terminate()
+        if load_started:
+            f.sh('pkill -f "while :" ; true', check=False)
+        f.sh(f'am force-stop {f.PACKAGE}', check=False)
+        f.stop_process(motion)
         if host is not None:
             f.stop_host(host)
         f.release_locks()

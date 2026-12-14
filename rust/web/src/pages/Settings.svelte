@@ -112,6 +112,7 @@
   const defaults: ReadonlyMap<string, Setting> = $derived(new Map(described.map((setting) => [setting.key, setting])));
   // Encoder, NVIDIA and virtual display settings follow what this PC can run.
   const values = $derived(withHostGates(currentValues(described, edits, config), session.metadata));
+  const hasCoverApiKey = $derived(Boolean(String(values.steamgriddb_api_key ?? '').trim()));
   const changes = $derived(stored ? computeChanges(defaults, edits, stored, new Set(covered)) : {});
   const presetProblem = $derived(presetNotice(has(edits, PRESET) ? edits[PRESET] : config[PRESET]));
   /** Settings the preset covers that have a value of their own, even one equal to the preset's. */
@@ -398,6 +399,7 @@
     fixed={model.fixed}
     pnp={model.pnp}
     daily={model.daily}
+    {hasCoverApiKey}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
     unavailable={inactive ? setting.hostGated?.(values) : undefined}

@@ -1,4 +1,4 @@
-import argparse, json, pathlib, subprocess, tempfile, unittest
+import argparse, io, json, pathlib, subprocess, tempfile, unittest
 from unittest import mock
 try:
     import linkspeed as ls
@@ -97,6 +97,139 @@ class LinkSpeedHarness(unittest.TestCase):
             result = ls.analyse(out)
             self.assertEqual(result['client_choices'], env)
             self.assertEqual(result['probe']['first_kbps'], 20000)
+
+    def test_host_start_closes_stdout_log_handle_in_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = pathlib.Path(directory) / 'profile'
+            (profile / 'logs').mkdir(parents=True)
+            (profile / 'logs' / 'butterpollo.log').write_text('encoder capability probe completed\n')
+            opened = []
+
+            class FakeProc:
+                pid = 1234
+
+                def poll(self):
+                    return None
+
+            def fake_popen(*args, **kwargs):
+                opened.append(kwargs['stdout'])
+                return FakeProc()
+
+            session = mock.Mock()
+            session.get.return_value = mock.Mock(ok=True)
+            with mock.patch.object(ls, 'PROFILE', profile), \
+                    mock.patch.object(ls.requests, 'Session', return_value=session), \
+                    mock.patch.object(ls.time, 'sleep', return_value=None), \
+                    mock.patch.object(ls.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
+                    mock.patch.object(ls.subprocess, 'Popen', side_effect=fake_popen):
+                host = ls.Host(directory)
+                with mock.patch.object(host, 'firewall'):
+                    host.start()
+            self.assertEqual(len(opened), 1)
+            self.assertTrue(opened[0].closed)
+
+    def test_step_channel_waits_for_completion_and_surfaces_failures(self):
+        for marker, expect_error in (('linkshape: rate 15\nSHAPE_DONE:0\n', None),
+                                     ('tc failed\nSHAPE_DONE:2\n', 'exited 2')):
+            with self.subTest(marker=marker.strip()):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = pathlib.Path(directory)
+                    profile = root / 'profile'
+                    (profile / 'record').mkdir(parents=True)
+                    (profile / 'logs').mkdir(parents=True)
+                    log_path = profile / 'logs' / 'butterpollo.log'
+                    log_path.write_text('')
+                    work = root / 'work'
+                    work.mkdir()
+
+                    host = mock.Mock(web='https://h:1', log=log_path, client_uuid='u')
+                    admin = mock.Mock()
+                    spec = dict(ls.arms()['r50-hevc-hi'], name='step-test', seconds=1, steps=[(0, 15)])
+
+                    sampler_instance = mock.Mock()
+                    sampler_instance.first_live = 0.0
+                    sampler_instance.stop_flag = ls.threading.Event()
+
+                    class FakeStdin(io.StringIO):
+                        def __init__(self, event):
+                            super().__init__()
+                            self.event = event
+                            self.written = []
+
+                        def write(self, s):
+                            self.written.append(s)
+                            return super().write(s)
+
+                        def flush(self):
+                            super().flush()
+                            self.event.set()
+
+                    class FakeStdout:
+                        def __init__(self, text, done):
+                            self._lines = iter(text.splitlines(keepends=True))
+                            self.done = done
+                            self.closed = False
+
+                        def __iter__(self):
+                            return self
+
+                        def __next__(self):
+                            try:
+                                line = next(self._lines)
+                            except StopIteration:
+                                self.done.set()
+                                raise
+                            if line.startswith('SHAPE_DONE:'):
+                                self.done.set()
+                            return line
+
+                        def close(self):
+                            self.closed = True
+
+                    step_sent = ls.threading.Event()
+                    step_done = ls.threading.Event()
+                    channel = mock.Mock()
+                    channel.stdin = FakeStdin(step_sent)
+                    channel.stdout = FakeStdout(marker, step_done)
+
+                    client = mock.Mock()
+                    client.poll.return_value = None
+
+                    def fake_communicate(timeout=None):
+                        (profile / 'record' / 'host-1.csv').write_text('footer\n')
+                        self.assertTrue(step_sent.wait(timeout=2), 'stepper never sent step command')
+                        self.assertTrue(step_done.wait(timeout=2), 'stepper never read SHAPE_DONE')
+                        return ('ok', '')
+
+                    client.communicate.side_effect = fake_communicate
+
+                    with mock.patch.object(ls, 'PROFILE', profile), \
+                            mock.patch.object(ls, 'Sampler', return_value=sampler_instance), \
+                            mock.patch.object(ls, 'shape'), \
+                            mock.patch.object(ls, 'start_client', return_value=client), \
+                            mock.patch.object(ls.subprocess, 'Popen', return_value=channel) as popen, \
+                            mock.patch.object(ls.subprocess, 'run'), \
+                            mock.patch.object(ls.tr, 'has_footer', return_value=True), \
+                            mock.patch.object(ls, 'analyse', return_value={'passed': True}), \
+                            mock.patch.object(ls.time, 'sleep', return_value=None):
+                        if expect_error is None:
+                            res = ls.run_arm(spec, host, work, admin)
+                            self.assertEqual(res, {'passed': True})
+                            issued = json.loads((work / spec['name'] / 'spec.json').read_text())['steps_issued']
+                            self.assertEqual(len(issued), 1)
+                            self.assertEqual(issued[0]['rate'], 15)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, expect_error):
+                                ls.run_arm(spec, host, work, admin)
+
+                    self.assertEqual(popen.call_args.kwargs['stdout'], ls.subprocess.PIPE)
+                    self.assertEqual(popen.call_args.kwargs['stderr'], ls.subprocess.STDOUT)
+                    self.assertIn('SHAPE_DONE:', ''.join(channel.stdin.written))
+                    self.assertTrue(channel.stdin.closed)
+                    self.assertTrue(channel.stdout.closed)
+                    channel.wait.assert_called_once_with(timeout=10)
+                    self.assertTrue(sampler_instance.stop_flag.is_set())
+                    sampler_instance.join.assert_called_once_with(timeout=5)
 
 
 class LinkSpeedClient(unittest.TestCase):

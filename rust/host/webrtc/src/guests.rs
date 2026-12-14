@@ -87,6 +87,9 @@ pub struct Owner {
     pub session: Weak<Session>,
     /// The address the host listens on, for [`crate::network::media_address`].
     pub bind: IpAddr,
+    /// True when the owner watches over a networked WebRTC transport (adding 1 egress stream to
+    /// the host's uplink); false for a PC-owned guest room that captures and encodes locally.
+    pub networked_owner: bool,
 }
 
 /// Why the host ended a guest's stream.
@@ -691,7 +694,9 @@ impl Guests {
             // replacement is net-zero streams, and admission runs BEFORE the old seat is evicted,
             // so a rejoin refused here (over budget) keeps the seat it already had.
             if uplink_kbps > 0 {
-                let streams = inner.joined.len() as u64 + 2 - u64::from(replaced.is_some());
+                let owner_streams = u64::from(owner.networked_owner);
+                let new_guest = u64::from(replaced.is_none());
+                let streams = inner.joined.len() as u64 + owner_streams + new_guest;
                 let encode = u64::from(owner.spec.video.bitrate_kbps);
                 if crate::bwe::aggregate_egress_kbps(owner.spec.video.bitrate_kbps, streams as u32)
                     > uplink_kbps

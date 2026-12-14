@@ -26,6 +26,7 @@
     daily,
     fixed,
     pnp,
+    hasCoverApiKey,
   }: {
     setting: Setting;
     /** The effective value, normalised for the control. */
@@ -68,13 +69,21 @@
       onchange: (value: ConfigValue) => void;
       oninvalid: (text: string | null) => void;
     };
+    hasCoverApiKey?: boolean;
   } = $props();
 
   const uid = $props.id();
   const id = `${uid}-control`;
   const kind = $derived(setting.control.kind);
   /** Controls with several fields get a group named by the label instead of a label element. */
-  const grouped = $derived(kind === 'list' || kind === 'flags' || kind === 'commands' || kind === 'server-commands' || kind === 'folders');
+  const grouped = $derived(
+    kind === 'list' ||
+      kind === 'flags' ||
+      kind === 'commands' ||
+      kind === 'server-commands' ||
+      kind === 'folders' ||
+      kind === 'rom-profiles',
+  );
   /** Wide controls (and paths with their folder browser) go under the text instead of in the control column. */
   const full = $derived(grouped || kind === 'json' || (setting.control.kind === 'text' && !!setting.control.browse));
   const fixedShown = $derived(
@@ -134,6 +143,7 @@
           {oninvalid}
           {daily}
           {pnp}
+          {hasCoverApiKey}
           describedby={setting.description ? `${uid}-description` : undefined}
         />
       {/if}

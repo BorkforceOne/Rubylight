@@ -181,6 +181,67 @@ export function exitPointerLock(doc: Document | undefined = typeof document === 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
 type Size = { width: number; height: number };
+export type RectBox = { left: number; top: number; width: number; height: number };
+
+/**
+ * Caches an element's `getBoundingClientRect()` across high-frequency `pointermove` and
+ * cursor-position updates, invalidating on resize, scroll, fullscreen, or style changes.
+ */
+export class CachedRect {
+  private el: Element | null = null;
+  private cached: RectBox | null = null;
+  private stopObs: (() => void) | null = null;
+
+  setElement(el: Element | undefined | null) {
+    if (el === this.el) return;
+    this.disconnect();
+    this.el = el ?? null;
+    this.cached = null;
+    if (!el || typeof window === 'undefined') return;
+    const invalidate = () => {
+      this.cached = null;
+    };
+    window.addEventListener('resize', invalidate, { passive: true });
+    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+    const doc = typeof document === 'undefined' ? null : document;
+    doc?.addEventListener('fullscreenchange', invalidate);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(invalidate) : null;
+    ro?.observe(el);
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(invalidate) : null;
+    mo?.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+    this.stopObs = () => {
+      window.removeEventListener('resize', invalidate);
+      window.removeEventListener('scroll', invalidate, { capture: true });
+      doc?.removeEventListener('fullscreenchange', invalidate);
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }
+
+  invalidate() {
+    this.cached = null;
+  }
+
+  read(): RectBox | null {
+    if (!this.el) return null;
+    if (this.cached) return this.cached;
+    const rect = this.el.getBoundingClientRect();
+    const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    if (box.width > 0 && box.height > 0) this.cached = box;
+    return box;
+  }
+
+  destroy() {
+    this.disconnect();
+    this.el = null;
+    this.cached = null;
+  }
+
+  private disconnect() {
+    this.stopObs?.();
+    this.stopObs = null;
+  }
+}
 
 /**
  * The part of the video that is the picture. AMD encodes AV1 at sizes like 1920×1080 padded (as

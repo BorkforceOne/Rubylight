@@ -519,6 +519,51 @@ fn av1_frames_keep_their_buffer_when_delimiters_go() {
 }
 
 #[test]
+fn av1_frame_data_share_strips_leading_and_middle_delimiters_and_rejects_malformed() {
+    let keyframe = av1_frame(true, 300);
+    let shared_lead = FrameData::Owned(keyframe.clone())
+        .share(VideoCodec::Av1)
+        .unwrap();
+    assert_eq!(&*shared_lead, &keyframe[2..]);
+
+    let plain = obu(6, &filler(200, 1));
+    let multi_lead = [TD.to_vec(), TD.to_vec(), plain.clone()].concat();
+    assert_eq!(
+        &*FrameData::Owned(multi_lead).share(VideoCodec::Av1).unwrap(),
+        plain.as_slice()
+    );
+    assert_eq!(
+        &*FrameData::Owned(plain.clone())
+            .share(VideoCodec::Av1)
+            .unwrap(),
+        plain.as_slice()
+    );
+    assert!(
+        FrameData::Owned(TD.to_vec())
+            .share(VideoCodec::Av1)
+            .unwrap()
+            .is_empty()
+    );
+
+    let two = [plain.clone(), TD.to_vec(), plain.clone()].concat();
+    assert_eq!(
+        &*FrameData::Owned(two).share(VideoCodec::Av1).unwrap(),
+        [plain.clone(), plain].concat().as_slice()
+    );
+
+    assert!(
+        FrameData::Owned(vec![0x32, 0x40, 1, 2])
+            .share(VideoCodec::Av1)
+            .is_err()
+    );
+    assert!(
+        FrameData::Owned(vec![0x80, 0])
+            .share(VideoCodec::Av1)
+            .is_err()
+    );
+}
+
+#[test]
 fn multi_frame_drain_reports_each_emitted_frames_wire_bytes_to_the_pacer() {
     let mut link = Link::connected(spec(VideoCodec::H264, false));
     // Queue a tiny delta frame F1 and a huge keyframe F2 back-to-back before `advance()`,

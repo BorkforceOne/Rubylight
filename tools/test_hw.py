@@ -1,4 +1,4 @@
-import contextlib, io, pathlib, re, sys, tempfile, textwrap, unittest
+import argparse, contextlib, io, pathlib, re, subprocess, sys, tempfile, textwrap, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'hw'))
@@ -401,6 +401,217 @@ class Batch(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('[e2e-hevc]', out.getvalue())
         self.assertIn('PENDING  encoder-focus-ab', out.getvalue())
+
+
+class AbScriptsCleanup(unittest.TestCase):
+    def test_stop_process_terminates_waits_and_kills_on_timeout(self):
+        import fec_wifi_ab
+
+        clean = mock.Mock()
+        clean.poll.return_value = None
+        clean.wait.return_value = 0
+        fec_wifi_ab.stop_process(clean)
+        clean.terminate.assert_called_once_with()
+        clean.kill.assert_not_called()
+        clean.wait.assert_called_once_with(timeout=5)
+
+        hung = mock.Mock()
+        hung.poll.return_value = None
+        hung.wait.side_effect = [subprocess.TimeoutExpired('p', 5), 0]
+        fec_wifi_ab.stop_process(hung)
+        hung.terminate.assert_called_once_with()
+        hung.kill.assert_called_once_with()
+        self.assertEqual(hung.wait.call_count, 2)
+        fec_wifi_ab.stop_process(None)
+
+    def test_temp_files_are_unlinked_when_adb_push_fails(self):
+        import fec_wifi_ab, settings_ab, smoothest_ab
+
+        pushed = []
+
+        def failing_adb(*args, **kwargs):
+            if args and args[0] == 'push':
+                pushed.append(pathlib.Path(args[1]))
+                raise SystemExit('adb push failed')
+            return ''
+
+        with mock.patch.object(fec_wifi_ab, 'run_as', return_value='<map>\n</map>\n'), \
+                mock.patch.object(fec_wifi_ab, 'adb', side_effect=failing_adb):
+            with self.assertRaises(SystemExit):
+                fec_wifi_ab.set_prefs('auto', 50000)
+            with self.assertRaises(SystemExit):
+                settings_ab.set_prefs('fps', 'on', False)
+            with self.assertRaises(SystemExit):
+                smoothest_ab.set_prefs('on')
+
+        self.assertEqual(len(pushed), 3)
+        for temp in pushed:
+            self.assertFalse(temp.exists(), f'leaked temporary file {temp}')
+
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            profile = root / 'profile'
+            with mock.patch.object(fec_wifi_ab, 'PROFILE', profile), \
+                    mock.patch.object(fec_wifi_ab, 'sh'), \
+                    mock.patch.object(fec_wifi_ab, 'run_as', side_effect=['[]', '{"certificate_pem": "PEM"}']), \
+                    mock.patch.object(fec_wifi_ab, 'write_profile'), \
+                    mock.patch.object(fec_wifi_ab, 'profile_server_pem', return_value='SRV'), \
+                    mock.patch.object(fec_wifi_ab, 'adb', side_effect=failing_adb):
+                with self.assertRaises(SystemExit):
+                    fec_wifi_ab.setup_store(argparse.Namespace(computer='njrf', force=True))
+                # setup_store raises earlier on empty hosts; verify temp unlink when hosts exist:
+                with mock.patch.object(fec_wifi_ab, 'run_as',
+                                       side_effect=['[{"name":"njrf","unique_id":"U1"}]', '{"certificate_pem": "PEM"}']):
+                    with self.assertRaises(SystemExit):
+                        fec_wifi_ab.setup_store(argparse.Namespace(computer='njrf', force=True))
+        self.assertEqual(len(pushed), 4)
+        self.assertFalse(pushed[-1].exists())
+
+    def test_settings_ab_kills_load_loops_closes_log_and_stops_motion_on_failure(self):
+        import fec_wifi_ab, settings_ab
+
+        with tempfile.TemporaryDirectory() as d:
+            out_dir = pathlib.Path(d) / 'out'
+            sh_calls = []
+            opened_handles = []
+            motion = mock.Mock()
+            motion.poll.return_value = None
+            motion.wait.return_value = 0
+
+            def fake_popen(*args, **kwargs):
+                opened_handles.append(kwargs['stdout'])
+                return motion
+
+            args = argparse.Namespace(setting='fps', arm='on', load=True, defaults=False, rep=1,
+                                      lock_wait=1, apk=pathlib.Path('app.apk'), seconds=10)
+            with mock.patch.object(settings_ab, 'OUT', out_dir), \
+                    mock.patch.object(fec_wifi_ab, 'installed_host_idle'), \
+                    mock.patch.object(fec_wifi_ab, 'take_locks'), \
+                    mock.patch.object(fec_wifi_ab, 'release_locks') as release_locks, \
+                    mock.patch.object(fec_wifi_ab, 'start_host', return_value='HOST'), \
+                    mock.patch.object(fec_wifi_ab, 'stop_host') as stop_host, \
+                    mock.patch.object(fec_wifi_ab, 'primary_monitor', return_value={'display_name': '\\\\.\\DISPLAY1'}), \
+                    mock.patch.object(fec_wifi_ab, 'sh', side_effect=lambda cmd, **kw: sh_calls.append(cmd) or ''), \
+                    mock.patch.object(fec_wifi_ab, 'adb'), \
+                    mock.patch.object(fec_wifi_ab, 'run_as', return_value=''), \
+                    mock.patch.object(fec_wifi_ab, 'log'), \
+                    mock.patch.object(settings_ab, 'set_prefs'), \
+                    mock.patch.object(settings_ab, 'check_load', side_effect=SystemExit('load failed')), \
+                    mock.patch.object(settings_ab.subprocess, 'Popen', side_effect=fake_popen), \
+                    mock.patch.object(settings_ab.time, 'sleep', return_value=None):
+                with self.assertRaisesRegex(SystemExit, 'load failed'):
+                    settings_ab.run(args)
+
+            self.assertEqual(len(opened_handles), 1)
+            self.assertTrue(opened_handles[0].closed)
+            self.assertIn('pkill -f "while :" ; true', sh_calls)
+            motion.terminate.assert_called_once_with()
+            motion.wait.assert_called_once_with(timeout=5)
+            stop_host.assert_called_once_with('HOST')
+            release_locks.assert_called_once_with()
+
+    def test_host_gone_closes_handle_and_waits_for_logcat_before_reading(self):
+        import fec_wifi_ab, host_gone
+
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            out_dir = root / 'out'
+            profile = root / 'profile'
+            (profile / 'logs').mkdir(parents=True)
+            (profile / 'logs' / 'butterpollo.log').write_text('host log')
+            opened_handles = []
+            logcat = mock.Mock()
+            logcat.poll.return_value = None
+            logcat_path = out_dir / 'kill-1-logcat.txt'
+
+            def fake_popen(*args, **kwargs):
+                opened_handles.append(kwargs['stdout'])
+                return logcat
+
+            def flush_on_wait(timeout=None):
+                logcat_path.write_text('FLUSHED_LOGCAT\n', encoding='utf-8')
+                return 0
+
+            logcat.wait.side_effect = flush_on_wait
+            seen_texts = []
+
+            args = argparse.Namespace(event='kill', hold=0, warmup=0, watch=0, rep=1, tag='kill-1',
+                                      lock_wait=1, apk=None, computer='njrf')
+            with mock.patch.object(host_gone, 'OUT', out_dir), \
+                    mock.patch.object(fec_wifi_ab, 'PROFILE', profile), \
+                    mock.patch.object(fec_wifi_ab, 'installed_host_idle'), \
+                    mock.patch.object(fec_wifi_ab, 'take_locks'), \
+                    mock.patch.object(fec_wifi_ab, 'release_locks'), \
+                    mock.patch.object(fec_wifi_ab, 'start_host', return_value='HOST'), \
+                    mock.patch.object(fec_wifi_ab, 'stop_host'), \
+                    mock.patch.object(fec_wifi_ab, 'sh', return_value=''), \
+                    mock.patch.object(fec_wifi_ab, 'adb', return_value=b'png'), \
+                    mock.patch.object(host_gone, 'set_prefs'), \
+                    mock.patch.object(host_gone, 'focus', return_value='com.limelight.Game'), \
+                    mock.patch.object(host_gone, 'device_time_offset', return_value=0.0), \
+                    mock.patch.object(host_gone, 'host_pid', return_value=999), \
+                    mock.patch.object(host_gone.subprocess, 'Popen', side_effect=fake_popen), \
+                    mock.patch.object(host_gone.subprocess, 'run'), \
+                    mock.patch.object(host_gone, 'analyse', side_effect=lambda t, *a: seen_texts.append(t) or ({}, [])), \
+                    mock.patch.object(host_gone, 'verdict', return_value=True), \
+                    mock.patch.object(host_gone.time, 'sleep', return_value=None), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                host_gone.run(args)
+
+            self.assertEqual(len(opened_handles), 1)
+            self.assertTrue(opened_handles[0].closed)
+            logcat.terminate.assert_called_once_with()
+            logcat.wait.assert_called_once_with(timeout=5)
+            self.assertEqual(seen_texts, ['FLUSHED_LOGCAT\n'])
+
+    def test_fec_wifi_and_smoothest_close_log_handles_and_stop_motion(self):
+        import fec_wifi_ab, smoothest_ab
+
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            out_dir = root / 'out'
+            profile = root / 'profile'
+            (profile / 'logs').mkdir(parents=True)
+            (profile / 'sunshine.conf').write_text('output_name = old\n')
+            host_handles = []
+            proc = mock.Mock()
+            proc.poll.return_value = None
+
+            with mock.patch.object(fec_wifi_ab, 'OUT', out_dir), \
+                    mock.patch.object(fec_wifi_ab, 'PROFILE', profile), \
+                    mock.patch.object(fec_wifi_ab, 'our_hosts', return_value=[]), \
+                    mock.patch.object(fec_wifi_ab, 'primary_monitor', return_value={'device_id': 'DEV1', 'display_name': 'D1'}), \
+                    mock.patch.object(fec_wifi_ab.subprocess, 'Popen',
+                                      side_effect=lambda *a, **kw: host_handles.append(kw['stdout']) or proc), \
+                    mock.patch.object(fec_wifi_ab.time, 'sleep', return_value=None):
+                self.assertIs(fec_wifi_ab.start_host('t1'), proc)
+            self.assertTrue(host_handles[0].closed)
+
+            motion_handles = []
+            motion = mock.Mock()
+            motion.poll.return_value = None
+            motion.wait.return_value = 0
+            args = argparse.Namespace(arm='on', pacing='smooth', rep=1, lock_wait=1, apk=pathlib.Path('app.apk'), seconds=10)
+            with mock.patch.object(smoothest_ab, 'OUT', out_dir), \
+                    mock.patch.object(fec_wifi_ab, 'installed_host_idle'), \
+                    mock.patch.object(fec_wifi_ab, 'take_locks'), \
+                    mock.patch.object(fec_wifi_ab, 'release_locks'), \
+                    mock.patch.object(fec_wifi_ab, 'start_host', return_value='HOST'), \
+                    mock.patch.object(fec_wifi_ab, 'stop_host'), \
+                    mock.patch.object(fec_wifi_ab, 'primary_monitor', return_value={'display_name': 'D1'}), \
+                    mock.patch.object(fec_wifi_ab, 'sh', side_effect=['', '', '', '', SystemExit('mid abort'), '']), \
+                    mock.patch.object(fec_wifi_ab, 'adb'), \
+                    mock.patch.object(fec_wifi_ab, 'run_as', return_value=''), \
+                    mock.patch.object(fec_wifi_ab, 'log'), \
+                    mock.patch.object(smoothest_ab, 'set_prefs'), \
+                    mock.patch.object(smoothest_ab.subprocess, 'Popen',
+                                      side_effect=lambda *a, **kw: motion_handles.append(kw['stdout']) or motion), \
+                    mock.patch.object(smoothest_ab.time, 'sleep', return_value=None):
+                with self.assertRaises(SystemExit):
+                    smoothest_ab.run(args)
+            self.assertTrue(motion_handles[0].closed)
+            motion.terminate.assert_called_once_with()
+            motion.wait.assert_called_once_with(timeout=5)
 
 
 if __name__ == '__main__':

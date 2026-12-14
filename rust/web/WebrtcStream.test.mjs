@@ -171,11 +171,78 @@ test('the element is placed while padded, follows its size, and is left alone ot
   assert.equal(listeners.size, 0);
 });
 
-test('every page that shows a stream crops the padding and maps the pointer to the picture', () => {
+test('every page that shows a stream crops the padding and maps the pointer to the picture using cached rects', () => {
   for (const file of ['./src/play/Play.svelte', './src/pages/Stream.svelte', './src/guest/Guest.svelte']) {
     const page = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.match(page, /cropPadding\(video, /, file);
-    assert.match(page, /video\.getBoundingClientRect\(\), size, shown\)/, file);
+    assert.match(page, /positionMessage\(event\.clientX, event\.clientY, box, size, shown\)/, file);
+    assert.doesNotMatch(page, /video\.getBoundingClientRect\(\)/, file);
+  }
+});
+
+test('CachedRect reuses measured bounds across reads and invalidates on resize, scroll, and fullscreenchange', () => {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const prevDoc = globalThis.document;
+  const prevAdd = globalThis.window.addEventListener.bind(globalThis.window);
+  const prevRem = globalThis.window.removeEventListener.bind(globalThis.window);
+  globalThis.window.addEventListener = (type, fn, opts) => {
+    listeners.set(type, fn);
+    prevAdd(type, fn, opts);
+  };
+  globalThis.window.removeEventListener = (type, fn, opts) => {
+    listeners.delete(type);
+    prevRem(type, fn, opts);
+  };
+  globalThis.document = {
+    addEventListener: (type, fn) => docListeners.set(type, fn),
+    removeEventListener: (type) => docListeners.delete(type),
+  };
+  try {
+    let calls = 0;
+    let rect = { left: 10, top: 20, width: 1280, height: 720 };
+    const el = {
+      getBoundingClientRect() {
+        calls++;
+        return rect;
+      },
+    };
+    const cache = new input.CachedRect();
+    cache.setElement(el);
+    assert.deepEqual(cache.read(), rect);
+    assert.deepEqual(cache.read(), rect);
+    assert.equal(calls, 1, 'repeated reads do not reflow');
+
+    rect = { left: 0, top: 50, width: 1920, height: 1080 };
+    listeners.get('resize')();
+    assert.deepEqual(cache.read(), rect);
+    assert.equal(calls, 2);
+
+    rect = { left: 0, top: 10, width: 1920, height: 1080 };
+    listeners.get('scroll')();
+    assert.deepEqual(cache.read(), rect);
+    assert.equal(calls, 3);
+
+    rect = { left: 0, top: 0, width: 2560, height: 1440 };
+    docListeners.get('fullscreenchange')();
+    assert.deepEqual(cache.read(), rect);
+    assert.equal(calls, 4);
+
+    // A hidden 0x0 element is not cached permanently before layout settles.
+    cache.invalidate();
+    rect = { left: 0, top: 0, width: 0, height: 0 };
+    assert.deepEqual(cache.read(), rect);
+    rect = { left: 5, top: 5, width: 800, height: 600 };
+    assert.deepEqual(cache.read(), rect);
+    assert.equal(calls, 6);
+
+    cache.destroy();
+    assert.equal(listeners.size, 0);
+    assert.equal(docListeners.size, 0);
+  } finally {
+    globalThis.window.addEventListener = prevAdd;
+    globalThis.window.removeEventListener = prevRem;
+    globalThis.document = prevDoc;
   }
 });
 

@@ -703,6 +703,7 @@ pub(crate) fn start(
             input,
             session: Arc::downgrade(&session),
             bind: media.bind(),
+            networked_owner: false,
         },
     );
     rt.guests
@@ -874,6 +875,7 @@ mod tests {
                 input: input::InputHandle::probe().0,
                 session: Arc::downgrade(&session),
                 bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                networked_owner: false,
             },
         );
         let room = GuestRoom {

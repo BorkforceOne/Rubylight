@@ -752,3 +752,22 @@ test('Guest.svelte schedules rAF before pollPads with error isolation and clears
   );
   assert.match(blurredBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);
 });
+
+test('Pads.poll detects numeric field changes without JSON.stringify', () => {
+  const gamepadSrc = readFileSync(new URL('./src/lib/webrtc/gamepad.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(gamepadSrc, /JSON\.stringify/);
+
+  const pads = new gamepad.Pads();
+  assert.equal(pads.poll([pad()], 0).gamepad.length, 1);
+  // -0 vs 0 and NaN axes do not trigger spurious sends before keepalive.
+  assert.equal(pads.poll([pad({ axes: [-0, 0, 0, 0] })], 50).gamepad.length, 0);
+  const nanPad = pad({ axes: [NaN, 0, 0, 0] });
+  assert.equal(pads.poll([nanPad], 60).gamepad.length, 1);
+  assert.equal(pads.poll([nanPad], 80).gamepad.length, 0);
+  // Trigger value change without button press still emits.
+  const buttons = pad().buttons;
+  buttons[7] = { pressed: false, value: 0.4 };
+  const trig = pads.poll([pad({ buttons, axes: [NaN, 0, 0, 0] })], 100);
+  assert.equal(trig.gamepad.length, 1);
+  assert.equal(trig.gamepad[0].rightTrigger, 0.4);
+});
