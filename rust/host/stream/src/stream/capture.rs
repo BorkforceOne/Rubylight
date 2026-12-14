@@ -387,28 +387,12 @@ impl<T> Latest<T> {
     pub(super) fn trace_source_id(&self) -> u64 {
         self.trace_source_id
     }
-    /// Whether `image` only extends the focus window's picture
-    /// (`Freshness::extends_picture`), read with the capture it belongs to:
-    /// `None` once a later capture replaced it.
-    pub(super) fn extends_capture(&self, image: &Arc<T>) -> Option<bool> {
-        let state = self.state.lock().unwrap();
-        state
-            .image
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, image))
-            .then(|| state.cadence.extends_picture())
-    }
-    /// The pacing fields the encode thread reads each frame, in one read of
-    /// the state: taking them through separate locks let a publication land
-    /// between two of them, and each lock was work on the encode thread's
-    /// every frame.
-    pub(super) fn pacing_snapshot(&self) -> PacingSnapshot {
-        let state = self.state.lock().unwrap();
+    fn snapshot_locked(state: &State<T>, origin: Instant) -> PacingSnapshot {
         PacingSnapshot {
             picture_start: state
                 .cadence
                 .picture_start()
-                .map(|nanos| self.origin + std::time::Duration::from_nanos(nanos)),
+                .map(|nanos| origin + std::time::Duration::from_nanos(nanos)),
             late_picture_interval: state
                 .cadence
                 .late_picture_interval()
@@ -431,6 +415,38 @@ impl<T> Latest<T> {
                 .median_interval()
                 .map(std::time::Duration::from_nanos),
         }
+    }
+    /// Whether `image` only extends the focus window's picture
+    /// (`Freshness::extends_picture`), read with the capture it belongs to:
+    /// `None` once a later capture replaced it.
+    pub(super) fn extends_capture(&self, image: &Arc<T>) -> Option<bool> {
+        let state = self.state.lock().unwrap();
+        state
+            .image
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, image))
+            .then(|| state.cadence.extends_picture())
+    }
+    /// Reads both [`Self::extends_capture`] for `image` and the cadence
+    /// [`PacingSnapshot`] under a single lock acquisition on the video loop.
+    pub(super) fn pacing_snapshot_for(&self, image: &Arc<T>) -> (Option<bool>, PacingSnapshot) {
+        let state = self.state.lock().unwrap();
+        let extends = state
+            .image
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, image))
+            .then(|| state.cadence.extends_picture());
+        let snapshot = Self::snapshot_locked(&state, self.origin);
+        (extends, snapshot)
+    }
+    /// The pacing fields the encode thread reads each frame, in one read of
+    /// the state: taking them through separate locks let a publication land
+    /// between two of them, and each lock was work on the encode thread's
+    /// every frame.
+    #[cfg(test)]
+    pub(super) fn pacing_snapshot(&self) -> PacingSnapshot {
+        let state = self.state.lock().unwrap();
+        Self::snapshot_locked(&state, self.origin)
     }
     pub(super) fn fail(&self, error: String) -> Result<()> {
         let mut state = self.state.lock().unwrap();

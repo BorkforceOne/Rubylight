@@ -357,7 +357,20 @@ pub fn arm_owner(h: &HostShared) {
     }
 }
 
-/// Copies a frame's encoded pictures to the DVR worker while armed; one relaxed load when not.
+pub(crate) fn tap_unit(
+    unit: butterpollo_win_graphics::encoder::Unit,
+) -> butterpollo_session::session::dvr_tap::TapUnit {
+    use butterpollo_session::session::dvr_tap::TapUnit;
+    use butterpollo_win_graphics::encoder::Unit;
+    match unit {
+        Unit::Whole => TapUnit::Whole,
+        Unit::Slice { index } => TapUnit::Slice(index),
+        Unit::Last { index } => TapUnit::Last(index),
+    }
+}
+
+/// Copies a frame's encoded pictures to the DVR worker while armed (used for
+/// PyroWave/WebRTC paths that still own or share the payload elsewhere); one relaxed load when not.
 #[inline]
 pub(crate) fn tap_video(s: &Session, output: &[butterpollo_win_graphics::encoder::Encoded]) {
     if !s.dvr.is_armed() {
@@ -368,22 +381,113 @@ pub(crate) fn tap_video(s: &Session, output: &[butterpollo_win_graphics::encoder
 
 #[cold]
 fn tap_video_armed(s: &Session, output: &[butterpollo_win_graphics::encoder::Encoded]) {
-    use butterpollo_session::session::dvr_tap::TapUnit;
-    use butterpollo_win_graphics::encoder::Unit;
     let hdr = s.hdr_active.load(Ordering::Relaxed);
     let now = Instant::now();
     for frame in output {
-        s.dvr.video(
+        let _ = s.dvr.video(
             frame.bytes.clone(),
-            match frame.unit {
-                Unit::Whole => TapUnit::Whole,
-                Unit::Slice { index } => TapUnit::Slice(index),
-                Unit::Last { index } => TapUnit::Last(index),
-            },
+            tap_unit(frame.unit),
             frame.idr,
             frame.presentation.unwrap_or(now),
             hdr,
         );
+    }
+}
+
+/// Moves `bytes` from an already-packetized video frame (or slice) into the DVR
+/// worker while armed, or returns unused buffers to the encoder frame pool.
+#[inline]
+pub(crate) fn tap_frame_owned(
+    s: &Session,
+    bytes: Vec<u8>,
+    unit: butterpollo_session::session::dvr_tap::TapUnit,
+    idr: bool,
+    presentation: Option<Instant>,
+) {
+    if !s.dvr.is_armed() {
+        butterpollo_win_graphics::frame_pool::give(bytes);
+        return;
+    }
+    tap_frame_owned_armed(s, bytes, unit, idr, presentation);
+}
+
+/// Moves `frame.bytes` from an already-packetized whole frame into the DVR
+/// worker while armed (leaving an empty `Vec` so `Encoded::drop` is a no-op).
+#[inline]
+pub(crate) fn tap_encoded_owned(
+    s: &Session,
+    frame: &mut butterpollo_win_graphics::encoder::Encoded,
+) {
+    if !s.dvr.is_armed() {
+        return;
+    }
+    let bytes = std::mem::take(&mut frame.bytes);
+    tap_frame_owned_armed(
+        s,
+        bytes,
+        tap_unit(frame.unit),
+        frame.idr,
+        frame.presentation,
+    );
+}
+
+/// Moves a streamed frame's piece buffers into the DVR worker in slice order
+/// while armed (with zero copy), or hands them back to `frame_pool::give`.
+/// Returns the emptied outer `Vec<Vec<u8>>` allocation for `StreamedFrame` reuse.
+pub(crate) fn tap_streamed_pieces_or_recycle(
+    s: &Session,
+    streamed: butterpollo_media_policy::packet::StreamedFrame,
+    mut overflow: Vec<Vec<u8>>,
+    presentation: Option<Instant>,
+) -> Vec<Vec<u8>> {
+    let mut pieces = streamed.take_pieces();
+    if !s.dvr.is_armed() {
+        for buf in pieces.drain(..).chain(overflow.drain(..)) {
+            butterpollo_win_graphics::frame_pool::give(buf);
+        }
+        return pieces;
+    }
+    tap_streamed_pieces_armed(s, &mut pieces, &mut overflow, presentation);
+    pieces
+}
+
+#[cold]
+fn tap_frame_owned_armed(
+    s: &Session,
+    bytes: Vec<u8>,
+    unit: butterpollo_session::session::dvr_tap::TapUnit,
+    idr: bool,
+    presentation: Option<Instant>,
+) {
+    let hdr = s.hdr_active.load(Ordering::Relaxed);
+    if let Some(unused) = s.dvr.video(
+        bytes,
+        unit,
+        idr,
+        presentation.unwrap_or_else(Instant::now),
+        hdr,
+    ) {
+        butterpollo_win_graphics::frame_pool::give(unused);
+    }
+}
+
+#[cold]
+fn tap_streamed_pieces_armed(
+    s: &Session,
+    pieces: &mut Vec<Vec<u8>>,
+    overflow: &mut Vec<Vec<u8>>,
+    presentation: Option<Instant>,
+) {
+    use butterpollo_session::session::dvr_tap::TapUnit;
+    let total = pieces.len() + overflow.len();
+    let at = presentation.unwrap_or_else(Instant::now);
+    for (index, buf) in pieces.drain(..).chain(overflow.drain(..)).enumerate() {
+        let unit = if index + 1 == total {
+            TapUnit::Last(index as u32)
+        } else {
+            TapUnit::Slice(index as u32)
+        };
+        tap_frame_owned_armed(s, buf, unit, false, Some(at));
     }
 }
 

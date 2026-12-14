@@ -49,6 +49,7 @@ fn a_failed_block_abandons_a_frame_handed_over_block_by_block() {
         let handed = slot.hand_over(blocks, |block| Prepared {
             blocks: vec![block],
             peer: "127.0.0.1:12345".parse().unwrap(),
+            packet_size: 1392,
             claimed: now,
             processing: 0,
             latency: 0,

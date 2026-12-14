@@ -47,6 +47,7 @@ pub(super) struct Worker {
     info: StreamInfo,
     ring: Ring,
     slices: Reassembler,
+    recycled: Vec<Vec<u8>>,
     cadence: KeyframeCadence,
     /// The first Opus packet's sample position and time; later packets follow its clock.
     audio_anchor: Option<(u64, u64)>,
@@ -104,6 +105,7 @@ impl Worker {
             },
             ring: Ring::new(limits),
             slices: Reassembler::default(),
+            recycled: Vec::new(),
             cadence: KeyframeCadence::new(cadence::gop(cadence::GOP_SECS)),
             audio_anchor: None,
             channels,
@@ -175,7 +177,8 @@ impl Worker {
                         self.video_drops_seen = self.video_drops_seen.saturating_add(gap);
                     }
                     self.expected_video_seq = seq.wrapping_add(1);
-                    self.slices.reset();
+                    self.slices.reset_recycling(&mut self.recycled);
+                    self.drain_recycled();
                     self.discontinuity(Instant::now());
                 } else {
                     self.expected_video_seq = seq.wrapping_add(1);
@@ -186,7 +189,10 @@ impl Worker {
                     TapUnit::Last(index) => UnitKind::Last { index },
                 };
                 let pts_us = self.pts(at);
-                let frame = self.slices.push(kind, idr, pts_us, bytes);
+                let frame =
+                    self.slices
+                        .push_recycling(kind, idr, pts_us, bytes, &mut self.recycled);
+                self.drain_recycled();
                 if self.slices.take_discontinuity() {
                     self.discontinuity(Instant::now());
                 }
@@ -307,8 +313,18 @@ impl Worker {
                 }
             }
         }
-        if let Pushed::AwaitingKeyframe = self.ring.push_video(&self.info, frame) {
+        if let Pushed::AwaitingKeyframe =
+            self.ring
+                .push_video_recycling(&self.info, frame, &mut self.recycled)
+        {
             self.keyframe_due(now);
+        }
+        self.drain_recycled();
+    }
+
+    fn drain_recycled(&mut self) {
+        for buf in self.recycled.drain(..) {
+            butterpollo_win_graphics::frame_pool::give(buf);
         }
     }
 
@@ -871,7 +887,8 @@ impl Worker {
                 )
             };
             if self.ring.limits() != limits {
-                self.ring.set_limits(limits);
+                self.ring.set_limits_recycling(limits, &mut self.recycled);
+                self.drain_recycled();
             }
             self.shared.set_live_limits(capacity_secs, quota_limit);
         }
@@ -935,6 +952,14 @@ impl Worker {
             quota_used_bytes: self.quota_on_disk,
             quota_limit_bytes: self.shared.quota_limit(),
         }));
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.slices.reset_recycling(&mut self.recycled);
+        self.ring.clear_recycling(&mut self.recycled);
+        self.drain_recycled();
     }
 }
 

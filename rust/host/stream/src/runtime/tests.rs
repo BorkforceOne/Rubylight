@@ -646,3 +646,73 @@ fn tray_live_bitrate_adjusts_active_stream_and_is_idle_when_no_stream_runs() {
     assert_eq!(capped.current_kbps, 100_000);
     assert_eq!(session.bitrate.load(Ordering::Acquire), 100_000);
 }
+
+#[test]
+fn display_recovery_retry_skips_session_check_while_backed_off_or_idle() {
+    let mut retry = DisplayRecoveryRetry::default();
+    let t0 = Instant::now();
+
+    assert!(!retry.needs_session_check(t0, false, true));
+    assert!(!retry.needs_session_check(t0, true, false));
+    assert!(retry.needs_session_check(t0, true, true));
+
+    // After launching and receiving an error, backoff suppresses session checks until `next_at`.
+    retry.poll(
+        t0,
+        true,
+        true,
+        || true,
+        |_, result| {
+            *result.lock().unwrap() = Some(Err("transient".into()));
+        },
+    );
+    retry.drain_result(t0);
+    let due = retry.due(true).unwrap();
+    assert!(!retry.needs_session_check(due - Duration::from_millis(1), true, true));
+    assert!(retry.needs_session_check(due, true, true));
+
+    retry.reset();
+    assert_eq!(retry.due(true), None);
+    assert!(retry.needs_session_check(t0, true, true));
+}
+
+#[test]
+fn prechecked_adopted_throttles_to_one_hz_and_exited_prechecked_skips_syscalls_under_lock() {
+    let f = Fixture::new();
+    let folder = f.host.directory.join("game");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Settings.ini"), "pc").unwrap();
+    let app: butterpollo_session::state::App = serde_json::from_value(serde_json::json!({
+        "name": "Game",
+        "uuid": "adopted-precheck-1",
+        "game-settings-files": ["%GameDir%\\Settings.ini"],
+    }))
+    .unwrap();
+    let args = std::collections::HashMap::from([("clientUuid".to_owned(), "owner".to_owned())]);
+    let environment = std::collections::BTreeMap::from([(
+        "GAMEDIR".to_owned(),
+        folder.to_string_lossy().into_owned(),
+    )]);
+    let mut swap = crate::game_settings::launching(&f.host, &app, &args, &environment)
+        .unwrap()
+        .expect("app lists a game settings file");
+    swap.released();
+    let mut adopted = crate::process::RunningApp::adopted(
+        &app,
+        "owner".into(),
+        std::collections::BTreeMap::from([(999_999_999, 42)]),
+        swap,
+    );
+    // Immediately after creation, < 1s elapsed -> precheck_adopted throttles cleanly.
+    assert!(adopted.precheck_adopted().is_none());
+    assert!(!adopted.exited_prechecked(None, None, None).unwrap());
+    assert!(!adopted.exited_prechecked(None, None, Some(true)).unwrap());
+    assert!(adopted.exited_prechecked(None, None, Some(false)).unwrap());
+
+    // While throttled, `application_finished_with` waits 1s after adoption without blocking.
+    *f.host.current_app.lock().unwrap() = Some(adopted);
+    assert!(
+        application_finished_with(&f.host, || Ok(Vec::new()), |_| None).is_none(),
+        "throttled adopted check waits 1s after adoption"
+    );
+}

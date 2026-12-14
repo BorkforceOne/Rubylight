@@ -30,6 +30,86 @@ fn log_encoder_gpu_check() {
     }
 }
 
+enum StartupSink {
+    Buffer(Vec<u8>),
+    Live(tracing_appender::non_blocking::NonBlocking),
+}
+
+const STARTUP_LOG_BUFFER_MAX: usize = 1024 * 1024;
+
+#[derive(Clone)]
+struct StartupWriter(Arc<std::sync::Mutex<StartupSink>>);
+
+struct StartupWriterGuard(Arc<std::sync::Mutex<StartupSink>>);
+
+impl StartupWriter {
+    fn new() -> Self {
+        Self(Arc::new(std::sync::Mutex::new(StartupSink::Buffer(
+            Vec::new(),
+        ))))
+    }
+
+    fn attach(
+        &self,
+        shared_log: &SharedLogFile,
+        writer: tracing_appender::non_blocking::NonBlocking,
+    ) {
+        let mut sink = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let StartupSink::Buffer(buffered) = &*sink
+            && !buffered.is_empty()
+        {
+            use std::io::Write;
+            let mut file = shared_log
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = file.write_all(buffered);
+            let _ = file.flush();
+        }
+        *sink = StartupSink::Live(writer);
+    }
+}
+
+impl std::io::Write for StartupWriterGuard {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut sink = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &mut *sink {
+            StartupSink::Buffer(pending) => {
+                let room = STARTUP_LOG_BUFFER_MAX.saturating_sub(pending.len());
+                let take = buf.len().min(room);
+                pending.extend_from_slice(&buf[..take]);
+                Ok(buf.len())
+            }
+            StartupSink::Live(writer) => writer.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let mut sink = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &mut *sink {
+            StartupSink::Buffer(_) => Ok(()),
+            StartupSink::Live(writer) => writer.flush(),
+        }
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for StartupWriter {
+    type Writer = StartupWriterGuard;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        StartupWriterGuard(self.0.clone())
+    }
+}
+
 #[derive(Clone)]
 struct SharedLogFile(std::sync::Arc<std::sync::Mutex<butterpollo_session::logfile::RotatingFile>>);
 
@@ -216,6 +296,27 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         };
         butterpollo_stream::timing_record::set_directory(resolved);
     }
+    let startup_writer = StartupWriter::new();
+    {
+        use tracing_subscriber::prelude::*;
+        // Initialize tracing before `Host::load` so startup diagnostics are
+        // buffered until the configured log file is opened and attached.
+        // The service host has no console; formatting every event a second
+        // time for a stdout nobody reads is wasted work.
+        let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+        tracing_subscriber::registry()
+            .with(logging::layer_with_override(
+                "info",
+                args.rust_log.as_deref(),
+            ))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(startup_writer.clone())
+                    .with_ansi(false),
+            )
+            .with(terminal.then(tracing_subscriber::fmt::layer))
+            .init();
+    }
     let h = state::Host::load(directory, assets, args.port)?;
     butterpollo_stream::dvr_store::recover_at_start(&h);
     // Crash reporting must not keep the host from starting, e.g. when the
@@ -261,22 +362,8 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         .buffered_lines_limit(8192)
         .lossy(true)
         .finish(shared_log.clone());
-    use tracing_subscriber::prelude::*;
-    // The service host has no console; formatting every event a second time
-    // for a stdout nobody reads is wasted work.
-    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
-    tracing_subscriber::registry()
-        .with(logging::layer_with_override(
-            log_level,
-            args.rust_log.as_deref(),
-        ))
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(writer)
-                .with_ansi(false),
-        )
-        .with(terminal.then(tracing_subscriber::fmt::layer))
-        .init();
+    startup_writer.attach(&shared_log, writer);
+    logging::apply(log_level);
     install_panic_hook(shared_log);
     let action = match run_logged(
         &args,
@@ -949,5 +1036,49 @@ mod shutdown_tests {
         assert_eq!(host.stop_reason(), Some("tray_restart"));
         assert!(host.stop.load(Ordering::Acquire));
         assert!(host.restart.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn startup_writer_buffers_early_events_and_flushes_them_before_live_writes() {
+        use std::io::Write;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        let dir = std::env::temp_dir().join(format!(
+            "butterpollo-startup-writer-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("butterpollo.log");
+
+        let startup = StartupWriter::new();
+        {
+            let mut w = startup.make_writer();
+            w.write_all(b"early startup line\n").unwrap();
+            w.flush().unwrap();
+        }
+
+        let file = butterpollo_session::logfile::RotatingFile::open_default(&path).unwrap();
+        let shared = SharedLogFile::new(file);
+        let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .buffered_lines_limit(1024)
+            .lossy(false)
+            .finish(shared.clone());
+        startup.attach(&shared, writer);
+        {
+            let mut w = startup.make_writer();
+            w.write_all(b"live line\n").unwrap();
+            w.flush().unwrap();
+        }
+        drop(guard);
+        drop(shared);
+
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let early = contents.find("early startup line").expect(&contents);
+        let live = contents.find("live line").expect(&contents);
+        assert!(
+            early < live,
+            "early line must precede live line: {contents}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

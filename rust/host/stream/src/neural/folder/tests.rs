@@ -2,7 +2,10 @@
 //! security regression tests for Neural Rendering folders.
 use super::{
     Failure, Request, Response, Writer,
-    find::{anti_cheat_refusal, find_exe, inside, is_clean_path, is_valid_exe_path, not_the_game},
+    find::{
+        anti_cheat_refusal, covered_roots, find_exe, inside, is_clean_path, is_valid_exe_path,
+        not_the_game,
+    },
     followed, handle, real, same,
     security::administrators_only,
 };
@@ -261,4 +264,31 @@ fn administrators_only_and_followed_reject_unsafe_paths() {
         let exe = path.join("Game.exe");
         assert_eq!(followed(exe.clone(), Writer::User), exe);
     }
+}
+
+#[test]
+fn covered_roots_skips_own_when_covered_by_install_within_depth() {
+    let install = Path::new(r"C:\Games\Sample");
+    // Exact same folder -> walk install once.
+    assert_eq!(
+        covered_roots(&install.join("Game.exe"), Some(install)),
+        vec![install.to_path_buf()]
+    );
+    // Shallow subfolder inside install (depth offset 2 < DEPTH=6) -> walk install once.
+    assert_eq!(
+        covered_roots(&install.join(r"Binaries\Win64\Game.exe"), Some(install)),
+        vec![install.to_path_buf()]
+    );
+    // Deep subfolder at or past DEPTH -> must walk own separately as well as install.
+    let deep_exe = install.join(r"a\b\c\d\e\f\Game.exe");
+    assert_eq!(
+        covered_roots(&deep_exe, Some(install)),
+        vec![install.to_path_buf(), install.join(r"a\b\c\d\e\f")]
+    );
+    // Disjoint install and exe folders -> walk both.
+    let other_exe = Path::new(r"D:\Other\Game.exe");
+    assert_eq!(
+        covered_roots(other_exe, Some(install)),
+        vec![install.to_path_buf(), PathBuf::from(r"D:\Other")]
+    );
 }

@@ -15,7 +15,10 @@ use butterpollo_media_policy::dvr::quota::{self, StoredClip};
 use rubylight_native_api::dvr::{ClipKind, ClipList, ClipSummary};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod recover;
@@ -265,10 +268,12 @@ pub fn quota_bytes(config: &Config) -> u64 {
 
 /// `dir` exists (it is made if missing) and takes files.
 pub fn writable(dir: &Path) -> bool {
+    static WRITE_CHECK_SEQ: AtomicU64 = AtomicU64::new(0);
     if refused(dir) || std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = dir.join(format!(".write-check-{}", std::process::id()));
+    let seq = WRITE_CHECK_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(".write-check-{}-{seq}", std::process::id()));
     let ok = std::fs::write(&probe, b"").is_ok();
     let _ = std::fs::remove_file(&probe);
     ok

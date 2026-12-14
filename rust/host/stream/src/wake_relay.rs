@@ -21,9 +21,10 @@ use rubylight_native_api::wake_relay::{
 };
 use rubylight_traverse::wake_relay as traverse;
 use std::{
+    collections::HashSet,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
 };
 
 /// Whether this PC offers the away wake relay: the setting is on, and so is Play over the
@@ -64,18 +65,40 @@ fn path(h: &Host) -> PathBuf {
     path_in(&h.directory)
 }
 
+/// Folders already confirmed to carry administrator-only ACLs during this process.
+static SECURED_DIRS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
 fn ensure_credentials_dir(directory: &Path) -> Result<PathBuf> {
     let folder = directory.join("credentials");
     if butterpollo_win_io::process::is_system() {
         match std::fs::symlink_metadata(&folder) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                SECURED_DIRS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&folder);
                 butterpollo_win_io::process::create_folder_administrators_only(&folder)?;
+                SECURED_DIRS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(folder.clone());
             }
             Err(error) => return Err(error.into()),
-            Ok(_) => {}
+            Ok(_) => {
+                let already_secured = SECURED_DIRS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&folder);
+                if !already_secured {
+                    butterpollo_win_io::process::restrict_to_administrators(&folder)
+                        .with_context(|| format!("securing {}", folder.display()))?;
+                    SECURED_DIRS
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(folder.clone());
+                }
+            }
         }
-        butterpollo_win_io::process::restrict_to_administrators(&folder)
-            .with_context(|| format!("securing {}", folder.display()))?;
     } else {
         std::fs::create_dir_all(&folder)?;
     }

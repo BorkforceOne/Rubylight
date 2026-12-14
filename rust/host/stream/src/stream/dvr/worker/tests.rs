@@ -988,3 +988,52 @@ fn stopping_a_recording_the_writer_cut_short_answers_failed_not_saved() {
     // The salvaged first fragment is still a saved clip on disk.
     assert_eq!(crate::dvr_store::list(&dir).len(), 1);
 }
+
+#[test]
+fn tap_encoded_owned_moves_frame_buffer_to_ring_without_copying() {
+    let f = crate::state::test_support::Fixture::new();
+    let s = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    let receiver = s.dvr.arm().unwrap();
+    let scratch = ScratchDir::new("zero-copy");
+    let shared = Shared::new(
+        "dvr-zero-copy",
+        "Game".into(),
+        60,
+        scratch.0.clone(),
+        1 << 30,
+    );
+    let limits = Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    };
+    let mut worker = Worker::new(f.host.clone(), Weak::new(), shared, limits);
+
+    let payload = (*h264_idr(0, true).data).clone();
+    let expected_ptr = payload.as_ptr();
+    let mut encoded = butterpollo_win_graphics::encoder::Encoded {
+        bytes: payload,
+        unit: butterpollo_win_graphics::encoder::Unit::Whole,
+        idr: true,
+        after_invalidation: false,
+        ltr_marked: false,
+        framing: None,
+        presentation: Some(worker.origin + Duration::from_secs(1)),
+        ready_at: None,
+        latency: None,
+        frame_cap_bytes: None,
+        frame_cap_target: None,
+        reencoded: false,
+    };
+
+    crate::stream::dvr::tap_encoded_owned(&s, &mut encoded);
+    assert!(encoded.bytes.is_empty());
+    let item = receiver.recv().unwrap();
+    worker.take(item);
+
+    let clip = worker.ring.snapshot(60_000_000).unwrap();
+    assert_eq!(clip.video.len(), 1);
+    assert_eq!(clip.video[0].data.as_ptr(), expected_ptr);
+}

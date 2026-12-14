@@ -361,8 +361,13 @@ fn recovery_leaves_files_a_running_stream_writes() {
     let id = "20260101-100000-manual-0001";
     std::fs::write(temp_path(dir, id), b"in progress").unwrap();
     write_draft(dir, &clip(id, 1, ClipKind::Manual)).unwrap();
+    // An active `.write-check-*` probe newer than `cutoff` must also be left alone so a
+    // concurrent `writable()` check is never disturbed by `recover_before`.
+    let fresh_probe = dir.join(".write-check-9999-0");
+    std::fs::write(&fresh_probe, b"").unwrap();
     let before = SystemTime::now() - Duration::from_secs(60);
     assert_eq!(recover_before(dir, before), Recovered::default());
+    assert!(fresh_probe.exists());
     assert!(temp_path(dir, id).exists());
     assert!(draft_path(dir, id).exists());
 }

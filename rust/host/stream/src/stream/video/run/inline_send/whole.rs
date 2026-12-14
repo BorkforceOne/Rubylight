@@ -28,14 +28,16 @@ where
 }
 
 impl InlineSender {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn send_whole_frame(
         &mut self,
         ctx: &SendContext<'_>,
-        frame: butterpollo_win_graphics::encoder::Encoded,
+        mut frame: butterpollo_win_graphics::encoder::Encoded,
         peer: SocketAddr,
         call_latency: Duration,
         processing_started: Instant,
         polled: Instant,
+        precomputed_pace: Option<super::RoutePace>,
     ) -> Result<()> {
         let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
         let frame_started = Instant::now();
@@ -66,9 +68,10 @@ impl InlineSender {
         if frame.bytes.is_empty() {
             return Ok(());
         }
+        let payload_bytes = frame.bytes.len();
         self.packetizer.fec_percent = ctx
             .s
-            .video_fec_percent(frame.idr || frame.after_invalidation, frame.bytes.len());
+            .video_fec_percent(frame.idr || frame.after_invalidation, payload_bytes);
         let wire_frame = self.packetizer.frame;
         // Frame Warp tags the frame by the number the client decodes it as.
         ctx.s
@@ -87,6 +90,7 @@ impl InlineSender {
             wire_frame,
             frame.idr,
             frame.idr || frame.after_invalidation,
+            precomputed_pace,
         );
         // A frame beyond Moonlight's packet limit (very high
         // bitrates) costs that frame and a keyframe, not the
@@ -116,6 +120,7 @@ impl InlineSender {
                 ctx.s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit.", butterpollo_session::session::EVENT_PERIOD);
                 ctx.s.request_host_keyframe();
                 drop(built);
+                crate::stream::dvr::tap_encoded_owned(ctx.s, &mut frame);
                 self.next_wire_frame.set(u64::from(self.packetizer.frame));
                 return Ok(());
             }
@@ -146,6 +151,7 @@ impl InlineSender {
                 ctx.s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit.", butterpollo_session::session::EVENT_PERIOD);
                 ctx.s.request_host_keyframe();
                 drop(prepared_blocks);
+                crate::stream::dvr::tap_encoded_owned(ctx.s, &mut frame);
                 self.next_wire_frame.set(u64::from(self.packetizer.frame));
                 return Ok(());
             }
@@ -200,6 +206,7 @@ impl InlineSender {
                     ctx.s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit.", butterpollo_session::session::EVENT_PERIOD);
                     ctx.s.request_host_keyframe();
                     drop(next_block);
+                    crate::stream::dvr::tap_encoded_owned(ctx.s, &mut frame);
                     self.next_wire_frame.set(u64::from(self.packetizer.frame));
                     return Ok(());
                 }
@@ -329,6 +336,7 @@ impl InlineSender {
             }
         }
         drop(next_block);
+        crate::stream::dvr::tap_encoded_owned(ctx.s, &mut frame);
         butterpollo_media_policy::packet::trim_recycled_block(&mut self.packets);
         self.batch.end_frame();
         let frame_drops = self.batch.drops_since(drops_before);
@@ -361,7 +369,7 @@ impl InlineSender {
                 frame: wire_frame,
                 idr: frame.idr,
                 after_invalidation: frame.after_invalidation,
-                payload_bytes: frame.bytes.len(),
+                payload_bytes,
                 cap_bytes: frame.frame_cap_bytes,
                 cap_target_bytes: frame.frame_cap_target,
                 reencoded: frame.reencoded,

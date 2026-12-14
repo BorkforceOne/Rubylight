@@ -114,8 +114,8 @@ fn a_pacing_snapshot_reads_what_the_frame_rates_come_from() -> Result<()> {
     }
     let focus = Arc::new(40u8);
     latest.publish_focus(focus.clone(), ms(640), Some(true))?;
-    let pacing = latest.pacing_snapshot();
-    // The identity-checked answer stays its own read, beside the snapshot.
+    let (extends, pacing) = latest.pacing_snapshot_for(&focus);
+    assert_eq!(extends, Some(false));
     assert_eq!(latest.extends_capture(&focus), Some(false));
     assert!(!pacing.extends_picture);
     // The published picture is the latest one, and every rate read 16 ms.
@@ -127,12 +127,13 @@ fn a_pacing_snapshot_reads_what_the_frame_rates_come_from() -> Result<()> {
     assert_eq!(pacing.source_rate, Some(frame));
     assert_eq!(pacing.source_interval, Some(frame));
     // Another window's update extends the focus window's picture, and the
-    // snapshot says so without the identity check.
+    // snapshot says so while replacing `focus` returns `None` for it.
     let other = Arc::new(41u8);
     latest.publish_focus(other.clone(), ms(648), Some(false))?;
-    let pacing = latest.pacing_snapshot();
+    assert_eq!(latest.pacing_snapshot_for(&focus).0, None);
+    let (extends_other, pacing) = latest.pacing_snapshot_for(&other);
+    assert_eq!(extends_other, Some(true));
     assert!(pacing.extends_picture);
-    assert_eq!(latest.extends_capture(&other), Some(true));
     assert_eq!(latest.extends_capture(&focus), None);
     Ok(())
 }

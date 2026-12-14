@@ -54,7 +54,11 @@ pub fn recover_before(dir: &Path, cutoff: SystemTime) -> Recovered {
         .collect();
     for name in &names {
         if name.starts_with(".write-check-") {
-            let _ = std::fs::remove_file(dir.join(name));
+            let probe = dir.join(name);
+            if old(&probe) {
+                let _ = std::fs::remove_file(&probe);
+            }
+            continue;
         }
         let Some(id) = name.strip_suffix(".mp4.tmp") else {
             continue;

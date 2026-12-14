@@ -105,15 +105,27 @@ impl PingWait {
 /// placing packets by their position hears a gap exactly where audio was lost and nowhere else.
 /// It never reads a clock: the sound card's drifts against wall time, and a stall that lost
 /// nothing is no gap.
-#[derive(Default)]
 pub(super) struct AudioClock {
+    rate_hz: u32,
     position: u64,
     /// The idle endpoint's silence has started: its first packet already counted the wait.
     silent: bool,
 }
 
+impl Default for AudioClock {
+    fn default() -> Self {
+        Self::with_rate(48_000)
+    }
+}
+
 impl AudioClock {
-    const RATE: u128 = 48_000;
+    pub(super) fn with_rate(rate_hz: u32) -> Self {
+        Self {
+            rate_hz: rate_hz.max(1),
+            position: 0,
+            silent: false,
+        }
+    }
 
     /// The start of the next packet of `frames` samples; the clock moves past it, sent or not.
     pub(super) fn packet(&mut self, frames: usize) -> u64 {
@@ -122,20 +134,20 @@ impl AudioClock {
         at
     }
 
-    /// `span` as 48 kHz samples. Whole nanoseconds, so 90 ms is 4320 samples and not 4319.99.
-    fn samples(span: Duration) -> u64 {
-        (span.as_nanos() * Self::RATE / 1_000_000_000) as u64
+    /// `span` as stream-rate samples. Whole nanoseconds, so 90 ms at 48 kHz is 4320 samples and not 4319.99.
+    fn samples(&self, span: Duration) -> u64 {
+        (span.as_nanos() * u128::from(self.rate_hz) / 1_000_000_000) as u64
     }
 
     /// `lost` of audio that never became a packet, before the packets about to be read. Returns
-    /// it in samples.
+    /// it in samples at `rate_hz`.
     pub(super) fn lost(&mut self, lost: Duration) -> u64 {
-        let samples = Self::samples(lost);
+        let samples = self.samples(lost);
         self.position += samples;
         samples
     }
 
-    /// The same, counted in 48 kHz samples.
+    /// The same, counted in stream-rate samples.
     pub(super) fn lost_samples(&mut self, samples: u64) {
         self.position += samples;
     }
@@ -152,7 +164,7 @@ impl AudioClock {
     pub(super) fn idle(&mut self, waited: Duration, counted: u64) -> bool {
         let first = !std::mem::replace(&mut self.silent, true);
         if first {
-            self.position += Self::samples(waited).saturating_sub(counted);
+            self.position += self.samples(waited).saturating_sub(counted);
         }
         first
     }
@@ -184,9 +196,14 @@ pub(super) struct AudioPace {
 }
 
 impl AudioPace {
+    #[cfg(test)]
     pub(super) fn new(now: Instant, interval: Duration, frames: usize) -> Self {
+        Self::with_rate(now, interval, frames, 48_000)
+    }
+
+    pub(super) fn with_rate(now: Instant, interval: Duration, frames: usize, rate_hz: u32) -> Self {
         Self {
-            clock: AudioClock::default(),
+            clock: AudioClock::with_rate(rate_hz),
             interval,
             frames,
             heard: now,
@@ -223,10 +240,11 @@ impl AudioPace {
         }
     }
 
-    /// This host discarded `samples` (48 kHz) of audio Windows had delivered.
+    /// This host discarded `samples` (normalized to 48 kHz) of audio Windows had delivered.
     pub(super) fn host_dropped(&mut self, samples: u64) {
-        self.clock.lost_samples(samples);
-        self.counted += samples;
+        let scaled = (u128::from(samples) * u128::from(self.clock.rate_hz) / 48_000) as u64;
+        self.clock.lost_samples(scaled);
+        self.counted += scaled;
     }
 
     /// The capture went away at `now` (a reopen, a failed read). Until audio or silence follows,

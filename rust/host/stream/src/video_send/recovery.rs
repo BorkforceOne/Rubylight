@@ -126,6 +126,7 @@ pub(crate) fn recovery_remaining(
         + Duration::from_secs_f64(wire_bytes as f64 * 8. / bps.max(1) as f64)
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Pace {
     pub bps: u64,
     pub needed: u64,

@@ -515,9 +515,9 @@ impl SessionThread<'_> {
                     );
             }
             // Whether this capture only extends the focus window's
-            // picture, read before an enhancement replaces the image and
-            // a later capture can take its place (`None` then).
-            let extends_capture = latest.extends_capture(&raw_image);
+            // picture and the cadence snapshot, read once before an enhancement
+            // replaces the image and a later capture can take its place (`None` then).
+            let (extends_capture, pacing) = latest.pacing_snapshot_for(&raw_image);
             let checks_started = Instant::now();
             // WebRTC HDR: a transient SDR frame (mode switch, exclusive
             // fullscreen) is held back inside the fallback grace instead of
@@ -563,9 +563,6 @@ impl SessionThread<'_> {
             // driver's frame push failed; the cached value is read again
             // once the capture recovers.
             pacer.set_source_phase(source_phase);
-            // One read of the capture's pacing fields for every decision
-            // this frame makes from them.
-            let pacing = latest.pacing_snapshot();
             if arrival_pacing {
                 // Another window's update next to the focus window's
                 // picture is no update of the source: learned as one, a

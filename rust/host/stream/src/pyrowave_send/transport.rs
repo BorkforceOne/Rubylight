@@ -59,12 +59,19 @@ pub(super) fn run(
         let report = route_check.due(Instant::now(), frame.peer);
         let route = link_watch.get(frame.peer);
         let client = client_path(&current);
-        let bps = pace_with(&current, pacing_config, frame.kbps, frame.wire_frame, route);
+        let bps = pace_with(
+            &current,
+            pacing_config,
+            frame.kbps,
+            frame.wire_frame,
+            frame.packet_size,
+            route,
+        );
         send_buffer.fit(&socket, bps);
         if report {
             crate::video_send::check_route_mtu(
                 &current,
-                current.config.packet_size,
+                frame.packet_size,
                 link_watch.mtu(frame.peer),
             );
             network_pacing::report_rate(
@@ -404,6 +411,7 @@ fn pace(current: &Session, config: &Config, kbps: u32, wire_frame: u32, route: L
         crate::video_send::recovery::PacingConfig::from_config(config, true),
         kbps,
         wire_frame,
+        current.config.packet_size,
         route,
     )
 }
@@ -414,6 +422,7 @@ fn pace_with(
     pacing: crate::video_send::recovery::PacingConfig,
     kbps: u32,
     wire_frame: u32,
+    packet_size: usize,
     route: Link,
 ) -> u64 {
     let client = client_path(current);
@@ -421,7 +430,7 @@ fn pace_with(
     // reset the controller's feedback window. Warn on actual wire demand.
     let needed = network_pacing::pyrowave_wire_rate_bps(
         current.bitrate.load(Ordering::Acquire),
-        current.config.packet_size,
+        packet_size,
         current.config.pyrowave_records,
         current.stream_mode().period(),
     );
@@ -800,5 +809,52 @@ mod tests {
             .values
             .insert("pacing_follow_client_link".into(), "false".into());
         assert_eq!(pace(&session, &config, 400_000, 2, route), 950_000_000);
+    }
+
+    #[test]
+    fn pace_with_uses_capped_packet_size_rather_than_raw_config_packet_size() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+            codec: 3,
+            pyrowave_records: false,
+            bitrate_kbps: 700_000,
+            packet_size: 1392,
+            ..Default::default()
+        };
+        let session = Session::new(fixture.launch(fixture.client(0), Role::Stream), negotiated);
+        session.bitrate.store(700_000, Ordering::Release);
+        session.configure_keyframe_loss(true);
+
+        let route = Link {
+            bps: 2_500_000_000,
+            ..Default::default()
+        };
+        let pacing =
+            crate::video_send::recovery::PacingConfig::from_config(&Config::default(), true);
+        let uncapped = pace_with(&session, pacing, 700_000, 1, 1392, route);
+        let capped = pace_with(&session, pacing, 700_000, 1, 1024, route);
+        let expected_needed = network_pacing::pyrowave_wire_rate_bps(
+            700_000,
+            1024,
+            false,
+            session.stream_mode().period(),
+        );
+        assert_eq!(
+            capped,
+            network_pacing::pyrowave_route_rate_bps_following_client(
+                pacing.manual_pacing_kbps,
+                700_000,
+                route.bps,
+                false,
+                expected_needed,
+                client_path(&session),
+                pacing.follow_client_link,
+            )
+        );
+        // Smaller packet size carries higher packet-header overhead per Mbps of payload.
+        assert!(
+            capped > uncapped,
+            "capped={capped} must reflect 1024-byte header overhead over uncapped={uncapped}"
+        );
     }
 }

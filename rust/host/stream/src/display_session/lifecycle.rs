@@ -82,9 +82,7 @@ impl Drop for StreamPreparation {
             debug_assert_eq!(prev_active == 1, detach.capture_chosen_preferences);
             debug_assert_eq!(prev_active.saturating_sub(1), detach.phase.active_streams());
             if detach.capture_chosen_preferences {
-                prepared.keep_chosen_layout();
-                prepared.keep_chosen_resolution();
-                prepared.keep_chosen_scale();
+                prepared.keep_chosen_preferences();
                 if self.display.clears_override_on_drop.load(Ordering::Acquire) {
                     self.display.clear_monitor_override();
                 }
@@ -600,6 +598,12 @@ impl Ready {
         self.target.revision()
     }
 
+    pub(crate) fn target_revision_watch(
+        &self,
+    ) -> (Arc<AtomicU64>, u64, std::sync::Weak<MonitorOverride>) {
+        self.target.revision_watch()
+    }
+
     pub fn show_app_window(&self, window: Option<String>) -> bool {
         self.target.show_window(window)
     }
@@ -988,6 +992,11 @@ impl CaptureTarget {
         self.revision
             .load(Ordering::Acquire)
             .wrapping_add(self.override_state().revision())
+    }
+    pub(super) fn revision_watch(&self) -> (Arc<AtomicU64>, u64, std::sync::Weak<MonitorOverride>) {
+        let ov = self.monitor_override.lock().unwrap().clone();
+        let rev = self.revision.load(Ordering::Acquire);
+        (self.revision.clone(), rev, Arc::downgrade(&ov))
     }
 }
 

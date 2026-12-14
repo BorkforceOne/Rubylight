@@ -29,6 +29,7 @@ fn sliced_abandoned_count(
 }
 
 impl InlineSender {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn send_sliced_unit(
         &mut self,
         ctx: &SendContext<'_>,
@@ -37,6 +38,7 @@ impl InlineSender {
         call_latency: Duration,
         processing_started: Instant,
         polled: Instant,
+        cached_pace: &mut Option<super::RoutePace>,
     ) -> Result<()> {
         let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
         // One unit of a P-frame sent block by block.
@@ -49,6 +51,10 @@ impl InlineSender {
             butterpollo_win_graphics::encoder::Unit::Slice { index: 0 }
                 | butterpollo_win_graphics::encoder::Unit::Last { index: 0 }
         ) {
+            for buf in self.streaming_overflow.drain(..) {
+                butterpollo_win_graphics::frame_pool::give(buf);
+            }
+            self.streaming_presentation = frame.presentation;
             let started = Instant::now();
             let encode = frame.latency.unwrap_or(call_latency);
             let claimed = polled.checked_sub(encode).unwrap_or(polled);
@@ -74,7 +80,8 @@ impl InlineSender {
                 .frame_warp
                 .tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
             self.abandoned_in_block = 0;
-            let (bps, _) = self.select_route_and_pace(ctx, peer, wire_frame, false, false);
+            let (bps, _) =
+                self.select_route_and_pace(ctx, peer, wire_frame, false, false, cached_pace.take());
             let packetize_started = Instant::now();
             let processing =
                 micros(packetize_started.saturating_duration_since(processing_started));
@@ -144,6 +151,7 @@ impl InlineSender {
             };
         }
         let Some(st) = self.streaming.as_mut() else {
+            crate::stream::dvr::tap_encoded_owned(ctx.s, &mut frame);
             return Ok(());
         };
         st.unit(polled, frame.bytes.len());
@@ -161,6 +169,10 @@ impl InlineSender {
             )?
         {
             return Ok(());
+        }
+        if !frame.bytes.is_empty() && ctx.s.dvr.is_armed() {
+            self.streaming_overflow
+                .push(std::mem::take(&mut frame.bytes));
         }
         if !last {
             return Ok(());
@@ -181,7 +193,12 @@ impl InlineSender {
                     frame_drops,
                 );
             }
-            self.slice_spare = recycle_streamed_pieces(st.frame);
+            self.slice_spare = crate::stream::dvr::tap_streamed_pieces_or_recycle(
+                ctx.s,
+                st.frame,
+                std::mem::take(&mut self.streaming_overflow),
+                self.streaming_presentation.take(),
+            );
             return Ok(());
         }
         // The last unit is out: account for the frame as for a whole one.
@@ -298,7 +315,12 @@ impl InlineSender {
                     .record_sent(wire_frame, timestamp, &stamps, self.start);
             }
         }
-        self.slice_spare = recycle_streamed_pieces(streamed);
+        self.slice_spare = crate::stream::dvr::tap_streamed_pieces_or_recycle(
+            ctx.s,
+            streamed,
+            std::mem::take(&mut self.streaming_overflow),
+            self.streaming_presentation.take(),
+        );
         Ok(())
     }
 

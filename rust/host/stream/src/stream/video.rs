@@ -72,18 +72,6 @@ pub(super) fn output_wait<E: EncoderOutput>(
     }
 }
 
-/// Return a finished streamed frame's unit buffers to the frame pool and keep
-/// the emptied outer vector for the next frame (`VideoPacketizer::streamed_in`).
-pub(super) fn recycle_streamed_pieces(
-    streamed: butterpollo_media_policy::packet::StreamedFrame,
-) -> Vec<Vec<u8>> {
-    let mut pieces = streamed.take_pieces();
-    for buf in pieces.drain(..) {
-        butterpollo_win_graphics::frame_pool::give(buf);
-    }
-    pieces
-}
-
 /// Whether an output poll before `deadline` cannot overshoot it: only a poll
 /// that can block (AMF's QueryOutput, for its 1 ms timeout) must leave room.
 pub(super) fn poll_fits(

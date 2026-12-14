@@ -65,6 +65,7 @@ impl SentBlock {
 struct Prepared {
     blocks: Vec<SentBlock>,
     peer: SocketAddr,
+    packet_size: usize,
     claimed: Instant,
     processing: u64,
     latency: u64,
@@ -395,6 +396,7 @@ impl Sender {
                         percentage: gf16_pct.min(100),
                         minimum: current.config.min_fec,
                     };
+                    let packet_size = packetizer.packet_size;
                     let prepared = match frame.payload() {
                         Ok(payload) => packetizer.gf16_blocks_slab_pooled_with_options(
                             payload,
@@ -410,8 +412,8 @@ impl Sender {
                     };
                     let Some((packets, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
                     let blocks = blocks.map(|item| item.map(|slab| SentBlock { slab }));
-                    let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
-                    let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
+                    let demand = demand_bps(packets, packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
+                    let details = |blocks, streamed| Prepared { blocks, peer, packet_size, claimed, processing, latency: micros(latency),
                         age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
                         claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
                     if early_blocks && shared.ready.lock().unwrap().idle() {
@@ -434,6 +436,7 @@ impl Sender {
                     continue;
                 }
                 // The framed picture is copied from the codec's output straight into contiguous slabs.
+                let packet_size = packetizer.packet_size;
                 let prepared = match frame.payload() {
                     Ok(payload) => packetizer.pyrowave_blocks_slab_pooled_with_options(payload, timestamp, processing, PyrowaveFec {
                         records: current.config.pyrowave_records, critical_percentage, detail_percentage,
@@ -447,8 +450,8 @@ impl Sender {
                     fec_reported = Some(Instant::now());
                     current.launch.warnings.event("pyrowave_fec_frame", "PyroWave error correction was reduced or omitted because the frame and its parity cannot fit the supported wire blocks. Recovery protection is reduced; lower bitrate/resolution or use HEVC/AV1 on a lossy link.", butterpollo_session::session::EVENT_PERIOD);
                 }
-                let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
-                let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
+                let demand = demand_bps(packets, packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
+                let details = |blocks, streamed| Prepared { blocks, peer, packet_size, claimed, processing, latency: micros(latency),
                     age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
                     claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
                 // An idle sender takes each block as it is built (6772d4019: the first of a

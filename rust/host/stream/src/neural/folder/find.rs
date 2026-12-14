@@ -305,6 +305,26 @@ pub fn shared_folders() -> Vec<PathBuf> {
     .collect()
 }
 
+/// Returns the roots to search without redundantly re-walking `own` when `install`
+/// covers it within [`walk`]'s depth bound (`DEPTH`).
+pub(super) fn covered_roots(exe: &Path, install: Option<&Path>) -> Vec<PathBuf> {
+    let own = folder_of(exe);
+    let mut roots: Vec<PathBuf> = install.map(Path::to_path_buf).into_iter().collect();
+    let covered_by_install = install.is_some_and(|install| {
+        same(install, own)
+            || (inside(own, install)
+                && own
+                    .components()
+                    .count()
+                    .saturating_sub(install.components().count())
+                    < DEPTH)
+    });
+    if !covered_by_install {
+        roots.push(own.to_path_buf());
+    }
+    roots
+}
+
 /// [`refuse_anti_cheat_in`] with this account's [`shared_folders`].
 pub(super) fn refuse_anti_cheat(exe: &Path, install: Option<&Path>) -> Outcome<()> {
     refuse_anti_cheat_in(exe, install, &shared_folders())
@@ -338,11 +358,10 @@ fn refuse_anti_cheat_in(exe: &Path, install: Option<&Path>, shared: &[PathBuf]) 
         neural::anti_cheat(&name).map(|which| (which, path.to_path_buf()))
     };
     let own = folder_of(exe);
-    let mut roots = Vec::from_iter(install.filter(|install| !same(install, own)));
-    roots.push(own);
+    let roots = covered_roots(exe, install);
     let mut hit = None;
     for root in roots {
-        hit = walk(root, |path, _, _| found(path)).map_err(|TooBig| {
+        hit = walk(&root, |path, _, _| found(path)).map_err(|TooBig| {
             Failure::Refused(format!(
                 "{} has too many files for Rubylight to check it for anti-cheat",
                 root.display()
@@ -387,9 +406,7 @@ pub(super) fn refuse_without_frame_generation(exe: &Path, install: Option<&Path>
             exe.display()
         )));
     }
-    let own = folder_of(exe);
-    let mut roots = Vec::from_iter(install.filter(|install| !same(install, own)));
-    roots.push(own);
+    let roots = covered_roots(exe, install);
     let provider = |path: &Path| {
         path.parent()
             .and_then(Path::file_name)
@@ -400,7 +417,7 @@ pub(super) fn refuse_without_frame_generation(exe: &Path, install: Option<&Path>
             })
     };
     for root in roots {
-        let found = walk(root, |path, _, folder| {
+        let found = walk(&root, |path, _, folder| {
             let name = path.file_name()?.to_string_lossy();
             (!folder && neural::dlss_frame_generation(&name) && !provider(path)).then_some(())
         })

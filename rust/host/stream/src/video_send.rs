@@ -176,9 +176,9 @@ impl Sender {
                 if frame.unit != Unit::Whole && !streamed::begins(frame.unit) {
                     // A later unit of the streamed frame: its blocks go out as they complete.
                     let last = streamed::is_last(frame.unit);
-                    streams.unit(
-                        shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), last,
-                        polled, encode, &mut fec_reported,
+                    streams.unit_with_meta(
+                        shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), frame.unit,
+                        last, polled, encode, &mut fec_reported,
                     )?;
                     shared.state.lock().unwrap().streaming = streams.is_open();
                     return Ok(streams.next_wire_frame(&packetizer));
@@ -225,10 +225,11 @@ impl Sender {
                             blocks: slice_blocks,
                         },
                     );
+                    streams.set_presentation(frame.presentation);
                     let last = streamed::is_last(frame.unit);
-                    streams.unit(
-                        shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), last,
-                        polled, encode, &mut fec_reported,
+                    streams.unit_with_meta(
+                        shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), frame.unit,
+                        last, polled, encode, &mut fec_reported,
                     )?;
                     shared.state.lock().unwrap().streaming = streams.is_open();
                     return Ok(streams.next_wire_frame(&packetizer));
@@ -236,7 +237,8 @@ impl Sender {
                 if frame.bytes.is_empty() {
                     return Ok(packetizer.frame);
                 }
-                packetizer.fec_percent = s.video_fec_percent(frame.idr || frame.after_invalidation, frame.bytes.len());
+                let payload_bytes = frame.bytes.len();
+                packetizer.fec_percent = s.video_fec_percent(frame.idr || frame.after_invalidation, payload_bytes);
                 let wire_frame = packetizer.frame;
                 s.frame_warp.tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
                 let wire = packetizer.clone();
@@ -248,14 +250,19 @@ impl Sender {
                 let options = s
                     .frame_options(frame.ltr_marked, packetized)
                     .with_capture_start(capture_start_us);
+                let idr = frame.idr;
+                let after_invalidation = frame.after_invalidation;
+                let frame_cap_bytes = frame.frame_cap_bytes;
+                let cap_target_bytes = frame.frame_cap_target;
+                let reencoded = frame.reencoded;
                 if s.config.fec_gf16 {
                     let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&packetizer);
                     let gf16_details =
                         |blocks, counts, layout, stream, frame_wire_bytes, planned_frame| Prepared {
-                            blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
-                            after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
-                            cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded,
-                            fec_limited: false, payload_bytes: frame.bytes.len(), peer, claimed, polled,
+                            blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr,
+                            after_invalidation, frame_cap_bytes,
+                            cap_target_bytes, reencoded,
+                            fec_limited: false, payload_bytes, peer, claimed, polled,
                             last_polled: polled, early_blocks: 0, packetized,
                             prepared: Instant::now(), latency: micros(encode), processing,
                             age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
@@ -277,6 +284,7 @@ impl Sender {
                                 )
                             },
                         );
+                        crate::stream::dvr::tap_encoded_owned(&s, &mut frame);
                         if let Some(error) = dropped? {
                             shared.abandon_whole();
                             tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
@@ -315,6 +323,7 @@ impl Sender {
                         }
                         Ok(())
                     })();
+                    crate::stream::dvr::tap_encoded_owned(&s, &mut frame);
                     if let Err(error) = prepared {
                         tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
                         s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit.", butterpollo_session::session::EVENT_PERIOD);
@@ -333,14 +342,14 @@ impl Sender {
                     shared.enqueue(gf16_details(blocks, counts, layout, None, None, planned))?;
                     return Ok(packetizer.frame);
                 }
-                let plan = packetizer.conventional_plan_for_header(frame.bytes.len(), header_bytes);
+                let plan = packetizer.conventional_plan_for_header(payload_bytes, header_bytes);
                 let fec_limited = plan.limited(packetizer.fec_percent);
                 let details =
                     |blocks, counts, layout, stream, frame_wire_bytes, planned_frame| Prepared {
-                        blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
-                        after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
-                        cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded, fec_limited,
-                        payload_bytes: frame.bytes.len(), peer, claimed, polled, last_polled: polled,
+                        blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr,
+                        after_invalidation, frame_cap_bytes,
+                        cap_target_bytes, reencoded, fec_limited,
+                        payload_bytes, peer, claimed, polled, last_polled: polled,
                         early_blocks: 0, packetized,
                         prepared: Instant::now(), latency: micros(encode), processing,
                         age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
@@ -363,6 +372,7 @@ impl Sender {
                             planned,
                         )
                     });
+                    crate::stream::dvr::tap_encoded_owned(&s, &mut frame);
                     if let Some(error) = dropped? {
                         shared.abandon_whole();
                         tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
@@ -398,6 +408,7 @@ impl Sender {
                     }
                     Ok(())
                 })();
+                crate::stream::dvr::tap_encoded_owned(&s, &mut frame);
                 // Any block the layout over-counted goes back to the pool.
                 if prepared.is_ok() && blocks.len() > counts.len() {
                     let unused = blocks.split_off(counts.len());

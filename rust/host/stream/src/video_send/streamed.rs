@@ -47,6 +47,8 @@ struct Open {
     /// A unit overflowed the plan or the frame failed to build: the rest of
     /// its units are dropped.
     failed: bool,
+    presentation: Option<Instant>,
+    dvr_overflow: Vec<Vec<u8>>,
 }
 
 pub(super) struct Streams {
@@ -82,14 +84,37 @@ impl Streams {
         }
     }
 
-    /// Hand a completed/abandoned frame's moved unit buffers back to `frame_pool`
-    /// while keeping the outer `Vec<Vec<u8>>` allocation for the next frame.
-    fn recycle_pieces(&mut self, frame: StreamedFrame) {
+    /// Hand a completed/abandoned frame's moved unit buffers to DVR while armed
+    /// or back to `frame_pool` while keeping the outer `Vec<Vec<u8>>` allocation
+    /// for the next frame.
+    fn recycle_pieces(
+        &mut self,
+        s: Option<&Session>,
+        frame: StreamedFrame,
+        mut overflow: Vec<Vec<u8>>,
+        presentation: Option<Instant>,
+        tap_dvr: bool,
+    ) {
+        if tap_dvr && let Some(s) = s {
+            self.spare = crate::stream::dvr::tap_streamed_pieces_or_recycle(
+                s,
+                frame,
+                overflow,
+                presentation,
+            );
+            return;
+        }
         let mut pieces = frame.take_pieces();
-        for piece in pieces.drain(..) {
+        for piece in pieces.drain(..).chain(overflow.drain(..)) {
             butterpollo_win_graphics::frame_pool::give(piece);
         }
         self.spare = pieces;
+    }
+
+    pub(super) fn set_presentation(&mut self, presentation: Option<Instant>) {
+        if let Some(open) = &mut self.open {
+            open.presentation = presentation;
+        }
     }
 
     /// A new frame began while one was open: its last unit never came. The
@@ -100,7 +125,13 @@ impl Streams {
             return;
         };
         open.frame.abandon(packetizer);
-        self.recycle_pieces(open.frame);
+        self.recycle_pieces(
+            Some(s),
+            open.frame,
+            open.dvr_overflow,
+            open.presentation,
+            false,
+        );
         // A frame that failed has asked for its recovery frame already.
         if !open.failed {
             s.launch.warnings.event(
@@ -135,6 +166,8 @@ impl Streams {
                     payload_bytes: 0,
                     failed: false,
                     start,
+                    presentation: None,
+                    dvr_overflow: Vec::new(),
                 });
             }
             Err(error) => {
@@ -156,6 +189,7 @@ impl Streams {
 
     /// Take the next unit of the open frame; every block it completes goes to
     /// the paced sender. Units of a frame that is not open are dropped.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn unit(
         &mut self,
@@ -168,10 +202,49 @@ impl Streams {
         latency: Duration,
         fec_reported: &mut Option<Instant>,
     ) -> Result<()> {
+        let unit = if last {
+            Unit::Last { index: 0 }
+        } else {
+            Unit::Slice { index: 0 }
+        };
+        self.unit_with_meta(
+            shared,
+            s,
+            packetizer,
+            bytes,
+            unit,
+            last,
+            polled,
+            latency,
+            fec_reported,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn unit_with_meta(
+        &mut self,
+        shared: &Slot,
+        s: &Session,
+        packetizer: &mut VideoPacketizer,
+        bytes: Vec<u8>,
+        unit: Unit,
+        last: bool,
+        polled: Instant,
+        latency: Duration,
+        fec_reported: &mut Option<Instant>,
+    ) -> Result<()> {
         let Some(open) = self.open.as_mut() else {
+            crate::stream::dvr::tap_frame_owned(
+                s,
+                bytes,
+                crate::stream::dvr::tap_unit(unit),
+                false,
+                None,
+            );
             return Ok(());
         };
         if shared.stop.load(Ordering::Acquire) {
+            butterpollo_win_graphics::frame_pool::give(bytes);
             return Ok(());
         }
         open.payload_bytes += bytes.len();
@@ -260,6 +333,10 @@ impl Streams {
                 }
                 s.request_host_keyframe();
             }
+        } else if s.dvr.is_armed() {
+            open.dvr_overflow.push(bytes);
+        } else {
+            butterpollo_win_graphics::frame_pool::give(bytes);
         }
         if !last {
             return Ok(());
@@ -279,7 +356,13 @@ impl Streams {
                 s.launch.warnings.event("network_fec", "FEC was reduced or omitted for large video frames because they exceed Moonlight's four-block limit. Packet loss in those frames is harder to recover; lower bitrate or resolution to keep full FEC protection.", butterpollo_session::session::EVENT_PERIOD);
             }
         }
-        self.recycle_pieces(open.frame);
+        self.recycle_pieces(
+            Some(s),
+            open.frame,
+            open.dvr_overflow,
+            open.presentation,
+            true,
+        );
         Ok(())
     }
 }

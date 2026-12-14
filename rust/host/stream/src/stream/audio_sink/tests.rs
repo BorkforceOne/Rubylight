@@ -873,3 +873,31 @@ fn chunked_assembly_refreshes_audio_pace_heard_on_subchunks() {
         "sub-chunk arrival must refresh AudioPace::heard and not falsely emit silence"
     );
 }
+
+#[test]
+fn hires_audio_pace_scales_gap_silence_and_host_drop_positions_to_stream_rate() {
+    let base = Instant::now();
+    let at = |ms| base + Duration::from_millis(ms);
+    let silence = [0.0f32; 480];
+
+    // 96 kHz stereo, 5 ms = 480 frames/packet (twice the 48 kHz clock rate).
+    let mut pace = AudioPace::with_rate(base, Duration::from_millis(5), 480, 96_000);
+    assert_eq!(pace.stamp(at(0), &mut audio(1), &silence), [0]);
+    // 20 ms of host-discarded 48 kHz-normalized audio (960 @ 48k -> 1920 @ 96k),
+    // plus 40 ms more quiet wait -> total 60 ms gap before first silence (5760 @ 96k).
+    pace.host_dropped(20 * 48);
+    let mut packets = Vec::new();
+    assert_eq!(pace.stamp(at(60), &mut packets, &silence), [480 + 5_760]);
+    assert_eq!(
+        pace.stamp(at(65), &mut Vec::new(), &silence),
+        [480 + 5_760 + 480]
+    );
+
+    // 44.1 kHz, 10 ms = 441 frames/packet; 100 ms gap = 4410 samples @ 44.1 kHz.
+    let mut pace_44 = AudioPace::with_rate(base, Duration::from_millis(10), 441, 44_100);
+    assert_eq!(pace_44.stamp(at(0), &mut audio(1), &silence), [0]);
+    assert_eq!(
+        pace_44.stamp(at(100), &mut Vec::new(), &silence),
+        [441 + 4_410]
+    );
+}

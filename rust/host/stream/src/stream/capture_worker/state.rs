@@ -2,7 +2,10 @@
 //! pacing state for [`super::Source`].
 
 use super::super::*;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{
+    Arc, Mutex, PoisonError, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(in crate::stream) struct CaptureKey {
@@ -93,6 +96,15 @@ impl CaptureKey {
 /// stream's display lease alive while another consumer stays attached.
 pub(super) struct Targets {
     inner: Mutex<TargetsState>,
+    attach_rev: AtomicU64,
+}
+
+pub(super) struct TargetWatch {
+    attach_rev: u64,
+    has_live: bool,
+    primary: Weak<crate::display_session::Ready>,
+    target_rev: Option<(Arc<AtomicU64>, u64)>,
+    override_weak: Weak<crate::display_session::MonitorOverride>,
 }
 
 struct TargetsState {
@@ -109,7 +121,20 @@ impl Targets {
                 last_capture: prepared.capture_target(),
                 last_display: prepared.display_target(),
             }),
+            attach_rev: AtomicU64::new(0),
         }
+    }
+
+    pub(super) fn watch(&self) -> TargetWatch {
+        let mut watch = TargetWatch {
+            attach_rev: u64::MAX,
+            has_live: false,
+            primary: Weak::new(),
+            target_rev: None,
+            override_weak: Weak::new(),
+        };
+        watch.refresh(self);
+        watch
     }
 
     pub(super) fn attach(&self, prepared: &Arc<crate::display_session::Ready>) {
@@ -123,6 +148,12 @@ impl Targets {
         }
         state.last_capture = capture;
         state.last_display = display;
+        self.attach_rev.fetch_add(1, Ordering::Release);
+    }
+
+    pub(super) fn prune(&self) {
+        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.attached.retain(|entry| entry.strong_count() > 0);
     }
 
     pub(super) fn capture_target(&self) -> (String, u64) {
@@ -198,6 +229,54 @@ impl Targets {
             .unwrap_or_else(PoisonError::into_inner)
             .last_display = target.clone();
         target
+    }
+}
+
+impl TargetWatch {
+    /// Lock-free fast path for the capture loop's per-iteration target check: reads
+    /// atomic target/override revisions without locking [`Targets::inner`] or
+    /// pruning `Vec<Weak<_>>` unless `Targets::attach`, a target change, or a
+    /// dropped primary `Ready` invalidates the cached handles.
+    pub(super) fn revision(&mut self, targets: &Targets) -> u64 {
+        let attach_rev = targets.attach_rev.load(Ordering::Acquire);
+        if attach_rev == self.attach_rev {
+            if !self.has_live {
+                return 0;
+            }
+            if self.primary.strong_count() > 0
+                && let Some((target_rev_atom, snapshot)) = &self.target_rev
+                && target_rev_atom.load(Ordering::Acquire) == *snapshot
+                && let Some(ov) = self.override_weak.upgrade()
+            {
+                return snapshot.wrapping_add(ov.revision());
+            }
+        }
+        self.refresh(targets)
+    }
+
+    pub(super) fn refresh(&mut self, targets: &Targets) -> u64 {
+        let (attach_rev, live) = {
+            let mut state = targets.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            state.attached.retain(|entry| entry.strong_count() > 0);
+            let attach_rev = targets.attach_rev.load(Ordering::Acquire);
+            let live = state.attached.iter().find_map(Weak::upgrade);
+            (attach_rev, live)
+        };
+        self.attach_rev = attach_rev;
+        let Some(ready) = live else {
+            self.has_live = false;
+            self.primary = Weak::new();
+            self.target_rev = None;
+            self.override_weak = Weak::new();
+            return 0;
+        };
+        let (atom, snapshot, ov_weak) = ready.target_revision_watch();
+        let rev = snapshot.wrapping_add(ov_weak.upgrade().map_or(0, |ov| ov.revision()));
+        self.has_live = true;
+        self.primary = Arc::downgrade(&ready);
+        self.target_rev = Some((atom, snapshot));
+        self.override_weak = ov_weak;
+        rev
     }
 }
 
@@ -288,14 +367,21 @@ pub(super) struct CursorPolicyState {
 #[derive(Default)]
 pub(super) struct CursorPolicyTracker {
     state: Mutex<CursorPolicyState>,
+    revision: AtomicU64,
 }
 
 impl CursorPolicyTracker {
+    pub(super) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
     pub(super) fn update(&self, consumer: &Arc<capture::Consumer>, policy: CursorPolicy) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = state.entries.len();
         state
             .entries
             .retain(|entry| entry.consumer.strong_count() > 0);
+        let mut changed = state.entries.len() != before;
         let weak = Arc::downgrade(consumer);
         if let Some(entry) = state
             .entries
@@ -304,16 +390,20 @@ impl CursorPolicyTracker {
         {
             if entry.policy != policy {
                 entry.policy = policy;
-                state.revision = state.revision.wrapping_add(1);
+                changed = true;
             }
         } else {
             state.entries.push(ConsumerCursorPolicy {
                 consumer: weak,
                 policy,
             });
-            state.revision = state.revision.wrapping_add(1);
+            changed = true;
         }
-        state.last_desired = Self::aggregate(&state.entries);
+        if changed {
+            state.revision = state.revision.wrapping_add(1);
+            state.last_desired = Self::aggregate(&state.entries);
+            self.revision.store(state.revision, Ordering::Release);
+        }
     }
 
     pub(super) fn remove(&self, consumer: &Arc<capture::Consumer>) {
@@ -326,6 +416,23 @@ impl CursorPolicyTracker {
         if state.entries.len() != before {
             state.revision = state.revision.wrapping_add(1);
             state.last_desired = Self::aggregate(&state.entries);
+            self.revision.store(state.revision, Ordering::Release);
+        }
+    }
+
+    pub(super) fn prune(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = state.entries.len();
+        state
+            .entries
+            .retain(|entry| entry.consumer.strong_count() > 0);
+        if state.entries.len() != before {
+            state.revision = state.revision.wrapping_add(1);
+            state.last_desired = Self::aggregate(&state.entries);
+            self.revision.store(state.revision, Ordering::Release);
+            true
+        } else {
+            false
         }
     }
 
@@ -338,6 +445,7 @@ impl CursorPolicyTracker {
         if state.entries.len() != before {
             state.revision = state.revision.wrapping_add(1);
             state.last_desired = Self::aggregate(&state.entries);
+            self.revision.store(state.revision, Ordering::Release);
         }
         (state.revision, state.last_desired)
     }
@@ -538,5 +646,89 @@ mod tests {
                 wgc_cursor_capture: true,
             })
         );
+    }
+
+    #[test]
+    fn target_watch_tracks_changes_lock_free_and_refreshes_on_attach_or_primary_drop() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let cfg = Config::default();
+        let first = crate::display_session::test_support::retained_output(
+            &fixture.host,
+            &cfg,
+            r"\\.\DISPLAY1",
+        );
+        let second = crate::display_session::test_support::retained_output(
+            &fixture.host,
+            &cfg,
+            r"\\.\DISPLAY2",
+        );
+
+        let targets = Targets::new(&first);
+        let mut watch = targets.watch();
+        let rev0 = watch.revision(&targets);
+        assert_eq!(rev0, targets.target_revision());
+
+        // Steady-state checks and MonitorOverride updates read atomics without locking `Targets::inner`.
+        {
+            let _guard = targets.inner.lock().unwrap();
+            assert_eq!(watch.revision(&targets), rev0);
+            assert!(first.set_monitor_override(Some(r"\\.\DISPLAY3".into())));
+            assert_ne!(watch.revision(&targets), rev0);
+        }
+        let rev_after_override = watch.revision(&targets);
+        assert_eq!(rev_after_override, targets.target_revision());
+
+        // Attaching another consumer bumps `attach_rev`, forcing a refresh on the next read.
+        targets.attach(&second);
+        assert_ne!(watch.attach_rev, targets.attach_rev.load(Ordering::Acquire));
+        let _ = watch.revision(&targets);
+        assert_eq!(watch.attach_rev, targets.attach_rev.load(Ordering::Acquire));
+
+        // Dropping the primary refreshes `watch` onto `second`, and `prune` drops dead weak refs.
+        drop(first);
+        let rev_after_drop = watch.revision(&targets);
+        assert_eq!(rev_after_drop, targets.target_revision());
+        assert!(
+            watch
+                .primary
+                .upgrade()
+                .is_some_and(|r| Arc::ptr_eq(&r, &second))
+        );
+        targets.prune();
+        assert_eq!(targets.inner.lock().unwrap().attached.len(), 1);
+        assert_eq!(targets.capture_target().0, r"\\.\DISPLAY2");
+
+        drop(second);
+        assert_eq!(watch.revision(&targets), 0);
+        targets.prune();
+        assert!(targets.inner.lock().unwrap().attached.is_empty());
+    }
+
+    #[test]
+    fn cursor_policy_tracker_revision_and_prune_stay_synced_without_snapshot() {
+        let latest = Latest::new();
+        let consumer = latest.subscribe(Weak::new()).unwrap();
+        let tracker = CursorPolicyTracker::default();
+        assert_eq!(tracker.revision(), 0);
+        assert!(!tracker.prune());
+
+        let policy = CursorPolicy {
+            idd_hardware_cursor: true,
+            wgc_cursor_capture: true,
+        };
+        tracker.update(&consumer, policy);
+        let rev1 = tracker.revision();
+        assert_ne!(rev1, 0);
+        tracker.update(&consumer, policy);
+        assert_eq!(tracker.revision(), rev1);
+        assert!(!tracker.prune());
+
+        drop(consumer);
+        assert!(tracker.prune());
+        let rev2 = tracker.revision();
+        assert_ne!(rev2, rev1);
+        assert_eq!(tracker.snapshot(), (rev2, None));
+        assert!(!tracker.prune());
+        assert_eq!(tracker.revision(), rev2);
     }
 }

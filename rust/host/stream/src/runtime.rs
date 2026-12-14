@@ -58,13 +58,17 @@ fn application_finished_with(
     // Asked even with a stream: that one closes the window of the device that came back.
     let awaited = h.game_awaited(streaming);
     let connected = streaming || awaited || h.quick_suspend.suspended();
-    let scan_for = {
+    let (scan_for, watch_target, adopted_target) = {
         let mut current = h.current_app.lock().unwrap();
         let app = current.as_mut()?;
         if app.connection_state(connected) {
             return Some(AppStop::Paused);
         }
-        app.wants_processes().then(|| app.generation.clone())
+        (
+            app.wants_processes().then(|| app.generation.clone()),
+            app.precheck_watch_game(),
+            app.precheck_adopted(),
+        )
     };
     let scan = match scan_for
         .as_deref()
@@ -101,6 +105,19 @@ fn application_finished_with(
         }
         None => None,
     };
+    let mut prechecked_watch = watch_target.map(|(generation, pids, mut processes)| {
+        processes.extend(crate::process::RunningApp::collect_watched_pids(
+            &pids,
+            &image_path,
+        ));
+        (generation, processes)
+    });
+    let prechecked_adopted = adopted_target.map(|(generation, processes)| {
+        (
+            generation,
+            crate::game_settings::verified_running(&processes),
+        )
+    });
     h.current_app
         .lock()
         .unwrap()
@@ -110,7 +127,14 @@ fn application_finished_with(
             let scan = scan
                 .as_ref()
                 .filter(|_| scan_for.as_deref() == Some(app.generation.as_str()));
-            match app.exited(scan) {
+            let watched = prechecked_watch.take().and_then(|(generation, processes)| {
+                (generation == app.generation).then_some(processes)
+            });
+            let adopted_running = prechecked_adopted
+                .as_ref()
+                .filter(|(generation, _)| generation == &app.generation)
+                .map(|(_, running)| *running);
+            match app.exited_prechecked(scan, watched, adopted_running) {
                 Ok(finished) => finished,
                 Err(error) => {
                     tracing::warn!(%error, "application exit check failed");
@@ -199,6 +223,7 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
         Action::StopSessions => {
             let h = h.clone();
             tokio::task::spawn_blocking(move || {
+                h.stop_launch(|_| true);
                 let _transition = h.launch_transition.lock().unwrap();
                 release_displays(&h);
             });
@@ -208,6 +233,7 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
             let h = h.clone();
             // Stopping the app waits for it to exit.
             tokio::task::spawn_blocking(move || {
+                h.stop_launch(|_| true);
                 let _transition = h.launch_transition.lock().unwrap();
                 // While the stream a move waited for still runs: see `Host::stop_app`.
                 h.settle_move();
@@ -749,29 +775,32 @@ pub async fn maintain(
             spawn_exclusive(&updating, move || crate::updater::poll(&h));
         }
         auto_lock.poll(&h);
+        let now = Instant::now();
         let recovery_pending = butterpollo_win_display::display_recovery::has_pending();
-        let session_ready = if display_recovery.needs_session_check(recovery_pending, resting) {
-            tokio::task::spawn_blocking(recovery_session_ready)
+        display_recovery.drain_result(now);
+        if !recovery_pending {
+            display_recovery.reset();
+        }
+        if display_recovery.needs_session_check(now, recovery_pending, resting) {
+            let session_ready = tokio::task::spawn_blocking(recovery_session_ready)
                 .await
-                .unwrap_or(false)
-        } else {
-            false
-        };
-        display_recovery.poll(
-            Instant::now(),
-            recovery_pending,
-            resting,
-            || session_ready,
-            |active, result| {
-                let wake = wake.clone();
-                spawn_exclusive(&active, move || {
-                    let outcome = butterpollo_win_display::display_recovery::recover_pending()
-                        .map_err(|error| format!("{error:#}"));
-                    *result.lock().unwrap() = Some(outcome);
-                    wake.notify_one();
-                });
-            },
-        );
+                .unwrap_or(false);
+            display_recovery.poll(
+                now,
+                recovery_pending,
+                resting,
+                || session_ready,
+                |active, result| {
+                    let wake = wake.clone();
+                    spawn_exclusive(&active, move || {
+                        let outcome = butterpollo_win_display::display_recovery::recover_pending()
+                            .map_err(|error| format!("{error:#}"));
+                        *result.lock().unwrap() = Some(outcome);
+                        wake.notify_one();
+                    });
+                },
+            );
+        }
         if actions.is_some() {
             show_app(&h, &mut tray);
             butterpollo_win_io::tray::release_overdue_notices();
@@ -872,10 +901,19 @@ impl DisplayRecoveryRetry {
         }
     }
 
-    fn needs_session_check(&self, pending: bool, resting: bool) -> bool {
-        pending && resting && !self.active.load(Ordering::Acquire)
+    fn reset(&mut self) {
+        self.waiting_for_session = false;
+        self.next_at = None;
     }
 
+    fn needs_session_check(&self, now: Instant, pending: bool, resting: bool) -> bool {
+        pending
+            && resting
+            && !self.active.load(Ordering::Acquire)
+            && self.next_at.is_none_or(|at| now >= at)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     fn poll(
         &mut self,
         now: Instant,
@@ -889,8 +927,7 @@ impl DisplayRecoveryRetry {
     ) {
         self.drain_result(now);
         if !pending {
-            self.waiting_for_session = false;
-            self.next_at = None;
+            self.reset();
             return;
         }
         if !resting || self.active.load(Ordering::Acquire) {

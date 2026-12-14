@@ -437,8 +437,8 @@ impl Media {
         let start = Instant::now();
         let mut loss = butterpollo_media_policy::audio::HostLoss::default();
         // Packet deadlines, silence for a quiet endpoint, and where each packet sits in the
-        // stream in 48 kHz samples; the WebRTC RTP clock follows that, not wall time.
-        let mut pace = AudioPace::new(Instant::now(), interval, frames);
+        // stream in stream-rate samples; the WebRTC RTP clock follows that, not wall time.
+        let mut pace = AudioPace::with_rate(Instant::now(), interval, frames, target_rate);
         let mut last_loss = None;
         let mut ping = audio_sink::PingWait::default();
         let mut upkeep: Option<RouteUpkeep> = None;

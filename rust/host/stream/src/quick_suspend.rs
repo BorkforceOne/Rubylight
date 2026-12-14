@@ -386,6 +386,16 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
     })
 }
 
+fn filter_session_processes(
+    all: &[butterpollo_session::steam::Process],
+    mut same_session: impl FnMut(u32) -> bool,
+) -> Vec<butterpollo_session::steam::Process> {
+    all.iter()
+        .filter(|process| same_session(process.pid))
+        .cloned()
+        .collect()
+}
+
 /// Pick, journal and suspend the game's processes. What was suspended is
 /// resumed again when a later process refuses. If any process cannot be resumed
 /// during rollback, the still-frozen remainder is returned alongside the
@@ -400,9 +410,12 @@ fn freeze(
         (refusal(Reason::IoOrOsError), None)
     };
     leftovers(h, thaw).map_err(|refused| (refused, None))?;
-    // Listed before `current_app` is locked, as every owner of that lock does.
-    let session = crate::process::session_processes().map_err(os)?;
+    // Listed once before `current_app` is locked, as every owner of that lock does.
+    let current_session = butterpollo_win_io::process::current_session().map_err(os)?;
     let all = butterpollo_win_io::process::processes().map_err(os)?;
+    let session = filter_session_processes(&all, |pid| {
+        butterpollo_win_io::process::process_session(pid).ok() == Some(current_session)
+    });
     let (roots, title) = {
         let app = h.current_app.lock().unwrap_or_else(PoisonError::into_inner);
         let app = app

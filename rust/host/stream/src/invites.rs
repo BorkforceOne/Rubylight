@@ -100,13 +100,19 @@ pub fn invited_live(client: &Client) -> bool {
 }
 
 /// The link of a new invite: its secret, this PC's identity and name, and what the friend's
-/// first path can start from.
-fn link(h: &Shared, secret: [u8; 32], expires: u64, permission: Permission) -> Result<String> {
+/// first path can start from, alongside whether any local fallback path exists.
+fn link(
+    h: &Shared,
+    secret: [u8; 32],
+    expires: u64,
+    permission: Permission,
+) -> Result<(String, bool)> {
     use sha2::Digest;
     let config = h.config_snapshot();
     let hints = crate::internet_play::hints(&config)?;
+    let has_fallback = !hints.ipv6.is_empty() || hints.mapped_ports || !hints.lan_ipv4.is_empty();
     let p = hints.ports;
-    Ok(InviteUri {
+    let uri = InviteUri {
         secret,
         unique_id: h.paired.read().unwrap().unique_id.clone(),
         cert_sha256: sha2::Sha256::digest(&h.identity.der).into(),
@@ -130,7 +136,8 @@ fn link(h: &Shared, secret: [u8; 32], expires: u64, permission: Permission) -> R
         external_ipv4: hints.external_ipv4,
         mapped_ports: hints.mapped_ports,
     }
-    .to_uri())
+    .to_uri();
+    Ok((uri, has_fallback))
 }
 
 /// Makes an invite: `permission` (the host's guest default without one) for `lifetime`
@@ -176,18 +183,18 @@ pub fn create(
     // The rendezvous starts now, so the record the link points at is there when the friend looks.
     // Wait briefly for initial STUN endpoints when the rendezvous just started so the link itself
     // already carries them instead of forcing a cold DHT lookup.
+    let already_running = crate::internet_play::running();
     crate::internet_play::ensure(h);
-    crate::internet_play::refresh(h);
+    if already_running {
+        crate::internet_play::refresh(h);
+    }
     crate::internet_play::wait_for_stun(Duration::from_millis(2500));
-    let link = link(h, secret, expires, permission).and_then(|link| {
+    let link = link(h, secret, expires, permission).and_then(|(link, has_fallback)| {
         // Without the rendezvous only the PC's LAN address, IPv6 address or forwarded ports reach
         // it; with none of them, a link would lead nowhere.
-        let hints = crate::internet_play::hints(&h.config_snapshot())?;
         if crate::internet_play::bound()
             && !crate::internet_play::running()
-            && hints.ipv6.is_empty()
-            && !hints.mapped_ports
-            && hints.lan_ipv4.is_empty()
+            && !has_fallback
         {
             anyhow::bail!(
                 "Play over the internet could not start on this PC, so a friend could not reach it. \
@@ -538,5 +545,13 @@ mod tests {
             .await
             .expect("parked sweeper did not exit on shutdown wake")
             .unwrap();
+    }
+
+    #[test]
+    fn link_computes_uri_and_local_fallback_flag_in_one_hints_pass() {
+        let f = Fixture::new();
+        let (uri, _has_fallback) =
+            link(&f.host, [7u8; 32], unix_now() + 3600, Permission::View).unwrap();
+        assert!(!uri.is_empty());
     }
 }

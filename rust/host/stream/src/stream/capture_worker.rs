@@ -434,6 +434,9 @@ fn apply_cursor_policy(
     last_rev: &mut u64,
     force: bool,
 ) {
+    if !force && policies.revision() == *last_rev {
+        return;
+    }
     let (rev, desired) = policies.snapshot();
     if !force && rev == *last_rev {
         return;
@@ -851,7 +854,8 @@ impl Media {
                 }
                 let progress = crate::stall_watch::register("capture", &output, None);
                 let mut check_target = Instant::now();
-                let mut target_rev = worker_targets.target_revision();
+                let mut target_watch = worker_targets.watch();
+                let mut target_rev = target_watch.revision(&worker_targets);
                 let mut user_desktop = kind == "wgc"
                     && butterpollo_win_graphics::capture::wgc_desktop_available();
                 let mut on_primary = false;
@@ -876,10 +880,19 @@ impl Media {
                         false,
                     );
                     if Instant::now() >= check_target
-                        || worker_targets.target_revision() != target_rev
+                        || target_watch.revision(&worker_targets) != target_rev
                     {
                         check_target = Instant::now() + Duration::from_millis(100);
-                        let next_rev = worker_targets.target_revision();
+                        worker_targets.prune();
+                        if worker_cursor_policies.prune() {
+                            apply_cursor_policy(
+                                active_capture.as_mut().expect("active capture"),
+                                &worker_cursor_policies,
+                                &mut cursor_policy_rev,
+                                false,
+                            );
+                        }
+                        let next_rev = target_watch.revision(&worker_targets);
                         let next = worker_targets.capture_target();
                         let available = kind == "wgc"
                             && butterpollo_win_graphics::capture::wgc_desktop_available();
@@ -1054,6 +1067,7 @@ impl Media {
                             *worker_backend.lock().unwrap() = capture.backend();
                             last_frame = Instant::now();
                             target_rev = reopened_rev;
+                            let _ = target_watch.refresh(&worker_targets);
                         } else {
                             target_rev = next_rev;
                         }

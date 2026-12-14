@@ -223,25 +223,8 @@ fn apply(h: &Shared, device: &str, items: Vec<Item>) -> Result<(), String> {
         .radeon
         .worker()
         .ok_or("this host has no driver settings controls")?;
-    let adapter = h
-        .config
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get("adapter_name", "")
-        .to_owned();
-    let gpu = worker
-        .gpu(Some(&adapter), READ_WAIT)
-        .map_err(|error| {
-            format!(
-                "the {} driver could not be read: {error}",
-                h.radeon.driver().name()
-            )
-        })?
-        .ok_or("this PC has no GPU the driver settings controls can reach")?;
-    // As the panel's own write does: a setting this GPU does not list is refused before any
-    // write, and named.
     let (view, _) = crate::radeon_session::current_view(h);
-    if let Some(listed) = view.gpus.iter().find(|listed| listed.id == gpu.id) {
+    let gpu_id = if let Some(listed) = view.gpus.first() {
         let missing: Vec<&str> = items
             .iter()
             .map(|item| item.id.as_str())
@@ -254,10 +237,37 @@ fn apply(h: &Shared, device: &str, items: Vec<Item>) -> Result<(), String> {
                 missing.join(", ")
             ));
         }
-    }
+        listed.id
+    } else if view.reason.as_deref() == Some("recovering") {
+        let adapter = h
+            .config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get("adapter_name", "")
+            .to_owned();
+        worker
+            .gpu(Some(&adapter), READ_WAIT)
+            .map_err(|error| {
+                format!(
+                    "the {} driver could not be read: {error}",
+                    h.radeon.driver().name()
+                )
+            })?
+            .ok_or("this PC has no GPU the driver settings controls can reach")?
+            .id
+    } else if matches!(
+        view.reason.as_deref(),
+        Some("adlx_unavailable" | "nvapi_unavailable")
+    ) {
+        return Err(view.message.clone().unwrap_or_else(|| {
+            format!("the {} driver could not be read", h.radeon.driver().name())
+        }));
+    } else {
+        return Err("this PC has no GPU the driver settings controls can reach".into());
+    };
     let changes = items.iter().map(change).collect::<Result<Vec<_>, _>>()?;
     h.radeon
-        .apply(device, gpu.id, changes)
+        .apply(device, gpu_id, changes)
         .map(drop)
         .map_err(|error| error.to_string())
 }

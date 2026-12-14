@@ -34,6 +34,14 @@ pub(crate) struct Watch {
     locking: Arc<AtomicBool>,
 }
 
+struct LockingGuard(Arc<AtomicBool>);
+
+impl Drop for LockingGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl Watch {
     pub(crate) fn poll(&mut self, h: &Shared) {
         let enabled = h.config.read().unwrap().boolean(KEY, false);
@@ -44,10 +52,10 @@ impl Watch {
             return;
         }
         let h = h.clone();
-        let locking = self.locking.clone();
+        let guard = LockingGuard(self.locking.clone());
         tokio::task::spawn_blocking(move || {
+            let _guard = guard;
             lock(&h);
-            locking.store(false, Ordering::Release);
         });
     }
     /// When the loop must look again, so an idle loop wakes for the lock.
@@ -130,5 +138,17 @@ mod tests {
         watch.poll(&f.host);
         assert_eq!(watch.due(), None);
         assert!(!watch.locking.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn locking_guard_resets_flag_when_unwinding() {
+        let flag = Arc::new(AtomicBool::new(true));
+        let guard = LockingGuard(flag.clone());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = guard;
+            panic!("simulated lock panic");
+        }));
+        assert!(outcome.is_err());
+        assert!(!flag.load(Ordering::Acquire));
     }
 }

@@ -461,3 +461,25 @@ fn resume_with_rev_rejects_unauthorized_caller_concurrent_with_suspend() {
     assert_ne!(resumed.state, State::Refused);
     assert!(!f.host.quick_suspend.suspended());
 }
+
+#[test]
+fn filter_session_processes_keeps_only_matching_session_pids_from_single_snapshot() {
+    use butterpollo_session::steam::Process;
+    let all = vec![
+        Process {
+            pid: 100,
+            parent: 1,
+            started: 10,
+            name: "game.exe".into(),
+        },
+        Process {
+            pid: 200,
+            parent: 1,
+            started: 20,
+            name: "other-session.exe".into(),
+        },
+    ];
+    let filtered = filter_session_processes(&all, |pid| pid == 100);
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].pid, 100);
+}
