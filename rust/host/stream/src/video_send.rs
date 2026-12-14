@@ -167,14 +167,19 @@ impl Sender {
             let mut streams = streamed::Streams::new(slices);
             // Frames skipped while a streamed frame was open, owed to the next one.
             let mut owed = 0u32;
+            let mut owed_discontinuity = false;
             shared.run(|queued| {
                 let Frame {
                     encoded: mut frame, peer, claimed, polled, latency: encode,
-                    processing_started, skipped, claim, slice_blocks,
+                    processing_started, skipped, dvr_discontinuity, claim, slice_blocks,
                 } = queued;
                 owed = owed.wrapping_add(skipped);
+                owed_discontinuity |= dvr_discontinuity;
                 if frame.unit != Unit::Whole && !streamed::begins(frame.unit) {
                     // A later unit of the streamed frame: its blocks go out as they complete.
+                    if !streams.is_open() && std::mem::take(&mut owed_discontinuity) {
+                        crate::stream::dvr::signal_discontinuity(&s);
+                    }
                     let last = streamed::is_last(frame.unit);
                     streams.unit_with_meta(
                         shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), frame.unit,
@@ -189,6 +194,11 @@ impl Sender {
                     shared.state.lock().unwrap().streaming = false;
                 }
                 packetizer.frame = packetizer.frame.wrapping_add(std::mem::take(&mut owed));
+                if std::mem::take(&mut owed_discontinuity)
+                    && (!frame.idr || frame.bytes.is_empty())
+                {
+                    crate::stream::dvr::signal_discontinuity(&s);
+                }
                 let captured = frame.presentation.unwrap_or(claimed);
                 let stamp = present_stamper.as_mut().map_or(captured, |stamper| {
                     stamper.stamp(captured, &s.output.read().unwrap())
@@ -473,6 +483,7 @@ impl Sender {
                 whole_open_frame: None,
                 next_wire_frame,
                 skipped: 0,
+                dvr_discontinuity: false,
                 error: None,
             }),
             changed: Condvar::new(),
@@ -518,12 +529,29 @@ impl Sender {
         claims: &mut Claims,
         processing_started: Instant,
     ) -> Result<()> {
+        self.submit_tick_marked(
+            frames.into_iter().map(|encoded| (encoded, false)),
+            peer,
+            latency,
+            claims,
+            processing_started,
+        )
+    }
+
+    pub(crate) fn submit_tick_marked(
+        &self,
+        frames: impl IntoIterator<Item = (Encoded, bool)>,
+        peer: SocketAddr,
+        latency: Duration,
+        claims: &mut Claims,
+        processing_started: Instant,
+    ) -> Result<()> {
         let polled = Instant::now();
         // Declared before the guard, so it drops after the lock is released.
         let mut spill = Vec::new();
         let mut state = self.slot.state.lock().unwrap();
         state.backlog()?;
-        for encoded in frames {
+        for (encoded, dvr_discontinuity) in frames {
             // One claim per picture: a streamed frame takes it with its first unit.
             let claim = match encoded.unit {
                 Unit::Whole | Unit::Slice { index: 0 } | Unit::Last { index: 0 } => {
@@ -555,6 +583,7 @@ impl Sender {
                 latency,
                 processing_started,
                 skipped: 0,
+                dvr_discontinuity,
                 claim,
                 slice_blocks: self.slice_blocks.load(Ordering::Relaxed),
             });

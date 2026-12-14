@@ -132,6 +132,7 @@ impl Streams {
             open.presentation,
             false,
         );
+        crate::stream::dvr::signal_discontinuity(s);
         // A frame that failed has asked for its recovery frame already.
         if !open.failed {
             s.launch.warnings.event(

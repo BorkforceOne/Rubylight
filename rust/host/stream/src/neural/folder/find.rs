@@ -157,7 +157,7 @@ pub(super) fn find_exe(exe: Option<PathBuf>, install: Option<&Path>) -> Outcome<
     }
     let mut shipping = Vec::new();
     let mut top = Vec::new();
-    let walked = walk(install, |path, depth, folder| {
+    let walked = walk(install, None, |path, depth, folder| {
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -224,9 +224,12 @@ pub(in crate::neural) fn not_the_game(exe: &Path) -> Option<&'static str> {
 struct TooBig;
 
 /// Walk `root` breadth first, `depth` 1 for its own entries, without following
-/// links, until `visit` returns something; [`TooBig`] when the walk is too big.
+/// links (and without descending into `skip_dir`, so walking `install` does not
+/// double-count `own` before `own` is walked with its own full [`DEPTH`] budget),
+/// until `visit` returns something; [`TooBig`] when the walk is too big.
 fn walk<T>(
     root: &Path,
+    skip_dir: Option<&Path>,
     mut visit: impl FnMut(&Path, usize, bool) -> Option<T>,
 ) -> Result<Option<T>, TooBig> {
     let mut queue = VecDeque::from([(root.to_path_buf(), 1)]);
@@ -247,7 +250,11 @@ fn walk<T>(
             if let Some(found) = visit(&path, depth, kind.is_dir()) {
                 return Ok(Some(found));
             }
-            if kind.is_dir() && !kind.is_symlink() && depth < DEPTH {
+            if kind.is_dir()
+                && !kind.is_symlink()
+                && depth < DEPTH
+                && skip_dir.is_none_or(|skip| !same(&path, skip))
+            {
                 queue.push_back((path, depth + 1));
             }
         }
@@ -305,23 +312,17 @@ pub fn shared_folders() -> Vec<PathBuf> {
     .collect()
 }
 
-/// Returns the roots to search without redundantly re-walking `own` when `install`
-/// covers it within [`walk`]'s depth bound (`DEPTH`).
+/// Returns the roots to search: `install` (when distinct from `own`) and `own`.
+/// `own` is only omitted when `same(install, own)` so `own` always receives a
+/// full [`DEPTH`] budget and is never skipped across intermediate junctions.
 pub(super) fn covered_roots(exe: &Path, install: Option<&Path>) -> Vec<PathBuf> {
     let own = folder_of(exe);
-    let mut roots: Vec<PathBuf> = install.map(Path::to_path_buf).into_iter().collect();
-    let covered_by_install = install.is_some_and(|install| {
-        same(install, own)
-            || (inside(own, install)
-                && own
-                    .components()
-                    .count()
-                    .saturating_sub(install.components().count())
-                    < DEPTH)
-    });
-    if !covered_by_install {
-        roots.push(own.to_path_buf());
-    }
+    let mut roots: Vec<PathBuf> = install
+        .filter(|install| !same(install, own))
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    roots.push(own.to_path_buf());
     roots
 }
 
@@ -361,7 +362,8 @@ fn refuse_anti_cheat_in(exe: &Path, install: Option<&Path>, shared: &[PathBuf]) 
     let roots = covered_roots(exe, install);
     let mut hit = None;
     for root in roots {
-        hit = walk(&root, |path, _, _| found(path)).map_err(|TooBig| {
+        let skip = (!same(&root, own)).then_some(own);
+        hit = walk(&root, skip, |path, _, _| found(path)).map_err(|TooBig| {
             Failure::Refused(format!(
                 "{} has too many files for Rubylight to check it for anti-cheat",
                 root.display()
@@ -406,6 +408,7 @@ pub(super) fn refuse_without_frame_generation(exe: &Path, install: Option<&Path>
             exe.display()
         )));
     }
+    let own = folder_of(exe);
     let roots = covered_roots(exe, install);
     let provider = |path: &Path| {
         path.parent()
@@ -417,7 +420,8 @@ pub(super) fn refuse_without_frame_generation(exe: &Path, install: Option<&Path>
             })
     };
     for root in roots {
-        let found = walk(&root, |path, _, folder| {
+        let skip = (!same(&root, own)).then_some(own);
+        let found = walk(&root, skip, |path, _, folder| {
             let name = path.file_name()?.to_string_lossy();
             (!folder && neural::dlss_frame_generation(&name) && !provider(path)).then_some(())
         })

@@ -66,6 +66,7 @@ fn a_keyframe_waiting_for_the_sender_also_blocks_the_next_claim() {
             latency: Duration::ZERO,
             processing_started: now,
             skipped: 0,
+            dvr_discontinuity: false,
             claim: None,
             slice_blocks: 0,
         }),
@@ -83,6 +84,7 @@ fn a_keyframe_waiting_for_the_sender_also_blocks_the_next_claim() {
         whole_open_frame: None,
         next_wire_frame: 1,
         skipped: 0,
+        dvr_discontinuity: false,
         error: None,
     };
     assert_eq!(state.backlog().unwrap(), 1);

@@ -192,6 +192,13 @@ fn filter(folder: Option<&Path>, running: &[String]) -> String {
 
 const OBSERVATION: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(250);
+const MAX_JOURNAL_BYTES: usize = 64 * 1024;
+const MAX_SETTINGS_BYTES: usize = 16 * 1024 * 1024;
+
+/// Serializes startup crash recovery, session profile writes, and teardown cleanup across
+/// `Settings.xml` and `.rubylight-lossless.journal.json`.
+/// Always acquired before `Session::applied` when both are locked.
+static JOURNAL_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug)]
 struct Sample {
@@ -613,16 +620,6 @@ fn monitor_with(
     let mut current: Option<Sample> = None;
     let mut paths: HashMap<(u32, u64), Option<String>> = HashMap::new();
     loop {
-        if let Some(ref game) = current {
-            if !ops.wait(stop, poll) {
-                return Ok(());
-            }
-            if ops.is_alive(game.process.pid, game.process.started) {
-                continue;
-            }
-            // Only re-scan processes once the selected target exits.
-            current = None;
-        }
         let folder = folder().filter(|f| !f.trim().is_empty()).or_else(|| {
             current
                 .as_ref()
@@ -738,9 +735,33 @@ fn refuse_reparse_points(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn read_bounded(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    anyhow::ensure!(
+        bytes.len() <= max_bytes,
+        "{} exceeds {} byte limit",
+        path.display(),
+        max_bytes
+    );
+    Ok(Some(bytes))
+}
+
 fn read_settings(path: &Path) -> Result<String> {
     refuse_reparse_points(path)?;
-    std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+    let bytes = read_bounded(path, MAX_SETTINGS_BYTES)?
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "settings file missing"))
+        .with_context(|| format!("reading {}", path.display()))?;
+    String::from_utf8(bytes).with_context(|| format!("reading {}", path.display()))
 }
 
 fn write_settings(path: &Path, contents: &[u8]) -> Result<()> {
@@ -788,23 +809,37 @@ fn restore_settings_file(settings: &Path) -> Result<()> {
 }
 
 fn cleanup_applied(applied: &Applied) -> Result<()> {
+    let _guard = JOURNAL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     close_lossless(&applied.program, applied.session);
     restore_settings_file(&applied.settings)?;
     remove_journal(&applied.settings)
 }
 
 fn recover_from_journal(settings: &Path) -> Result<()> {
+    let current_session = butterpollo_win_io::process::current_session().ok();
+    recover_from_journal_with(settings, current_session, close_lossless)
+}
+
+fn recover_from_journal_with(
+    settings: &Path,
+    current_session: Option<u32>,
+    close: impl FnOnce(&Path, u32),
+) -> Result<()> {
+    let _guard = JOURNAL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let journal = journal_path(settings);
     refuse_reparse_points(&journal)?;
-    let bytes = match std::fs::read(&journal) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", journal.display())),
+    let Some(bytes) = read_bounded(&journal, MAX_JOURNAL_BYTES)? else {
+        return Ok(());
     };
     if let Ok(entry) = serde_json::from_slice::<SettingsJournal>(&bytes)
         && is_lossless_program(&entry.program)
+        && current_session.is_some_and(|session| entry.session == session)
     {
-        close_lossless(&entry.program, entry.session);
+        close(&entry.program, entry.session);
     }
     restore_settings_file(settings)?;
     remove_journal(settings)
@@ -823,6 +858,71 @@ pub fn recover_on_startup() {
     }
 }
 
+fn apply_settings_and_journal(
+    options: &Options,
+    program: &Path,
+    settings: &Path,
+    session: u32,
+    filter_text: &str,
+    applied: &Mutex<Option<Applied>>,
+) -> Result<String> {
+    apply_settings_and_journal_with(
+        options,
+        program,
+        settings,
+        session,
+        filter_text,
+        applied,
+        write_settings,
+    )
+}
+
+fn apply_settings_and_journal_with(
+    options: &Options,
+    program: &Path,
+    settings: &Path,
+    session: u32,
+    filter_text: &str,
+    applied: &Mutex<Option<Applied>>,
+    write_fn: impl FnOnce(&Path, &[u8]) -> Result<()>,
+) -> Result<String> {
+    let _guard = JOURNAL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let text = read_settings(settings)?;
+    let updated = with_profile(&text, &options.profile, filter_text)?;
+    let had_applied = applied
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some();
+    if let Err(error) = write_journal(
+        settings,
+        &SettingsJournal {
+            program: program.to_owned(),
+            session,
+        },
+    ) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "could not persist Lossless Scaling crash journal"
+        );
+    }
+    if let Err(error) = write_fn(settings, updated.as_bytes()) {
+        if !had_applied {
+            let _ = remove_journal(settings);
+        }
+        return Err(error);
+    }
+    *applied
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Applied {
+        settings: settings.to_owned(),
+        program: program.to_owned(),
+        session,
+    });
+    Ok(updated)
+}
+
 fn apply_game(
     options: &Options,
     program: &Path,
@@ -837,38 +937,14 @@ fn apply_game(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    let text = read_settings(settings)?;
-    let updated = with_profile(
-        &text,
-        &options.profile,
-        &filter(
-            folder
-                .map(Path::new)
-                .or_else(|| Path::new(&game.path).parent()),
-            std::slice::from_ref(&game.process.name),
-        ),
-    )?;
-    *applied.lock().unwrap() = Some(Applied {
-        settings: settings.to_owned(),
-        program: program.to_owned(),
-        session,
-    });
-    if let Err(error) = write_journal(
-        settings,
-        &SettingsJournal {
-            program: program.to_owned(),
-            session,
-        },
-    ) {
-        tracing::warn!(
-            error = %format!("{error:#}"),
-            "could not persist Lossless Scaling crash journal"
-        );
-    }
-    if let Err(error) = write_settings(settings, updated.as_bytes()) {
-        let _ = remove_journal(settings);
-        return Err(error);
-    }
+    let filter_text = filter(
+        folder
+            .map(Path::new)
+            .or_else(|| Path::new(&game.path).parent()),
+        std::slice::from_ref(&game.process.name),
+    );
+    let updated =
+        apply_settings_and_journal(options, program, settings, session, &filter_text, applied)?;
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -936,18 +1012,19 @@ mod hsc10_tests {
 </Settings>"#;
 
     #[test]
-    fn negative_caches_unreadable_pids_until_evicted_and_stops_scanning_while_alive() {
+    fn negative_caches_unreadable_pids_until_evicted_and_retargets_persistent_launcher() {
         struct MockOps {
             scans: Arc<AtomicUsize>,
             probes: Arc<AtomicUsize>,
-            applies: Arc<AtomicUsize>,
+            applies: Arc<Mutex<Vec<u32>>>,
+            launch_waits: Arc<AtomicUsize>,
             ticks: Arc<std::sync::atomic::AtomicU64>,
-            alive: Arc<AtomicBool>,
+            spawn_game: Arc<AtomicBool>,
         }
         impl MonitorOps for MockOps {
             fn processes(&self) -> Result<Vec<butterpollo_session::steam::Process>> {
                 self.scans.fetch_add(1, Ordering::Relaxed);
-                Ok(vec![
+                let mut list = vec![
                     butterpollo_session::steam::Process {
                         pid: 100,
                         parent: 0,
@@ -958,14 +1035,24 @@ mod hsc10_tests {
                         pid: 200,
                         parent: 0,
                         started: 1,
-                        name: "game.exe".into(),
+                        name: "launcher.exe".into(),
                     },
-                ])
+                ];
+                if self.spawn_game.load(Ordering::Acquire) {
+                    list.push(butterpollo_session::steam::Process {
+                        pid: 201,
+                        parent: 200,
+                        started: 2,
+                        name: "game.exe".into(),
+                    });
+                }
+                Ok(list)
             }
             fn image_path(&self, pid: u32) -> Option<String> {
                 self.probes.fetch_add(1, Ordering::Relaxed);
                 match pid {
-                    200 => Some(r"C:\Game\game.exe".into()),
+                    200 => Some(r"C:\Game\launcher.exe".into()),
+                    201 => Some(r"C:\Game\game.exe".into()),
                     _ => None,
                 }
             }
@@ -974,17 +1061,25 @@ mod hsc10_tests {
             }
             fn usage(&self, pid: u32) -> Option<(u64, u64, u64)> {
                 let tick = self.ticks.fetch_add(1, Ordering::Relaxed) + 1;
-                (pid == 200).then_some((1, tick * 1_000_000, 128 * 1024 * 1024))
+                match pid {
+                    200 => Some((1, 1_000_000 + tick * 100, 16 * 1024 * 1024)),
+                    201 => Some((2, tick * 10_000_000, 512 * 1024 * 1024)),
+                    _ => None,
+                }
             }
             fn is_alive(&self, _pid: u32, _started: u64) -> bool {
-                self.alive.load(Ordering::Acquire)
+                // Persistent launcher stays alive after spawning the game.
+                true
             }
             fn wait(&self, stop: &AtomicBool, duration: Duration) -> bool {
+                if duration >= Duration::from_millis(50) {
+                    self.launch_waits.fetch_add(1, Ordering::Relaxed);
+                }
                 std::thread::sleep(duration.min(Duration::from_millis(2)));
                 !stop.load(Ordering::Acquire)
             }
-            fn apply(&mut self, _game: &Sample, _folder: Option<&str>) -> Result<()> {
-                self.applies.fetch_add(1, Ordering::Relaxed);
+            fn apply(&mut self, game: &Sample, _folder: Option<&str>) -> Result<()> {
+                self.applies.lock().unwrap().push(game.process.pid);
                 Ok(())
             }
         }
@@ -1012,27 +1107,20 @@ mod hsc10_tests {
 
         let scans = Arc::new(AtomicUsize::new(0));
         let probes = Arc::new(AtomicUsize::new(0));
-        let applies = Arc::new(AtomicUsize::new(0));
-        let alive = Arc::new(AtomicBool::new(true));
+        let applies = Arc::new(Mutex::new(Vec::new()));
+        let launch_waits = Arc::new(AtomicUsize::new(0));
+        let spawn_game = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
-        let scans_bg = scans.clone();
         let applies_bg = applies.clone();
-        let alive_bg = alive.clone();
+        let spawn_bg = spawn_game.clone();
 
         let stopper = std::thread::spawn(move || {
-            while applies_bg.load(Ordering::Acquire) == 0 {
+            while applies_bg.lock().unwrap().is_empty() {
                 std::thread::sleep(Duration::from_millis(2));
             }
-            let settled_scans = scans_bg.load(Ordering::Acquire);
-            std::thread::sleep(Duration::from_millis(16));
-            assert_eq!(
-                scans_bg.load(Ordering::Acquire),
-                settled_scans,
-                "live selected target must not trigger process scans"
-            );
-            alive_bg.store(false, Ordering::Release);
-            while scans_bg.load(Ordering::Acquire) == settled_scans {
+            spawn_bg.store(true, Ordering::Release);
+            while applies_bg.lock().unwrap().len() < 2 {
                 std::thread::sleep(Duration::from_millis(2));
             }
             stop_bg.store(true, Ordering::Release);
@@ -1041,9 +1129,10 @@ mod hsc10_tests {
         let mut ops = MockOps {
             scans: scans.clone(),
             probes: probes.clone(),
-            applies,
+            applies: applies.clone(),
+            launch_waits: launch_waits.clone(),
             ticks: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            alive,
+            spawn_game,
         };
         let known = HashSet::new();
         monitor_with(
@@ -1055,11 +1144,17 @@ mod hsc10_tests {
             1,
             Duration::from_millis(8),
             Duration::from_millis(2),
-            Duration::ZERO,
+            Duration::from_millis(60),
             &mut ops,
         )
         .unwrap();
         stopper.join().unwrap();
+        assert_eq!(*applies.lock().unwrap(), vec![200, 201]);
+        assert_eq!(
+            launch_waits.load(Ordering::Acquire),
+            1,
+            "retargeting from a live persistent launcher must skip launch_delay"
+        );
         assert!(
             probes.load(Ordering::Acquire) < scans.load(Ordering::Acquire) * 2,
             "negative caching should avoid probing every PID on every tick"

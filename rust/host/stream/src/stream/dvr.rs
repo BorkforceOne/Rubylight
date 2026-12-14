@@ -411,6 +411,31 @@ pub(crate) fn tap_frame_owned(
     tap_frame_owned_armed(s, bytes, unit, idr, presentation);
 }
 
+/// Tells the armed DVR worker in-band that encoded video data was dropped before
+/// reaching the tap so it waits for the next keyframe rather than splicing later
+/// P-frames onto the wrong reference picture.
+#[inline]
+pub(crate) fn signal_discontinuity(s: &Session) {
+    if !s.dvr.is_armed() {
+        return;
+    }
+    signal_discontinuity_armed(s);
+}
+
+#[cold]
+fn signal_discontinuity_armed(s: &Session) {
+    // An empty non-zero slice index instructs `Reassembler` to drop any partial
+    // frame and raise its discontinuity flag (or opens a `seq` gap if the tap
+    // channel is already full), without touching the encoder frame pool.
+    let _ = s.dvr.video(
+        Vec::new(),
+        butterpollo_session::session::dvr_tap::TapUnit::Slice(u32::MAX),
+        false,
+        Instant::now(),
+        false,
+    );
+}
+
 /// Moves `frame.bytes` from an already-packetized whole frame into the DVR
 /// worker while armed (leaving an empty `Vec` so `Encoded::drop` is a no-op).
 #[inline]

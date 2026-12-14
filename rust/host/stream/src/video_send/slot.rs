@@ -13,6 +13,9 @@ pub(super) struct Frame {
     pub(super) processing_started: Instant,
     /// Frames skipped just before this one; their wire numbers stay used.
     pub(super) skipped: u32,
+    /// An untapped frame or slice before this frame was discarded; signal a DVR discontinuity
+    /// in packetizer order right before tapping this frame.
+    pub(super) dvr_discontinuity: bool,
     /// A new picture's claim, for the stage timings.
     pub(super) claim: Option<Claim>,
     /// The encoder's slice delivery when the frame was submitted.
@@ -116,6 +119,7 @@ pub(super) struct State {
     pub(super) whole_open_frame: Option<u32>,
     pub(super) next_wire_frame: u32,
     pub(super) skipped: u32,
+    pub(super) dvr_discontinuity: bool,
     pub(super) error: Option<String>,
 }
 
@@ -136,6 +140,7 @@ impl State {
         if raw {
             self.pending = None;
             self.skipped = self.skipped.wrapping_add(1);
+            self.dvr_discontinuity = true;
         }
         let prepared = self
             .ready
@@ -306,6 +311,7 @@ impl Slot {
             state.transmitting_frame = None;
             state.transmitting_keyframe = false;
             state.transmitting_remaining = None;
+            state.dvr_discontinuity = false;
             let recycled = std::mem::take(&mut state.recycled);
             self.changed.notify_all();
             self.ready_changed.notify_all();
@@ -342,6 +348,7 @@ impl Slot {
                 let mut frame = state.pending.take().unwrap();
                 state.sending_keyframe = frame.encoded.idr;
                 frame.skipped = std::mem::take(&mut state.skipped);
+                frame.dvr_discontinuity |= std::mem::take(&mut state.dvr_discontinuity);
                 self.changed.notify_all();
                 frame
             };

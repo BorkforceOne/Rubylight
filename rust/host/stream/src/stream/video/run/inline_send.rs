@@ -59,6 +59,8 @@ pub(in super::super) struct InlineSender {
     pub(super) slice_spare: Vec<Vec<u8>>,
     pub(super) streaming_presentation: Option<Instant>,
     pub(super) streaming_overflow: Vec<Vec<u8>>,
+    /// A partial sliced/joined frame was discarded by the router before reaching DVR.
+    pub(super) pending_dvr_discontinuity: bool,
     pub(super) send_drop: Option<butterpollo_media_policy::stream_policy::SendDrop>,
     pub(super) batch_kb: usize,
     pub(super) pacing_config: crate::video_send::recovery::PacingConfig,
@@ -207,6 +209,7 @@ impl InlineSender {
             slice_spare: Vec::new(),
             streaming_presentation: None,
             streaming_overflow: Vec::new(),
+            pending_dvr_discontinuity: false,
             send_drop: butterpollo_media_policy::stream_policy::SendDrop::from_env(),
             batch_kb: 64,
             pacing_config: crate::video_send::recovery::PacingConfig::from_config(c, false),
@@ -321,9 +324,9 @@ impl InlineSender {
             );
         }
         let mut cached_pace = self.maybe_handoff(ctx, &output, peer)?;
-        let output = self.route_slices(ctx, output);
+        let output = self.route_slices(ctx.s, output);
         if let Some(sender) = self.video_sender.get() {
-            return sender.submit_tick(
+            return sender.submit_tick_marked(
                 output,
                 peer,
                 call_latency,
@@ -332,7 +335,10 @@ impl InlineSender {
             );
         }
         let polled = Instant::now();
-        for frame in output {
+        for (frame, discontinuity_before) in output {
+            if discontinuity_before && (!frame.idr || frame.bytes.is_empty()) {
+                crate::stream::dvr::signal_discontinuity(ctx.s);
+            }
             if frame.unit != butterpollo_win_graphics::encoder::Unit::Whole {
                 self.send_sliced_unit(
                     ctx,
@@ -464,25 +470,31 @@ impl InlineSender {
 
     fn route_slices(
         &mut self,
-        ctx: &SendContext<'_>,
+        s: &Session,
         output: Vec<butterpollo_win_graphics::encoder::Encoded>,
-    ) -> Vec<butterpollo_win_graphics::encoder::Encoded> {
+    ) -> Vec<(butterpollo_win_graphics::encoder::Encoded, bool)> {
         // Units of a sliced frame: stream them here, or join them
         // into the whole frame the other paths send.
         if !output
             .iter()
             .any(|frame| frame.unit != butterpollo_win_graphics::encoder::Unit::Whole)
-            && !self.slice_route.streaming()
+            && !self.slice_route.active()
         {
-            return output;
+            return output
+                .into_iter()
+                .map(|frame| {
+                    let disc = std::mem::take(&mut self.pending_dvr_discontinuity);
+                    (frame, disc)
+                })
+                .collect();
         }
         let threaded = self.video_sender.get().is_some();
-        self.delivery.sync(&ctx.s.stats);
-        self.packetizer.fec_percent = ctx.s.frame_fec_percent(false);
+        self.delivery.sync(&s.stats);
+        self.packetizer.fec_percent = s.frame_fec_percent(false);
         let mut routed = Vec::with_capacity(output.len());
         for frame in output {
             let header_bytes =
-                butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
+                butterpollo_media_policy::pyrowave::frame_header_bytes(s.config.capture_timing);
             let result = self.slice_route.route(frame, |first| {
                 self.delivery.streams()
                     && first.frame_cap_bytes.is_some_and(|cap| {
@@ -501,7 +513,7 @@ impl InlineSender {
                     if st.sent.packets > 0 {
                         let frame_drops = self.batch.drops_since(st.sent.drops_at_start);
                         crate::video_send::recovery::abandon_incomplete_streamed(
-                            ctx.s,
+                            s,
                             &mut self.send_loss,
                             st.wire_frame,
                             st.sent.lost.unrecoverable(),
@@ -519,15 +531,22 @@ impl InlineSender {
                     &mut self.packetizer,
                     &mut self.slice_spare,
                 );
-                ctx.s.launch.warnings.event(
+                s.launch.warnings.event(
                     "network_frame",
                     "A streamed video frame lost its last slice; requesting a recovery frame.",
                     butterpollo_session::session::EVENT_PERIOD,
                 );
-                ctx.s.request_host_keyframe();
+                s.request_host_keyframe();
                 self.next_wire_frame.set(u64::from(next));
+                self.pending_dvr_discontinuity = true;
             }
-            routed.extend(result.frame);
+            if result.discarded {
+                self.pending_dvr_discontinuity = true;
+            }
+            if let Some(frame) = result.frame {
+                let disc = std::mem::take(&mut self.pending_dvr_discontinuity);
+                routed.push((frame, disc));
+            }
         }
         routed
     }
@@ -710,5 +729,162 @@ mod tests {
         let (frame_bytes, wire_bytes) = attempted_wire_bytes(3, 1040, peer);
         assert_eq!(frame_bytes, 3 * 1040);
         assert_eq!(wire_bytes, 3 * (1040 + overhead_v4));
+    }
+
+    #[test]
+    fn route_slices_marks_dvr_discontinuity_on_interrupted_join_and_orphan_slices() {
+        use butterpollo_win_graphics::encoder::{Encoded, Unit};
+
+        let encoded = |unit: Unit, bytes: &[u8]| Encoded {
+            framing: None,
+            bytes: bytes.to_vec(),
+            unit,
+            idr: false,
+            after_invalidation: false,
+            ltr_marked: false,
+            frame_cap_bytes: Some(1000),
+            reencoded: false,
+            frame_cap_target: None,
+            latency: None,
+            ready_at: None,
+            presentation: None,
+        };
+
+        let f = Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        let workers = Workers::new(&session);
+        let packetizer = VideoPacketizer {
+            sequence: 1,
+            iv_counter: 0,
+            frame: 1,
+            packet_size: 1024,
+            fec_percent: 20,
+            min_fec: 2,
+            key: None,
+        };
+        let mut sender = InlineSender::new(
+            &session,
+            &Config::default(),
+            &None,
+            &workers,
+            false,
+            packetizer.clone(),
+            std::cell::Cell::new(1),
+            Instant::now(),
+            None,
+            false,
+        );
+
+        // 1. Inline Mode::Join interrupted by a Whole frame (even when no slice is in `output`):
+        // fast-path must NOT bypass `slice_route`, and the Whole frame gets `discontinuity = true`.
+        assert!(
+            sender
+                .route_slices(&session, vec![encoded(Unit::Slice { index: 0 }, b"part")])
+                .is_empty()
+        );
+        let out = sender.route_slices(&session, vec![encoded(Unit::Whole, b"next")]);
+        assert_eq!(out.len(), 1);
+        assert!(
+            out[0].1,
+            "interrupted joined frame must mark discontinuity on next frame"
+        );
+
+        // 2. Orphan slice in idle mode defers discontinuity onto the following frame.
+        assert!(
+            sender
+                .route_slices(&session, vec![encoded(Unit::Slice { index: 2 }, b"orphan")])
+                .is_empty()
+        );
+        let out = sender.route_slices(&session, vec![encoded(Unit::Whole, b"after")]);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].1);
+
+        // 3. Threaded mode (`video_sender.is_some()`): an interrupted Mode::Join still flags the
+        // following frame for packetizer-ordered discontinuity, and `submit_tick_marked` emits it
+        // in DVR order.
+        let dvr_rx = session.dvr.arm().unwrap();
+        let socket = Arc::new(
+            butterpollo_win_io::net::ReplySocket::new(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            )
+            .unwrap(),
+        );
+        let handoff = crate::video_send::Handoff {
+            packetizer,
+            present_stamper: None,
+            last_stamp: Instant::now(),
+            pacing_due: Instant::now(),
+            send_loss: Default::default(),
+            slice_blocks: 0,
+            slices: 2,
+            send_jitter: None,
+            link: Default::default(),
+        };
+        let _ = sender.video_sender.set(
+            crate::video_send::Sender::new(
+                socket,
+                session.clone(),
+                Config::default(),
+                f.host.clone(),
+                Instant::now(),
+                handoff,
+            )
+            .unwrap(),
+        );
+        assert!(
+            sender
+                .route_slices(&session, vec![encoded(Unit::Slice { index: 0 }, b"join")])
+                .is_empty()
+        );
+        let out = sender.route_slices(&session, vec![encoded(Unit::Whole, b"p-after-join")]);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].1);
+        let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let peer = receiver.local_addr().unwrap();
+        sender
+            .video_sender
+            .get()
+            .unwrap()
+            .submit_tick_marked(
+                out,
+                peer,
+                Duration::ZERO,
+                &mut butterpollo_media_policy::performance::Claims::default(),
+                Instant::now(),
+            )
+            .unwrap();
+        // Wait until packetizer processes the submitted frame and emits both the discontinuity
+        // marker and the frame into DVR.
+        assert_eq!(
+            sender
+                .video_sender
+                .get()
+                .unwrap()
+                .next_wire_frame()
+                .unwrap(),
+            2
+        );
+        let items: Vec<_> = dvr_rx.try_iter().collect();
+        assert_eq!(
+            items.len(),
+            2,
+            "expected discontinuity marker + frame: {items:?}"
+        );
+        assert!(matches!(
+            items[0],
+            butterpollo_session::session::dvr_tap::TapItem::Video {
+                seq: 0,
+                unit: butterpollo_session::session::dvr_tap::TapUnit::Slice(u32::MAX),
+                ..
+            }
+        ));
+        assert!(matches!(
+            items[1],
+            butterpollo_session::session::dvr_tap::TapItem::Video {
+                seq: 1,
+                unit: butterpollo_session::session::dvr_tap::TapUnit::Whole,
+                ..
+            }
+        ));
     }
 }

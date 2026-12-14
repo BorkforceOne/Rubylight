@@ -641,6 +641,7 @@ fn early_block_frame_counts_two_while_previous_frame_is_transmitting() {
         latency: Duration::ZERO,
         processing_started: Instant::now(),
         skipped: 0,
+        dvr_discontinuity: false,
         claim: None,
         slice_blocks: 0,
     });

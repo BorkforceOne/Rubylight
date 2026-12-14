@@ -191,6 +191,7 @@ pub(super) fn empty_state() -> State {
         whole_open_frame: None,
         next_wire_frame: 1,
         skipped: 0,
+        dvr_discontinuity: false,
         error: None,
     }
 }

@@ -553,8 +553,8 @@ pub(crate) fn plan_render_frames(
 }
 
 struct OpenedMirrorClient {
-    client: IAudioClient,
     render: IAudioRenderClient,
+    client: IAudioClient,
     audio_event: OwnedHandle,
     buffer_frames: u32,
     period_frames: usize,
@@ -698,6 +698,13 @@ fn open_mirror_client(directory: &Path, endpoint_id: &str) -> Result<OpenedMirro
         if was_muted_before {
             volume.SetMute(false, std::ptr::null())?;
         }
+        // Create `audio_event` before `client` so reverse local drop order on any error
+        // after `SetEventHandle` always releases `IAudioClient` before closing the event.
+        let audio_event = OwnedHandle::from_raw_handle(
+            CreateEventW(None, false, false, None)
+                .context("creating WASAPI render callback event")?
+                .0,
+        );
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
             .context("activating WASAPI render client on physical speakers")?;
@@ -717,11 +724,6 @@ fn open_mirror_client(directory: &Path, endpoint_id: &str) -> Result<OpenedMirro
             wBitsPerSample: 32,
             cbSize: 0,
         };
-        let audio_event = OwnedHandle::from_raw_handle(
-            CreateEventW(None, false, false, None)
-                .context("creating WASAPI render callback event")?
-                .0,
-        );
         client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_EVENTCALLBACK
@@ -745,8 +747,8 @@ fn open_mirror_client(directory: &Path, endpoint_id: &str) -> Result<OpenedMirro
         }
         client.Start()?;
         Ok(OpenedMirrorClient {
-            client,
             render,
+            client,
             audio_event,
             buffer_frames,
             period_frames,

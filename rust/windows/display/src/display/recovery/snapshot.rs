@@ -335,7 +335,11 @@ impl Snapshot {
         // preserved displays so they never collide at `(0, 0)` or overlap.
         let mut present: Vec<String> = ids.clone();
         for m in &current_basic {
-            if preserve(&m.device_id) && !present.contains(&m.device_id) {
+            if preserve(&m.device_id)
+                && !present
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(&m.device_id))
+            {
                 present.push(m.device_id.clone());
             }
         }
@@ -355,12 +359,21 @@ impl Snapshot {
             }
         };
         let adjusted = adjust_positions_for_restore(self, &present, &preserved_live, preserve);
+        let preserved_positions: std::collections::BTreeMap<String, _> = preserved_live
+            .iter()
+            .map(|p| (p.device_id.to_ascii_lowercase(), p.desired_position))
+            .collect();
         topology
             .set_positions(
                 &adjusted
                     .nodes
                     .iter()
-                    .filter(|n| !preserve(&n.device_id))
+                    .filter(|n| {
+                        !preserve(&n.device_id)
+                            || preserved_positions
+                                .get(&n.device_id.to_ascii_lowercase())
+                                .is_some_and(|orig| *orig != n.desired_position)
+                    })
                     .map(|n| (n.device_id.clone(), n.desired_position))
                     .collect(),
             )
@@ -472,79 +485,196 @@ fn rects_overlap(
     ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0
 }
 
+fn normalized_present(
+    nodes: &[butterpollo_media_policy::topology::Node],
+    present: &[String],
+) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|n| {
+            present
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&n.device_id))
+        })
+        .map(|n| n.device_id.clone())
+        .collect()
+}
+
 fn adjust_positions_for_restore(
     snapshot: &Snapshot,
     present: &[String],
     preserved_live: &[butterpollo_media_policy::topology::Node],
     preserve: impl Fn(&str) -> bool,
 ) -> Snapshot {
-    let mut with_preserved = snapshot.clone();
-    let mut present = present.to_vec();
-    for live in preserved_live {
-        if !present.iter().any(|id| id == &live.device_id) {
-            present.push(live.device_id.clone());
-        }
-        if let Some(existing) = with_preserved
-            .nodes
-            .iter_mut()
-            .find(|n| n.device_id.eq_ignore_ascii_case(&live.device_id))
-        {
-            existing.active = live.active;
-            existing.desired_position = live.desired_position;
-            existing.mode = live.mode.clone();
-        } else {
-            with_preserved.nodes.push(live.clone());
-        }
-    }
-    let mut adjusted = crate::display_arrangement::present_layout(&with_preserved, &present);
-    if preserved_live.is_empty() {
-        return adjusted;
-    }
     let preserved_at_origin = preserved_live
         .iter()
         .any(|p| p.active && (p.desired_position.x, p.desired_position.y) == (0, 0));
-    let max_preserved_right = preserved_live
-        .iter()
-        .filter(|p| p.active)
-        .map(|p| i64::from(p.desired_position.x) + i64::from(p.mode.width.max(1)))
-        .max();
-    let Some(right_edge) = max_preserved_right else {
-        return adjusted;
-    };
-    let overlap_x = adjusted
-        .nodes
-        .iter()
-        .filter(|n| n.active && !preserve(&n.device_id))
-        .filter(|n| {
-            preserved_live
+    if preserved_at_origin {
+        let mut with_preserved = snapshot.clone();
+        let mut present = present.to_vec();
+        for live in preserved_live {
+            if !present
                 .iter()
-                .any(|p| p.active && rects_overlap(n, p))
-        })
-        .map(|n| i64::from(n.desired_position.x))
-        .min();
-    if let Some(overlap_x) = overlap_x {
-        let min_x = if preserved_at_origin {
-            adjusted
+                .any(|id| id.eq_ignore_ascii_case(&live.device_id))
+            {
+                present.push(live.device_id.clone());
+            }
+            if let Some(existing) = with_preserved
+                .nodes
+                .iter_mut()
+                .find(|n| n.device_id.eq_ignore_ascii_case(&live.device_id))
+            {
+                existing.id = live.id.clone();
+                existing.device_id = live.device_id.clone();
+                existing.active = live.active;
+                existing.desired_position = live.desired_position;
+                existing.mode = live.mode.clone();
+            } else {
+                with_preserved.nodes.push(live.clone());
+            }
+        }
+        let norm_present = normalized_present(&with_preserved.nodes, &present);
+        let mut adjusted =
+            crate::display_arrangement::present_layout(&with_preserved, &norm_present);
+        let Some(right_edge) = preserved_live
+            .iter()
+            .filter(|p| p.active)
+            .map(|p| i64::from(p.desired_position.x) + i64::from(p.mode.width.max(1)))
+            .max()
+        else {
+            return adjusted;
+        };
+        let has_overlap = adjusted
+            .nodes
+            .iter()
+            .filter(|n| n.active && !preserve(&n.device_id))
+            .any(|n| {
+                preserved_live
+                    .iter()
+                    .any(|p| p.active && rects_overlap(n, p))
+            });
+        if has_overlap
+            && let Some(min_x) = adjusted
                 .nodes
                 .iter()
                 .filter(|n| n.active && !preserve(&n.device_id))
                 .map(|n| i64::from(n.desired_position.x))
                 .min()
-                .unwrap_or(overlap_x)
+        {
+            let shift = right_edge.saturating_sub(min_x);
+            if shift > 0 {
+                for node in &mut adjusted.nodes {
+                    if !preserve(&node.device_id) && i64::from(node.desired_position.x) >= min_x {
+                        node.desired_position.x =
+                            i32::try_from(i64::from(node.desired_position.x).saturating_add(shift))
+                                .unwrap_or(i32::MAX);
+                    }
+                }
+            }
+        }
+        return adjusted;
+    }
+
+    // `!preserved_at_origin`: run `present_layout` over movable non-preserved displays only
+    // so a preserved display elsewhere never steals `(0, 0)` from surviving monitors.
+    let mut movable = snapshot.clone();
+    movable.nodes.retain(|n| !preserve(&n.device_id));
+    let movable_present = normalized_present(&movable.nodes, present);
+    let mut adjusted = crate::display_arrangement::present_layout(&movable, &movable_present);
+    if !preserved_live.iter().any(|p| p.active) {
+        adjusted.nodes.extend(preserved_live.iter().cloned());
+        return adjusted;
+    }
+    let mut preserved_nodes = preserved_live.to_vec();
+    let overlap_x = adjusted
+        .nodes
+        .iter()
+        .filter(|n| n.active)
+        .filter(|n| {
+            preserved_nodes
+                .iter()
+                .any(|p| p.active && rects_overlap(n, p))
+        })
+        .map(|n| i64::from(n.desired_position.x))
+        .min();
+    if let Some(ox) = overlap_x {
+        let keeps_origin = adjusted.nodes.iter().any(|n| {
+            n.active
+                && (n.desired_position.x, n.desired_position.y) == (0, 0)
+                && i64::from(n.desired_position.x) < ox
+        });
+        if keeps_origin {
+            let right_edge = preserved_nodes
+                .iter()
+                .filter(|p| p.active)
+                .map(|p| i64::from(p.desired_position.x) + i64::from(p.mode.width.max(1)))
+                .max()
+                .unwrap_or(ox);
+            let shift = right_edge.saturating_sub(ox);
+            if shift > 0 {
+                for node in &mut adjusted.nodes {
+                    if i64::from(node.desired_position.x) >= ox {
+                        node.desired_position.x =
+                            i32::try_from(i64::from(node.desired_position.x).saturating_add(shift))
+                                .unwrap_or(i32::MAX);
+                    }
+                }
+            }
         } else {
-            overlap_x
-        };
-        let shift = right_edge.saturating_sub(min_x);
-        if shift > 0 {
-            for node in &mut adjusted.nodes {
-                if !preserve(&node.device_id) && i64::from(node.desired_position.x) >= min_x {
-                    node.desired_position.x =
-                        i32::try_from(i64::from(node.desired_position.x).saturating_add(shift))
+            // Shifting `ox` right would vacate `(0, 0)` because no movable anchor sits to the
+            // left of `ox`. Keep movable displays anchored at `(0, 0)` and shift overlapping
+            // non-origin preserved displays past the movable layout.
+            let min_preserved_overlap_x = preserved_nodes
+                .iter()
+                .filter(|p| {
+                    p.active
+                        && adjusted
+                            .nodes
+                            .iter()
+                            .any(|n| n.active && rects_overlap(n, p))
+                })
+                .map(|p| i64::from(p.desired_position.x))
+                .min();
+            let movable_right = adjusted
+                .nodes
+                .iter()
+                .filter(|n| n.active)
+                .map(|n| i64::from(n.desired_position.x) + i64::from(n.mode.width.max(1)))
+                .max();
+            if let (Some(min_px), Some(m_right)) = (min_preserved_overlap_x, movable_right) {
+                let shift = m_right.saturating_sub(min_px);
+                if shift > 0 {
+                    for p in &mut preserved_nodes {
+                        if p.active && i64::from(p.desired_position.x) >= min_px {
+                            p.desired_position.x = i32::try_from(
+                                i64::from(p.desired_position.x).saturating_add(shift),
+                            )
                             .unwrap_or(i32::MAX);
+                        }
+                    }
                 }
             }
         }
     }
+    let has_origin = adjusted
+        .nodes
+        .iter()
+        .chain(preserved_nodes.iter())
+        .any(|n| n.active && (n.desired_position.x, n.desired_position.y) == (0, 0));
+    if !has_origin
+        && let Some((x, y)) = adjusted
+            .nodes
+            .iter()
+            .filter(|n| n.active)
+            .map(|n| (n.desired_position.x, n.desired_position.y))
+            .min()
+    {
+        for node in &mut adjusted.nodes {
+            node.desired_position.x = node.desired_position.x.saturating_sub(x);
+            node.desired_position.y = node.desired_position.y.saturating_sub(y);
+        }
+    }
+    adjusted.nodes.extend(preserved_nodes);
     adjusted
 }
 
@@ -629,5 +759,141 @@ mod w25_tests {
             });
         let b = adjusted.nodes.iter().find(|n| n.device_id == "B").unwrap();
         assert_eq!(b.desired_position, Position { x: 1280, y: 0 });
+    }
+
+    fn assert_valid_active_layout(nodes: &[Node]) {
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.active && n.desired_position == Position { x: 0, y: 0 }),
+            "an active display must sit at (0, 0): {nodes:?}"
+        );
+        for (i, a) in nodes.iter().enumerate().filter(|(_, n)| n.active) {
+            for b in nodes.iter().skip(i + 1).filter(|n| n.active) {
+                assert!(
+                    !rects_overlap(a, b),
+                    "active displays {} and {} overlap: {:?} vs {:?}",
+                    a.device_id,
+                    b.device_id,
+                    a.desired_position,
+                    b.desired_position
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn restore_anchors_surviving_display_at_origin_when_non_origin_preserved_sits_left_or_middle() {
+        let snapshot = Snapshot {
+            version: 1,
+            nodes: vec![node("A", 0, 0, 1920, 1080), node("B", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        // Case 1a: disconnected saved origin `A`; non-origin preserved `0_R` sits left of `B`
+        // (both lexicographically and numerically), plus case-differing `present` ID `"b"`.
+        let preserved_left = [node("0_R", -1920, 0, 1280, 720)];
+        let adjusted_left = adjust_positions_for_restore(
+            &snapshot,
+            &["b".into(), "0_r".into()],
+            &preserved_left,
+            |id| id.eq_ignore_ascii_case("0_R"),
+        );
+        let b_left = adjusted_left
+            .nodes
+            .iter()
+            .find(|n| n.device_id == "B")
+            .unwrap();
+        assert_eq!(b_left.desired_position, Position { x: 0, y: 0 });
+        assert_valid_active_layout(&adjusted_left.nodes);
+
+        // Case 1b: non-origin preserved `R` sits at `(1280, 0)`, overlapping `B` after shifting `B`
+        // to `(0, 0)`. `B` stays anchored at `(0, 0)` while `R` shifts out of overlap.
+        let preserved_mid = [node("0_R", 1280, 0, 1280, 720)];
+        let adjusted_mid = adjust_positions_for_restore(
+            &snapshot,
+            &["B".into(), "0_R".into()],
+            &preserved_mid,
+            |id| id.eq_ignore_ascii_case("0_R"),
+        );
+        let b_mid = adjusted_mid
+            .nodes
+            .iter()
+            .find(|n| n.device_id == "B")
+            .unwrap();
+        let r_mid = adjusted_mid
+            .nodes
+            .iter()
+            .find(|n| n.device_id == "0_R")
+            .unwrap();
+        assert_eq!(b_mid.desired_position, Position { x: 0, y: 0 });
+        assert_eq!(r_mid.desired_position, Position { x: 1920, y: 0 });
+        assert_valid_active_layout(&adjusted_mid.nodes);
+    }
+
+    #[test]
+    fn restore_keeps_origin_anchored_when_connected_origin_overlaps_non_origin_preserved() {
+        // Case 2a: sole saved origin `A(0,0, 3840x2160)` overlaps preserved `R(1920,0, 1280x720)`.
+        // `A` must remain at `(0, 0)` and `R` shifts right past `A` instead of vacating `(0, 0)`.
+        let snapshot = Snapshot {
+            version: 1,
+            nodes: vec![node("A", 0, 0, 3840, 2160)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let preserved = [node("R", 1920, 0, 1280, 720)];
+        let adjusted =
+            adjust_positions_for_restore(&snapshot, &["A".into(), "R".into()], &preserved, |id| {
+                id.eq_ignore_ascii_case("R")
+            });
+        let a = adjusted.nodes.iter().find(|n| n.device_id == "A").unwrap();
+        let r = adjusted.nodes.iter().find(|n| n.device_id == "R").unwrap();
+        assert_eq!(a.desired_position, Position { x: 0, y: 0 });
+        assert_eq!(r.desired_position, Position { x: 3840, y: 0 });
+        assert_valid_active_layout(&adjusted.nodes);
+
+        // Case 2b: movable origin `B(0,0, 1920x1080)` does not overlap `R(1920,0, 1280x720)`,
+        // while secondary `A(1920,0, 1920x1080)` does -> `B` stays at `(0, 0)`, `A` shifts right,
+        // and `R` remains untouched.
+        let multi = Snapshot {
+            version: 1,
+            nodes: vec![node("B", 0, 0, 1920, 1080), node("A", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let adjusted_multi = adjust_positions_for_restore(
+            &multi,
+            &["B".into(), "A".into(), "R".into()],
+            &preserved,
+            |id| id.eq_ignore_ascii_case("R"),
+        );
+        let b_multi = adjusted_multi
+            .nodes
+            .iter()
+            .find(|n| n.device_id == "B")
+            .unwrap();
+        let a_multi = adjusted_multi
+            .nodes
+            .iter()
+            .find(|n| n.device_id == "A")
+            .unwrap();
+        let r_multi = adjusted_multi
+            .nodes
+            .iter()
+            .find(|n| n.device_id == "R")
+            .unwrap();
+        assert_eq!(b_multi.desired_position, Position { x: 0, y: 0 });
+        assert_eq!(a_multi.desired_position, Position { x: 3200, y: 0 });
+        assert_eq!(r_multi.desired_position, Position { x: 1920, y: 0 });
+        assert_valid_active_layout(&adjusted_multi.nodes);
     }
 }

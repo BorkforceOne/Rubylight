@@ -4,7 +4,7 @@ use super::{
     Failure, Request, Response, Writer,
     find::{
         anti_cheat_refusal, covered_roots, find_exe, inside, is_clean_path, is_valid_exe_path,
-        not_the_game,
+        not_the_game, refuse_without_frame_generation,
     },
     followed, handle, real, same,
     security::administrators_only,
@@ -267,19 +267,26 @@ fn administrators_only_and_followed_reject_unsafe_paths() {
 }
 
 #[test]
-fn covered_roots_skips_own_when_covered_by_install_within_depth() {
+fn covered_roots_walks_own_separately_unless_same_as_install() {
     let install = Path::new(r"C:\Games\Sample");
     // Exact same folder -> walk install once.
     assert_eq!(
         covered_roots(&install.join("Game.exe"), Some(install)),
         vec![install.to_path_buf()]
     );
-    // Shallow subfolder inside install (depth offset 2 < DEPTH=6) -> walk install once.
+    // Shallow or offset-5 subfolder inside install -> still walk both install and own
+    // so `own` always keeps a full DEPTH budget and intermediate junctions never hide `own`.
+    let shallow_exe = install.join(r"Binaries\Win64\Game.exe");
     assert_eq!(
-        covered_roots(&install.join(r"Binaries\Win64\Game.exe"), Some(install)),
-        vec![install.to_path_buf()]
+        covered_roots(&shallow_exe, Some(install)),
+        vec![install.to_path_buf(), install.join(r"Binaries\Win64")]
     );
-    // Deep subfolder at or past DEPTH -> must walk own separately as well as install.
+    let offset5_exe = install.join(r"a\b\c\d\e\Game.exe");
+    assert_eq!(
+        covered_roots(&offset5_exe, Some(install)),
+        vec![install.to_path_buf(), install.join(r"a\b\c\d\e")]
+    );
+    // Deep subfolder at or past DEPTH -> walk both.
     let deep_exe = install.join(r"a\b\c\d\e\f\Game.exe");
     assert_eq!(
         covered_roots(&deep_exe, Some(install)),
@@ -291,4 +298,44 @@ fn covered_roots_skips_own_when_covered_by_install_within_depth() {
         covered_roots(other_exe, Some(install)),
         vec![install.to_path_buf(), PathBuf::from(r"D:\Other")]
     );
+}
+
+#[test]
+fn anti_cheat_and_dlss_scans_cover_offset5_subtrees_and_intermediate_junctions() {
+    // 1. Offset 5 below install (`install\a\b\c\d\e\Game.exe`): subdirectories below `own`
+    // (`own\EasyAntiCheat\EasyAntiCheat_EOS.dll`, `own\sub\nvngx_dlssg.dll`) must still be
+    // scanned with a full `DEPTH` budget rather than truncated to 0 child levels.
+    let mut temp = Temp::new("offset5");
+    let install = temp.path().join("GameRoot");
+    let own = install.join(r"a\b\c\d\e");
+    let eac = own.join("EasyAntiCheat");
+    let dlss_sub = own.join("sub");
+    std::fs::create_dir_all(&eac).unwrap();
+    std::fs::create_dir_all(&dlss_sub).unwrap();
+    let exe = own.join("Game.exe");
+    std::fs::write(&exe, b"MZ").unwrap();
+    std::fs::write(eac.join("EasyAntiCheat_EOS.dll"), b"EAC").unwrap();
+    std::fs::write(dlss_sub.join("nvngx_dlssg.dll"), b"DLSS").unwrap();
+
+    let err = anti_cheat_refusal(&exe, Some(&install), &[]).unwrap_err();
+    assert!(err.contains("Easy Anti-Cheat"), "{err}");
+    assert!(refuse_without_frame_generation(&exe, Some(&install)).is_ok());
+
+    // 2. Intermediate junction between `install` and `own` (`install\Content` -> `Target`,
+    // `own = install\Content\Bin`): `walk(install)` skips junctions, so `own` must still be
+    // walked directly.
+    let install2 = temp.path().join("JunctionGame");
+    let real_target = temp.path().join("Target");
+    let real_bin = real_target.join("Bin");
+    std::fs::create_dir_all(&install2).unwrap();
+    std::fs::create_dir_all(&real_bin).unwrap();
+    let linked_content = temp.junction(install2.join("Content"), &real_target);
+    let linked_exe = linked_content.join(r"Bin\Game.exe");
+    std::fs::write(&linked_exe, b"MZ").unwrap();
+    std::fs::write(real_bin.join("EasyAntiCheat_EOS.dll"), b"EAC").unwrap();
+    std::fs::write(real_bin.join("nvngx_dlssg.dll"), b"DLSS").unwrap();
+
+    let err2 = anti_cheat_refusal(&linked_exe, Some(&install2), &[]).unwrap_err();
+    assert!(err2.contains("Easy Anti-Cheat"), "{err2}");
+    assert!(refuse_without_frame_generation(&linked_exe, Some(&install2)).is_ok());
 }

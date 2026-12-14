@@ -1020,6 +1020,53 @@ fn prefer_pre_display(
     std::array::from_fn(|i| pre[i].clone().or_else(|| current[i].clone()))
 }
 
+/// Seed `journal.capture_before` from any unfinished recovery journal before
+/// `apply_virtual_format` writes `audio-recovery.json`, unless the client
+/// microphone route currently owns recording restoration.
+fn seed_capture_before(
+    pending_before: Option<&Journal>,
+    mic_owns_recording: bool,
+) -> [Option<String>; 3] {
+    if mic_owns_recording {
+        Default::default()
+    } else {
+        pending_before
+            .map(|j| j.capture_before.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// Merge live Windows recording defaults with any pending recovery snapshot
+/// (falling back to `pending_before` if needed) and `pre_display` capture defaults.
+fn merge_capture_before(
+    all: &[Endpoint],
+    current_capture: [Option<String>; 3],
+    pending_now: Option<&Journal>,
+    pending_before: Option<&Journal>,
+    pre_display_capture: Option<&[Option<String>; 3]>,
+) -> [Option<String>; 3] {
+    let owned = |id: &str| host_owned(all, id);
+    let pending_capture = pending_now
+        .map(|j| &j.capture_before)
+        .filter(|c| c.iter().any(Option::is_some))
+        .or_else(|| {
+            pending_before
+                .map(|j| &j.capture_before)
+                .filter(|c| c.iter().any(Option::is_some))
+        });
+    prefer_pre_display(
+        butterpollo_media_policy::audio_defaults::recording_targets(
+            butterpollo_media_policy::audio_defaults::with_pending(
+                current_capture,
+                pending_capture,
+                owned,
+            ),
+            owned,
+        ),
+        pre_display_capture,
+    )
+}
+
 /// The defaults a stream must put back: what Windows shows, with roles a pending
 /// restore or a running install moved read from their snapshots.
 fn snapshot_defaults(
@@ -1582,7 +1629,10 @@ impl Route {
             before,
             applied: selected.id.clone(),
             format: None,
-            capture_before: Default::default(),
+            capture_before: seed_capture_before(
+                pending_before.as_ref(),
+                microphone_owns_recording(directory),
+            ),
         };
         if let Some(message) = virtual_sink_warning(host_audio, capture_only, managed_virtual) {
             tracing::warn!("{message}");
@@ -1664,16 +1714,11 @@ impl Route {
                 Default::default()
             } else {
                 let all = all_endpoints();
-                let owned = |id: &str| host_owned(&all, id);
-                prefer_pre_display(
-                    butterpollo_media_policy::audio_defaults::recording_targets(
-                        butterpollo_media_policy::audio_defaults::with_pending(
-                            defaults_for(eCapture)?,
-                            pending_now.as_ref().map(|j| &j.capture_before),
-                            owned,
-                        ),
-                        owned,
-                    ),
+                merge_capture_before(
+                    &all,
+                    defaults_for(eCapture)?,
+                    pending_now.as_ref(),
+                    pending_before.as_ref(),
                     pre_display.map(|s| &s.capture),
                 )
             };

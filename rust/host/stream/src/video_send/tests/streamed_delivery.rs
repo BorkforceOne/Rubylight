@@ -848,3 +848,178 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
         "only block 0 should have been built before stop aborted block 1, got {built_on_stop}"
     );
 }
+
+#[test]
+fn skip_pending_and_interrupted_streamed_frame_signal_dvr_discontinuity_in_order() {
+    use butterpollo_media_policy::dvr::{
+        Limits, Pushed, Reassembler, Ring, StreamInfo, UnitKind, VideoCodec,
+    };
+    use butterpollo_session::session::dvr_tap::{TapItem, TapUnit};
+
+    let drain_into_dvr = |rx: &std::sync::mpsc::Receiver<TapItem>,
+                          reasm: &mut Reassembler,
+                          ring: &mut Ring,
+                          expected_seq: &mut u64,
+                          pts_us: &mut u64|
+     -> (usize, usize) {
+        let info = StreamInfo {
+            codec: VideoCodec::H264,
+            hdr: None,
+            audio: None,
+        };
+        let mut stored = 0usize;
+        let mut discontinuities = 0usize;
+        for item in rx.try_iter() {
+            if let TapItem::Video {
+                seq,
+                bytes,
+                unit,
+                idr,
+                ..
+            } = item
+            {
+                assert_eq!(seq, *expected_seq, "tap items must stay contiguous");
+                *expected_seq = seq + 1;
+                let kind = match unit {
+                    TapUnit::Whole => UnitKind::Whole,
+                    TapUnit::Slice(index) => UnitKind::Slice { index },
+                    TapUnit::Last(index) => UnitKind::Last { index },
+                };
+                *pts_us += 16_666;
+                let frame = reasm.push(kind, idr, *pts_us, bytes);
+                if reasm.take_discontinuity() {
+                    ring.discontinuity();
+                    discontinuities += 1;
+                }
+                if let Some(frame) = frame
+                    && matches!(ring.push_video(&info, frame), Pushed::Stored)
+                {
+                    stored += 1;
+                }
+            }
+        }
+        (stored, discontinuities)
+    };
+
+    // 1. `skip_pending()` drops an untapped P-frame in `pending` while an earlier P-frame
+    // is still packetizing: the discontinuity arrives AFTER the earlier P-frame and BEFORE
+    // the following in-flight P-frame so Ring rejects the P-frame until the next IDR.
+    let fixture = crate::state::test_support::Fixture::new();
+    let session = fixture.session(
+        fixture.client(0),
+        butterpollo_session::session::Role::Stream,
+    );
+    let dvr_rx = session.dvr.arm().unwrap();
+    let sender = streaming_sender(session.clone(), 2, 2);
+
+    // Valid H.264 Annex-B payloads so Ring stores/validates parameter sets cleanly.
+    let idr_bytes = vec![
+        0, 0, 0, 1, 0x67, 0x64, 0x00, 0x0c, 0xac, 0xd9, 0x43, 0x44, 0, 0, 0, 1, 0x68, 0xeb, 0xe3,
+        0xcb, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21,
+    ];
+    let p_frame = |tag: u8| {
+        let mut encoded = unit(butterpollo_win_graphics::encoder::Unit::Whole, 1, tag);
+        encoded
+            .bytes
+            .splice(0..0, [0, 0, 0, 1, 0x41, 0x9a, 0x22, tag]);
+        encoded
+    };
+    let mut idr1 = keyframe(1);
+    idr1.bytes = idr_bytes.clone();
+
+    submit_units(&sender, vec![idr1]);
+    take_prepared(&sender);
+    // Frame 2 (P-frame) stays in `ready` so Frame 3 (P-frame) finishes tapping and blocks on
+    // `enqueue` while Frame 4 (P-frame) sits untapped in `pending`.
+    submit_units(&sender, vec![p_frame(2)]);
+    drop(wait_prepared(&sender));
+    {
+        let state = sender.slot.state.lock().unwrap();
+        let (_state, timeout) = sender
+            .slot
+            .changed
+            .wait_timeout_while(state, WAIT, |s| s.sending)
+            .unwrap();
+        assert!(!timeout.timed_out());
+    }
+    submit_units(&sender, vec![p_frame(3)]);
+    {
+        let state = sender.slot.state.lock().unwrap();
+        let (_state, timeout) = sender
+            .slot
+            .changed
+            .wait_timeout_while(state, WAIT, |s| s.pending.is_some() || !s.sending)
+            .unwrap();
+        assert!(!timeout.timed_out());
+    }
+    submit_units(&sender, vec![p_frame(4)]);
+    // Skip Frame 4 (pending) and Frame 2 (ready), leaving Frame 3 finishing packetization.
+    sender.skip_pending().unwrap();
+    // Drain Frame 3 once it finishes `enqueue`.
+    let p3 = take_whole(&sender);
+    assert_eq!(p3.stream, None);
+    // Submit an in-flight P-frame (Frame 5) that referenced the dropped Frame 4.
+    submit_units(&sender, vec![p_frame(5)]);
+    let p5 = take_whole(&sender);
+    assert_eq!(p5.stream, None);
+
+    let mut reasm = Reassembler::new();
+    let mut ring = Ring::new(Limits {
+        max_us: 60_000_000,
+        max_bytes: 1 << 20,
+    });
+    let mut expected_seq = 0u64;
+    let mut pts_us = 0u64;
+    let (stored_before_idr, disc_count) = drain_into_dvr(
+        &dvr_rx,
+        &mut reasm,
+        &mut ring,
+        &mut expected_seq,
+        &mut pts_us,
+    );
+    assert_eq!(disc_count, 1, "skip_pending must emit one discontinuity");
+    // Only IDR1, P2, and P3 were stored; P5 (after discontinuity) was dropped!
+    assert_eq!(stored_before_idr, 3);
+    let mut idr2 = keyframe(1);
+    idr2.bytes = idr_bytes;
+    submit_units(&sender, vec![idr2]);
+    let _idr2 = take_prepared(&sender);
+    let (stored_after_idr, disc_after_idr) = drain_into_dvr(
+        &dvr_rx,
+        &mut reasm,
+        &mut ring,
+        &mut expected_seq,
+        &mut pts_us,
+    );
+    assert_eq!((stored_after_idr, disc_after_idr), (1, 0));
+
+    // 2. `Streams::interrupted` emits a DVR discontinuity before dropping an open sliced P-frame.
+    // One shard (`< 1` block) keeps block 0 open without enqueueing into `ready`.
+    submit_units(&sender, vec![slice(0, 1, 10)]);
+    // Wait until packetizer starts/opens the streamed frame.
+    {
+        let state = sender.slot.state.lock().unwrap();
+        let (_state, timeout) = sender
+            .slot
+            .changed
+            .wait_timeout_while(state, WAIT, |s| !s.streaming)
+            .unwrap();
+        assert!(!timeout.timed_out());
+    }
+    // Interrupt with another P-frame without sending `Last`.
+    submit_units(&sender, vec![p_frame(11)]);
+    let p11 = take_whole(&sender);
+    assert_eq!(p11.stream, None);
+    let (stored_after_interrupt, disc_interrupt) = drain_into_dvr(
+        &dvr_rx,
+        &mut reasm,
+        &mut ring,
+        &mut expected_seq,
+        &mut pts_us,
+    );
+    assert_eq!(disc_interrupt, 1);
+    assert_eq!(
+        stored_after_interrupt, 0,
+        "P-frame after interrupted streamed frame must await next IDR"
+    );
+}

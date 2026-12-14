@@ -404,3 +404,29 @@ fn send_lossy_with_no_loss_sends_everything() {
     assert_eq!((bytes, batch.dropped), (320, 0));
     assert_eq!(received(&receiver), 10);
 }
+
+#[test]
+fn route_marks_discarded_for_interrupted_join_and_orphan_slice_only() {
+    let mut route = Route::default();
+    assert!(route.route(slice(0, b"a"), |_| false).frame.is_none());
+    assert!(route.active());
+    // Interrupting an open joined frame discards it inside the router.
+    let interrupted_join = route.route(unit(Unit::Whole, b"w"), |_| false);
+    assert!(interrupted_join.interrupted);
+    assert!(interrupted_join.discarded);
+    assert!(!route.active());
+
+    // An orphan non-zero slice in idle mode is also discarded by the router.
+    let orphan = route.route(slice(2, b"x"), |_| true);
+    assert!(orphan.frame.is_none());
+    assert!(!orphan.interrupted);
+    assert!(orphan.discarded);
+
+    // An interrupted streamed frame leaves discarding to the downstream streamer.
+    let start_stream = route.route(slice(0, b"s"), |_| true);
+    assert!(start_stream.frame.is_some());
+    assert!(!start_stream.discarded);
+    let interrupted_stream = route.route(unit(Unit::Whole, b"w2"), |_| true);
+    assert!(interrupted_stream.interrupted);
+    assert!(!interrupted_stream.discarded);
+}

@@ -2755,3 +2755,113 @@ fn policy_validate_format_bytes_rejects_truncated_cb_size_and_extensible_blobs()
     assert!(policy::validate_format_bytes(&pcm_bytes[..size_of::<WAVEFORMATEX>() - 1]).is_err());
     assert!(policy::validate_format_bytes(&vec![0u8; 4097]).is_err());
 }
+
+#[test]
+fn apply_virtual_format_preserves_pending_capture_before_across_writes_and_merge() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-tv}".into(),
+            name: "LG TV".into(),
+            description: "LG TV".into(),
+            adapter: "AMD HDMI".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+        Endpoint {
+            id: "{steam-mic}".into(),
+            name: "Microphone (Steam Streaming Microphone)".into(),
+            description: "Microphone".into(),
+            adapter: "Steam Streaming Microphone".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        Endpoint {
+            id: "{usb-mic}".into(),
+            name: "USB Mic".into(),
+            description: "Microphone".into(),
+            adapter: "USB Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+    ];
+    let prior = Journal {
+        before: [Some("{hdmi-tv}".into()), None, None],
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: [Some("{usb-mic}".into()), None, None],
+    };
+    save(dir.path(), &prior)?;
+    let pending_before = pending(dir.path());
+
+    // When microphone forwarding owns recording, seeding stays empty so MicrophoneRoute keeps ownership.
+    assert_eq!(
+        seed_capture_before(pending_before.as_ref(), true),
+        [None, None, None]
+    );
+
+    // 1. Seeded `journal.capture_before` survives `apply_virtual_format_with` writing `audio-recovery.json`
+    // and carries into the post-format merge even when `pre_display` is `None`.
+    let stereo = virtual_format(2, Sample::Pcm16, false);
+    let policy = FakeFormatPolicy::new(stereo, 6);
+    let mut journal = Journal {
+        before: prior.before.clone(),
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: seed_capture_before(pending_before.as_ref(), false),
+    };
+    let applied =
+        apply_virtual_format_with(&policy, "{steam}", 6, 24, dir.path(), &mut journal, |_| {
+            Ok(())
+        })?;
+    assert_eq!(applied, 6);
+    let on_disk = pending(dir.path()).expect("journal must remain pending after format write");
+    assert_eq!(
+        on_disk.capture_before,
+        [Some("{usb-mic}".into()), None, None]
+    );
+
+    let current_capture = [Some("{steam-mic}".into()), None, None];
+    let merged = merge_capture_before(
+        &all,
+        current_capture.clone(),
+        Some(&on_disk),
+        pending_before.as_ref(),
+        None,
+    );
+    assert_eq!(merged, [Some("{usb-mic}".into()), None, None]);
+
+    // Even if `pending_now` were absent, `pending_before` still supplies the saved mic.
+    let merged_fallback =
+        merge_capture_before(&all, current_capture, None, pending_before.as_ref(), None);
+    assert_eq!(merged_fallback, [Some("{usb-mic}".into()), None, None]);
+
+    // 2. Rejected format setup rollback (`format.rs:328`) also preserves `capture_before` on disk.
+    let stereo_only_format = virtual_format(2, Sample::Pcm16, false);
+    let stereo_only = FakeFormatPolicy::new(stereo_only_format, 2);
+    let mut rejected_journal = Journal {
+        before: prior.before,
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: seed_capture_before(pending_before.as_ref(), false),
+    };
+    assert!(
+        apply_virtual_format_with(
+            &stereo_only,
+            "{steam}",
+            8,
+            16,
+            dir.path(),
+            &mut rejected_journal,
+            |_| Ok(()),
+        )
+        .is_err()
+    );
+    let after_reject = pending(dir.path()).expect("journal must remain pending after rejection");
+    assert_eq!(
+        after_reject.capture_before,
+        [Some("{usb-mic}".into()), None, None]
+    );
+    Ok(())
+}
