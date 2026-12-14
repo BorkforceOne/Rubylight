@@ -130,11 +130,21 @@ impl Session {
             self.zero_copy,
             Some(self.remote.clone()),
         )?;
+        let old_keys: Vec<usize> = self
+            .ring
+            .slots
+            .iter()
+            .map(|slot| slot.texture.as_raw() as usize)
+            .collect();
         self.last_desktop = None;
         // Synchronously clear and drain the previous fence ring before dropping
         // its shared D3D12 resources (#148).
         self.clear_ring();
         self.ring = next;
+        // Evict old ring textures from `Handoff::imported` / caches after
+        // `Fences::drop` drained their `Compute::foreign` references so
+        // copy-mode reshapes and `Verdict::Renew` never leak 8 full-frame textures.
+        self.pool.forget_source_keys(&old_keys);
         self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
         self.opened = Instant::now();

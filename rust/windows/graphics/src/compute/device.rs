@@ -140,10 +140,6 @@ impl<V> OpenedCache<V> {
         self.entries.remove(key).map(|(v, _)| v)
     }
 
-    pub(super) fn retain(&mut self, mut f: impl FnMut(&usize, &mut V) -> bool) {
-        self.entries.retain(|k, (v, _)| f(k, v));
-    }
-
     pub(super) fn drain(&mut self) -> impl Iterator<Item = (usize, V)> + '_ {
         self.entries.drain().map(|(k, (v, _))| (k, v))
     }

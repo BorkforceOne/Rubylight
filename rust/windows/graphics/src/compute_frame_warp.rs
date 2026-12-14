@@ -57,6 +57,31 @@ struct MaskReadback {
     words: usize,
 }
 
+/// Update `slot_fence` after [`Compute::execute`] returned `executed`. When the
+/// compute queue became stuck (`Signal` failed after `ExecuteCommandLists`),
+/// keep `u64::MAX` so `poll()` never treats the slot as completed and frees
+/// `slot.capture` while the GPU still reads it; otherwise restore `previous_fence`
+/// if nothing reached the queue.
+fn finish_slot_submit(
+    slot_fence: &mut u64,
+    previous_fence: u64,
+    executed: Result<u64>,
+    stuck: bool,
+) -> Result<u64> {
+    match executed {
+        Ok(fence) => {
+            *slot_fence = fence;
+            Ok(fence)
+        }
+        Err(error) => {
+            if !stuck {
+                *slot_fence = previous_fence;
+            }
+            Err(error)
+        }
+    }
+}
+
 /// The passes' GPU objects on one compute queue.
 pub struct FrameWarpGpu {
     compute: Arc<Compute>,
@@ -389,14 +414,28 @@ impl FrameWarpGpu {
         if let Some(ready) = ready {
             compute.wait_ready(ready)?;
         }
-        // Keep the capture image and imported resource retained in the slot before executing so
-        // if `ExecuteCommandLists` ran and `Signal` fails (retiring `compute`), `Drop` still
-        // holds the capture alive rather than releasing it under submitted GPU work.
+        // Keep the capture image and imported resource retained in the slot and
+        // poison `slot.fence = u64::MAX` before executing so if `ExecuteCommandLists`
+        // ran and `Signal` fails (retiring `compute`), `poll()` never sees the old
+        // fence as completed and drops `slot.capture` while GPU work still reads it.
         self.slots[index].capture = Some((image.clone(), opened));
-        let fence = compute.execute(&self.slots[index].list)?;
+        let previous_fence = self.slots[index].fence;
+        self.slots[index].fence = u64::MAX;
+        let executed = compute.execute(&self.slots[index].list);
+        let stuck = compute.is_stuck();
+        let fence = finish_slot_submit(
+            &mut self.slots[index].fence,
+            previous_fence,
+            executed,
+            stuck,
+        )
+        .inspect_err(|_| {
+            if !stuck {
+                self.slots[index].capture = None;
+            }
+        })?;
         self.last = fence;
         let slot = &mut self.slots[index];
-        slot.fence = fence;
         slot.thumbnail = Some((at, pass.thumbnail));
         if mode.is_some()
             && let Some(hud) = &mut self.hud_buffer
@@ -603,3 +642,29 @@ impl Drop for FrameWarpGpu {
 #[cfg(test)]
 #[path = "compute_frame_warp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod submit_tests {
+    use super::finish_slot_submit;
+
+    #[test]
+    fn failed_signal_keeps_poisoned_slot_fence_when_queue_is_stuck() {
+        let mut fence = u64::MAX;
+        let err = finish_slot_submit(&mut fence, 7, Err(anyhow::anyhow!("signal failed")), true)
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("signal failed"));
+        assert_eq!(fence, u64::MAX);
+
+        let mut fence = u64::MAX;
+        finish_slot_submit(&mut fence, 7, Err(anyhow::anyhow!("not submitted")), false)
+            .unwrap_err();
+        assert_eq!(fence, 7);
+
+        let mut fence = u64::MAX;
+        assert_eq!(
+            finish_slot_submit(&mut fence, 7, Ok(19), false).unwrap(),
+            19
+        );
+        assert_eq!(fence, 19);
+    }
+}

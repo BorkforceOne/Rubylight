@@ -251,10 +251,9 @@ fn worker(pipe: &dyn HelperPipe) -> Result<()> {
     // borders away in both copies below. The shared textures take the
     // client's size, so a later change ends the helper like a resize and the
     // host reopens it at the new size.
+    let mut client_crop = super::super::app_window::ClientCropCache::default();
     let crop = if client {
-        window.and_then(|window| {
-            super::super::app_window::window_client_box(window, (desc.Width, desc.Height))
-        })
+        window.and_then(|window| client_crop.get_or_update(window, (desc.Width, desc.Height)))
     } else {
         None
     };
@@ -351,10 +350,8 @@ fn worker(pipe: &dyn HelperPipe) -> Result<()> {
                     }
                     let frame_crop = if client {
                         window.and_then(|window| {
-                            super::super::app_window::window_client_box(
-                                window,
-                                (source_desc.Width, source_desc.Height),
-                            )
+                            client_crop
+                                .get_or_update(window, (source_desc.Width, source_desc.Height))
                         })
                     } else {
                         None

@@ -79,6 +79,8 @@ pub struct Wgc {
     /// Whether a window's capture keeps only its client area, without the
     /// title bar and borders (`capture_window_frame = client`).
     crop_client: bool,
+    /// Cached client-area crop keyed by surface size + TTL to avoid per-frame DWM RPCs.
+    client_crop: super::app_window::ClientCropCache,
     /// A window's new size restarts the capture at it. The helper
     /// cannot: its shared textures keep the first size, so it fails and the
     /// host reopens it at the new size.
@@ -522,6 +524,7 @@ impl Wgc {
                 high_rate,
                 cursor,
                 crop_client: window.is_some() && window_client,
+                client_crop: super::app_window::ClientCropCache::default(),
                 follow_resize: true,
                 closed,
                 closed_token,
@@ -585,7 +588,7 @@ impl Wgc {
     }
     /// The client area's box in `texture` for a window whose capture keeps
     /// only it; None for the whole window or a display.
-    fn crop(&self, texture: &ID3D11Texture2D) -> Option<Crop> {
+    fn crop(&mut self, texture: &ID3D11Texture2D) -> Option<Crop> {
         if !self.crop_client {
             return None;
         }
@@ -595,7 +598,8 @@ impl Wgc {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `texture` is live and `desc` is a live local that GetDesc fills.
         unsafe { texture.GetDesc(&mut desc) };
-        super::app_window::window_client_box(window, (desc.Width, desc.Height))
+        self.client_crop
+            .get_or_update(window, (desc.Width, desc.Height))
     }
     pub fn next_frame(&mut self) -> Result<Option<Image>> {
         // The CPU path cannot crop a window's frame without another copy
@@ -824,6 +828,7 @@ impl Wgc {
             "game window resized; WGC capture restarted at the new size"
         );
         self.size = size;
+        self.client_crop.clear();
         Ok(())
     }
     /// Whether the compositions since the last call changed the foreground

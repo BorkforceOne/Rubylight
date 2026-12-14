@@ -534,6 +534,42 @@ fn prune_opened_keys(remembered: &mut HashSet<usize>, live: &HashSet<usize>) -> 
     before - remembered.len()
 }
 
+/// Remove `key` from `Handoff`'s per-capture maps (`imported`, `readers`, `opened`).
+fn forget_local_key<I, R>(
+    imported: &mut HashMap<usize, I>,
+    readers: &mut HashMap<usize, R>,
+    opened: &mut HashSet<usize>,
+    key: usize,
+) -> Option<I> {
+    readers.remove(&key);
+    opened.remove(&key);
+    imported.remove(&key)
+}
+
+/// Remove `keys` from `opened`, advance `epoch` when any entry was evicted, and
+/// return the evicted values so COM references drop strictly outside the
+/// `opened` lock and after `epoch` advances.
+fn take_opened_keys<V>(
+    opened: &Mutex<OpenedCache<V>>,
+    epoch: &AtomicU64,
+    keys: &HashSet<usize>,
+) -> Vec<V> {
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let mut guard = opened.lock().unwrap();
+    let mut evicted = Vec::with_capacity(keys.len().min(guard.len()));
+    for key in keys {
+        if let Some(pair) = guard.remove(key) {
+            evicted.push(pair);
+        }
+    }
+    if !evicted.is_empty() {
+        epoch.fetch_add(1, Ordering::Release);
+    }
+    evicted
+}
+
 pub struct Handoff {
     compute: Arc<Compute>,
     pub(super) queue: ID3D12CommandQueue,
@@ -568,8 +604,7 @@ impl Handoff {
         self.forget_key(texture.as_raw() as usize);
     }
     pub(crate) fn forget_key(&mut self, key: usize) {
-        self.readers.remove(&key);
-        self.opened.remove(&key);
+        let _ = forget_local_key(&mut self.imported, &mut self.readers, &mut self.opened, key);
         self.compute.forget_key(key);
     }
     pub(crate) fn device_removed(&self) -> Option<crate::device_loss::DeviceLost> {
@@ -795,13 +830,13 @@ impl Drop for Handoff {
                 work.keep(&d3d12);
             }
         }
-        if !self.opened.is_empty() {
-            let mut opened = self.compute.opened.lock().unwrap();
-            let before = opened.len();
-            opened.retain(|key, _| !self.opened.contains(key));
-            if opened.len() != before {
-                self.compute.cache_epoch.fetch_add(1, Ordering::Release);
-            }
+        for (d3d11, d3d12) in take_opened_keys(
+            &self.compute.opened,
+            &self.compute.cache_epoch,
+            &self.opened,
+        ) {
+            work.keep(&d3d11);
+            work.keep(&d3d12);
         }
         work.finish(&self.compute);
     }
@@ -809,8 +844,14 @@ impl Drop for Handoff {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPENED_KEYS_PRUNE_BOUND, prune_opened_keys};
-    use std::collections::HashSet;
+    use super::{
+        OPENED_KEYS_PRUNE_BOUND, OpenedCache, forget_local_key, prune_opened_keys, take_opened_keys,
+    };
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    };
 
     #[test]
     fn pruning_remembers_only_keys_still_in_compute_opened_cache() {
@@ -822,5 +863,88 @@ mod tests {
         // Pruning again against the same live set drops nothing.
         assert_eq!(prune_opened_keys(&mut remembered, &live), 0);
         assert_eq!(remembered, live);
+    }
+
+    #[test]
+    fn forget_local_key_evicts_imported_readers_and_opened() {
+        let mut imported = HashMap::from([(10usize, "tex10"), (20, "tex20")]);
+        let mut readers = HashMap::from([(10usize, "r10"), (20, "r20")]);
+        let mut opened = HashSet::from([10usize, 20]);
+        assert_eq!(
+            forget_local_key(&mut imported, &mut readers, &mut opened, 10),
+            Some("tex10")
+        );
+        assert!(!imported.contains_key(&10));
+        assert!(!readers.contains_key(&10));
+        assert!(!opened.contains(&10));
+        assert!(imported.contains_key(&20));
+    }
+
+    #[test]
+    fn take_opened_keys_advances_epoch_and_unlocks_before_dropping_entries() {
+        struct DropCheck {
+            opened: Arc<Mutex<OpenedCache<DropCheck>>>,
+            epoch: Arc<AtomicU64>,
+            expected_epoch: Arc<AtomicU64>,
+            drops: Arc<AtomicUsize>,
+        }
+        impl Drop for DropCheck {
+            fn drop(&mut self) {
+                assert!(
+                    self.opened.try_lock().is_ok(),
+                    "COM references must drop outside Compute::opened lock"
+                );
+                assert_eq!(
+                    self.epoch.load(Ordering::Acquire),
+                    self.expected_epoch.load(Ordering::Acquire),
+                    "cache_epoch must advance before COM references drop"
+                );
+                self.drops.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let opened = Arc::new(Mutex::new(OpenedCache::new(16)));
+        let epoch = Arc::new(AtomicU64::new(0));
+        let expected_epoch = Arc::new(AtomicU64::new(1));
+        let drops = Arc::new(AtomicUsize::new(0));
+        {
+            let mut guard = opened.lock().unwrap();
+            let _ = guard.insert_and_evict(
+                1,
+                DropCheck {
+                    opened: opened.clone(),
+                    epoch: epoch.clone(),
+                    expected_epoch: expected_epoch.clone(),
+                    drops: drops.clone(),
+                },
+            );
+            let _ = guard.insert_and_evict(
+                2,
+                DropCheck {
+                    opened: opened.clone(),
+                    epoch: epoch.clone(),
+                    expected_epoch: expected_epoch.clone(),
+                    drops: drops.clone(),
+                },
+            );
+        }
+        let keys = HashSet::from([1usize, 999]);
+        let evicted = take_opened_keys(&opened, &epoch, &keys);
+        assert_eq!(evicted.len(), 1);
+        assert_eq!(epoch.load(Ordering::Acquire), 1);
+        assert_eq!(drops.load(Ordering::Relaxed), 0);
+        drop(evicted);
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+        assert_eq!(opened.lock().unwrap().len(), 1);
+        // Removing missing keys does not bump `cache_epoch`.
+        let missing = HashSet::from([555usize]);
+        assert!(take_opened_keys(&opened, &epoch, &missing).is_empty());
+        assert_eq!(epoch.load(Ordering::Acquire), 1);
+        // Evict remaining entry outside the lock before `opened` drops.
+        expected_epoch.store(2, Ordering::Release);
+        let rest = take_opened_keys(&opened, &epoch, &HashSet::from([2usize]));
+        assert_eq!(rest.len(), 1);
+        drop(rest);
+        assert_eq!(drops.load(Ordering::Relaxed), 2);
     }
 }
