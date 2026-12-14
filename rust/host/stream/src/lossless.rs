@@ -196,9 +196,10 @@ const MAX_JOURNAL_BYTES: usize = 64 * 1024;
 const MAX_SETTINGS_BYTES: usize = 16 * 1024 * 1024;
 
 /// Serializes startup crash recovery, session profile writes, and teardown cleanup across
-/// `Settings.xml` and `.rubylight-lossless.journal.json`.
+/// `Settings.xml` and `.rubylight-lossless.journal.json`. Tracks the count of live applied
+/// sessions so startup recovery never tears down an active session.
 /// Always acquired before `Session::applied` when both are locked.
-static JOURNAL_LOCK: Mutex<()> = Mutex::new(());
+static JOURNAL_LOCK: Mutex<usize> = Mutex::new(0);
 
 #[derive(Clone, Debug)]
 struct Sample {
@@ -809,10 +810,19 @@ fn restore_settings_file(settings: &Path) -> Result<()> {
 }
 
 fn cleanup_applied(applied: &Applied) -> Result<()> {
-    let _guard = JOURNAL_LOCK
+    cleanup_applied_with(applied, &JOURNAL_LOCK, close_lossless)
+}
+
+fn cleanup_applied_with(
+    applied: &Applied,
+    journal_lock: &Mutex<usize>,
+    close: impl FnOnce(&Path, u32),
+) -> Result<()> {
+    let mut active = journal_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    close_lossless(&applied.program, applied.session);
+    *active = active.saturating_sub(1);
+    close(&applied.program, applied.session);
     restore_settings_file(&applied.settings)?;
     remove_journal(&applied.settings)
 }
@@ -827,9 +837,21 @@ fn recover_from_journal_with(
     current_session: Option<u32>,
     close: impl FnOnce(&Path, u32),
 ) -> Result<()> {
-    let _guard = JOURNAL_LOCK
+    recover_from_journal_with_lock(settings, current_session, close, &JOURNAL_LOCK)
+}
+
+fn recover_from_journal_with_lock(
+    settings: &Path,
+    current_session: Option<u32>,
+    close: impl FnOnce(&Path, u32),
+    journal_lock: &Mutex<usize>,
+) -> Result<()> {
+    let active = journal_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *active > 0 {
+        return Ok(());
+    }
     let journal = journal_path(settings);
     refuse_reparse_points(&journal)?;
     let Some(bytes) = read_bounded(&journal, MAX_JOURNAL_BYTES)? else {
@@ -886,7 +908,30 @@ fn apply_settings_and_journal_with(
     applied: &Mutex<Option<Applied>>,
     write_fn: impl FnOnce(&Path, &[u8]) -> Result<()>,
 ) -> Result<String> {
-    let _guard = JOURNAL_LOCK
+    apply_settings_and_journal_with_lock(
+        options,
+        program,
+        settings,
+        session,
+        filter_text,
+        applied,
+        write_fn,
+        &JOURNAL_LOCK,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_settings_and_journal_with_lock(
+    options: &Options,
+    program: &Path,
+    settings: &Path,
+    session: u32,
+    filter_text: &str,
+    applied: &Mutex<Option<Applied>>,
+    write_fn: impl FnOnce(&Path, &[u8]) -> Result<()>,
+    journal_lock: &Mutex<usize>,
+) -> Result<String> {
+    let mut active = journal_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let text = read_settings(settings)?;
@@ -920,6 +965,9 @@ fn apply_settings_and_journal_with(
         program: program.to_owned(),
         session,
     });
+    if !had_applied {
+        *active += 1;
+    }
     Ok(updated)
 }
 

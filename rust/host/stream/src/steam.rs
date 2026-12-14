@@ -321,7 +321,7 @@ fn cover_with(
         (saved_meta.as_deref(), local.as_deref(), local_stat)
     {
         let stamp = format!(
-            "version=2\npath={}\nsize={size}\nmtime={modified}\n{local_tag}",
+            "version=2\npath={}\nsize={size}\nmtime={modified}\n{local_tag}portrait=ok\n",
             local_path.display(),
         );
         if saved == stamp {
@@ -338,7 +338,7 @@ fn cover_with(
         {
             let portrait_stamp = format!("version=1\nsize={psz}\nmtime={pmt}\n");
             let expected = format!(
-                "version=2\npath={}\nsize={psz}\nmtime={pmt}\n{local_tag}",
+                "version=2\npath={}\nsize={psz}\nmtime={pmt}\n{local_tag}portrait=ok\n",
                 cached_portrait.display(),
             );
             if saved == expected
@@ -352,7 +352,7 @@ fn cover_with(
     let mut source = local.clone();
     let mut user_sourced = source.is_some();
     let mut local_bytes: Option<Vec<u8>> = None;
-    if !game.shortcut {
+    let small = if !game.shortcut {
         let small = match local.as_deref() {
             None => true,
             Some(path) => {
@@ -367,7 +367,10 @@ fn cover_with(
             source = Some(download);
             user_sourced = false;
         }
-    }
+        small
+    } else {
+        false
+    };
     let Some(source) = source else {
         return png.is_file().then_some(png);
     };
@@ -378,8 +381,13 @@ fn cover_with(
     }) else {
         return png.is_file().then_some(png);
     };
+    let portrait_state = if game.shortcut || !user_sourced || !small {
+        "ok"
+    } else {
+        "pending"
+    };
     let stamp = format!(
-        "version=2\npath={}\nsize={size}\nmtime={modified}\n{local_tag}",
+        "version=2\npath={}\nsize={size}\nmtime={modified}\n{local_tag}portrait={portrait_state}\n",
         source.display(),
     );
     if saved_meta.as_deref() == Some(stamp.as_str()) {
@@ -924,6 +932,175 @@ mod hsc13_tests {
             1,
             "second portrait lookup must hit .meta without decoding dimensions"
         );
+    }
+
+    #[test]
+    fn small_local_cover_keeps_portrait_pending_and_upgrades_on_later_pass() {
+        let f = Fixture::new();
+        let grid = f.host.directory.join("grid");
+        std::fs::create_dir_all(&grid).unwrap();
+        let header_path = grid.join("header.bmp");
+        std::fs::write(&header_path, make_bmp(460, 215)).unwrap();
+
+        let game = Game {
+            appid: 999,
+            name: "Game 9".into(),
+            header_path: Some(header_path.clone()),
+            installed: true,
+            ..Default::default()
+        };
+        let budget = CoverBudget::new(10, Duration::from_secs(60));
+        let stat_user = |p: &Path| file_stat(p);
+        let read_user = |p: &Path| std::fs::read(p).ok();
+        let dim_bytes = |b: &[u8]| butterpollo_win_graphics::image::dimensions_bytes(b).ok();
+
+        // Pass 1: portrait download unavailable (budget exhausted / offline); falls back to local header.
+        let portrait_tries = AtomicUsize::new(0);
+        let encodes = AtomicUsize::new(0);
+        let png = cover_with(
+            &f.host,
+            &game,
+            &budget,
+            stat_user,
+            read_user,
+            dim_bytes,
+            |_, _, _, _| {
+                portrait_tries.fetch_add(1, Ordering::Relaxed);
+                None
+            },
+            |_, out| {
+                encodes.fetch_add(1, Ordering::Relaxed);
+                std::fs::create_dir_all(out.parent().unwrap())?;
+                std::fs::write(out, b"fallback-png")?;
+                Ok(())
+            },
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        let meta_path = f.host.directory.join("covers/steam_999.png.meta");
+        assert!(
+            std::fs::read_to_string(&meta_path)
+                .unwrap()
+                .contains("portrait=pending\n")
+        );
+        assert_eq!(portrait_tries.load(Ordering::Relaxed), 1);
+        assert_eq!(encodes.load(Ordering::Relaxed), 1);
+
+        // Pass 2: portrait=pending must NOT fast-return; retries portrait without re-encoding fallback PNG.
+        let png2 = cover_with(
+            &f.host,
+            &game,
+            &budget,
+            stat_user,
+            read_user,
+            dim_bytes,
+            |_, _, _, _| {
+                portrait_tries.fetch_add(1, Ordering::Relaxed);
+                None
+            },
+            |_, _| unreachable!("unchanged pending fallback must skip redundant PNG re-encode"),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(png2, png);
+        assert_eq!(portrait_tries.load(Ordering::Relaxed), 2);
+
+        // Pass 3: Store portrait becomes available and upgrades the cover to portrait=ok.
+        let covers = f.host.directory.join("covers");
+        let portrait_file = covers.join("steam_999_600x900_2x.jpg");
+        std::fs::write(&portrait_file, make_bmp(600, 900)).unwrap();
+        let downloaded = store_portrait_with(&covers, 999, None, &budget, |_| true).unwrap();
+        let png3 = cover_with(
+            &f.host,
+            &game,
+            &budget,
+            stat_user,
+            read_user,
+            dim_bytes,
+            |_, _, _, _| {
+                portrait_tries.fetch_add(1, Ordering::Relaxed);
+                Some(downloaded.clone())
+            },
+            |_, _| unreachable!(),
+            |_, out| {
+                encodes.fetch_add(1, Ordering::Relaxed);
+                std::fs::write(out, b"store-portrait-png")?;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(png3, png);
+        assert_eq!(portrait_tries.load(Ordering::Relaxed), 3);
+        assert_eq!(encodes.load(Ordering::Relaxed), 2);
+        assert_eq!(std::fs::read(&png3).unwrap(), b"store-portrait-png");
+        assert!(
+            std::fs::read_to_string(&meta_path)
+                .unwrap()
+                .contains("portrait=ok\n")
+        );
+
+        // Pass 4: upgraded cover with portrait=ok hits fast path without reading or probing portrait.
+        let png4 = cover_with(
+            &f.host,
+            &game,
+            &budget,
+            stat_user,
+            |_| unreachable!("portrait=ok fast path must skip local read"),
+            |_| unreachable!("portrait=ok fast path must skip decode"),
+            |_, _, _, _| unreachable!("portrait=ok fast path must skip portrait probe"),
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(png4, png);
+
+        // Non-Steam shortcuts with small local art still mark portrait=ok immediately.
+        let shortcut = Game {
+            appid: 0x8000_0777,
+            name: "Shortcut".into(),
+            header_path: Some(header_path),
+            installed: true,
+            shortcut: true,
+            ..Default::default()
+        };
+        let sc_png = cover_with(
+            &f.host,
+            &shortcut,
+            &budget,
+            stat_user,
+            read_user,
+            |_| unreachable!("shortcut must not probe dimensions"),
+            |_, _, _, _| unreachable!("shortcut must not fetch store portrait"),
+            |_, out| {
+                std::fs::write(out, b"shortcut-png")?;
+                Ok(())
+            },
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert!(
+            std::fs::read_to_string(
+                f.host
+                    .directory
+                    .join("covers")
+                    .join(format!("steam_{}.png.meta", shortcut.appid))
+            )
+            .unwrap()
+            .contains("portrait=ok\n")
+        );
+        let sc_png2 = cover_with(
+            &f.host,
+            &shortcut,
+            &budget,
+            stat_user,
+            |_| unreachable!("shortcut with portrait=ok must hit fast path"),
+            |_| unreachable!(),
+            |_, _, _, _| unreachable!(),
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(sc_png2, sc_png);
     }
 
     #[test]

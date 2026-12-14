@@ -759,87 +759,121 @@ fn restore_recovered(
     }
     display.finish_hotplug("after recovery settings")
 }
+fn drop_guard_with(
+    settings_map: &std::sync::Mutex<std::collections::BTreeMap<String, super::Settings>>,
+    identity: &str,
+    restore_and_release: impl FnOnce(&super::Settings) -> Option<u32>,
+    settle_scale: impl FnOnce(u32),
+) {
+    let slot = display_slot(identity);
+    let display_lock = crate::lock_unpoisoned(&slot);
+    let settings = {
+        let mut all = crate::lock_unpoisoned(settings_map);
+        let Some(settings) = all.get_mut(identity) else {
+            return;
+        };
+        settings.users -= 1;
+        if settings.users != 0 {
+            return;
+        }
+        clone_settings(settings)
+    };
+    // Leave `identity` in `SETTINGS` (with `users == 0`) while `SETTINGS` is unlocked
+    // across Win32 display restore and journal release so concurrent `leased_displays()`
+    // callers never treat the display as unleased mid-restore. Always remove `identity`
+    // before unlocking `display_lock`, including on unwind.
+    struct ReleaseSettings<'a>(
+        &'a std::sync::Mutex<std::collections::BTreeMap<String, super::Settings>>,
+        &'a str,
+    );
+    impl Drop for ReleaseSettings<'_> {
+        fn drop(&mut self) {
+            crate::lock_unpoisoned(self.0).remove(self.1);
+        }
+    }
+    let release_settings = ReleaseSettings(settings_map, identity);
+    let scale_put_back = restore_and_release(&settings);
+    drop(release_settings);
+    drop(display_lock);
+    if let Some(previous) = scale_put_back {
+        settle_scale(previous);
+    }
+}
+
 impl Drop for Guard {
     fn drop(&mut self) {
-        let slot = display_slot(&self.identity);
-        let display_lock = crate::lock_unpoisoned(&slot);
-        let settings = {
-            let mut all = crate::lock_unpoisoned(&SETTINGS);
-            let Some(settings) = all.get_mut(&self.identity) else {
-                return;
-            };
-            settings.users -= 1;
-            if settings.users != 0 {
-                return;
-            }
-            all.remove(&self.identity).unwrap()
-        };
-        // A scale put back is checked once the display lock is free.
-        let scale_put_back = std::cell::Cell::new(None);
-        // A physical display that is off or unplugged now keeps its journal
-        // entry: Windows remembers HDR and modes per display, and the next
-        // stream on it or host start restores them once it is back.
-        let now = monitors().ok();
-        let restored = restore_settings(
-            &settings,
+        drop_guard_with(
+            &SETTINGS,
             &self.identity,
-            &self.output,
-            self.virtual_display.is_some(),
-            now.as_deref(),
-            set_hdr,
-            |previous, applied| {
-                let current_monitors;
-                let list = match now.as_deref() {
-                    Some(list) => list,
-                    None => {
-                        current_monitors = monitors()?;
-                        &current_monitors
-                    }
-                };
-                restore_mode_rate_with(list, &self.identity, previous, applied)
-            },
-            |previous, applied| {
-                crate::display_recovery::put_back(
-                    rotation(&self.identity),
-                    previous,
-                    applied,
-                    |previous| set_rotation(&self.identity, previous),
-                )
-            },
-            |previous, applied| {
-                let list;
-                let monitors = match now.as_deref() {
-                    Some(list) => list,
-                    None => {
-                        list = monitors()?;
-                        &list
-                    }
-                };
-                let monitor = monitors
-                    .iter()
-                    .find(|m| m.device_id == self.identity)
-                    .context("display is unavailable for its scale")?;
-                crate::display_recovery::put_back(
-                    dpi_scale(monitor),
-                    previous,
-                    applied,
-                    |previous| {
-                        set_dpi_scale(monitor, previous)?;
-                        scale_put_back.set(Some(previous));
-                        Ok(())
+            |settings| {
+                // A scale put back is checked once the display lock is free.
+                let scale_put_back = std::cell::Cell::new(None);
+                // A physical display that is off or unplugged now keeps its journal
+                // entry: Windows remembers HDR and modes per display, and the next
+                // stream on it or host start restores them once it is back.
+                let now = monitors().ok();
+                let restored = restore_settings(
+                    settings,
+                    &self.identity,
+                    &self.output,
+                    self.virtual_display.is_some(),
+                    now.as_deref(),
+                    set_hdr,
+                    |previous, applied| {
+                        let current_monitors;
+                        let list = match now.as_deref() {
+                            Some(list) => list,
+                            None => {
+                                current_monitors = monitors()?;
+                                &current_monitors
+                            }
+                        };
+                        restore_mode_rate_with(list, &self.identity, previous, applied)
                     },
-                )
+                    |previous, applied| {
+                        crate::display_recovery::put_back(
+                            rotation(&self.identity),
+                            previous,
+                            applied,
+                            |previous| set_rotation(&self.identity, previous),
+                        )
+                    },
+                    |previous, applied| {
+                        let list;
+                        let monitors = match now.as_deref() {
+                            Some(list) => list,
+                            None => {
+                                list = monitors()?;
+                                &list
+                            }
+                        };
+                        let monitor = monitors
+                            .iter()
+                            .find(|m| m.device_id == self.identity)
+                            .context("display is unavailable for its scale")?;
+                        crate::display_recovery::put_back(
+                            dpi_scale(monitor),
+                            previous,
+                            applied,
+                            |previous| {
+                                set_dpi_scale(monitor, previous)?;
+                                scale_put_back.set(Some(previous));
+                                Ok(())
+                            },
+                        )
+                    },
+                );
+                if restored && let Err(e) = crate::display_recovery::release(&self.identity) {
+                    tracing::warn!(error=%e,"display recovery journal cleanup failed");
+                }
+                scale_put_back.get()
+            },
+            |previous| {
+                if let Err(e) = crate::display_recovery::settle_scale(&self.identity, previous) {
+                    tracing::warn!(output = %self.output, error = %format!("{e:#}"), "a display's Windows scale did not stay after the stream");
+                }
             },
         );
-        if restored && let Err(e) = crate::display_recovery::release(&self.identity) {
-            tracing::warn!(error=%e,"display recovery journal cleanup failed");
-        }
-        drop(display_lock);
-        if let Some(previous) = scale_put_back.get()
-            && let Err(e) = crate::display_recovery::settle_scale(&self.identity, previous)
-        {
-            tracing::warn!(output = %self.output, error = %format!("{e:#}"), "a display's Windows scale did not stay after the stream");
-        }
     }
 }
 
@@ -888,6 +922,98 @@ mod tests {
         assert!(
             !crate::display::leased_displays().contains(&id.to_owned()),
             "SETTINGS must be updated and unlocked before Guard::drop returns"
+        );
+    }
+
+    #[test]
+    fn guard_drop_keeps_display_leased_across_restore_and_removes_before_display_unlock() {
+        let id = "adv-fix-guard-drop-leased-mid-restore";
+        let settings_map: std::sync::Mutex<
+            std::collections::BTreeMap<String, super::super::Settings>,
+        > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        settings_map.lock().unwrap().insert(
+            id.into(),
+            super::super::Settings {
+                users: 2,
+                rotation: Some((1, 2)),
+                ..Default::default()
+            },
+        );
+
+        // First user leaving keeps `users == 1` and skips restore.
+        drop_guard_with(
+            &settings_map,
+            id,
+            |_| unreachable!("restore must not run while another user remains"),
+            |_| unreachable!(),
+        );
+        assert!(settings_map.lock().unwrap().contains_key(id));
+
+        // Last user leaving keeps `id` in `SETTINGS` (`leased_displays()`) across the unlocked
+        // restore window while holding `display_slot(id)`, then removes `id` before unlock.
+        let mut saw_restore = false;
+        let mut saw_settle = false;
+        drop_guard_with(
+            &settings_map,
+            id,
+            |settings| {
+                assert_eq!(settings.users, 0);
+                assert_eq!(settings.rotation, Some((1, 2)));
+                let guard = settings_map
+                    .try_lock()
+                    .expect("SETTINGS map must stay unlocked while Win32 restore runs");
+                assert!(
+                    guard.contains_key(id),
+                    "display must stay reported as leased until restore finishes"
+                );
+                drop(guard);
+                let busy = std::thread::spawn(move || display_slot(id).try_lock().is_err())
+                    .join()
+                    .unwrap();
+                assert!(busy, "display_slot must remain locked across restore");
+                saw_restore = true;
+                Some(125)
+            },
+            |previous| {
+                assert_eq!(previous, 125);
+                assert!(
+                    !settings_map.lock().unwrap().contains_key(id),
+                    "display must be removed from SETTINGS before settle_scale"
+                );
+                let free = std::thread::spawn(move || display_slot(id).try_lock().is_ok())
+                    .join()
+                    .unwrap();
+                assert!(free, "display_slot must be unlocked before settle_scale");
+                saw_settle = true;
+            },
+        );
+        assert!(saw_restore);
+        assert!(saw_settle);
+        assert!(!settings_map.lock().unwrap().contains_key(id));
+
+        // Even if restore panics, `id` is still removed from `SETTINGS` before `display_lock` drops.
+        let panic_id = "adv-fix-guard-drop-panic-cleanup";
+        settings_map.lock().unwrap().insert(
+            panic_id.into(),
+            super::super::Settings {
+                users: 1,
+                ..Default::default()
+            },
+        );
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop_guard_with(
+                &settings_map,
+                panic_id,
+                |_| panic!("simulated restore panic"),
+                |_| {},
+            );
+        }));
+        assert!(panicked.is_err());
+        assert!(!settings_map.lock().unwrap().contains_key(panic_id));
+        assert!(
+            std::thread::spawn(move || display_slot(panic_id).try_lock().is_ok())
+                .join()
+                .unwrap()
         );
     }
 }

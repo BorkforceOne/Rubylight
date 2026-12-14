@@ -31,7 +31,7 @@ use format::{
     virtual_formats,
 };
 pub use format::{restore_sink_format, set_sink_channels};
-use microphone::microphone_owns_recording;
+use microphone::{MICROPHONE_ACTIVE, microphone_owns_recording, microphone_owns_recording_with};
 pub use microphone::{
     MicrophoneFormats, MicrophoneRoute, SavedDefaults, SteamMicrophoneGain,
     install_steam_microphone, match_steam_microphone_format, recover_microphone, steam_microphone,
@@ -120,12 +120,30 @@ fn path(directory: &Path) -> PathBuf {
     directory.join("audio-recovery.json")
 }
 fn save(directory: &Path, journal: &Journal) -> Result<()> {
-    let _guard = JOURNAL_FILE.lock().unwrap();
+    save_with(&JOURNAL_FILE, &MICROPHONE_ACTIVE, directory, journal)
+}
+fn save_with(
+    journal_file: &Mutex<()>,
+    mic_active: &std::sync::atomic::AtomicBool,
+    directory: &Path,
+    journal: &Journal,
+) -> Result<()> {
+    let _guard = journal_file.lock().unwrap();
+    if journal.capture_before.iter().any(Option::is_some)
+        && microphone_owns_recording_with(mic_active, directory)
+    {
+        let mut sanitized = journal.clone();
+        sanitized.capture_before = Default::default();
+        return butterpollo_session::state::write_json(&path(directory), &sanitized);
+    }
     butterpollo_session::state::write_json(&path(directory), journal)
 }
 fn read_journal(directory: &Path) -> Result<Journal> {
+    read_journal_with(&JOURNAL_FILE, directory)
+}
+fn read_journal_with(journal_file: &Mutex<()>, directory: &Path) -> Result<Journal> {
     let bytes = {
-        let _guard = JOURNAL_FILE.lock().unwrap();
+        let _guard = journal_file.lock().unwrap();
         std::fs::read(path(directory))?
     };
     Ok(serde_json::from_slice(&bytes)?)
@@ -207,11 +225,35 @@ fn restore_with_logging(
     backend: &dyn RestoreBackend,
     quiet_retry: bool,
 ) -> Result<()> {
-    let file = path(directory);
-    if !file.exists() {
-        return Ok(());
-    }
-    let mut journal: Journal = serde_json::from_slice(&std::fs::read(&file)?)?;
+    restore_with_logging_lock(
+        &JOURNAL_FILE,
+        directory,
+        all,
+        mic_owns_recording,
+        backend,
+        quiet_retry,
+    )
+}
+
+fn restore_with_logging_lock(
+    journal_file: &Mutex<()>,
+    directory: &Path,
+    all: &[Endpoint],
+    mic_owns_recording: bool,
+    backend: &dyn RestoreBackend,
+    quiet_retry: bool,
+) -> Result<()> {
+    let mut journal = match read_journal_with(journal_file, directory) {
+        Ok(journal) => journal,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     if !journal.pending() {
         return Ok(());
     }
@@ -1692,8 +1734,8 @@ impl Route {
                 Ok(())
             })();
             if let Err(error) = format_result {
-                return cleanup_failed_route_acquire_with(
-                    None,
+                return cleanup_failed_format_acquire_with(
+                    &ACTIVE,
                     setup,
                     || restore(directory),
                     || hooks::mark_audio(false),
@@ -1931,6 +1973,27 @@ fn notify_watch(outcome: ReleaseOutcome) {
         watch::arm_pending_restore,
         watch::notify_restore_resolved,
     );
+}
+
+fn cleanup_failed_format_acquire_with<T>(
+    active: &Mutex<Option<Active>>,
+    setup_guard: std::sync::MutexGuard<'_, ()>,
+    restore_fn: impl FnOnce() -> Result<()>,
+    mark_audio_off: impl FnOnce() -> Result<()>,
+    arm_watch: impl FnOnce(),
+    notify_resolved: impl FnOnce(),
+    error: anyhow::Error,
+) -> Result<T> {
+    let active_guard = active.lock().unwrap();
+    cleanup_failed_route_acquire_with(
+        Some(active_guard),
+        setup_guard,
+        restore_fn,
+        mark_audio_off,
+        arm_watch,
+        notify_resolved,
+        error,
+    )
 }
 
 fn cleanup_failed_route_acquire_with<T>(

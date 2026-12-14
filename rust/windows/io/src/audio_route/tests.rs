@@ -2865,3 +2865,220 @@ fn apply_virtual_format_preserves_pending_capture_before_across_writes_and_merge
     );
     Ok(())
 }
+
+#[test]
+fn apply_virtual_format_save_never_repersists_capture_before_after_microphone_claims_recording()
+-> Result<()> {
+    use butterpollo_media_policy::audio_defaults::MicrophoneDefaults;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct RacingMicPolicy {
+        current: std::cell::RefCell<Vec<u8>>,
+        directory: PathBuf,
+        fail_set_format: bool,
+    }
+
+    impl FormatPolicy for RacingMicPolicy {
+        fn format(&self, _id: &str) -> Result<Vec<u8>> {
+            Ok(self.current.borrow().clone())
+        }
+        fn set_format(&self, _id: &str, bytes: &[u8]) -> Result<()> {
+            // Simulate concurrent MicrophoneRoute::acquire claiming recording ownership and
+            // clearing pending `capture_before` while `apply_virtual_format` runs unlocked.
+            let mic_journal = MicrophoneDefaults::new(
+                [Some("{usb-mic}".into()), None, None],
+                "{steam-mic}".into(),
+                None,
+            );
+            butterpollo_session::state::write_json(
+                &microphone_path(&self.directory),
+                &Some(&mic_journal),
+            )?;
+            clear_pending_capture_before(&self.directory)?;
+            if self.fail_set_format {
+                bail!("set_format rejected");
+            }
+            *self.current.borrow_mut() = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    // 1. Success path (`format.rs:318` `save()`): stale `journal.capture_before` must be stripped
+    // when persisted so it cannot overwrite the live MicrophoneRoute journal.
+    let dir = tempfile::tempdir()?;
+    let prior = Journal {
+        before: [Some("{hdmi-tv}".into()), None, None],
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: [Some("{usb-mic}".into()), None, None],
+    };
+    save(dir.path(), &prior)?;
+    let policy = RacingMicPolicy {
+        current: std::cell::RefCell::new(virtual_format(2, Sample::Pcm16, false)),
+        directory: dir.path().to_path_buf(),
+        fail_set_format: false,
+    };
+    let mut journal = prior.clone();
+    let applied =
+        apply_virtual_format_with(&policy, "{steam}", 6, 24, dir.path(), &mut journal, |_| {
+            Ok(())
+        })?;
+    assert_eq!(applied, 6);
+    let saved_after_success = pending(dir.path()).expect("playback journal remains pending");
+    assert_eq!(saved_after_success.capture_before, [None, None, None]);
+
+    // 2. Rejected format rollback path (`format.rs:328` `save()`): also strips stale `capture_before`.
+    let dir_reject = tempfile::tempdir()?;
+    save(dir_reject.path(), &prior)?;
+    let reject_policy = RacingMicPolicy {
+        current: std::cell::RefCell::new(virtual_format(2, Sample::Pcm16, false)),
+        directory: dir_reject.path().to_path_buf(),
+        fail_set_format: true,
+    };
+    let mut reject_journal = prior.clone();
+    assert!(
+        apply_virtual_format_with(
+            &reject_policy,
+            "{steam}",
+            6,
+            24,
+            dir_reject.path(),
+            &mut reject_journal,
+            |_| Ok(()),
+        )
+        .is_err()
+    );
+    let saved_after_reject = pending(dir_reject.path()).expect("playback journal remains pending");
+    assert_eq!(saved_after_reject.capture_before, [None, None, None]);
+
+    // 3. `MICROPHONE_ACTIVE` Acquire/Release check clears `capture_before` even before disk file exists.
+    let dir_flag = tempfile::tempdir()?;
+    let journal_file = Mutex::new(());
+    let mic_active = AtomicBool::new(false);
+    mic_active.store(true, Ordering::Release);
+    save_with(&journal_file, &mic_active, dir_flag.path(), &prior)?;
+    let saved_via_flag = pending(dir_flag.path()).expect("journal saved");
+    assert_eq!(saved_via_flag.capture_before, [None, None, None]);
+    Ok(())
+}
+
+#[test]
+fn failed_format_acquire_locks_active_and_restore_reads_journal_under_journal_file() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // 1. Format-error cleanup locks `ACTIVE` across `restore_fn` (preserving `PLAYBACK_SETUP -> ACTIVE`)
+    // and drops both locks before notifying the watcher.
+    let setup: Mutex<()> = Mutex::new(());
+    let active: Mutex<Option<Active>> = Mutex::new(None);
+    let setup_guard = setup.lock().unwrap();
+    let restore_saw_locks = AtomicBool::new(false);
+    let notified = AtomicBool::new(false);
+    let err = cleanup_failed_format_acquire_with::<()>(
+        &active,
+        setup_guard,
+        || {
+            assert!(
+                active.try_lock().is_err(),
+                "ACTIVE must be held while restore runs on format failure"
+            );
+            assert!(
+                setup.try_lock().is_err(),
+                "PLAYBACK_SETUP must stay held while restore runs"
+            );
+            restore_saw_locks.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+        || Ok(()),
+        || unreachable!("resolved restore must not arm watch"),
+        || {
+            assert!(
+                active.try_lock().is_ok(),
+                "ACTIVE must unlock before notify"
+            );
+            assert!(
+                setup.try_lock().is_ok(),
+                "PLAYBACK_SETUP must unlock before notify"
+            );
+            notified.store(true, Ordering::SeqCst);
+        },
+        anyhow::anyhow!("format failed"),
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("format failed"));
+    assert!(restore_saw_locks.load(Ordering::SeqCst));
+    assert!(notified.load(Ordering::SeqCst));
+
+    // 2. `restore_with_logging_lock` serializes on `JOURNAL_FILE` instead of reading raw bytes
+    // mid-update, and handles a missing journal cleanly.
+    let dir = tempfile::tempdir()?;
+    let journal_file = Mutex::new(());
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-tv}".into(),
+            name: "LG TV".into(),
+            description: "LG TV".into(),
+            adapter: "AMD HDMI".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+    ];
+    let backend = FakeRestoreBackend {
+        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        capture: Mutex::new([Some("{steam-mic}".into()), None, None]),
+        unplugged: Mutex::new(Vec::new()),
+    };
+    // Missing journal is a clean no-op.
+    restore_with_logging_lock(&journal_file, dir.path(), &all, true, &backend, false)?;
+
+    let journal_guard = journal_file.lock().unwrap();
+    // Write invalid bytes while `journal_file` is locked; an unlocked reader would fail JSON parse.
+    std::fs::write(path(dir.path()), b"{incomplete")?;
+    let finished = AtomicBool::new(false);
+    let dir_path = dir.path().to_path_buf();
+    std::thread::scope(|scope| -> Result<()> {
+        let backend_ref = &backend;
+        let journal_file_ref = &journal_file;
+        let all_ref = &all;
+        let finished_ref = &finished;
+        let worker = scope.spawn(move || {
+            let res = restore_with_logging_lock(
+                journal_file_ref,
+                &dir_path,
+                all_ref,
+                true,
+                backend_ref,
+                false,
+            );
+            finished_ref.store(true, Ordering::SeqCst);
+            res
+        });
+
+        std::thread::sleep(Duration::from_millis(25));
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "restore_with_logging must wait on JOURNAL_FILE before reading audio-recovery.json"
+        );
+        let valid_journal = Journal {
+            before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
+            applied: "{steam}".into(),
+            format: None,
+            capture_before: Default::default(),
+        };
+        butterpollo_session::state::write_json(&path(dir.path()), &valid_journal)?;
+        drop(journal_guard);
+
+        worker.join().unwrap()?;
+        Ok(())
+    })?;
+    assert_eq!(
+        *backend.playback.lock().unwrap(),
+        std::array::from_fn(|_| Some("{hdmi-tv}".into()))
+    );
+    assert_eq!(
+        *backend.capture.lock().unwrap(),
+        [Some("{steam-mic}".into()), None, None]
+    );
+    assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}

@@ -403,14 +403,19 @@ fn recover_from_journal_caps_size_and_requires_matching_session() {
     )
     .unwrap();
     let with_ours = with_profile(SETTINGS, &options.profile, "game.exe").unwrap();
+    let journal_lock = Mutex::new(0);
 
     // 1. Oversized journal (> MAX_JOURNAL_BYTES) is rejected without reading unboundedly or closing anything.
     std::fs::write(&settings, with_ours.as_bytes()).unwrap();
     std::fs::write(journal_path(&settings), vec![b' '; MAX_JOURNAL_BYTES + 1]).unwrap();
     let mut closed = Vec::new();
-    let err =
-        recover_from_journal_with(&settings, Some(1), |p, s| closed.push((p.to_path_buf(), s)))
-            .unwrap_err();
+    let err = recover_from_journal_with_lock(
+        &settings,
+        Some(1),
+        |p, s| closed.push((p.to_path_buf(), s)),
+        &journal_lock,
+    )
+    .unwrap_err();
     assert!(format!("{err:#}").contains("limit"), "{err:#}");
     assert!(closed.is_empty());
 
@@ -423,8 +428,13 @@ fn recover_from_journal_caps_size_and_requires_matching_session() {
         },
     )
     .unwrap();
-    recover_from_journal_with(&settings, Some(1), |p, s| closed.push((p.to_path_buf(), s)))
-        .unwrap();
+    recover_from_journal_with_lock(
+        &settings,
+        Some(1),
+        |p, s| closed.push((p.to_path_buf(), s)),
+        &journal_lock,
+    )
+    .unwrap();
     assert!(closed.is_empty(), "mismatched session must not close");
     assert!(!journal_path(&settings).exists());
     assert!(!std::fs::read_to_string(&settings).unwrap().contains(TITLE));
@@ -439,9 +449,132 @@ fn recover_from_journal_caps_size_and_requires_matching_session() {
         },
     )
     .unwrap();
-    recover_from_journal_with(&settings, Some(2), |p, s| closed.push((p.to_path_buf(), s)))
-        .unwrap();
+    recover_from_journal_with_lock(
+        &settings,
+        Some(2),
+        |p, s| closed.push((p.to_path_buf(), s)),
+        &journal_lock,
+    )
+    .unwrap();
     assert_eq!(closed, vec![(dir.join("LosslessScaling.exe"), 2)]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn recover_from_journal_skips_while_session_is_active() {
+    let dir = std::env::temp_dir().join(format!("lossless-active-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = dir.join("Settings.xml");
+    std::fs::write(&settings, SETTINGS).unwrap();
+
+    let options = butterpollo_media_policy::lossless::options(
+        &serde_json::json!({"frame-generation-mode": "lossless-scaling", "lossless-scaling-profile": "recommended"}),
+        &butterpollo_config::config::Config::default(),
+        120.,
+    )
+    .unwrap();
+    let applied = Mutex::new(None);
+    let journal_lock = Mutex::new(0);
+    let program = dir.join("LosslessScaling.exe");
+
+    // Failed initial write does not claim an active owner.
+    assert!(
+        apply_settings_and_journal_with_lock(
+            &options,
+            &program,
+            &settings,
+            7,
+            "launcher.exe",
+            &applied,
+            |_, _| bail!("write failed"),
+            &journal_lock,
+        )
+        .is_err()
+    );
+    assert_eq!(*journal_lock.lock().unwrap(), 0);
+
+    // Live session applies profile and journal: owner count becomes 1.
+    apply_settings_and_journal_with_lock(
+        &options,
+        &program,
+        &settings,
+        7,
+        "launcher.exe",
+        &applied,
+        write_settings,
+        &journal_lock,
+    )
+    .unwrap();
+    assert_eq!(*journal_lock.lock().unwrap(), 1);
+
+    // Retargeting within the same session keeps owner count at 1.
+    apply_settings_and_journal_with_lock(
+        &options,
+        &program,
+        &settings,
+        7,
+        "game.exe",
+        &applied,
+        write_settings,
+        &journal_lock,
+    )
+    .unwrap();
+    assert_eq!(*journal_lock.lock().unwrap(), 1);
+
+    // Detached startup recovery running while the session is active must skip completely:
+    // never call `close`, never strip `Settings.xml`, and never delete the journal.
+    let mut closed = Vec::new();
+    recover_from_journal_with_lock(
+        &settings,
+        Some(7),
+        |p, s| closed.push((p.to_path_buf(), s)),
+        &journal_lock,
+    )
+    .unwrap();
+    assert!(closed.is_empty(), "live session must not be closed");
+    assert!(
+        journal_path(&settings).exists(),
+        "live journal must survive"
+    );
+    assert!(
+        std::fs::read_to_string(&settings).unwrap().contains(TITLE),
+        "live profile must stay in Settings.xml"
+    );
+
+    // Cleanup decrements owner count back to 0, closes, restores Settings.xml, and removes journal.
+    let live = applied.lock().unwrap().take().unwrap();
+    cleanup_applied_with(&live, &journal_lock, |p, s| {
+        closed.push((p.to_path_buf(), s))
+    })
+    .unwrap();
+    assert_eq!(*journal_lock.lock().unwrap(), 0);
+    assert_eq!(closed, vec![(program.clone(), 7)]);
+    assert!(!journal_path(&settings).exists());
+    assert!(!std::fs::read_to_string(&settings).unwrap().contains(TITLE));
+
+    // Once idle (owner count == 0), orphaned crash recovery runs normally.
+    let with_ours = with_profile(SETTINGS, &options.profile, "game.exe").unwrap();
+    std::fs::write(&settings, with_ours.as_bytes()).unwrap();
+    write_journal(
+        &settings,
+        &SettingsJournal {
+            program: program.clone(),
+            session: 7,
+        },
+    )
+    .unwrap();
+    closed.clear();
+    recover_from_journal_with_lock(
+        &settings,
+        Some(7),
+        |p, s| closed.push((p.to_path_buf(), s)),
+        &journal_lock,
+    )
+    .unwrap();
+    assert_eq!(closed, vec![(program, 7)]);
+    assert!(!journal_path(&settings).exists());
+    assert!(!std::fs::read_to_string(&settings).unwrap().contains(TITLE));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -460,11 +593,12 @@ fn apply_settings_and_journal_rolls_back_applied_on_write_failure() {
     )
     .unwrap();
     let applied = Mutex::new(None);
+    let journal_lock = Mutex::new(0);
     let program = dir.join("LosslessScaling.exe");
 
     // 1. Initial apply fails during `write_settings`: `applied` must remain `None` and the
     // journal must be removed so teardown never kills an unrelated Lossless Scaling process.
-    let err = apply_settings_and_journal_with(
+    let err = apply_settings_and_journal_with_lock(
         &options,
         &program,
         &settings,
@@ -472,6 +606,7 @@ fn apply_settings_and_journal_rolls_back_applied_on_write_failure() {
         "launcher.exe",
         &applied,
         |_, _| bail!("injected write failure"),
+        &journal_lock,
     )
     .unwrap_err();
     assert!(
@@ -490,12 +625,22 @@ fn apply_settings_and_journal_rolls_back_applied_on_write_failure() {
     // 2. Successful initial apply populates `applied` and writes `Settings.xml` + journal;
     // a subsequent retarget write failure keeps `applied` and the journal so teardown still
     // cleans up the first profile.
-    apply_settings_and_journal(&options, &program, &settings, 1, "launcher.exe", &applied).unwrap();
+    apply_settings_and_journal_with_lock(
+        &options,
+        &program,
+        &settings,
+        1,
+        "launcher.exe",
+        &applied,
+        write_settings,
+        &journal_lock,
+    )
+    .unwrap();
     assert!(applied.lock().unwrap().is_some());
     assert!(journal_path(&settings).exists());
 
     assert!(
-        apply_settings_and_journal_with(
+        apply_settings_and_journal_with_lock(
             &options,
             &program,
             &settings,
@@ -503,6 +648,7 @@ fn apply_settings_and_journal_rolls_back_applied_on_write_failure() {
             "game.exe",
             &applied,
             |_, _| bail!("retarget write failure"),
+            &journal_lock,
         )
         .is_err()
     );

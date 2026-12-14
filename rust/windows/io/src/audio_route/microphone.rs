@@ -26,9 +26,11 @@ pub fn steam_microphone(endpoints: &[Endpoint]) -> Option<&Endpoint> {
 }
 
 // Serialize microphone changes with playback routing and driver installation.
-// The flag is only read/written while ACTIVE is locked. The separate journal
+// Updated with `Release` while `ACTIVE` is locked; read with `Acquire` (including by
+// unlocked `save()` / `seed_capture_before()` under `JOURNAL_FILE`). The separate journal
 // outlives the playback route and is restored even if playback ends first.
-static MICROPHONE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) static MICROPHONE_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 pub(super) fn microphone_path(directory: &Path) -> PathBuf {
     directory.join("microphone-recovery.json")
@@ -45,7 +47,14 @@ pub(super) fn microphone_pending(
 }
 
 pub(super) fn microphone_owns_recording(directory: &Path) -> bool {
-    MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+    microphone_owns_recording_with(&MICROPHONE_ACTIVE, directory)
+}
+
+pub(super) fn microphone_owns_recording_with(
+    mic_active: &std::sync::atomic::AtomicBool,
+    directory: &Path,
+) -> bool {
+    mic_active.load(std::sync::atomic::Ordering::Acquire)
         || microphone_pending(directory)
             .map(|pending| pending.is_some())
             .unwrap_or(true)
@@ -155,7 +164,7 @@ impl MicrophoneRoute {
         use butterpollo_media_policy::audio_defaults::MicrophoneDefaults;
         let _com = crate::os_helpers::ComGuard::new()?;
         let active = ACTIVE.lock().unwrap();
-        if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
             bail!("a client microphone already owns the recording defaults");
         }
         if active
@@ -194,7 +203,7 @@ impl MicrophoneRoute {
                 error,
             );
         }
-        MICROPHONE_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+        MICROPHONE_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
         tracing::info!(device = %selected.name, "client microphone selected as the Windows recording default");
         Ok(Self {
             directory: directory.into(),
@@ -250,7 +259,7 @@ pub(super) fn finish_microphone_drop_with(
 ) {
     let outcome = {
         let _active = active.lock().unwrap();
-        mic_active.store(false, std::sync::atomic::Ordering::Relaxed);
+        mic_active.store(false, std::sync::atomic::Ordering::Release);
         match restore_fn() {
             Ok(()) => {
                 let _ = mark_mic_off();
@@ -279,7 +288,7 @@ fn recover_microphone_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
     let _active = ACTIVE
         .try_lock()
         .map_err(|_| anyhow::anyhow!("audio routing is busy"))?;
-    if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+    if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
         bail!("microphone routing is in use");
     }
     let _com = crate::os_helpers::ComGuard::new()?;
@@ -320,7 +329,7 @@ impl SavedDefaults {
                 }
             }
         }
-        if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
             targets[1] = Default::default();
         } else {
             for slot in &mut targets[1] {
