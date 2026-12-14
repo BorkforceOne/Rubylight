@@ -523,7 +523,7 @@ pub(super) fn host_count(response: &str, field: &str) -> Option<u32> {
         .and_then(|(_, value)| value.split_once(&format!("</{field}>")))
         .and_then(|(value, _)| value.trim().parse::<u32>().ok())
 }
-pub(super) fn check_idle(response: &str) -> Result<()> {
+fn check_nonzero_counts(response: &str) -> Result<()> {
     for field in IDLE_FIELDS {
         if host_count(response, field).is_some_and(|count| count != 0) {
             bail!(
@@ -531,16 +531,21 @@ pub(super) fn check_idle(response: &str) -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+fn missing_idle_count(response: &str) -> bool {
+    IDLE_FIELDS
+        .iter()
+        .any(|field| host_count(response, field).is_none())
+}
+pub(super) fn check_idle(response: &str) -> Result<()> {
+    check_nonzero_counts(response)?;
     // A Rust host asked on a LAN bind_address blanks its counts, so a
     // present answer with missing counts may still be streaming: treat it
     // as busy, as `ensure_idle_positive` does for a repair. Only a
     // non-Rust answer (no RustHostVersion) or no answer at all stays
     // permissive, as before.
-    if is_rust_host(response)
-        && IDLE_FIELDS
-            .iter()
-            .any(|field| host_count(response, field).is_none())
-    {
+    if is_rust_host(response) && missing_idle_count(response) {
         bail!(
             "Disconnect all streams and close games started from Moonlight before installing, then run setup again. Nothing has been changed."
         );
@@ -562,12 +567,8 @@ pub(super) fn ensure_idle_positive(
 ) -> Result<()> {
     match answer {
         Ok(response) => {
-            check_idle(response)?;
-            if !blank_ok
-                && IDLE_FIELDS
-                    .iter()
-                    .any(|field| host_count(response, field).is_none())
-            {
+            check_nonzero_counts(response)?;
+            if !blank_ok && missing_idle_count(response) {
                 bail!("the host does not report whether it is streaming");
             }
             Ok(())

@@ -173,25 +173,7 @@ impl VirtualDisplay {
     }
     /// The display path the driver's create reply names.
     fn identity(&mut self, result: &[u8]) -> Result<(LUID, u32)> {
-        let reply = rubylight_vdisplay_proto::control::AddReply::decode(result)
-            .map_err(|e| anyhow::anyhow!("invalid display driver reply: {e}"))?;
-        let previous = self.registration;
-        self.registration = rubylight_vdd::register(rubylight_vdd::Owned {
-            session_id: self.id,
-            adapter: (reply.adapter_luid_low, reply.adapter_luid_high),
-            target: reply.target_id,
-            wudf_pid: reply.wudf_pid,
-            listed: None,
-            registration: 0, // Assigned by register after this successful ADD.
-        });
-        rubylight_vdd::unregister_registration(previous);
-        Ok((
-            LUID {
-                LowPart: reply.adapter_luid_low,
-                HighPart: reply.adapter_luid_high,
-            },
-            reply.target_id,
-        ))
+        identity_for(self.id, &mut self.registration, result)
     }
     fn resolve(&mut self, result: &[u8]) -> Result<()> {
         let (luid, target) = self.identity(result)?;
@@ -718,15 +700,15 @@ impl VirtualDisplay {
         let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);
         let previous_protection = self.startup_protection.replace(protection);
         let previous_route = self.driver_route;
-        let previous_registration = self.registration;
+        let previous_owned = rubylight_vdd::registered(self.registration);
         let previous_switched_on = self.switched_on;
         if let Err(error) = self.resolve(&response) {
             DisplayProvider::remove(&self.driver, self.id);
-            rubylight_vdd::unregister_registration(self.registration);
             self.offered = previous_offered;
             self.startup_protection = previous_protection;
             self.driver_route = previous_route;
-            self.registration = previous_registration;
+            self.registration =
+                rubylight_vdd::rollback_registration(self.registration, previous_owned);
             self.switched_on = previous_switched_on;
             return Err(error);
         }
@@ -756,6 +738,29 @@ impl Drop for VirtualDisplay {
         DisplayProvider::remove(&self.driver, self.id);
         rubylight_vdd::unregister_registration(self.registration);
     }
+}
+
+/// Decodes an `AddReply` from `result` and registers `session_id` in `rubylight_vdd`.
+fn identity_for(session_id: u64, registration: &mut u64, result: &[u8]) -> Result<(LUID, u32)> {
+    let reply = rubylight_vdisplay_proto::control::AddReply::decode(result)
+        .map_err(|e| anyhow::anyhow!("invalid display driver reply: {e}"))?;
+    let previous = *registration;
+    *registration = rubylight_vdd::register(rubylight_vdd::Owned {
+        session_id,
+        adapter: (reply.adapter_luid_low, reply.adapter_luid_high),
+        target: reply.target_id,
+        wudf_pid: reply.wudf_pid,
+        listed: None,
+        registration: 0, // Assigned by register after this successful ADD.
+    });
+    rubylight_vdd::unregister_registration(previous);
+    Ok((
+        LUID {
+            LowPart: reply.adapter_luid_low,
+            HighPart: reply.adapter_luid_high,
+        },
+        reply.target_id,
+    ))
 }
 
 /// Ensure a display created at a higher advertised refresh (`created.2`) also

@@ -364,7 +364,7 @@ fn the_driver_record_is_written_and_read_back_whole() {
 fn the_unattended_repair_needs_a_positive_idle_answer() {
     let idle = |counts: [&str; 3]| {
         Ok(format!(
-            "<RustHostSessionCount>{}</RustHostSessionCount><RustHostPendingSessionCount>{}</RustHostPendingSessionCount><RustHostApplicationActive>{}</RustHostApplicationActive>",
+            "<RustHostVersion>7.9.0</RustHostVersion><RustHostSessionCount>{}</RustHostSessionCount><RustHostPendingSessionCount>{}</RustHostPendingSessionCount><RustHostApplicationActive>{}</RustHostApplicationActive>",
             counts[0], counts[1], counts[2]
         ))
     };
@@ -386,17 +386,70 @@ fn the_unattended_repair_needs_a_positive_idle_answer() {
     assert!(refused(silent(), true));
     assert!(!refused(silent(), false));
     // --now refuses the same streams and a host that runs but is silent,
-    // but takes blank counts (a LAN bind_address blanks them for this
-    // PC too), which would otherwise leave that host unrepairable.
+    // but takes blank counts on a real Rust host (a LAN bind_address blanks
+    // them for this PC too), which would otherwise leave that host unrepairable.
     let by_hand = |answer: std::io::Result<String>, running| {
         ensure_idle_positive(&answer, || running, true).is_err()
     };
     assert!(by_hand(idle(["1", "0", "0"]), true));
+    assert!(by_hand(idle(["0", "1", "0"]), true));
     assert!(by_hand(idle(["0", "0", "1"]), true));
+    assert!(by_hand(idle(["1", "", ""]), true));
     assert!(by_hand(silent(), true));
     assert!(!by_hand(silent(), false));
     assert!(!by_hand(idle(["0", "0", "0"]), true));
     assert!(!by_hand(idle(["", "", ""]), true));
+    assert!(!by_hand(idle(["0", "0", ""]), true));
+    // Install/update safety (`check_idle`) still treats blank Rust host counts as busy.
+    assert!(check_idle(idle(["", "", ""]).as_deref().unwrap()).is_err());
+}
+
+#[test]
+fn repair_drivers_now_accepts_lan_bound_rust_host_with_blank_counts() -> Result<()> {
+    use std::io::{Read, Write};
+
+    let profile = tempfile::tempdir()?;
+    std::fs::write(
+        profile.path().join("sunshine.conf"),
+        "bind_address = 192.168.1.50\nport = 47989\n",
+    )?;
+    assert_eq!(
+        probe(profile.path()),
+        "192.168.1.50:47989"
+            .parse::<std::net::SocketAddr>()
+            .unwrap()
+    );
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let bodies = [
+            "HTTP/1.1 200 OK\r\n\r\n<root><RustHostVersion>7.9.0</RustHostVersion><RustHostSessionCount></RustHostSessionCount><RustHostPendingSessionCount></RustHostPendingSessionCount><RustHostApplicationActive></RustHostApplicationActive></root>",
+            "HTTP/1.1 200 OK\r\n\r\n<root><RustHostVersion>7.9.0</RustHostVersion><RustHostSessionCount>1</RustHostSessionCount><RustHostPendingSessionCount></RustHostPendingSessionCount><RustHostApplicationActive></RustHostApplicationActive></root>",
+        ];
+        for body in bodies {
+            let (mut socket, _) = listener.accept()?;
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte)?;
+                request.push(byte[0]);
+            }
+            socket.write_all(body.as_bytes())?;
+        }
+        Ok(())
+    });
+
+    let lan_blank = serverinfo(address);
+    assert!(ensure_idle_positive(&lan_blank, || true, RepairRun::Service.by_hand()).is_err());
+    ensure_idle_positive(&lan_blank, || true, RepairRun::ByHand.by_hand())?;
+    ensure_idle_positive(&lan_blank, || true, RepairRun::Repair.by_hand())?;
+
+    let lan_busy = serverinfo(address);
+    assert!(ensure_idle_positive(&lan_busy, || true, RepairRun::ByHand.by_hand()).is_err());
+
+    server.join().unwrap()?;
+    Ok(())
 }
 #[test]
 fn only_sharing_violations_count_as_driver_lock_contention() {

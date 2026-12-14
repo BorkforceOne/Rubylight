@@ -623,6 +623,35 @@ pub(super) fn unregister_registration(registration: u64) {
     }
 }
 
+/// Snapshot the live [`Owned`] entry for `registration`, if still registered.
+pub(super) fn registered(registration: u64) -> Option<Owned> {
+    if registration == 0 {
+        return None;
+    }
+    crate::lock_unpoisoned(&OWNED)
+        .iter()
+        .find(|o| o.registration == registration)
+        .copied()
+}
+
+/// Roll back a failed recreation attempt: drop `failed_registration` (if distinct from
+/// `previous`) and re-insert `previous` into `OWNED` unless another registration has
+/// already claimed its session.
+pub(super) fn rollback_registration(failed_registration: u64, previous: Option<Owned>) -> u64 {
+    let mut all = crate::lock_unpoisoned(&OWNED);
+    let previous_reg = previous.map_or(0, |o| o.registration);
+    if failed_registration != 0 && failed_registration != previous_reg {
+        all.retain(|o| o.registration != failed_registration);
+    }
+    if let Some(prev) = previous {
+        if !all.iter().any(|o| o.session_id == prev.session_id) {
+            all.push(prev);
+        }
+        return prev.registration;
+    }
+    0
+}
+
 fn find(all: &[Owned], adapter: (u32, i32), target: u32) -> Option<Owned> {
     all.iter()
         .find(|o| {
@@ -882,5 +911,50 @@ mod tests {
         assert_eq!(owned_among(&[ours], &monitors, r"\\.\display1"), Some(ours));
         assert_eq!(owned_among(&[ours], &monitors[..1], r"\\.\DISPLAY1"), None);
         assert_eq!(owned_among(&[ours], &monitors, r"\\.\DISPLAY2"), None);
+    }
+
+    #[test]
+    fn rollback_registration_restores_displaced_owner_and_preserves_newer_sessions() {
+        let original = Owned {
+            session_id: u64::MAX - 23,
+            adapter: (0x3822_0001, 0),
+            target: 258,
+            wudf_pid: 99,
+            listed: Some(((0x10687, 0), 117_440_770)),
+            registration: 0,
+        };
+        let first_reg = register(original);
+        let snapshot = registered(first_reg).expect("original registration present");
+        assert_eq!(snapshot.registration, first_reg);
+
+        // Pre-register failure (failed_registration == first_reg): original stays in OWNED.
+        assert_eq!(rollback_registration(first_reg, Some(snapshot)), first_reg);
+        assert_eq!(registered(first_reg), Some(snapshot));
+
+        // Failed recreation after register() displaced first_reg with second_reg:
+        // second_reg must be removed and original (including `listed`) must return to OWNED.
+        let second_reg = register(Owned {
+            target: 259,
+            wudf_pid: 100,
+            listed: None,
+            ..original
+        });
+        assert_eq!(registered(first_reg), None);
+        assert_eq!(rollback_registration(second_reg, Some(snapshot)), first_reg);
+        assert_eq!(registered(second_reg), None);
+        assert_eq!(registered(first_reg), Some(snapshot));
+
+        // If a concurrent reconnect already replaced `second_reg` with `third_reg`,
+        // rolling back `second_reg` must leave `third_reg` untouched.
+        let third_reg = register(Owned {
+            target: 260,
+            wudf_pid: 101,
+            listed: None,
+            ..original
+        });
+        assert_eq!(rollback_registration(second_reg, Some(snapshot)), first_reg);
+        assert_eq!(registered(third_reg).map(|o| o.target), Some(260));
+        unregister_registration(third_reg);
+        assert_eq!(registered(third_reg), None);
     }
 }

@@ -72,7 +72,7 @@ pub enum RepairRun {
 impl RepairRun {
     /// A person waits for the result: a refusal is an error, and a host that
     /// hides its counts (a LAN bind_address) does not stop the repair.
-    fn by_hand(self) -> bool {
+    pub(super) fn by_hand(self) -> bool {
         self != Self::Service
     }
 }
