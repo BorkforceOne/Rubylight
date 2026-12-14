@@ -250,20 +250,20 @@ impl Bridge {
         })
     }
 
-    fn attach_guests(&self, guests: Arc<crate::guests::Guests>) {
-        *self.guests.lock().unwrap() = Some(guests);
+    fn guests(&self) -> Option<Arc<crate::guests::Guests>> {
+        self.guests.lock().unwrap().clone()
     }
 
-    fn guest_min_bwe(&self) -> Option<u32> {
-        self.guests
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|guests| guests.min_guest_bwe())
+    fn attach_guests(&self, guests: Arc<crate::guests::Guests>) {
+        guests.set_bitrate_adaptation(self.bitrate_adaptation.load(Ordering::Acquire));
+        *self.guests.lock().unwrap() = Some(guests);
     }
 
     fn set_bitrate_adaptation(&self, enabled: bool) {
         self.bitrate_adaptation.store(enabled, Ordering::Release);
+        if let Some(guests) = self.guests() {
+            guests.set_bitrate_adaptation(enabled);
+        }
     }
 
     fn set_cursor_shape_offered(&self, offered: bool) {
@@ -345,12 +345,15 @@ impl Bridge {
                 }
                 // Guests forward the same encode: the smallest guest estimate caps it beside
                 // this transport's own, so the owner's good link never drowns a guest's poor one.
-                let target_kbps = self
-                    .guest_min_bwe()
-                    .map_or(target_kbps, |min| min.min(target_kbps));
-                if let Some(session) = self.session()
-                    && let Some((previous, capped)) = session.apply_webrtc_bwe_bitrate(target_kbps)
-                {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                let applied = if let Some(guests) = self.guests() {
+                    guests.apply_owner_bwe(&session, target_kbps)
+                } else {
+                    session.apply_webrtc_bwe_bitrate(target_kbps)
+                };
+                if let Some((previous, capped)) = applied {
                     tracing::info!(
                         previous_kbps = previous,
                         target_kbps = capped,

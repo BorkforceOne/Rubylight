@@ -117,12 +117,20 @@ struct Bridge {
     input: Option<GuestHandle>,
     /// The owner's session, whose encoder makes the keyframes.
     session: Weak<Session>,
+    /// Whether host bitrate adaptation (`bitrate_adaptation != off`) allows BWE updates.
+    bitrate_adaptation: AtomicBool,
     link: UnboundedSender<Link>,
     /// This guest's own wait between keyframes, within the guests' shared allowance.
     backoff: Mutex<GuestIdrShield>,
 }
 
 impl Bridge {
+    fn set_bitrate_adaptation(&self, enabled: bool) {
+        self.bitrate_adaptation
+            .store(enabled, std::sync::atomic::Ordering::Release);
+        self.guests.set_bitrate_adaptation(enabled);
+    }
+
     /// A keyframe for this guest, within its backoff; a connection or a return after an
     /// outage needs a first picture and is not held back by it.
     fn keyframe(&self, reason: IdrReason) {
@@ -180,30 +188,34 @@ impl Bridge {
                 );
                 let _ = self.link.send(Link::IceRestartOffer(offer_sdp));
             }
-            // A guest's own BWE lowers the shared encode: every follower forwards the same
-            // frames, so the smallest guest estimate is the room's ceiling (the owner's own
-            // BWE in `session::Bridge` takes the same minimum). It never raises the encode.
+            // A guest's own BWE caps the shared encode beside the owner's own BWE (or ceiling):
+            // every follower forwards the same frames, so the smallest estimate across owner and
+            // guests governs while `bitrate_adaptation != off`.
             TransportEvent::BitrateEstimate { target_kbps } => {
-                let min = self
-                    .guests
-                    .note_guest_bwe(self.id, target_kbps)
-                    .unwrap_or(target_kbps);
+                if !self
+                    .bitrate_adaptation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return;
+                }
                 self.followers.note_bwe(self.id, target_kbps);
                 if let Some(uplink) = self.guests.min_guest_uplink() {
                     self.followers.set_uplink_kbps(uplink);
                 }
                 if let Some(session) = self.session.upgrade() {
-                    let current = session.bitrate.load(std::sync::atomic::Ordering::Acquire);
-                    let capped = current.min(min);
-                    if let Some((previous, applied)) = session.apply_webrtc_bwe_bitrate(capped) {
+                    if let Some((previous, applied)) =
+                        self.guests.apply_guest_bwe(self.id, target_kbps, &session)
+                    {
                         tracing::info!(
                             guest = self.id,
                             previous_kbps = previous,
                             applied_kbps = applied,
                             guest_bwe_kbps = target_kbps,
-                            "guest BWE lowered the shared stream bitrate"
+                            "guest BWE adjusted the shared stream bitrate"
                         );
                     }
+                } else {
+                    self.guests.note_guest_bwe(self.id, target_kbps);
                 }
             }
             TransportEvent::Disconnected
@@ -453,6 +465,7 @@ async fn guest(
         followers: owner.followers.clone(),
         input: owner.input.guest(id, permission),
         session: owner.session.clone(),
+        bitrate_adaptation: AtomicBool::new(guests.bitrate_adaptation()),
         link,
         backoff: Mutex::default(),
     });
@@ -721,6 +734,8 @@ fn start(
         loss_permille: 0,
         ..TransportOptions::default()
     };
+    let owner_session = owner.session.upgrade();
+    bridge.set_bitrate_adaptation(super::bitrate_adaptation_for(h, owner_session.as_deref()));
     let handle = MediaHandle::spawn(
         socket,
         local,
@@ -738,7 +753,7 @@ fn start(
         tracing::error!(%peer, error = %format!("{error:#}"), "a guest's transport did not start");
         End::Refused("internal", COULD_NOT_START.into())
     })?;
-    if let Some(session) = owner.session.upgrade() {
+    if let Some(session) = owner_session {
         handle.set_bitrate_kbps(session.bitrate.load(std::sync::atomic::Ordering::Acquire));
     }
     if let Some(input) = &bridge.input {
@@ -751,18 +766,36 @@ fn start(
 mod tests {
     use super::*;
 
+    fn test_bridge(
+        guests: Arc<Guests>,
+        id: u64,
+        followers: Arc<Followers>,
+        session: Weak<Session>,
+    ) -> (Bridge, tokio::sync::mpsc::UnboundedReceiver<Link>) {
+        let (link, linked) = unbounded_channel();
+        (
+            Bridge {
+                guests,
+                id,
+                followers,
+                input: None,
+                session,
+                bitrate_adaptation: AtomicBool::new(true),
+                link,
+                backoff: Mutex::default(),
+            },
+            linked,
+        )
+    }
+
     #[test]
     fn guest_cursor_watch_waits_for_control_channel_open() {
-        let (link, mut linked) = unbounded_channel();
-        let bridge = Bridge {
-            guests: Arc::new(Guests::default()),
-            id: 1,
-            followers: Arc::new(Followers::default()),
-            input: None,
-            session: Weak::new(),
-            link,
-            backoff: Mutex::default(),
-        };
+        let (bridge, mut linked) = test_bridge(
+            Arc::new(Guests::default()),
+            1,
+            Arc::new(Followers::default()),
+            Weak::new(),
+        );
         bridge.event(TransportEvent::Connected);
         assert_eq!(linked.try_recv().ok(), Some(Link::Connected));
         assert!(linked.try_recv().is_err());
@@ -785,16 +818,12 @@ mod tests {
 
     #[test]
     fn guest_bridge_forwards_ice_restart_offer() {
-        let (link, mut linked) = unbounded_channel();
-        let bridge = Bridge {
-            guests: Arc::new(Guests::default()),
-            id: 1,
-            followers: Arc::new(Followers::default()),
-            input: None,
-            session: Weak::new(),
-            link,
-            backoff: Mutex::default(),
-        };
+        let (bridge, mut linked) = test_bridge(
+            Arc::new(Guests::default()),
+            1,
+            Arc::new(Followers::default()),
+            Weak::new(),
+        );
         bridge.event(TransportEvent::IceRestartNeeded {
             offer_sdp: "v=0\r\n".into(),
         });
@@ -806,19 +835,10 @@ mod tests {
 
     #[test]
     fn guest_bridge_records_its_bwe_into_the_guests_and_followers_minimum() {
-        let (link, _linked) = unbounded_channel();
         let guests = Arc::new(Guests::default());
         let id = guests.seat_for_test();
         let followers = Arc::new(Followers::default());
-        let bridge = Bridge {
-            guests: guests.clone(),
-            id,
-            followers: followers.clone(),
-            input: None,
-            session: Weak::new(),
-            link,
-            backoff: Mutex::default(),
-        };
+        let (bridge, _linked) = test_bridge(guests.clone(), id, followers.clone(), Weak::new());
         bridge.event(TransportEvent::BitrateEstimate { target_kbps: 4_000 });
         assert_eq!(guests.min_guest_bwe(), Some(4_000));
         assert_eq!(followers.min_bwe(), Some(4_000));
@@ -878,5 +898,64 @@ mod tests {
             .await
             .expect("must resolve once webrtc_server is disabled")
             .unwrap();
+    }
+
+    #[test]
+    fn guest_bwe_respects_bitrate_adaptation_off_and_recovers_when_link_improves() {
+        use butterpollo_session::session::Role;
+        use butterpollo_stream::state::test_support::Fixture;
+        use std::sync::atomic::Ordering;
+
+        let f = Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        let ceiling = session.bitrate.load(Ordering::Acquire);
+        assert!(ceiling > 8_000, "unexpected ceiling {ceiling}");
+
+        let guests = Arc::new(Guests::default());
+        let followers = Arc::new(Followers::default());
+        guests.owner_started(Owner {
+            spec: crate::sdp::testing::spec(crate::sdp::VideoCodec::H264, false),
+            audio_layout: None,
+            followers: followers.clone(),
+            input: InputHandle::probe().0,
+            session: Arc::downgrade(&session),
+            bind: IpAddr::from([127, 0, 0, 1]),
+        });
+        let guest_id = guests.seat_for_test();
+        let (bridge, _linked) = test_bridge(
+            guests.clone(),
+            guest_id,
+            followers,
+            Arc::downgrade(&session),
+        );
+
+        // With `bitrate_adaptation = off`, guest BWE updates must not touch `session.bitrate`.
+        bridge.set_bitrate_adaptation(false);
+        bridge.event(TransportEvent::BitrateEstimate { target_kbps: 3_000 });
+        assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
+        assert_eq!(guests.min_guest_bwe(), None);
+
+        // With adaptation enabled, a guest dip lowers the shared encode, and recovery raises it
+        // back up to the owner's ceiling (and respects any owner BWE cap).
+        bridge.set_bitrate_adaptation(true);
+        bridge.event(TransportEvent::BitrateEstimate { target_kbps: 4_000 });
+        assert_eq!(session.bitrate.load(Ordering::Acquire), 4_000);
+
+        bridge.event(TransportEvent::BitrateEstimate {
+            target_kbps: ceiling + 5_000,
+        });
+        assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
+
+        // If owner BWE is below ceiling (e.g., 14 Mbps), guest recovery never exceeds owner BWE.
+        assert_eq!(
+            guests.apply_owner_bwe(&session, 14_000),
+            Some((ceiling, 14_000))
+        );
+        bridge.event(TransportEvent::BitrateEstimate { target_kbps: 5_000 });
+        assert_eq!(session.bitrate.load(Ordering::Acquire), 5_000);
+        bridge.event(TransportEvent::BitrateEstimate {
+            target_kbps: ceiling,
+        });
+        assert_eq!(session.bitrate.load(Ordering::Acquire), 14_000);
     }
 }

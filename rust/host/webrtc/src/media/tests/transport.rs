@@ -352,22 +352,106 @@ fn stale_deltas_after_a_drop_are_discarded_by_the_thread() {
     let (handle, _rx, _idr) = detached(TransportOptions::default());
     let shared = &handle.shared;
     shared.pending_video.store(3, Ordering::Release);
-    let command = |keyframe| Command::Video(frame_of(h264_frame(keyframe, 800), keyframe));
-    handle_command(&mut link.host, shared, command(false));
+    let command =
+        |keyframe, epoch| Command::Video(frame_of(h264_frame(keyframe, 800), keyframe), epoch);
+    handle_command(&mut link.host, shared, command(false, 1));
     let stats = handle.stats();
     assert_eq!((stats.video_frames, stats.video_dropped), (0, 1));
-    handle_command(&mut link.host, shared, command(true));
-    assert!(!shared.need_keyframe.load(Ordering::Acquire));
-    handle_command(&mut link.host, shared, command(false));
+    handle_command(&mut link.host, shared, command(true, 1));
+    assert!(!shared.need_keyframe());
+    handle_command(&mut link.host, shared, command(false, 1));
     let stats = handle.stats();
     assert_eq!((stats.video_frames, stats.video_dropped), (2, 1));
+}
+
+#[test]
+fn stale_pframes_ahead_of_recovery_keyframe_are_dropped_after_drop() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    let (handle, rx, _idr) = detached(TransportOptions {
+        video_queue: 4,
+        ..TransportOptions::default()
+    });
+    let shared = &handle.shared;
+    let video = |keyframe| frame_of(h264_frame(keyframe, 800), keyframe);
+
+    // Stream starts cleanly with K0 processed by the worker.
+    assert_eq!(handle.submit_video(video(true)), Submit::Queued);
+    handle_command(&mut link.host, shared, rx.try_recv().unwrap());
+    assert_eq!(handle.stats().video_frames, 1);
+
+    // P1 is queued in the channel, then a drop occurs before P1 is consumed by the worker.
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued);
+    shared.mark_drop();
+
+    // Recovery K2 and a post-recovery P3 are queued while stale P1 is still ahead of K2 in `rx`.
+    assert_eq!(handle.submit_video(video(true)), Submit::Queued);
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued);
+
+    // Draining `rx` must drop stale P1 on the worker while sending K2 and P3.
+    while let Ok(cmd) = rx.try_recv() {
+        handle_command(&mut link.host, shared, cmd);
+    }
+    let stats = handle.stats();
+    assert_eq!(
+        (stats.video_frames, stats.video_dropped),
+        (3, 1),
+        "stale P1 must be dropped instead of emitted ahead of K2"
+    );
+    assert!(!shared.need_keyframe());
+    assert!(!shared.producer_needs_keyframe());
+
+    // Now test QueueFull drop with a stale P-frame still sitting in the channel.
+    let (handle, rx, _idr) = detached(TransportOptions {
+        video_queue: 3,
+        ..TransportOptions::default()
+    });
+    let shared = &handle.shared;
+    assert_eq!(handle.submit_video(video(true)), Submit::Queued);
+    handle_command(&mut link.host, shared, rx.try_recv().unwrap());
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued); // P1
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued); // P2
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued); // P3 (pending_video == 3)
+    assert_eq!(handle.submit_video(video(false)), Submit::Dropped); // overflows -> QueueFull
+    // Pop P1 and P2 so room frees while stale P3 remains ahead of K4 in `rx`.
+    handle_command(&mut link.host, shared, rx.try_recv().unwrap());
+    handle_command(&mut link.host, shared, rx.try_recv().unwrap());
+    assert_eq!(handle.submit_video(video(true)), Submit::Queued); // K4
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued); // P5
+    while let Ok(cmd) = rx.try_recv() {
+        handle_command(&mut link.host, shared, cmd);
+    }
+    // K0, K4, P5 sent (3); QueueFull drop + P1 + P2 + stale P3 dropped (4).
+    let stats = handle.stats();
+    assert_eq!((stats.video_frames, stats.video_dropped), (3, 4));
+}
+
+#[test]
+fn rejected_recovery_keyframe_gates_queued_follow_up_pframes() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    let (handle, rx, _idr) = detached(TransportOptions::default());
+    let shared = &handle.shared;
+    let video = |keyframe| frame_of(h264_frame(keyframe, 800), keyframe);
+
+    // Simulate ICE outage so `write_video` returns `Ok(false)`.
+    ice(&mut link, IceConnectionState::Disconnected);
+    assert_eq!(handle.submit_video(video(true)), Submit::Queued);
+    assert_eq!(handle.submit_video(video(false)), Submit::Queued);
+
+    while let Ok(cmd) = rx.try_recv() {
+        handle_command(&mut link.host, shared, cmd);
+    }
+    let stats = handle.stats();
+    assert_eq!((stats.video_frames, stats.video_dropped), (0, 2));
+    assert!(shared.need_keyframe());
+    assert!(shared.producer_needs_keyframe());
+    assert_eq!(handle.submit_video(video(false)), Submit::Dropped);
 }
 
 #[test]
 fn a_pacer_pile_up_drops_the_backlog_and_asks_for_a_keyframe() {
     let (handle, _rx, idr) = detached(TransportOptions::default());
     let shared = &handle.shared;
-    shared.need_keyframe.store(false, Ordering::Release);
+    shared.clear_keyframe_for_test();
     let now = Instant::now();
     let mut queue = SendQueue::new(capped(8_000), 5_000, PERIOD, false, now);
     queue.note_frame(10_000);
@@ -381,7 +465,8 @@ fn a_pacer_pile_up_drops_the_backlog_and_asks_for_a_keyframe() {
     }
     enforce_backlog(&mut queue, shared);
     assert_eq!(idr.lock().unwrap().as_slice(), [IdrReason::PacerBacklog]);
-    assert!(shared.need_keyframe.load(Ordering::Acquire));
+    assert!(shared.need_keyframe());
+    assert!(shared.producer_needs_keyframe());
     assert_eq!(handle.stats().paced_dropped, 330);
     assert!(queue.is_empty());
 }
@@ -479,22 +564,26 @@ fn a_keyframe_cannot_overwrite_the_threads_demand_for_the_next_one() {
         let (shared, processed) = (shared.clone(), processed.clone());
         std::thread::spawn(move || {
             // The media thread, discarding every keyframe at once.
-            while let Ok(Command::Video(_)) = rx.recv() {
+            while let Ok(Command::Video(..)) = rx.recv() {
                 shared.pending_video.fetch_sub(1, Ordering::AcqRel);
-                shared.need_keyframe.store(true, Ordering::Release);
+                shared.mark_drop();
                 processed.fetch_add(1, Ordering::Release);
             }
         })
     };
     for i in 1..=20_000 {
-        shared.need_keyframe.store(true, Ordering::Release);
+        shared.mark_drop();
         assert_eq!(handle.submit_video(frame(true)), Submit::Queued);
         while processed.load(Ordering::Acquire) < i {
             std::hint::spin_loop();
         }
         assert!(
-            shared.need_keyframe.load(Ordering::Acquire),
+            shared.need_keyframe(),
             "round {i}: the clear overwrote the thread's demand"
+        );
+        assert!(
+            shared.producer_needs_keyframe(),
+            "round {i}: the producer thought the rejected keyframe cleared demand"
         );
     }
     drop(handle);

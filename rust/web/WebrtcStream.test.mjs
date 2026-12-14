@@ -302,7 +302,7 @@ test('the options are what the host offers and the browser receives, or say why 
   );
 });
 
-test('motion is coalesced to the latest per frame, held back under backpressure, and flushed before keys', () => {
+test('motion sums relative deltas, coalesces absolute positions, respects backpressure, and flushes before keys', () => {
   let frame = null;
   const sent = [];
   let buffered = 0;
@@ -311,34 +311,92 @@ test('motion is coalesced to the latest per frame, held back under backpressure,
     () => buffered,
     (callback) => ((frame = callback), 1),
   );
-  const move = (dx) => ({ v: 1, type: 'mouse-move', dx, dy: 0 });
-  const pos = (x) => ({ v: 1, type: 'mouse-position', x, y: 0 });
-  queue.push(move(1));
-  queue.push(move(2));
-  queue.push(pos(0.75));
+  const move = (dx, dy = 0) => ({ v: 1, type: 'mouse-move', dx, dy });
+  const pos = (x, y = 0) => ({ v: 1, type: 'mouse-position', x, y });
+
+  // 16 high-polling-rate relative mouse events in one animation frame sum cleanly without dropping deltas.
+  for (let i = 1; i <= 16; i++) {
+    queue.push(move(i, -0.5));
+  }
   assert.deepEqual(sent, [], 'nothing goes before the frame');
   frame();
-  assert.deepEqual(sent, [pos(0.75)], 'only the latest motion goes');
+  assert.deepEqual(sent, [move(136, -8)], 'all relative deltas sum into one packet');
+
+  // Consecutive absolute positions still coalesce to the latest sample only.
+  sent.length = 0;
+  frame = null;
+  queue.push(pos(0.1, 0.2));
+  queue.push(pos(0.4, 0.5));
+  queue.push(pos(0.75, 0.9));
+  assert.deepEqual(sent, [], 'nothing goes before the frame');
+  frame();
+  assert.deepEqual(sent, [pos(0.75, 0.9)], 'absolute motion coalesces to latest');
+
+  // Switching between relative and absolute motion preserves both kinds in causal order.
+  sent.length = 0;
+  frame = null;
+  queue.push(move(1, 2));
+  queue.push(move(2, -1));
+  queue.push(pos(0.75, 0.25));
+  queue.push(pos(0.8, 0.5));
+  queue.push(move(4, 3));
+  assert.deepEqual(sent, [], 'mixed frame motion waits for rAF');
+  frame();
+  assert.deepEqual(sent, [move(3, 1), pos(0.8, 0.5), move(4, 3)]);
+
+  // Zero-sum relative deltas cancel cleanly without emitting a zero move (and preserve prior absolute state).
+  sent.length = 0;
+  frame = null;
+  queue.push(pos(0.2, 0.3));
+  queue.push(move(5, -3));
+  queue.push(move(-5, 3));
+  queue.push(pos(0.6, 0.7));
+  frame();
+  assert.deepEqual(sent, [pos(0.6, 0.7)]);
+
   // A key flushes the pending motion first, preserving order.
   sent.length = 0;
   frame = null;
-  queue.push(move(5));
+  queue.push(move(5, 1));
+  queue.push(move(3, 2));
   queue.push({ v: 1, type: 'key', code: 'KeyA', down: true });
-  assert.deepEqual(sent, [move(5), { v: 1, type: 'key', code: 'KeyA', down: true }]);
-  // Past the buffered bound the motion waits; when the channel drains it goes.
+  assert.deepEqual(sent, [move(8, 3), { v: 1, type: 'key', code: 'KeyA', down: true }]);
+  frame();
+  assert.deepEqual(sent, [move(8, 3), { v: 1, type: 'key', code: 'KeyA', down: true }]);
+
+  // Past the buffered bound motion waits and keeps summing deltas; when the channel drains it goes.
   sent.length = 0;
+  frame = null;
   buffered = input.MAX_BUFFERED_AMOUNT + 1;
-  queue.push(move(9));
+  queue.push(move(9, -2));
+  queue.push(move(4, 5));
   frame();
   assert.deepEqual(sent, [], 'held while buffered past the bound');
+  queue.push(move(2, 1));
   buffered = 0;
   frame();
-  assert.deepEqual(sent, [move(9)]);
+  assert.deepEqual(sent, [move(15, 4)]);
+
+  // Even while over the buffered bound, a click/key flushes pending motion first so it never reorders ahead.
+  sent.length = 0;
+  frame = null;
+  buffered = input.MAX_BUFFERED_AMOUNT + 1;
+  queue.push(move(7, -1));
+  queue.push(move(3, 4));
+  const click = { v: 1, type: 'mouse-button', button: 0, down: true };
+  queue.push(click);
+  assert.deepEqual(sent, [move(10, 3), click], 'click must never precede prior motion under backpressure');
+  buffered = 0;
+  frame();
+  assert.deepEqual(sent, [move(10, 3), click], 'no duplicate flush on subsequent frame');
+
   // Clearing forgets the pending motion (teardown).
-  queue.push(move(3));
+  sent.length = 0;
+  frame = null;
+  queue.push(move(3, 1));
   queue.clear();
   frame();
-  assert.deepEqual(sent, [move(9)]);
+  assert.deepEqual(sent, []);
 });
 
 test('the default is a hardware codec at 1080p60, a saved choice that still works, or the nearest', () => {

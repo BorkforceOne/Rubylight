@@ -49,14 +49,17 @@ export function isMotion(message: InputMessage): boolean {
 const nextFrame = (callback: () => void): unknown =>
   typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => callback()) : setTimeout(callback, 16);
 
+type MotionMessage = Extract<InputMessage, { type: 'mouse-move' | 'mouse-position' }>;
+
 /**
- * Latest-only motion sender: one motion message per animation frame, and none while the
- * channel's buffered amount is past [`MAX_BUFFERED_AMOUNT`] (the latest is kept, not lost,
- * and goes when the channel drains). Non-motion messages flush the pending motion first so
- * a button press is never preceded by a move sampled after it.
+ * Per-frame motion sender: one coalesced motion message per animation frame (summing relative
+ * `mouse-move` deltas and keeping only the latest absolute `mouse-position`), and none while the
+ * channel's buffered amount is past [`MAX_BUFFERED_AMOUNT`]. Non-motion messages flush pending
+ * motion first—even under backpressure—so a button press or key event never precedes a move
+ * sampled before it.
  */
 export class MoveQueue {
-  private pending: InputMessage | null = null;
+  private pending: MotionMessage[] = [];
   private scheduled = false;
 
   constructor(
@@ -66,30 +69,59 @@ export class MoveQueue {
   ) {}
 
   push(message: InputMessage) {
-    if (!isMotion(message)) {
-      this.flush();
-      this.emit(message);
+    if (message.type === 'mouse-move') {
+      if (!Number.isFinite(message.dx) || !Number.isFinite(message.dy)) return;
+      const dx = message.dx || 0;
+      const dy = message.dy || 0;
+      const last = this.pending.at(-1);
+      if (last?.type === 'mouse-move') {
+        const sumX = last.dx + dx;
+        const sumY = last.dy + dy;
+        if (sumX === 0 && sumY === 0) {
+          this.pending.pop();
+        } else {
+          this.pending[this.pending.length - 1] = { v: 1, type: 'mouse-move', dx: sumX || 0, dy: sumY || 0 };
+        }
+      } else if (dx !== 0 || dy !== 0) {
+        this.pending.push({ v: 1, type: 'mouse-move', dx, dy });
+      }
+      if (this.pending.length > 0) this.schedule();
       return;
     }
-    this.pending = message;
-    this.schedule();
+    if (message.type === 'mouse-position') {
+      const last = this.pending.at(-1);
+      if (last?.type === 'mouse-position') {
+        this.pending[this.pending.length - 1] = message;
+      } else {
+        this.pending.push(message);
+      }
+      this.schedule();
+      return;
+    }
+    this.flushNow();
+    this.emit(message);
   }
 
   flush() {
-    const message = this.pending;
-    if (!message) return;
+    if (this.pending.length === 0) return;
     if (this.buffered() > MAX_BUFFERED_AMOUNT) {
       this.schedule();
       return;
     }
-    this.pending = null;
-    this.emit(message);
+    this.flushNow();
   }
 
   /** Forgets the pending motion (the channel is closing or was replaced). */
   clear() {
-    this.pending = null;
+    this.pending = [];
     this.scheduled = false;
+  }
+
+  private flushNow() {
+    if (this.pending.length === 0) return;
+    const batch = this.pending;
+    this.pending = [];
+    for (const message of batch) this.emit(message);
   }
 
   private schedule() {

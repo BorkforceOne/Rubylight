@@ -342,7 +342,7 @@ fn a_full_frame_queue_drops_and_asks_for_a_keyframe_without_blocking() {
     assert_eq!(handle.submit_video(frame(false)), Submit::Dropped);
     assert_eq!(idr.lock().unwrap().as_slice(), [IdrReason::QueueFull]);
     // Later delta frames would reference the dropped one, so they are dropped too.
-    while let Ok(Command::Video(_)) = rx.try_recv() {
+    while let Ok(Command::Video(..)) = rx.try_recv() {
         handle.shared.pending_video.fetch_sub(1, Ordering::AcqRel);
     }
     assert_eq!(handle.submit_video(frame(false)), Submit::Dropped);
@@ -416,7 +416,7 @@ fn the_audio_sender_shares_the_handles_queue_and_counters() {
 fn queued_video(rx: &mpsc::Receiver<Command>) -> Vec<VideoFrame> {
     let mut frames = Vec::new();
     while let Ok(command) = rx.try_recv() {
-        if let Command::Video(frame) = command {
+        if let Command::Video(frame, _) = command {
             frames.push(frame);
         }
     }

@@ -279,7 +279,7 @@ pub(super) fn enforce_backlog(queue: &mut SendQueue, shared: &Shared) -> bool {
     tracing::warn!(
         "webrtc: the pacer fell behind, dropped {dropped} packets ({total} so far), asking for a keyframe"
     );
-    shared.need_keyframe.store(true, Ordering::Release);
+    shared.mark_drop();
     shared.request_idr(IdrReason::PacerBacklog);
     true
 }
@@ -294,9 +294,12 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
             engine.handle_datagram(at.min(now), from, &data);
             shared.datagram_pool.recycle(data);
         }
-        Command::Video(frame) => {
+        Command::Video(frame, epoch) => {
             shared.pending_video.fetch_sub(1, Ordering::AcqRel);
-            if shared.need_keyframe.load(Ordering::Acquire) && !frame.keyframe {
+            let drop_epoch = shared.drop_epoch.load(Ordering::Acquire);
+            if !frame.keyframe
+                && (epoch < drop_epoch || shared.worker_epoch.load(Ordering::Acquire) < drop_epoch)
+            {
                 // Queued before a drop: it references a frame that never left.
                 counters.video_dropped.fetch_add(1, Ordering::Relaxed);
                 return;
@@ -307,19 +310,19 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
                     counters.video_frames.fetch_add(1, Ordering::Relaxed);
                     counters.video_bytes.fetch_add(bytes, Ordering::Relaxed);
                     if keyframe {
-                        shared.need_keyframe.store(false, Ordering::Release);
+                        shared.worker_epoch.fetch_max(epoch, Ordering::AcqRel);
                     }
                 }
                 Ok(false) => {
                     // Not connected, or the path is down: this frame never left, so the next
                     // one needs a keyframe (`Connected` and `Reconnected` ask for it).
                     counters.video_dropped.fetch_add(1, Ordering::Relaxed);
-                    shared.need_keyframe.store(true, Ordering::Release);
+                    shared.mark_drop();
                 }
                 Err(e) => {
                     tracing::error!("webrtc: {e:#}");
                     counters.video_dropped.fetch_add(1, Ordering::Relaxed);
-                    shared.need_keyframe.store(true, Ordering::Release);
+                    shared.mark_drop();
                     shared.request_idr(IdrReason::WriteFailed);
                 }
             }

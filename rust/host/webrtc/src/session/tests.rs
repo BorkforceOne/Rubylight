@@ -329,6 +329,45 @@ fn bwe_never_raises_the_encode_above_the_smallest_guest_estimate() {
 }
 
 #[test]
+fn guest_bwe_recovery_and_departure_restore_owner_target_without_new_owner_bwe_event() {
+    let f = Fixture::new();
+    let session = session(&f);
+    let ceiling = session.bitrate.load(Ordering::Acquire);
+    let guests = Arc::new(crate::guests::Guests::default());
+    let followers = Arc::new(crate::media::Followers::default());
+    guests.owner_started(crate::guests::Owner {
+        spec: crate::sdp::testing::spec(crate::sdp::VideoCodec::H264, false),
+        audio_layout: None,
+        followers,
+        input: crate::input::InputHandle::probe().0,
+        session: Arc::downgrade(&session),
+        bind: "127.0.0.1".parse().unwrap(),
+    });
+    let guest = guests.seat_for_test();
+    let (bridge, _events) = bridge();
+    bridge.bind(&session);
+    bridge.attach_guests(guests.clone());
+
+    // Owner BWE stabilizes at 14 Mbps and stops emitting updates.
+    bridge.event(TransportEvent::BitrateEstimate {
+        target_kbps: 14_000,
+    });
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 14_000);
+
+    // Guest drops to 4 Mbps, then recovers to `ceiling` without another owner BWE event.
+    guests.apply_guest_bwe(guest, 4_000, &session);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 4_000);
+    guests.apply_guest_bwe(guest, ceiling, &session);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 14_000);
+
+    // Guest dips to 3 Mbps and disconnects: owner's 14 Mbps target is restored immediately.
+    guests.apply_guest_bwe(guest, 3_000, &session);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 3_000);
+    guests.left(guest);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 14_000);
+}
+
+#[test]
 fn commands_inbox_is_bounded_without_blocking() {
     let (commands, mut rx) = Commands::test_channel(COMMAND_CAP);
     for _ in 0..COMMAND_CAP {

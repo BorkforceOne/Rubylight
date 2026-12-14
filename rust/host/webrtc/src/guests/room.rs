@@ -705,6 +705,8 @@ pub(crate) fn start(
             bind: media.bind(),
         },
     );
+    rt.guests
+        .set_bitrate_adaptation(super::bitrate_adaptation_for(h, Some(&session)));
 
     let info = GuestRoomInfo {
         codec: settings.codec.name().to_owned(),
@@ -1079,5 +1081,36 @@ mod tests {
         }
         assert!(session.stopping());
         assert!(slot.info().is_none());
+    }
+
+    #[test]
+    fn guest_room_bitrate_recovers_when_guest_improves_or_leaves_and_honors_adaptation_off() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let (_room, session) = test_room(&f, "bwe-room", None);
+        let ceiling = session.bitrate.load(Ordering::Acquire);
+        let guests = &crate::WebRtcRuntime::for_host(&f.host).guests;
+        let guest = guests.seat_for_test();
+
+        // With no owner WebRTC BWE, guest recovery and departure both restore up to `ceiling`.
+        guests.apply_guest_bwe(guest, 4_000, &session);
+        assert_eq!(session.bitrate.load(Ordering::Acquire), 4_000);
+        guests.apply_guest_bwe(guest, 15_000, &session);
+        assert_eq!(session.bitrate.load(Ordering::Acquire), 15_000);
+        guests.left(guest);
+        assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
+
+        // When `bitrate_adaptation = off`, `bitrate_adaptation_for` disables adaptation.
+        *f.host.config.write().unwrap() =
+            butterpollo_config::config::Config::parse("bitrate_adaptation = off\n").unwrap();
+        assert!(!crate::guests::bitrate_adaptation_for(
+            &f.host,
+            Some(&session)
+        ));
+        guests.set_bitrate_adaptation(false);
+        let guest2 = guests.seat_for_test();
+        guests.apply_guest_bwe(guest2, 3_000, &session);
+        assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
+        guests.left(guest2);
+        assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
     }
 }

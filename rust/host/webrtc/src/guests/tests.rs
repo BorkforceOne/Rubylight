@@ -595,3 +595,94 @@ fn a_lossy_guest_backs_off_and_the_owner_gets_fewer_keyframes() {
     assert!(!lossy.ready(back));
     assert!(lossy.request(back, true, || guests.keyframe(&weak, back)));
 }
+
+#[test]
+fn guest_departure_and_replacement_restore_shared_bitrate_and_followers_uplink() {
+    use butterpollo_session::session::Role;
+    use butterpollo_stream::state::test_support::Fixture;
+
+    let f = Fixture::new();
+    let session = f.session(f.client(u32::MAX), Role::Stream);
+    let ceiling = session.bitrate.load(Ordering::Acquire);
+    let followers = Arc::new(Followers::default());
+
+    let guests = Guests::default();
+    guests.owner_started(Owner {
+        spec: spec(VideoCodec::H264, false),
+        audio_layout: None,
+        followers: followers.clone(),
+        input: InputHandle::probe().0,
+        session: Arc::downgrade(&session),
+        bind: IpAddr::from([127, 0, 0, 1]),
+    });
+    let (_, token) = guests
+        .create(Permission::Controller, MIN_LIFETIME, None)
+        .unwrap();
+    let now = Instant::now();
+
+    let fast = guests
+        .join_at(v4(9), &token, "Fast", now, unix_now(), 120_000)
+        .unwrap();
+    let slow = guests
+        .join_at(v4(10), &token, "Slow", now, unix_now(), 70_000)
+        .unwrap();
+    followers.set_uplink_kbps(guests.min_guest_uplink().unwrap_or(0));
+    assert_eq!(followers.uplink_kbps(), 70_000);
+
+    // Slow guest pulls shared bitrate down; fast guest improves, but stays capped by slow guest.
+    guests.apply_guest_bwe(fast.id, 16_000, &session);
+    guests.apply_guest_bwe(slow.id, 4_000, &session);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 4_000);
+
+    // When the slow guest leaves, both `session.bitrate` and `followers.uplink_kbps` restore
+    // to the remaining guest's levels immediately without waiting for another BWE tick.
+    guests.left(slow.id);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 16_000);
+    assert_eq!(followers.uplink_kbps(), 120_000);
+
+    // When the last guest leaves, bitrate restores to the ceiling (or owner BWE) and uplink to 0.
+    guests.left(fast.id);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
+    assert_eq!(followers.uplink_kbps(), 0);
+
+    // Ghost replacement of a slow guest restores bitrate/uplink too.
+    let mut ghost = guests
+        .join_at(v4(11), &token, "Rejoin", now, unix_now(), 50_000)
+        .unwrap();
+    followers.set_uplink_kbps(guests.min_guest_uplink().unwrap_or(0));
+    guests.apply_guest_bwe(ghost.id, 5_000, &session);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 5_000);
+
+    let rejoined = guests
+        .join_at(v4(11), &token, "Rejoin", now, unix_now(), 0)
+        .unwrap();
+    assert_eq!(ghost.leave.try_recv().ok(), Some(Leave::Replaced));
+    assert_eq!(session.bitrate.load(Ordering::Acquire), ceiling);
+    assert_eq!(followers.uplink_kbps(), 0);
+    guests.left(rejoined.id);
+}
+
+#[test]
+fn guest_bwe_respects_bitrate_adaptation_off_even_on_departure() {
+    use butterpollo_session::session::Role;
+    use butterpollo_stream::state::test_support::Fixture;
+
+    let f = Fixture::new();
+    let session = f.session(f.client(u32::MAX), Role::Stream);
+    let initial = session.bitrate.load(Ordering::Acquire);
+    let guests = Guests::default();
+    guests.owner_started(Owner {
+        spec: spec(VideoCodec::H264, false),
+        audio_layout: None,
+        followers: Arc::default(),
+        input: InputHandle::probe().0,
+        session: Arc::downgrade(&session),
+        bind: IpAddr::from([127, 0, 0, 1]),
+    });
+    guests.set_bitrate_adaptation(false);
+    let seat = guests.seat_for_test();
+    assert_eq!(guests.apply_guest_bwe(seat, 3_000, &session), None);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), initial);
+    guests.left(seat);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), initial);
+}
