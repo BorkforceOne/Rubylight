@@ -320,6 +320,37 @@ impl Monitor {
     /// worker outside any lock, and when `disarm` is true reverts IddCx to software cursor
     /// composition (skip during `EvtDeviceD0Exit` power transitions).
     pub fn clear_hardware_cursor_local(&self, generation: u32, disarm: bool) -> bool {
+        self.clear_hardware_cursor_with(generation, disarm, crate::hardware_cursor::disarm_ddi)
+    }
+
+    fn finish_removed_cursor_clear(
+        &self,
+        disarm: bool,
+        disarm_with: impl FnOnce(&Self, &OwnedHandle) -> bool,
+    ) -> bool {
+        if disarm && lock(&self.cursor).is_none() {
+            if self.cursor_ddi_armed.load(Ordering::Acquire) {
+                if let Some(ev) = self.cursor_event_existing() {
+                    return disarm_with(self, &ev);
+                }
+                self.note_cursor_ddi_disarmed();
+            } else {
+                self.note_cursor_ddi_disarmed();
+            }
+        } else {
+            self.stats
+                .hardware_cursor_active
+                .store(false, Ordering::Release);
+        }
+        true
+    }
+
+    fn clear_hardware_cursor_with(
+        &self,
+        generation: u32,
+        disarm: bool,
+        disarm_with: impl FnOnce(&Self, &OwnedHandle) -> bool,
+    ) -> bool {
         let removed = {
             let mut slot = lock(&self.cursor);
             let matches = slot
@@ -329,22 +360,7 @@ impl Monitor {
         };
         if let Some(cursor) = removed {
             drop(cursor);
-            if disarm && lock(&self.cursor).is_none() {
-                if self.cursor_ddi_armed.load(Ordering::Acquire) {
-                    if let Some(ev) = self.cursor_event_existing() {
-                        let _ = crate::hardware_cursor::disarm_ddi(self, &ev);
-                    } else {
-                        self.note_cursor_ddi_disarmed();
-                    }
-                } else {
-                    self.note_cursor_ddi_disarmed();
-                }
-            } else {
-                self.stats
-                    .hardware_cursor_active
-                    .store(false, Ordering::Release);
-            }
-            return true;
+            return self.finish_removed_cursor_clear(disarm, disarm_with);
         }
         // `suspend_capture` stops `self.cursor` with `disarm = false` during `EvtDeviceD0Exit`
         // to avoid invoking `IddCxMonitorSetupHardwareCursor` inside D0Exit. If a host clear
@@ -355,7 +371,7 @@ impl Monitor {
             && (generation == 0 || self.cursor_ddi_gen.load(Ordering::Acquire) == generation)
         {
             if let Some(ev) = self.cursor_event_existing() {
-                return crate::hardware_cursor::disarm_ddi(self, &ev);
+                return disarm_with(self, &ev);
             }
             self.note_cursor_ddi_disarmed();
             return true;

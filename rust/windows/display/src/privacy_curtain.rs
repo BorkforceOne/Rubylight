@@ -107,6 +107,27 @@ pub struct PosterBitmap {
     pub bgra: Vec<u8>,
 }
 
+impl PosterBitmap {
+    /// Whether `width`, `height`, and `bgra` satisfy GDI `StretchDIBits` bounds
+    /// (`1..=i32::MAX` dimensions and at least `width * height * 4` BGRA bytes).
+    fn is_valid_dib(&self) -> bool {
+        let Ok(w) = i32::try_from(self.width) else {
+            return false;
+        };
+        let Ok(h) = i32::try_from(self.height) else {
+            return false;
+        };
+        if w <= 0 || h <= 0 {
+            return false;
+        }
+        usize::try_from(self.width)
+            .ok()
+            .and_then(|uw| uw.checked_mul(usize::try_from(self.height).ok()?))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .is_some_and(|needed| self.bgra.len() >= needed)
+    }
+}
+
 /// Specification for raising physical monitor privacy curtains.
 pub struct CurtainSpec {
     pub mode: PrivacyCurtainMode,
@@ -502,7 +523,7 @@ unsafe extern "system" fn curtain_wnd_proc(
                 {
                     let client_w = (rect.right - rect.left).max(1);
                     let client_h = (rect.bottom - rect.top).max(1);
-                    if let Some(poster) = &state.poster {
+                    if let Some(poster) = state.poster.as_ref().filter(|p| p.is_valid_dib()) {
                         let (dst_x, dst_y, dst_w, dst_h) = aspect_fit_rect(
                             client_w as u32,
                             client_h as u32,
@@ -627,5 +648,36 @@ mod tests {
         assert!(desktop_is_switched(Some("Default"), Some("Winlogon")));
         assert!(desktop_is_switched(Some("Default"), None));
         assert!(!desktop_is_switched(None, None));
+    }
+
+    #[test]
+    fn poster_bitmap_validation_guards_stretch_dibits_bounds() {
+        let valid = PosterBitmap {
+            width: 2,
+            height: 3,
+            bgra: vec![0u8; 2 * 3 * 4],
+        };
+        assert!(valid.is_valid_dib());
+
+        let short = PosterBitmap {
+            width: 2,
+            height: 3,
+            bgra: vec![0u8; 2 * 3 * 4 - 1],
+        };
+        assert!(!short.is_valid_dib());
+
+        let zero = PosterBitmap {
+            width: 0,
+            height: 3,
+            bgra: Vec::new(),
+        };
+        assert!(!zero.is_valid_dib());
+
+        let overflow = PosterBitmap {
+            width: u32::MAX,
+            height: 2,
+            bgra: vec![0u8; 16],
+        };
+        assert!(!overflow.is_valid_dib());
     }
 }

@@ -159,13 +159,13 @@ impl Retained {
                             }
                         }
                     }
-                    let base = Duration::from_millis(if pending || retry_feed {
-                        25
-                    } else if worker_active.load(std::sync::atomic::Ordering::Acquire) != 0 {
-                        100
-                    } else {
-                        250
-                    });
+                    let base = lease_wait(
+                        retry_feed,
+                        pending,
+                        Instant::now(),
+                        retry_at,
+                        worker_active.load(std::sync::atomic::Ordering::Acquire) != 0,
+                    );
                     std::thread::park_timeout(heartbeat.next_tick(base, Duration::from_secs(1)));
                 }
             })?;
@@ -199,5 +199,58 @@ impl Drop for Retained {
             let _ = worker.join();
         }
         crate::lock_unpoisoned(&self.guard).take();
+    }
+}
+
+fn lease_wait(
+    retry_feed: bool,
+    pending: bool,
+    now: Instant,
+    retry_at: Instant,
+    active: bool,
+) -> Duration {
+    if retry_feed || (pending && now >= retry_at) {
+        return Duration::from_millis(25);
+    }
+    let cadence = Duration::from_millis(if active { 100 } else { 250 });
+    if pending {
+        cadence.min(retry_at.saturating_duration_since(now))
+    } else {
+        cadence
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lease_wait_respects_recovery_backoff_until_retry_at() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+
+        // During 1 s recovery backoff, idle/active cadence replaces 40 Hz polling.
+        assert_eq!(
+            lease_wait(false, true, now, later, false),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            lease_wait(false, true, now, later, true),
+            Duration::from_millis(100)
+        );
+        // When remaining backoff is shorter than cadence, wake exactly at `retry_at`.
+        assert_eq!(
+            lease_wait(false, true, now, now + Duration::from_millis(40), false),
+            Duration::from_millis(40)
+        );
+        // Due retry or failed feed keeps the fast 25 ms retry interval.
+        assert_eq!(
+            lease_wait(false, true, later, later, false),
+            Duration::from_millis(25)
+        );
+        assert_eq!(
+            lease_wait(true, true, now, later, false),
+            Duration::from_millis(25)
+        );
     }
 }

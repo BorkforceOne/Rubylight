@@ -253,11 +253,34 @@ impl Codec {
                 let packet = self.packet.cast::<u8>();
                 let data = *packet.add(PACKET_DATA).cast::<*const u8>();
                 let size = *packet.add(PACKET_SIZE).cast::<c_int>();
-                take(std::slice::from_raw_parts(data, size as usize));
+                let bytes = packet_bytes(self.name, data, size);
+                if let Ok(slice) = bytes {
+                    take(slice);
+                }
                 (self.ff.packet_unref)(self.packet);
+                bytes?;
             }
         }
     }
+}
+
+/// Borrows `AVPacket` payload bytes safely, rejecting negative sizes and non-empty null pointers.
+///
+/// # Safety
+/// When `size > 0` and `!data.is_null()`, `data` must point to at least `size as usize`
+/// readable bytes for lifetime `'a`.
+unsafe fn packet_bytes<'a>(name: &str, data: *const u8, size: c_int) -> Result<&'a [u8]> {
+    if size < 0 || (size > 0 && data.is_null()) {
+        bail!(
+            "{name} returned an invalid packet (size={size}, null={})",
+            data.is_null()
+        );
+    }
+    if size == 0 {
+        return Ok(&[]);
+    }
+    // SAFETY: caller guarantees `data` is valid for `size as usize` readable bytes.
+    Ok(unsafe { std::slice::from_raw_parts(data, size as usize) })
 }
 
 impl Drop for Codec {

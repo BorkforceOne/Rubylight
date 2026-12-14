@@ -331,15 +331,20 @@ pub fn output_within(
     let wait_left = Duration::from_secs(1);
     let stdout = stdout.recv_timeout(wait_left).unwrap_or_default();
     let stderr = stderr.recv_timeout(wait_left).unwrap_or_default();
-    write_rx
-        .recv_timeout(wait_left)
-        .unwrap_or_else(|_| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "timed out writing stdin",
-            ))
-        })
-        .context("writing the child's input")?;
+    let write_result = write_rx.recv_timeout(wait_left).unwrap_or_else(|_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "timed out writing stdin",
+        ))
+    });
+    match write_result {
+        Ok(()) => {}
+        // If the child exited non-zero before draining stdin (e.g. PowerShell syntax or
+        // invocation error), preserve its exit status and stderr rather than masking them
+        // behind a stdin BrokenPipe error.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe && !status.success() => {}
+        Err(error) => return Err(error).context("writing the child's input"),
+    }
     Ok((status, stdout, stderr))
 }
 

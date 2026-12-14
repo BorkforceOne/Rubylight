@@ -721,6 +721,10 @@ impl Retained12 {
         self.texture.as_ref().map(|(t, _)| t)
     }
 
+    fn can_retain(desc: &D3D12_RESOURCE_DESC) -> bool {
+        desc.SampleDesc.Count == 1 && desc.DepthOrArraySize == 1 && desc.MipLevels <= 1
+    }
+
     fn keep(
         &mut self,
         d3d12: &ID3D12Device,
@@ -730,35 +734,9 @@ impl Retained12 {
         frame: Frame,
         now: Instant,
     ) {
-        self.keep_with(d3d12, copier, surface, desc, frame, true, now);
-    }
-
-    fn keep_published(
-        &mut self,
-        d3d12: &ID3D12Device,
-        copier: &mut Copier,
-        surface: &ID3D12Resource,
-        desc: &D3D12_RESOURCE_DESC,
-        frame: Frame,
-        now: Instant,
-    ) {
-        self.keep_with(d3d12, copier, surface, desc, frame, false, now);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn keep_with(
-        &mut self,
-        d3d12: &ID3D12Device,
-        copier: &mut Copier,
-        surface: &ID3D12Resource,
-        desc: &D3D12_RESOURCE_DESC,
-        frame: Frame,
-        pending: bool,
-        now: Instant,
-    ) {
         self.pending.clear();
         self.last_retained = None;
-        if desc.SampleDesc.Count != 1 || desc.DepthOrArraySize != 1 || desc.MipLevels > 1 {
+        if !Self::can_retain(desc) {
             return;
         }
         let (width, height, _) = shape12(desc);
@@ -767,11 +745,7 @@ impl Retained12 {
         };
         match copier.copy(&[(texture, surface)], None) {
             Ok(()) => {
-                if pending {
-                    self.pending.set(frame);
-                } else {
-                    self.pending.mark_published(frame);
-                }
+                self.pending.set(frame);
                 self.last_retained = Some(now);
             }
             Err(e) => dbglog!("[rlvd] swap-chain (D3D12): keeping retained frame failed: {e:?}"),
@@ -975,20 +949,30 @@ impl RingState12 {
                 .keep(d3d12, copier, surface, &desc, frame, now);
             return false;
         };
-        match open.push(device, d3d12, copier, surface, &desc, frame) {
+        let should_retain = RetainedSnapshotPolicy::should_snapshot(
+            self.retained.matches_shape(&desc),
+            self.retained.pending.is_pending(),
+            now,
+            self.retained.last_published,
+            self.retained.last_retained,
+        );
+        let snapshot = if should_retain && open.fits(&desc) && Retained12::can_retain(&desc) {
+            self.retained
+                .texture(d3d12, copier, width, height, desc.Format)
+        } else {
+            None
+        };
+        let snapshot_copied = snapshot.is_some();
+        match open.push(device, d3d12, copier, surface, &desc, frame, snapshot) {
             Pushed::Published => {
                 stats.pushed.fetch_add(1, Ordering::AcqRel);
-                let should_retain = RetainedSnapshotPolicy::should_snapshot(
-                    self.retained.matches_shape(&desc),
-                    self.retained.pending.is_pending(),
-                    now,
-                    self.retained.last_published,
-                    self.retained.last_retained,
-                );
                 self.retained.last_published = Some(now);
-                if should_retain {
-                    self.retained
-                        .keep_published(d3d12, copier, surface, &desc, frame, now);
+                if snapshot_copied {
+                    self.retained.pending.mark_published(frame);
+                    self.retained.last_retained = Some(now);
+                } else if should_retain {
+                    self.retained.pending.clear();
+                    self.retained.last_retained = None;
                 }
                 false
             }
@@ -1408,5 +1392,39 @@ mod tests {
         assert!(!use_rt_gpu(false, true));
         assert!(!use_rt_gpu(true, false));
         assert!(!use_rt_gpu(false, false));
+    }
+
+    #[test]
+    fn retained12_accepts_only_single_sample_single_mip_2d_surfaces() {
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE,
+            D3D12_TEXTURE_LAYOUT_UNKNOWN,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
+
+        let mut desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Alignment: 0,
+            Width: 1920,
+            Height: 1080,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT(87),
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+        };
+        assert!(super::Retained12::can_retain(&desc));
+        desc.SampleDesc.Count = 4;
+        assert!(!super::Retained12::can_retain(&desc));
+        desc.SampleDesc.Count = 1;
+        desc.DepthOrArraySize = 2;
+        assert!(!super::Retained12::can_retain(&desc));
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 2;
+        assert!(!super::Retained12::can_retain(&desc));
     }
 }

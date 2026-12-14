@@ -41,6 +41,15 @@ unsafe impl Send for RundownIoctl {}
 static RUNDOWN_RUNNING: AtomicUsize = AtomicUsize::new(0);
 const RUNDOWN_MAX: usize = 8;
 
+fn try_claim_rundown_slot(running: &AtomicUsize) -> Option<usize> {
+    running
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            (current < RUNDOWN_MAX).then_some(current + 1)
+        })
+        .ok()
+        .map(|prev| prev + 1)
+}
+
 /// A [`RundownIoctl`] handed to its rundown thread by raw pointer. The allocation is
 /// reclaimed with `Box::from_raw` by the thread that runs; if spawning that thread fails,
 /// the closure (and the pointer copy in it) is dropped unrun and the allocation simply
@@ -196,57 +205,36 @@ impl Control {
             // SAFETY: `event` is a valid event handle and `overlapped` stays live until awaited.
             let wait = unsafe { WaitForSingleObject(event, IOCTL_TIMEOUT_MS) };
             if wait != WAIT_OBJECT_0 {
-                // The wait timing out must not turn into an unbounded one: a wedged UMDF
-                // IOCTL may never complete even after CancelIoEx, and blocking here hangs
-                // the calling heartbeat/capture thread forever. Hand the overlapped state,
-                // the buffers and a duplicated handle to a rundown thread that waits for
-                // the driver to finish with them and then frees them, and report the
-                // timeout now.
+                // Claim a rundown slot before duplicating `self.handle` so exceeding
+                // `RUNDOWN_MAX` never leaks an unused duplicated device handle.
+                let claimed = try_claim_rundown_slot(&RUNDOWN_RUNNING);
                 let mut duplicate = HANDLE::default();
-                // SAFETY: `self.handle` is live; the duplicate gives the rundown thread its
-                // own reference, closed there when the I/O ends.
-                let duplicated = unsafe {
-                    DuplicateHandle(
-                        GetCurrentProcess(),
-                        self.handle,
-                        GetCurrentProcess(),
-                        &mut duplicate,
-                        0,
-                        false,
-                        DUPLICATE_SAME_ACCESS,
-                    )
-                }
-                .is_ok();
-                let ptr = RundownPtr(Box::into_raw(Box::new(RundownIoctl {
-                    handle: if duplicated {
-                        duplicate
-                    } else {
-                        HANDLE::default()
-                    },
-                    overlapped,
-                    input: input_owned,
-                    output,
-                    event: event_guard,
-                })));
-                let already_running = RUNDOWN_RUNNING.fetch_add(1, Ordering::AcqRel);
-                if !duplicated || already_running >= RUNDOWN_MAX {
-                    // No thread will wait for this I/O (no duplicate handle, or the cap is
-                    // reached): leak the state rather than freeing buffers under a pending
-                    // IOCTL or blocking here forever. The leak is one small buffer set per
-                    // abandoned call past the cap, and it is logged.
-                    RUNDOWN_RUNNING.fetch_sub(1, Ordering::AcqRel);
-                    tracing::warn!(
-                        target: "rubylight_vdisplay",
-                        duplicated,
-                        running = already_running + 1,
-                        "virtual display IOCTL abandoned without a rundown thread; its buffers stay allocated for the pending I/O"
-                    );
-                    // (ptr drops here unharmed: it owns nothing, and the allocation it
-                    // points at stays leaked, buffers valid for the pending I/O.)
-                } else {
+                let duplicated = claimed.is_some()
+                    // SAFETY: `self.handle` is live; the duplicate gives the rundown thread its
+                    // own reference, closed there when the I/O ends.
+                    && unsafe {
+                        DuplicateHandle(
+                            GetCurrentProcess(),
+                            self.handle,
+                            GetCurrentProcess(),
+                            &mut duplicate,
+                            0,
+                            false,
+                            DUPLICATE_SAME_ACCESS,
+                        )
+                    }
+                    .is_ok();
+                if duplicated {
+                    let ptr = RundownPtr(Box::into_raw(Box::new(RundownIoctl {
+                        handle: duplicate,
+                        overlapped,
+                        input: input_owned,
+                        output,
+                        event: event_guard,
+                    })));
                     // SAFETY: on spawn success the thread reclaims the allocation exactly
                     // once (Box::from_raw) after the waited-for completion; on failure std
-                    // drops the closure unrun and the allocation stays leaked as above.
+                    // drops the closure unrun and the allocation stays leaked as below.
                     let spawned = std::thread::Builder::new()
                         .name("vdisplay-ioctl-rundown".into())
                         .spawn(move || rundown_thread(ptr));
@@ -258,6 +246,21 @@ impl Control {
                             "rundown thread spawn failed; abandoned IOCTL buffers stay allocated for the pending I/O"
                         );
                     }
+                } else {
+                    if claimed.is_some() {
+                        RUNDOWN_RUNNING.fetch_sub(1, Ordering::AcqRel);
+                    }
+                    // No rundown thread will wait for this I/O (cap reached or handle
+                    // duplication failed): leak only the overlapped state, buffers, and
+                    // event referenced by the pending I/O rather than pulling them out
+                    // from under the driver.
+                    std::mem::forget((overlapped, input_owned, output, event_guard));
+                    tracing::warn!(
+                        target: "rubylight_vdisplay",
+                        claimed = claimed.is_some(),
+                        running = RUNDOWN_RUNNING.load(Ordering::Acquire),
+                        "virtual display IOCTL abandoned without a rundown thread; its buffers stay allocated for the pending I/O"
+                    );
                 }
                 if wait == WAIT_TIMEOUT {
                     return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
@@ -954,5 +957,15 @@ mod tests {
         assert_eq!(registered(third_reg).map(|o| o.target), Some(260));
         unregister_registration(third_reg);
         assert_eq!(registered(third_reg), None);
+    }
+
+    #[test]
+    fn rundown_slot_claim_stops_at_max_without_overshoot() {
+        let running = AtomicUsize::new(0);
+        for expected in 1..=RUNDOWN_MAX {
+            assert_eq!(try_claim_rundown_slot(&running), Some(expected));
+        }
+        assert_eq!(try_claim_rundown_slot(&running), None);
+        assert_eq!(running.load(Ordering::Acquire), RUNDOWN_MAX);
     }
 }

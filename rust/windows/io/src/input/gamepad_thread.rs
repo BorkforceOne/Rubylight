@@ -359,6 +359,11 @@ pub struct GamepadThread {
     /// ([`butterpollo_input_policy::input_policy::pad_back_grips`]).
     profile: u16,
     identities: Mutex<std::collections::BTreeMap<u16, (u16, u16)>>,
+    /// Monotonic baseline for lock-free back-grip warning cooldown checks.
+    created_at: Instant,
+    /// Milliseconds since `created_at` (plus 1; `0` = never warned) of the last
+    /// `input_back_grips` warning posted to the current `Warnings` sink.
+    back_grip_warned_ms: AtomicU64,
 }
 impl GamepadThread {
     /// The driver is opened with the first controller event, on the thread.
@@ -473,6 +478,8 @@ impl GamepadThread {
             open_policy: None,
             profile: 0,
             identities: Mutex::default(),
+            created_at: Instant::now(),
+            back_grip_warned_ms: AtomicU64::new(0),
         })
     }
     /// The back grips controller `id`'s pad has itself: every one on a Steam Controller,
@@ -493,6 +500,7 @@ impl GamepadThread {
     pub fn set_warnings(&self, warnings: Arc<butterpollo_session::session::Warnings>) {
         let mut guard = self.shared.warnings.lock().unwrap();
         *guard = warnings;
+        self.back_grip_warned_ms.store(0, Ordering::Release);
         self.shared.warnings_version.fetch_add(1, Ordering::Release);
     }
     /// Updates a retained thread's policy without tearing down its virtual pads.
@@ -513,6 +521,21 @@ impl GamepadThread {
             .as_ref()
             .is_none_or(JoinHandle::is_finished)
     }
+    fn back_grip_warning_due(&self) -> bool {
+        let last = self.back_grip_warned_ms.load(Ordering::Acquire);
+        if last == 0 {
+            return true;
+        }
+        let now_ms = (self.created_at.elapsed().as_millis() as u64).saturating_add(1);
+        let period_ms = butterpollo_session::session::EVENT_PERIOD.as_millis() as u64;
+        now_ms.saturating_sub(last) >= period_ms
+    }
+
+    fn mark_back_grip_warned(&self) {
+        let now_ms = (self.created_at.elapsed().as_millis() as u64).saturating_add(1);
+        self.back_grip_warned_ms.store(now_ms, Ordering::Release);
+    }
+
     fn record_event_metadata(&self, event: &Event, unmapped_grips: u32) {
         if let Event::Arrival { id, .. } = event
             && *id < 16
@@ -527,8 +550,10 @@ impl GamepadThread {
         }
         if let Event::Controller { id, buttons, .. } = event
             && buttons & unmapped_grips != 0
+            && self.back_grip_warning_due()
             && buttons & unmapped_grips & !self.pad_back_grips(*id) != 0
         {
+            self.mark_back_grip_warned();
             self.shared.warnings.lock().unwrap().event(
                 "input_back_grips",
                 butterpollo_input_policy::input_policy::BACK_GRIP_HINT,

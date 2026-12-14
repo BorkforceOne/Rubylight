@@ -358,6 +358,19 @@ fn a_child_past_its_timeout_is_stopped() {
 }
 
 #[test]
+fn a_failing_child_that_closes_stdin_early_keeps_its_status_and_stderr() {
+    let huge_input = vec![b'x'; 256 * 1024];
+    let (status, _stdout, stderr) = output_within(
+        std::process::Command::new("cmd").args(["/d", "/c", "echo early failure 1>&2 & exit /b 7"]),
+        &huge_input,
+        Duration::from_secs(10),
+    )
+    .expect("failing child stderr should not be masked by stdin BrokenPipe");
+    assert_eq!(status.code(), Some(7));
+    assert!(stderr.contains("early failure"), "{stderr}");
+}
+
+#[test]
 fn a_streams_display_request_keeps_the_display_on_while_held() -> Result<()> {
     use windows::Win32::System::Power::{ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
     let wanted = ES_DISPLAY_REQUIRED.0 | ES_SYSTEM_REQUIRED.0;

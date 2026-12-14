@@ -44,6 +44,10 @@ impl Injector {
             return std::mem::take(&mut self.pending.errors);
         }
         self.pending.pad_batch.clear();
+        // Initialize the gamepad thread outside `SEND_ORDER` when a configured
+        // `guide_button_hotkey` triggers so lazy thread/device setup never stalls
+        // global keyboard/mouse dispatch.
+        self.ensure_gamepads_for_guide(events);
         let order = SEND_ORDER.lock().unwrap();
         for e in events {
             if is_gamepad_event(e) && !matches!(e, Event::Haptics(_)) {
@@ -63,6 +67,33 @@ impl Injector {
         drop(order);
         self.flush_pad_batch();
         std::mem::take(&mut self.pending.errors)
+    }
+    /// Pre-initializes `self.gamepads` outside `SEND_ORDER` when `events` will press
+    /// `guide_button_hotkey`.
+    fn ensure_gamepads_for_guide(&mut self, events: &[Event]) {
+        if self.gamepads.is_some() || !self.policy.controller || !self.client_controller_allowed {
+            return;
+        }
+        let Some(binding) = self.policy.guide_button_hotkey else {
+            return;
+        };
+        let mut preview = self.guide_hotkey;
+        let will_press = events.iter().any(|e| {
+            self.policy.allows(e)
+                && matches!(
+                    e,
+                    Event::Keyboard {
+                        key,
+                        down,
+                        modifiers,
+                        ..
+                    } if preview.on_key(Some(binding), *key, *modifiers, *down)
+                        == butterpollo_input_policy::guide_hotkey::GuideAction::PressGuide
+                )
+        });
+        if will_press {
+            let _ = self.gamepads();
+        }
     }
     /// Drains the pass's scratch gamepad batch into the gamepad worker, preserving its
     /// backing allocation for subsequent passes.
@@ -360,7 +391,7 @@ impl Injector {
                         .on_key(guide_binding, *key, *modifiers, *down)
                     {
                         GuideAction::PressGuide => {
-                            if let Ok(pads) = self.gamepads() {
+                            if let Some(pads) = &self.gamepads {
                                 pads.set_guide_override(true);
                             }
                             return Ok(None);
@@ -570,4 +601,42 @@ fn is_gamepad_event(e: &Event) -> bool {
             | Event::Battery { .. }
             | Event::Haptics(_)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_input_policy::guide_hotkey::GuideHotkey;
+
+    #[test]
+    fn guide_hotkey_preinitializes_gamepads_before_send_order() {
+        let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+        injector.policy.controller = true;
+        injector.client_controller_allowed = true;
+        injector.policy.guide_button_hotkey = Some(GuideHotkey {
+            key: 0x7C, // F13
+            modifiers: 0,
+        });
+        injector.inject = |_| 0;
+
+        // Unrelated key does not spawn GamepadThread.
+        injector.ensure_gamepads_for_guide(&[Event::Keyboard {
+            key: 0x41,
+            down: true,
+            flags: 0,
+            modifiers: 0,
+        }]);
+        assert!(injector.gamepads.is_none());
+
+        // Matching guide hotkey initializes GamepadThread outside SEND_ORDER.
+        let errors = injector.apply_all(&[Event::Keyboard {
+            key: 0x7C,
+            down: true,
+            flags: 0,
+            modifiers: 0,
+        }]);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(injector.gamepads.is_some());
+        assert!(injector.guide_hotkey.is_pressed());
+    }
 }

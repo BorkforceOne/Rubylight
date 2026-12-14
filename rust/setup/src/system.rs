@@ -212,9 +212,12 @@ pub fn is_local_system() -> bool {
     let mut needed = 0u32;
     // SAFETY: querying the required `TOKEN_USER` buffer byte count into `needed`.
     let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };
-    let mut buf = vec![0u8; needed as usize];
+    const { assert!(std::mem::align_of::<TOKEN_USER>() <= std::mem::align_of::<u64>()) };
+    let mut buf = vec![0u64; (needed as usize).div_ceil(std::mem::size_of::<u64>())];
+    let cap_bytes = buf.len() * std::mem::size_of::<u64>();
     let result = if needed as usize >= std::mem::size_of::<TOKEN_USER>()
-        // SAFETY: `buf` holds at least `needed` bytes for `TOKEN_USER`.
+        && cap_bytes >= needed as usize
+        // SAFETY: `buf` is 8-byte aligned and holds at least `needed` bytes for `TOKEN_USER`.
         && unsafe {
             GetTokenInformation(
                 token,
@@ -226,7 +229,7 @@ pub fn is_local_system() -> bool {
         }
         .is_ok()
     {
-        // SAFETY: `GetTokenInformation(TokenUser, ...)` succeeded and wrote a valid `TOKEN_USER`.
+        // SAFETY: `GetTokenInformation(TokenUser, ...)` succeeded and wrote a properly aligned `TOKEN_USER`.
         let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
         // SAFETY: `user.User.Sid` points into `buf` for the duration of this call.
         unsafe { IsWellKnownSid(user.User.Sid, WinLocalSystemSid) }.as_bool()

@@ -114,6 +114,87 @@ pub(super) fn fallback_advice(error: &str) -> &'static str {
     }
 }
 
+struct DataGuard(*mut AMFData);
+
+impl Drop for DataGuard {
+    fn drop(&mut self) {
+        if self.0.is_null() {
+            return;
+        }
+        // SAFETY: `self.0` is an owned interface from `QueryOutput`; check `pVtbl` and `Release`
+        // so an incomplete driver vtable never panics or dereferences null on error cleanup.
+        unsafe {
+            let vtbl = (*self.0).pVtbl;
+            if !vtbl.is_null()
+                && let Some(release) = (*vtbl).Release
+            {
+                release(self.0);
+            }
+        }
+    }
+}
+
+struct SurfaceGuard(*mut AMFSurface);
+
+impl SurfaceGuard {
+    fn take(&mut self) -> *mut AMFSurface {
+        std::mem::replace(&mut self.0, ptr::null_mut())
+    }
+}
+
+impl Drop for SurfaceGuard {
+    fn drop(&mut self) {
+        if self.0.is_null() {
+            return;
+        }
+        // SAFETY: `self.0` is an owned surface from `QueryInterface` not yet transferred to
+        // `Session::held`; check `pVtbl` and `Release` before calling.
+        unsafe {
+            let vtbl = (*self.0).pVtbl;
+            if !vtbl.is_null()
+                && let Some(release) = (*vtbl).Release
+            {
+                release(self.0);
+            }
+        }
+    }
+}
+
+/// Validate `data`, query its [`AMFSurface`] interface, release `data`, and validate the surface;
+/// releases any owned interface with a `Release` slot if validation or `QueryInterface` fails.
+///
+/// # Safety
+/// `data` must be a non-null owned [`AMFData`] pointer from `QueryOutput`.
+unsafe fn acquire_validated_surface(data: *mut AMFData) -> Result<SurfaceGuard> {
+    let mut queried = ptr::null_mut();
+    let data_guard = DataGuard(data);
+    // Checked acquisition: a driver without these data slots
+    // fails the capture here instead of panicking mid-stream.
+    // SAFETY: caller guarantees `data` is a live `AMFData` interface.
+    unsafe {
+        crate::amf::validate_data(data_guard.0, "AMD Direct Capture output")?;
+    }
+    // SAFETY: `validate_data` verified `pVtbl` and `QueryInterface`.
+    let result = unsafe {
+        ((*(*data_guard.0).pVtbl).QueryInterface.unwrap())(
+            data_guard.0,
+            &crate::amf::focus::SURFACE_IID,
+            &mut queried,
+        )
+    };
+    drop(data_guard);
+    check(result).context("AMD Direct Capture output is not a surface")?;
+    if queried.is_null() {
+        bail!("AMD Direct Capture returned no surface");
+    }
+    let surface_guard = SurfaceGuard(queried.cast());
+    // SAFETY: `queried` was returned by `QueryInterface` for `SURFACE_IID`.
+    unsafe {
+        crate::amf::validate_surface(surface_guard.0, "AMD Direct Capture surface")?;
+    }
+    Ok(surface_guard)
+}
+
 impl Session {
     /// Capture display `name` on its own GPU, at most at its refresh rate.
     pub fn new(name: &str) -> Result<Self> {
@@ -272,22 +353,8 @@ impl Session {
                 check(result).context("AMD Direct Capture QueryOutput")?;
                 return Ok(None);
             }
-            let mut queried = ptr::null_mut();
-            // Checked acquisition: a driver without these data slots
-            // fails the capture here instead of panicking mid-stream.
-            crate::amf::validate_data(data, "AMD Direct Capture output")?;
-            let result = ((*(*data).pVtbl).QueryInterface.unwrap())(
-                data,
-                &crate::amf::focus::SURFACE_IID,
-                &mut queried,
-            );
-            ((*(*data).pVtbl).Release.unwrap())(data);
-            check(result).context("AMD Direct Capture output is not a surface")?;
-            if queried.is_null() {
-                bail!("AMD Direct Capture returned no surface");
-            }
-            let surface: *mut AMFSurface = queried.cast();
-            crate::amf::validate_surface(surface, "AMD Direct Capture surface")?;
+            let mut surface_guard = acquire_validated_surface(data)?;
+            let surface = surface_guard.0;
             let detected = Instant::now();
             let presented = Presented {
                 index: surface_int(surface, "FrameIndex").unwrap_or(0),
@@ -300,7 +367,7 @@ impl Session {
             self.last = Some(presented);
             // The previous picture's copy was queued before this one.
             self.release_held();
-            self.held = surface;
+            self.held = surface_guard.take();
             let plane = ((*(*surface).pVtbl).GetPlaneAt.unwrap())(surface, 0);
             if plane.is_null() {
                 bail!("AMD Direct Capture surface has no plane");
@@ -431,5 +498,63 @@ mod tests {
         assert!(!prod.contains("DESC_CACHE"));
         assert!(!prod.contains("descs:"));
         assert!(!prod.contains("ID3D11Texture2D, D3D11_TEXTURE2D_DESC"));
+    }
+
+    #[test]
+    fn acquire_validated_surface_releases_surface_when_validation_fails() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static DATA_RELEASED: AtomicUsize = AtomicUsize::new(0);
+        static SURFACE_RELEASED: AtomicUsize = AtomicUsize::new(0);
+        static SURFACE_PTR: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C" fn data_release(_: *mut AMFData) -> amf_long {
+            DATA_RELEASED.fetch_add(1, Ordering::Relaxed);
+            0
+        }
+        unsafe extern "C" fn data_pts(_: *mut AMFData) -> amf_pts {
+            0
+        }
+        unsafe extern "C" fn data_qi(
+            _: *mut AMFData,
+            _: *const AMFGuid,
+            out: *mut *mut std::ffi::c_void,
+        ) -> AMF_RESULT {
+            // SAFETY: caller provides valid out-pointer; `SURFACE_PTR` holds a live mock surface.
+            unsafe { *out = SURFACE_PTR.load(Ordering::Relaxed) as *mut std::ffi::c_void };
+            AMF_RESULT_AMF_OK
+        }
+        unsafe extern "C" fn surface_release(_: *mut AMFSurface) -> amf_long {
+            SURFACE_RELEASED.fetch_add(1, Ordering::Relaxed);
+            0
+        }
+
+        DATA_RELEASED.store(0, Ordering::Relaxed);
+        SURFACE_RELEASED.store(0, Ordering::Relaxed);
+
+        // SAFETY: zeroed vtables leave omitted slots as `None`.
+        let mut surface_vtbl: AMFSurfaceVtbl = unsafe { std::mem::zeroed() };
+        surface_vtbl.Release = Some(surface_release);
+        // Leave `Convert` / `Acquire` / etc. as `None` so `validate_surface` fails.
+        let mut surface = AMFSurface {
+            pVtbl: &surface_vtbl,
+        };
+        SURFACE_PTR.store((&raw mut surface) as usize, Ordering::Relaxed);
+
+        // SAFETY: zeroed vtable leaves omitted slots as `None`.
+        let mut data_vtbl: AMFDataVtbl = unsafe { std::mem::zeroed() };
+        data_vtbl.QueryInterface = Some(data_qi);
+        data_vtbl.Release = Some(data_release);
+        data_vtbl.GetPts = Some(data_pts);
+        let mut data = AMFData { pVtbl: &data_vtbl };
+
+        // SAFETY: `data` and `surface` point to live stack mocks for this call.
+        let err = unsafe { acquire_validated_surface(&raw mut data) }
+            .err()
+            .expect("incomplete surface vtable must fail validation");
+        assert!(err.to_string().contains("surface"), "{err:#}");
+        assert_eq!(DATA_RELEASED.load(Ordering::Relaxed), 1);
+        assert_eq!(SURFACE_RELEASED.load(Ordering::Relaxed), 1);
+        SURFACE_PTR.store(0, Ordering::Relaxed);
     }
 }

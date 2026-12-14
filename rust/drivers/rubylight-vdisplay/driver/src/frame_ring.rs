@@ -263,6 +263,7 @@ impl OpenRing12 {
         shape12(desc) == (self.handles.width, self.handles.height, self.handles.format)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
         device: &Direct3DDevice,
@@ -271,9 +272,10 @@ impl OpenRing12 {
         surface: &ID3D12Resource,
         desc: &D3D12_RESOURCE_DESC,
         frame: Frame,
+        snapshot: Option<&ID3D12Resource>,
     ) -> Pushed {
         self.handles.header().count_acquired();
-        self.publish(device, d3d12, copier, surface, desc, frame, true)
+        self.publish(device, d3d12, copier, surface, desc, frame, true, snapshot)
     }
 
     pub fn seed(
@@ -285,7 +287,7 @@ impl OpenRing12 {
         desc: &D3D12_RESOURCE_DESC,
         frame: Frame,
     ) -> Pushed {
-        self.publish(device, d3d12, copier, image, desc, frame, true)
+        self.publish(device, d3d12, copier, image, desc, frame, true, None)
     }
 
     pub fn retry(
@@ -297,7 +299,7 @@ impl OpenRing12 {
         desc: &D3D12_RESOURCE_DESC,
         frame: Frame,
     ) -> Pushed {
-        self.publish(device, d3d12, copier, image, desc, frame, false)
+        self.publish(device, d3d12, copier, image, desc, frame, false, None)
     }
 
     fn check_shape(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
@@ -335,6 +337,7 @@ impl OpenRing12 {
         desc: &D3D12_RESOURCE_DESC,
         frame: Frame,
         count_drop: bool,
+        snapshot: Option<&ID3D12Resource>,
     ) -> Pushed {
         if !self.check_shape(desc) {
             return Pushed::Mismatch;
@@ -363,10 +366,17 @@ impl OpenRing12 {
         }
         let index = claim.slot();
         let seq = picker.next_seq();
-        match copier.copy(
-            &[(&self.slots[index], surface)],
-            Some((&self.fences.written, u64::from(seq))),
-        ) {
+        let copy = match snapshot {
+            Some(retained) => copier.copy(
+                &[(&self.slots[index], surface), (retained, surface)],
+                Some((&self.fences.written, u64::from(seq))),
+            ),
+            None => copier.copy(
+                &[(&self.slots[index], surface)],
+                Some((&self.fences.written, u64::from(seq))),
+            ),
+        };
+        match copy {
             Ok(()) => {}
             Err(CopyError::Busy) => {
                 picker.abandon_fenced(&header, index, seq);
