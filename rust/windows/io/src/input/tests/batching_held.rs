@@ -871,3 +871,64 @@ fn deferred_release_flush_preserves_pending_event_order() {
     injector.release_all();
     let _ = calls();
 }
+
+#[test]
+fn stage_routes_synthetic_modifier_group_to_injection_only_for_non_vhf_target() {
+    let mut injector = recording();
+    injector.policy.always_send_scancodes = false;
+    let order = SEND_ORDER.lock().unwrap();
+
+    // Layout-dependent non-normalized 'A' (`flags = 1`, `scancode = 0`) cannot route over VHF HID,
+    // so the entire [ShiftDown, A, ShiftUp] group is staged with `MouseRoute::Injection`.
+    let non_vhf = Event::Keyboard {
+        key: 0x41,
+        modifiers: keyboard_mouse::MODIFIER_SHIFT,
+        flags: 1,
+        down: true,
+    };
+    injector.stage(&non_vhf, &order).unwrap();
+    assert_eq!(
+        injector.pending.routes,
+        vec![
+            MouseRoute::Injection,
+            MouseRoute::Injection,
+            MouseRoute::Injection
+        ]
+    );
+    injector.pending.inputs.clear();
+    injector.pending.routes.clear();
+    injector.pending.events.clear();
+    HELD.lock().unwrap().remove(&(true, 0x41));
+
+    // Layout-independent F1 (`0x70`) CAN route over VHF HID, so it stays `MouseRoute::Auto`.
+    let vhf = Event::Keyboard {
+        key: 0x70,
+        modifiers: keyboard_mouse::MODIFIER_SHIFT,
+        flags: 1,
+        down: true,
+    };
+    injector.stage(&vhf, &order).unwrap();
+    assert_eq!(
+        injector.pending.routes,
+        vec![MouseRoute::Auto, MouseRoute::Auto, MouseRoute::Auto]
+    );
+    injector.pending.inputs.clear();
+    injector.pending.routes.clear();
+    injector.pending.events.clear();
+    HELD.lock().unwrap().remove(&(true, 0x70));
+    drop(order);
+
+    // Repeating a non-VHF key with synthetic modifiers sets `forced_route = Injection` during `send`.
+    injector.repeat = Some((
+        0x41,
+        1,
+        keyboard_mouse::MODIFIER_SHIFT,
+        Instant::now() - Duration::from_millis(1),
+    ));
+    injector.vhf_keyboard = true;
+    injector.due().unwrap();
+    assert!(injector.forced_route.get().is_none());
+    let repeat_calls = calls();
+    assert_eq!(repeat_calls.len(), 1);
+    assert_eq!(repeat_calls[0].len(), 3);
+}

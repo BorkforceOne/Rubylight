@@ -13,6 +13,9 @@ impl Injector {
         }
         Ok(())
     }
+    fn send_with_route(&self, inputs: &[INPUT], route: MouseRoute) -> Result<()> {
+        self.with_forced_route(route, || self.send(inputs))
+    }
     /// Send the pass's keyboard and mouse input, and record the presses
     /// Windows took. A refused press is not held.
     pub(super) fn flush_locked(&mut self, _order: &std::sync::MutexGuard<'_, ()>) {
@@ -238,19 +241,32 @@ impl Injector {
         {
             self.repeat = Some((key, flags, modifiers, now + self.policy.repeat_period));
             let _order = SEND_ORDER.lock().unwrap();
-            let inputs = {
+            let (inputs, force_sendinput) = {
                 let held = HELD.lock().unwrap();
-                Self::repeat_inputs(
+                let mods = unheld_modifiers(key, modifiers, &self.keys, &held);
+                let target = Self::keyboard_input(
                     key,
+                    true,
                     flags,
-                    modifiers,
-                    &self.keys,
-                    &held,
                     self.policy.always_send_scancodes,
                     self.layout.as_ref(),
+                );
+                // SAFETY: `target` was built by `Self::keyboard_input` as `INPUT_KEYBOARD`.
+                let target_vhf = virtual_route::vhf_keyboard_event(unsafe { &target.Anonymous.ki })
+                    .is_some_and(|(hid_key, _)| {
+                        self.vhf_key_routes.borrow().get(&hid_key) != Some(&false)
+                    });
+                (
+                    Self::with_modifiers(target, mods, self.policy.always_send_scancodes),
+                    mods != 0 && !target_vhf,
                 )
             };
-            if let Err(error) = self.send(&inputs) {
+            let result = if force_sendinput {
+                self.send_with_route(&inputs, MouseRoute::Injection)
+            } else {
+                self.send(&inputs)
+            };
+            if let Err(error) = result {
                 first.get_or_insert(error);
             }
         }
@@ -417,6 +433,7 @@ impl Injector {
     /// One repeat of a held key. The modifiers pressed around it at key-down
     /// are pressed again only while still no client holds them: the repeat
     /// must not release a Shift the user pressed since.
+    #[cfg(test)]
     fn repeat_inputs(
         key: u32,
         flags: u8,
@@ -606,7 +623,7 @@ pub(super) fn keyboard_identity(key: u16, modifiers: u8) -> u32 {
             0
         }
 }
-const MODIFIER_SHIFT: u8 = 0x01;
+pub(super) const MODIFIER_SHIFT: u8 = 0x01;
 const MODIFIER_CTRL: u8 = 0x02;
 const MODIFIER_ALT: u8 = 0x04;
 pub(super) fn is_modifier(key: u32) -> bool {

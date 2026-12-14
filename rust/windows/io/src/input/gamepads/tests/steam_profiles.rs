@@ -15,14 +15,13 @@ fn a_pad_that_will_not_unplug_at_session_end_keeps_its_slot_until_it_does() {
     assert!(SLOTS.lock().unwrap()[global as usize], "still reserved");
     assert!(STRANDED.lock().unwrap().contains(&global));
     // Still refused: it stays reserved.
-    let mut slots = *SLOTS.lock().unwrap();
-    reclaim(&mut slots, |_| anyhow::bail!("busy"));
-    assert!(slots[global as usize]);
+    let test_slots = std::sync::Mutex::new(*SLOTS.lock().unwrap());
+    reclaim(&test_slots, |_| anyhow::bail!("busy"));
+    assert!(test_slots.lock().unwrap()[global as usize]);
     assert!(STRANDED.lock().unwrap().contains(&global));
     // Unplugged at last: free again.
-    let mut slots = SLOTS.lock().unwrap();
     let mut tried = Vec::new();
-    reclaim(&mut slots, |g| {
+    reclaim(&SLOTS, |g| {
         tried.push(g);
         if g == u32::from(global) {
             Ok(())
@@ -31,7 +30,7 @@ fn a_pad_that_will_not_unplug_at_session_end_keeps_its_slot_until_it_does() {
         }
     });
     assert!(tried.contains(&u32::from(global)));
-    assert!(!slots[global as usize]);
+    assert!(!SLOTS.lock().unwrap()[global as usize]);
     assert!(!STRANDED.lock().unwrap().contains(&global));
 }
 

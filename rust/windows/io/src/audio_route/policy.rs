@@ -178,16 +178,11 @@ impl Policy {
         }
     }
     pub(super) fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
-        if bytes.len() < size_of::<WAVEFORMATEX>() || bytes.len() > 4096 {
-            bail!("invalid saved audio format");
-        }
+        let storage = validate_format_bytes(bytes)?;
         let id = crate::text::to_wide(id);
-        // Stored format bytes need native alignment when passed back to COM.
-        let mut storage = vec![0u64; bytes.len().div_ceil(8)];
-        // SAFETY: `storage` is u64-aligned and at least `bytes.len()` long, and `id` and `empty`
-        // outlive the call, whose slot matches PolicyVtbl.
+        // SAFETY: `storage` is u64-aligned and holds a validated WAVEFORMATEX plus `cbSize`
+        // bytes (`<= 4096`), and `id` and `empty` outlive the call, whose slot matches PolicyVtbl.
         unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage.as_mut_ptr().cast(), bytes.len());
             let empty = WAVEFORMATEXTENSIBLE::default();
             (self.vtable().set_format)(
                 self.as_raw(),
@@ -199,6 +194,32 @@ impl Policy {
         }
         Ok(())
     }
+}
+
+/// Validates a persisted `WAVEFORMATEX` blob (`header + cbSize <= bytes.len() <= 4096`,
+/// and full `WAVEFORMATEXTENSIBLE` room when `wFormatTag == 65534`) and copies it into
+/// natively `u64`-aligned storage for COM `SetDeviceFormat`.
+pub(super) fn validate_format_bytes(bytes: &[u8]) -> Result<Vec<u64>> {
+    if bytes.len() < size_of::<WAVEFORMATEX>() || bytes.len() > 4096 {
+        bail!("invalid saved audio format");
+    }
+    // SAFETY: `bytes.len() >= size_of::<WAVEFORMATEX>()` was just checked, and the read is unaligned.
+    let header = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<WAVEFORMATEX>()) };
+    let Some(total) = size_of::<WAVEFORMATEX>().checked_add(usize::from(header.cbSize)) else {
+        bail!("invalid saved audio format");
+    };
+    if total > bytes.len()
+        || (header.wFormatTag == 65534 && total < size_of::<WAVEFORMATEXTENSIBLE>())
+    {
+        bail!("invalid saved audio format");
+    }
+    // Stored format bytes need native alignment when passed back to COM.
+    let mut storage = vec![0u64; total.div_ceil(8)];
+    // SAFETY: `storage` is u64-aligned for `total` bytes, and `total <= bytes.len()`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage.as_mut_ptr().cast(), total);
+    }
+    Ok(storage)
 }
 
 /// The default playback endpoints for console, multimedia and

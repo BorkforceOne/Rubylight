@@ -609,6 +609,62 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
     pads.wait_detach(None);
 }
 
+#[test]
+fn profile_switch_unplug_failure_keeps_profiles_synced_with_active() {
+    let mut driver = gamepad_backend::fake::Driver::default();
+    driver
+        .unplugs
+        .push_back(Err(anyhow::anyhow!("transient unplug failure")));
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
+    pads.backend = gamepad_backend::Backend::Fake(driver);
+    pads.active.insert(0, 2);
+    pads.profiles
+        .insert(0, butterpollo_input_policy::input_policy::VHF_XBOX_SERIES);
+    // Arrival announces Steam Deck/PlayStation capabilities that want a different profile.
+    pads.arrivals.insert(0, (2, 0));
+    let err = pads.ensure(0).unwrap_err();
+    assert!(format!("{err:#}").contains("transient unplug failure"));
+    assert_eq!(pads.active.get(&0), Some(&2));
+    assert_eq!(
+        pads.profiles.get(&0),
+        Some(&butterpollo_input_policy::input_policy::VHF_XBOX_SERIES),
+        "failed unplug during profile switch must not drop profiles entry while active remains"
+    );
+    pads.active.clear();
+}
+
+#[test]
+fn usbip_disconnect_clears_guide_override() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    let slot = Slot::reserve().unwrap();
+    let deck = steam_deck_pad::DeckPad::stub(slot);
+    pads.decks.insert(0, deck);
+    pads.guide_override = Some(0);
+
+    // Disconnecting controller 0 (e.g. last USB/IP pad leaving) clears `guide_override`.
+    pads.apply(&state(0, 0)).unwrap();
+    assert!(pads.decks.is_empty());
+    assert_eq!(pads.guide_override, None);
+    pads.wait_detach(None);
+
+    // Disconnecting USB/IP pad 0 while pad 1 remains active also clears `guide_override`.
+    let slot = Slot::reserve().unwrap();
+    pads.decks.insert(0, steam_deck_pad::DeckPad::stub(slot));
+    pads.active.insert(1, 3);
+    pads.profiles
+        .insert(1, butterpollo_input_policy::input_policy::VHF_XBOX_SERIES);
+    pads.guide_override = Some(0);
+    pads.apply(&state(1, 0b10)).unwrap();
+    assert!(pads.decks.is_empty());
+    assert_eq!(pads.guide_override, None);
+    pads.active.clear();
+    pads.wait_detach(None);
+}
+
 fn device_removed_error() -> anyhow::Error {
     anyhow::Error::new(windows::core::Error::from_hresult(
         windows::Win32::Foundation::ERROR_DEVICE_REMOVED.to_hresult(),

@@ -172,6 +172,23 @@ impl<D: Device> Slot<D> {
         }
         settled_now
     }
+    fn fail_disconnected(&'static self, mut inner: std::sync::MutexGuard<'_, Inner<D>>) -> String {
+        self.ready_flag.store(false, Ordering::Release);
+        self.plugged.store(false, Ordering::Release);
+        let error = "the device disconnected from Windows".to_owned();
+        let State::Plugged { pad, .. } = std::mem::replace(
+            &mut inner.state,
+            State::Failed {
+                at: Instant::now(),
+                error: error.clone(),
+            },
+        ) else {
+            unreachable!();
+        };
+        drop(inner);
+        self.drop_off_thread(pad, "detached mid-stream; cleaned up");
+        error
+    }
     /// Plugs in the device `make` builds, on a thread of its own, unless it is plugged in,
     /// on its way, or failed less than [`RETRY`] ago. Returns where it stands.
     pub fn plug(&'static self, make: impl FnOnce() -> D + Send + 'static) -> Availability {
@@ -197,20 +214,7 @@ impl<D: Device> Slot<D> {
                 if !*seen_imported && attached_at.elapsed() < Duration::from_secs(3) {
                     return Availability::Plugging;
                 }
-                self.ready_flag.store(false, Ordering::Release);
-                self.plugged.store(false, Ordering::Release);
-                let error = "the device disconnected from Windows".to_owned();
-                let State::Plugged { pad, .. } = std::mem::replace(
-                    &mut inner.state,
-                    State::Failed {
-                        at: Instant::now(),
-                        error: error.clone(),
-                    },
-                ) else {
-                    unreachable!();
-                };
-                drop(inner);
-                self.drop_off_thread(pad, "detached mid-stream; cleaned up");
+                let error = self.fail_disconnected(inner);
                 return Availability::Failed(error);
             }
             State::Plugging => return Availability::Plugging,
@@ -316,25 +320,30 @@ impl<D: Device> Slot<D> {
     }
     /// Runs `f` on the plugged-in device and tells the USB/IP server it changed; None when it
     /// is not plugged in. The device lock is taken once for the change and the update.
-    pub fn with<R>(&self, f: impl FnOnce(&mut D) -> R) -> Option<R> {
+    pub fn with<R>(&'static self, f: impl FnOnce(&mut D) -> R) -> Option<R> {
         let mut inner = self.inner.lock().unwrap();
         let State::Plugged {
-            pad, seen_imported, ..
+            pad,
+            attached_at,
+            seen_imported,
         } = &mut inner.state
         else {
             self.ready_flag.store(false, Ordering::Release);
+            self.plugged.store(false, Ordering::Release);
             return None;
         };
-        let Some(export) = pad.export.as_ref() else {
-            self.ready_flag.store(false, Ordering::Release);
-            return None;
-        };
-        if !export.imported() {
+        if let Some(export) = pad.export.as_ref()
+            && export.imported()
+        {
+            *seen_imported = true;
+            return Some(export.with_changed(f));
+        }
+        if !*seen_imported && attached_at.elapsed() < Duration::from_secs(3) {
             self.ready_flag.store(false, Ordering::Release);
             return None;
         }
-        *seen_imported = true;
-        Some(export.with_changed(f))
+        let _ = self.fail_disconnected(inner);
+        None
     }
 }
 
@@ -1135,9 +1144,52 @@ mod tests {
             let _held = SLOT.inner.lock().unwrap();
             assert!(SLOT.ready());
         }
-        // Unplugging via `with` when not plugged clears `ready_flag`.
+        // Unplugging via `with` when not plugged clears `ready_flag` and `plugged`.
         assert_eq!(SLOT.with(|_| ()), None);
         assert!(!SLOT.ready());
+    }
+
+    #[test]
+    fn with_clears_plugged_and_retires_pad_after_mid_stream_disconnect() {
+        static DISCONNECT_SLOT: Slot<HidMouse> = Slot::new("test disconnect mouse");
+        DISCONNECT_SLOT.inner.lock().unwrap().state = State::Plugged {
+            pad: UsbPad::stub(),
+            attached_at: Instant::now(),
+            seen_imported: true,
+        };
+        DISCONNECT_SLOT.plugged.store(true, Ordering::Release);
+        DISCONNECT_SLOT.ready_flag.store(true, Ordering::Release);
+
+        assert_eq!(DISCONNECT_SLOT.with(|_| ()), None);
+        assert!(!DISCONNECT_SLOT.ready_flag.load(Ordering::Acquire));
+        assert!(!DISCONNECT_SLOT.plugged.load(Ordering::Acquire));
+        assert!(matches!(
+            DISCONNECT_SLOT.inner.lock().unwrap().state,
+            State::Failed { .. }
+        ));
+        {
+            // Subsequent `ready()` fast path must stay lock-free.
+            let _held = DISCONNECT_SLOT.inner.lock().unwrap();
+            assert!(!DISCONNECT_SLOT.ready());
+        }
+
+        // Before first import within the 3 s settle window, `with` returns None without failing.
+        static SETTLING_SLOT: Slot<HidMouse> = Slot::new("test settling touchpad");
+        SETTLING_SLOT.inner.lock().unwrap().state = State::Plugged {
+            pad: UsbPad::stub(),
+            attached_at: Instant::now(),
+            seen_imported: false,
+        };
+        SETTLING_SLOT.plugged.store(true, Ordering::Release);
+        assert_eq!(SETTLING_SLOT.with(|_| ()), None);
+        assert!(SETTLING_SLOT.plugged.load(Ordering::Acquire));
+        assert!(matches!(
+            SETTLING_SLOT.inner.lock().unwrap().state,
+            State::Plugged { .. }
+        ));
+        // Clean up stub pad without spawning unplug on real usbip.exe.
+        SETTLING_SLOT.inner.lock().unwrap().state = State::Unplugged;
+        SETTLING_SLOT.plugged.store(false, Ordering::Release);
     }
 
     #[test]

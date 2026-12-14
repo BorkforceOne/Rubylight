@@ -218,6 +218,9 @@ pub struct Injector {
     vhf_key_routes: std::cell::RefCell<BTreeMap<HidKey, bool>>,
     /// True when the virtual Precision Touchpad is backed by the first-party VHF driver.
     vhf_touchpad: bool,
+    /// Timestamp when mid-stream VHF Precision Touchpad recovery started, allowing
+    /// transient `NoDriver`/open errors during PnP restart to settle before falling back.
+    vhf_touchpad_recovery_since: Option<Instant>,
     /// Whether mouse input last went to the virtual mouse, to log when that changes.
     virtual_mouse_routed: std::sync::atomic::AtomicBool,
     /// This stream holds a cursor-suppression wake reference (`virtual_hid::acquire_cursor_wake`).
@@ -371,6 +374,7 @@ impl Injector {
             vhf_keyboard: false,
             vhf_key_routes: std::cell::RefCell::new(BTreeMap::new()),
             vhf_touchpad: false,
+            vhf_touchpad_recovery_since: None,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
             cursor_wake: false,
             vanish_wake_pending: std::cell::Cell::new(virtual_hid::VanishWake::Armed),
@@ -500,6 +504,17 @@ impl Injector {
         let order = SEND_ORDER.lock().unwrap();
         self.release_button_on_route_locked(&order, button, was_virtual, teardown)
     }
+    fn with_forced_route<R>(&self, route: MouseRoute, f: impl FnOnce() -> R) -> R {
+        struct ForcedRouteReset<'a>(&'a std::cell::Cell<Option<MouseRoute>>);
+        impl Drop for ForcedRouteReset<'_> {
+            fn drop(&mut self) {
+                self.0.set(None);
+            }
+        }
+        self.forced_route.set(Some(route));
+        let _reset = ForcedRouteReset(&self.forced_route);
+        f()
+    }
     fn release_button_on_route_locked(
         &self,
         order: &std::sync::MutexGuard<'_, ()>,
@@ -507,32 +522,26 @@ impl Injector {
         was_virtual: bool,
         teardown: bool,
     ) -> Result<()> {
-        struct ForcedRouteReset<'a>(&'a std::cell::Cell<Option<MouseRoute>>);
-        impl Drop for ForcedRouteReset<'_> {
-            fn drop(&mut self) {
-                self.0.set(None);
-            }
-        }
         let held_id = u32::from(button) | if was_virtual { VIRTUAL_BUTTON_FLAG } else { 0 };
         let route = if was_virtual {
             MouseRoute::Virtual
         } else {
             MouseRoute::Injection
         };
-        self.forced_route.set(Some(route));
-        let _reset = ForcedRouteReset(&self.forced_route);
-        if teardown {
-            self.release_owned_locked(order, false, held_id, Self::button(button, false))
-        } else {
-            self.held_locked(
-                order,
-                false,
-                held_id,
-                false,
-                true,
-                Self::button(button, false),
-            )
-        }
+        self.with_forced_route(route, || {
+            if teardown {
+                self.release_owned_locked(order, false, held_id, Self::button(button, false))
+            } else {
+                self.held_locked(
+                    order,
+                    false,
+                    held_id,
+                    false,
+                    true,
+                    Self::button(button, false),
+                )
+            }
+        })
     }
     fn release_deferred_left(&mut self, teardown: bool) -> Result<()> {
         let order = SEND_ORDER.lock().unwrap();

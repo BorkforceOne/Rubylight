@@ -503,9 +503,9 @@ impl Gamepads {
                 return Ok(());
             }
             // Some clients send arrival capabilities after their first state.
+            self.backend.unplug(u32::from(global))?;
             let old_profile = self.profiles.remove(&id);
             self.log_and_reset_slot_feedback(id, global, old_profile);
-            self.backend.unplug(u32::from(global))?;
             self.active.remove(&id);
             self.recreated_at.remove(&id);
             self.dropped.remove(&id);
@@ -514,9 +514,7 @@ impl Gamepads {
             self.pointers.retain(|(pad, _), _| u16::from(*pad) != id);
             SLOTS.lock().unwrap()[global as usize] = false;
         }
-        if let Some(error) = reclaim_until_lost(&mut SLOTS.lock().unwrap(), |global| {
-            self.backend.unplug(global)
-        }) {
+        if let Some(error) = reclaim_until_lost(&SLOTS, |global| self.backend.unplug(global)) {
             return Err(error);
         }
         let every_slot = self.backend.every_slot_differs();

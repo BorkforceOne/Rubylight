@@ -2703,3 +2703,55 @@ fn steam_speakers_install_decisions_and_unlocked_execution() -> Result<()> {
     assert!(!ran);
     Ok(())
 }
+
+#[test]
+fn policy_validate_format_bytes_rejects_truncated_cb_size_and_extensible_blobs() {
+    // Valid plain PCM WAVEFORMATEX (`cbSize = 0`).
+    let pcm = WAVEFORMATEX {
+        wFormatTag: 1,
+        nChannels: 2,
+        nSamplesPerSec: 48_000,
+        nAvgBytesPerSec: 192_000,
+        nBlockAlign: 4,
+        wBitsPerSample: 16,
+        cbSize: 0,
+    };
+    // SAFETY: `pcm` is a live packed `WAVEFORMATEX` with all bytes initialized.
+    let pcm_bytes = unsafe {
+        std::slice::from_raw_parts((&raw const pcm).cast::<u8>(), size_of::<WAVEFORMATEX>())
+            .to_vec()
+    };
+    assert!(policy::validate_format_bytes(&pcm_bytes).is_ok());
+
+    // Valid WAVEFORMATEXTENSIBLE (`cbSize = 22`).
+    let ext = device_format(2, 48_000, Sample::Float32, 3);
+    assert!(policy::validate_format_bytes(&ext).is_ok());
+
+    // Corrupted `cbSize` exceeding slice length must be rejected before SetDeviceFormat.
+    let mut inflated_cb = pcm;
+    inflated_cb.cbSize = 22;
+    // SAFETY: `inflated_cb` is a live `WAVEFORMATEX` with all bytes initialized.
+    let mut short_bytes = unsafe {
+        std::slice::from_raw_parts(
+            (&raw const inflated_cb).cast::<u8>(),
+            size_of::<WAVEFORMATEX>(),
+        )
+        .to_vec()
+    };
+    short_bytes.extend_from_slice(&[0u8; 4]);
+    assert!(policy::validate_format_bytes(&short_bytes).is_err());
+
+    // `WAVE_FORMAT_EXTENSIBLE` (`65534`) with `cbSize = 0` lacks `WAVEFORMATEXTENSIBLE` tail.
+    let mut bad_ext = pcm;
+    bad_ext.wFormatTag = 65534;
+    // SAFETY: `bad_ext` is a live `WAVEFORMATEX` with all bytes initialized.
+    let bad_ext_bytes = unsafe {
+        std::slice::from_raw_parts((&raw const bad_ext).cast::<u8>(), size_of::<WAVEFORMATEX>())
+            .to_vec()
+    };
+    assert!(policy::validate_format_bytes(&bad_ext_bytes).is_err());
+
+    // Too short / too long blobs are also rejected.
+    assert!(policy::validate_format_bytes(&pcm_bytes[..size_of::<WAVEFORMATEX>() - 1]).is_err());
+    assert!(policy::validate_format_bytes(&vec![0u8; 4097]).is_err());
+}

@@ -5,8 +5,15 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::c_void,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+
+static JOURNAL_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn journal_generation() -> u64 {
+    JOURNAL_GENERATION.load(Ordering::Acquire)
+}
 use windows::{
     Win32::{Media::Audio::*, System::WinRT::RoGetActivationFactory},
     core::{GUID, HRESULT, HSTRING, IInspectable, IInspectable_Vtbl, Interface},
@@ -216,6 +223,7 @@ pub(super) fn load(directory: &Path) -> Result<Journal> {
                         file.display()
                     )
                 })?;
+                JOURNAL_GENERATION.fetch_add(1, Ordering::Release);
                 tracing::warn!(
                     error = %error,
                     kept = %aside.display(),
@@ -229,5 +237,7 @@ pub(super) fn load(directory: &Path) -> Result<Journal> {
     }
 }
 pub(super) fn save(directory: &Path, journal: &Journal) -> Result<()> {
-    butterpollo_session::state::write_json(&path(directory), journal)
+    butterpollo_session::state::write_json(&path(directory), journal)?;
+    JOURNAL_GENERATION.fetch_add(1, Ordering::Release);
+    Ok(())
 }

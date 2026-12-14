@@ -248,6 +248,7 @@ impl Loopback {
                     bits: f.wBitsPerSample,
                     float,
                     resampler,
+                    output_rate: output_rate.max(1),
                     identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
                     matrix,
                     input: vec![0.; f.nChannels as usize],
@@ -336,6 +337,7 @@ impl Loopback {
                     bits: 32,
                     float: true,
                     resampler,
+                    output_rate: output_rate.max(1),
                     identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
                     matrix,
                     input: vec![0.; 2],
@@ -487,6 +489,7 @@ struct CaptureSamples {
     bits: u16,
     float: bool,
     resampler: butterpollo_media_policy::audio::Resampler,
+    output_rate: u32,
     matrix: Vec<Vec<f32>>,
     /// Whether the matrix only copies each channel to its own output, decided
     /// once here rather than per sample: such a capture queues its converted
@@ -555,9 +558,13 @@ impl CaptureSamples {
     /// One packet of `frames` into `out` (emptied first), when that much is queued.
     fn read_into(&mut self, frames: usize, out: &mut Vec<f32>) -> bool {
         // Steady state queues under one WASAPI period plus a packet;
-        // keep two packets once a stall left more than 30 ms.
-        let packet_ms = (frames / 48).max(1) as u32;
-        let dropped = self.resampler.bound((packet_ms * 3).max(30), packet_ms * 2);
+        // keep two full packets once a stall left more than 30 ms. Round up
+        // so non-integer-ms packet sizes (e.g. 44.1 kHz 5 ms = 221 frames or
+        // 24-bit Hi-Res PCM) never trim below two full packets.
+        let rate = u64::from(self.output_rate.max(1));
+        let limit_ms = (frames as u64).saturating_mul(3000).div_ceil(rate).max(30) as u32;
+        let target_ms = (frames as u64).saturating_mul(2000).div_ceil(rate).max(1) as u32;
+        let dropped = self.resampler.bound(limit_ms, target_ms);
         if dropped > 0 {
             self.trimmed += dropped as u64;
             tracing::debug!("audio capture backlog dropped");
@@ -743,6 +750,58 @@ type Decode = unsafe extern "C" fn(*mut c_void, *const u8, i32, *mut f32, i32, i
 type PacketSamples = unsafe extern "C" fn(*const c_void, *const u8, i32) -> i32;
 /// Longest Opus frame, 120 ms at 48 kHz.
 const MAX_OPUS_FRAMES: usize = 5760;
+struct DecoderOps {
+    state: *mut c_void,
+    decode: Decode,
+    samples: PacketSamples,
+}
+
+fn decode_opus_with(
+    ops: DecoderOps,
+    last_frames: &mut usize,
+    packet: Option<&[u8]>,
+    fec: bool,
+    out: &mut Vec<f32>,
+) -> Result<usize> {
+    let (data, length) = packet.map_or((std::ptr::null(), 0), |p| (p.as_ptr(), p.len() as i32));
+    let fec_flag = fec && packet.is_some();
+    let frames = match packet {
+        // In-band FEC (`fec == true`) reconstructs the lost frame prior to `packet`,
+        // whose duration is `*last_frames` rather than `packet`'s `nb_samples`.
+        Some(_) if !fec => {
+            // SAFETY: `ops.state` is a live decoder and `data` is readable for `length` bytes.
+            match unsafe { (ops.samples)(ops.state, data, length) } {
+                n if n > 0 && (n as usize) <= MAX_OPUS_FRAMES => n as usize,
+                n => bail!("invalid Opus packet ({n})"),
+            }
+        }
+        _ => *last_frames,
+    };
+    let start = out.len();
+    out.resize(start + frames, 0.);
+    // SAFETY: `ops.state` is a live decoder, `data` is null or readable for `length` bytes,
+    // and `out` has room for `frames` mono samples after `start`.
+    let n = unsafe {
+        (ops.decode)(
+            ops.state,
+            data,
+            length,
+            out[start..].as_mut_ptr(),
+            frames as i32,
+            i32::from(fec_flag),
+        )
+    };
+    if n < 0 || (n as usize) > frames {
+        out.truncate(start);
+        bail!("Opus decoding error {n}");
+    }
+    out.truncate(start + n as usize);
+    if !fec && packet.is_some() {
+        *last_frames = n as usize;
+    }
+    Ok(n as usize)
+}
+
 /// A mono 48 kHz Opus decoder, for a client's microphone.
 pub struct OpusDecoder {
     state: *mut c_void,
@@ -801,36 +860,17 @@ impl OpusDecoder {
         fec: bool,
         out: &mut Vec<f32>,
     ) -> Result<usize> {
-        let (data, length) = packet.map_or((std::ptr::null(), 0), |p| (p.as_ptr(), p.len() as i32));
-        let frames = match packet {
-            // SAFETY: `self.state` is a live decoder and `data` is readable for `length` bytes.
-            Some(_) => match unsafe { (self.samples)(self.state, data, length) } {
-                n if n > 0 && (n as usize) <= MAX_OPUS_FRAMES => n as usize,
-                n => bail!("invalid Opus packet ({n})"),
+        decode_opus_with(
+            DecoderOps {
+                state: self.state,
+                decode: self.decode,
+                samples: self.samples,
             },
-            None => self.frames,
-        };
-        let start = out.len();
-        out.resize(start + frames, 0.);
-        // SAFETY: `self.state` is a live decoder, `data` is null or readable for `length` bytes,
-        // and `out` has room for `frames` mono samples after `start`.
-        let n = unsafe {
-            (self.decode)(
-                self.state,
-                data,
-                length,
-                out[start..].as_mut_ptr(),
-                frames as i32,
-                i32::from(fec),
-            )
-        };
-        if n < 0 {
-            out.truncate(start);
-            bail!("Opus decoding error {n}");
-        }
-        out.truncate(start + n as usize);
-        self.frames = n as usize;
-        Ok(n as usize)
+            &mut self.frames,
+            packet,
+            fec,
+            out,
+        )
     }
 }
 impl Drop for OpusDecoder {

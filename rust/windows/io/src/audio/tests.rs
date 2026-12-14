@@ -35,19 +35,33 @@ fn an_endpoint_capture_keeps_delivering_through_silence() {
     );
 }
 
-fn capture_samples_with(rate: u32, matrix: Vec<Vec<f32>>) -> CaptureSamples {
+fn capture_samples_with_output_rate(
+    rate: u32,
+    output_rate: u32,
+    matrix: Vec<Vec<f32>>,
+) -> CaptureSamples {
     let channels = matrix.len();
     CaptureSamples {
         channels: 2,
         bits: 32,
         float: true,
-        resampler: butterpollo_media_policy::audio::Resampler::new(rate, channels).unwrap(),
+        resampler: butterpollo_media_policy::audio::Resampler::with_output_rate(
+            rate,
+            output_rate,
+            channels,
+        )
+        .unwrap(),
+        output_rate,
         identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
         matrix,
         input: vec![0.; 2],
         output: vec![0.; channels],
         trimmed: 0,
     }
+}
+
+fn capture_samples_with(rate: u32, matrix: Vec<Vec<f32>>) -> CaptureSamples {
+    capture_samples_with_output_rate(rate, 48_000, matrix)
 }
 
 fn capture_samples(rate: u32) -> CaptureSamples {
@@ -516,4 +530,114 @@ fn position_tracker_ignores_startup_priming_jumps_and_counts_mid_stream_drops() 
 
     // No packet arrived -> None.
     assert_eq!(tracker.take_delivered(48_000), None);
+}
+
+#[test]
+fn capture_samples_bounds_post_stall_backlog_using_output_rate() {
+    for (rate, packet_frames) in [(96_000, 480), (176_400, 882), (44_100, 221)] {
+        let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, 2).unwrap();
+        let mut samples = capture_samples_with_output_rate(rate, rate, matrix);
+        // Push 50 ms of 5 ms packets (> 30 ms limit) to simulate a stall.
+        let chunk = vec![0.1f32; packet_frames * 2];
+        for _ in 0..10 {
+            captured(&mut samples, &chunk, 0);
+        }
+        let mut packets = 0usize;
+        while samples.read(packet_frames).is_some() {
+            packets += 1;
+        }
+        assert_eq!(
+            packets, 2,
+            "{rate} Hz 5 ms packets must trim post-stall backlog down to 2 packets (10 ms), not inflate or under-trim"
+        );
+        assert!(samples.trimmed > 0);
+    }
+}
+
+#[test]
+fn opus_decoder_uses_previous_frame_size_for_in_band_fec_and_preserves_it() {
+    struct FakeState {
+        next_nb_samples: i32,
+        samples_calls: usize,
+        decode_calls: Vec<(bool, i32, i32)>,
+    }
+    unsafe extern "C" fn fake_samples(state: *const c_void, _data: *const u8, _len: i32) -> i32 {
+        // SAFETY: test-owned `FakeState` outlives `decode_opus_with`.
+        let st = unsafe { &mut *(state as *mut FakeState) };
+        st.samples_calls += 1;
+        st.next_nb_samples
+    }
+    unsafe extern "C" fn fake_decode(
+        state: *mut c_void,
+        data: *const u8,
+        _len: i32,
+        _out: *mut f32,
+        frame_size: i32,
+        decode_fec: i32,
+    ) -> i32 {
+        // SAFETY: test-owned `FakeState` outlives `decode_opus_with`.
+        let st = unsafe { &mut *(state as *mut FakeState) };
+        st.decode_calls
+            .push((!data.is_null(), frame_size, decode_fec));
+        frame_size
+    }
+
+    let mut state = FakeState {
+        next_nb_samples: 480, // 10 ms newly arrived packet
+        samples_calls: 0,
+        decode_calls: Vec::new(),
+    };
+    let ops = DecoderOps {
+        state: (&raw mut state).cast(),
+        decode: fake_decode,
+        samples: fake_samples,
+    };
+    let mut last_frames = 960; // missing frame was 20 ms
+    let mut out = Vec::new();
+    let packet = [0xAAu8; 16];
+
+    // 1. In-band FEC recovery: must NOT query next packet's nb_samples, must pass 960 (`last_frames`),
+    //    must set decode_fec = 1, and must NOT overwrite `last_frames`.
+    let recovered = decode_opus_with(
+        DecoderOps {
+            state: ops.state,
+            decode: ops.decode,
+            samples: ops.samples,
+        },
+        &mut last_frames,
+        Some(&packet),
+        true,
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(recovered, 960);
+    assert_eq!(state.samples_calls, 0);
+    assert_eq!(last_frames, 960);
+
+    // 2. Normal decode of the same packet: queries nb_samples (480), decodes 480 with decode_fec = 0,
+    //    and updates `last_frames` to 480.
+    let decoded = decode_opus_with(
+        DecoderOps {
+            state: ops.state,
+            decode: ops.decode,
+            samples: ops.samples,
+        },
+        &mut last_frames,
+        Some(&packet),
+        false,
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(decoded, 480);
+    assert_eq!(state.samples_calls, 1);
+    assert_eq!(last_frames, 480);
+
+    // 3. Concealment (`packet = None`, even if `fec = true`): uses `last_frames = 480` and `decode_fec = 0`.
+    let concealed = decode_opus_with(ops, &mut last_frames, None, true, &mut out).unwrap();
+    assert_eq!(concealed, 480);
+    assert_eq!(state.samples_calls, 1);
+    assert_eq!(
+        state.decode_calls,
+        vec![(true, 960, 1), (true, 480, 0), (false, 480, 0)]
+    );
 }

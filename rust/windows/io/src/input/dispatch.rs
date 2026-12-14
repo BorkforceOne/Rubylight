@@ -82,7 +82,7 @@ impl Injector {
         }
     }
     /// Add an event's keyboard and mouse input to the pass, or apply it.
-    fn stage(&mut self, e: &Event, order: &std::sync::MutexGuard<'_, ()>) -> Result<()> {
+    pub(super) fn stage(&mut self, e: &Event, order: &std::sync::MutexGuard<'_, ()>) -> Result<()> {
         if !self.policy.allows(e) {
             return Ok(());
         }
@@ -451,10 +451,20 @@ impl Injector {
                 } else {
                     // The client reported a modifier it never pressed as a
                     // key: press it around this key only, as Vibepollo does.
+                    // Keep the entire synthetic [ModDown, Target, ModUp] group
+                    // on SendInput whenever the wrapped target cannot use VHF HID.
                     let count = held.get(&(true, key)).copied().unwrap_or(0);
                     if count == 0 {
+                        // SAFETY: `input` was built by `self.key_scan` as `INPUT_KEYBOARD`.
+                        let route =
+                            if virtual_route::is_vhf_keyboard_input(unsafe { &input.Anonymous.ki })
+                            {
+                                MouseRoute::Auto
+                            } else {
+                                MouseRoute::Injection
+                            };
                         for item in Self::with_modifiers(input, modifiers, always_send_scancodes) {
-                            pending.push_auto(item);
+                            pending.push_routed(item, route);
                         }
                     }
                     held.insert((true, key), count + 1);

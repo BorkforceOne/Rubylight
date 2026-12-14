@@ -332,6 +332,12 @@ impl Gamepads {
                     .retain(|i, _| active & (1 << *i) != 0);
                 self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
                 self.states.retain(|i, _| active & (1 << *i) != 0);
+                if self
+                    .guide_override
+                    .is_some_and(|gid| active & (1 << gid) == 0)
+                {
+                    self.guide_override = None;
+                }
                 // A pad this state turns back on is not on its way out: only
                 // the client's removal had deferred its unplug.
                 self.dropped.retain(|i| active & (1 << *i) == 0);

@@ -85,44 +85,68 @@ pub(in crate::input) struct Slot(u16);
 pub(super) static STRANDED: std::sync::Mutex<BTreeSet<u16>> =
     std::sync::Mutex::new(BTreeSet::new());
 
-/// Unplugs stranded slots until the driver refuses the handle, freeing any removed slots.
+/// Unplugs stranded slots without holding [`SLOTS`] or [`STRANDED`] across driver calls,
+/// stopping on the first refused handle and returning any still-stranded slots to [`STRANDED`].
 pub(super) fn reclaim_until_lost(
-    slots: &mut [bool; 16],
+    slots: &std::sync::Mutex<[bool; 16]>,
     mut unplug: impl FnMut(u32) -> Result<()>,
 ) -> Option<anyhow::Error> {
-    let mut lost = None;
-    STRANDED.lock().unwrap().retain(|&global| {
-        if lost.is_some() {
-            return true;
+    struct ReturnStranded<'a> {
+        pending: &'a mut BTreeSet<u16>,
+        reclaimed: Vec<u16>,
+    }
+    impl Drop for ReturnStranded<'_> {
+        fn drop(&mut self) {
+            for global in self.reclaimed.drain(..) {
+                self.pending.remove(&global);
+            }
+            if !self.pending.is_empty() {
+                STRANDED
+                    .lock()
+                    .unwrap()
+                    .extend(self.pending.iter().copied());
+            }
         }
+    }
+
+    let mut pending = std::mem::take(&mut *STRANDED.lock().unwrap());
+    if pending.is_empty() {
+        return None;
+    }
+    let snapshot: Vec<u16> = pending.iter().copied().collect();
+    let mut guard = ReturnStranded {
+        pending: &mut pending,
+        reclaimed: Vec::new(),
+    };
+    let mut lost = None;
+    for global in snapshot {
         match unplug(u32::from(global)) {
             Ok(()) => {
                 tracing::info!(
                     slot = global,
                     "a virtual controller left by an earlier session was removed"
                 );
-                slots[global as usize] = false;
-                false
+                slots.lock().unwrap()[global as usize] = false;
+                guard.reclaimed.push(global);
             }
             Err(error) => {
                 if gamepad_backend::driver_lost(&error) {
                     lost = Some(error);
-                } else {
-                    tracing::debug!(
-                        slot = global,
-                        error = format!("{error:#}"),
-                        "a virtual controller left by an earlier session still will not unplug"
-                    );
+                    break;
                 }
-                true
+                tracing::debug!(
+                    slot = global,
+                    error = format!("{error:#}"),
+                    "a virtual controller left by an earlier session still will not unplug"
+                );
             }
         }
-    });
+    }
     lost
 }
 
 #[cfg(test)]
-pub(super) fn reclaim(slots: &mut [bool; 16], unplug: impl FnMut(u32) -> Result<()>) {
+pub(super) fn reclaim(slots: &std::sync::Mutex<[bool; 16]>, unplug: impl FnMut(u32) -> Result<()>) {
     let _ = reclaim_until_lost(slots, unplug);
 }
 
