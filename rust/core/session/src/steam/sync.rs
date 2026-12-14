@@ -4,7 +4,7 @@ use crate::library;
 use butterpollo_config::config::Config;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -449,6 +449,7 @@ pub fn reconcile_checked(
     dismissed: &[String],
     discovery: &super::Discovery,
 ) -> bool {
+    let dismissed: HashSet<&str> = dismissed.iter().map(String::as_str).collect();
     let games: Vec<&Game> = selected
         .iter()
         .copied()
@@ -456,10 +457,9 @@ pub fn reconcile_checked(
             (!g.shortcut || settings.include_shortcuts)
                 && importable(g, settings.include_tools)
                 && !is_excluded(g, &settings.exclusions)
-                && !dismissed.contains(&library::dismissed_key(
-                    library::Source::Steam,
-                    &g.appid.to_string(),
-                ))
+                && !dismissed.contains(
+                    library::dismissed_key(library::Source::Steam, &g.appid.to_string()).as_str(),
+                )
         })
         .collect();
     let by_id: HashMap<String, &Game> = games.iter().map(|g| (g.appid.to_string(), *g)).collect();
@@ -551,12 +551,10 @@ pub fn reconcile_checked(
         changed |= *app != before;
         index += 1;
     }
+    let existing_ids: HashSet<String> = apps.iter().map(id_of).collect();
     for game in games {
         let key = game.appid.to_string();
-        if seen.contains(&key)
-            || users.contains(&game.appid)
-            || apps.iter().any(|app| id_of(app) == key)
-        {
+        if seen.contains(&key) || users.contains(&game.appid) || existing_ids.contains(&key) {
             continue;
         }
         let mut app = json!({});

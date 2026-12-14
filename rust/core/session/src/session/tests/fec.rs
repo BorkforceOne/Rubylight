@@ -869,3 +869,57 @@ fn gf16_oversized_fec_status_updates_performance_adaptive_fec_and_audio_redundan
     );
     assert!(s.audio_redundancy_active.load(Ordering::Relaxed));
 }
+
+#[test]
+fn tick_fec_refreshes_split_on_feedback_timeout_without_holding_client_fec_during_whole_payload() {
+    use butterpollo_media_policy::extensions::FecChoice;
+    use butterpollo_media_policy::statistical_fec::{FEEDBACK_TIMEOUT, FecReport};
+    let report = |seq, missing| {
+        FecReport {
+            seq,
+            data_shards: 900,
+            parity_shards: 180,
+            missing_shards: missing,
+            unrecovered_blocks: 0,
+            interval_ms: 1000,
+        }
+        .encode()
+    };
+    let s = Session::new(
+        launch("fec-timeout", Role::Stream),
+        Negotiated {
+            packet_size: 1024,
+            fps: 60,
+            ..Default::default()
+        },
+    );
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    s.bitrate.store(12_000, Ordering::Release);
+    let start = Instant::now();
+    // Simulate active loss pushing fec_split within hysteresis above baseline (e.g. 24% vs 20%)
+    // as well as larger loss: timeout must still snap fec_split back to baseline 20%.
+    s.record_fec_report_at(&report(0, 0), start).unwrap();
+    let _ = s.encoder_bitrate(true);
+    s.record_fec_report_at(&report(1, 540), start + Duration::from_secs(1))
+        .unwrap();
+    let throttled = s.encoder_bitrate(false);
+    assert!(throttled < 10_000, "throttled={throttled}");
+    // Also verify hysteresis-sized elevation (24% vs 20%) resets cleanly on timeout.
+    s.fec_split.store(24, Ordering::Release);
+    assert_eq!(s.encoder_bitrate(false), 9_677);
+
+    // Hold client_fec while computing statistical_fec_whole_payload: must not contend/deadlock.
+    {
+        let _guard = s.client_fec.lock().unwrap();
+        assert!(
+            s.statistical_fec_whole_payload(start + Duration::from_secs(1))
+                .is_some()
+        );
+    }
+
+    // After feedback stops for FEEDBACK_TIMEOUT, tick_fec decays fec_percent and fec_split to baseline.
+    let expired = start + Duration::from_secs(1) + FEEDBACK_TIMEOUT + Duration::from_secs(1);
+    s.tick_fec(expired);
+    assert_eq!(s.fec_percent(), 20);
+    assert_eq!(s.encoder_bitrate(false), 10_000);
+}

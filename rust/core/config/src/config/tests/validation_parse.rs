@@ -200,6 +200,23 @@ fn values_the_file_cannot_give_back_are_refused() {
 }
 
 #[test]
+fn quoted_hashes_and_escaped_quotes_with_comments_and_brackets_parse_cleanly() {
+    let text = "\
+sunshine_name = \"Gaming #1\" # comment with \"odd quote
+app_name = foo # comment with \"odd\" and \"single quote
+global_prep_cmd = [
+  {\"do\": \"echo \\\"hi [1]\\\"\"} # trailing \"quote
+]
+encoder = amf
+";
+    let config = Config::parse(text).unwrap();
+    assert_eq!(config.get("sunshine_name", ""), "\"Gaming #1\"");
+    assert_eq!(config.get("app_name", ""), "foo");
+    assert_eq!(config.get("encoder", ""), "amf");
+    assert!(config.get("global_prep_cmd", "").contains("hi [1]"));
+}
+
+#[test]
 fn bind_address_and_log_path_that_would_stop_the_host_are_refused() {
     let mut config = Config::default();
     assert!(change(&mut config, "bind_address", "Ethernet").is_err());

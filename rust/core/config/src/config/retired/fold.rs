@@ -308,13 +308,13 @@ fn fold_pacing_layer(
     let rate = layer_text(layer, PACING_RATE);
     let host = layer_text(layer, HOST_PACING);
     let wireless = layer_text(layer, WIRELESS_PACING);
+    let rate_val = rate.as_deref().and_then(parse_integer);
+    let host_bool = host.as_deref().and_then(parse_boolean);
+    let wireless_bool = wireless.as_deref().and_then(parse_boolean);
     let decided = layer.contains_key(PACKET_PACING)
-        || rate
-            .as_deref()
-            .and_then(parse_integer)
-            .is_some_and(|rate| rate > 0)
-        || host.as_deref().and_then(parse_boolean) == Some(true)
-        || (layer.contains_key(HOST_PACING) && layer.contains_key(WIRELESS_PACING));
+        || rate_val.is_some_and(|rate| rate > 0)
+        || host_bool == Some(true)
+        || (rate_val.is_some() && host_bool.is_some() && wireless_bool.is_some());
     if below.is_none() && !decided {
         return false;
     }
@@ -331,7 +331,7 @@ fn fold_pacing_layer(
             Some(folded) => {
                 layer.insert(PACKET_PACING.to_owned(), folded.into());
             }
-            None if below.is_some_and(|below| unquote(below.trim()) != "auto") => {
+            None if below.is_none_or(|below| unquote(below.trim()) != "auto") => {
                 layer.insert(PACKET_PACING.to_owned(), "auto".into());
             }
             None => {}

@@ -249,6 +249,11 @@ pub struct Session<P = (), A = ()> {
     /// launched with `rlFecPercentage=auto`.
     pub client_fec:
         std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::StatisticalFec>>,
+    /// Dedicated mirror of `client_fec` for whole-payload sizing so searches never block `client_fec`.
+    whole_payload_fec:
+        std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::StatisticalFec>>,
+    /// Serializes FEC report application / reconfiguration across `client_fec` and `whole_payload_fec`.
+    fec_report_sync: std::sync::Mutex<()>,
     /// Whether `client_fec` is set: frames skip its lock otherwise.
     client_fec_on: AtomicBool,
     /// Host-driven loss-adaptive video FEC for stock Moonlight clients (`FecChoice::Host`
@@ -448,6 +453,8 @@ impl<P, A> Session<P, A> {
             fec_percent: AtomicU32::new(20),
             fec_ceiling: AtomicU32::new(20),
             client_fec: Default::default(),
+            whole_payload_fec: Default::default(),
+            fec_report_sync: Default::default(),
             client_fec_on: AtomicBool::new(false),
             host_fec: Default::default(),
             host_fec_on: AtomicBool::new(false),

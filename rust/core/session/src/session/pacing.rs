@@ -266,12 +266,15 @@ impl<P, A> Session<P, A> {
             *guard = loss;
             path_epoch
         };
-        let mut pacing = self.automatic_pacing.lock().unwrap();
-        if self.path_epoch.load(Ordering::Acquire) != path_epoch {
-            return;
-        }
-        if remembered {
-            if self.activate_adaptive_pacing_locked(&mut pacing) {
+        let adaptive_started = {
+            let mut pacing = self.automatic_pacing.lock().unwrap();
+            if self.path_epoch.load(Ordering::Acquire) != path_epoch {
+                return;
+            }
+            remembered.then(|| self.activate_adaptive_pacing_locked(&mut pacing))
+        };
+        if let Some(started) = adaptive_started {
+            if started {
                 tracing::info!(stream_id = %self.launch.id, "starting adaptive packet pacing from the first frame: remembered from the previous session");
                 self.launch.warnings.set("network_keyframe_loss", "This device lost video frames in a previous stream at this address. Video starts at the Wi-Fi pacing rate and probes up as the link stays clean to limit packet bursts without reducing the encoder bitrate. This memory expires after 24 hours and the host periodically tests the fast rate. Reset it in Devices after changing the network.");
             } else {
@@ -347,14 +350,19 @@ impl<P, A> Session<P, A> {
                     !confirmed,
                 );
             }
-            let mut pacing = self.automatic_pacing.lock().unwrap();
+            let (adaptive, adaptive_active) = {
+                let mut pacing = self.automatic_pacing.lock().unwrap();
+                if self.path_epoch.load(Ordering::Acquire) != path_epoch {
+                    return;
+                }
+                let adaptive = kind == LatchKind::Sustained
+                    && !host_only
+                    && self.activate_adaptive_pacing_locked(&mut pacing);
+                (adaptive, pacing.enabled())
+            };
             if self.path_epoch.load(Ordering::Acquire) != path_epoch {
                 return;
             }
-            let adaptive = kind == LatchKind::Sustained
-                && !host_only
-                && self.activate_adaptive_pacing_locked(&mut pacing);
-            let adaptive_active = pacing.enabled();
             if adaptive {
                 if confirmed && matches!(from, Some(LatchKind::Send | LatchKind::Sustained)) {
                     tracing::warn!(stream_id = %self.launch.id, reason, detail, "the client reported video loss after the host's send loss; handing packet pacing over to adaptive pacing");

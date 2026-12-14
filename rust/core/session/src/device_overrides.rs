@@ -53,8 +53,8 @@ pub fn for_device(app: &App, device: &str) -> App {
             .cloned()
             .unwrap_or_default();
         for (key, value) in own {
-            // No value of the block's own, as an app's "" or null preset: the app's stays.
-            if value.as_str() == Some("") || (key == stream_preset::SETTING && value.is_null()) {
+            // Empty strings and nulls mean "inherit the layer below", so keep the app's value.
+            if value.as_str() == Some("") || value.is_null() {
                 continue;
             }
             // The app's value under an earlier name of the key gives way too.
@@ -278,7 +278,7 @@ fn check_known_override(key: &str, raw: &str) -> Result<()> {
             }
         }
         "dd_manual_resolution" => {
-            let Some((w, h)) = trimmed.split_once('x') else {
+            let Some((w, h)) = trimmed.split_once(['x', 'X']) else {
                 bail!("dd_manual_resolution must be WIDTHxHEIGHT (for example 2560x1440)");
             };
             let (w, h) = (w.trim(), h.trim());
@@ -520,6 +520,7 @@ mod tests {
         )
         .unwrap();
         for ok in [
+            json!({"dd_manual_resolution": "2560X1440"}),
             json!({"frame_limiter_enable": "always"}),
             json!({"frame_limiter_enable": "off"}),
             json!({"frame_limiter_enable": true}),
@@ -603,6 +604,27 @@ mod tests {
         assert_eq!(
             client.extra["config_overrides"],
             json!({"stream_preset": "reference"})
+        );
+    }
+
+    #[test]
+    fn null_overrides_in_device_block_inherit_instead_of_erasing() {
+        let app = app(json!({
+            "config-overrides": {"max_bitrate": 50000, "fec_percentage": 25},
+            "device-overrides": {
+                "tv": {
+                    "config-overrides": {
+                        "max_bitrate": null,
+                        "packet_pacing": null,
+                        "fec_percentage": 15
+                    }
+                }
+            }
+        }));
+        let resolved = for_device(&app, "tv");
+        assert_eq!(
+            resolved.extra[CONFIG],
+            json!({"max_bitrate": 50000, "fec_percentage": 15})
         );
     }
 }

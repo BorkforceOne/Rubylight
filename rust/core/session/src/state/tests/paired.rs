@@ -636,3 +636,75 @@ fn property_tree_empty_lists_and_unreadable_certificates_load() {
     assert_eq!(phone.extra["config_overrides"], json!({}));
     assert_eq!(phone.extra["other"], "");
 }
+#[test]
+fn corrupt_state_copy_fallback_replaces_corrupt_file_so_saves_keep_working() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("state.json");
+    let backup = d.path().join("state.json.bad.1");
+    std::fs::write(&p, b"{corrupt").unwrap();
+    let default = PairedState::default_document();
+    quarantine_corrupt_file(&p, &backup, &default, |_, _| {
+        Err(std::io::Error::other("locked"))
+    })
+    .unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), b"{corrupt");
+    let mut state = PairedState::load(&p).unwrap();
+    let identity = crypto::Identity::generate().unwrap();
+    state
+        .add(
+            &p,
+            Client {
+                name: "Recovered".into(),
+                cert: identity.certificate.clone(),
+                uuid: "rec".into(),
+                perm: FIRST_DEVICE_PERMISSION,
+                enabled: true,
+                extra: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+    let der = state.clients[0].der().unwrap();
+    assert_eq!(state.client_by_certificate(&der).unwrap().uuid, "rec");
+
+    // Cache stays valid even after direct mutation of `clients`.
+    let id2 = crypto::Identity::generate().unwrap();
+    state.clients.push(Client {
+        name: "Direct".into(),
+        cert: id2.certificate.clone(),
+        uuid: "dir".into(),
+        perm: FIRST_DEVICE_PERMISSION,
+        enabled: true,
+        extra: BTreeMap::new(),
+    });
+    let der2 = state.clients[1].der().unwrap();
+    assert_eq!(state.client_by_certificate(&der2).unwrap().uuid, "dir");
+}
+
+#[test]
+fn cloned_paired_state_owns_independent_cert_cache() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("state.json");
+    let mut state = PairedState::load(&p).unwrap();
+    let id1 = crypto::Identity::generate().unwrap();
+    let id2 = crypto::Identity::generate().unwrap();
+    state
+        .add(
+            &p,
+            Client {
+                name: "One".into(),
+                cert: id1.certificate.clone(),
+                uuid: "one".into(),
+                perm: FIRST_DEVICE_PERMISSION,
+                enabled: true,
+                extra: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+    let mut cloned = state.clone();
+    cloned.clients[0].cert = id2.certificate.clone();
+    let der1 = state.clients[0].der().unwrap();
+    let der2 = cloned.clients[0].der().unwrap();
+    assert!(cloned.client_by_certificate(&der2).is_some());
+    assert_eq!(state.client_by_certificate(&der1).unwrap().uuid, "one");
+    assert!(state.client_by_certificate(&der2).is_none());
+}

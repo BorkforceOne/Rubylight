@@ -547,3 +547,41 @@ fn seeded_direct_program_tracks_immediately_without_tracking_launchers_or_premat
     assert_eq!(tracker.tracked.keys().copied().collect::<Vec<_>>(), [50]);
     assert_eq!(tracker.update(&[], |_| None), Tracked::Exited);
 }
+
+#[test]
+fn tracker_ignores_zero_start_time_and_older_children_from_pid_reuse() {
+    let mut tracker = Tracker::new(&[], r"C:\Games\Sample", std::time::Duration::ZERO);
+    tracker.seed(10, 500, r"C:\Games\Sample\game.exe");
+    let processes = [
+        Process {
+            pid: 10,
+            parent: 1,
+            started: 500,
+            name: "game.exe".into(),
+        },
+        Process {
+            pid: 11,
+            parent: 10,
+            started: 400, // older than parent -> PID reuse
+            name: "unrelated.exe".into(),
+        },
+        Process {
+            pid: 12,
+            parent: 10,
+            started: 0, // unreadable start time
+            name: "unreadable.exe".into(),
+        },
+        Process {
+            pid: 13,
+            parent: 10,
+            started: 600, // real child
+            name: "helper.exe".into(),
+        },
+    ];
+    assert_eq!(tracker.unchecked(&processes), [11, 13]);
+    assert_eq!(tracker.update(&processes, |_| None), Tracked::Running);
+    assert_eq!(
+        tracker.tracked.keys().copied().collect::<Vec<_>>(),
+        [10, 13]
+    );
+}

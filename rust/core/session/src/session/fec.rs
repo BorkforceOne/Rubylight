@@ -216,13 +216,14 @@ impl<P, A> Session<P, A> {
             let lost = u32::from(status.missing_before_highest);
             let sent_since = self.take_audio_redundancy_sent_packets();
             let received = sent_since.saturating_sub(lost).max(status_received);
-            let active =
-                self.audio_redundancy
-                    .lock()
-                    .unwrap()
-                    .report(Instant::now(), received, lost);
-            self.audio_redundancy_active
-                .store(active, Ordering::Relaxed);
+            let active = {
+                let mut redundancy = self.audio_redundancy.lock().unwrap();
+                let active = redundancy.report(Instant::now(), received, lost);
+                self.audio_redundancy_active
+                    .store(active, Ordering::Release);
+                active
+            };
+            let _ = active;
             let frame = status.frame;
             let period = self.stream_mode().period();
             self.link_status_parsed(&status, frame, block);
@@ -298,6 +299,7 @@ impl<P, A> Session<P, A> {
         maximum: u8,
     ) -> usize {
         use butterpollo_media_policy::extensions::FecChoice;
+        let _sync = self.fec_report_sync.lock().unwrap();
         let mut client = self.client_fec.lock().unwrap();
         *client = None;
         self.client_fec_on.store(false, Ordering::Release);
@@ -308,10 +310,13 @@ impl<P, A> Session<P, A> {
         self.fec_revision.fetch_add(1, Ordering::Release);
         if self.config.codec == 3 {
             drop(client);
+            *self.whole_payload_fec.lock().unwrap() = None;
+            drop(_sync);
             return self.configure_fec(recovery_floor);
         }
         if choice == FecChoice::Host {
             drop(client);
+            *self.whole_payload_fec.lock().unwrap() = None;
             // The host's own share, with the recovery floor kept apart:
             // ordinary frames take `base`, recovery frames at least the
             // configured share ([`Self::frame_fec_percent`]).
@@ -324,15 +329,25 @@ impl<P, A> Session<P, A> {
         // PyroWave returned above; a conventional codec's fallback share stops
         // at the budgeted 80, as [`Self::configure_fec`] caps it.
         let fallback = base.min(80) as u8;
+        let mut whole_init = None;
         let percent = match choice {
             FecChoice::Fixed(percent) => percent.min(maximum),
             _ => {
+                let now = Instant::now();
                 *client = Some(
                     butterpollo_media_policy::statistical_fec::StatisticalFec::new(
                         maximum,
                         fallback,
                         self.config.min_fec,
-                        Instant::now(),
+                        now,
+                    ),
+                );
+                whole_init = Some(
+                    butterpollo_media_policy::statistical_fec::StatisticalFec::new(
+                        maximum,
+                        fallback,
+                        self.config.min_fec,
+                        now,
                     ),
                 );
                 self.client_fec_on.store(true, Ordering::Release);
@@ -340,6 +355,8 @@ impl<P, A> Session<P, A> {
                 fallback
             }
         };
+        drop(client);
+        *self.whole_payload_fec.lock().unwrap() = whole_init;
         // A fixed client share is its own recovery floor, as before; a
         // statistical stream keeps the configured floor apart from its
         // ordinary-frame fallback (`base`).
@@ -409,6 +426,7 @@ impl<P, A> Session<P, A> {
     {
         let report = butterpollo_media_policy::statistical_fec::FecReport::decode(payload)
             .ok_or_else(|| format!("malformed ({} bytes)", payload.len()))?;
+        let _sync = self.fec_report_sync.lock().unwrap();
         let (first, pending) = {
             let mut client = self.client_fec.lock().unwrap();
             let Some(fec) = client.as_mut() else {
@@ -421,19 +439,29 @@ impl<P, A> Session<P, A> {
         // the previous estimate until they are in.
         let estimate =
             pending.map(butterpollo_media_policy::statistical_fec::PendingEstimate::build);
-        let mut client = self.client_fec.lock().unwrap();
-        let Some(fec) = client.as_mut() else {
-            // The stream left statistical FEC meanwhile.
-            return Ok((report, true));
-        };
-        if let Some(estimate) = estimate {
-            fec.install(estimate);
+        let whole_estimate =
+            pending.map(butterpollo_media_policy::statistical_fec::PendingEstimate::build);
+        {
+            let mut client = self.client_fec.lock().unwrap();
+            let Some(fec) = client.as_mut() else {
+                // The stream left statistical FEC meanwhile.
+                return Ok((report, true));
+            };
+            if let Some(estimate) = estimate {
+                fec.install(estimate);
+            }
+            let percent = fec.percent(now, self.typical_fec_shards());
+            self.fec_percent.store(percent as u32, Ordering::Release);
+        }
+        if let Some(whole) = self.whole_payload_fec.lock().unwrap().as_mut() {
+            let _ = whole.observe(now, &report);
+            if let Some(estimate) = whole_estimate {
+                whole.install(estimate);
+            }
         }
         *self.last_fec_report_at.lock().unwrap() = Some(now);
         self.fec_revision.fetch_add(1, Ordering::Release);
-        let percent = fec.percent(now, self.typical_fec_shards());
-        self.fec_percent.store(percent as u32, Ordering::Release);
-        drop(client);
+        drop(_sync);
         self.follow_fec_report(first);
         Ok((report, true))
     }
@@ -517,15 +545,15 @@ impl<P, A> Session<P, A> {
         {
             return Some(cached.limit);
         }
-        let client = self.client_fec.lock().unwrap();
-        let fec = client.as_ref()?;
+        let whole = self.whole_payload_fec.lock().unwrap();
+        let fec = whole.as_ref()?;
         let rev = self.fec_revision.load(Ordering::Acquire);
         // If loss is unset, zero, or timed out, percent(now, shards) is constant across
         // shard counts, so read it once and release the lock before searching.
         let loss = fec.loss();
         let shards = if !fresh || loss.is_none_or(|l| l <= 0.0) {
             let percent = fec.percent(now, 1).max(ceiling);
-            drop(client);
+            drop(whole);
             let upper = ((4 * 255) * 100 / (100 + percent)).clamp(1, 4 * 255);
             (1..=upper)
                 .rev()
@@ -537,7 +565,7 @@ impl<P, A> Session<P, A> {
         } else {
             let min_pct = fec.floor().max(ceiling);
             let upper = ((4 * 255) * 100 / (100 + min_pct)).clamp(1, 4 * 255);
-            let found = (1..=upper)
+            let shards = (1..=upper)
                 .rev()
                 .find(|&shards| {
                     let percent = fec.percent(now, shards).max(ceiling);
@@ -545,8 +573,8 @@ impl<P, A> Session<P, A> {
                         >= percent
                 })
                 .unwrap_or(1);
-            drop(client);
-            found
+            drop(whole);
+            shards
         };
         let limit = (shards * slice).saturating_sub(8);
         *self.whole_payload_cache.lock().unwrap() = Some(WholePayloadCache {
@@ -597,9 +625,10 @@ impl<P, A> Session<P, A> {
             return false;
         }
         let sent_since = self.take_audio_redundancy_sent_packets();
-        let active = self.audio_redundancy.lock().unwrap().tick(now, sent_since);
+        let mut redundancy = self.audio_redundancy.lock().unwrap();
+        let active = redundancy.tick(now, sent_since);
         self.audio_redundancy_active
-            .store(active, Ordering::Relaxed);
+            .store(active, Ordering::Release);
         active
     }
     /// Enables host-driven loss-adaptive video FEC for stock Moonlight clients
@@ -661,11 +690,19 @@ impl<P, A> Session<P, A> {
         if !self.client_fec_on.load(Ordering::Acquire) {
             return None;
         }
-        let mut client = self.client_fec.lock().unwrap();
-        let fec = client.as_mut()?;
-        // Reports that stopped hand the stream back to the host's percentage.
-        let percent = fec.percent(now, self.typical_fec_shards());
-        self.fec_percent.store(percent as u32, Ordering::Release);
-        fec.log_due(now, percent)
+        let log = {
+            let mut client = self.client_fec.lock().unwrap();
+            let fec = client.as_mut()?;
+            // Reports that stopped hand the stream back to the host's percentage.
+            let percent = fec.percent(now, self.typical_fec_shards());
+            self.fec_percent.store(percent as u32, Ordering::Release);
+            fec.log_due(now, percent)
+        };
+        let timed_out = self.last_fec_report_at.lock().unwrap().is_some_and(|at| {
+            now.saturating_duration_since(at)
+                > butterpollo_media_policy::statistical_fec::FEEDBACK_TIMEOUT
+        });
+        self.follow_fec_report(timed_out);
+        log
     }
 }

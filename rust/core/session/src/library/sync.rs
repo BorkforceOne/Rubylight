@@ -223,6 +223,18 @@ pub fn reconcile(
     reconcile_at(apps, games, settings, read, dismissed, now)
 }
 
+fn edited_outside(app: &Value) -> bool {
+    let Some(baseline) = app[LAUNCHER_COMMAND]
+        .as_str()
+        .filter(|command| !command.is_empty())
+    else {
+        return false;
+    };
+    let name_baseline = app[LAUNCHER_NAME].as_str().filter(|name| !name.is_empty());
+    app["cmd"].as_str().unwrap_or("") != baseline
+        || name_baseline.is_some_and(|base| base != app["name"].as_str().unwrap_or(""))
+}
+
 /// [`reconcile`] at `now` (Unix seconds), which the recent games are counted back from.
 pub fn reconcile_at(
     apps: &mut Vec<Value>,
@@ -233,6 +245,20 @@ pub fn reconcile_at(
     now: u64,
 ) -> SyncChange {
     let mut change = SyncChange::default();
+    // Preserve externally edited apps before uninstall/recent/exclusion filters can drop them.
+    for app in apps.iter_mut() {
+        if !synced_by(app, "launcher") {
+            continue;
+        }
+        if source_of(app).is_none_or(|source| !read.contains(&source)) {
+            continue;
+        }
+        if edited_outside(app) {
+            let before = app.clone();
+            hand_over(app, "launcher");
+            change.handed_over += usize::from(*app != before);
+        }
+    }
     let installed: HashSet<(Source, &str)> = games
         .iter()
         .map(|game| (game.source, game.id.as_str()))
@@ -308,28 +334,23 @@ pub fn reconcile_at(
         let Some(game) = fresh_games.get(&(source, id)) else {
             continue;
         };
-        let Some(baseline) = app[LAUNCHER_COMMAND]
+        if app[LAUNCHER_COMMAND]
             .as_str()
-            .filter(|command| !command.is_empty())
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        let name_baseline = app[LAUNCHER_NAME]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned);
-        let name = app["name"].as_str().unwrap_or("").to_owned();
-        if app["cmd"].as_str().unwrap_or("") != baseline.as_str()
-            || name_baseline
-                .as_deref()
-                .is_some_and(|base| base != name.as_str())
+            .is_none_or(|command| command.is_empty())
         {
+            continue;
+        }
+        if edited_outside(app) {
             let before = app.clone();
             hand_over(app, "launcher");
             change.handed_over += usize::from(*app != before);
             continue;
         }
+        let name_baseline = app[LAUNCHER_NAME]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        let name = app["name"].as_str().unwrap_or("").to_owned();
         let Ok(fresh) = game.app() else {
             continue;
         };

@@ -602,3 +602,39 @@ fn the_fullscreen_entry_due_check_agrees_with_the_entry_step_it_skips() {
     let apps: Vec<crate::state::App> = values.iter().cloned().map(app).collect();
     assert!(!fullscreen_entry_due(&apps, true));
 }
+
+#[test]
+fn renamed_playnite_app_is_handed_over_before_uninstalled_pruning() {
+    let now = 100 * 86400;
+    let mut settings = Settings::from_config(&Config::default());
+    settings.sync_all_installed = true;
+    settings.remove_uninstalled = true;
+    let g = game("dd", "Renamed", Some(now));
+    let mut apps = vec![];
+    assert!(reconcile(
+        &mut apps,
+        std::slice::from_ref(&g),
+        &settings,
+        now,
+        &Artwork::new(),
+        true,
+        &[],
+    ));
+    apps[0]["name"] = json!("User Renamed");
+    let uninstalled = Game {
+        installed: false,
+        ..g
+    };
+    assert!(reconcile(
+        &mut apps,
+        &[uninstalled],
+        &settings,
+        now,
+        &Artwork::new(),
+        true,
+        &[],
+    ));
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0]["name"], "User Renamed");
+    assert_eq!(apps[0].get("synced-by"), None);
+}

@@ -443,6 +443,14 @@ pub fn reconcile(
                 .or_insert(Some(*game));
         }
     }
+    // Hand over any owned app renamed outside the console before uninstalled/recent pruning
+    // drops it.
+    for app in apps.iter_mut() {
+        let name_baseline = field(app, PLAYNITE_NAME);
+        if owned(app) && !name_baseline.is_empty() && field(app, "name") != name_baseline {
+            library::hand_over(app, "playnite");
+        }
+    }
     let mut matched = HashSet::new();
     for app in apps.iter_mut() {
         let id = field(app, "playnite-id").to_owned();

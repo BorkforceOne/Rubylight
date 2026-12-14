@@ -15,6 +15,7 @@ use cache::SIGN_INS;
 pub(super) use cache::SignIns;
 pub(super) use cache::{BASIC_CACHE, BasicCache};
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -243,6 +244,14 @@ pub(crate) async fn authenticated(
     false
 }
 
+struct CachedTokens {
+    raw: Value,
+    compiled: Arc<auth::CompiledTokens>,
+}
+
+static TOKEN_CATALOG_CACHE: OnceLock<Vec<auth::Scope>> = OnceLock::new();
+static TOKEN_CACHE: Mutex<Vec<CachedTokens>> = Mutex::new(Vec::new());
+
 pub(super) fn token_authenticated(
     h: &Shared,
     headers: &HeaderMap,
@@ -257,26 +266,42 @@ pub(super) fn token_authenticated(
         return false;
     };
     let credentials = h.credentials.read().unwrap();
-    let Some(credentials) = credentials.as_ref() else {
+    let Some(username) = credentials.as_ref().map(|c| c.username.clone()) else {
         return false;
     };
+    drop(credentials);
     // A token reaches only what the catalogue offers now: a scope saved before its route left the
     // catalogue (`/api/password` and `/api/browse` did) no longer works.
-    let catalog = super::token_catalog();
-    auth::read(&h.aliases.lock().unwrap()).is_ok_and(|mut tokens| {
-        for token in &mut tokens {
-            token.scopes.retain_mut(|scope| {
-                catalog
-                    .iter()
-                    .find(|offered| offered.path == scope.path)
-                    .is_some_and(|offered| {
-                        scope.methods.retain(|m| offered.methods.contains(m));
-                        !scope.methods.is_empty()
-                    })
-            });
+    let catalog = TOKEN_CATALOG_CACHE.get_or_init(super::token_catalog);
+    let compiled = {
+        let aliases = h.aliases.lock().unwrap();
+        let raw = &aliases["root"]["api_tokens"];
+        if raw.is_null() || raw == "" {
+            return false;
         }
-        auth::permits(&tokens, secret, &credentials.username, path, method)
-    })
+        let cache = TOKEN_CACHE.lock().unwrap();
+        if let Some(entry) = cache.iter().find(|entry| entry.raw == *raw) {
+            Arc::clone(&entry.compiled)
+        } else {
+            let Ok(tokens) = auth::read(&aliases) else {
+                return false;
+            };
+            let snapshot = raw.clone();
+            drop(aliases);
+            drop(cache);
+            let compiled = Arc::new(auth::CompiledTokens::new(&tokens, catalog));
+            let mut cache = TOKEN_CACHE.lock().unwrap();
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push(CachedTokens {
+                raw: snapshot,
+                compiled: Arc::clone(&compiled),
+            });
+            compiled
+        }
+    };
+    compiled.permits(secret, &username, path, method)
 }
 
 /// A state-changing request with Basic credentials needs no CSRF token

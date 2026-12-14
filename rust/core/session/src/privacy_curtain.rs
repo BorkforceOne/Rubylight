@@ -210,10 +210,14 @@ pub struct MonitorRect {
 
 impl MonitorRect {
     pub fn matches_output(&self, output: &str) -> bool {
-        let output = output.trim();
-        !output.is_empty()
-            && (self.display_name.eq_ignore_ascii_case(output)
-                || self.device_id.eq_ignore_ascii_case(output))
+        output
+            .split('\n')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .any(|part| {
+                self.display_name.eq_ignore_ascii_case(part)
+                    || self.device_id.eq_ignore_ascii_case(part)
+            })
     }
 }
 
@@ -318,6 +322,19 @@ fn mode_rank(mode: PrivacyCurtainMode) -> u8 {
     }
 }
 
+fn collect_captured_outputs(sessions: &BTreeMap<String, StreamEntry>) -> Option<String> {
+    let outputs: std::collections::BTreeSet<&str> = sessions
+        .values()
+        .filter_map(|s| s.captured_output.as_deref().map(str::trim))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if outputs.is_empty() {
+        None
+    } else {
+        Some(outputs.into_iter().collect::<Vec<_>>().join("\n"))
+    }
+}
+
 impl CurtainState {
     pub fn active_session_count(&self) -> usize {
         self.sessions.len()
@@ -395,10 +412,7 @@ impl CurtainState {
             return DesiredCurtain {
                 mode: PrivacyCurtainMode::Off,
                 image_path: None,
-                captured_output: self
-                    .sessions
-                    .values()
-                    .find_map(|s| s.captured_output.clone()),
+                captured_output: collect_captured_outputs(&self.sessions),
                 active: false,
                 emergency_dismissed: true,
             };
@@ -410,14 +424,27 @@ impl CurtainState {
             .max_by_key(|m| mode_rank(*m))
             .unwrap_or(PrivacyCurtainMode::Off);
         let mode = self.override_mode.unwrap_or(configured_mode);
-        let image_path = self.sessions.values().find_map(|s| {
+        let non_empty_path = |s: &StreamEntry| {
             let trimmed = s.image_path.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
-        });
-        let captured_output = self
-            .sessions
-            .values()
-            .find_map(|s| s.captured_output.clone());
+        };
+        let image_path = if mode == PrivacyCurtainMode::Off {
+            None
+        } else {
+            self.sessions
+                .values()
+                .filter(|s| s.mode == mode)
+                .find_map(non_empty_path)
+                .or_else(|| {
+                    self.override_mode.and_then(|_| {
+                        self.sessions
+                            .values()
+                            .filter(|s| s.mode != PrivacyCurtainMode::Off)
+                            .find_map(non_empty_path)
+                    })
+                })
+        };
+        let captured_output = collect_captured_outputs(&self.sessions);
         DesiredCurtain {
             mode,
             image_path,
@@ -592,6 +619,65 @@ mod tests {
         assert!(!d.active);
         assert_eq!(d.mode, PrivacyCurtainMode::Off);
         assert!(!d.emergency_dismissed);
+    }
+
+    #[test]
+    fn multi_session_curtain_excludes_all_captured_outputs_and_ignores_off_session_image() {
+        let mut state = CurtainState::default();
+        // Session s1 has mode Off but left an image_path configured; s2 is Blank on DISPLAY1.
+        let _ = state.begin_stream(
+            "s1",
+            PrivacyCurtainMode::Off,
+            r"C:\off-only.png",
+            Some(r"\\.\DISPLAY2".into()),
+        );
+        let d = state.begin_stream(
+            "s2",
+            PrivacyCurtainMode::Blank,
+            "",
+            Some(r"\\.\DISPLAY1".into()),
+        );
+        assert_eq!(d.mode, PrivacyCurtainMode::Blank);
+        assert_eq!(d.image_path, None);
+
+        // Both concurrent captured displays are excluded when selecting physical monitors.
+        let monitors = vec![
+            MonitorRect {
+                device_id: "{1}".into(),
+                display_name: r"\\.\DISPLAY1".into(),
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                is_virtual: false,
+            },
+            MonitorRect {
+                device_id: "{2}".into(),
+                display_name: r"\\.\DISPLAY2".into(),
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                is_virtual: false,
+            },
+            MonitorRect {
+                device_id: "{3}".into(),
+                display_name: r"\\.\DISPLAY3".into(),
+                x: 3840,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                is_virtual: false,
+            },
+        ];
+        let targets = select_target_monitors(&monitors, d.captured_output.as_deref(), false);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].display_name, r"\\.\DISPLAY3");
+
+        // Adding a Poster session picks the Poster session's image_path rather than s1's Off image.
+        let d = state.begin_stream("s3", PrivacyCurtainMode::Poster, r"C:\poster.png", None);
+        assert_eq!(d.mode, PrivacyCurtainMode::Poster);
+        assert_eq!(d.image_path.as_deref(), Some(r"C:\poster.png"));
     }
 
     #[test]

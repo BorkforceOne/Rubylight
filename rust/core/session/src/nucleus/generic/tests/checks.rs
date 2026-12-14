@@ -205,6 +205,18 @@ fn a_network_share_or_windows_own_program_is_refused_before_it_opens() {
         r"C:\Windows\notepad.exe is part of Windows, not a game"
     );
     assert!(refused_path(r"\\?\c:\windows\System32\mspaint.exe", windows).is_some());
+    // Traversal, duplicate separators, verbatim .., and relative paths cannot bypass the checks.
+    assert!(refused_path(r"C:\Games\..\Windows\System32\cmd.exe", windows).is_some());
+    assert!(refused_path(r"C:\\Windows\\notepad.exe", windows).is_some());
+    assert!(refused_path(r"\\?\C:\Games\..\Windows\notepad.exe", windows).is_some());
+    assert!(refused_path(r"relative\game.exe", windows).is_some());
+    assert!(refused_path(r"C:relative.exe", windows).is_some());
+    assert_eq!(
+        on_this_pc(r"C:\\Games\.\Ice\..\Ice\Ice.exe"),
+        Some(r"C:\Games\Ice\Ice.exe".into())
+    );
+    assert_eq!(on_this_pc(r"relative\game.exe"), None);
+    assert_eq!(on_this_pc(r"C:relative.exe"), None);
     // The user's own folders and other drives are fine.
     for game in [
         r"C:\Users\Player\Games\Ice\Ice.exe",

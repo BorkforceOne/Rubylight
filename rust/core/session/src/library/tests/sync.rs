@@ -240,10 +240,23 @@ fn battlenet_play_history_and_epic_box_art_are_read_from_the_launchers_files() {
         {"namespace": "evil", "id": "3", "keyImages": [
             {"type": "DieselGameBoxTall", "url": "https://user@cdn1.epicgames.com/x.jpg"}]},
         {"namespace": "none", "id": "4"},
+        null,
+        123,
+        {"namespace": "null-images", "id": "5", "keyImages": null},
+        {"namespace": "bad-images", "id": "6", "keyImages": "not-an-array"},
+        {"namespace": "mixed", "id": "7", "keyImages": [
+            null,
+            123,
+            "str",
+            [1],
+            {"type": 9, "url": null},
+            {"type": "DieselGameBoxTall", "url": "https://cdn1.epicgames.com/mixed.jpg"}
+        ]},
     ]);
     let encoded = base64_for_test(items.to_string().as_bytes());
     let covers = epic_covers(encoded.as_bytes()).unwrap();
-    assert_eq!(covers.len(), 2, "{covers:?}");
+    assert_eq!(covers.len(), 3, "{covers:?}");
+    assert_eq!(covers["mixed:7"], "https://cdn1.epicgames.com/mixed.jpg");
     let game = epic_game();
     let key = epic_cover_key(&game.id).unwrap();
     assert_eq!(key, "namespace-1:item-2");
@@ -629,4 +642,24 @@ fn a_handed_over_app_loses_its_stamp_and_the_launcher_sync_leaves_it() {
     assert!(!reconcile(&mut theirs, &[], &settings, &Source::ALL, &[]).changed());
     assert_eq!(theirs.len(), 1);
     assert_eq!(dismissal_keys(&theirs[0]), ["ubisoft:13504"]);
+}
+
+#[test]
+fn externally_edited_launcher_app_is_handed_over_even_if_uninstalled_or_aged_out() {
+    let mut settings = Settings::default();
+    settings
+        .sources
+        .get_mut(&Source::Ubisoft)
+        .unwrap()
+        .remove_uninstalled = true;
+    let games = vec![mirage()];
+    let mut apps = vec![];
+    reconcile(&mut apps, &games, &settings, &Source::ALL, &[]);
+    apps[0]["cmd"] = json!("D:/Custom/custom_launcher.exe");
+    let change = reconcile(&mut apps, &[], &settings, &Source::ALL, &[]);
+    assert_eq!(change.handed_over, 1);
+    assert_eq!(change.removed, 0);
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].get(SYNCED_BY), None);
+    assert_eq!(apps[0][MANAGED], "manual");
 }

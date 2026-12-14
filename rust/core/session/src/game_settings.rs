@@ -657,10 +657,10 @@ impl Store {
                         tracing::warn!(
                             key = %written,
                             error = %format!("{error:#}"),
-                            "reading modified registry key failed during manual release; restoring PC original anyway"
+                            "reading modified game settings file failed during manual release; restoring PC original anyway"
                         );
                         report.warnings.push(format!(
-                            "{written} could not be read when {who} was put back ({error:#}), so the saved copy stays as it was; the PC's own registry key is put back"
+                            "{written} could not be read when {who} was put back ({error:#}), so the saved copy stays as it was; the PC's own file is put back"
                         ));
                     }
                     Err(error) => {
@@ -714,10 +714,10 @@ impl Store {
                         tracing::warn!(
                             key = %written,
                             error = %format!("{error:#}"),
-                            "reading modified registry key failed during manual release; restoring PC original anyway"
+                            "reading modified game settings file failed during manual release; restoring PC original anyway"
                         );
                         report.warnings.push(format!(
-                            "{written} could not be read when {who} was put back ({error:#}), so the saved copy stays as it was; the PC's own registry key is put back"
+                            "{written} could not be read when {who} was put back ({error:#}), so the saved copy stays as it was; the PC's own file is put back"
                         ));
                     }
                     Err(error) => {
@@ -871,7 +871,20 @@ impl Store {
                     out.write_all(bytes)?;
                     out.sync_all()?;
                     drop(out);
-                    std::fs::hard_link(&temporary, path)
+                    match std::fs::hard_link(&temporary, path) {
+                        Ok(()) => Ok(()),
+                        Err(error)
+                            if std::fs::symlink_metadata(path).is_err()
+                                && (matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::Unsupported
+                                        | std::io::ErrorKind::PermissionDenied
+                                ) || matches!(error.raw_os_error(), Some(1 | 50))) =>
+                        {
+                            std::fs::rename(&temporary, path)
+                        }
+                        Err(error) => Err(error),
+                    }
                 })();
                 let _ = std::fs::remove_file(&temporary);
                 result
@@ -957,3 +970,17 @@ fn read_store(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod write_game_tests {
+    use super::*;
+
+    #[test]
+    fn write_game_creates_missing_file_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&dir.path().join("store"), game_files::as_host);
+        let target = dir.path().join("game.ini");
+        store.write_game(&target, b"fps=120\n").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"fps=120\n");
+    }
+}

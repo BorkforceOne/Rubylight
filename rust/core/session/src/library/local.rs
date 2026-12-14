@@ -1,5 +1,5 @@
 //! Local game folder executable heuristics and final library scan deduplication.
-use super::{Game, Launch, Source, folder_key, name_key, within};
+use super::{Game, Launch, Source, folder_key, name_key};
 use std::path::{Component, Path, PathBuf};
 
 /// A program below a game folder: its path relative to the folder, and its size.
@@ -176,13 +176,23 @@ pub fn finish(mut games: Vec<Game>) -> Vec<Game> {
     let launcher_folders: Vec<String> = games
         .iter()
         .filter(|game| game.source != Source::Local)
-        .map(|game| game.install_dir.clone())
+        .map(|game| folder_key(&game.install_dir))
+        .filter(|folder| !folder.is_empty() && !folder.split('\\').any(|part| part == ".."))
         .collect();
     games.retain(|game| {
-        game.source != Source::Local
-            || !launcher_folders
-                .iter()
-                .any(|folder| within(folder, &game.install_dir))
+        if game.source != Source::Local {
+            return true;
+        }
+        let dir = folder_key(&game.install_dir);
+        if dir.is_empty() || dir.split('\\').any(|part| part == "..") {
+            return true;
+        }
+        !launcher_folders.iter().any(|folder| {
+            folder == &dir
+                || folder
+                    .strip_prefix(&dir)
+                    .is_some_and(|rest| rest.starts_with('\\'))
+        })
     });
     games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.source, game.id.clone()));
     games

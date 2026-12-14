@@ -747,3 +747,60 @@ fn streaming_inspect_reader_matches_summarize_and_rejects_tampered_cover() {
     );
     assert!(err.contains("changed or damaged"), "{err}");
 }
+
+#[test]
+fn non_secret_restore_strips_injected_secret_keys_and_apply_staged_streams_assets() {
+    let source = profile();
+    let target = profile();
+    write(&target.path().join(CONFIG), "encoder=nvenc\n");
+    let plain = backup(source.path(), false);
+    // Craft a `secrets: false` archive whose stored `sunshine.conf` actually injects a secret key.
+    let crafted = tampered(
+        &plain,
+        |files, _| {
+            files.insert(
+                CONFIG.into(),
+                b"encoder=amf\nsteamgriddb_api_key=injected-secret\n".to_vec(),
+            );
+        },
+        true,
+    );
+    assert!(
+        read(Cursor::new(&crafted))
+            .unwrap()
+            .config()
+            .values
+            .contains_key("steamgriddb_api_key")
+    );
+    let backups_dir = target.path().join(BACKUPS);
+    std::fs::create_dir_all(&backups_dir).unwrap();
+    std::fs::write(backups_dir.join(STAGED), &crafted).unwrap();
+
+    assert!(apply_staged(target.path(), String::new).unwrap());
+    let restored = Config::load(&target.path().join(CONFIG)).unwrap();
+    assert_eq!(restored.get("encoder", ""), "amf");
+    assert!(!restored.values.contains_key("steamgriddb_api_key"));
+    assert_eq!(
+        std::fs::read(target.path().join("covers/u1.png")).unwrap(),
+        b"png"
+    );
+}
+
+#[test]
+fn apply_staged_with_secrets_restores_tls_credentials() {
+    let source = profile();
+    let target = profile();
+    write(&target.path().join(CERTIFICATE), "target-cert");
+    write(&target.path().join(KEY), "target-key");
+    let bytes = backup(source.path(), true);
+    let backups_dir = target.path().join(BACKUPS);
+    std::fs::create_dir_all(&backups_dir).unwrap();
+    std::fs::write(backups_dir.join(STAGED), &bytes).unwrap();
+
+    assert!(apply_staged(target.path(), String::new).unwrap());
+    assert_eq!(
+        std::fs::read(target.path().join(CERTIFICATE)).unwrap(),
+        b"cert"
+    );
+    assert_eq!(std::fs::read(target.path().join(KEY)).unwrap(), b"key");
+}

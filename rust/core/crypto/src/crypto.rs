@@ -37,14 +37,36 @@ pub fn legacy_hash(input: &[u8]) -> String {
     digest.reverse();
     hex::encode_upper(digest)
 }
+/// Decode a 64-character hex SHA-256 string (case-insensitive) into 32 bytes.
+pub fn decode_hash_hex(hex_str: &str) -> Option<[u8; 32]> {
+    let bytes = hex_str.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let nibble = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let mut out = [0u8; 32];
+    for (slot, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Some(out)
+}
+/// Constant-time check whether a precomputed `digest` matches `stored` (or its reversed legacy form).
+pub fn digest_matches(digest: &[u8; 32], stored: &str) -> bool {
+    let Some(stored_bytes) = decode_hash_hex(stored) else {
+        return false;
+    };
+    let mut legacy = *digest;
+    legacy.reverse();
+    equal(&stored_bytes, digest) | equal(&stored_bytes, &legacy)
+}
 /// Accept previous C++ state and credentials written by early Rust candidates.
 pub fn matches_hash(input: &[u8], stored: &str) -> bool {
-    let mut digest = hash(input);
-    let forward = hex::encode(digest);
-    digest.reverse();
-    let legacy = hex::encode(digest);
-    let stored = stored.to_ascii_lowercase();
-    equal(stored.as_bytes(), forward.as_bytes()) | equal(stored.as_bytes(), legacy.as_bytes())
+    digest_matches(&hash(input), stored)
 }
 pub fn pin_key(salt: &[u8; 16], pin: &str) -> [u8; 16] {
     let mut b = salt.to_vec();
@@ -117,10 +139,14 @@ impl PacketSealer {
     }
     #[inline]
     pub fn seal(&self, nonce: &[u8; 12], bytes: &mut [u8]) -> Result<[u8; 16]> {
+        self.seal_aad(nonce, &[], bytes)
+    }
+    #[inline]
+    pub fn seal_aad(&self, nonce: &[u8; 12], aad: &[u8], bytes: &mut [u8]) -> Result<[u8; 16]> {
         self.0
             .seal_in_place_separate_tag(
                 ring::aead::Nonce::assume_unique_for_key(*nonce),
-                ring::aead::Aad::empty(),
+                ring::aead::Aad::from(aad),
                 bytes,
             )
             .map(|tag| tag.as_ref().try_into().unwrap())
@@ -754,5 +780,29 @@ mod tests {
 
         assert_eq!(ring_tag, wire_tag);
         assert_eq!(ring_buf, wire_buf);
+    }
+
+    #[test]
+    fn matches_hash_and_packet_sealer_aad_work_with_legacy_and_forward_hex() {
+        let input = b"secret-api-token";
+        let digest = hash(input);
+        let forward_lower = hex::encode(digest);
+        let forward_upper = hex::encode_upper(digest);
+        let legacy = legacy_hash(input);
+        assert!(matches_hash(input, &forward_lower));
+        assert!(matches_hash(input, &forward_upper));
+        assert!(matches_hash(input, &legacy));
+        assert!(!matches_hash(b"wrong", &forward_lower));
+        assert!(!matches_hash(input, "short"));
+        assert!(!matches_hash(input, &"z".repeat(64)));
+
+        let key = [0x42u8; 16];
+        let nonce = [0x11u8; 12];
+        let aad = b"roam-hdr";
+        let mut buf = *b"hello-world-roam";
+        let sealer = PacketSealer::new(&key);
+        let tag = sealer.seal_aad(&nonce, aad, &mut buf).unwrap();
+        assert!(sealer.open_aad(&nonce, aad, &tag, &mut buf));
+        assert_eq!(&buf, b"hello-world-roam");
     }
 }

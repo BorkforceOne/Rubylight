@@ -55,7 +55,10 @@ pub(super) fn strip_comment(line: &str) -> String {
         match c {
             '\\' if quote => escaped = true,
             '"' => quote = !quote,
-            '#' if !quote && cut.is_none() => cut = Some(i),
+            '#' if !quote => {
+                cut = Some(i);
+                break;
+            }
             _ => {}
         }
     }
@@ -64,7 +67,17 @@ pub(super) fn strip_comment(line: &str) -> String {
 }
 /// Net bracket depth of a line, ignoring brackets in balanced quotes.
 pub(super) fn bracket_depth(line: &str) -> i32 {
-    let balanced = line.matches('"').count().is_multiple_of(2);
+    let mut balanced = true;
+    let mut esc = false;
+    for c in line.chars() {
+        if esc {
+            esc = false;
+        } else if c == '\\' && !balanced {
+            esc = true;
+        } else if c == '"' {
+            balanced = !balanced;
+        }
+    }
     let (mut depth, mut quote, mut escaped) = (0, false, false);
     for c in line.chars() {
         if escaped {

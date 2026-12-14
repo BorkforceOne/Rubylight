@@ -4,7 +4,38 @@ use super::{ENTRIES, Failure, LINK, Outcome, PARTIAL, Writer, guard, manifest, s
 use butterpollo_session::neural::{
     self, LEGACY_MANIFEST, Manifest, Mode, Now, Occupant, SETTINGS, in_the_way,
 };
-use std::{os::windows::fs::MetadataExt, path::Path};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    os::windows::fs::MetadataExt,
+    path::Path,
+};
+
+const MAX_VULKAN_EXE_SCAN: u64 = 16 * 1024 * 1024;
+
+fn is_vulkan_only_exe(exe: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(exe) else {
+        return false;
+    };
+    if let Ok(dlls) = butterpollo_session::nucleus::imports::imported_dlls(&mut file) {
+        if dlls
+            .iter()
+            .any(|dll| matches!(dll.as_str(), "dxgi.dll" | "d3d11.dll" | "d3d12.dll"))
+        {
+            return false;
+        }
+        if dlls.iter().any(|dll| dll == "vulkan-1.dll") {
+            return true;
+        }
+    }
+    if file.seek(SeekFrom::Start(0)).is_err() {
+        return false;
+    }
+    let mut program = Vec::new();
+    file.take(MAX_VULKAN_EXE_SCAN)
+        .read_to_end(&mut program)
+        .is_ok()
+        && neural::vulkan_only(&program)
+}
 
 /// What has `name` beside the game's .exe.
 fn occupant(folder: &Path, name: &str, manifest: Option<&Manifest>) -> Occupant {
@@ -362,7 +393,7 @@ pub(super) fn layout(
         },
         None => Vec::new(),
     };
-    let vulkan = std::fs::read(exe).is_ok_and(|program| neural::vulkan_only(&program));
+    let vulkan = is_vulkan_only_exe(exe);
     let proxy = neural::proxy(vulkan, |name| {
         if gone.has(name) {
             Occupant::Free

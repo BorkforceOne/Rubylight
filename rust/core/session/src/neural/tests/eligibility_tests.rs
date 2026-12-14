@@ -76,6 +76,10 @@ fn a_vulkan_game_and_an_optiscaler_with_providers_are_told_by_their_bytes() {
         &[b"vulkan-1.dll ".as_slice(), &wide("DXGI.dll")].concat()
     ));
     assert!(!vulkan_only(b"d3d11.dll"));
+    assert!(!vulkan_only(
+        &[&wide("vulkan-1.dll"), b" ".as_slice(), &wide("D3D12.DLL")].concat()
+    ));
+    assert!(!vulkan_only(b"dxgi.dll vulkan-1.dll"));
     assert!(custom_providers(
         b"..LoadLibraries Custom DLSSG {} initialized.."
     ));

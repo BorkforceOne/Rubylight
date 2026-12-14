@@ -59,26 +59,48 @@ pub fn proxy(
         })
 }
 
-/// Whether a program's bytes name `name` (ASCII lower-case) in ASCII or
-/// UTF-16, whatever its case.
-fn names(bytes: &[u8], name: &str) -> bool {
-    let wide: Vec<u8> = name.bytes().flat_map(|b| [b, 0]).collect();
-    let matches = |needle: &[u8]| {
-        bytes
-            .windows(needle.len())
-            .any(|window| window.eq_ignore_ascii_case(needle))
-    };
-    matches(name.as_bytes()) || matches(&wide)
+/// Whether `slice` starts with ASCII or UTF-16LE `lower_ascii` (ASCII lowercase).
+fn starts_ascii_or_wide(slice: &[u8], lower_ascii: &[u8]) -> bool {
+    if slice
+        .get(..lower_ascii.len())
+        .is_some_and(|w| w.eq_ignore_ascii_case(lower_ascii))
+    {
+        return true;
+    }
+    slice.get(..lower_ascii.len() * 2).is_some_and(|w| {
+        w.as_chunks::<2>()
+            .0
+            .iter()
+            .zip(lower_ascii)
+            .all(|([lo, hi], &b)| *hi == 0 && lo.eq_ignore_ascii_case(&b))
+    })
 }
 
 /// Whether a game's program uses Vulkan and never DXGI: it names
 /// vulkan-1.dll and none of dxgi.dll, d3d11.dll and d3d12.dll, as the
 /// release's installer tells them.
 pub fn vulkan_only(program: &[u8]) -> bool {
-    names(program, "vulkan-1.dll")
-        && !["dxgi.dll", "d3d11.dll", "d3d12.dll"]
-            .iter()
-            .any(|name| names(program, name))
+    let mut found_vulkan = false;
+    for (i, &b) in program.iter().enumerate() {
+        match b {
+            b'v' | b'V' => {
+                if !found_vulkan && starts_ascii_or_wide(&program[i..], b"vulkan-1.dll") {
+                    found_vulkan = true;
+                }
+            }
+            b'd' | b'D' => {
+                let tail = &program[i..];
+                if starts_ascii_or_wide(tail, b"dxgi.dll")
+                    || starts_ascii_or_wide(tail, b"d3d11.dll")
+                    || starts_ascii_or_wide(tail, b"d3d12.dll")
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    found_vulkan
 }
 
 /// Whether an OptiScaler DLL can load a frame generation provider from its

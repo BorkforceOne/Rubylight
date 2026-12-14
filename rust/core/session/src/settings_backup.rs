@@ -541,11 +541,13 @@ pub fn verify<R: Read + Seek>(reader: R) -> Result<Manifest> {
 }
 
 impl Archive {
+    #[cfg(test)]
     fn config(&self) -> Config {
         // Checked by `read`.
         Config::parse(std::str::from_utf8(&self.files[CONFIG]).unwrap_or_default())
             .unwrap_or_default()
     }
+    #[cfg(test)]
     fn json(&self, name: &str) -> Option<Value> {
         serde_json::from_slice(self.files.get(name)?).ok()
     }
