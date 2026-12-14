@@ -171,12 +171,16 @@ impl Streams {
         let Some(open) = self.open.as_mut() else {
             return Ok(());
         };
+        if shared.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         open.payload_bytes += bytes.len();
         if !open.failed {
             let payload_bytes = open.payload_bytes;
             let (start, wire, wire_frame) = (&open.start, &open.wire, open.wire_frame);
             // The blocks built before this unit are the ones that left before the last.
             let early_blocks = open.frame.blocks_built();
+            let mut stopped = false;
             let mut fatal = None;
             let pushed = open.frame.push_blocks(
                 packetizer,
@@ -184,6 +188,13 @@ impl Streams {
                 last,
                 &mut self.shards,
                 |shards, filled, block| {
+                    if shared.stop.load(Ordering::Acquire) {
+                        stopped = true;
+                        anyhow::bail!("video sender stopped");
+                    }
+                    if fatal.is_some() {
+                        anyhow::bail!("video sender enqueue aborted");
+                    }
                     // Swap the whole PacketBlock with a recycled one in O(1)
                     // instead of swapping every shard individually.
                     let recycled = shared.state.lock().unwrap().take_block();
@@ -224,10 +235,18 @@ impl Streams {
                     };
                     if let Err(error) = shared.enqueue(prepared) {
                         fatal = Some(error);
+                        anyhow::bail!("video sender enqueue failed");
+                    }
+                    if shared.stop.load(Ordering::Acquire) {
+                        stopped = true;
+                        anyhow::bail!("video sender stopped");
                     }
                     Ok(())
                 },
             );
+            if stopped {
+                return Ok(());
+            }
             if let Some(error) = fatal {
                 return Err(error);
             }

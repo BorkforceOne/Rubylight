@@ -73,12 +73,14 @@ fn a_keyframe_waiting_for_the_sender_also_blocks_the_next_claim() {
         sending_keyframe: false,
         ready: None,
         transmitting: false,
+        transmitting_frame: None,
         transmitting_keyframe: false,
         transmitting_remaining: None,
         recovery_lead: None,
         recycled: Vec::new(),
         streaming: false,
         whole_open: false,
+        whole_open_frame: None,
         next_wire_frame: 1,
         skipped: 0,
         error: None,
@@ -148,6 +150,7 @@ fn recovery_progress_opens_one_slot_without_changing_order_or_skipping_a_frame()
         state.sending = false;
         state.sending_keyframe = false;
         state.transmitting = true;
+        state.transmitting_frame = Some(1);
         state.transmitting_keyframe = true;
     }
     let lead = Some(Duration::from_millis(4));
@@ -207,6 +210,7 @@ fn recovery_progress_wakes_capacity_wait_before_the_keyframe_finishes() {
         state.sending = false;
         state.sending_keyframe = false;
         state.transmitting = true;
+        state.transmitting_frame = Some(1);
         state.transmitting_keyframe = true;
     }
     thread::scope(|scope| {

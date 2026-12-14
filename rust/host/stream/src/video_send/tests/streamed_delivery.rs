@@ -689,3 +689,162 @@ fn an_open_streamed_frame_counts_toward_the_claim_backlog_only() {
     assert!(!timeout.timed_out());
     assert_eq!(state.claim_backlog(None).unwrap(), 0);
 }
+
+/// Regression (HSM-02): when `Slot::enqueue` fails (fatal sender error) or
+/// `slot.stop` is set, `Streams::unit` aborts remaining blocks of the sliced
+/// frame immediately instead of FEC-encoding the rest.
+#[test]
+fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let session = fixture.session(
+        fixture.client(0),
+        butterpollo_session::session::Role::Stream,
+    );
+
+    // 1. Enqueue failure on block 0 returns the slot error and aborts block 1.
+    let slot = Slot {
+        state: Mutex::new(State {
+            error: Some("transport dead".into()),
+            ..empty_state()
+        }),
+        changed: Condvar::new(),
+        ready_changed: Condvar::new(),
+        stop: AtomicBool::new(false),
+        stop_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
+        stream_id: "enqueue-fail".into(),
+    };
+    let mut wire = packetizer(None);
+    let mut streams = streamed::Streams::new(2);
+    let now = Instant::now();
+    streams.begin(
+        &session,
+        &mut wire,
+        streamed::Start {
+            peer: peer(),
+            claimed: now,
+            polled: now,
+            packetized: now,
+            processing: 0,
+            age: 0,
+            claim: None,
+            timestamp: 9000,
+            capture_start_us: None,
+            ltr_marked: false,
+            cap: Some(400 * 1008),
+            blocks: 2,
+        },
+    );
+    let seq_before = wire.sequence;
+    let mut fec_reported = None;
+    let err = streams
+        .unit(
+            &slot,
+            &session,
+            &mut wire,
+            vec![0x5Au8; 300 * 1008],
+            true,
+            now,
+            Duration::ZERO,
+            &mut fec_reported,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("transport dead"),
+        "expected slot error, got {err:#}"
+    );
+    // Block 0 built <= 255 packets; block 1 was never FEC-encoded so sequence
+    // stayed below the 300-shard total.
+    let built_packets = wire.sequence.wrapping_sub(seq_before);
+    assert!(
+        built_packets > 0 && built_packets <= 255,
+        "only block 0 should have been built, got {built_packets} packets"
+    );
+
+    // 2. Stop signaled while `enqueue` waits on a full `ready` slot aborts block 1.
+    let slot_stop = Arc::new(Slot {
+        state: Mutex::new(empty_state()),
+        changed: Condvar::new(),
+        ready_changed: Condvar::new(),
+        stop: AtomicBool::new(false),
+        stop_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
+        stream_id: "enqueue-stop".into(),
+    });
+    let mut wire_stop = packetizer(None);
+    let mut streams_stop = streamed::Streams::new(2);
+    streams_stop.begin(
+        &session,
+        &mut wire_stop,
+        streamed::Start {
+            peer: peer(),
+            claimed: now,
+            polled: now,
+            packetized: now,
+            processing: 0,
+            age: 0,
+            claim: None,
+            timestamp: 9000,
+            capture_start_us: None,
+            ltr_marked: false,
+            cap: Some(400 * 1008),
+            blocks: 2,
+        },
+    );
+    // Pre-fill `ready` so block 0's `enqueue` waits until `slot_stop.stop()` wakes it.
+    slot_stop
+        .enqueue(Prepared {
+            blocks: InlineBlocks::new(),
+            counts: InlineBlocks::new(),
+            layout: InlineBlocks::new(),
+            packetizer: wire_stop.clone(),
+            wire_frame: 0,
+            idr: false,
+            after_invalidation: false,
+            frame_cap_bytes: None,
+            cap_target_bytes: None,
+            reencoded: false,
+            fec_limited: false,
+            payload_bytes: 0,
+            peer: peer(),
+            claimed: now,
+            polled: now,
+            last_polled: now,
+            early_blocks: 0,
+            packetized: now,
+            prepared: now,
+            latency: 0,
+            processing: 0,
+            age: 0,
+            claim: None,
+            timestamp: 0,
+            stream: None,
+            whole: true,
+            frame_wire_bytes: None,
+            planned_frame: None,
+        })
+        .unwrap();
+    let seq_stop_before = wire_stop.sequence;
+    let slot_trigger = slot_stop.clone();
+    std::thread::scope(|scope| {
+        let stopper = scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            slot_trigger.stop();
+        });
+        let res = streams_stop.unit(
+            &slot_stop,
+            &session,
+            &mut wire_stop,
+            vec![0x33u8; 300 * 1008],
+            true,
+            now,
+            Duration::ZERO,
+            &mut None,
+        );
+        stopper.join().unwrap();
+        assert!(res.is_ok());
+    });
+    let built_on_stop = wire_stop.sequence.wrapping_sub(seq_stop_before);
+    assert!(
+        built_on_stop > 0 && built_on_stop <= 255,
+        "only block 0 should have been built before stop aborted block 1, got {built_on_stop}"
+    );
+}

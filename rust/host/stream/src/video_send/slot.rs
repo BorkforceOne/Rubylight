@@ -94,6 +94,7 @@ pub(super) struct State {
     pub(super) sending_keyframe: bool,
     pub(super) ready: Option<Prepared>,
     pub(super) transmitting: bool,
+    pub(super) transmitting_frame: Option<u32>,
     pub(super) transmitting_keyframe: bool,
     /// Updated after actual send progress, never a wall-clock-only countdown.
     pub(super) transmitting_remaining: Option<Duration>,
@@ -112,6 +113,7 @@ pub(super) struct State {
     /// A whole frame goes to the paced sender block by block: it counts once,
     /// though it is being packetized and sent at the same time.
     pub(super) whole_open: bool,
+    pub(super) whole_open_frame: Option<u32>,
     pub(super) next_wire_frame: u32,
     pub(super) skipped: u32,
     pub(super) error: Option<String>,
@@ -184,12 +186,24 @@ impl State {
         }
     }
 
+    pub(super) fn try_open_whole(&mut self, wire_frame: u32) -> bool {
+        self.whole_open = self.ready.is_none();
+        self.whole_open_frame = self.whole_open.then_some(wire_frame);
+        self.whole_open
+    }
+
     pub(super) fn backlog(&self) -> Result<usize> {
         if let Some(error) = &self.error {
             bail!("video sender stopped: {error}");
         }
         let frame = if self.whole_open {
-            1
+            1 + usize::from(
+                self.transmitting
+                    && self
+                        .transmitting_frame
+                        .zip(self.whole_open_frame)
+                        .is_some_and(|(tx, open)| tx != open),
+            )
         } else {
             usize::from(self.sending)
                 + usize::from(self.transmitting)
@@ -287,7 +301,9 @@ impl Slot {
             state.sending_keyframe = false;
             state.streaming = false;
             state.whole_open = false;
+            state.whole_open_frame = None;
             state.transmitting = false;
+            state.transmitting_frame = None;
             state.transmitting_keyframe = false;
             state.transmitting_remaining = None;
             let recycled = std::mem::take(&mut state.recycled);
@@ -337,6 +353,7 @@ impl Slot {
             // With `sending`: the frame's blocks are all queued or out, and it
             // still counts once.
             state.whole_open = false;
+            state.whole_open_frame = None;
             self.changed.notify_all();
         }
     }
@@ -347,6 +364,7 @@ impl Slot {
     pub(super) fn abandon_whole(&self) {
         let mut state = self.state.lock().unwrap();
         state.whole_open = false;
+        state.whole_open_frame = None;
         if !state.transmitting && state.ready.is_none() {
             state.transmitting_keyframe = false;
             state.transmitting_remaining = None;

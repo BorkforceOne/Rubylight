@@ -458,3 +458,151 @@ fn a_refused_acquire_keeps_a_pending_crash_recovery_journal_entry() {
     assert!(result.is_err());
     assert_eq!(journal.into_inner(), None);
 }
+
+#[test]
+fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<Result<Option<u32>>>();
+    let started_tx = Mutex::new(started_tx);
+    let release_rx = Mutex::new(release_rx);
+
+    let calls_bg = Arc::clone(&calls);
+    let cache = PeakCache::new(Duration::from_secs(30), move |selection| {
+        calls_bg.fetch_add(1, Ordering::SeqCst);
+        started_tx
+            .lock()
+            .unwrap()
+            .send(selection.to_owned())
+            .unwrap();
+        release_rx.lock().unwrap().recv().unwrap()
+    });
+
+    // Cold non-blocking lookup returns None immediately and triggers one background load.
+    let t0 = Instant::now();
+    assert_eq!(cache.cached_at("cal-a.icm", t0).unwrap(), None);
+    // Duplicate cold lookups while in flight do not schedule a second load.
+    assert_eq!(cache.cached_at("cal-a.icm", t0).unwrap(), None);
+    assert_eq!(
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        "cal-a.icm"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    release_tx.send(Ok(Some(1200))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while cache.cached_at("cal-a.icm", t0).unwrap() != Some(1200) {
+        assert!(
+            Instant::now() < deadline,
+            "background load did not populate cache"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Warm hit returns cached peak with zero loader invocations.
+    assert_eq!(
+        cache
+            .cached_at("cal-a.icm", t0 + Duration::from_secs(10))
+            .unwrap(),
+        Some(1200)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // Stale lookup (>30 s) returns stale cached peak immediately even while loader is blocked,
+    // and deduplicates concurrent stale requests into a single background refresh.
+    let stale_t = Instant::now() + Duration::from_secs(31);
+    assert_eq!(cache.cached_at("cal-a.icm", stale_t).unwrap(), Some(1200));
+    assert_eq!(cache.cached_at("cal-a.icm", stale_t).unwrap(), Some(1200));
+    assert_eq!(
+        cache.get_or_load_at("cal-a.icm", stale_t).unwrap(),
+        Some(1200)
+    );
+    assert_eq!(
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        "cal-a.icm"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    release_tx.send(Ok(Some(1450))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while cache.cached_at("cal-a.icm", Instant::now()).unwrap() != Some(1450) {
+        assert!(
+            Instant::now() < deadline,
+            "background refresh did not update peak"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Failed background refresh keeps the prior peak and backs off until TTL expires again.
+    let stale_t2 = Instant::now() + Duration::from_secs(31);
+    assert_eq!(cache.cached_at("cal-a.icm", stale_t2).unwrap(), Some(1450));
+    assert_eq!(
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        "cal-a.icm"
+    );
+    release_tx
+        .send(Err(anyhow::anyhow!("disk offline")))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while cache.is_in_flight("cal-a.icm") {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        cache.cached_at("cal-a.icm", Instant::now()).unwrap(),
+        Some(1450)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+    // Invalid filenames are rejected before touching the cache or worker.
+    assert!(cache.cached_at("../bad.icm", Instant::now()).is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn peak_cache_bounds_entries_and_pending_refresh_queue() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    let gate_rx = Mutex::new(gate_rx);
+    let cache = PeakCache::new(Duration::from_secs(30), move |_| {
+        let _ = gate_rx.lock().unwrap().recv();
+        Ok(Some(900))
+    });
+
+    // Queue more distinct profiles than MAX_PENDING_REFRESHES while worker blocks on item 0.
+    let t0 = Instant::now();
+    for i in 0..(MAX_PENDING_REFRESHES + 20) {
+        assert_eq!(cache.cached_at(&format!("p-{i}.icm"), t0).unwrap(), None);
+    }
+    let state = cache.store.state.lock().unwrap();
+    assert!(state.pending.len() <= MAX_PENDING_REFRESHES);
+    assert!(state.in_flight.len() <= MAX_PENDING_REFRESHES + 1);
+    drop(state);
+    drop(gate_tx);
+
+    // Synchronous entry cache stays strictly bounded at MAX_PEAK_ENTRIES.
+    let loaded = Arc::new(AtomicUsize::new(0));
+    let loaded_bg = Arc::clone(&loaded);
+    let sync_cache = PeakCache::new(Duration::from_secs(30), move |_| {
+        loaded_bg.fetch_add(1, Ordering::Relaxed);
+        Ok(Some(1000))
+    });
+    for i in 0..(MAX_PEAK_ENTRIES + 25) {
+        assert_eq!(
+            sync_cache
+                .get_or_load_at(&format!("sync-{i}.icm"), Instant::now())
+                .unwrap(),
+            Some(1000)
+        );
+    }
+    assert_eq!(
+        sync_cache.store.state.lock().unwrap().entries.len(),
+        MAX_PEAK_ENTRIES
+    );
+    assert_eq!(loaded.load(Ordering::Relaxed), MAX_PEAK_ENTRIES + 25);
+}

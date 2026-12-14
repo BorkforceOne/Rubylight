@@ -405,14 +405,16 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        match butterpollo_win_display::hdr_profile::peak_luminance(selection) {
+        match butterpollo_win_display::hdr_profile::cached_peak_luminance(selection) {
             Ok(Some(peak)) => {
                 config.values.insert(
                     "hdr_peak_brightness".into(),
                     peak.clamp(400, 2000).to_string(),
                 );
             }
-            Ok(None) => tracing::debug!(%selection, "HDR calibration has no MHC2 peak"),
+            Ok(None) => {
+                tracing::debug!(%selection, "HDR calibration peak not cached yet or absent")
+            }
             Err(error) => {
                 tracing::debug!(%error, %selection, "HDR calibration peak unavailable")
             }
@@ -1183,5 +1185,21 @@ mod tests {
             gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
             "vhf_switch"
         );
+    }
+
+    #[test]
+    fn effective_config_hdr_profile_lookup_never_blocks_on_cold_cache() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        client.extra.insert(
+            "hdr_profile".into(),
+            serde_json::json!("nonexistent-cold-profile.icm"),
+        );
+        let launch = f.launch(client, Role::Stream);
+        let started = std::time::Instant::now();
+        let cfg = effective_config(&f.host, &launch).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        // Uncached/absent profile leaves default hdr_peak_brightness untouched.
+        assert_eq!(cfg.integer("hdr_peak_brightness", 1000), 1000);
     }
 }

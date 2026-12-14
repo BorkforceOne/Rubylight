@@ -41,14 +41,23 @@ fn an_idle_sender_gets_a_whole_frame_block_by_block() {
     assert_eq!(first.blocks[0][0].len(), 1040);
     // The paced sender sends block 0 while the packetizer hands over block 1
     // and waits to hand over block 2: one frame in the backlog, not three.
-    sender.slot.state.lock().unwrap().transmitting = true;
+    {
+        let mut state = sender.slot.state.lock().unwrap();
+        state.transmitting = true;
+        state.transmitting_frame = Some(first.wire_frame);
+    }
     {
         let state = wait_prepared(&sender);
         assert!(state.whole_open);
+        assert_eq!(state.whole_open_frame, Some(first.wire_frame));
         assert_eq!(state.backlog().unwrap(), 1);
         assert_eq!(state.claim_backlog(None).unwrap(), 2, "a keyframe");
     }
-    sender.slot.state.lock().unwrap().transmitting = false;
+    {
+        let mut state = sender.slot.state.lock().unwrap();
+        state.transmitting = false;
+        state.transmitting_frame = None;
+    }
     for (index, block) in layout.iter().enumerate().skip(1) {
         let part = take_prepared(&sender);
         assert_eq!(
@@ -66,7 +75,11 @@ fn an_idle_sender_gets_a_whole_frame_block_by_block() {
     assert_eq!(sender.next_wire_frame().unwrap(), 2);
     // Block 0 of the next frame enqueues even while the previous frame is
     // still transmitting; the packetizer waits in the slot for the sender.
-    sender.slot.state.lock().unwrap().transmitting = true;
+    {
+        let mut state = sender.slot.state.lock().unwrap();
+        state.transmitting = true;
+        state.transmitting_frame = Some(1);
+    }
     submit_units(&sender, vec![frame(2)]);
     let whole = take_prepared(&sender);
     assert_eq!(
@@ -77,7 +90,11 @@ fn an_idle_sender_gets_a_whole_frame_block_by_block() {
         ),
         (Some(true), true, true)
     );
-    sender.slot.state.lock().unwrap().transmitting = false;
+    {
+        let mut state = sender.slot.state.lock().unwrap();
+        state.transmitting = false;
+        state.transmitting_frame = None;
+    }
 }
 
 /// Every packet of a frame sent block by block reaches the client in order,
@@ -503,7 +520,11 @@ fn gf16_frame_past_four_blocks_sends_early_blocks_without_panic_and_prerecords_l
     assert_eq!(sender.next_wire_frame().unwrap(), 2);
 
     // Block 0 enqueues while transmitting; the rest follow block by block.
-    sender.slot.state.lock().unwrap().transmitting = true;
+    {
+        let mut state = sender.slot.state.lock().unwrap();
+        state.transmitting = true;
+        state.transmitting_frame = Some(1);
+    }
     submit_units(&sender, vec![make_picture()]);
     for (index, block) in gf_blocks.iter().enumerate() {
         let part = take_prepared(&sender);
@@ -522,7 +543,11 @@ fn gf16_frame_past_four_blocks_sends_early_blocks_without_panic_and_prerecords_l
         );
         assert_eq!(part.frame_wire_bytes, (index == 0).then_some(total_wire));
     }
-    sender.slot.state.lock().unwrap().transmitting = false;
+    {
+        let mut state = sender.slot.state.lock().unwrap();
+        state.transmitting = false;
+        state.transmitting_frame = None;
+    }
     drop(sender);
 
     // Part 2: full `Sender::new` with `video_send_early_blocks = true` transmits all 5 blocks
@@ -593,4 +618,78 @@ fn gf16_frame_past_four_blocks_sends_early_blocks_without_panic_and_prerecords_l
     assert_eq!(recorded[0], (1, total_packets as u32, total_wire as u32));
     assert_eq!(recorded[1].0, 1);
     assert!(recorded[1].1 > 0);
+}
+
+/// Regression (HSM-01): when Frame N is still transmitting while Frame N+1
+/// opens `whole_open` (early-block mode), `backlog()` must count 2 (not 1),
+/// holding admission at the 2-frame ceiling until Frame N finishes.
+#[test]
+fn early_block_frame_counts_two_while_previous_frame_is_transmitting() {
+    // 1. State-level check: same wire frame counts 1, earlier transmitting frame counts 2.
+    let mut state = empty_state();
+    state.transmitting = true;
+    state.transmitting_frame = Some(7);
+    assert!(state.try_open_whole(7));
+    assert_eq!(state.backlog().unwrap(), 1);
+    assert!(state.try_open_whole(8));
+    assert_eq!(state.backlog().unwrap(), 2);
+    state.pending = Some(Frame {
+        encoded: frame(9),
+        peer: peer(),
+        claimed: Instant::now(),
+        polled: Instant::now(),
+        latency: Duration::ZERO,
+        processing_started: Instant::now(),
+        skipped: 0,
+        claim: None,
+        slice_blocks: 0,
+    });
+    assert_eq!(state.backlog().unwrap(), 3);
+
+    // 2. End-to-end Slot::transmit + early-block packetizer check.
+    let fixture = crate::state::test_support::Fixture::new();
+    let session = fixture.session(
+        fixture.client(0),
+        butterpollo_session::session::Role::Stream,
+    );
+    let sender = early_sender(session);
+    let slot = sender.slot.clone();
+    let (in_tx, in_rx) = mpsc::channel();
+    let (rel_tx, rel_rx) = mpsc::channel::<()>();
+    let transport = thread::spawn(move || {
+        slot.transmit(|part| {
+            let Some(part) = part else {
+                return Ok(false);
+            };
+            in_tx.send(part.wire_frame).unwrap();
+            rel_rx.recv_timeout(WAIT)?;
+            Ok(false)
+        })
+    });
+
+    // Frame 1 (1 block) enters `transmit` and stays held while Frame 2 opens `whole_open`.
+    submit_units(&sender, vec![frame(10)]);
+    assert_eq!(in_rx.recv_timeout(WAIT).unwrap(), 1);
+    assert_eq!(sender.backlog().unwrap(), 1);
+
+    // Frame 2 (multi-block) opens `whole_open` and enqueues block 0 while Frame 1 transmits.
+    let mut second = unit(butterpollo_win_graphics::encoder::Unit::Whole, 400, 2);
+    second.frame_cap_bytes = None;
+    submit_units(&sender, vec![second]);
+    {
+        let state = wait_prepared(&sender);
+        assert!(state.transmitting);
+        assert_eq!(state.transmitting_frame, Some(1));
+        assert!(state.whole_open);
+        assert_eq!(state.whole_open_frame, Some(2));
+        assert_eq!(state.backlog().unwrap(), 2);
+        assert_eq!(state.claim_backlog(None).unwrap(), 2);
+    }
+
+    // Releasing Frame 1 drops backlog to 1 while Frame 2 continues transmitting.
+    rel_tx.send(()).unwrap();
+    assert_eq!(in_rx.recv_timeout(WAIT).unwrap(), 2);
+    sender.slot.stop();
+    let _ = rel_tx.send(());
+    transport.join().unwrap().unwrap();
 }

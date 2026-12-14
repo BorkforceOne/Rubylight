@@ -17,9 +17,11 @@ mod api;
 mod calibration;
 
 use api::Api;
-pub use calibration::{Calibration, calibration_with, peak_luminance};
+pub use calibration::{Calibration, cached_peak_luminance, calibration_with, peak_luminance};
 #[cfg(test)]
-use calibration::{find_calibration, mhc2_peak};
+use calibration::{
+    MAX_PEAK_ENTRIES, MAX_PENDING_REFRESHES, PeakCache, find_calibration, mhc2_peak,
+};
 /// A display's advanced-colour profile associations: mscms, or a fake in tests.
 trait Associations {
     fn get(&self, monitor: &Monitor, system: bool) -> Result<Option<String>>;

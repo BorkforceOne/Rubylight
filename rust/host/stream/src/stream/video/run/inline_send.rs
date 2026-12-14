@@ -78,8 +78,18 @@ impl InlineSender {
         stop_signal: &Option<butterpollo_win_graphics::timing::Signal>,
         due: Instant,
     ) -> Result<bool> {
+        Self::wait_paced_with(ctx.s, ctx.h, ctx.timer, stop_signal, due)
+    }
+
+    pub(super) fn wait_paced_with(
+        s: &Session,
+        h: &Shared,
+        timer: &butterpollo_win_graphics::timing::Timer,
+        stop_signal: &Option<butterpollo_win_graphics::timing::Signal>,
+        due: Instant,
+    ) -> Result<bool> {
         loop {
-            if ctx.s.stopping() || ctx.h.stop.load(Ordering::Acquire) {
+            if s.stopping() || h.stop.load(Ordering::Acquire) {
                 if let Some(signal) = stop_signal {
                     let _ = signal.set();
                 }
@@ -92,9 +102,9 @@ impl InlineSender {
             let wake = due.min(now + PACING_SLICE);
             match stop_signal {
                 Some(signal) => {
-                    ctx.timer.until_paced_or_signal(wake, signal)?;
+                    timer.until_paced_or_signal(wake, signal)?;
                 }
-                None => ctx.timer.until_paced(wake),
+                None => timer.until_paced(wake),
             }
         }
     }

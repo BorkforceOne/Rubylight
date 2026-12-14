@@ -35,6 +35,7 @@ impl Slot {
                 let frame = state.ready.take();
                 if let Some(frame) = &frame {
                     state.transmitting = true;
+                    state.transmitting_frame = Some(frame.wire_frame);
                     state.transmitting_keyframe = frame.idr;
                     // A whole frame sent block by block stays one keyframe in
                     // flight: its first part counts all of it, so from there the
@@ -64,6 +65,7 @@ impl Slot {
             let mut spill = Vec::new();
             let mut state = self.state.lock().unwrap();
             state.transmitting = false;
+            state.transmitting_frame = None;
             // More blocks of the whole frame follow: it stays in flight.
             let more = frame.whole
                 && frame.stream.is_some_and(|part| !part.last)

@@ -51,6 +51,8 @@ const GAIN_STEP_PER_FRAME: f32 = 1.0 / (RAMP_FRAMES as f32);
 pub struct PartyVoiceSlot {
     /// Logical slot ID assigned by `PartyHub` (`0` = unassigned).
     slot_id: AtomicU32,
+    /// Monotonic generation bumped on every assignment/clear to prevent ABA slot reuse races.
+    generation: AtomicU64,
     /// Whether this slot is currently occupied by a live participant.
     occupied: AtomicBool,
     /// Whether this participant has recently sent microphone audio.
@@ -75,6 +77,7 @@ impl PartyVoiceSlot {
     pub fn new() -> Self {
         Self {
             slot_id: AtomicU32::new(0),
+            generation: AtomicU64::new(0),
             occupied: AtomicBool::new(false),
             mic_active: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
@@ -84,23 +87,41 @@ impl PartyVoiceSlot {
         }
     }
 
-    /// Assigns or clears this slot's logical ID.
-    pub fn assign(&self, slot_id: u32) {
+    /// Assigns or clears this slot's logical ID and returns its new monotonic generation.
+    pub fn assign(&self, slot_id: u32) -> u64 {
+        self.occupied.store(false, Ordering::Release);
+        let generation = self
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
         self.slot_id.store(slot_id, Ordering::Release);
-        self.occupied.store(slot_id != 0, Ordering::Release);
-        if slot_id == 0 {
-            self.mic_active.store(false, Ordering::Release);
-            self.speaking.store(false, Ordering::Release);
-            self.rms_bits.store(0.0f32.to_bits(), Ordering::Release);
+        self.mic_active.store(false, Ordering::Release);
+        self.speaking.store(false, Ordering::Release);
+        self.rms_bits.store(0.0f32.to_bits(), Ordering::Release);
+        if slot_id != 0 {
+            self.occupied.store(true, Ordering::Release);
         }
+        generation
     }
 
     pub fn slot_id(&self) -> u32 {
         self.slot_id.load(Ordering::Acquire)
     }
 
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     pub fn occupied(&self) -> bool {
         self.occupied.load(Ordering::Acquire)
+    }
+
+    /// Lock-free check that this slot is still occupied by `(slot_id, generation)`.
+    pub fn matches(&self, slot_id: u32, generation: u64) -> bool {
+        slot_id != 0
+            && self.occupied.load(Ordering::Acquire)
+            && self.slot_id.load(Ordering::Acquire) == slot_id
+            && self.generation.load(Ordering::Acquire) == generation
     }
 
     pub fn mic_active(&self) -> bool {
@@ -123,6 +144,15 @@ impl PartyVoiceSlot {
         was_speaking
     }
 
+    /// Like [`Self::set_mic_idle`], returning `None` if `(slot_id, generation)` no longer owns
+    /// this slot.
+    pub fn set_mic_idle_for(&self, slot_id: u32, generation: u64) -> Option<bool> {
+        if !self.matches(slot_id, generation) {
+            return None;
+        }
+        Some(self.set_mic_idle())
+    }
+
     pub fn set_mic_inactive(&self) {
         self.mic_active.store(false, Ordering::Release);
         let _ = self.set_mic_idle();
@@ -132,8 +162,21 @@ impl PartyVoiceSlot {
     /// Returns `true` if `(mic_active, speaking)` transitioned so callers can broadcast an edge
     /// update off any stream audio thread.
     pub fn push_mono(&self, pcm: &[f32]) -> bool {
+        self.push_mono_inner(pcm, None).unwrap_or(false)
+    }
+
+    /// Like [`Self::push_mono`], validating `(slot_id, generation)` before writing and before
+    /// publishing ring state so ABA slot reuse cannot cross-inject stale PCM.
+    pub fn push_mono_for(&self, slot_id: u32, generation: u64, pcm: &[f32]) -> Option<bool> {
+        if pcm.is_empty() || !self.matches(slot_id, generation) {
+            return None;
+        }
+        self.push_mono_inner(pcm, Some((slot_id, generation)))
+    }
+
+    fn push_mono_inner(&self, pcm: &[f32], expected: Option<(u32, u64)>) -> Option<bool> {
         if pcm.is_empty() {
-            return false;
+            return Some(false);
         }
         let mut pos = self.write_pos.load(Ordering::Relaxed);
         let mut energy = 0.0f32;
@@ -147,13 +190,18 @@ impl PartyVoiceSlot {
             self.samples[(pos as usize) & VOICE_RING_MASK].store(s.to_bits(), Ordering::Relaxed);
             pos = pos.wrapping_add(1);
         }
+        if let Some((slot_id, generation)) = expected
+            && !self.matches(slot_id, generation)
+        {
+            return None;
+        }
         let rms = (energy / pcm.len() as f32).sqrt();
         self.rms_bits.store(rms.to_bits(), Ordering::Relaxed);
         let now_speaking = rms >= VAD_RMS_THRESHOLD;
         let prev_active = self.mic_active.swap(true, Ordering::Release);
         let prev_speaking = self.speaking.swap(now_speaking, Ordering::Release);
         self.write_pos.store(pos, Ordering::Release);
-        !prev_active || prev_speaking != now_speaking
+        Some(!prev_active || prev_speaking != now_speaking)
     }
 
     /// Reads up to `out.len()` frames for one consumer whose private cursor is `read_pos`.
@@ -490,6 +538,8 @@ pub struct PartyMixer {
     read_pos: [u64; MAX_SLOTS],
     /// Last seen logical slot ID per index so slot reuse resets the read cursor cleanly.
     seen_slot_id: [u32; MAX_SLOTS],
+    /// Last seen monotonic generation per index so same-slot ABA reuse resets the read cursor.
+    seen_generation: [u64; MAX_SLOTS],
     /// Pre-allocated mono voice scratch (zero allocations on audio thread).
     slot_scratch: [f32; MAX_PACKET_FRAMES],
     /// Pre-allocated stereo voice sum scratch (`[L0, R0, L1, R1, ...]`).
@@ -512,6 +562,7 @@ impl PartyMixer {
             duck: DuckEnvelope::new(),
             read_pos: [0; MAX_SLOTS],
             seen_slot_id: [0; MAX_SLOTS],
+            seen_generation: [0; MAX_SLOTS],
             slot_scratch: [0.0; MAX_PACKET_FRAMES],
             voice_stereo: [0.0; MAX_PACKET_FRAMES * 2],
             bad_samples: false,
@@ -569,12 +620,15 @@ impl PartyMixer {
 
             for (idx, slot) in bus.slots().iter().enumerate() {
                 let slot_id = slot.slot_id();
+                let generation = slot.generation();
                 if !slot.occupied() || slot_id == 0 {
                     self.seen_slot_id[idx] = 0;
+                    self.seen_generation[idx] = 0;
                     continue;
                 }
-                if self.seen_slot_id[idx] != slot_id {
+                if self.seen_slot_id[idx] != slot_id || self.seen_generation[idx] != generation {
                     self.seen_slot_id[idx] = slot_id;
+                    self.seen_generation[idx] = generation;
                     self.read_pos[idx] = slot.write_pos.load(Ordering::Acquire);
                 }
                 // Self-echo prevention: never mix this stream's own microphone slot into its own bus.
@@ -830,5 +884,68 @@ mod tests {
         assert!(packet.iter().all(|s| s.is_finite()));
         assert_eq!(packet[4], 0.0);
         assert_eq!(packet[5], 0.0);
+    }
+
+    #[test]
+    fn voice_slot_generation_rejects_aba_slot_reuse() {
+        let bus = PartyVoiceBus::new();
+        let slot = bus.slot(0).unwrap();
+        let gen1 = slot.assign(1);
+        assert!(gen1 > 0);
+        assert!(slot.matches(1, gen1));
+        assert_eq!(
+            slot.push_mono_for(1, gen1, &[0.5f32; PACKET_FRAMES]),
+            Some(true)
+        );
+        assert!(slot.speaking());
+
+        // Clear and immediately reassign the exact same logical slot_id (1).
+        let cleared_gen = slot.assign(0);
+        assert!(cleared_gen > gen1);
+        assert!(!slot.matches(1, gen1));
+        let gen2 = slot.assign(1);
+        assert!(gen2 > cleared_gen);
+        assert!(!slot.matches(1, gen1));
+        assert!(slot.matches(1, gen2));
+
+        // Stale generation writes and idle marks must be ignored completely.
+        assert_eq!(slot.push_mono_for(1, gen1, &[0.8f32; PACKET_FRAMES]), None);
+        assert!(!slot.mic_active());
+        assert!(!slot.speaking());
+
+        // New occupant pushes speech; stale generation idle mark must not clear it.
+        assert_eq!(
+            slot.push_mono_for(1, gen2, &[0.6f32; PACKET_FRAMES]),
+            Some(true)
+        );
+        assert!(slot.speaking());
+        assert_eq!(slot.set_mic_idle_for(1, gen1), None);
+        assert!(slot.speaking());
+
+        // Listener mixer must reset its read cursor on same-slot_id ABA reuse so unread
+        // samples from the prior occupant never leak into the new participant's session.
+        let controls = PartyControls::new();
+        controls.set_active(true);
+        controls.set_self_slot_id(2);
+        controls.set_own_mix(0, UNITY_GAIN_Q15, DUCK_OFF_Q15, false, false);
+        let mut mixer = PartyMixer::new();
+        let mut pkt = vec![0.0f32; PACKET_FRAMES * 2];
+        mixer.process(&mut pkt, 2, &controls, &bus);
+        let gen3 = slot.assign(0);
+        assert!(gen3 > gen2);
+        assert_eq!(slot.push_mono_for(1, gen2, &[0.9f32; PACKET_FRAMES]), None);
+        // Unread samples pushed directly just before slot reuse must not be played after reuse.
+        let gen4 = slot.assign(1);
+        assert!(gen4 > gen3);
+        let before_reuse = vec![0.7f32; PACKET_FRAMES];
+        assert!(slot.push_mono(&before_reuse));
+        let gen5 = slot.assign(1);
+        assert!(gen5 > gen4);
+        pkt.fill(0.0);
+        mixer.process(&mut pkt, 2, &controls, &bus);
+        assert!(
+            pkt.iter().all(|&s| s == 0.0),
+            "unread samples from prior generation must not play after same-slot_id ABA reuse"
+        );
     }
 }

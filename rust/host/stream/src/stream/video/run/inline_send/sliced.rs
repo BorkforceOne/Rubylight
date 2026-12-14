@@ -133,184 +133,20 @@ impl InlineSender {
             return Ok(());
         };
         st.unit(polled, frame.bytes.len());
-        if !st.failed && !st.sent.abandoned {
-            let mut stopped = false;
-            let mut fatal = None;
-            let slices::Streaming {
-                frame: streamed,
-                sent,
-                bps,
-                wire_frame,
-                ..
-            } = st;
-            let (bps, wire_frame) = (*bps, *wire_frame);
-            let pushed = streamed.push(
-                &mut self.packetizer,
+        if !st.failed
+            && !st.sent.abandoned
+            && self.push_sliced_unit(
+                ctx.s,
+                ctx.h,
+                &ctx.m.video,
+                ctx.timer,
+                ctx.stream_period,
+                peer,
                 std::mem::take(&mut frame.bytes),
                 last,
-                &mut self.packets,
-                |shards, block| {
-                    sent.lost.push_block(block.data, block.parity);
-                    if block.index == 0 {
-                        // The frame's batches share one wait for a full socket.
-                        self.batch.begin_frame_with_enobufs(
-                            butterpollo_media_policy::network_pacing::frame_send_wait(
-                                ctx.stream_period,
-                            ),
-                            butterpollo_media_policy::network_pacing::enobufs_frame_wait(
-                                wire_frame,
-                                ctx.stream_period,
-                            ),
-                        );
-                        self.next_wire_frame
-                            .set(u64::from(wire_frame.wrapping_add(1)));
-                        ctx.s
-                            .stats
-                            .video_frame
-                            .store(u64::from(wire_frame) + 1, Ordering::Release);
-                    }
-                    let mut remaining = &shards[..];
-                    while !remaining.is_empty() {
-                        if ctx.s.stopping() || ctx.h.stop.load(Ordering::Acquire) {
-                            stopped = true;
-                            return Ok(());
-                        }
-                        let pacer_due = self.network_pacer.due();
-                        if pacer_due > Instant::now() {
-                            // Sliced waits, so a stop is honoured promptly
-                            // instead of at the pacer's deadline.
-                            match InlineSender::wait_paced(ctx, &self.stop_signal, pacer_due) {
-                                Ok(true) => {
-                                    stopped = true;
-                                    return Ok(());
-                                }
-                                Ok(false) => {}
-                                Err(error) => {
-                                    fatal = Some(error);
-                                    return Ok(());
-                                }
-                            }
-                        }
-                        let max_batch =
-                            butterpollo_media_policy::network_pacing::recv_buf_batch_cap(
-                                ctx.s.config.client_recv_buf_kib,
-                                self.batch_kb * 1024,
-                            );
-                        let budget =
-                            butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
-                                wire_frame,
-                                bps,
-                                remaining[0].len(),
-                                peer.ip().to_canonical().is_ipv6(),
-                                max_batch,
-                                ctx.stream_period,
-                            );
-                        let count = butterpollo_win_io::net::Batch::count(remaining, budget);
-                        let send_started = Instant::now();
-                        let batch_before = self.batch.drops();
-                        let result = match self
-                            .send_outage
-                            .filter(|outage| outage.active(self.start, Instant::now()))
-                        {
-                            Some(outage) if outage.in_air() => Ok((
-                                remaining[..count].iter().map(Vec::len).sum(),
-                                count,
-                                crate::video_send::recovery::full_mask(count),
-                            )),
-                            Some(_) => {
-                                self.batch.refuse(count);
-                                Ok((0, 0, 0))
-                            }
-                            None => match self.send_drop.as_mut() {
-                                Some(drop) => crate::video_send::recovery::send_lossy_masked(
-                                    &mut self.batch,
-                                    &ctx.m.video,
-                                    &remaining[..count],
-                                    peer,
-                                    drop,
-                                ),
-                                None => self
-                                    .batch
-                                    .send(&ctx.m.video, &remaining[..count], peer)
-                                    .map(|bytes| {
-                                        (
-                                            bytes,
-                                            self.batch.sent_packets().min(count),
-                                            self.batch.last_sent_mask(),
-                                        )
-                                    }),
-                            },
-                        };
-                        let (bytes, sent_count, sent_mask) = match result {
-                            Ok(triple) => triple,
-                            Err(error) => {
-                                fatal = Some(error);
-                                return Ok(());
-                            }
-                        };
-                        let ipv6 = peer.ip().to_canonical().is_ipv6();
-                        let now = Instant::now();
-                        super::record_inline_sent(
-                            ctx.s,
-                            &mut self.network_pacer,
-                            &remaining[..count],
-                            (bytes, sent_count, sent_mask),
-                            ipv6,
-                            bps,
-                            send_started,
-                            now,
-                        );
-                        sent.first_sent.get_or_insert(now);
-                        remaining = &remaining[count..];
-                        sent.packets += count;
-                        sent.bytes += bytes;
-                        ctx.s
-                            .stats
-                            .packets
-                            .fetch_add(sent_count as u64, Ordering::Relaxed);
-                        ctx.s.stats.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
-                        // As for a whole frame: once the socket refused more
-                        // than FEC repairs, stop spending the link on it.
-                        let batch_drops = self.batch.drops_since(batch_before);
-                        let non_route_unrecoverable = sent.lost.sent_with_route(
-                            count,
-                            batch_drops.dropped as usize,
-                            batch_drops.route_unavailable as usize,
-                        );
-                        if non_route_unrecoverable || batch_drops.route_unavailable > 0 {
-                            crate::video_send::recovery::on_block_unrecoverable(
-                                ctx.s,
-                                &mut self.send_loss,
-                                Instant::now(),
-                                ctx.stream_period,
-                                sent.lost.reached_socket(),
-                                non_route_unrecoverable,
-                                batch_drops,
-                            );
-                            sent.abandoned = true;
-                            break;
-                        }
-                    }
-                    Ok(())
-                },
-            );
-            if stopped {
-                return Ok(());
-            }
-            if let Some(error) = fatal {
-                return Err(error);
-            }
-            if let Err(error) = pushed {
-                st.failed = true;
-                if let Some(overflow) = slices::note_failure(&self.delivery, &ctx.s.stats, &error) {
-                    slices::report_overflow(ctx.s, st.wire_frame, overflow);
-                } else {
-                    tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
-                    ctx.s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit.", butterpollo_session::session::EVENT_PERIOD);
-                }
-                ctx.s.request_host_keyframe();
-                self.next_wire_frame.set(u64::from(self.packetizer.frame));
-            }
+            )?
+        {
+            return Ok(());
         }
         if !last {
             return Ok(());
@@ -442,5 +278,425 @@ impl InlineSender {
         }
         self.slice_spare = recycle_streamed_pieces(streamed);
         Ok(())
+    }
+
+    /// Pushes one streamed unit through `StreamedFrame::push` and aborts
+    /// remaining blocks immediately if the stream stops, fails, or abandons
+    /// the frame after unrecoverable packet loss. Returns `Ok(true)` when
+    /// stopped so the caller returns early.
+    #[allow(clippy::too_many_arguments)]
+    fn push_sliced_unit(
+        &mut self,
+        s: &Session,
+        h: &Shared,
+        socket: &butterpollo_win_io::net::ReplySocket,
+        timer: &butterpollo_win_graphics::timing::Timer,
+        stream_period: Duration,
+        peer: SocketAddr,
+        unit: Vec<u8>,
+        last: bool,
+    ) -> Result<bool> {
+        if s.stopping() || h.stop.load(Ordering::Acquire) {
+            return Ok(true);
+        }
+        let Some(st) = self.streaming.as_mut() else {
+            return Ok(false);
+        };
+        let mut stopped = false;
+        let mut fatal = None;
+        let slices::Streaming {
+            frame: streamed,
+            sent,
+            bps,
+            wire_frame,
+            ..
+        } = st;
+        let (bps, wire_frame) = (*bps, *wire_frame);
+        let pushed = streamed.push(
+            &mut self.packetizer,
+            unit,
+            last,
+            &mut self.packets,
+            |shards, block| {
+                if s.stopping() || h.stop.load(Ordering::Acquire) {
+                    stopped = true;
+                    anyhow::bail!("video stream stopped");
+                }
+                if fatal.is_some() || sent.abandoned {
+                    anyhow::bail!("streamed video frame send aborted");
+                }
+                sent.lost.push_block(block.data, block.parity);
+                if block.index == 0 {
+                    // The frame's batches share one wait for a full socket.
+                    self.batch.begin_frame_with_enobufs(
+                        butterpollo_media_policy::network_pacing::frame_send_wait(stream_period),
+                        butterpollo_media_policy::network_pacing::enobufs_frame_wait(
+                            wire_frame,
+                            stream_period,
+                        ),
+                    );
+                    self.next_wire_frame
+                        .set(u64::from(wire_frame.wrapping_add(1)));
+                    s.stats
+                        .video_frame
+                        .store(u64::from(wire_frame) + 1, Ordering::Release);
+                }
+                let mut remaining = &shards[..];
+                while !remaining.is_empty() {
+                    if s.stopping() || h.stop.load(Ordering::Acquire) {
+                        stopped = true;
+                        anyhow::bail!("video stream stopped");
+                    }
+                    let pacer_due = self.network_pacer.due();
+                    if pacer_due > Instant::now() {
+                        // Sliced waits, so a stop is honoured promptly
+                        // instead of at the pacer's deadline.
+                        match InlineSender::wait_paced_with(
+                            s,
+                            h,
+                            timer,
+                            &self.stop_signal,
+                            pacer_due,
+                        ) {
+                            Ok(true) => {
+                                stopped = true;
+                                anyhow::bail!("video stream stopped");
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                fatal = Some(error);
+                                anyhow::bail!("inline sliced pacer wait failed");
+                            }
+                        }
+                    }
+                    let max_batch = butterpollo_media_policy::network_pacing::recv_buf_batch_cap(
+                        s.config.client_recv_buf_kib,
+                        self.batch_kb * 1024,
+                    );
+                    let budget =
+                        butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
+                            wire_frame,
+                            bps,
+                            remaining[0].len(),
+                            peer.ip().to_canonical().is_ipv6(),
+                            max_batch,
+                            stream_period,
+                        );
+                    let count = butterpollo_win_io::net::Batch::count(remaining, budget);
+                    let send_started = Instant::now();
+                    let batch_before = self.batch.drops();
+                    let result = match self
+                        .send_outage
+                        .filter(|outage| outage.active(self.start, Instant::now()))
+                    {
+                        Some(outage) if outage.in_air() => Ok((
+                            remaining[..count].iter().map(Vec::len).sum(),
+                            count,
+                            crate::video_send::recovery::full_mask(count),
+                        )),
+                        Some(_) => {
+                            self.batch.refuse(count);
+                            Ok((0, 0, 0))
+                        }
+                        None => match self.send_drop.as_mut() {
+                            Some(drop) => crate::video_send::recovery::send_lossy_masked(
+                                &mut self.batch,
+                                socket,
+                                &remaining[..count],
+                                peer,
+                                drop,
+                            ),
+                            None => self
+                                .batch
+                                .send(socket, &remaining[..count], peer)
+                                .map(|bytes| {
+                                    (
+                                        bytes,
+                                        self.batch.sent_packets().min(count),
+                                        self.batch.last_sent_mask(),
+                                    )
+                                }),
+                        },
+                    };
+                    let (bytes, sent_count, sent_mask) = match result {
+                        Ok(triple) => triple,
+                        Err(error) => {
+                            fatal = Some(error);
+                            anyhow::bail!("inline sliced send failed");
+                        }
+                    };
+                    let ipv6 = peer.ip().to_canonical().is_ipv6();
+                    let now = Instant::now();
+                    super::record_inline_sent(
+                        s,
+                        &mut self.network_pacer,
+                        &remaining[..count],
+                        (bytes, sent_count, sent_mask),
+                        ipv6,
+                        bps,
+                        send_started,
+                        now,
+                    );
+                    sent.first_sent.get_or_insert(now);
+                    remaining = &remaining[count..];
+                    sent.packets += count;
+                    sent.bytes += bytes;
+                    s.stats
+                        .packets
+                        .fetch_add(sent_count as u64, Ordering::Relaxed);
+                    s.stats.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+                    // As for a whole frame: once the socket refused more
+                    // than FEC repairs, stop spending the link on it.
+                    let batch_drops = self.batch.drops_since(batch_before);
+                    let non_route_unrecoverable = sent.lost.sent_with_route(
+                        count,
+                        batch_drops.dropped as usize,
+                        batch_drops.route_unavailable as usize,
+                    );
+                    if non_route_unrecoverable || batch_drops.route_unavailable > 0 {
+                        crate::video_send::recovery::on_block_unrecoverable(
+                            s,
+                            &mut self.send_loss,
+                            Instant::now(),
+                            stream_period,
+                            sent.lost.reached_socket(),
+                            non_route_unrecoverable,
+                            batch_drops,
+                        );
+                        sent.abandoned = true;
+                        anyhow::bail!("streamed video block unrecoverable");
+                    }
+                }
+                Ok(())
+            },
+        );
+        if stopped {
+            return Ok(true);
+        }
+        if let Some(error) = fatal {
+            return Err(error);
+        }
+        if !st.sent.abandoned
+            && let Err(error) = pushed
+        {
+            st.failed = true;
+            if let Some(overflow) = slices::note_failure(&self.delivery, &s.stats, &error) {
+                slices::report_overflow(s, st.wire_frame, overflow);
+            } else {
+                tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
+                s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit.", butterpollo_session::session::EVENT_PERIOD);
+            }
+            s.request_host_keyframe();
+            self.next_wire_frame.set(u64::from(self.packetizer.frame));
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+    use std::net::UdpSocket;
+
+    fn test_inline_sender(session: &Arc<Session>, send_drop: Option<&str>) -> InlineSender {
+        let packetizer = VideoPacketizer {
+            sequence: 100,
+            iv_counter: 0,
+            frame: 1,
+            packet_size: 1024,
+            fec_percent: 20,
+            min_fec: 2,
+            key: None,
+        };
+        let workers = Workers::new(session);
+        let mut sender = InlineSender::new(
+            session,
+            &Config::default(),
+            &None,
+            &workers,
+            false,
+            packetizer,
+            std::cell::Cell::new(1),
+            Instant::now(),
+            None,
+            false,
+        );
+        sender.send_drop =
+            send_drop.and_then(butterpollo_media_policy::stream_policy::SendDrop::parse);
+        sender
+    }
+
+    fn seed_streaming(sender: &mut InlineSender, blocks: usize, cap: usize) {
+        let now = Instant::now();
+        let streamed = sender
+            .packetizer
+            .streamed_in(Vec::new(), 9000, 500, blocks, blocks, cap)
+            .unwrap();
+        sender.streaming = Some(slices::Streaming {
+            frame: streamed,
+            wire_frame: sender.packetizer.frame,
+            timestamp: 9000,
+            claim: None,
+            claimed: now,
+            age: 0,
+            started: now,
+            packetize_started: now,
+            first_polled: now,
+            last_polled: now,
+            payload_bytes: 0,
+            processing: 0,
+            bps: 100_000_000,
+            sent: slices::Sent::new(sender.batch.drops()),
+            failed: false,
+        });
+    }
+
+    #[test]
+    fn abandoned_sliced_frame_aborts_remaining_blocks_immediately() {
+        let f = Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        let socket = butterpollo_win_io::net::ReplySocket::bind("127.0.0.1:0").unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
+        let mut sender = test_inline_sender(&session, Some("100:5"));
+        // 300 shards at 1008 bytes exceeds 1 block (max 212 data shards at 20% FEC)
+        // and splits across 2 blocks inside a single Last unit.
+        seed_streaming(&mut sender, 2, 400 * 1008);
+
+        let stopped = sender
+            .push_sliced_unit(
+                &session,
+                &f.host,
+                &socket,
+                &timer,
+                Duration::from_millis(16),
+                receiver.local_addr().unwrap(),
+                vec![0x5Au8; 300 * 1008],
+                true,
+            )
+            .unwrap();
+        assert!(!stopped);
+        let st = sender.streaming.as_ref().unwrap();
+        assert!(st.sent.abandoned);
+        assert!(!st.failed);
+        assert_eq!(
+            st.frame.blocks_built(),
+            1,
+            "block 1 must never be FEC-encoded after block 0 is abandoned"
+        );
+        assert_eq!(
+            session.stats.send_loss_recoveries.load(Ordering::Relaxed),
+            1
+        );
+        assert!(
+            session
+                .launch
+                .warnings
+                .snapshot()
+                .iter()
+                .all(|w| w.code != "network_frame"),
+            "abandoned block loss must not emit packet-limit failure warning"
+        );
+    }
+
+    #[test]
+    fn stopped_and_fatal_sliced_frame_abort_remaining_blocks_immediately() {
+        let f = Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        let socket = butterpollo_win_io::net::ReplySocket::bind("127.0.0.1:0").unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
+
+        // 1a. Already-stopped session returns `Ok(true)` before encoding block 0.
+        let session_stop = f.session(f.client(u32::MAX), Role::Stream);
+        session_stop.stop();
+        let mut stopped_sender = test_inline_sender(&session_stop, None);
+        seed_streaming(&mut stopped_sender, 2, 400 * 1008);
+        assert!(
+            stopped_sender
+                .push_sliced_unit(
+                    &session_stop,
+                    &f.host,
+                    &socket,
+                    &timer,
+                    Duration::from_millis(16),
+                    receiver.local_addr().unwrap(),
+                    vec![0x33u8; 300 * 1008],
+                    true,
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            stopped_sender
+                .streaming
+                .as_ref()
+                .unwrap()
+                .frame
+                .blocks_built(),
+            0
+        );
+
+        // 1b. Stop signaled mid-block during `wait_paced_with` aborts block 1 immediately.
+        let session_mid = f.session(f.client(u32::MAX), Role::Stream);
+        let mut mid_sender = test_inline_sender(&session_mid, None);
+        seed_streaming(&mut mid_sender, 2, 400 * 1008);
+        mid_sender
+            .network_pacer
+            .sent(Instant::now(), 1_000_000, 100, false, 1_000);
+        let stop_sess = session_mid.clone();
+        let stopped_mid = std::thread::scope(|scope| {
+            let stopper = scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(15));
+                stop_sess.stop();
+            });
+            let res = mid_sender.push_sliced_unit(
+                &session_mid,
+                &f.host,
+                &socket,
+                &timer,
+                Duration::from_millis(16),
+                receiver.local_addr().unwrap(),
+                vec![0x33u8; 300 * 1008],
+                true,
+            );
+            stopper.join().unwrap();
+            res
+        })
+        .unwrap();
+        assert!(stopped_mid);
+        assert_eq!(
+            mid_sender.streaming.as_ref().unwrap().frame.blocks_built(),
+            1,
+            "block 1 must never be FEC-encoded after block 0 stops in wait_paced_with"
+        );
+
+        // 2. Fatal socket send error (`WSAEAFNOSUPPORT` on IPv4 socket -> IPv6 peer)
+        // on block 0 returns Err and aborts block 1 immediately.
+        let mut fatal_sender = test_inline_sender(&session, None);
+        seed_streaming(&mut fatal_sender, 2, 400 * 1008);
+        let invalid_peer: SocketAddr = "[::1]:12345".parse().unwrap();
+        let res = fatal_sender.push_sliced_unit(
+            &session,
+            &f.host,
+            &socket,
+            &timer,
+            Duration::from_millis(16),
+            invalid_peer,
+            vec![0x44u8; 300 * 1008],
+            true,
+        );
+        assert!(res.is_err());
+        assert_eq!(
+            fatal_sender
+                .streaming
+                .as_ref()
+                .unwrap()
+                .frame
+                .blocks_built(),
+            1,
+            "block 1 must never be FEC-encoded after block 0 socket error"
+        );
     }
 }

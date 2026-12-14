@@ -538,6 +538,18 @@ pub(super) fn prepare_launch_display(
     // First: a watched display still reads as live to what follows, and a kept
     // display's resume or a co-op player's window prepares no stream of its own.
     let _wake_watch = crate::display_session::hold_off_wake_watch();
+    if crate::stream::launch_hdr_calibration(launch).is_none()
+        && let Some(selection) = launch
+            .client
+            .extra
+            .get("hdr_profile")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+    {
+        // Warm PEAKS on the blocking launch worker so virtual display EDID creation
+        // sees the calibrated peak on frame 1 while real-time threads stay non-blocking.
+        let _ = butterpollo_win_display::hdr_profile::peak_luminance(selection);
+    }
     let config = crate::stream::effective_config(h, launch)?;
     let mode = args
         .get("mode")

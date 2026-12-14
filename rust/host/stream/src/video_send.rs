@@ -261,11 +261,8 @@ impl Sender {
                             age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
                             stream, whole: true, frame_wire_bytes, planned_frame,
                         };
-                    let early = early_blocks && {
-                        let mut state = shared.state.lock().unwrap();
-                        state.whole_open = state.ready.is_none();
-                        state.whole_open
-                    };
+                    let early = early_blocks
+                        && shared.state.lock().unwrap().try_open_whole(wire_frame);
                     if early {
                         let dropped = early::send_gf16(
                             shared, &mut packetizer, &frame, timestamp, processing, fec, options, peer,
@@ -353,11 +350,8 @@ impl Sender {
                 // the previous frame is still transmitting: the packetizer
                 // blocks harmlessly in `Slot::enqueue` on its own thread until
                 // the sender takes the block.
-                let early = early_blocks && {
-                    let mut state = shared.state.lock().unwrap();
-                    state.whole_open = state.ready.is_none();
-                    state.whole_open
-                };
+                let early = early_blocks
+                    && shared.state.lock().unwrap().try_open_whole(wire_frame);
                 if early {
                     let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, options, peer, |blocks, counts, block, part, planned| {
                         details(
@@ -458,12 +452,14 @@ impl Sender {
                 sending_keyframe: false,
                 ready: None,
                 transmitting: false,
+                transmitting_frame: None,
                 transmitting_keyframe: false,
                 transmitting_remaining: None,
                 recovery_lead: None,
                 recycled: Vec::new(),
                 streaming: false,
                 whole_open: false,
+                whole_open_frame: None,
                 next_wire_frame,
                 skipped: 0,
                 error: None,

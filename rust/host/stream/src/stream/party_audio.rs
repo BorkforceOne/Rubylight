@@ -61,6 +61,8 @@ struct Participant {
     bus_index: usize,
     /// Stable logical slot ID (`1..=MAX_SLOTS`).
     slot_id: u32,
+    /// Monotonic `PartyVoiceSlot` generation when this participant was assigned.
+    generation: u64,
     launch_id: String,
     client_uuid: String,
     device_name: String,
@@ -430,13 +432,14 @@ impl PartyHub {
                 saved.muted,
             );
         }
-        if let Some(slot) = self.voice_bus.slot(bus_index) {
-            slot.assign(slot_id);
-            slot.set_mic_inactive();
-        }
+        let generation = self
+            .voice_bus
+            .slot(bus_index)
+            .map_or(0, |slot| slot.assign(slot_id));
         inner.participants.push(Participant {
             bus_index,
             slot_id,
+            generation,
             launch_id: s.launch.id.clone(),
             client_uuid: s.launch.client.uuid.clone(),
             device_name: s.launch.client.name.clone(),
@@ -557,24 +560,22 @@ impl PartyHub {
             .is_empty()
     }
 
-    /// Looks up `(bus_index, slot_id)` for a live launch ID (used by `mic/party_tap.rs`).
-    pub fn slot_for_launch(&self, launch_id: &str) -> Option<(usize, u32)> {
+    /// Looks up `(bus_index, slot_id, generation)` for a live launch ID (used by `mic/party_tap.rs`).
+    pub fn slot_for_launch(&self, launch_id: &str) -> Option<(usize, u32, u64)> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         inner
             .participants
             .iter()
             .find(|p| p.launch_id == launch_id)
-            .map(|p| (p.bus_index, p.slot_id))
+            .map(|p| (p.bus_index, p.slot_id, p.generation))
     }
 
     /// Pushes decoded mono 48 kHz voice PCM directly into the lock-free voice slot ring, and
     /// broadcasts a rate-limited `0x554C StateSync` off any stream audio thread on `(mic_active,
     /// speaking)` edge transitions so live speaking LEDs update immediately.
-    pub fn push_voice_pcm(&self, bus_index: usize, slot_id: u32, pcm: &[f32]) {
+    pub fn push_voice_pcm(&self, bus_index: usize, slot_id: u32, generation: u64, pcm: &[f32]) {
         if let Some(slot) = self.voice_bus.slot(bus_index)
-            && slot.occupied()
-            && slot.slot_id() == slot_id
-            && slot.push_mono(pcm)
+            && slot.push_mono_for(slot_id, generation, pcm) == Some(true)
         {
             self.broadcast_vad_edge();
         }
@@ -582,11 +583,9 @@ impl PartyHub {
 
     /// Marks a slot's microphone as idle (no recent speech) and broadcasts an edge update if
     /// `speaking` cleared.
-    pub fn mark_voice_idle(&self, bus_index: usize, slot_id: u32) {
+    pub fn mark_voice_idle(&self, bus_index: usize, slot_id: u32, generation: u64) {
         if let Some(slot) = self.voice_bus.slot(bus_index)
-            && slot.occupied()
-            && slot.slot_id() == slot_id
-            && slot.set_mic_idle()
+            && slot.set_mic_idle_for(slot_id, generation) == Some(true)
         {
             self.broadcast_vad_edge();
         }
