@@ -528,6 +528,87 @@ fn forced_dualsense_still_reports_a_failed_attach() {
     assert!(pads.initial_dualsense_state(0).is_none());
 }
 
+#[test]
+fn retire_vhf_for_usbip_preserves_held_controls_and_guide_for_usb_pad_seeding() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    // Temporary VHF pad receives held controls while USB/IP DualSense / Switch 2 attaches.
+    let held = Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x3010,
+        left_trigger: 120,
+        right_trigger: 200,
+        sticks: [1200, -3400, 5600, -7800],
+    };
+    pads.apply(&held).unwrap();
+    assert!(pads.active.contains_key(&0));
+
+    // Retiring the temporary VHF pad for USB/IP handoff must NOT wipe `self.states`
+    // before `initial_dualsense_state` / `initial_usb_state` seeds the USB/IP pad.
+    pads.retire_vhf_for_usbip(0);
+    assert!(!pads.active.contains_key(&0));
+    assert_eq!(pads.initial_dualsense_state(0), Some(held.clone()));
+    assert_eq!(pads.initial_usb_state(0), Some(held));
+
+    // Active `guide_override` merges onto the preserved held controls (never zeroed).
+    pads.guide_override = Some(0);
+    let expected_guide = Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x3010 | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT,
+        left_trigger: 120,
+        right_trigger: 200,
+        sticks: [1200, -3400, 5600, -7800],
+    };
+    assert_eq!(
+        pads.initial_dualsense_state(0),
+        Some(expected_guide.clone())
+    );
+    assert_eq!(pads.initial_usb_state(0), Some(expected_guide));
+}
+
+#[test]
+fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    let held = Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x5000,
+        left_trigger: 77,
+        right_trigger: 144,
+        sticks: [42, -84, 168, -336],
+    };
+    pads.apply(&held).unwrap();
+    assert!(pads.active.contains_key(&0));
+
+    let slot = Slot::reserve().unwrap();
+    let deck = steam_deck_pad::DeckPad::stub(slot);
+    pads.attaching.insert((attach::AttachKind::Deck, 0), 1);
+    pads.attaches
+        .lock()
+        .unwrap()
+        .push_back(attach::CompletedAttach {
+            kind: attach::AttachKind::Deck,
+            id: 0,
+            generation: 1,
+            outcome: attach::AttachOutcome::Deck(Ok(deck)),
+        });
+    pads.finish_attaches().unwrap();
+
+    assert!(!pads.active.contains_key(&0));
+    assert!(pads.decks.contains_key(&0));
+    assert_eq!(pads.initial_usb_state(0), Some(held));
+
+    // Disconnecting the controller clears its preserved state and detaches cleanly.
+    pads.apply(&state(0, 0)).unwrap();
+    assert!(pads.initial_usb_state(0).is_none());
+    pads.wait_detach(None);
+}
+
 fn device_removed_error() -> anyhow::Error {
     anyhow::Error::new(windows::core::Error::from_hresult(
         windows::Win32::Foundation::ERROR_DEVICE_REMOVED.to_hresult(),

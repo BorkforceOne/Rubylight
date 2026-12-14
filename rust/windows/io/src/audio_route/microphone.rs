@@ -1,10 +1,10 @@
 //! Steam Streaming Microphone routing, driver installation, format matching, and gain capping.
 use super::{
-    ACTIVE,
+    ACTIVE, ReleaseOutcome, clear_pending_capture_before,
     format::{describe_format, sample_layout},
-    hooks, pending,
+    hooks, notify_watch_with,
     policy::{Endpoint, Policy, ROLES, defaults_for, endpoints_for, enumerator},
-    save,
+    watch,
 };
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
@@ -178,23 +178,21 @@ impl MicrophoneRoute {
         let result = (|| -> Result<()> {
             // Once forwarding owns recording restoration, the older playback
             // snapshot must not undo the choices saved at microphone start.
-            if let Some(mut playback) = pending(directory) {
-                playback.capture_before = Default::default();
-                save(directory, &playback)?;
-            }
+            clear_pending_capture_before(directory)?;
             for index in journal.apply(&current) {
                 policy.set_default(&selected.id, ROLES[index])?;
             }
             Ok(())
         })();
         if let Err(error) = result {
-            if restore_microphone(directory).is_ok() {
-                let _ = hooks::mark_microphone(false);
-                super::watch::notify_restore_resolved();
-            } else {
-                super::watch::arm_pending_restore();
-            }
-            return Err(error);
+            return cleanup_failed_microphone_acquire_with(
+                active,
+                || restore_microphone(directory),
+                || hooks::mark_microphone(false),
+                watch::arm_pending_restore,
+                watch::notify_restore_resolved,
+                error,
+            );
         }
         MICROPHONE_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
         tracing::info!(device = %selected.name, "client microphone selected as the Windows recording default");
@@ -205,18 +203,68 @@ impl MicrophoneRoute {
 }
 impl Drop for MicrophoneRoute {
     fn drop(&mut self) {
-        let _active = ACTIVE.lock().unwrap();
-        MICROPHONE_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
-        let result =
-            crate::os_helpers::ComGuard::new().and_then(|_| restore_microphone(&self.directory));
-        if let Err(error) = result {
-            tracing::warn!(%error, "microphone defaults could not be restored yet; watching for the previous device to return");
-            super::watch::arm_pending_restore();
-        } else {
-            let _ = hooks::mark_microphone(false);
-            super::watch::notify_restore_resolved();
-        }
+        finish_microphone_drop_with(
+            &ACTIVE,
+            &MICROPHONE_ACTIVE,
+            || crate::os_helpers::ComGuard::new().and_then(|_| restore_microphone(&self.directory)),
+            || hooks::mark_microphone(false),
+            watch::arm_pending_restore,
+            watch::notify_restore_resolved,
+        );
     }
+}
+
+pub(super) fn cleanup_failed_microphone_acquire_with<T>(
+    active_guard: std::sync::MutexGuard<'_, Option<super::Active>>,
+    restore_fn: impl FnOnce() -> Result<()>,
+    mark_mic_off: impl FnOnce() -> Result<()>,
+    arm_watch: impl FnOnce(),
+    notify_resolved: impl FnOnce(),
+    error: anyhow::Error,
+) -> Result<T> {
+    let restored = restore_fn().is_ok();
+    if restored {
+        let _ = mark_mic_off();
+    }
+    // Drop `ACTIVE` before waking the watcher so its immediate pass never bounces off `try_lock()`.
+    drop(active_guard);
+    notify_watch_with(
+        if restored {
+            ReleaseOutcome::Resolved
+        } else {
+            ReleaseOutcome::ArmWatch
+        },
+        arm_watch,
+        notify_resolved,
+    );
+    Err(error)
+}
+
+pub(super) fn finish_microphone_drop_with(
+    active: &std::sync::Mutex<Option<super::Active>>,
+    mic_active: &std::sync::atomic::AtomicBool,
+    restore_fn: impl FnOnce() -> Result<()>,
+    mark_mic_off: impl FnOnce() -> Result<()>,
+    arm_watch: impl FnOnce(),
+    notify_resolved: impl FnOnce(),
+) {
+    let outcome = {
+        let _active = active.lock().unwrap();
+        mic_active.store(false, std::sync::atomic::Ordering::Relaxed);
+        match restore_fn() {
+            Ok(()) => {
+                let _ = mark_mic_off();
+                ReleaseOutcome::Resolved
+            }
+            Err(error) => {
+                tracing::warn!(%error, "microphone defaults could not be restored yet; watching for the previous device to return");
+                ReleaseOutcome::ArmWatch
+            }
+        }
+    };
+    // Notify the watcher after `ACTIVE` is unlocked so an immediate recovery pass never
+    // bounces off `ACTIVE.try_lock()`.
+    notify_watch_with(outcome, arm_watch, notify_resolved);
 }
 
 pub fn recover_microphone(directory: &Path) -> Result<()> {

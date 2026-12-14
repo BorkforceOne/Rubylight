@@ -17,10 +17,10 @@ pub(super) enum AttachOutcome {
 }
 
 pub(in crate::input) struct CompletedAttach {
-    kind: AttachKind,
-    id: u16,
-    generation: u64,
-    outcome: AttachOutcome,
+    pub(super) kind: AttachKind,
+    pub(super) id: u16,
+    pub(super) generation: u64,
+    pub(super) outcome: AttachOutcome,
 }
 
 impl Gamepads {
@@ -61,6 +61,8 @@ impl Gamepads {
     }
 
     /// Removes controller `id`'s temporary VHF pad before switching to a USB/IP pad.
+    /// Preserves `self.states` so [`Self::finish_attaches`] can seed the newly attached
+    /// USB/IP pad with any controls already held across the handoff.
     /// A failed non-driver-lost unplug strands the VHF slot rather than failing
     /// and leaving the controller stuck in an attach/detach loop.
     pub(super) fn retire_vhf_for_usbip(&mut self, id: u16) {
@@ -72,7 +74,6 @@ impl Gamepads {
         self.active.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
-        self.states.remove(&id);
         self.last_feedback.remove(&id);
         self.feedback_failures.remove(&id);
         self.pointers.retain(|(pad, _), _| u16::from(*pad) != id);
@@ -113,12 +114,12 @@ impl Gamepads {
     }
 
     /// A client may only send changes. Seed a newly attached pad with the
-    /// current controls, including Back-to-Home, without replaying old presses.
-    pub(super) fn initial_dualsense_state(&mut self, id: u16) -> Option<Event> {
+    /// current controls, optionally including Back-to-Home, without replaying old presses.
+    fn initial_pad_state(&mut self, id: u16, apply_back_button: bool) -> Option<Event> {
         let guide = self.guide_override == Some(id);
         let mut state = if let Some((event, back)) = self.states.get_mut(&id) {
             let mut state = event.clone();
-            if let Event::Controller { buttons, .. } = &mut state {
+            if apply_back_button && let Event::Controller { buttons, .. } = &mut state {
                 *buttons = back.update(
                     *buttons,
                     self.started.elapsed(),
@@ -142,6 +143,14 @@ impl Gamepads {
             *buttons |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
         }
         Some(state)
+    }
+
+    pub(super) fn initial_dualsense_state(&mut self, id: u16) -> Option<Event> {
+        self.initial_pad_state(id, true)
+    }
+
+    pub(super) fn initial_usb_state(&mut self, id: u16) -> Option<Event> {
+        self.initial_pad_state(id, false)
     }
 
     /// Applies any USB/IP pads whose background attachment finished since the last tick.
@@ -181,6 +190,9 @@ impl Gamepads {
                     );
                     self.retire_vhf_for_usbip(id);
                     self.forget_steam_fallback(id);
+                    if let Some(state) = self.initial_usb_state(id) {
+                        deck.apply(&state);
+                    }
                     self.decks.insert(id, deck);
                     self.queue_motion_request(id);
                 }
@@ -197,6 +209,9 @@ impl Gamepads {
                     );
                     self.retire_vhf_for_usbip(id);
                     self.forget_steam_fallback(id);
+                    if let Some(state) = self.initial_usb_state(id) {
+                        pad.apply(&state);
+                    }
                     self.switch2s.insert(id, pad);
                     self.queue_motion_request(id);
                 }

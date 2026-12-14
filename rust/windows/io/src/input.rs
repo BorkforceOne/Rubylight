@@ -137,7 +137,7 @@ pub struct Injector {
     key_sources: BTreeMap<u32, u32>,
     /// When each held host key actually went down, to detect zero-gap synthetic taps.
     key_pressed_at: BTreeMap<u32, Instant>,
-    /// Key releases deferred to maintain [`Self::synthetic_tap_hold`] in FIFO order.
+    /// Key releases deferred to maintain [`Self::synthetic_tap_hold`], stored in key-up arrival order.
     deferred_key_releases: VecDeque<DeferredKeyRelease>,
     /// Hold window applied to zero-gap synthetic taps (`0` in tests unless opted in).
     synthetic_tap_hold: Duration,

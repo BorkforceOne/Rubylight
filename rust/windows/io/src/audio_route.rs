@@ -95,6 +95,12 @@ fn shared_channels(requests: &BTreeMap<u64, usize>) -> Option<usize> {
     requests.values().copied().max()
 }
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// Serializes playback route setup, recovery, and teardown across unlocked driver/format waits.
+/// Always acquired before [`ACTIVE`] when both are held.
+static PLAYBACK_SETUP: Mutex<()> = Mutex::new(());
+/// Leaf mutex protecting `audio-recovery.json` read-modify-write against concurrent route setup
+/// and microphone acquisition when [`ACTIVE`] is temporarily released.
+static JOURNAL_FILE: Mutex<()> = Mutex::new(());
 pub struct Route {
     pub sink: String,
     directory: PathBuf,
@@ -114,7 +120,30 @@ fn path(directory: &Path) -> PathBuf {
     directory.join("audio-recovery.json")
 }
 fn save(directory: &Path, journal: &Journal) -> Result<()> {
+    let _guard = JOURNAL_FILE.lock().unwrap();
     butterpollo_session::state::write_json(&path(directory), journal)
+}
+fn read_journal(directory: &Path) -> Result<Journal> {
+    let bytes = {
+        let _guard = JOURNAL_FILE.lock().unwrap();
+        std::fs::read(path(directory))?
+    };
+    Ok(serde_json::from_slice(&bytes)?)
+}
+pub(super) fn clear_pending_capture_before(directory: &Path) -> Result<()> {
+    let _guard = JOURNAL_FILE.lock().unwrap();
+    let file = path(directory);
+    let Ok(bytes) = std::fs::read(&file) else {
+        return Ok(());
+    };
+    let Ok(mut journal) = serde_json::from_slice::<Journal>(&bytes) else {
+        return Ok(());
+    };
+    if journal.pending() && journal.capture_before.iter().any(Option::is_some) {
+        journal.capture_before = Default::default();
+        butterpollo_session::state::write_json(&file, &journal)?;
+    }
+    Ok(())
 }
 trait RestoreBackend {
     fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]>;
@@ -466,7 +495,11 @@ pub(super) fn has_pending_playback(directory: &Path) -> bool {
 }
 /// The journal of a restore that has not completed yet, if any.
 fn pending(directory: &Path) -> Option<Journal> {
-    let journal: Journal = serde_json::from_slice(&std::fs::read(path(directory)).ok()?).ok()?;
+    let bytes = {
+        let _guard = JOURNAL_FILE.lock().unwrap();
+        std::fs::read(path(directory)).ok()?
+    };
+    let journal: Journal = serde_json::from_slice(&bytes).ok()?;
     journal.pending().then_some(journal)
 }
 /// The defaults to restore after this stream. When a restore is still
@@ -494,19 +527,33 @@ pub(super) fn recover_quiet(directory: &Path) -> Result<()> {
     recover_inner(directory, true)
 }
 
-fn recover_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
-    let active = ACTIVE
+fn recover_inner_with(
+    setup: &Mutex<()>,
+    active: &Mutex<Option<Active>>,
+    directory: &Path,
+    run: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let _setup = setup
+        .try_lock()
+        .map_err(|_| anyhow::anyhow!("audio routing is busy"))?;
+    let active = active
         .try_lock()
         .map_err(|_| anyhow::anyhow!("audio routing is busy"))?;
     if active.is_some() {
         bail!("audio routing is in use");
     }
-    let route_res = restore_inner(directory, quiet_retry);
-    let party_res = crate::audio_party_route::recover(directory);
-    // Mouse Keys a crashed host left on for the user go back too, and the
-    // directory is remembered for later journal writes.
-    let mouse_res = crate::input::recover_mouse_keys(directory).map(|_| ());
-    route_res.and(party_res).and(mouse_res)
+    run(directory)
+}
+
+fn recover_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
+    recover_inner_with(&PLAYBACK_SETUP, &ACTIVE, directory, |directory| {
+        let route_res = restore_inner(directory, quiet_retry);
+        let party_res = crate::audio_party_route::recover(directory);
+        // Mouse Keys a crashed host left on for the user go back too, and the
+        // directory is remembered for later journal writes.
+        let mouse_res = crate::input::recover_mouse_keys(directory).map(|_| ());
+        route_res.and(party_res).and(mouse_res)
+    })
 }
 
 /// Select the user's pre-stream physical speaker endpoint for couch mirroring, excluding any
@@ -856,7 +903,30 @@ fn restore_install_moved_when_idle(
     before: &[Option<String>; 3],
     available: &mut Vec<Endpoint>,
 ) -> bool {
+    let Ok(_setup) = PLAYBACK_SETUP.try_lock() else {
+        return false;
+    };
     restore_if_idle(&ACTIVE, || restore_install_moved(before, available))
+}
+
+/// Put back the defaults a Steam speakers install moved during an unlocked
+/// route-acquire install, skipping only if a concurrent launch already claimed `ACTIVE`.
+fn restore_when_inactive_with(
+    active: &Mutex<Option<Active>>,
+    restore: impl FnOnce() -> bool,
+) -> bool {
+    let guard = active.lock().unwrap();
+    if guard.is_some() {
+        return false;
+    }
+    restore()
+}
+
+fn restore_install_moved_when_inactive(
+    before: &[Option<String>; 3],
+    available: &mut Vec<Endpoint>,
+) -> bool {
+    restore_when_inactive_with(&ACTIVE, || restore_install_moved(before, available))
 }
 
 /// Put back the defaults a Steam speakers install moved: a launch must never
@@ -973,14 +1043,14 @@ fn snapshot_defaults(
 }
 
 /// Install Steam Streaming Speakers when Steam provides them and none is active,
-/// wait for their endpoint, and put back the defaults the install moved. Returns
-/// the endpoints after it.
-fn steam_speakers(
+/// wait for their endpoint, and put back the defaults the install moved without
+/// holding `ACTIVE` across driver installation or endpoint waits.
+fn steam_speakers_without_active(
     directory: &Path,
     config: &Config,
     before: &[Option<String>; 3],
     available: Vec<Endpoint>,
-) -> Result<Vec<Endpoint>> {
+) -> Result<()> {
     steam_speakers_with(
         directory,
         steam_inf_id().as_ref(),
@@ -989,9 +1059,37 @@ fn steam_speakers(
         |available| install_steam(config, available),
         endpoints,
         STEAM_ENDPOINT_WAIT,
-        restore_install_moved,
+        restore_install_moved_when_inactive,
     )
-    .map(|(available, _)| available)
+    .map(|_| ())
+}
+
+fn needs_steam_speakers_install_with(
+    last: Option<&SteamInstall>,
+    directory: &Path,
+    config: &Config,
+    available: &[Endpoint],
+    has_inf: bool,
+) -> bool {
+    let unrestored = matches!(
+        last,
+        Some(SteamInstall::Unrestored { directory: left, .. }) if left == directory
+    );
+    unrestored
+        || (!available.iter().any(|endpoint| endpoint.virtual_sink)
+            && config.boolean("install_steam_audio_drivers", true)
+            && has_inf)
+}
+
+fn needs_steam_speakers_install(directory: &Path, config: &Config, available: &[Endpoint]) -> bool {
+    let last = STEAM_INSTALL.lock().unwrap();
+    needs_steam_speakers_install_with(
+        last.as_ref(),
+        directory,
+        config,
+        available,
+        steam_inf().is_some(),
+    )
 }
 
 #[allow(
@@ -1131,6 +1229,9 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
         return;
     };
     // Do not start beside a live route: the install moves machine-wide defaults.
+    let Ok(_setup) = PLAYBACK_SETUP.try_lock() else {
+        return;
+    };
     let Ok(active) = ACTIVE.try_lock() else {
         return;
     };
@@ -1138,6 +1239,7 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
         return;
     }
     drop(active);
+    drop(_setup);
     let Ok(available) = endpoints() else {
         return;
     };
@@ -1398,109 +1500,105 @@ impl Route {
         pre_display: Option<&PreDisplayDefaults>,
     ) -> Result<Self> {
         let _com = crate::os_helpers::ComGuard::new()?;
-        let mut active = ACTIVE.lock().unwrap();
         let capture_only = desired_capture_only(config, host_audio);
-        if let Some(shared) = active.as_mut() {
-            if shared.directory != directory {
-                bail!("audio is owned by another host configuration");
+        {
+            let mut active = ACTIVE.lock().unwrap();
+            if let Some(route) =
+                acquire_shared_active(&mut active, config, directory, capture_only)?
+            {
+                return Ok(route);
             }
-            shared.users += 1;
-            return Ok(Self {
-                sink: shared.sink.clone(),
-                directory: directory.into(),
-                keep_default: config.boolean("keep_sink_default", true),
-                capture_only: capture_only || !shared.owns_journal,
-                virtual_sink: shared.virtual_sink,
-                host_audio: shared.host_audio,
-                requested_sink: shared.requested_sink.clone(),
-                id: NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            });
+            if !host_audio && !capture_only {
+                let available = endpoints()?;
+                if needs_steam_speakers_install(directory, config, &available) {
+                    let pending = pending(directory);
+                    let before = {
+                        let install = STEAM_INSTALL.lock().unwrap();
+                        let all = all_endpoints_with_render(&available);
+                        let current_defaults = defaults()?;
+                        prefer_pre_display(
+                            snapshot_defaults(
+                                current_defaults,
+                                pending.as_ref(),
+                                &all,
+                                install.as_ref(),
+                            ),
+                            pre_display.map(|s| &s.playback),
+                        )
+                    };
+                    drop(active);
+                    // Run Steam Streaming Speakers install + PnP endpoint wait outside `ACTIVE`
+                    // (and outside `PLAYBACK_SETUP`) so mic toggles and snapshots never stall.
+                    steam_speakers_without_active(directory, config, &before, available)?;
+                } else if available.iter().any(|endpoint| endpoint.virtual_sink) {
+                    clear_futile_install(directory);
+                }
+            }
         }
-        if capture_only {
-            let available = endpoints()?;
-            return acquire_capture_only(
-                &mut active,
-                config,
-                directory,
-                host_audio,
-                channels,
-                &available,
-            );
+        let setup = PLAYBACK_SETUP.lock().unwrap();
+        {
+            let mut active = ACTIVE.lock().unwrap();
+            if let Some(route) =
+                acquire_shared_active(&mut active, config, directory, capture_only)?
+            {
+                return Ok(route);
+            }
+            if capture_only {
+                let available = endpoints()?;
+                return acquire_capture_only(
+                    &mut active,
+                    config,
+                    directory,
+                    host_audio,
+                    channels,
+                    &available,
+                );
+            }
         }
-        // Taken before any driver installation, which can move the defaults.
-        // Recording roles already on a host endpoint keep the user's choice. Read
-        // under the install lock: an install that just finished put the defaults
-        // back before it cleared its state, so endpoints and defaults are always
-        // the user's.
-        let pending = pending(directory);
-        let (mut available, current_defaults, before, all) = {
+        // Snapshot playback state while `ACTIVE` is unlocked; `PLAYBACK_SETUP` serializes route
+        // setup/recovery while keeping `ACTIVE` free across slow `SetDeviceFormat` calls.
+        let pending_before = pending(directory);
+        let (before, selected, default, managed_virtual) = {
             let install = STEAM_INSTALL.lock().unwrap();
             let available = endpoints()?;
             let all = all_endpoints_with_render(&available);
             let current_defaults = defaults()?;
             let before = prefer_pre_display(
                 snapshot_defaults(
-                    current_defaults.clone(),
-                    pending.as_ref(),
+                    current_defaults,
+                    pending_before.as_ref(),
                     &all,
                     install.as_ref(),
                 ),
                 pre_display.map(|s| &s.playback),
             );
-            (available, current_defaults, before, all)
+            drop(install);
+            let (selected, default, managed_virtual) =
+                select_acquire_sink(&available, config, host_audio, capture_only, &before)?;
+            (before, selected.clone(), default.clone(), managed_virtual)
         };
-        let owned = |id: &str| host_owned(&all, id);
-        let capture_before = if microphone_owns_recording(directory) {
-            Default::default()
-        } else {
-            prefer_pre_display(
-                butterpollo_media_policy::audio_defaults::recording_targets(
-                    butterpollo_media_policy::audio_defaults::with_pending(
-                        defaults_for(eCapture)?,
-                        pending.as_ref().map(|journal| &journal.capture_before),
-                        owned,
-                    ),
-                    owned,
-                ),
-                pre_display.map(|s| &s.capture),
-            )
-        };
-        if !host_audio && !capture_only {
-            available = steam_speakers(directory, config, &before, available)?;
-        }
         let requested_sink = desired_sink_name(config, host_audio).to_owned();
-        let (selected, default, managed_virtual) =
-            select_acquire_sink(&available, config, host_audio, capture_only, &before)?;
         let mut journal = Journal {
             before,
-            applied: if capture_only {
-                String::new()
-            } else {
-                selected.id.clone()
-            },
+            applied: selected.id.clone(),
             format: None,
-            capture_before,
+            capture_before: Default::default(),
         };
         if let Some(message) = virtual_sink_warning(host_audio, capture_only, managed_virtual) {
             tracing::warn!("{message}");
         }
-        let policy = if capture_only {
-            None
-        } else {
-            Some(Policy::new()?)
-        };
-        let mut applied_channels = if managed_virtual && !capture_only {
+        let policy = Policy::new()?;
+        let mut applied_channels = if managed_virtual {
             None
         } else {
             Some(channels)
         };
-        let result = (|| -> Result<()> {
-            if managed_virtual && !capture_only {
-                let policy = policy.as_ref().unwrap();
+        if managed_virtual {
+            let format_result = (|| -> Result<()> {
                 let current = policy.format(&selected.id)?;
                 // A pending restore's original format wins over the one this
                 // host left, as for the default devices.
-                journal.format = pending
+                journal.format = pending_before
                     .as_ref()
                     .and_then(|j| j.format.as_ref())
                     .filter(|format| format.id == selected.id && format.applied == current)
@@ -1508,7 +1606,7 @@ impl Route {
                 let default_format = policy.format(&default.id)?;
                 let bits = valid_bits(&default_format);
                 match apply_virtual_format(
-                    policy,
+                    &policy,
                     &selected.id,
                     channels,
                     bits,
@@ -1541,29 +1639,65 @@ impl Route {
                     }
                     Err(error) => return Err(error),
                 }
+                Ok(())
+            })();
+            if let Err(error) = format_result {
+                return cleanup_failed_route_acquire_with(
+                    None,
+                    setup,
+                    || restore(directory),
+                    || hooks::mark_audio(false),
+                    watch::arm_pending_restore,
+                    watch::notify_restore_resolved,
+                    error,
+                );
             }
-            if !capture_only {
-                let policy = policy.as_ref().unwrap();
-                apply_acquire_defaults(
-                    directory,
-                    &selected.id,
-                    &current_defaults,
-                    &journal,
-                    |id, role| policy.set_default(id, role),
-                    hooks::mark_audio,
-                )?;
-            }
+        }
+        let mut active = ACTIVE.lock().unwrap();
+        if let Some(route) = acquire_shared_active(&mut active, config, directory, capture_only)? {
+            return Ok(route);
+        }
+        let result = (|| -> Result<()> {
+            let current_defaults = defaults()?;
+            let pending_now = pending(directory);
+            journal.capture_before = if microphone_owns_recording(directory) {
+                Default::default()
+            } else {
+                let all = all_endpoints();
+                let owned = |id: &str| host_owned(&all, id);
+                prefer_pre_display(
+                    butterpollo_media_policy::audio_defaults::recording_targets(
+                        butterpollo_media_policy::audio_defaults::with_pending(
+                            defaults_for(eCapture)?,
+                            pending_now.as_ref().map(|j| &j.capture_before),
+                            owned,
+                        ),
+                        owned,
+                    ),
+                    pre_display.map(|s| &s.capture),
+                )
+            };
+            apply_acquire_defaults(
+                directory,
+                &selected.id,
+                &current_defaults,
+                &journal,
+                |id, role| policy.set_default(id, role),
+                hooks::mark_audio,
+            )?;
             save(directory, &journal)?;
             Ok(())
         })();
         if let Err(error) = result {
-            if restore(directory).is_ok() {
-                let _ = hooks::mark_audio(false);
-                watch::notify_restore_resolved();
-            } else {
-                watch::arm_pending_restore();
-            }
-            return Err(error);
+            return cleanup_failed_route_acquire_with(
+                Some(active),
+                setup,
+                || restore(directory),
+                || hooks::mark_audio(false),
+                watch::arm_pending_restore,
+                watch::notify_restore_resolved,
+                error,
+            );
         }
         let id = NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut channel_requests = BTreeMap::new();
@@ -1581,7 +1715,7 @@ impl Route {
             channels: channel_requests,
         });
         Ok(Self {
-            sink: selected.id.clone(),
+            sink: selected.id,
             directory: directory.into(),
             keep_default: config.boolean("keep_sink_default", true),
             capture_only,
@@ -1605,7 +1739,7 @@ impl Route {
         }) {
             return Ok(());
         }
-        let mut journal: Journal = serde_json::from_slice(&std::fs::read(path(&self.directory))?)?;
+        let mut journal = read_journal(&self.directory)?;
         // A device the user picked is restored after the stream. One Windows
         // made default on its own, such as Steam Streaming Microphone when its
         // driver arrives, is the host's and is not.
@@ -1660,6 +1794,31 @@ impl Route {
     }
 }
 
+fn acquire_shared_active(
+    active: &mut Option<Active>,
+    config: &Config,
+    directory: &Path,
+    capture_only: bool,
+) -> Result<Option<Route>> {
+    let Some(shared) = active.as_mut() else {
+        return Ok(None);
+    };
+    if shared.directory != directory {
+        bail!("audio is owned by another host configuration");
+    }
+    shared.users += 1;
+    Ok(Some(Route {
+        sink: shared.sink.clone(),
+        directory: directory.into(),
+        keep_default: config.boolean("keep_sink_default", true),
+        capture_only: capture_only || !shared.owns_journal,
+        virtual_sink: shared.virtual_sink,
+        host_audio: shared.host_audio,
+        requested_sink: shared.requested_sink.clone(),
+        id: NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    }))
+}
+
 fn set_channels_with(
     active: &mut Option<Active>,
     route_id: u64,
@@ -1685,7 +1844,7 @@ fn set_channels_with(
         }
         return Ok(current_channels);
     }
-    let mut journal: Journal = serde_json::from_slice(&std::fs::read(path(directory))?)?;
+    let mut journal = read_journal(directory)?;
     if journal.format.is_none() {
         anyhow::bail!("virtual audio format is not claimed by this stream");
     }
@@ -1703,10 +1862,59 @@ fn set_channels_with(
     }
     Ok(applied)
 }
-enum ReleaseOutcome {
+pub(super) enum ReleaseOutcome {
     None,
     ArmWatch,
     Resolved,
+}
+
+pub(super) fn notify_watch_with(
+    outcome: ReleaseOutcome,
+    arm: impl FnOnce(),
+    resolved: impl FnOnce(),
+) {
+    match outcome {
+        ReleaseOutcome::ArmWatch => arm(),
+        ReleaseOutcome::Resolved => resolved(),
+        ReleaseOutcome::None => {}
+    }
+}
+
+fn notify_watch(outcome: ReleaseOutcome) {
+    notify_watch_with(
+        outcome,
+        watch::arm_pending_restore,
+        watch::notify_restore_resolved,
+    );
+}
+
+fn cleanup_failed_route_acquire_with<T>(
+    active_guard: Option<std::sync::MutexGuard<'_, Option<Active>>>,
+    setup_guard: std::sync::MutexGuard<'_, ()>,
+    restore_fn: impl FnOnce() -> Result<()>,
+    mark_audio_off: impl FnOnce() -> Result<()>,
+    arm_watch: impl FnOnce(),
+    notify_resolved: impl FnOnce(),
+    error: anyhow::Error,
+) -> Result<T> {
+    let restored = restore_fn().is_ok();
+    if restored {
+        let _ = mark_audio_off();
+    }
+    // Release `ACTIVE` and `PLAYBACK_SETUP` before notifying the watcher so its immediate
+    // recovery pass never bounces off `try_lock()`.
+    drop(active_guard);
+    drop(setup_guard);
+    notify_watch_with(
+        if restored {
+            ReleaseOutcome::Resolved
+        } else {
+            ReleaseOutcome::ArmWatch
+        },
+        arm_watch,
+        notify_resolved,
+    );
+    Err(error)
 }
 
 fn release_active_outcome(
@@ -1746,11 +1954,7 @@ fn release_active(
     restore_fn: impl FnOnce(&Path) -> Result<()>,
     mark_audio: impl FnOnce(bool) -> Result<()>,
 ) {
-    match release_active_outcome(active, id, restore_fn, mark_audio) {
-        ReleaseOutcome::ArmWatch => watch::arm_pending_restore(),
-        ReleaseOutcome::Resolved => watch::notify_restore_resolved(),
-        ReleaseOutcome::None => {}
-    }
+    notify_watch(release_active_outcome(active, id, restore_fn, mark_audio));
 }
 impl Drop for Route {
     fn drop(&mut self) {
@@ -1758,16 +1962,13 @@ impl Drop for Route {
             return;
         }
         let outcome = {
+            let _setup = PLAYBACK_SETUP.lock().unwrap();
             let mut active = ACTIVE.lock().unwrap();
             release_active_outcome(&mut active, self.id, restore, hooks::mark_audio)
         };
-        // Notify the watcher after `ACTIVE` is cleared and unlocked so an immediate
-        // recovery pass never bounces off `ACTIVE.try_lock()` / `active.is_some()`.
-        match outcome {
-            ReleaseOutcome::ArmWatch => watch::arm_pending_restore(),
-            ReleaseOutcome::Resolved => watch::notify_restore_resolved(),
-            ReleaseOutcome::None => {}
-        }
+        // Notify the watcher after `PLAYBACK_SETUP` and `ACTIVE` are cleared and unlocked so an
+        // immediate recovery pass never bounces off `try_lock()` / `active.is_some()`.
+        notify_watch(outcome);
     }
 }
 

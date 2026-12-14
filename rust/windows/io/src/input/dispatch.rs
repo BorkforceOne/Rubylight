@@ -139,10 +139,17 @@ impl Injector {
                 }
                 if *down && !self.deferred_key_releases.is_empty() {
                     let target = mapped_keyboard_identity(&self.policy, *key, *modifiers);
-                    self.flush_deferred_keys_through_locked(order, target);
+                    self.flush_deferred_keys_for_down_locked(order, target);
                 }
             }
-            MouseButton { .. } if self.press_pending(false) => self.flush_and_sync_locked(order),
+            MouseButton { down, .. } => {
+                if self.press_pending(false) {
+                    self.flush_and_sync_locked(order);
+                }
+                if *down && !self.deferred_key_releases.is_empty() {
+                    self.flush_deferred_modifiers_locked(order);
+                }
+            }
             // Finish the absolute-mode click before relative input can press again.
             Relative { .. } if self.left_release.is_some() => {
                 self.flush_and_sync_locked(order);
@@ -150,8 +157,16 @@ impl Injector {
                     self.pending.errors.push(error);
                 }
             }
+            Text(_) if !self.deferred_key_releases.is_empty() => {
+                self.flush_deferred_modifiers_locked(order);
+            }
             // Touch and pen go through another call: keep them in order.
-            Touch { .. } | Pen { .. } => self.flush_and_sync_locked(order),
+            Touch { .. } | Pen { .. } => {
+                self.flush_and_sync_locked(order);
+                if !self.deferred_key_releases.is_empty() {
+                    self.flush_deferred_modifiers_locked(order);
+                }
+            }
             _ => {}
         }
         let start = self.pending.inputs.len();

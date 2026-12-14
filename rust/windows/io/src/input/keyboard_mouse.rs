@@ -266,7 +266,13 @@ impl Injector {
                 .iter()
                 .any(|entry| !is_modifier(entry.key))
             {
-                return self.deferred_key_releases.back().map(|entry| entry.due);
+                // Anchor trailing modifiers to the latest pending deadline so an out-of-order
+                // earlier tap never releases a wrapped modifier prematurely.
+                return self
+                    .deferred_key_releases
+                    .iter()
+                    .map(|entry| entry.due)
+                    .max();
             }
             return None;
         }
@@ -279,44 +285,70 @@ impl Injector {
         let now = std::time::Instant::now();
         if !self
             .deferred_key_releases
-            .front()
-            .is_some_and(|entry| now >= entry.due)
+            .iter()
+            .any(|entry| now >= entry.due)
         {
             return Ok(());
         }
         let order = SEND_ORDER.lock().unwrap();
+        self.flush_and_sync_locked(&order);
         let mut first = None;
-        while self
-            .deferred_key_releases
-            .front()
-            .is_some_and(|entry| now >= entry.due)
-        {
-            let entry = self.deferred_key_releases.pop_front().unwrap();
-            if let Err(error) = self.release_deferred_key_locked(&order, entry) {
-                first.get_or_insert(error);
+        let mut index = 0;
+        while index < self.deferred_key_releases.len() {
+            if now >= self.deferred_key_releases[index].due {
+                let entry = self.deferred_key_releases.remove(index).unwrap();
+                if let Err(error) = self.release_deferred_key_locked(&order, entry) {
+                    first.get_or_insert(error);
+                }
+            } else {
+                index += 1;
             }
         }
         first.map_or(Ok(()), Err)
     }
-    /// Flushes deferred releases in FIFO order up through `target` before a rapid
-    /// repeat press of `target` arrives, so double-taps never get dropped or reordered.
-    pub(super) fn flush_deferred_keys_through_locked(
-        &mut self,
-        order: &std::sync::MutexGuard<'_, ()>,
-        target: u32,
-    ) {
-        let Some(pos) = self
-            .deferred_key_releases
-            .iter()
-            .position(|entry| entry.key == target)
-        else {
-            return;
-        };
+    fn flush_deferred_through_locked(&mut self, order: &std::sync::MutexGuard<'_, ()>, pos: usize) {
+        // Drain any already-staged inputs (moves, non-deferred releases) before emitting
+        // deferred releases directly via `self.send`.
+        self.flush_and_sync_locked(order);
         for _ in 0..=pos {
             let entry = self.deferred_key_releases.pop_front().unwrap();
             if let Err(error) = self.release_deferred_key_locked(order, entry) {
                 self.pending.errors.push(error);
             }
+        }
+    }
+    /// Flushes deferred releases in arrival order up through the latest entry required
+    /// before injecting a new key-down for `target`: `target` itself (for rapid double-taps)
+    /// and any deferred modifier release (so finished Shift/Ctrl/Alt/Win taps never leak).
+    pub(super) fn flush_deferred_keys_for_down_locked(
+        &mut self,
+        order: &std::sync::MutexGuard<'_, ()>,
+        target: u32,
+    ) {
+        let target_pos = self
+            .deferred_key_releases
+            .iter()
+            .position(|entry| entry.key == target);
+        let modifier_pos = self
+            .deferred_key_releases
+            .iter()
+            .rposition(|entry| is_modifier(entry.key));
+        if let Some(pos) = target_pos.max(modifier_pos) {
+            self.flush_deferred_through_locked(order, pos);
+        }
+    }
+    /// Flushes any deferred modifier releases (and preceding wrapped taps) before a
+    /// subsequent click, text, touch, or pen event so finished modifier taps never leak.
+    pub(super) fn flush_deferred_modifiers_locked(
+        &mut self,
+        order: &std::sync::MutexGuard<'_, ()>,
+    ) {
+        if let Some(pos) = self
+            .deferred_key_releases
+            .iter()
+            .rposition(|entry| is_modifier(entry.key))
+        {
+            self.flush_deferred_through_locked(order, pos);
         }
     }
     fn release_deferred_key_locked(

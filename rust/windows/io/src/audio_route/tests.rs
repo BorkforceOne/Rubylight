@@ -2454,3 +2454,252 @@ fn apply_acquire_defaults_skips_redundant_set_default_calls_while_saving_journal
     assert!(marked.is_empty());
     Ok(())
 }
+
+#[test]
+fn watch_notifications_drop_active_and_setup_locks_before_signaling() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let setup: Mutex<()> = Mutex::new(());
+    let active: Mutex<Option<Active>> = Mutex::new(None);
+    let mic_active = AtomicBool::new(true);
+
+    // 1. Route::acquire failure paths (both with and without `ACTIVE` locked) must drop
+    // `ACTIVE` and `PLAYBACK_SETUP` before waking `arm_pending_restore` / `notify_restore_resolved`.
+    for (with_active, restore_ok) in [(true, false), (true, true), (false, false), (false, true)] {
+        let setup_guard = setup.lock().unwrap();
+        let active_guard = with_active.then(|| active.lock().unwrap());
+        let armed = AtomicBool::new(false);
+        let resolved = AtomicBool::new(false);
+        let err = cleanup_failed_route_acquire_with::<()>(
+            active_guard,
+            setup_guard,
+            || {
+                if restore_ok {
+                    Ok(())
+                } else {
+                    anyhow::bail!("device offline")
+                }
+            },
+            || Ok(()),
+            || {
+                assert!(active.try_lock().is_ok(), "ACTIVE must be unlocked on arm");
+                assert!(
+                    setup.try_lock().is_ok(),
+                    "PLAYBACK_SETUP must be unlocked on arm"
+                );
+                assert!(recover_inner_with(&setup, &active, dir.path(), |_| Ok(())).is_ok());
+                armed.store(true, Ordering::SeqCst);
+            },
+            || {
+                assert!(
+                    active.try_lock().is_ok(),
+                    "ACTIVE must be unlocked on resolved"
+                );
+                assert!(
+                    setup.try_lock().is_ok(),
+                    "PLAYBACK_SETUP must be unlocked on resolved"
+                );
+                assert!(recover_inner_with(&setup, &active, dir.path(), |_| Ok(())).is_ok());
+                resolved.store(true, Ordering::SeqCst);
+            },
+            anyhow::anyhow!("acquire failed"),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("acquire failed"));
+        assert_eq!(armed.load(Ordering::SeqCst), !restore_ok);
+        assert_eq!(resolved.load(Ordering::SeqCst), restore_ok);
+    }
+
+    // 2. MicrophoneRoute::acquire failure path drops `ACTIVE` before waking watcher.
+    for restore_ok in [false, true] {
+        let active_guard = active.lock().unwrap();
+        let armed = AtomicBool::new(false);
+        let resolved = AtomicBool::new(false);
+        let _ = microphone::cleanup_failed_microphone_acquire_with::<()>(
+            active_guard,
+            || {
+                if restore_ok {
+                    Ok(())
+                } else {
+                    anyhow::bail!("mic offline")
+                }
+            },
+            || Ok(()),
+            || {
+                assert!(
+                    active.try_lock().is_ok(),
+                    "ACTIVE must be unlocked on mic arm"
+                );
+                armed.store(true, Ordering::SeqCst);
+            },
+            || {
+                assert!(
+                    active.try_lock().is_ok(),
+                    "ACTIVE must be unlocked on mic resolved"
+                );
+                resolved.store(true, Ordering::SeqCst);
+            },
+            anyhow::anyhow!("mic acquire failed"),
+        )
+        .unwrap_err();
+        assert_eq!(armed.load(Ordering::SeqCst), !restore_ok);
+        assert_eq!(resolved.load(Ordering::SeqCst), restore_ok);
+    }
+
+    // 3. MicrophoneRoute::drop drops `ACTIVE` before waking watcher.
+    for restore_ok in [false, true] {
+        mic_active.store(true, Ordering::SeqCst);
+        let armed = AtomicBool::new(false);
+        let resolved = AtomicBool::new(false);
+        microphone::finish_microphone_drop_with(
+            &active,
+            &mic_active,
+            || {
+                if restore_ok {
+                    Ok(())
+                } else {
+                    anyhow::bail!("mic offline")
+                }
+            },
+            || Ok(()),
+            || {
+                assert!(
+                    active.try_lock().is_ok(),
+                    "ACTIVE must be unlocked on mic drop arm"
+                );
+                armed.store(true, Ordering::SeqCst);
+            },
+            || {
+                assert!(
+                    active.try_lock().is_ok(),
+                    "ACTIVE must be unlocked on mic drop resolved"
+                );
+                resolved.store(true, Ordering::SeqCst);
+            },
+        );
+        assert!(!mic_active.load(Ordering::SeqCst));
+        assert_eq!(armed.load(Ordering::SeqCst), !restore_ok);
+        assert_eq!(resolved.load(Ordering::SeqCst), restore_ok);
+    }
+}
+
+#[test]
+fn recover_inner_with_rejects_in_progress_setup_without_blocking_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup: Mutex<()> = Mutex::new(());
+    let active: Mutex<Option<Active>> = Mutex::new(None);
+
+    // While `PLAYBACK_SETUP` is held (e.g., slow `apply_virtual_format` / `SetDeviceFormat`),
+    // `ACTIVE` stays unlocked for concurrent mic toggles/queries, yet `recover_inner_with`
+    // bounces immediately instead of racing the in-flight setup journal.
+    let _setup_guard = setup.lock().unwrap();
+    assert!(active.try_lock().is_ok());
+    let err = recover_inner_with(&setup, &active, dir.path(), |_| {
+        panic!("recover must not run while PLAYBACK_SETUP is held")
+    })
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("busy"), "{err:#}");
+}
+
+#[test]
+fn clear_pending_capture_before_preserves_playback_and_format_journal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    // Missing journal is a clean no-op.
+    clear_pending_capture_before(dir.path())?;
+
+    let journal = Journal {
+        before: [Some("{speakers}".into()), None, None],
+        applied: "{virtual}".into(),
+        format: Some(FormatChange {
+            id: "{virtual}".into(),
+            before: vec![1, 2],
+            applied: vec![3, 4],
+        }),
+        capture_before: [Some("{mic}".into()), Some("{mic}".into()), None],
+    };
+    save(dir.path(), &journal)?;
+    clear_pending_capture_before(dir.path())?;
+    let updated = pending(dir.path()).expect("playback journal remains pending");
+    assert_eq!(updated.before, journal.before);
+    assert_eq!(updated.applied, journal.applied);
+    assert_eq!(
+        updated
+            .format
+            .as_ref()
+            .map(|f| (&f.id, &f.before, &f.applied)),
+        journal
+            .format
+            .as_ref()
+            .map(|f| (&f.id, &f.before, &f.applied))
+    );
+    assert_eq!(updated.capture_before, [None, None, None]);
+    Ok(())
+}
+
+#[test]
+fn steam_speakers_install_decisions_and_unlocked_execution() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let driver = SteamInf {
+        len: 1,
+        modified: None,
+    };
+    // With a virtual sink already present and no unrestored install, no install work is needed.
+    assert!(!needs_steam_speakers_install_with(
+        None,
+        dir.path(),
+        &Config::default(),
+        &[steam_endpoint("{steam}")],
+        true,
+    ));
+    // With no virtual sink and INF present + install enabled, install work is needed.
+    assert!(needs_steam_speakers_install_with(
+        None,
+        dir.path(),
+        &Config::default(),
+        &[],
+        true,
+    ));
+    // With an unrestored install pending, `needs_steam_speakers_install_with` triggers unlocked work.
+    let unrestored = SteamInstall::Unrestored {
+        directory: dir.path().into(),
+        before: [Some("{speakers}".into()), None, None],
+        inf: Some(driver),
+        appeared: false,
+    };
+    assert!(needs_steam_speakers_install_with(
+        Some(&unrestored),
+        dir.path(),
+        &Config::default(),
+        &[steam_endpoint("{steam}")],
+        false,
+    ));
+
+    // `restore_when_inactive_with` skips when another launch already populated `ACTIVE`
+    // and runs when `ACTIVE` is still `None`.
+    let idle: Mutex<Option<Active>> = Mutex::new(None);
+    let mut ran = false;
+    assert!(restore_when_inactive_with(&idle, || {
+        ran = true;
+        true
+    }));
+    assert!(ran);
+
+    let busy = Mutex::new(Some(Active {
+        directory: dir.path().into(),
+        sink: "{steam}".into(),
+        virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
+        owns_journal: true,
+        users: 1,
+        channels: BTreeMap::new(),
+    }));
+    let mut ran = false;
+    assert!(!restore_when_inactive_with(&busy, || {
+        ran = true;
+        true
+    }));
+    assert!(!ran);
+    Ok(())
+}
