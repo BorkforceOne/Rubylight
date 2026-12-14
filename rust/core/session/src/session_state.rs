@@ -95,6 +95,8 @@ pub struct Machine {
     revision: u64,
     /// A launch call is running, and owns the transitions until `launched`.
     launching: bool,
+    /// A launch replied and waits for its client to connect (`facts.launch_pending && facts.streaming.is_empty()`).
+    launch_pending: bool,
     /// Teardowns that entered `stopping` and have not finished. A launch can
     /// replace the state while one runs, and a later teardown can enter it
     /// again, so the session settles only when the last one ends.
@@ -111,6 +113,7 @@ impl Default for Machine {
             suspended_at_ms: None,
             revision: 1,
             launching: false,
+            launch_pending: false,
             teardowns: 0,
         }
     }
@@ -190,6 +193,7 @@ impl Machine {
     /// `stopping`).
     pub fn begin(&mut self, owner: &str, app: Option<SessionApp>, now: u64) {
         self.launching = true;
+        self.launch_pending = false;
         self.set_session(Some(owner.into()), app);
         self.enter(State::Preparing, now);
     }
@@ -205,6 +209,7 @@ impl Machine {
     /// runs (its `stopped` settles the session).
     pub fn launched(&mut self, ok: bool, facts: &Facts, now: u64) {
         self.launching = false;
+        self.launch_pending = ok && facts.launch_pending && facts.streaming.is_empty();
         if ok && facts.streaming.is_empty() {
             self.enter(State::Launching, now);
         } else if !ok && self.teardowns > 0 {
@@ -234,6 +239,7 @@ impl Machine {
         let waiting = matches!(self.state, State::Preparing | State::Launching)
             && facts.launch_pending
             && facts.streaming.is_empty();
+        self.launch_pending = waiting;
         if waiting {
             return false;
         }
@@ -279,7 +285,7 @@ impl Machine {
     /// runs is the one that finishes it.
     #[must_use]
     pub fn stopping(&mut self, owner: Option<&str>, app: Option<SessionApp>, now: u64) -> bool {
-        if self.launching || self.state == State::Stopping {
+        if self.launching || self.launch_owns_observed() || self.state == State::Stopping {
             return false;
         }
         if self.owner.is_none() {
@@ -288,6 +294,11 @@ impl Machine {
         self.enter(State::Stopping, now);
         self.teardowns += 1;
         true
+    }
+    /// Whether the last observed facts showed a pending launch owning the state.
+    fn launch_owns_observed(&self) -> bool {
+        self.launching
+            || (matches!(self.state, State::Preparing | State::Launching) && self.launch_pending)
     }
     /// A launch owns the state: its call still runs, or it replied and waits
     /// for the client.
@@ -300,6 +311,9 @@ impl Machine {
     /// The transport of the owner's stream was stopped (Disconnect). A launch
     /// that started meanwhile keeps the state.
     pub fn disconnected(&mut self, facts: &Facts, now: u64) {
+        self.launch_pending = matches!(self.state, State::Preparing | State::Launching)
+            && facts.launch_pending
+            && facts.streaming.is_empty();
         if !self.launch_owns(facts) {
             self.settle(facts, now);
         }
@@ -309,6 +323,9 @@ impl Machine {
     /// launch settles the session when it returns.
     pub fn stopped(&mut self, facts: &Facts, now: u64) {
         self.teardowns = self.teardowns.saturating_sub(1);
+        self.launch_pending = matches!(self.state, State::Preparing | State::Launching)
+            && facts.launch_pending
+            && facts.streaming.is_empty();
         if self.teardowns == 0 && !self.launch_owns(facts) {
             self.settle(facts, now);
         }
@@ -316,6 +333,7 @@ impl Machine {
     /// A clean host shutdown: nothing survives.
     pub fn reset(&mut self, now: u64) {
         self.launching = false;
+        self.launch_pending = false;
         self.teardowns = 0;
         self.set_session(None, None);
         self.enter(State::Idle, now);

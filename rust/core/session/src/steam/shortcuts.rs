@@ -106,62 +106,81 @@ pub(super) fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
     }
 }
 
-/// Checks every path component from root to leaf with `symlink_metadata` BEFORE calling
-/// `is_file`/`is_dir`/`canonicalize`, rejecting `..` segments and any reparse point
-/// (`FILE_ATTRIBUTE_REPARSE_POINT` / symlinks / junctions).
-pub(super) fn has_no_reparse_points(path: &Path) -> bool {
+/// Checks every path component from root to leaf with `symlink_metadata`, rejecting `..`
+/// segments and any reparse point (`FILE_ATTRIBUTE_REPARSE_POINT` / symlinks / junctions),
+/// returning the final component's metadata to avoid a redundant leaf stat.
+fn verified_leaf_metadata(path: &Path) -> Option<std::fs::Metadata> {
     let mut cur = PathBuf::new();
+    let mut last_meta = None;
     for comp in path.components() {
         match comp {
-            std::path::Component::ParentDir => return false,
+            std::path::Component::ParentDir => return None,
             std::path::Component::Prefix(_) | std::path::Component::RootDir => {
                 cur.push(comp);
+                last_meta = None;
             }
             std::path::Component::CurDir => {}
             std::path::Component::Normal(part) => {
                 cur.push(part);
-                let Ok(meta) = std::fs::symlink_metadata(&cur) else {
-                    return false;
-                };
+                let meta = std::fs::symlink_metadata(&cur).ok()?;
                 if is_reparse_point(&meta) {
-                    return false;
+                    return None;
                 }
+                last_meta = Some(meta);
             }
         }
     }
-    !cur.as_os_str().is_empty()
+    (!cur.as_os_str().is_empty()).then_some(last_meta).flatten()
 }
 
 pub(super) fn is_local_file(path: &Path) -> bool {
-    if !on_this_pc(path) || !has_no_reparse_points(path) {
+    if !on_this_pc(path) {
         return false;
     }
+    let Some(meta) = verified_leaf_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    std::fs::canonicalize(path).is_ok_and(|canon| on_this_pc(&canon))
+}
+
+pub(super) fn is_local_dir(path: &Path) -> bool {
+    if !on_this_pc(path) {
+        return false;
+    }
+    let Some(meta) = verified_leaf_metadata(path) else {
+        return false;
+    };
+    if !meta.is_dir() {
+        return false;
+    }
+    std::fs::canonicalize(path).is_ok_and(|canon| on_this_pc(&canon))
+}
+
+/// Validates a direct child file beneath an already-verified local directory without
+/// re-walking all ancestor components from the drive root.
+pub(super) fn leaf_is_local_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if is_reparse_point(&meta) || !meta.is_file() {
         return false;
     }
-    let Ok(canon) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    on_this_pc(&canon)
+    std::fs::canonicalize(path).is_ok_and(|canon| on_this_pc(&canon))
 }
 
-pub(super) fn is_local_dir(path: &Path) -> bool {
-    if !on_this_pc(path) || !has_no_reparse_points(path) {
-        return false;
-    }
+/// Validates a direct child directory beneath an already-verified local directory without
+/// re-walking all ancestor components from the drive root.
+pub(super) fn leaf_is_local_dir(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if is_reparse_point(&meta) || !meta.is_dir() {
         return false;
     }
-    let Ok(canon) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    on_this_pc(&canon)
+    std::fs::canonicalize(path).is_ok_and(|canon| on_this_pc(&canon))
 }
 
 fn supported_icon_image(path: &Path) -> bool {
@@ -273,7 +292,7 @@ pub(super) fn discover_into(steam_roots: &[&PathBuf], games: &mut BTreeMap<u32, 
             match entry {
                 Ok(entry) => {
                     let path = entry.path();
-                    if is_local_dir(&path) {
+                    if leaf_is_local_dir(&path) {
                         users.push(path);
                     }
                 }
@@ -285,7 +304,7 @@ pub(super) fn discover_into(steam_roots: &[&PathBuf], games: &mut BTreeMap<u32, 
             let config = user.join("config");
             match std::fs::symlink_metadata(&config) {
                 Ok(meta) if !is_reparse_point(&meta) && meta.is_dir() => {
-                    if !is_local_dir(&config) {
+                    if !std::fs::canonicalize(&config).is_ok_and(|canon| on_this_pc(&canon)) {
                         unreadable = true;
                         continue;
                     }

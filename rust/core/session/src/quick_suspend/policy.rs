@@ -9,7 +9,7 @@
 //! watching its child never sees it hang while the parent still runs.
 use crate::steam::Process;
 use rubylight_protocol::quick_suspend::Reason;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// One process to suspend.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,8 +119,22 @@ fn launcher(name: &str) -> bool {
 /// (pid to creation time), among every running process (`all`, any session),
 /// for the host `host_pid`.
 pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Result<Plan, Refused> {
-    // The tree, each process with its depth below its root.
-    let mut tree: Vec<(usize, &Process)> = Vec::new();
+    // Collect all matched owned processes and their descendants first, then
+    // compute depths from true roots so recycled smaller child PIDs never stay
+    // at depth 0 below a parent.
+    fn insert_node<'a>(
+        process: &'a Process,
+        nodes: &mut Vec<&'a Process>,
+        by_pid: &mut HashMap<u32, usize>,
+    ) {
+        by_pid.entry(process.pid).or_insert_with(|| {
+            let idx = nodes.len();
+            nodes.push(process);
+            idx
+        });
+    }
+    let mut nodes: Vec<&Process> = Vec::new();
+    let mut by_pid: HashMap<u32, usize> = HashMap::new();
     let mut protected_root: Option<&Process> = None;
     for (&pid, &started) in owned {
         if started == 0 {
@@ -142,28 +156,22 @@ pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Resul
         let Some(root) = all.iter().find(|p| p.pid == pid && p.started == started) else {
             continue;
         };
-        let mut at = tree.len();
-        if !tree.iter().any(|(_, p)| p.pid == root.pid) {
-            tree.push((0, root));
-        } else {
-            continue;
-        }
-        while let Some(&(depth, parent)) = tree.get(at) {
-            at += 1;
-            for child in all.iter().filter(|p| {
-                p.parent == parent.pid
-                    && p.pid != parent.pid
-                    && p.started != 0
-                    && p.started >= parent.started
-            }) {
-                if !tree.iter().any(|(_, p)| p.pid == child.pid) {
-                    tree.push((depth + 1, child));
-                }
-            }
+        insert_node(root, &mut nodes, &mut by_pid);
+    }
+    let mut at = 0;
+    while let Some(&parent) = nodes.get(at) {
+        at += 1;
+        for child in all.iter().filter(|p| {
+            p.parent == parent.pid
+                && p.pid != parent.pid
+                && p.started != 0
+                && p.started >= parent.started
+        }) {
+            insert_node(child, &mut nodes, &mut by_pid);
         }
     }
     if let Some(root) = protected_root {
-        for (_, process) in &tree {
+        for process in &nodes {
             if let Some(name) = anti_cheat(&process.name) {
                 return Err(Refused::new(Reason::AntiCheatDetected, Some(name)));
             }
@@ -176,10 +184,10 @@ pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Resul
         }
         return Err(Refused::new(Reason::ProtectedProcess, Some(&root.name)));
     }
-    if tree.is_empty() {
+    if nodes.is_empty() {
         return Err(Refused::new(Reason::NoOwnedProcess, None));
     }
-    for (_, process) in &tree {
+    for process in &nodes {
         if let Some(name) = anti_cheat(&process.name) {
             return Err(Refused::new(Reason::AntiCheatDetected, Some(name)));
         }
@@ -193,6 +201,49 @@ pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Resul
     if let Some(name) = all.iter().find_map(|p| anti_cheat(&p.name)) {
         return Err(Refused::new(Reason::AntiCheatDetected, Some(name)));
     }
+    let mut children = vec![Vec::new(); nodes.len()];
+    let mut has_parent = vec![false; nodes.len()];
+    for (child_idx, child) in nodes.iter().enumerate() {
+        if let Some(&parent_idx) = by_pid.get(&child.parent)
+            && parent_idx != child_idx
+            && child.started >= nodes[parent_idx].started
+        {
+            children[parent_idx].push(child_idx);
+            has_parent[child_idx] = true;
+        }
+    }
+    let mut depths: Vec<Option<usize>> = vec![None; nodes.len()];
+    let mut queue = VecDeque::new();
+    for (idx, &parented) in has_parent.iter().enumerate() {
+        if !parented {
+            depths[idx] = Some(0);
+            queue.push_back(idx);
+        }
+    }
+    let bfs = |queue: &mut VecDeque<usize>, depths: &mut [Option<usize>]| {
+        while let Some(parent_idx) = queue.pop_front() {
+            let next_depth = depths[parent_idx].unwrap_or(0) + 1;
+            for &child_idx in &children[parent_idx] {
+                if depths[child_idx].is_none() {
+                    depths[child_idx] = Some(next_depth);
+                    queue.push_back(child_idx);
+                }
+            }
+        }
+    };
+    bfs(&mut queue, &mut depths);
+    for start in 0..nodes.len() {
+        if depths[start].is_none() {
+            depths[start] = Some(0);
+            queue.push_back(start);
+            bfs(&mut queue, &mut depths);
+        }
+    }
+    let tree: Vec<(usize, &Process)> = nodes
+        .into_iter()
+        .enumerate()
+        .map(|(idx, p)| (depths[idx].unwrap_or(0), p))
+        .collect();
     let (kept, mut targets): (Vec<_>, Vec<_>) = tree
         .into_iter()
         .partition(|(_, p)| launcher(&p.name) || listed(HELPERS, &p.name));

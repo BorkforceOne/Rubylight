@@ -368,3 +368,34 @@ fn covers_survive_original_profile_removal_and_a_failed_import_rolls_back() {
             .starts_with(".butterpollo-import-")
     }));
 }
+
+#[test]
+fn corrupt_source_paired_state_fails_import_without_mutating_source_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("old");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("sunshine.conf"), "sunshine_name = PC\n").unwrap();
+    let corrupt = b"{not valid json";
+    let state_path = old.join("sunshine_state.json");
+    std::fs::write(&state_path, corrupt).unwrap();
+
+    let next = temp.path().join("next");
+    let err = import(&old, &next).unwrap_err();
+    assert!(
+        err.to_string().contains("invalid JSON") || format!("{err:#}").contains("invalid JSON"),
+        "{err:#}"
+    );
+    assert!(!next.exists());
+    // The other host's source directory must remain untouched (no `.bad.*` backup created).
+    assert_eq!(std::fs::read(&state_path).unwrap(), corrupt);
+    let entries: Vec<String> = std::fs::read_dir(&old)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !entries.iter().any(|name| name.contains(".bad.")),
+        "source directory was mutated: {entries:?}"
+    );
+    assert!(state::PairedState::load_strict(&state_path).is_err());
+    assert_eq!(std::fs::read(&state_path).unwrap(), corrupt);
+}

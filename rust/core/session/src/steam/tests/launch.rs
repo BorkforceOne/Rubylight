@@ -139,6 +139,28 @@ fn binary_appinfo_gives_names_and_types() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[&70], ("Half-Life".into(), "Game".into()));
     assert!(appinfo(&data[..40], &BTreeSet::from([70])).is_empty());
+
+    // Early break: once every wanted app is decoded, trailing corrupt entries are not read.
+    let mut early = data.clone();
+    let second_entry_size = 16 + 8 + 60 + kv.len() + 4;
+    early[second_entry_size..second_entry_size + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(
+        appinfo(&early, &BTreeSet::from([70])),
+        BTreeMap::from([(70, ("Half-Life".into(), "Game".into()))])
+    );
+
+    // Empty wanted returns immediately without touching malformed string tables.
+    let mut bad_table = 0x0756_4429u32.to_le_bytes().to_vec();
+    bad_table.extend(1u32.to_le_bytes());
+    bad_table.extend(u64::MAX.to_le_bytes());
+    assert!(appinfo(&bad_table, &BTreeSet::new()).is_empty());
+    // Overflowing table offset or huge string-table count must not panic or over-allocate.
+    assert!(appinfo(&bad_table, &BTreeSet::from([70])).is_empty());
+    let mut huge_count = 0x0756_4429u32.to_le_bytes().to_vec();
+    huge_count.extend(1u32.to_le_bytes());
+    huge_count.extend(16u64.to_le_bytes());
+    huge_count.extend(u32::MAX.to_le_bytes());
+    assert!(appinfo(&huge_count, &BTreeSet::from([70])).is_empty());
 }
 #[test]
 fn the_app_cache_is_read_again_only_when_it_changed() {

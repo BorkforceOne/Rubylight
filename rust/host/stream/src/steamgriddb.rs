@@ -743,6 +743,9 @@ fn ask(h: &Shared, http: &dyn Http, key: &str, name: &str, url: &str) -> Answer 
 /// The grid at `url` (never sent the key) as `sgdb_<uuid>.png` in `folder`, when it is a PNG or
 /// JPEG image by both its type and its bytes.
 fn save(http: &dyn Http, folder: &Path, uuid: &str, url: &str) -> Result<()> {
+    if !sgdb::steamgriddb_image(url) {
+        bail!("the image URL is not on SteamGridDB");
+    }
     let reply = http.get(url, None)?;
     if !(200..300).contains(&reply.status) {
         bail!("the image server answered {}", reply.status);

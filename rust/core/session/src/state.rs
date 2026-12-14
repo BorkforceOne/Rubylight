@@ -227,11 +227,21 @@ fn load_paired_document(path: &Path, default: Value) -> Result<Value> {
 }
 
 impl PairedState {
+    fn default_document() -> Value {
+        json!({"root":{"uniqueid":uuid::Uuid::new_v4().to_string(),"named_devices":[]}})
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
-        let mut document = load_paired_document(
-            path,
-            json!({"root":{"uniqueid":uuid::Uuid::new_v4().to_string(),"named_devices":[]}}),
-        )?;
+        Self::from_document(load_paired_document(path, Self::default_document())?)
+    }
+
+    /// Read-only load that never renames or modifies a corrupt file in place.
+    /// Used when inspecting another host's profile during migration.
+    pub fn load_strict(path: &Path) -> Result<Self> {
+        Self::from_document(load_json(path, Self::default_document())?)
+    }
+
+    fn from_document(mut document: Value) -> Result<Self> {
         if !document.is_object() {
             bail!("paired state must be an object");
         }

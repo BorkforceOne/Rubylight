@@ -112,18 +112,23 @@ impl Stats {
         }
     }
     /// The stream's stutter report so far: the totals the video thread last
-    /// published, plus the pictures it has not counted yet, copied under the
-    /// stage lock. The medians and the JSON run after both locks are released,
-    /// as [`Performance::window`](butterpollo_media_policy::performance::Performance::window)
+    /// published, plus the pictures it has not counted yet, copied under a
+    /// canonical two-lock boundary (`stutter` before `performance`) so
+    /// [`publish_stutter`](Self::publish_stutter) cannot advance `totals`
+    /// between reading `uncounted_stutter()` and cloning `totals`. The medians
+    /// and the JSON run after both locks are released, as
+    /// [`Performance::window`](butterpollo_media_policy::performance::Performance::window)
     /// sorts after the same lock.
     pub fn stutter_window(&self) -> butterpollo_media_policy::performance::StutterWindow {
+        let stutter = self.stutter.lock().unwrap();
+        let totals = stutter.clone();
         let pictures = self
             .performance
             .lock()
             .unwrap()
             .uncounted_stutter()
             .collect();
-        let totals = self.stutter.lock().unwrap().clone();
+        drop(stutter);
         butterpollo_media_policy::performance::StutterWindow::new(totals, pictures)
     }
 }
@@ -291,5 +296,73 @@ mod tests {
         );
         assert!(recent.pictures() > 0 && recent.pictures() < totals.report().pictures());
         assert!(stats.stutter_history.lock().unwrap().len() < STUTTER_HISTORY);
+    }
+
+    #[test]
+    fn stutter_window_never_double_counts_across_publish_stutter() {
+        use butterpollo_media_policy::performance::Stamps;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        };
+
+        let stats = Arc::new(Stats::default());
+        let period = Duration::from_millis(8);
+        let start = Instant::now();
+        let make_stamps = |at: Instant| Stamps {
+            presented: at,
+            detected: at,
+            acquired: at + Duration::from_micros(1_000),
+            published: at + Duration::from_micros(1_020),
+            claimed: at + Duration::from_micros(1_025),
+            submitted: at + Duration::from_micros(1_325),
+            ready: at + Duration::from_micros(1_325),
+            encoded: at + Duration::from_micros(5_325),
+            packetized: at + Duration::from_micros(5_335),
+            prepared: at + Duration::from_micros(5_375),
+            first_sent: at + Duration::from_micros(5_425),
+            last_sent: at + Duration::from_micros(5_925),
+            streamed: None,
+        };
+
+        let recorded = Arc::new(AtomicU64::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_stats = stats.clone();
+        let writer_recorded = recorded.clone();
+        let writer_done = done.clone();
+        let writer = std::thread::spawn(move || {
+            let mut totals = Totals::default();
+            for batch in 0..200u64 {
+                {
+                    let mut perf = writer_stats.performance.lock().unwrap();
+                    for frame in 0..12u64 {
+                        let at = start + Duration::from_millis(batch * 20 + frame);
+                        perf.record_stages(&make_stamps(at), 0);
+                        writer_recorded.fetch_add(1, Ordering::Release);
+                    }
+                }
+                let pictures = writer_stats.performance.lock().unwrap().advance_stutter();
+                if let Some(pictures) = pictures {
+                    totals.add(&pictures, period);
+                    writer_stats.publish_stutter(&totals);
+                }
+            }
+            writer_done.store(true, Ordering::Release);
+        });
+
+        let mut max_seen = 0u64;
+        while !done.load(Ordering::Acquire) {
+            let seen = stats.stutter_window().report(period).pictures();
+            let upper_after = recorded.load(Ordering::Acquire);
+            assert!(
+                seen <= upper_after,
+                "stutter_window double-counted pictures: seen={seen}, upper_after={upper_after}"
+            );
+            max_seen = max_seen.max(seen);
+        }
+        writer.join().unwrap();
+        let final_pictures = stats.stutter_window().report(period).pictures();
+        assert_eq!(final_pictures, recorded.load(Ordering::Acquire));
+        assert!(max_seen <= final_pictures);
     }
 }

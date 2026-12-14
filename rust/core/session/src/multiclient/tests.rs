@@ -514,3 +514,117 @@ fn joined_requires_an_active_game_and_existing_guest() {
     assert!(!guests.joined(id, "launch-after-end"));
     assert!(!guests.streaming());
 }
+
+#[test]
+fn quoted_padded_and_empty_guest_settings_do_not_escalate_privileges() {
+    for raw in ["\"off\"", " \"OFF\" ", "\"\"", "   "] {
+        let cfg = Config::parse(&format!("{JOIN_SETTING} = {raw}\n")).unwrap();
+        assert_eq!(JoinPolicy::from_config(&cfg), JoinPolicy::Off, "{raw}");
+    }
+    for raw in ["\"allow\"", " \"Allow\" "] {
+        let cfg = Config::parse(&format!("{JOIN_SETTING} = {raw}\n")).unwrap();
+        assert_eq!(JoinPolicy::from_config(&cfg), JoinPolicy::Allow, "{raw}");
+    }
+    for raw in ["\"view\"", " \"VIEW\" "] {
+        let cfg = Config::parse(&format!("{PERMISSION_SETTING} = {raw}\n")).unwrap();
+        assert_eq!(default_permission(&cfg), Permission::View, "{raw}");
+    }
+    let empty_perm = Config::parse(&format!("{PERMISSION_SETTING} = \"\"\n")).unwrap();
+    assert_eq!(default_permission(&empty_perm), Permission::Controller);
+}
+
+#[test]
+fn approve_at_enforces_approval_wait_and_deduplicates_devices() {
+    let start = Instant::now();
+    let mut guests = playing();
+    let expired_id = ask(&mut guests, "phone", start);
+    assert!(!guests.approve_at(
+        expired_id,
+        Permission::View,
+        None,
+        NOW,
+        start + APPROVAL_WAIT
+    ));
+    assert!(guests.guests().is_empty());
+    assert_eq!(guests.waiting().count(), 0);
+
+    // Fill MAX_GUESTS - 1 other slots, plus an existing place for "phone" via Allow
+    // while a waiting request for "phone" exists; approving the waiting request must
+    // replace "phone"'s guest entry without exceeding MAX_GUESTS or duplicating "phone".
+    let mut guests = playing();
+    let req_id = ask(&mut guests, "phone", start);
+    assert!(matches!(
+        guests.admit(
+            "phone",
+            "phone",
+            JoinPolicy::Allow,
+            Permission::View,
+            NOW,
+            start
+        ),
+        Admission::Granted { .. }
+    ));
+    for i in 0..(MAX_GUESTS - 1) {
+        assert!(matches!(
+            guests.admit(
+                &format!("other-{i}"),
+                "d",
+                JoinPolicy::Allow,
+                Permission::View,
+                NOW,
+                start
+            ),
+            Admission::Granted { .. }
+        ));
+    }
+    assert_eq!(guests.guests().len(), MAX_GUESTS);
+    assert!(guests.approve_at(
+        req_id,
+        Permission::Controller,
+        None,
+        NOW,
+        start + Duration::from_secs(1)
+    ));
+    assert_eq!(guests.guests().len(), MAX_GUESTS);
+    assert_eq!(
+        guests
+            .guests()
+            .iter()
+            .filter(|g| g.device == "phone")
+            .count(),
+        1
+    );
+    assert_eq!(
+        guests.get(req_id).map(|g| g.permission),
+        Some(Permission::Controller)
+    );
+}
+
+#[test]
+fn answered_requests_survive_past_approval_wait_during_grace_window() {
+    let start = Instant::now();
+    let mut guests = playing();
+    let id = ask(&mut guests, "phone", start);
+    let answered_at = start + APPROVAL_WAIT - Duration::from_millis(200);
+    assert!(guests.approve_at(id, Permission::View, None, NOW, answered_at));
+
+    // Another Ask at APPROVAL_WAIT runs `forget_unanswered`: must NOT evict the freshly approved request.
+    let _other = ask(&mut guests, "tablet", start + APPROVAL_WAIT);
+    assert_eq!(
+        guests.outcome(id, start + APPROVAL_WAIT + Duration::from_millis(200)),
+        Admission::Granted {
+            id,
+            permission: Permission::View,
+        }
+    );
+
+    // An uncollected answered request IS cleaned up once ANSWERED_GRACE elapses.
+    let id2 = ask(&mut guests, "tv", start + APPROVAL_WAIT);
+    let answered2 = start + APPROVAL_WAIT + Duration::from_secs(1);
+    assert!(guests.approve_at(id2, Permission::View, None, NOW, answered2));
+    let _other2 = ask(&mut guests, "pc", answered2 + ANSWERED_GRACE);
+    assert_eq!(
+        guests.outcome(id2, answered2 + ANSWERED_GRACE),
+        Admission::Refused(Refusal::GameEnded)
+    );
+}

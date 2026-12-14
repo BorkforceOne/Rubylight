@@ -280,7 +280,7 @@ impl Config {
         self.values
             .get(key)
             .map(String::as_str)
-            .filter(|v| !v.trim().is_empty())
+            .filter(|v| !unquote(v.trim()).trim().is_empty())
             .unwrap_or(default)
     }
     pub fn boolean(&self, key: &str, default: bool) -> bool {

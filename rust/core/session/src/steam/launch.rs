@@ -319,14 +319,117 @@ fn cached_app(appid: u32, roots: &[PathBuf]) -> Result<Vdf, String> {
         .ok_or_else(|| not_cached(appid))
 }
 
+type AppEntriesStamp = (PathBuf, u64, std::time::SystemTime);
+
+struct AppEntriesCache {
+    stamp: AppEntriesStamp,
+    entries: BTreeMap<u32, Option<Vdf>>,
+}
+
+static APP_ENTRIES: std::sync::Mutex<Option<AppEntriesCache>> = std::sync::Mutex::new(None);
+const MAX_CACHED_APPINFO_ENTRIES: usize = 256;
+
+/// Reads `wanted` from the app cache at `path`, enforcing [`super::MAX_APPINFO_BYTES`],
+/// rejecting reparse points, and caching entries by `(path, len, mtime)` across
+/// repeated launch checks.
+pub(super) fn cached_apps_in_path(
+    path: &Path,
+    wanted: &BTreeSet<u32>,
+) -> Option<BTreeMap<u32, Vdf>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if super::shortcuts::is_reparse_point(&meta)
+        || !meta.is_file()
+        || meta.len() > super::MAX_APPINFO_BYTES
+    {
+        return None;
+    }
+    if wanted.is_empty() {
+        return Some(BTreeMap::new());
+    }
+    let stamp = meta
+        .modified()
+        .ok()
+        .map(|modified| (path.to_owned(), meta.len(), modified));
+    if let Some(stamp) = &stamp {
+        let cache = APP_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = cache.as_ref().filter(|c| &c.stamp == stamp) {
+            let missing: BTreeSet<u32> = wanted
+                .iter()
+                .copied()
+                .filter(|id| !cached.entries.contains_key(id))
+                .collect();
+            if missing.is_empty() {
+                return Some(
+                    wanted
+                        .iter()
+                        .filter_map(|id| {
+                            cached
+                                .entries
+                                .get(id)
+                                .and_then(Option::as_ref)
+                                .map(|v| (*id, v.clone()))
+                        })
+                        .collect(),
+                );
+            }
+            drop(cache);
+            let data = super::read_appinfo_capped(path)?;
+            let parsed = appinfo_entries(&data, &missing);
+            let mut cache = APP_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = match cache.as_mut().filter(|c| &c.stamp == stamp) {
+                Some(existing) => {
+                    if existing.entries.len().saturating_add(missing.len())
+                        > MAX_CACHED_APPINFO_ENTRIES
+                    {
+                        existing.entries.clear();
+                    }
+                    existing
+                }
+                None => {
+                    *cache = Some(AppEntriesCache {
+                        stamp: stamp.clone(),
+                        entries: BTreeMap::new(),
+                    });
+                    cache.as_mut().unwrap()
+                }
+            };
+            for id in missing {
+                entry.entries.insert(id, parsed.get(&id).cloned());
+            }
+            return Some(
+                wanted
+                    .iter()
+                    .filter_map(|id| {
+                        entry
+                            .entries
+                            .get(id)
+                            .and_then(Option::as_ref)
+                            .map(|v| (*id, v.clone()))
+                    })
+                    .collect(),
+            );
+        }
+    }
+    let data = super::read_appinfo_capped(path)?;
+    let parsed = appinfo_entries(&data, wanted);
+    if let Some(stamp) = stamp {
+        let mut entries = BTreeMap::new();
+        for &id in wanted.iter().take(MAX_CACHED_APPINFO_ENTRIES) {
+            entries.insert(id, parsed.get(&id).cloned());
+        }
+        *APP_ENTRIES.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(AppEntriesCache { stamp, entries });
+    }
+    Some(parsed)
+}
+
 /// The entries of `wanted` in the app cache of the first of `roots` that
 /// has one.
 fn cached_apps(wanted: &BTreeSet<u32>, roots: &[PathBuf]) -> BTreeMap<u32, Vdf> {
     roots
         .iter()
         .filter(|root| on_this_pc(root))
-        .find_map(|root| std::fs::read(root.join("appcache").join("appinfo.vdf")).ok())
-        .map(|data| appinfo_entries(&data, wanted))
+        .find_map(|root| cached_apps_in_path(&root.join("appcache").join("appinfo.vdf"), wanted))
         .unwrap_or_default()
 }
 
@@ -502,5 +605,78 @@ mod tests {
                 exe.display()
             );
         }
+    }
+
+    #[test]
+    fn cached_apps_in_path_enforces_size_cap_reparse_and_stamp_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let appcache = root.path().join("appcache");
+        std::fs::create_dir_all(&appcache).unwrap();
+        let path = appcache.join("appinfo.vdf");
+
+        let keys = ["appinfo", "common", "name"];
+        let mut kv = vec![0x00];
+        kv.extend(0u32.to_le_bytes());
+        kv.push(0x00);
+        kv.extend(1u32.to_le_bytes());
+        kv.push(0x01);
+        kv.extend(2u32.to_le_bytes());
+        kv.extend(b"Alpha\0");
+        kv.extend([0x08, 0x08, 0x08]);
+        let mut data = 0x0756_4429u32.to_le_bytes().to_vec();
+        data.extend(1u32.to_le_bytes());
+        data.extend([0; 8]);
+        data.extend(70u32.to_le_bytes());
+        data.extend(((60 + kv.len()) as u32).to_le_bytes());
+        data.extend([0; 60]);
+        data.extend(&kv);
+        data.extend(0u32.to_le_bytes());
+        let table = data.len() as u64;
+        data[8..16].copy_from_slice(&table.to_le_bytes());
+        data.extend((keys.len() as u32).to_le_bytes());
+        for key in keys {
+            data.extend(key.as_bytes());
+            data.push(0);
+        }
+        std::fs::write(&path, &data).unwrap();
+
+        let wanted = BTreeSet::from([70]);
+        let first = cached_apps_in_path(&path, &wanted).unwrap();
+        assert_eq!(
+            first[&70].at(&["common", "name"]).and_then(Vdf::text),
+            Some("Alpha")
+        );
+
+        // Same size and mtime: returns cached entry without re-reading disk.
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let at = data.windows(5).position(|w| w == b"Alpha").unwrap();
+        let mut modified_bytes = data.clone();
+        modified_bytes[at..at + 5].copy_from_slice(b"Bravo");
+        std::fs::write(&path, &modified_bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
+        let hit = cached_apps_in_path(&path, &wanted).unwrap();
+        assert_eq!(
+            hit[&70].at(&["common", "name"]).and_then(Vdf::text),
+            Some("Alpha")
+        );
+
+        // New mtime invalidates cache.
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(modified + std::time::Duration::from_secs(2))
+            .unwrap();
+        drop(file);
+        let refreshed = cached_apps_in_path(&path, &wanted).unwrap();
+        assert_eq!(
+            refreshed[&70].at(&["common", "name"]).and_then(Vdf::text),
+            Some("Bravo")
+        );
+
+        // Oversized sparse file (> MAX_APPINFO_BYTES) is rejected before reading.
+        let oversized = root.path().join("huge.vdf");
+        let file = std::fs::File::create(&oversized).unwrap();
+        file.set_len(crate::steam::MAX_APPINFO_BYTES + 1).unwrap();
+        assert!(cached_apps_in_path(&oversized, &wanted).is_none());
     }
 }

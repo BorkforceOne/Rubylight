@@ -158,16 +158,39 @@ fn data(body: &[u8]) -> Option<Vec<Value>> {
 }
 
 /// Whether `url` is an HTTPS address on SteamGridDB's own servers, where its images are.
-fn steamgriddb_image(url: &str) -> bool {
+/// Rejects backslashes, whitespace/controls, userinfo, ports, and malformed host labels so
+/// WHATWG URL normalization cannot redirect requests to another host.
+pub fn steamgriddb_image(url: &str) -> bool {
+    if url.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
+        return false;
+    }
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    !host.contains(['@', ':']) && (host == "steamgriddb.com" || host.ends_with(".steamgriddb.com"))
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || !authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return false;
+    }
+    let valid_labels = authority.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+            && label
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+    });
+    if !valid_labels {
+        return false;
+    }
+    let host = authority.to_ascii_lowercase();
+    host == "steamgriddb.com" || host.ends_with(".steamgriddb.com")
 }
 
 /// The best-scored grid's image address in a grids answer: the first of the highest score, on
@@ -555,5 +578,42 @@ mod tests {
             {"id":1,"score":99,"width":920,"height":430,"url":"https://cdn2.steamgriddb.com/grid/wide.png"}
         ]}"#;
         assert_eq!(best_portrait_grid(wide_only), None);
+    }
+
+    #[test]
+    fn steamgriddb_image_rejects_whatwg_host_tricks_and_backslashes() {
+        assert!(steamgriddb_image("https://cdn2.steamgriddb.com/grid/a.png"));
+        assert!(steamgriddb_image("https://steamgriddb.com/grid/a.png"));
+        assert!(steamgriddb_image("https://CDN2.STEAMGRIDDB.COM/grid/a.png"));
+        for evil in [
+            "http://cdn2.steamgriddb.com/grid/a.png",
+            r"https://attacker.example\.steamgriddb.com/cover.png",
+            r"https://cdn2.steamgriddb.com\@attacker.example/cover.png",
+            r"https://cdn2.steamgriddb.com\cover.png",
+            "https://cdn2.steamgriddb.com@evil.example/grid.png",
+            "https://user:pass@cdn2.steamgriddb.com/grid.png",
+            "https://cdn2.steamgriddb.com:8443/grid.png",
+            "https://.steamgriddb.com/grid.png",
+            "https://cdn2..steamgriddb.com/grid.png",
+            "https://steamgriddb.com./grid.png",
+            "https://-cdn2.steamgriddb.com/grid.png",
+            "https://cdn2-.steamgriddb.com/grid.png",
+            "https://cdn2.steamgriddb.com%2f/grid.png",
+            "https://\tcdn2.steamgriddb.com/grid.png",
+            "https://cdn2.steamgriddb.com\n/grid.png",
+            "https://evilsteamgriddb.com/grid.png",
+            "https://",
+        ] {
+            assert!(!steamgriddb_image(evil), "must reject {evil}");
+        }
+        let body = br#"{"success":true,"data":[
+            {"id":1,"score":99,"url":"https://attacker.example\\.steamgriddb.com/cover.png"},
+            {"id":2,"score":98,"url":"https://.steamgriddb.com/cover.png"},
+            {"id":3,"score":5,"url":"https://cdn2.steamgriddb.com/grid/safe.png"}
+        ]}"#;
+        assert_eq!(
+            best_grid(body).as_deref(),
+            Some("https://cdn2.steamgriddb.com/grid/safe.png")
+        );
     }
 }
