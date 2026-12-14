@@ -73,7 +73,7 @@ impl CompiledTokens {
                         let methods: Vec<String> = scope
                             .methods
                             .iter()
-                            .filter(|m| offered.methods.contains(*m))
+                            .filter(|m| offered.methods.iter().any(|o| o.eq_ignore_ascii_case(m)))
                             .cloned()
                             .collect();
                         if methods.is_empty() {
@@ -293,5 +293,45 @@ mod tests {
         assert!(!compiled.permits(&secret, "admin", "/api/config", "GET"));
         assert!(!compiled.permits("forged", "admin", "/api/apps", "GET"));
         assert!(!compiled.permits("", "admin", "/api/apps", "GET"));
+    }
+
+    #[test]
+    fn compiled_tokens_filter_catalog_methods_case_insensitively() {
+        let secret = "legacy-secret-token";
+        let legacy_token = Token {
+            hash: hex::encode(crate::crypto::hash(secret.as_bytes())),
+            username: "admin".into(),
+            created_at: json!(0),
+            scopes: vec![Scope {
+                path: "/api/apps".into(),
+                methods: vec!["get".into(), "Post".into(), "delete".into()],
+            }],
+        };
+        let catalog = vec![Scope {
+            path: "/api/apps".into(),
+            methods: vec!["GET".into(), "POST".into()],
+        }];
+        let compiled = CompiledTokens::new(&[legacy_token], &catalog);
+        assert!(compiled.permits(secret, "admin", "/api/apps", "GET"));
+        assert!(compiled.permits(secret, "admin", "/api/apps", "get"));
+        assert!(compiled.permits(secret, "admin", "/api/apps", "POST"));
+        assert!(!compiled.permits(secret, "admin", "/api/apps", "DELETE"));
+
+        // Reverse case mismatch (uppercase token method vs lowercase catalog method) also matches.
+        let upper_token = Token {
+            hash: hex::encode(crate::crypto::hash(secret.as_bytes())),
+            username: "admin".into(),
+            created_at: json!(0),
+            scopes: vec![Scope {
+                path: "/api/apps".into(),
+                methods: vec!["GET".into()],
+            }],
+        };
+        let lower_catalog = vec![Scope {
+            path: "/api/apps".into(),
+            methods: vec!["get".into()],
+        }];
+        let compiled_lower = CompiledTokens::new(&[upper_token], &lower_catalog);
+        assert!(compiled_lower.permits(secret, "admin", "/api/apps", "GET"));
     }
 }

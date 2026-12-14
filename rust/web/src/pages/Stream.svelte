@@ -52,12 +52,35 @@
   let anyNetwork = $state(false);
   let apps = $state.raw<AppEntry[]>([]);
   let title = $state('');
+  let page = $state<HTMLDivElement>();
+  let bar = $state<HTMLDivElement>();
   let video = $state<HTMLVideoElement>();
   let surface = $state<HTMLDivElement>();
   const videoRect = new CachedRect();
   $effect(() => {
     videoRect.setElement(video);
     return () => videoRect.destroy();
+  });
+  // `<video>` in `/stream` sits in normal document flow below conditional banners and `.bar`,
+  // which can wrap or appear without changing `<video>`'s own size.
+  $effect(() => {
+    if (typeof ResizeObserver !== 'function') return;
+    const ro = new ResizeObserver(() => videoRect.invalidate());
+    if (page) ro.observe(page);
+    if (page?.parentElement) ro.observe(page.parentElement);
+    if (bar) ro.observe(bar);
+    return () => ro.disconnect();
+  });
+  $effect(() => {
+    void phase;
+    void status;
+    void error;
+    void quitting;
+    void muted;
+    void anyNetwork;
+    void pointerLocked;
+    void pointerLockPref;
+    videoRect.invalidate();
   });
   let stream: ConsoleStream | null = null;
   let gone = false;
@@ -379,6 +402,7 @@
     if (phase !== 'streaming') return;
     if (event.type === 'pointerdown') {
       event.preventDefault();
+      videoRect.invalidate();
       unmute();
       surface?.focus();
     } else if (document.activeElement !== surface) {
@@ -440,7 +464,7 @@
   }}
 />
 
-<div class="page">
+<div class="page" bind:this={page}>
   <PageHeader title="Stream" subtitle="Play a game from this PC in this browser tab, with stereo sound, keyboard and mouse.">
   </PageHeader>
 
@@ -538,7 +562,7 @@
   {/if}
 
   <section class="player" hidden={!live} aria-label="Stream of {title}">
-    <div class="bar">
+    <div class="bar" bind:this={bar}>
       <span class="name">{title}</span>
       {#if status}<span class="muted" role="status">{status}</span>{/if}
       <span class="spacer"></span>

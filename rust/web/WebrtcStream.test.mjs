@@ -909,3 +909,62 @@ test('all three stream pages wire pointer lock, cursor suppression, unlock relea
   const endedBody = streamSrc.slice(streamSrc.indexOf('function ended('), streamSrc.indexOf('async function refreshApps()'));
   assert.match(endedBody, /exitPointerLock\(\);/, 'Stream.svelte exits pointer lock on stream end');
 });
+
+test('Stream.svelte invalidates CachedRect when flow bar or notices above video shift vertical offset', () => {
+  const streamSrc = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
+  assert.match(streamSrc, /<div class="page" bind:this=\{page\}>/, 'Stream.svelte binds flow page container');
+  assert.match(streamSrc, /<div class="bar" bind:this=\{bar\}>/, 'Stream.svelte binds stream toolbar');
+  assert.match(
+    streamSrc,
+    /new ResizeObserver\(\(\) => videoRect\.invalidate\(\)\)[\s\S]*?ro\.observe\(page\)[\s\S]*?ro\.observe\(page\.parentElement\)[\s\S]*?ro\.observe\(bar\)[\s\S]*?ro\.disconnect\(\)/,
+    'Stream.svelte observes flow layout containers above video and disconnects observer',
+  );
+  assert.match(
+    streamSrc,
+    /\$effect\(\(\) => \{[\s\S]*?void phase;[\s\S]*?void status;[\s\S]*?void error;[\s\S]*?void quitting;[\s\S]*?void muted;[\s\S]*?void anyNetwork;[\s\S]*?videoRect\.invalidate\(\);/,
+    'Stream.svelte invalidates videoRect when conditional banner/bar state changes',
+  );
+  const pointerBody = streamSrc.slice(streamSrc.indexOf('function pointer('), streamSrc.indexOf('function pressed('));
+  assert.match(
+    pointerBody,
+    /event\.type === 'pointerdown'[\s\S]*?videoRect\.invalidate\(\);[\s\S]*?unmute\(\);[\s\S]*?position\(event\);/,
+    'Stream.svelte invalidates videoRect on pointerdown before mapping pointer coordinates',
+  );
+
+  // Verify CachedRect refreshes shifted top offset (e.g. bar unwrapping after Unmute hides) once invalidated.
+  const prevDoc = globalThis.document;
+  const prevRo = globalThis.ResizeObserver;
+  const observed = [];
+  let roCallback = null;
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  globalThis.ResizeObserver = class {
+    constructor(cb) {
+      roCallback = cb;
+    }
+    observe(target) {
+      observed.push(target);
+    }
+    disconnect() {}
+  };
+  try {
+    let rect = { left: 40, top: 180, width: 1280, height: 720 };
+    const video = { getBoundingClientRect: () => rect };
+    const bar = { id: 'bar' };
+    const videoRect = new input.CachedRect();
+    videoRect.setElement(video);
+    const flowObserver = new globalThis.ResizeObserver(() => videoRect.invalidate());
+    flowObserver.observe(bar);
+
+    assert.deepEqual(videoRect.read(), { left: 40, top: 180, width: 1280, height: 720 });
+    // Banner/bar shrinks without changing video width/height: only top shifts from 180 -> 132.
+    rect = { left: 40, top: 132, width: 1280, height: 720 };
+    roCallback();
+    assert.deepEqual(videoRect.read(), { left: 40, top: 132, width: 1280, height: 720 });
+    assert.deepEqual(observed, [video, bar]);
+    videoRect.destroy();
+    flowObserver.disconnect();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.ResizeObserver = prevRo;
+  }
+});

@@ -1,4 +1,4 @@
-import argparse, io, json, pathlib, subprocess, tempfile, unittest
+import argparse, io, json, pathlib, subprocess, sys, tempfile, unittest
 from unittest import mock
 try:
     import linkspeed as ls
@@ -230,6 +230,111 @@ class LinkSpeedHarness(unittest.TestCase):
                     channel.wait.assert_called_once_with(timeout=10)
                     self.assertTrue(sampler_instance.stop_flag.is_set())
                     sampler_instance.join.assert_called_once_with(timeout=5)
+
+    def test_hung_step_channel_kills_process_before_closing_stdout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            profile = root / 'profile'
+            (profile / 'record').mkdir(parents=True)
+            (profile / 'logs').mkdir(parents=True)
+            log_path = profile / 'logs' / 'butterpollo.log'
+            log_path.write_text('')
+            work = root / 'work'
+            work.mkdir()
+
+            host = mock.Mock(web='https://h:1', log=log_path, client_uuid='u')
+            admin = mock.Mock()
+            spec = dict(ls.arms()['r50-hevc-hi'], name='hung-step-test', seconds=1, steps=[(0, 15)])
+
+            sampler_instance = mock.Mock()
+            sampler_instance.first_live = 0.0
+            sampler_instance.stop_flag = ls.threading.Event()
+
+            proc = subprocess.Popen(
+                [sys.executable, '-c', 'import sys, time; sys.stdout.write("READY\\n"); sys.stdout.flush(); time.sleep(60)'],
+                text=True,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                bufsize=1,
+            )
+            self.addCleanup(lambda: (proc.kill(), proc.wait()) if proc.poll() is None else None)
+
+            events = []
+            step_sent = ls.threading.Event()
+
+            class TrackingStdin:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                @property
+                def closed(self):
+                    return self._inner.closed
+
+                def write(self, s):
+                    return self._inner.write(s)
+
+                def flush(self):
+                    self._inner.flush()
+                    step_sent.set()
+
+                def close(self):
+                    events.append('stdin.close')
+                    self._inner.close()
+
+            orig_stdout_close = proc.stdout.close
+
+            class HungChannel:
+                def __init__(self, inner):
+                    self._inner = inner
+                    self.stdin = TrackingStdin(inner.stdin)
+                    self.stdout = inner.stdout
+                    self._killed = False
+
+                def wait(self, timeout=None):
+                    events.append(('wait', timeout))
+                    if not self._killed:
+                        raise subprocess.TimeoutExpired('ssh', timeout)
+                    return self._inner.wait(timeout=timeout)
+
+                def kill(self):
+                    events.append('kill')
+                    self._killed = True
+                    self._inner.kill()
+
+            def tracked_stdout_close():
+                events.append('stdout.close')
+                return orig_stdout_close()
+
+            proc.stdout.close = tracked_stdout_close
+            channel = HungChannel(proc)
+
+            client = mock.Mock()
+            client.poll.return_value = None
+
+            def abort_after_step(*args, **kwargs):
+                self.assertTrue(step_sent.wait(timeout=5), 'stepper never sent step command')
+                # Allow stepper to block inside CPython's TextIOWrapper read on real proc.stdout.
+                ls.time.sleep(0.05)
+                raise RuntimeError('simulated abort')
+
+            client.communicate.side_effect = abort_after_step
+
+            with mock.patch.object(ls, 'PROFILE', profile), \
+                    mock.patch.object(ls, 'Sampler', return_value=sampler_instance), \
+                    mock.patch.object(ls, 'shape'), \
+                    mock.patch.object(ls, 'start_client', return_value=client), \
+                    mock.patch.object(ls.subprocess, 'Popen', return_value=channel), \
+                    mock.patch.object(ls.subprocess, 'run'):
+                with self.assertRaisesRegex(RuntimeError, 'simulated abort'):
+                    ls.run_arm(spec, host, work, admin)
+
+            self.assertIsNotNone(proc.poll(), 'hung channel process must be terminated')
+            self.assertTrue(channel.stdin.closed)
+            self.assertTrue(channel.stdout.closed)
+            self.assertIn('kill', events)
+            self.assertIn('stdout.close', events)
+            self.assertLess(events.index('kill'), events.index('stdout.close'))
 
 
 class LinkSpeedClient(unittest.TestCase):

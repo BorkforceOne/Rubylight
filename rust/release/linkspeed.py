@@ -422,15 +422,19 @@ def run_arm(spec, host, work, sampler_admin, keep_memory=False):
         if channel is not None:
             try:
                 if channel.stdin and not channel.stdin.closed:
-                    channel.stdin.close()
-                if channel.stdout and not channel.stdout.closed:
-                    channel.stdout.close()
+                    try:
+                        channel.stdin.close()
+                    except OSError:
+                        pass
                 channel.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 channel.kill()
                 channel.wait(timeout=5)
         if thread is not None:
             thread.join(timeout=5)
+        if channel is not None and channel.stdout and not channel.stdout.closed:
+            if thread is None or not thread.is_alive():
+                channel.stdout.close()
         sampler.stop_flag.set()
         sampler.join(timeout=5)
     subprocess.run(['scp', '-q', '-r', f'nuc:{NUC_WORK_HOST}/{spec["name"]}/.', str(out)], check=False)

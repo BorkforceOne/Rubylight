@@ -316,12 +316,14 @@ impl DetailFec {
             };
         };
         if records.len() > SAMPLE_THRESHOLD {
-            if self.sample_seen.is_empty() {
-                self.sample_mask = ((records.len() / SAMPLE_TARGET)
-                    .max(1)
-                    .next_power_of_two()
-                    .min(256)
-                    - 1) as u32;
+            let desired_mask = ((records.len() / SAMPLE_TARGET)
+                .max(1)
+                .next_power_of_two()
+                .min(256)
+                - 1) as u32;
+            if desired_mask != self.sample_mask {
+                self.sample_mask = desired_mask;
+                self.sample_seen.clear();
             }
             let mask = self.sample_mask;
             self.sample_building.clear();
@@ -393,5 +395,93 @@ impl DetailFec {
             (100. * (self.interval / self.nominal - 1.)).clamp(0., 50.) as usize,
             (f64::from(kbps) * 125. * elapsed.min(self.interval).min(0.05)) as usize,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn sample_mask_adapts_after_small_late_frame_on_moving_vrr_gameplay() {
+        let mut fec = DetailFec::new(120_000);
+        let mut t = Instant::now();
+        let make_records = |count: usize| -> Vec<Record> {
+            (0..count)
+                .map(|i| Record {
+                    index: i as u32,
+                    offset: i * 16,
+                    size: 16,
+                })
+                .collect()
+        };
+
+        // Seed initial frame timestamp (first observe establishes `previous`), then deliver a
+        // late frame (e.g. 60 fps on 120 Hz VRR) with 129..=255 records that yields mask = 0.
+        let small_count = 160usize;
+        let small_recs = make_records(small_count);
+        let small_frame = vec![1u8; small_count * 16];
+        assert_eq!(
+            fec.observe(&small_frame, Some(&small_recs), t, 20_000)
+                .unwrap(),
+            (0, 0)
+        );
+        t += Duration::from_millis(16);
+        assert_eq!(
+            fec.observe(&small_frame, Some(&small_recs), t, 20_000)
+                .unwrap(),
+            (0, 0)
+        );
+        assert_eq!(fec.sample_mask, 0);
+        assert_eq!(fec.sample_seen.len(), small_count);
+
+        // Subsequent moving VRR late frames at ~16k records must recompute sample_mask instead of
+        // remaining stuck at 0 (100% full-frame hashing).
+        let large_count = 16_384usize;
+        let large_recs = make_records(large_count);
+        let mut large_frame = vec![0u8; large_count * 16];
+        for step in 1..=4u8 {
+            t += Duration::from_millis(16);
+            for i in 0..large_count {
+                large_frame[i * 16] = (i as u8).wrapping_add(step);
+            }
+            assert_eq!(
+                fec.observe(&large_frame, Some(&large_recs), t, 20_000)
+                    .unwrap(),
+                (0, 0)
+            );
+            assert_eq!(fec.sample_mask, 127);
+            assert!(
+                fec.sample_seen.len() < 512,
+                "expected sampled records, got {}",
+                fec.sample_seen.len()
+            );
+            assert!(fec.seen.is_empty());
+        }
+
+        // Once the large scene stops changing, DetailFec still engages static detail protection.
+        assert_eq!(
+            fec.observe(
+                &large_frame,
+                Some(&large_recs),
+                t + Duration::from_millis(16),
+                20_000
+            )
+            .unwrap()
+            .0,
+            0
+        );
+        let settled = (0..12).any(|k| {
+            fec.observe(
+                &large_frame,
+                Some(&large_recs),
+                t + Duration::from_millis(32 + k * 50),
+                20_000,
+            )
+            .unwrap()
+            .0 > 0
+        });
+        assert!(settled, "static 16k-record scene must recover DetailFec");
     }
 }
