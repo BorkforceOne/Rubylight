@@ -294,8 +294,33 @@ async fn nightjar_receives_the_cursor_state_automatic_mouse_mode_follows() -> Re
         states().iter().any(|state| state.composited)
     })
     .await;
-    // Both copies have long arrived on loopback: Nightjar applied each state once, in order.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // Push a distinct follow-up state on the same ordered reliable ENet channel so its arrival
+    // guarantees both unreliable and reliable copies of the composited state have been processed
+    // and deduplicated in order.
+    session.client_cursor.note_frame(
+        Some(Pointer {
+            width: 8,
+            height: 8,
+            hotspot: [1, 2],
+            logic: false,
+            pixels: &arrow,
+        }),
+        "fake",
+        Some([120, 120]),
+        (1920, 1080),
+        true,
+        Some(std::time::Instant::now()),
+    );
+    until(
+        "composited reliable duplicate and follow-up state at Nightjar",
+        LOADED,
+        || {
+            states()
+                .last()
+                .is_some_and(|state| state.visible && !state.composited && state.x_norm < 10_000)
+        },
+    )
+    .await;
     let seen = states();
     assert!(
         seen.windows(2).all(|pair| pair[0].seq < pair[1].seq),

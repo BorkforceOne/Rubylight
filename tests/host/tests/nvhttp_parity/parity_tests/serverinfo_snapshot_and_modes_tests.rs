@@ -248,11 +248,14 @@ async fn serverinfo_carries_the_probed_packed_444_modes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn saving_codec_modes_updates_packed_444_modes_without_a_restart() {
     use rubylight_protocol::packed444::mode_bit;
+    static PROBE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    PROBE_CALLS.store(0, Ordering::Release);
     fn probe(
         _: &butterpollo_config::config::Config,
         stream: &butterpollo_media_policy::rtsp::Negotiated,
         _: &dyn Fn() -> bool,
     ) -> anyhow::Result<()> {
+        PROBE_CALLS.fetch_add(1, Ordering::AcqRel);
         anyhow::ensure!(stream.codec == 1 || !stream.ten_bit(), "no 10-bit AV1 here");
         Ok(())
     }
@@ -308,13 +311,25 @@ async fn saving_codec_modes_updates_packed_444_modes_without_a_restart() {
         .teardown
         .insert("stream".into(), Instant::now());
     save(&[("hevc_mode", "0"), ("av1_mode", "0")]);
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Poll while teardown holds the session busy: background reprobing must stay paused without
+    // invoking `probe` or publishing modes until the teardown entry is cleared.
+    let settle_until = Instant::now() + Duration::from_millis(150);
+    while Instant::now() < settle_until {
+        assert_eq!(f.host.packed_modes.load(Ordering::Acquire), 0);
+        assert_eq!(PROBE_CALLS.load(Ordering::Acquire), 0);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(offered().await.as_deref(), Some("0"));
     f.host.sessions.lock().unwrap().teardown.clear();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while f.host.packed_modes.load(Ordering::Acquire) != probed && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(25)).await;
+    while (f.host.packed_modes.load(Ordering::Acquire) != probed
+        || PROBE_CALLS.load(Ordering::Acquire) == 0)
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert_eq!(f.host.packed_modes.load(Ordering::Acquire), probed);
+    assert!(PROBE_CALLS.load(Ordering::Acquire) > 0);
     assert_eq!(offered().await, Some(probed.to_string()));
     // Turning HEVC off withdraws its modes without waiting for a probe.
     save(&[("hevc_mode", "1")]);

@@ -85,6 +85,10 @@ pub fn pending(h: &Harness) -> Launch {
 #[derive(Default)]
 pub struct Seen {
     pub setup: Option<VideoSetup>,
+    pub audio_setup: Option<AudioSetup>,
+    pub capture_timing_enabled: Option<bool>,
+    pub capture_start_host_us: Vec<u64>,
+    pub force_need_idr: usize,
     pub frames: usize,
     pub control_messages: Option<Vec<u16>>,
     pub events: Vec<ControlEvent>,
@@ -110,13 +114,21 @@ impl VideoDecoder for Recorder {
         self.0.lock().unwrap().setup = Some(*setup);
         Ok(())
     }
-    fn submit(&mut self, _: &Frame) -> DecodeStatus {
-        self.0.lock().unwrap().frames += 1;
-        DecodeStatus::Ok
+    fn submit(&mut self, frame: &Frame) -> DecodeStatus {
+        let mut seen = self.0.lock().unwrap();
+        seen.frames += 1;
+        seen.capture_start_host_us.push(frame.capture_start_host_us);
+        if seen.force_need_idr > 0 {
+            seen.force_need_idr -= 1;
+            DecodeStatus::NeedIdr
+        } else {
+            DecodeStatus::Ok
+        }
     }
 }
 impl AudioRenderer for Recorder {
-    fn init(&mut self, _: &AudioSetup) -> Result<(), i32> {
+    fn init(&mut self, setup: &AudioSetup) -> Result<(), i32> {
+        self.0.lock().unwrap().audio_setup = Some(*setup);
         Ok(())
     }
     fn play(&mut self, _: Option<&[u8]>) {}
@@ -124,6 +136,9 @@ impl AudioRenderer for Recorder {
 impl Listener for Recorder {
     fn host_control_messages(&self, messages: &[u16]) {
         self.0.lock().unwrap().control_messages = Some(messages.to_vec());
+    }
+    fn capture_timing(&self, enabled: bool) {
+        self.0.lock().unwrap().capture_timing_enabled = Some(enabled);
     }
     fn connection_terminated(&self, error: i32) {
         self.0.lock().unwrap().terminated = Some(error);
