@@ -1118,8 +1118,13 @@ impl Retained11 {
         let Some(texture) = self.texture(d3d11, desc.Width, desc.Height, desc.Format) else {
             return;
         };
-        // SAFETY: both textures live on this device with matching shape.
-        unsafe { context.CopyResource(texture, surface) };
+        // SAFETY: both textures live on this device with matching shape; flushing submits the
+        // retained copy before `run_d3d11` hands `surface` back to DWM via
+        // `IddCxSwapChainFinishedProcessingFrame`.
+        unsafe {
+            context.CopyResource(texture, surface);
+            context.Flush();
+        }
         if pending {
             self.pending.set(frame);
         } else {

@@ -579,19 +579,35 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
         if name.is_null() {
             return None;
         }
-        let f: *const () = match CStr::from_ptr(name).to_bytes() {
-            b"vkGetInstanceProcAddr" => vkGetInstanceProcAddr as *const (),
-            b"vkCreateInstance" => create as *const (),
-            b"vkCreateDevice" => create_device as *const (),
-            b"vkGetDeviceProcAddr" => vkGetDeviceProcAddr as *const (),
-            b"vkDestroyInstance" => destroy as *const (),
-            b"vkCreateWin32SurfaceKHR" => create_surface as *const (),
-            b"vkDestroySurfaceKHR" => destroy_surface as *const (),
-            b"vkGetPhysicalDeviceSurfaceFormatsKHR" => formats as *const (),
-            b"vkGetPhysicalDeviceSurfaceFormats2KHR" => formats2 as *const (),
-            _ => return instance(handle).and_then(|d| (d.next)(handle, name)),
-        };
-        proc_fn(f)
+        let cmd = CStr::from_ptr(name).to_bytes();
+        if handle.is_null() {
+            return match cmd {
+                b"vkGetInstanceProcAddr" => proc_fn(vkGetInstanceProcAddr as *const ()),
+                b"vkCreateInstance" => proc_fn(create as *const ()),
+                _ => None,
+            };
+        }
+        let d = instance(handle)?;
+        match cmd {
+            b"vkGetInstanceProcAddr" => proc_fn(vkGetInstanceProcAddr as *const ()),
+            b"vkCreateInstance" => None,
+            b"vkCreateDevice" => proc_fn(create_device as *const ()),
+            b"vkGetDeviceProcAddr" => proc_fn(vkGetDeviceProcAddr as *const ()),
+            b"vkDestroyInstance" => proc_fn(destroy as *const ()),
+            b"vkCreateWin32SurfaceKHR" => d
+                .create_surface
+                .and_then(|_| proc_fn(create_surface as *const ())),
+            b"vkDestroySurfaceKHR" => d
+                .destroy_surface
+                .and_then(|_| proc_fn(destroy_surface as *const ())),
+            b"vkGetPhysicalDeviceSurfaceFormatsKHR" => {
+                d.formats.and_then(|_| proc_fn(formats as *const ()))
+            }
+            b"vkGetPhysicalDeviceSurfaceFormats2KHR" => {
+                d.formats2.and_then(|_| proc_fn(formats2 as *const ()))
+            }
+            _ => (d.next)(handle, name),
+        }
     }
 }
 /// The layer's `vkGetDeviceProcAddr`.
@@ -607,18 +623,17 @@ pub unsafe extern "system" fn vkGetDeviceProcAddr(device: Handle, name: *const c
         if name.is_null() {
             return None;
         }
-        match CStr::from_ptr(name).to_bytes() {
-            b"vkGetDeviceProcAddr" => return proc_fn(vkGetDeviceProcAddr as *const ()),
-            b"vkDestroyDevice" => return proc_fn(destroy_device as *const ()),
-            _ => {}
-        }
         let gdpa = key(device).and_then(|key| {
             state()
                 .lock()
                 .ok()
                 .and_then(|s| s.devices.get(&key).copied())
-        });
-        gdpa.and_then(|gdpa| gdpa(device, name))
+        })?;
+        match CStr::from_ptr(name).to_bytes() {
+            b"vkGetDeviceProcAddr" => proc_fn(vkGetDeviceProcAddr as *const ()),
+            b"vkDestroyDevice" => proc_fn(destroy_device as *const ()),
+            _ => gdpa(device, name),
+        }
     }
 }
 /// The layer's `vkGetPhysicalDeviceProcAddr`: physical-device commands it hooks
@@ -638,16 +653,16 @@ pub unsafe extern "system" fn vkGetPhysicalDeviceProcAddr(
         if name.is_null() {
             return None;
         }
-        let f: *const () = match CStr::from_ptr(name).to_bytes() {
-            b"vkGetPhysicalDeviceSurfaceFormatsKHR" => formats as *const (),
-            b"vkGetPhysicalDeviceSurfaceFormats2KHR" => formats2 as *const (),
-            _ => {
-                return instance(handle)
-                    .and_then(|d| d.physical_next)
-                    .and_then(|next| next(handle, name));
+        let d = instance(handle)?;
+        match CStr::from_ptr(name).to_bytes() {
+            b"vkGetPhysicalDeviceSurfaceFormatsKHR" => {
+                d.formats.and_then(|_| proc_fn(formats as *const ()))
             }
-        };
-        proc_fn(f)
+            b"vkGetPhysicalDeviceSurfaceFormats2KHR" => {
+                d.formats2.and_then(|_| proc_fn(formats2 as *const ()))
+            }
+            _ => d.physical_next.and_then(|next| next(handle, name)),
+        }
     }
 }
 /// Loader-layer interface negotiation (version 2).

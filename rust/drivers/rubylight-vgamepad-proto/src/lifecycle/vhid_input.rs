@@ -174,6 +174,7 @@ pub struct VhidHeader {
     pub state: SlotState,
     pub owner: OwnerToken,
     pub vhf: Option<VhfHandleToken>,
+    pub retired_vhf: Option<VhfHandleToken>,
     pub submits_in_flight: u32,
     pub queue: VhidReportQueue,
 }
@@ -190,6 +191,7 @@ impl VhidHeader {
             state: SlotState::Empty,
             owner: 0,
             vhf: None,
+            retired_vhf: None,
             submits_in_flight: 0,
             queue: VhidReportQueue::new(),
         }
@@ -199,6 +201,7 @@ impl VhidHeader {
         self.state = SlotState::Empty;
         self.owner = 0;
         self.vhf = None;
+        self.retired_vhf = None;
         self.submits_in_flight = 0;
         self.queue.reset();
     }
@@ -931,8 +934,9 @@ impl super::DeviceState {
             return Err(DriverStatus::DevicePoweredOff);
         }
         let hdr = self.vhid.header(kind);
-        let available = hdr.state == SlotState::Empty
-            || (hdr.state == SlotState::Lost && hdr.is_owned_by(owner));
+        let available = hdr.retired_vhf.is_none()
+            && (hdr.state == SlotState::Empty
+                || (hdr.state == SlotState::Lost && hdr.is_owned_by(owner)));
         if !available {
             return Err(DriverStatus::DeviceBusy);
         }
@@ -1119,7 +1123,11 @@ impl super::DeviceState {
                 SlotState::Stopping => {
                     let hdr = self.vhid.header_mut(kind);
                     hdr.queue.clear_pending();
-                    handles[kind.index()] = hdr.vhf.take();
+                    let taken = hdr.vhf.take();
+                    if taken.is_none() && hdr.retired_vhf.is_none() {
+                        self.vhid.reset_kind(kind);
+                    }
+                    handles[kind.index()] = taken;
                 }
                 SlotState::Lost => {
                     self.vhid.reset_kind(kind);
@@ -1223,15 +1231,21 @@ impl super::DeviceState {
     }
 
     /// Finishes one in-flight report write. A failed write (the child was removed or never
-    /// started, e.g. a PnP restart still in flight after a driver reinstall) retires the slot
-    /// and returns its handle for deletion: the next submit then errors back to the host
-    /// (which falls back to SendInput) and the next open recreates the child, instead of
-    /// re-readying a dead queue and losing every key behind SUCCESS IOCTL completions.
+    /// started, e.g. a PnP restart still in flight after a driver reinstall) transitions the slot
+    /// to `SlotState::Stopping` and returns its handle for deletion: the next submit then errors
+    /// back to the host (which falls back to SendInput), concurrent opens stay blocked with
+    /// `DeviceBusy` until `VhfDelete` completes (`vhid_finish_retire`), and the next open
+    /// recreates the child without colliding on the static `InstanceID`.
+    ///
+    /// When `defer_delete` is `true` (`EvtVhfReady` callback path), the handle is recorded in
+    /// `hdr.retired_vhf` under `state_lock` so the next PASSIVE-level drain deletes it before
+    /// transitioning `Stopping -> Empty`.
     pub fn vhid_submit_finish(
         &mut self,
         kind: VhidKind,
         vhf: VhfHandleToken,
         submitted: bool,
+        defer_delete: bool,
     ) -> Option<VhfHandleToken> {
         let stopping = self.stopping;
         let powered = self.powered;
@@ -1246,12 +1260,38 @@ impl super::DeviceState {
         }
         let hdr = self.vhid.header(kind);
         if hdr.accepts_vhf_callbacks(stopping, powered) && hdr.vhf == Some(vhf) {
-            let token = self.vhid.header_mut(kind).vhf.take();
-            self.vhid.reset_kind(kind);
+            let hdr = self.vhid.header_mut(kind);
+            hdr.state = SlotState::Stopping;
+            hdr.queue.clear_pending();
+            let token = hdr.vhf.take();
+            if defer_delete {
+                hdr.retired_vhf = token;
+            }
             token
         } else {
-            self.vhid.header_mut(kind).queue.set_ready();
+            let hdr = self.vhid.header_mut(kind);
+            if hdr.state != SlotState::Stopping {
+                hdr.queue.set_ready();
+            }
             None
+        }
+    }
+
+    /// Takes any VHID handles retired on the `EvtVhfReady` callback path for PASSIVE-level
+    /// deletion while keeping each slot in `SlotState::Stopping` until `vhid_finish_retire`.
+    pub fn vhid_take_retired(&mut self) -> [Option<VhfHandleToken>; 3] {
+        let mut retired = [None; 3];
+        for kind in VhidKind::ALL {
+            retired[kind.index()] = self.vhid.header_mut(kind).retired_vhf.take();
+        }
+        retired
+    }
+
+    /// Completes `Stopping -> Empty` after `VhfDelete` returns for a retired VHID handle.
+    pub fn vhid_finish_retire(&mut self, kind: VhidKind) {
+        let hdr = self.vhid.header(kind);
+        if hdr.state == SlotState::Stopping && hdr.vhf.is_none() && hdr.retired_vhf.is_none() {
+            self.vhid.reset_kind(kind);
         }
     }
 

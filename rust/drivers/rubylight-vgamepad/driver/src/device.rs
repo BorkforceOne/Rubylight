@@ -9,8 +9,8 @@
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use rubylight_vgamepad_proto::lifecycle::{
-    DeviceState, DriverStatus, OwnerToken, PendingSubmit, VhfHandleToken, VhidKind,
-    VhidPendingSubmit, matches_cm_child_instance_list,
+    DeviceState, DriverStatus, OwnerToken, PendingSubmit, VhidKind, VhidPendingSubmit,
+    matches_cm_child_instance_list,
 };
 use rubylight_vgamepad_proto::protocol::{
     self, BatteryStateRequest, ControllerIdRequest, CreateControllerRequest, FeedbackEvent,
@@ -77,9 +77,6 @@ pub struct DeviceContext {
     state_lock: Mutex<DeviceState>,
     vhf_target: Mutex<VhfTargetState>,
     submits_cv: Condvar,
-    /// Children retired by a failed write on the EvtVhfReady callback path, deleted at the
-    /// next PASSIVE-level open/close/cleanup instead of inside the callback.
-    retired_vhid: Mutex<Vec<(VhidKind, VhfHandleToken)>>,
     transfer_slots: [Mutex<Box<SlotTransfer>>; MAX_CONTROLLERS as usize],
     vhid_transfers: [Mutex<Box<SlotTransfer>>; 3],
     pub pid_timer: PidTimer,
@@ -98,7 +95,6 @@ impl DeviceContext {
                 open: false,
             }),
             submits_cv: Condvar::new(),
-            retired_vhid: Mutex::new(Vec::new()),
             transfer_slots: core::array::from_fn(|_| Mutex::new(SlotTransfer::new())),
             vhid_transfers: core::array::from_fn(|_| Mutex::new(SlotTransfer::new())),
             pid_timer: PidTimer::new(),
@@ -264,7 +260,8 @@ impl DeviceContext {
         let st = unsafe { vhf::submit_read_report(pending.vhf as VHFHANDLE, pkt_ptr) };
         let retired = {
             let mut state = self.state_lock.lock().unwrap();
-            let retired = state.vhid_submit_finish(pending.kind, pending.vhf, nt_success(st));
+            let retired =
+                state.vhid_submit_finish(pending.kind, pending.vhf, nt_success(st), from_ready);
             if state.vhid.header(pending.kind).submits_in_flight == 0 {
                 self.submits_cv.notify_all();
             }
@@ -274,28 +271,24 @@ impl DeviceContext {
         // of: fail its IOCTL with the write status so the host falls back to
         // SendInput for this very key at once, instead of completing SUCCESS
         // and losing it. The EvtVhfReady caller has no IOCTL to fail and
-        // ignores the status (its delete stays deferred as before).
+        // ignores the status (its delete stays deferred under `state_lock`).
         let status = if retired.is_some() {
             st
         } else {
             STATUS_SUCCESS
         };
-        if let Some(token) = retired {
-            if from_ready {
-                // EvtVhfReady callback (<= DISPATCH_LEVEL): VhfDelete(Wait=TRUE) needs
-                // PASSIVE_LEVEL and waits on these callbacks, so defer the delete to the
-                // next PASSIVE-level open/close/cleanup instead.
-                self.retired_vhid
-                    .lock()
-                    .unwrap()
-                    .push((pending.kind, token));
-            } else {
-                dbglog!(
-                    "VHF write failed for {:?}; child retired for recreation",
-                    pending.kind
-                );
-                self.drain_and_delete_vhid(pending.kind, token as VHFHANDLE);
-            }
+        if let Some(token) = retired
+            && !from_ready
+        {
+            dbglog!(
+                "VHF write failed for {:?}; child retired for recreation",
+                pending.kind
+            );
+            self.drain_and_delete_vhid(pending.kind, token as VHFHANDLE);
+            self.state_lock
+                .lock()
+                .unwrap()
+                .vhid_finish_retire(pending.kind);
         }
         status
     }
@@ -304,10 +297,12 @@ impl DeviceContext {
     /// PASSIVE_LEVEL with `lifetime_gate` held (IOCTL open/close, file cleanup,
     /// PnP/power stop, and hardware prepare on a reused context).
     fn drain_retired_vhid(&self) {
-        let retired: Vec<(VhidKind, VhfHandleToken)> =
-            std::mem::take(&mut *self.retired_vhid.lock().unwrap());
-        for (kind, token) in retired {
-            self.drain_and_delete_vhid(kind, token as VHFHANDLE);
+        let retired = self.state_lock.lock().unwrap().vhid_take_retired();
+        for (kind, token) in VhidKind::ALL.into_iter().zip(retired) {
+            if let Some(token) = token {
+                self.drain_and_delete_vhid(kind, token as VHFHANDLE);
+                self.state_lock.lock().unwrap().vhid_finish_retire(kind);
+            }
         }
     }
 
@@ -994,18 +989,25 @@ impl DeviceContext {
                 return;
             }
         };
-        let (plan, descriptor) = {
-            let mut state = self.state_lock.lock().unwrap();
-            match state.vhid_begin_open(owner, kind, touchpad_dims) {
-                Ok(plan) => {
-                    let desc = state.vhid.descriptor_bytes(kind).to_vec();
-                    (plan, desc)
-                }
-                Err(ds) => {
-                    request.complete(ds.ntstatus());
-                    return;
+        let mut drained_retry = false;
+        let (plan, descriptor) = loop {
+            {
+                let mut state = self.state_lock.lock().unwrap();
+                match state.vhid_begin_open(owner, kind, touchpad_dims) {
+                    Ok(plan) => {
+                        let desc = state.vhid.descriptor_bytes(kind).to_vec();
+                        break (plan, desc);
+                    }
+                    Err(DriverStatus::DeviceBusy)
+                        if !drained_retry && state.vhid.header(kind).retired_vhf.is_some() => {}
+                    Err(ds) => {
+                        request.complete(ds.ntstatus());
+                        return;
+                    }
                 }
             }
+            drained_retry = true;
+            self.drain_retired_vhid();
         };
 
         match vhf::create_and_start_vhid(file_handle, self, &plan, &descriptor) {
@@ -1063,6 +1065,8 @@ impl DeviceContext {
             self.drain_and_delete_vhid(kind, vhf as VHFHANDLE);
             let mut state = self.state_lock.lock().unwrap();
             state.vhid_finish_close_owned(kind, owner);
+        } else {
+            self.drain_retired_vhid();
         }
         request.complete(STATUS_SUCCESS);
     }

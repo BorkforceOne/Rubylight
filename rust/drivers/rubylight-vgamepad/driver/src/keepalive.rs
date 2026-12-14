@@ -268,6 +268,11 @@ fn sc26_loop(dev: Arc<DeviceContext>, stop_raw: usize, timer_raw: usize) {
         if wait == WAIT_OBJECT_0 {
             break;
         }
+        if wait.0 != WAIT_OBJECT_0.0 + 1 {
+            dbglog!("sc26 keepalive wait failed ({:#x}); stopping", wait.0);
+            dev.clear_sc26_timer_running();
+            break;
+        }
         if !dev.on_sc26_keepalive_tick() {
             break;
         }
