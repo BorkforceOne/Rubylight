@@ -36,13 +36,29 @@ const BUTTON_BITS: readonly [number, number][] = [
 /** An unchanged state is sent again this often, as the TV app does. */
 export const KEEPALIVE_MS = 250;
 
+/**
+ * A neutral snapshot of `pad` with every button released and every axis centred. Copies the
+ * WebIDL `Gamepad` attributes explicitly because browsers expose them as prototype getters
+ * rather than own enumerable properties, so object spread (`{ ...pad }`) drops them.
+ */
+export function releasedPad(pad: PadSnapshot): PadSnapshot {
+  return {
+    index: pad.index,
+    id: pad.id,
+    mapping: pad.mapping,
+    vibrationActuator: pad.vibrationActuator,
+    buttons: Array.from({ length: pad.buttons.length }, () => ({ pressed: false, value: 0 })),
+    axes: Array.from({ length: pad.axes.length }, () => 0),
+  };
+}
+
 export function connectedMessage(pad: PadSnapshot): PadMessage {
   return {
     v: 2,
     type: 'gamepad-connected',
     controllerId: pad.index,
-    id: pad.id.slice(0, 512),
-    mapping: pad.mapping.slice(0, 128),
+    id: (pad.id ?? '').slice(0, 512),
+    mapping: (pad.mapping ?? '').slice(0, 128),
     buttons: Math.min(pad.buttons.length, 64),
     axes: Math.min(pad.axes.length, 16),
     dualRumble: pad.vibrationActuator != null,
@@ -100,16 +116,17 @@ export class Pads {
     const gamepad: PadMessage[] = [];
     const present = new Set<number>();
     for (const pad of pads) {
-      if (!pad) continue;
+      if (!pad || typeof pad.index !== 'number') continue;
+      const id = pad.id ?? '';
       present.add(pad.index);
       let known = this.known.get(pad.index);
-      if (known && known.id !== pad.id) {
+      if (known && known.id !== id) {
         control.push({ v: 2, type: 'gamepad-disconnected', controllerId: pad.index });
         known = undefined;
       }
       if (!known) {
         control.push(connectedMessage(pad));
-        known = { id: pad.id, state: '', at: -Infinity };
+        known = { id, state: '', at: -Infinity };
         this.known.set(pad.index, known);
       }
       const state = stateMessage(pad, 0);

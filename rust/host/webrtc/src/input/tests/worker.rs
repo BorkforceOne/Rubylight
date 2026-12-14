@@ -127,6 +127,178 @@ fn input_silence_with_gamepad_keepalives_retains_held_keys_and_pads() {
 }
 
 #[test]
+fn released_input_idle_past_stale_window_does_not_arm_watchdog_or_spin() {
+    use butterpollo_session::webrtc::guests::Permission;
+
+    // Without an injector and with nothing held, wait() must return None even well past
+    // STALE_AFTER and OVERALL_STALE_AFTER (no 0 ms busy-spin).
+    let f = Fixture::new();
+    let rec = Recorder::default();
+    rec.fail_makes(usize::MAX);
+    let make = rec.clone();
+    let t0 = Instant::now();
+    let ms = |n: u64| t0 + Duration::from_millis(n);
+    let mut core = Core::new(session(&f, u32::MAX), Box::new(move |_| make.make()), t0);
+
+    core.input(r#"{"v":1,"type":"key","code":"KeyA","down":true}"#, ms(0));
+    core.input(r#"{"v":1,"type":"key","code":"KeyA","down":false}"#, ms(10));
+    core.input(
+        r#"{"v":1,"type":"mouse-button","button":0,"down":true}"#,
+        ms(20),
+    );
+    core.input(
+        r#"{"v":1,"type":"mouse-button","button":0,"down":false}"#,
+        ms(30),
+    );
+    assert!(core.sink.is_none());
+    assert!(core.channel.held().is_empty());
+    assert_eq!(core.stale_due(), None);
+    assert_eq!(core.wait(ms(1500)), None);
+    assert_eq!(core.wait(ms(3000)), None);
+
+    // Same for a guest that pressed and released a key.
+    core.guest_joined(1, Permission::ControllerKeyboardMouse);
+    core.guest_input(
+        1,
+        r#"{"v":1,"type":"key","code":"KeyD","down":true}"#,
+        ms(3000),
+    );
+    core.guest_input(
+        1,
+        r#"{"v":1,"type":"key","code":"KeyD","down":false}"#,
+        ms(3010),
+    );
+    assert_eq!(core.stale_due(), None);
+    assert_eq!(core.wait(ms(4500)), None);
+    assert_eq!(core.wait(ms(6000)), None);
+
+    // With an active injector, wait() sleeps for STOP_POLL instead of 0 ms.
+    let mut r = rig(u32::MAX);
+    r.core
+        .input(r#"{"v":1,"type":"key","code":"KeyA","down":true}"#, r.at(0));
+    r.core.input(
+        r#"{"v":1,"type":"key","code":"KeyA","down":false}"#,
+        r.at(10),
+    );
+    assert_eq!(r.core.stale_due(), None);
+    assert_eq!(r.core.wait(r.at(1500)), Some(STOP_POLL));
+    assert_eq!(r.core.wait(r.at(3000)), Some(STOP_POLL));
+}
+
+#[test]
+fn held_key_between_one_and_two_seconds_waits_for_overall_stale_deadline() {
+    let mut r = rig(u32::MAX);
+    r.core
+        .input(r#"{"v":1,"type":"key","code":"KeyW","down":true}"#, r.at(0));
+    assert_eq!(r.core.stale_due(), Some(r.at(0) + OVERALL_STALE_AFTER));
+
+    // Between STALE_AFTER (1 s) and OVERALL_STALE_AFTER (2 s), wait() never returns 0 ms.
+    assert_eq!(r.core.wait(r.at(1200)), Some(STOP_POLL));
+    assert_eq!(r.core.wait(r.at(1500)), Some(STOP_POLL));
+
+    // Within STOP_POLL of the 2 s overall deadline, wait() returns the exact remaining duration.
+    assert_eq!(r.core.wait(r.at(1950)), Some(Duration::from_millis(50)));
+
+    // At the 2 s deadline, poll() releases the held key and clears the deadline so wait() does not spin.
+    assert_eq!(r.core.wait(r.at(2000)), Some(Duration::ZERO));
+    r.rec.clear();
+    assert!(r.core.poll(r.at(2000)));
+    assert!(r.events().contains(&key_up(0x57)));
+    assert!(r.core.channel.held().is_empty());
+    assert_eq!(r.core.stale_due(), None);
+    assert_eq!(r.core.wait(r.at(2000)), Some(STOP_POLL));
+}
+
+#[test]
+fn active_gamepad_with_idle_mouse_past_one_second_does_not_spin() {
+    let mut r = rig(u32::MAX);
+    // Case 1: mouse moved once (nothing held on input channel) while gamepad stays active >1 s.
+    r.core
+        .input(r#"{"v":1,"type":"mouse-move","dx":5,"dy":0}"#, r.at(0));
+    r.pad(0, 0);
+    r.state(0, 1, A, 0., 10);
+    r.state(0, 2, A, 0., 500);
+    r.state(0, 3, A, 0., 1000);
+    r.state(0, 4, A, 0., 1500);
+    assert!(r.core.poll(r.at(1500)));
+    assert_eq!(r.core.stale_due(), Some(r.at(1500) + OVERALL_STALE_AFTER));
+    assert_eq!(r.core.wait(r.at(1500)), Some(FEEDBACK_POLL));
+    assert_eq!(r.core.wait(r.at(1505)), Some(Duration::from_millis(3)));
+
+    // Case 2: mouse button held at t=1500 while gamepad keepalives continue past 2 s of input silence.
+    r.core.input(
+        r#"{"v":1,"type":"mouse-button","button":0,"down":true}"#,
+        r.at(1500),
+    );
+    r.state(0, 5, A, 0., 2500);
+    r.state(0, 6, A, 0., 3000);
+    r.state(0, 7, A, 0., 3500);
+    r.state(0, 8, A, 0., 4000);
+    assert!(r.core.poll(r.at(4000)));
+    assert!(!r.core.channel.held().is_empty());
+    assert_eq!(r.core.stale_due(), Some(r.at(4000) + OVERALL_STALE_AFTER));
+    assert_eq!(r.core.wait(r.at(4000)), Some(FEEDBACK_POLL));
+}
+
+#[test]
+fn active_guest_pad_does_not_trigger_owner_pad_neutralization() {
+    use butterpollo_session::webrtc::guests::Permission;
+
+    let mut r = rig(u32::MAX);
+    // Owner briefly had a pad and disconnected it, leaving an old last_owner_gamepad timestamp
+    // while owning no active pads.
+    r.pad(0, 0);
+    r.state(0, 1, A, 0., 10);
+    r.core.gamepad(
+        r#"{"v":2,"type":"gamepad-disconnected","controllerId":0}"#,
+        r.at(20),
+    );
+    assert_eq!(r.core.pads.active_mask(), 0);
+
+    // Guest joins and actively holds button A with keepalives well past the owner's 2 s window.
+    r.core.guest_joined(1, Permission::Controller);
+    r.core.guest_gamepad(
+        1,
+        r#"{"v":2,"type":"gamepad-connected","controllerId":0,"id":"Pad","mapping":"standard","buttons":17,"axes":4,"dualRumble":true,"triggerRumble":true}"#,
+        r.at(500),
+    );
+    for (seq, ms) in [(1, 510), (2, 1000), (3, 1500), (4, 2000), (5, 2250)] {
+        let state = format!(
+            r#"{{"v":2,"type":"gamepad-state","controllerId":0,"seq":{seq},"buttons":{A},"leftTrigger":0,"rightTrigger":0,"leftStickX":0,"leftStickY":0,"rightStickX":0,"rightStickY":0}}"#
+        );
+        r.core.guest_gamepad(1, &state, r.at(ms));
+    }
+    r.rec.clear();
+
+    // Owner's stale timestamp must not neutralize the guest's active pad or arm a stale deadline.
+    assert!(r.core.poll(r.at(2250)));
+    assert!(
+        r.events().is_empty(),
+        "owner watchdog must not neutralize guest pad: {:?}",
+        r.events()
+    );
+    assert_eq!(r.core.stale_due(), Some(r.at(2250) + OVERALL_STALE_AFTER));
+    assert_eq!(r.core.wait(r.at(2250)), Some(FEEDBACK_POLL));
+
+    // Once the guest itself goes silent past 2 s, the guest's watchdog neutralizes it cleanly once.
+    assert!(r.core.poll(r.at(4300)));
+    assert!(
+        r.events().iter().any(|e| matches!(
+            e,
+            Input::Controller {
+                active: 1,
+                buttons: 0,
+                ..
+            }
+        )),
+        "guest pad neutralized once guest goes silent: {:?}",
+        r.events()
+    );
+    assert_eq!(r.core.stale_due(), None);
+    assert_eq!(r.core.wait(r.at(4300)), Some(FEEDBACK_POLL));
+}
+
+#[test]
 fn a_slow_injector_call_is_not_the_hosts_queue_delay() {
     // SendInput can take milliseconds for a click (Windows' own handling, not the host's). That is
     // reported as the injector's time, not as the queue's.

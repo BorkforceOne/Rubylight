@@ -477,3 +477,119 @@ test('Play suppresses both cursors while pointer-locked and exits pointer lock o
   assert.doesNotMatch(surface, /Mouse lock is on/);
   assert.match(page, /pointerLockPref && !pointerLocked && source === 'mouse'[\s\S]*?Mouse lock is on/);
 });
+
+/** Mimics a browser WebIDL `Gamepad`: attributes live on the prototype, not as own enumerable properties. */
+class WebIdlGamepad {
+  #index;
+  #id;
+  #mapping;
+  #buttons;
+  #axes;
+  #vibrationActuator;
+  constructor({
+    index = 2,
+    id = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
+    mapping = 'standard',
+    pressed = [],
+    axes = [0, 0, 0, 0],
+    vibrationActuator = { playEffect() {}, reset() {} },
+  } = {}) {
+    this.#index = index;
+    this.#id = id;
+    this.#mapping = mapping;
+    this.#buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
+    this.#axes = axes;
+    this.#vibrationActuator = vibrationActuator;
+  }
+  get index() {
+    return this.#index;
+  }
+  get id() {
+    return this.#id;
+  }
+  get mapping() {
+    return this.#mapping;
+  }
+  get buttons() {
+    return this.#buttons;
+  }
+  get axes() {
+    return this.#axes;
+  }
+  get vibrationActuator() {
+    return this.#vibrationActuator;
+  }
+}
+
+test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on idle/menu/blur', () => {
+  const actuator = { playEffect() {}, reset() {} };
+  const live = new WebIdlGamepad({ index: 2, pressed: [0, 8, 12], axes: [0.75, -0.5, 0.25, 1], vibrationActuator: actuator });
+  assert.deepEqual(Object.keys(live), [], 'WebIDL Gamepad exposes no own enumerable properties');
+
+  // released() copies prototype getters explicitly instead of dropping them via `{ ...pad }`.
+  const idle = play.released(live);
+  assert.equal(idle.index, 2);
+  assert.equal(idle.id, live.id);
+  assert.equal(idle.mapping, 'standard');
+  assert.equal(idle.vibrationActuator, actuator);
+  assert.equal(idle.buttons.length, 17);
+  assert.ok(idle.buttons.every((b) => !b.pressed && b.value === 0));
+  assert.deepEqual(idle.axes, [0, 0, 0, 0]);
+
+  // Active poll followed by idle poll (menu open / tab hidden / blur) keeps controller identity and neutralizes state.
+  const makeChannel = () => ({ readyState: 'open', sent: [], send(data) { this.sent.push(JSON.parse(data)); } });
+  const stream = new play.PlayStream({ onclose: null, closeReason: '' });
+  const [control, gamepads] = [makeChannel(), makeChannel()];
+  Object.assign(stream, { control, pad: gamepads });
+
+  stream.pollPads([live], 0, false);
+  assert.equal(control.sent.length, 1);
+  assert.equal(control.sent[0].type, 'gamepad-connected');
+  assert.equal(control.sent[0].controllerId, 2);
+  assert.equal(control.sent[0].id, live.id);
+  assert.equal(control.sent[0].dualRumble, true);
+  assert.equal(gamepads.sent.length, 1);
+  assert.notEqual(gamepads.sent[0].buttons, 0);
+
+  stream.pollPads([live], 16, true);
+  assert.equal(control.sent.length, 1, 'no disconnect/reconnect churn on idle poll');
+  assert.equal(gamepads.sent.length, 2);
+  assert.equal(gamepads.sent[1].controllerId, 2);
+  assert.equal(gamepads.sent[1].buttons, 0);
+  assert.equal(gamepads.sent[1].leftStickX, 0);
+  assert.equal(gamepads.sent[1].leftStickY, 0);
+  assert.equal(gamepads.sent[1].rightStickX, 0);
+  assert.equal(gamepads.sent[1].rightStickY, 0);
+
+  // First-ever poll being idle (e.g., blurred/menu before any active poll) must also announce cleanly without throwing.
+  const cold = new play.PlayStream({ onclose: null, closeReason: '' });
+  const [coldControl, coldPads] = [makeChannel(), makeChannel()];
+  Object.assign(cold, { control: coldControl, pad: coldPads });
+  cold.pollPads([new WebIdlGamepad({ index: 1, pressed: [0], vibrationActuator: null })], 0, true);
+  assert.equal(coldControl.sent.length, 1);
+  assert.equal(coldControl.sent[0].controllerId, 1);
+  assert.equal(coldControl.sent[0].dualRumble, false);
+  assert.equal(coldPads.sent.length, 1);
+  assert.equal(coldPads.sent[0].buttons, 0);
+});
+
+test('Play.svelte schedules rAF before poll logic with error isolation and clears state in blurred()', () => {
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  const loopBody = page.slice(page.indexOf('function loop('), page.indexOf('$effect(() => {\n    if (video && choice)'));
+  assert.ok(
+    loopBody.indexOf('frame = requestAnimationFrame(loop);') >= 0 &&
+      loopBody.indexOf('frame = requestAnimationFrame(loop);') < loopBody.indexOf('navigator.getGamepads'),
+    loopBody,
+  );
+  assert.match(loopBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);
+
+  const blurredBody = page.slice(page.indexOf('function blurred()'), page.indexOf('function pointed('));
+  assert.ok(
+    blurredBody.indexOf('buttons = 0;') >= 0 &&
+      blurredBody.indexOf('backKey = false;') >= 0 &&
+      blurredBody.indexOf('buttons = 0;') < blurredBody.indexOf('pollPads') &&
+      blurredBody.indexOf('backKey = false;') < blurredBody.indexOf('pollPads'),
+    blurredBody,
+  );
+  assert.match(blurredBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);
+});

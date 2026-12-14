@@ -722,6 +722,71 @@ impl Core {
         }
     }
 
+    fn owner_has_pads(&self) -> bool {
+        self.pads.active_mask() != 0
+            && self
+                .pads
+                .controller_ids()
+                .into_iter()
+                .any(|c| guest_of(c).is_none())
+    }
+
+    fn guest_has_pads(&self, tag: u16) -> bool {
+        self.pads.active_mask() != 0
+            && self
+                .pads
+                .controller_ids()
+                .into_iter()
+                .any(|c| guest_of(c).is_some_and(|(t, _)| t == tag))
+    }
+
+    /// Earliest instant at which the staleness watchdog can fire for one actor's channel, or
+    /// `None` when that channel currently holds nothing or has no timestamp to expire.
+    fn watchdog_due(
+        has_state: bool,
+        channel_at: Option<Instant>,
+        other_at: Option<Instant>,
+    ) -> Option<Instant> {
+        if !has_state {
+            return None;
+        }
+        let at = channel_at?;
+        let latest = other_at.map_or(at, |other| at.max(other));
+        Some((at + STALE_AFTER).max(latest + OVERALL_STALE_AFTER))
+    }
+
+    /// Earliest instant at which [`Self::stale_watchdog`] can fire for the owner or any guest.
+    fn stale_due(&self) -> Option<Instant> {
+        let owner_input = Self::watchdog_due(
+            !self.channel.held().is_empty(),
+            self.last_owner_input,
+            self.last_owner_gamepad,
+        );
+        let owner_gamepad = Self::watchdog_due(
+            self.owner_has_pads(),
+            self.last_owner_gamepad,
+            self.last_owner_input,
+        );
+        [owner_input, owner_gamepad]
+            .into_iter()
+            .chain(self.guests.values().flat_map(|g| {
+                [
+                    Self::watchdog_due(
+                        !g.channel.held().is_empty(),
+                        g.last_input_at,
+                        g.last_gamepad_at,
+                    ),
+                    Self::watchdog_due(
+                        self.guest_has_pads(g.tag),
+                        g.last_gamepad_at,
+                        g.last_input_at,
+                    ),
+                ]
+            }))
+            .flatten()
+            .min()
+    }
+
     /// How long the worker may sleep: None to wait for the next message.
     fn wait(&self, now: Instant) -> Option<Duration> {
         // An injector, a plugged pad or a held key is something to give up when the session
@@ -747,40 +812,17 @@ impl Core {
         } else {
             None
         };
-        // The staleness watchdog's deadlines: held input must be let go even when no other
-        // timer runs (busy already polls at STOP_POLL; this keeps the wake exact). A page's
-        // holds are released only once every channel is stale ([`OVERALL_STALE_AFTER`]), so
-        // that deadline (the page's newest message on either channel, plus the overall
-        // window) governs alongside each channel's own.
-        let latest = |a: Option<Instant>, b: Option<Instant>| a.max(b);
-        let stale_due = [self.last_owner_input, self.last_owner_gamepad]
-            .into_iter()
-            .flatten()
-            .chain(
-                self.guests
-                    .values()
-                    .flat_map(|g| [g.last_input_at, g.last_gamepad_at].into_iter().flatten()),
-            )
-            .map(|at| at + STALE_AFTER)
-            .chain(
-                [latest(self.last_owner_input, self.last_owner_gamepad)]
-                    .into_iter()
-                    .flatten()
-                    .chain(
-                        self.guests
-                            .values()
-                            .filter_map(|g| latest(g.last_input_at, g.last_gamepad_at)),
-                    )
-                    .map(|at| at + OVERALL_STALE_AFTER),
-            )
-            .min();
+        // The staleness watchdog's deadlines: armed only for channels that currently hold state
+        // (held keys/buttons or active pads owned by that actor), at the exact instant both the
+        // channel window ([`STALE_AFTER`]) and the page's overall window ([`OVERALL_STALE_AFTER`])
+        // expire so `wait` never wakes before `stale_watchdog` can fire and clear the timestamp.
         let deadlines = [
             self.pads.next_tick(),
             self.sink.as_ref().and_then(|sink| sink.next_due()),
             (self.pads.active_mask() != 0).then_some(self.feedback_at),
             cursor_due,
             busy.then_some(now + STOP_POLL),
-            stale_due,
+            self.stale_due(),
         ];
         deadlines
             .into_iter()
@@ -817,7 +859,7 @@ impl Core {
             self.release_held(now);
         }
         let mut neutralize_pads = false;
-        if self.pads.active_mask() != 0
+        if self.owner_has_pads()
             && stale(self.last_owner_gamepad, now)
             && overall_stale(self.last_owner_gamepad, self.last_owner_input, now)
         {
@@ -850,11 +892,7 @@ impl Core {
                 }
                 self.guest_release(id, now);
             }
-            let has_pads = self
-                .pads
-                .controller_ids()
-                .iter()
-                .any(|&c| guest_of(c).is_some_and(|(t, _)| t == tag));
+            let has_pads = self.guest_has_pads(tag);
             if gamepad_stale && has_pads {
                 tracing::warn!(
                     guest = id,

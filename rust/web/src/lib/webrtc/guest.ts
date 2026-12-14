@@ -3,7 +3,7 @@
 // sound come as in the console's Stream page; what the guest may send follows the invite: a
 // view-only guest sends nothing, a controller guest its pads, and with keyboard and mouse also the
 // `input` channel. The host checks all of it again.
-import { Pads, rumble, type PadMessage, type PadSnapshot } from './gamepad';
+import { Pads, releasedPad, rumble, type PadMessage, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
 import { guestFailure, offeredAddress, watchConnection } from './reach';
@@ -323,9 +323,7 @@ export class GuestStream {
   /** Sends what changed on this browser's pads, when the invite allows them; `idle` sends them released. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (!this.joined || !gamepads(this.joined.permission) || this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
-    const input = idle
-      ? pads.map((pad) => pad && { ...pad, buttons: pad.buttons.map(() => ({ pressed: false, value: 0 })), axes: pad.axes.map(() => 0) })
-      : pads;
+    const input = idle ? pads.map((pad) => pad && releasedPad(pad)) : pads;
     const { control, gamepad } = this.pads.poll(input, now);
     for (const message of control) this.control.send(JSON.stringify(message));
     for (const message of gamepad) this.pad.send(JSON.stringify(message));

@@ -626,3 +626,129 @@ test('the guest page asks Xbox Edge for gamepad input like the play page does', 
   const play = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
   assert.match(play, /gamepadInputEmulation = 'gamepad'/);
 });
+
+/** Mimics a browser WebIDL `Gamepad`: attributes live on the prototype, not as own enumerable properties. */
+class WebIdlGamepad {
+  #index;
+  #id;
+  #mapping;
+  #buttons;
+  #axes;
+  #vibrationActuator;
+  constructor({
+    index = 0,
+    id = 'Xbox Wireless Controller (STANDARD GAMEPAD)',
+    mapping = 'standard',
+    pressed = [],
+    axes = [0, 0, 0, 0],
+    vibrationActuator = { playEffect() {}, reset() {} },
+  } = {}) {
+    this.#index = index;
+    this.#id = id;
+    this.#mapping = mapping;
+    this.#buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
+    this.#axes = axes;
+    this.#vibrationActuator = vibrationActuator;
+  }
+  get index() {
+    return this.#index;
+  }
+  get id() {
+    return this.#id;
+  }
+  get mapping() {
+    return this.#mapping;
+  }
+  get buttons() {
+    return this.#buttons;
+  }
+  get axes() {
+    return this.#axes;
+  }
+  get vibrationActuator() {
+    return this.#vibrationActuator;
+  }
+}
+
+test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on blur/hide', () => {
+  const actuator = { playEffect() {}, reset() {} };
+  const live = new WebIdlGamepad({ index: 3, pressed: [0, 1], axes: [0.5, -1, 0.25, 0.75], vibrationActuator: actuator });
+  assert.deepEqual(Object.keys(live), [], 'WebIDL Gamepad exposes no own enumerable properties');
+
+  const idle = gamepad.releasedPad(live);
+  assert.equal(idle.index, 3);
+  assert.equal(idle.id, live.id);
+  assert.equal(idle.mapping, 'standard');
+  assert.equal(idle.vibrationActuator, actuator);
+  assert.equal(idle.buttons.length, 17);
+  assert.ok(idle.buttons.every((b) => !b.pressed && b.value === 0));
+  assert.deepEqual(idle.axes, [0, 0, 0, 0]);
+
+  const { stream, socket } = joining();
+  socket.open();
+  const [control, gamepads] = [channel(), channel()];
+  Object.assign(stream, {
+    joined: { name: 'Sam', permission: 'controller', codec: 'H.264', width: 1920, height: 1080, fps: 60 },
+    control,
+    pad: gamepads,
+  });
+
+  // Active poll, then idle poll (tab hide / blur): no TypeError, no bogus disconnect, neutral state sent.
+  stream.pollPads([live], 0, false);
+  assert.equal(control.sent.length, 1);
+  assert.equal(control.sent[0].type, 'gamepad-connected');
+  assert.equal(control.sent[0].controllerId, 3);
+  assert.equal(control.sent[0].id, live.id);
+  assert.equal(control.sent[0].dualRumble, true);
+  assert.equal(gamepads.sent.length, 1);
+  assert.equal(gamepads.sent[0].buttons, 0b11);
+  assert.equal(gamepads.sent[0].leftStickX, 0.5);
+
+  stream.pollPads([live], 16, true);
+  assert.equal(control.sent.length, 1, 'controller stays connected while released');
+  assert.equal(gamepads.sent.length, 2);
+  assert.equal(gamepads.sent[1].controllerId, 3);
+  assert.equal(gamepads.sent[1].buttons, 0);
+  assert.equal(gamepads.sent[1].leftStickX, 0);
+  assert.equal(gamepads.sent[1].leftStickY, 0);
+  assert.equal(gamepads.sent[1].rightStickX, 0);
+  assert.equal(gamepads.sent[1].rightStickY, 0);
+
+  // Cold idle poll (blur before first active poll) announces cleanly without throwing.
+  const { stream: cold, socket: coldSocket } = joining();
+  coldSocket.open();
+  const [coldControl, coldPads] = [channel(), channel()];
+  Object.assign(cold, {
+    joined: { name: 'Sam', permission: 'controller', codec: 'H.264', width: 1920, height: 1080, fps: 60 },
+    control: coldControl,
+    pad: coldPads,
+  });
+  cold.pollPads([new WebIdlGamepad({ index: 1, pressed: [0], vibrationActuator: null })], 0, true);
+  assert.equal(coldControl.sent.length, 1);
+  assert.equal(coldControl.sent[0].controllerId, 1);
+  assert.equal(coldControl.sent[0].dualRumble, false);
+  assert.equal(coldPads.sent.length, 1);
+  assert.equal(coldPads.sent[0].buttons, 0);
+});
+
+test('Guest.svelte schedules rAF before pollPads with error isolation and clears buttons in blurred()', () => {
+  const page = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  const streamingBody = page.slice(page.indexOf('function streaming('), page.indexOf('function stopped()'));
+  const pollStart = streamingBody.indexOf('const poll = (now: number)');
+  assert.ok(pollStart >= 0, streamingBody);
+  const pollBody = streamingBody.slice(pollStart);
+  assert.ok(
+    pollBody.indexOf('frame = requestAnimationFrame(poll);') >= 0 &&
+      pollBody.indexOf('frame = requestAnimationFrame(poll);') < pollBody.indexOf('pollPads'),
+    pollBody,
+  );
+  assert.match(pollBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);
+
+  const blurredBody = page.slice(page.indexOf('function blurred()'), page.indexOf('onMount(() =>'));
+  assert.ok(
+    blurredBody.indexOf('buttons = 0;') >= 0 &&
+      blurredBody.indexOf('buttons = 0;') < blurredBody.indexOf('pollPads'),
+    blurredBody,
+  );
+  assert.match(blurredBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);
+});

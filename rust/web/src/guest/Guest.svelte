@@ -145,11 +145,17 @@
     pointerLocked = false;
     if (!joined || !keyboardMouse(joined.permission)) pointerLockPref = false;
     if (joined && gamepads(joined.permission)) {
-      const tick = (now: number) => {
-        stream?.pollPads(navigator.getGamepads?.() ?? [], now, document.hidden);
-        frame = requestAnimationFrame(tick);
+      cancelAnimationFrame(frame);
+      const poll = (now: number) => {
+        if (gone || stream !== live) return;
+        frame = requestAnimationFrame(poll);
+        try {
+          live.pollPads(navigator.getGamepads?.() ?? [], now, document.hidden);
+        } catch (error) {
+          console.error('Guest gamepad poll failed:', error);
+        }
       };
-      frame = requestAnimationFrame(tick);
+      frame = requestAnimationFrame(poll);
     }
     void tick().then(() => {
       if (!gone && phase === 'streaming') surface?.focus();
@@ -350,12 +356,20 @@
 
   function blurred() {
     surfaceFocused = false;
-    exitPointerLock();
-    stream?.releaseAll();
-    if (joined && gamepads(joined.permission)) {
-      stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
-    }
     buttons = 0;
+    exitPointerLock();
+    try {
+      stream?.releaseAll();
+    } catch (error) {
+      console.error('Guest blur input release failed:', error);
+    }
+    try {
+      if (joined && gamepads(joined.permission)) {
+        stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
+      }
+    } catch (error) {
+      console.error('Guest blur gamepad release failed:', error);
+    }
   }
 
   onMount(() => {

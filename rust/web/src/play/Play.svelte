@@ -540,23 +540,28 @@
 
   /** Pads: to the host while a game plays, else they move the focus. */
   function loop(now: number) {
-    const pads = navigator.getGamepads?.() ?? [];
-    const family = activePad(pads);
-    if (family && family !== source) source = family;
-    const here = `${phase}${menu}`;
-    if (here !== context) {
-      // What was held when the screen changed acts only once let go.
-      context = here;
-      pad.poll(pads, now);
-    } else if (live && stream && !menu) {
-      if (phase === 'stream') stream.pollPads(pads, now, document.hidden);
-      const select = !document.hidden && pads.some((p) => p?.buttons[8]?.pressed);
-      if (padHold.update(select, now) || keyHold.update(backKey, now)) void openMenu();
-    } else {
-      if (live) stream?.pollPads(pads, now, true);
-      for (const action of pad.poll(pads, now)) act(action);
-    }
+    if (gone) return;
     frame = requestAnimationFrame(loop);
+    try {
+      const pads = navigator.getGamepads?.() ?? [];
+      const family = activePad(pads);
+      if (family && family !== source) source = family;
+      const here = `${phase}${menu}`;
+      if (here !== context) {
+        // What was held when the screen changed acts only once let go.
+        context = here;
+        pad.poll(pads, now);
+      } else if (live && stream && !menu) {
+        if (phase === 'stream') stream.pollPads(pads, now, document.hidden);
+        const select = !document.hidden && pads.some((p) => p?.buttons[8]?.pressed);
+        if (padHold.update(select, now) || keyHold.update(backKey, now)) void openMenu();
+      } else {
+        if (live) stream?.pollPads(pads, now, true);
+        for (const action of pad.poll(pads, now)) act(action);
+      }
+    } catch (error) {
+      console.error('Gamepad poll failed:', error);
+    }
   }
 
   $effect(() => {
@@ -646,11 +651,19 @@
 
   function blurred() {
     surfaceFocused = false;
-    exitPointerLock();
-    stream?.releaseAll();
-    if (phase === 'stream') stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
     buttons = 0;
     backKey = false;
+    exitPointerLock();
+    try {
+      stream?.releaseAll();
+    } catch (error) {
+      console.error('Blur input release failed:', error);
+    }
+    try {
+      if (phase === 'stream') stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
+    } catch (error) {
+      console.error('Blur gamepad release failed:', error);
+    }
   }
 
   function pointed(event: PointerEvent) {
