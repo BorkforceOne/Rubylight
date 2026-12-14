@@ -3,6 +3,31 @@
 use super::super::super::*;
 use super::{InlineSender, SendContext};
 
+/// Unsent packet count for an abandoned sliced frame: uses the full-frame
+/// packet plan less `sent_packets`, floored by the unreached packets still
+/// sitting in the aborted block (`abandoned_in_block`).
+fn sliced_abandoned_count(
+    packetizer: &VideoPacketizer,
+    payload_bytes: usize,
+    header_bytes: usize,
+    sent_packets: usize,
+    abandoned_in_block: usize,
+    abandoned: bool,
+) -> usize {
+    if !abandoned {
+        return 0;
+    }
+    let planned_packets: usize = packetizer
+        .conventional_plan_for_header(payload_bytes, header_bytes)
+        .layout
+        .iter()
+        .map(|(data, parity)| data + parity)
+        .sum();
+    planned_packets
+        .saturating_sub(sent_packets)
+        .max(abandoned_in_block)
+}
+
 impl InlineSender {
     pub(super) fn send_sliced_unit(
         &mut self,
@@ -48,19 +73,8 @@ impl InlineSender {
             ctx.s
                 .frame_warp
                 .tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
-            let route = self.link_watch.get(peer);
-            self.link = Some(route);
-            let crate::video_send::recovery::Pace { bps, needed, safe } =
-                crate::video_send::recovery::pace_with(
-                    ctx.s,
-                    self.pacing_config,
-                    &self.packetizer,
-                    ctx.stream_period,
-                    peer,
-                    route,
-                );
-            let bps = ctx.s.keyframe_loss_bps(bps, safe, wire_frame, false);
-            self.inline_paced |= butterpollo_media_policy::network_pacing::paced(bps, needed);
+            self.abandoned_in_block = 0;
+            let (bps, _) = self.select_route_and_pace(ctx, peer, wire_frame, false, false);
             let packetize_started = Instant::now();
             let processing =
                 micros(packetize_started.saturating_duration_since(processing_started));
@@ -194,6 +208,16 @@ impl InlineSender {
         let (link_packets, link_bytes) =
             super::link_sent(peer, sent.packets, frame_drops.dropped, sent.bytes);
         ctx.s.record_link_sent(wire_frame, link_packets, link_bytes);
+        let header_bytes =
+            butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
+        let abandoned = sliced_abandoned_count(
+            &self.packetizer,
+            payload_bytes,
+            header_bytes,
+            sent.packets,
+            std::mem::take(&mut self.abandoned_in_block),
+            sent.abandoned,
+        );
         crate::video_send::recovery::finish_frame_drops(
             ctx.s,
             &mut self.send_loss,
@@ -202,15 +226,13 @@ impl InlineSender {
                 idr: false,
                 non_route_unrecoverable,
                 reached_socket: link_packets > 0,
-                abandoned: 0,
+                abandoned,
                 drops: frame_drops,
             },
         );
         crate::video_send::report_oversized(ctx.s, &self.batch, sent.drops_at_start.oversized);
         // As the whole-frame path judges it, from the frame's size, so an
         // abandoned frame reports as well as a finished one.
-        let header_bytes =
-            butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
         let fec_limited = streamed.fec_limited()
             || self
                 .packetizer
@@ -304,6 +326,7 @@ impl InlineSender {
         };
         let mut stopped = false;
         let mut fatal = None;
+        let mut abandoned_in_block = 0usize;
         let slices::Streaming {
             frame: streamed,
             sent,
@@ -378,7 +401,7 @@ impl InlineSender {
                             wire_frame,
                             bps,
                             remaining[0].len(),
-                            peer.ip().to_canonical().is_ipv6(),
+                            crate::video_send::peer_is_ipv6(peer.ip()),
                             max_batch,
                             stream_period,
                         );
@@ -425,14 +448,13 @@ impl InlineSender {
                             anyhow::bail!("inline sliced send failed");
                         }
                     };
-                    let ipv6 = peer.ip().to_canonical().is_ipv6();
                     let now = Instant::now();
                     super::record_inline_sent(
                         s,
                         &mut self.network_pacer,
                         &remaining[..count],
                         (bytes, sent_count, sent_mask),
-                        ipv6,
+                        peer,
                         bps,
                         send_started,
                         now,
@@ -464,12 +486,14 @@ impl InlineSender {
                             batch_drops,
                         );
                         sent.abandoned = true;
+                        abandoned_in_block = remaining.len();
                         anyhow::bail!("streamed video block unrecoverable");
                     }
                 }
                 Ok(())
             },
         );
+        butterpollo_media_policy::packet::trim_recycled_block(&mut self.packets);
         if stopped {
             return Ok(true);
         }
@@ -488,6 +512,9 @@ impl InlineSender {
             }
             s.request_host_keyframe();
             self.next_wire_frame.set(u64::from(self.packetizer.frame));
+        }
+        if abandoned_in_block > 0 {
+            self.abandoned_in_block = abandoned_in_block;
         }
         Ok(false)
     }
@@ -581,6 +608,16 @@ mod tests {
         let st = sender.streaming.as_ref().unwrap();
         assert!(st.sent.abandoned);
         assert!(!st.failed);
+        assert!(sender.abandoned_in_block > 0);
+        let abandoned = sliced_abandoned_count(
+            &sender.packetizer,
+            300 * 1008,
+            butterpollo_media_policy::pyrowave::frame_header_bytes(session.config.capture_timing),
+            st.sent.packets,
+            sender.abandoned_in_block,
+            st.sent.abandoned,
+        );
+        assert!(abandoned >= sender.abandoned_in_block);
         assert_eq!(
             st.frame.blocks_built(),
             1,
@@ -599,6 +636,59 @@ mod tests {
                 .all(|w| w.code != "network_frame"),
             "abandoned block loss must not emit packet-limit failure warning"
         );
+    }
+
+    #[test]
+    fn push_sliced_unit_trims_oversized_packet_buffer_and_tracks_roaming_routes() {
+        let f = Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        let socket = butterpollo_win_io::net::ReplySocket::bind("127.0.0.1:0").unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
+        let mut sender = test_inline_sender(&session, None);
+        // Oversized capacity above RECYCLED_BLOCK_MAX_PACKETS must be trimmed after unit send.
+        sender.packets =
+            vec![vec![0u8; 32]; butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS + 64];
+        let before_capacity = sender.packets.capacity();
+        seed_streaming(&mut sender, 2, 100 * 1008);
+        assert!(
+            !sender
+                .push_sliced_unit(
+                    &session,
+                    &f.host,
+                    &socket,
+                    &timer,
+                    Duration::from_millis(16),
+                    receiver.local_addr().unwrap(),
+                    vec![0x11u8; 4096],
+                    true,
+                )
+                .unwrap()
+        );
+        assert!(
+            sender.packets.len() <= butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS
+                && sender.packets.capacity() < before_capacity,
+            "expected trimmed packet capacity below {before_capacity}, got len={} capacity={}",
+            sender.packets.len(),
+            sender.packets.capacity()
+        );
+
+        // Roaming updates `routed` and resets cached `link` before re-resolving for the new peer.
+        let p1 = receiver.local_addr().unwrap();
+        let p2: SocketAddr = "127.0.0.1:48000".parse().unwrap();
+        assert!(crate::video_send::recovery::new_route(
+            &mut sender.routed,
+            p1
+        ));
+        assert!(!crate::video_send::recovery::new_route(
+            &mut sender.routed,
+            p1
+        ));
+        assert!(crate::video_send::recovery::new_route(
+            &mut sender.routed,
+            p2
+        ));
+        assert_eq!(sender.routed, Some(p2));
     }
 
     #[test]

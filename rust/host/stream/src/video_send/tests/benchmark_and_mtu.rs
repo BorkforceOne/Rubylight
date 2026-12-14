@@ -281,6 +281,21 @@ fn a_tunnelled_peers_packet_size_is_capped_to_fit_the_outer_wire() {
     assert_eq!(tunnel_capped_packet_size(1392, true, tunnel6), 1264);
     assert!(tunnel_capped_packet_size(1392, true, tunnel6) + 16 + 32 + 40 + 48 <= 1400);
     drop(mark);
+    // An IPv4 loopback tunnel (`127.77.x.y` / `127.78.x.y`) carrying an IPv6
+    // outer punched path still reserves IPv6's 48-byte outer header.
+    let client_loopback: std::net::IpAddr = "127.78.1.2".parse().unwrap();
+    assert_eq!(
+        tunnel_capped_packet_size_with_outer(1392, true, client_loopback, true),
+        1264
+    );
+    assert_eq!(
+        tunnel_capped_packet_size_with_outer(1392, false, client_loopback, true),
+        1296
+    );
+    assert!(
+        tunnel_capped_packet_size_with_outer(1392, true, client_loopback, true) + 16 + 32 + 40 + 48
+            <= 1400
+    );
 }
 
 #[test]
@@ -305,15 +320,32 @@ fn peer_wire_overhead_counts_tunnel_sealing_for_a_shared_address_peer() {
 
 #[test]
 fn only_what_reached_the_socket_is_counted_for_the_link_rate_controller() {
+    use super::super::TUNNEL_OVERHEAD;
     use butterpollo_media_policy::network_pacing::overhead;
+    let lan_v4: std::net::SocketAddr = "192.0.2.10:47998".parse().unwrap();
+    let lan_v6: std::net::SocketAddr = "[2001:db8::1]:47998".parse().unwrap();
+    let tunnel_v4: std::net::SocketAddr = "127.77.1.2:47998".parse().unwrap();
     // Ten offered, three refused: seven datagrams and the bytes the socket took.
     assert_eq!(
-        reached_socket(10, 3, 7000, false),
+        reached_socket(10, 3, 7000, lan_v4),
         (7, (7000 + 7 * overhead(false)) as u64)
     );
     assert_eq!(
-        reached_socket(10, 0, 10_000, true),
+        reached_socket(10, 0, 10_000, lan_v6),
         (10, (10_000 + 10 * overhead(true)) as u64)
     );
-    assert_eq!(reached_socket(4, 4, 0, false), (0, 0));
+    assert_eq!(
+        reached_socket(10, 3, 7000, tunnel_v4),
+        (7, (7000 + 7 * (overhead(false) + TUNNEL_OVERHEAD)) as u64)
+    );
+    let shared: std::net::IpAddr = "198.51.100.24".parse().unwrap();
+    let shared_peer = std::net::SocketAddr::new(shared, 47998);
+    let mark =
+        rubylight_traverse::peers::register(std::net::SocketAddr::new(shared, 50011), "phone");
+    assert_eq!(
+        reached_socket(10, 2, 8000, shared_peer),
+        (8, (8000 + 8 * (overhead(false) + TUNNEL_OVERHEAD)) as u64)
+    );
+    drop(mark);
+    assert_eq!(reached_socket(4, 4, 0, lan_v4), (0, 0));
 }

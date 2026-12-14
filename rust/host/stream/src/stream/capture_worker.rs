@@ -6,6 +6,213 @@ mod state;
 use super::*;
 pub(super) use state::{CaptureKey, CursorPolicy};
 use state::{ClaimGridTracker, CursorPolicyTracker, Targets};
+use std::sync::{Condvar, LazyLock};
+
+struct Starting<S> {
+    state: Mutex<Option<std::result::Result<Arc<S>, String>>>,
+    ready: Condvar,
+}
+
+struct InFlightEntry<K, S>(usize, K, Arc<Starting<S>>);
+
+type InFlightList<K, S> = Mutex<Vec<InFlightEntry<K, S>>>;
+
+static IN_FLIGHT_CAPTURES: LazyLock<InFlightList<CaptureKey, Source>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+enum SingleFlight<'a, K: Eq, S> {
+    Ready(Arc<S>),
+    Leader(FlightLeader<'a, K, S>),
+}
+
+struct FlightLeader<'a, K: Eq, S> {
+    media_id: usize,
+    in_flight: &'a InFlightList<K, S>,
+    starting: Arc<Starting<S>>,
+    completed: bool,
+}
+
+impl<K: Eq, S> FlightLeader<'_, K, S> {
+    fn fail(mut self, error: &anyhow::Error) {
+        self.finish_err(format!("{error:#}"));
+    }
+
+    fn finish_err(&mut self, message: String) {
+        if self.completed {
+            return;
+        }
+        self.completed = true;
+        {
+            let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = list
+                .iter()
+                .position(|entry| entry.0 == self.media_id && Arc::ptr_eq(&entry.2, &self.starting))
+            {
+                list.swap_remove(pos);
+            }
+        }
+        let mut done = self
+            .starting
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if done.is_none() {
+            *done = Some(Err(message));
+        }
+        drop(done);
+        self.starting.ready.notify_all();
+    }
+
+    fn complete(
+        mut self,
+        captures: &Mutex<HashMap<K, Weak<S>>>,
+        latest: Arc<S>,
+        is_healthy: impl Fn(&S) -> bool,
+        on_reuse: impl Fn(&S),
+    ) -> Arc<S>
+    where
+        K: std::hash::Hash,
+    {
+        let mut stale = None;
+        let chosen = {
+            let mut list = self.in_flight.lock().unwrap();
+            let key = list
+                .iter()
+                .position(|entry| entry.0 == self.media_id && Arc::ptr_eq(&entry.2, &self.starting))
+                .map(|pos| list.swap_remove(pos).1);
+            let mut captures = captures.lock().unwrap();
+            captures.retain(|_, source| source.strong_count() > 0);
+            if let Some(key) = key {
+                if let Some(existing) = captures.get(&key).and_then(Weak::upgrade)
+                    && is_healthy(&existing)
+                {
+                    stale = Some(latest);
+                    existing
+                } else {
+                    captures.insert(key, Arc::downgrade(&latest));
+                    latest
+                }
+            } else {
+                latest
+            }
+        };
+        let stale_dropped = if let Some(extra) = stale {
+            drop(extra);
+            true
+        } else {
+            false
+        };
+        let mut done = self.starting.state.lock().unwrap();
+        *done = Some(Ok(chosen.clone()));
+        drop(done);
+        self.completed = true;
+        self.starting.ready.notify_all();
+        if stale_dropped {
+            on_reuse(&chosen);
+        }
+        chosen
+    }
+}
+
+impl<K: Eq, S> Drop for FlightLeader<'_, K, S> {
+    fn drop(&mut self) {
+        self.finish_err("capture worker startup aborted".to_owned());
+    }
+}
+
+/// Ensures at most one thread initializes a capture worker for `(captures, key)` at a time.
+fn acquire_single_flight<'a, K: Eq + std::hash::Hash, S>(
+    captures: &Mutex<HashMap<K, Weak<S>>>,
+    in_flight: &'a InFlightList<K, S>,
+    key: K,
+    is_healthy: impl Fn(&S) -> bool,
+    on_reuse: impl Fn(&S),
+) -> Result<SingleFlight<'a, K, S>> {
+    let media_id = captures as *const _ as usize;
+    loop {
+        {
+            let mut captures = captures.lock().unwrap();
+            captures.retain(|_, source| source.strong_count() > 0);
+            if let Some(existing) = captures.get(&key).and_then(Weak::upgrade)
+                && is_healthy(&existing)
+            {
+                drop(captures);
+                on_reuse(&existing);
+                return Ok(SingleFlight::Ready(existing));
+            }
+        }
+
+        let pending = {
+            let mut list = in_flight.lock().unwrap();
+            if let Some(existing) = list
+                .iter()
+                .find(|entry| entry.0 == media_id && entry.1 == key)
+            {
+                existing.2.clone()
+            } else {
+                let mut captures = captures.lock().unwrap();
+                captures.retain(|_, source| source.strong_count() > 0);
+                if let Some(existing) = captures.get(&key).and_then(Weak::upgrade)
+                    && is_healthy(&existing)
+                {
+                    drop(captures);
+                    drop(list);
+                    on_reuse(&existing);
+                    return Ok(SingleFlight::Ready(existing));
+                }
+                drop(captures);
+                let starting = Arc::new(Starting {
+                    state: Mutex::new(None),
+                    ready: Condvar::new(),
+                });
+                list.push(InFlightEntry(media_id, key, starting.clone()));
+                return Ok(SingleFlight::Leader(FlightLeader {
+                    media_id,
+                    in_flight,
+                    starting,
+                    completed: false,
+                }));
+            }
+        };
+
+        let mut done = pending.state.lock().unwrap();
+        while done.is_none() {
+            done = pending.ready.wait(done).unwrap();
+        }
+        let outcome = done.as_ref().expect("starting outcome").clone();
+        drop(done);
+        match outcome {
+            Ok(source) if is_healthy(&source) => {
+                on_reuse(&source);
+                return Ok(SingleFlight::Ready(source));
+            }
+            Ok(_) => continue,
+            Err(msg) => anyhow::bail!("{msg}"),
+        }
+    }
+}
+
+#[cfg(test)]
+fn run_with_single_flight<K: Eq + std::hash::Hash, S>(
+    captures: &Mutex<HashMap<K, Weak<S>>>,
+    in_flight: &InFlightList<K, S>,
+    key: K,
+    is_healthy: impl Fn(&S) -> bool,
+    on_reuse: impl Fn(&S),
+    start: impl FnOnce() -> Result<Arc<S>>,
+) -> Result<Arc<S>> {
+    let flight = match acquire_single_flight(captures, in_flight, key, &is_healthy, &on_reuse)? {
+        SingleFlight::Ready(source) => return Ok(source),
+        SingleFlight::Leader(flight) => flight,
+    };
+    match start() {
+        Ok(latest) => Ok(flight.complete(captures, latest, is_healthy, on_reuse)),
+        Err(error) => {
+            flight.fail(&error);
+            Err(error)
+        }
+    }
+}
 
 /// How long a physical display's Windows Graphics Capture may deliver at most
 /// two frames after opening before recovery runs (first a clean WGC reopen,
@@ -334,17 +541,16 @@ impl Media {
         let capture_config = capture_config(config);
         let key = CaptureKey::new(&kind, &output, hdr, &capture_config, phase)
             .with_switch_scope(switch_scope);
-        {
-            let mut captures = self.captures.lock().unwrap();
-            captures.retain(|_, source| source.strong_count() > 0);
-            if let Some(existing) = captures.get(&key).and_then(Weak::upgrade)
-                && existing.check().is_ok()
-            {
-                drop(captures);
-                existing.attach_target(&prepared);
-                return Ok(existing);
-            }
-        }
+        let flight = match acquire_single_flight(
+            &self.captures,
+            &IN_FLIGHT_CAPTURES,
+            key,
+            |source| source.check().is_ok(),
+            |source| source.attach_target(&prepared),
+        )? {
+            SingleFlight::Ready(existing) => return Ok(existing),
+            SingleFlight::Leader(flight) => flight,
+        };
         let targets = Arc::new(Targets::new(&prepared));
         let worker_targets = targets.clone();
         let latest = Arc::new(Latest::new());
@@ -1241,26 +1447,15 @@ impl Media {
             .and_then(|res| res.map_err(|e| anyhow::anyhow!(e)))
         {
             drop(latest);
+            flight.fail(&error);
             return Err(error);
         }
-        let existing = {
-            let mut captures = self.captures.lock().unwrap();
-            captures.retain(|_, source| source.strong_count() > 0);
-            if let Some(existing) = captures.get(&key).and_then(Weak::upgrade)
-                && existing.check().is_ok()
-            {
-                Some(existing)
-            } else {
-                captures.insert(key, Arc::downgrade(&latest));
-                None
-            }
-        };
-        if let Some(existing) = existing {
-            drop(latest);
-            existing.attach_target(&prepared);
-            return Ok(existing);
-        }
-        Ok(latest)
+        Ok(flight.complete(
+            &self.captures,
+            latest,
+            |source| source.check().is_ok(),
+            |source| source.attach_target(&prepared),
+        ))
     }
 }
 
@@ -1531,7 +1726,7 @@ mod tests {
     fn every_set_claim_grid_in_capture_worker_reapplies_cursor_policy() {
         let source = include_str!("capture_worker.rs").replace("\r\n", "\n");
         let prod = &source[..source
-            .find("#[cfg(test)]")
+            .find("\n#[cfg(test)]\nmod tests")
             .expect("capture_worker.rs test module")];
         assert_eq!(
             prod.matches("let mut cursor_policy_rev = 0u64;").count(),
@@ -1563,5 +1758,162 @@ mod tests {
             count, 6,
             "expected initial open + 5 reopen/switch set_claim_grid sites"
         );
+    }
+
+    #[test]
+    fn concurrent_capture_key_opens_coalesce_to_single_start_and_recover_from_failure_and_panic() {
+        let captures: Mutex<HashMap<CaptureKey, Weak<AtomicBool>>> = Mutex::new(HashMap::new());
+        let in_flight: InFlightList<CaptureKey, AtomicBool> = Mutex::new(Vec::new());
+        let key = || CaptureKey::new("ddx", "DISPLAY1", false, &Config::default(), "");
+
+        // 1. Multiple concurrent callers share one single-flight open and call `on_reuse` on waiters.
+        let starts = std::sync::atomic::AtomicUsize::new(0);
+        let reuses = std::sync::atomic::AtomicUsize::new(0);
+        let leader = match acquire_single_flight(
+            &captures,
+            &in_flight,
+            key(),
+            |s| s.load(Ordering::Acquire),
+            |_| {
+                reuses.fetch_add(1, Ordering::Relaxed);
+            },
+        )
+        .unwrap()
+        {
+            SingleFlight::Leader(leader) => leader,
+            SingleFlight::Ready(_) => panic!("expected first caller to lead"),
+        };
+
+        let results = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for _ in 0..3 {
+                handles.push(scope.spawn(|| {
+                    run_with_single_flight(
+                        &captures,
+                        &in_flight,
+                        key(),
+                        |s| s.load(Ordering::Acquire),
+                        |_| {
+                            reuses.fetch_add(1, Ordering::Relaxed);
+                        },
+                        || {
+                            starts.fetch_add(1, Ordering::Relaxed);
+                            Ok(Arc::new(AtomicBool::new(true)))
+                        },
+                    )
+                    .unwrap()
+                }));
+            }
+            while Arc::strong_count(&leader.starting) < 5 {
+                std::thread::yield_now();
+            }
+            starts.fetch_add(1, Ordering::Relaxed);
+            let created = Arc::new(AtomicBool::new(true));
+            let chosen = leader.complete(
+                &captures,
+                created,
+                |s| s.load(Ordering::Acquire),
+                |_| {
+                    reuses.fetch_add(1, Ordering::Relaxed);
+                },
+            );
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .chain(std::iter::once(chosen))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(starts.load(Ordering::Relaxed), 1);
+        assert_eq!(reuses.load(Ordering::Relaxed), 3);
+        assert!(results.windows(2).all(|w| Arc::ptr_eq(&w[0], &w[1])));
+        assert!(in_flight.lock().unwrap().is_empty());
+
+        // 2. Startup error removes the in-flight entry, fails waiters, and lets a later call retry.
+        let err_key = || CaptureKey::new("wgc", "DISPLAY2", false, &Config::default(), "");
+        let err_leader = match acquire_single_flight(
+            &captures,
+            &in_flight,
+            err_key(),
+            |s| s.load(Ordering::Acquire),
+            |_| {},
+        )
+        .unwrap()
+        {
+            SingleFlight::Leader(leader) => leader,
+            SingleFlight::Ready(_) => panic!("expected first caller to lead"),
+        };
+        let waiter_err = std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                run_with_single_flight(
+                    &captures,
+                    &in_flight,
+                    err_key(),
+                    |s| s.load(Ordering::Acquire),
+                    |_| {},
+                    || Ok(Arc::new(AtomicBool::new(true))),
+                )
+            });
+            while Arc::strong_count(&err_leader.starting) < 3 {
+                std::thread::yield_now();
+            }
+            err_leader.fail(&anyhow::anyhow!("open failed"));
+            handle.join().unwrap().unwrap_err()
+        });
+        assert!(waiter_err.to_string().contains("open failed"));
+        assert!(in_flight.lock().unwrap().is_empty());
+        let recovered = run_with_single_flight(
+            &captures,
+            &in_flight,
+            err_key(),
+            |s| s.load(Ordering::Acquire),
+            |_| {},
+            || Ok(Arc::new(AtomicBool::new(true))),
+        )
+        .unwrap();
+        assert!(recovered.load(Ordering::Acquire));
+
+        // 3. Aborted/panicking leader unblocks waiters via Drop and allows immediate retry.
+        let panic_key = || CaptureKey::new("wgc", "DISPLAY3", false, &Config::default(), "");
+        let abort_leader = match acquire_single_flight(
+            &captures,
+            &in_flight,
+            panic_key(),
+            |s| s.load(Ordering::Acquire),
+            |_| {},
+        )
+        .unwrap()
+        {
+            SingleFlight::Leader(leader) => leader,
+            SingleFlight::Ready(_) => panic!("expected first caller to lead"),
+        };
+        let abort_err = std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                run_with_single_flight(
+                    &captures,
+                    &in_flight,
+                    panic_key(),
+                    |s| s.load(Ordering::Acquire),
+                    |_| {},
+                    || Ok(Arc::new(AtomicBool::new(true))),
+                )
+            });
+            while Arc::strong_count(&abort_leader.starting) < 3 {
+                std::thread::yield_now();
+            }
+            drop(abort_leader);
+            handle.join().unwrap().unwrap_err()
+        });
+        assert!(abort_err.to_string().contains("aborted"));
+        assert!(in_flight.lock().unwrap().is_empty());
+        let after_abort = run_with_single_flight(
+            &captures,
+            &in_flight,
+            panic_key(),
+            |s| s.load(Ordering::Acquire),
+            |_| {},
+            || Ok(Arc::new(AtomicBool::new(true))),
+        )
+        .unwrap();
+        assert!(after_abort.load(Ordering::Acquire));
     }
 }

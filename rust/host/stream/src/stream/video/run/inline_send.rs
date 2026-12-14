@@ -57,6 +57,8 @@ pub(in super::super) struct InlineSender {
     /// sender thread's slot signal does; `None` when the event could not
     /// be created (the wait then polls the stop flags between slices).
     pub(super) stop_signal: Option<butterpollo_win_graphics::timing::Signal>,
+    /// Unreached tail packets in the aborted block of the current streamed frame.
+    pub(super) abandoned_in_block: usize,
 }
 
 /// How long one paced wait runs before the stop flags are checked again:
@@ -198,7 +200,64 @@ impl InlineSender {
             batch_kb: 64,
             pacing_config: crate::video_send::recovery::PacingConfig::from_config(c, false),
             stop_signal,
+            abandoned_in_block: 0,
         }
+    }
+
+    /// Updates route/link state on roams, computes the current pacing budget,
+    /// emits link/pacing diagnostics, and returns `(bps, link_lookup_duration)`.
+    pub(super) fn select_route_and_pace(
+        &mut self,
+        ctx: &SendContext<'_>,
+        peer: SocketAddr,
+        wire_frame: u32,
+        idr: bool,
+        recovery_frame: bool,
+    ) -> (u64, Duration) {
+        // A client that roamed takes another route.
+        if crate::video_send::recovery::new_route(&mut self.routed, peer) {
+            self.link = None;
+        }
+        let first_link = self.link.is_none();
+        let link_started = Instant::now();
+        let route = self.link_watch.get(peer);
+        let link_time = link_started.elapsed();
+        self.link = Some(route);
+        if first_link {
+            crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
+        }
+        let crate::video_send::recovery::Pace { bps, needed, safe } =
+            crate::video_send::recovery::pace_with(
+                ctx.s,
+                self.pacing_config,
+                &self.packetizer,
+                ctx.stream_period,
+                peer,
+                route,
+            );
+        let configured_kbps = self.pacing_config.manual_pacing_kbps;
+        let bps = ctx.s.keyframe_loss_bps(bps, safe, wire_frame, idr);
+        if Instant::now() >= self.pacing_report_due {
+            self.pacing_report_due = Instant::now() + Duration::from_secs(2);
+            crate::video_send::recovery::report_selected_pacing(
+                ctx.s,
+                route,
+                bps,
+                needed,
+                configured_kbps,
+                &mut self.reported_pacing,
+            );
+        }
+        let bps = crate::video_send::recovery::apply_recovery_pace(
+            ctx.s,
+            route,
+            bps,
+            safe,
+            configured_kbps,
+            recovery_frame,
+        );
+        self.inline_paced |= butterpollo_media_policy::network_pacing::paced(bps, needed);
+        (bps, link_time)
     }
 
     pub(super) fn send_frames(
@@ -303,7 +362,7 @@ impl InlineSender {
                 &frame_packetizer,
                 frame.bytes.len(),
                 ctx.stream_period,
-                peer.ip().to_canonical().is_ipv6(),
+                crate::video_send::peer_is_ipv6(peer.ip()),
                 ctx.s.config.fec_gf16,
             );
             butterpollo_media_policy::network_pacing::paced(bps, wire)
@@ -436,26 +495,18 @@ pub(super) fn attempted_wire_bytes(
 
 /// Per-datagram header bytes for `peer` on the outer wire.
 fn peer_wire_overhead(peer: SocketAddr) -> usize {
-    crate::video_send::peer_wire_overhead(peer.ip().to_canonical().is_ipv6(), peer)
+    crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer)
 }
 
 /// What of a frame reached the socket for link-rate accounting, with this
-/// peer's wire overhead (tunnel sealing included) per packet, where
-/// [`crate::video_send::reached_socket`] counts the plain IP/UDP overhead.
+/// peer's wire overhead (tunnel sealing included) per packet.
 pub(super) fn link_sent(
     peer: SocketAddr,
     offered: usize,
     refused: u64,
     bytes: usize,
 ) -> (usize, u64) {
-    let ipv6 = peer.ip().to_canonical().is_ipv6();
-    let (packets, wire) = crate::video_send::reached_socket(offered, refused, bytes, ipv6);
-    let extra = peer_wire_overhead(peer)
-        .saturating_sub(butterpollo_media_policy::network_pacing::overhead(ipv6));
-    (
-        packets,
-        wire.saturating_add((packets as u64).saturating_mul(extra as u64)),
-    )
+    crate::video_send::reached_socket(offered, refused, bytes, peer)
 }
 
 /// Records only the packets that actually reached the socket (identified by
@@ -468,21 +519,28 @@ pub(super) fn record_inline_sent(
     pacer: &mut butterpollo_media_policy::network_pacing::Pacer,
     packets: &[Vec<u8>],
     (sent_bytes, sent_count, sent_mask): (usize, usize, u64),
-    ipv6: bool,
+    peer: SocketAddr,
     bps: u64,
     send_at: Instant,
     finished: Instant,
 ) {
     let sent = sent_count.min(packets.len());
+    let ipv6 = crate::video_send::peer_is_ipv6(peer.ip());
+    let wire_overhead = crate::video_send::peer_wire_overhead(ipv6, peer);
     if sent_mask != 0 && session.transport_sent.live() {
-        session.transport_sent.record_mask(
-            packets,
-            sent_mask,
-            butterpollo_media_policy::network_pacing::overhead(ipv6),
-            send_at,
-        );
+        session
+            .transport_sent
+            .record_mask(packets, sent_mask, wire_overhead, send_at);
     }
-    pacer.sent(finished, sent_bytes, sent, ipv6, bps);
+    let extra =
+        wire_overhead.saturating_sub(butterpollo_media_policy::network_pacing::overhead(ipv6));
+    pacer.sent(
+        finished,
+        sent_bytes.saturating_add(sent.saturating_mul(extra)),
+        sent,
+        ipv6,
+        bps,
+    );
 }
 
 #[cfg(test)]
@@ -507,6 +565,7 @@ mod tests {
                 p
             })
             .collect();
+        let peer = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 47998);
         // Simulate an interior drop where packets 0 and 2 left the socket (mask 0b0101),
         // while packets 1 and 3 were dropped.
         record_inline_sent(
@@ -514,7 +573,7 @@ mod tests {
             &mut pacer,
             &packets,
             (2048, 2, 0b0101),
-            false,
+            peer,
             80_000_000,
             now,
             now,
@@ -540,12 +599,53 @@ mod tests {
             &mut pacer,
             &packets,
             (0, 0, 0),
-            false,
+            peer,
             80_000_000,
             now,
             now,
         );
         assert_eq!(pacer.due(), due_before);
+    }
+
+    #[test]
+    fn record_inline_sent_counts_tunnel_overhead_for_ledger_and_pacer() {
+        let f = Fixture::new();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        session.transport_sent.enable(false);
+        let now = Instant::now();
+        let mut pacer = butterpollo_media_policy::network_pacing::Pacer::new(now);
+        let packets: Vec<Vec<u8>> = (1u16..=2)
+            .map(|seq| {
+                let mut p = vec![0u8; 1024];
+                p[0] = 0x80;
+                p[2..4].copy_from_slice(&seq.to_be_bytes());
+                p
+            })
+            .collect();
+        let tunnel_peer: SocketAddr = "127.77.1.2:47998".parse().unwrap();
+        record_inline_sent(
+            &session,
+            &mut pacer,
+            &packets,
+            (2048, 2, 0b11),
+            tunnel_peer,
+            80_000_000,
+            now,
+            now,
+        );
+        let now_us = session.transport_sent.micros(now);
+        let entry = session.transport_sent.lookup(1, now_us).unwrap();
+        let expected_packet_wire = 1024
+            + butterpollo_media_policy::network_pacing::overhead(false)
+            + crate::video_send::TUNNEL_OVERHEAD;
+        assert_eq!(entry.1, expected_packet_wire as u32);
+        let expected_wire = 2 * expected_packet_wire;
+        let expected_ns = (expected_wire as f64 * 8.0 / 80_000_000.0 * 1e9) as u64;
+        let actual_ns = pacer.due().saturating_duration_since(now).as_nanos() as u64;
+        assert!(
+            actual_ns.abs_diff(expected_ns) <= 2_000,
+            "expected ~{expected_ns} ns with tunnel overhead, got {actual_ns} ns"
+        );
     }
 
     #[test]

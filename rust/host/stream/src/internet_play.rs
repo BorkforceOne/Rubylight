@@ -18,8 +18,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Digest;
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{LazyLock, Mutex},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -84,6 +88,86 @@ static SERVICE: Mutex<Option<HostService>> = Mutex::new(None);
 static BIND: Mutex<Option<IpAddr>> = Mutex::new(None);
 /// The task that keeps the rendezvous's devices current while it runs.
 static REFRESH: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+/// Maps per-device `127.77.x.y` tunnel loopback addresses to device names for outer IPv6 checks.
+static DEVICE_LOOPBACKS: LazyLock<Mutex<HashMap<IpAddr, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Whether the active rendezvous socket is IPv6/dual-stack and can carry IPv6 outer tunnels.
+static HAS_IPV6_SOCKET: AtomicBool = AtomicBool::new(false);
+
+/// Pure decision helper for [`peer_outer_is_ipv6`] so tests can verify outer
+/// IPv6 detection without mutating process-wide tunnel globals.
+fn outer_ipv6_from_status(
+    peer: IpAddr,
+    status: &traverse::host::Status,
+    device_name: Option<&str>,
+    has_ipv6_socket: bool,
+) -> bool {
+    let peer = peer.to_canonical();
+    if peer.is_ipv6() {
+        return true;
+    }
+    if !crate::network::tunnelled_ip(peer) {
+        return false;
+    }
+    let paths_ipv6 = |only_name: Option<&str>| -> Option<bool> {
+        let mut matched = false;
+        for path in &status.paths {
+            if !path.connected {
+                continue;
+            }
+            if let Some(name) = only_name
+                && path.device != name
+            {
+                continue;
+            }
+            matched = true;
+            if path
+                .peer
+                .is_some_and(|addr| addr.ip().to_canonical().is_ipv6())
+            {
+                return Some(true);
+            }
+        }
+        matched.then_some(false)
+    };
+    if let Some(name) = device_name
+        && let Some(ipv6) = paths_ipv6(Some(name))
+    {
+        return ipv6;
+    }
+    if let Some(ipv6) = paths_ipv6(None) {
+        return ipv6;
+    }
+    traverse::peers::tunnel_range(peer)
+        && (has_ipv6_socket
+            || status
+                .public
+                .iter()
+                .any(|addr| addr.ip().to_canonical().is_ipv6()))
+}
+
+/// Whether `peer` (when tunnelled over loopback or shared-address mode) rides
+/// an outer Internet Play path whose punched peer uses IPv6.
+pub(crate) fn peer_outer_is_ipv6(peer: IpAddr) -> bool {
+    let canonical = peer.to_canonical();
+    if canonical.is_ipv6() {
+        return true;
+    }
+    if !crate::network::tunnelled_ip(canonical) {
+        return false;
+    }
+    let Some(service) = service() else {
+        return false;
+    };
+    let status = service.status();
+    let device_name = DEVICE_LOOPBACKS.lock().unwrap().get(&canonical).cloned();
+    outer_ipv6_from_status(
+        canonical,
+        &status,
+        device_name.as_deref(),
+        HAS_IPV6_SOCKET.load(Ordering::Acquire),
+    )
+}
 
 pub fn update_mapping(change: impl FnOnce(&mut MappingStatus)) {
     change(&mut MAPPING.lock().unwrap());
@@ -215,6 +299,15 @@ fn devices(h: &Shared) -> Vec<Device> {
             .into_iter()
             .map(|(id, name, secret)| Device { id, name, secret }),
     );
+    let mut loopbacks = DEVICE_LOOPBACKS.lock().unwrap();
+    loopbacks.clear();
+    for device in &devices {
+        loopbacks.insert(
+            traverse::tunnel::loopback_for(77, &device.id),
+            device.name.clone(),
+        );
+    }
+    drop(loopbacks);
     devices
 }
 
@@ -567,6 +660,8 @@ fn stop_unless_needed(h: &Shared, from_refresh: bool) -> bool {
         refresh.abort();
     }
     if let Some(service) = running.take() {
+        HAS_IPV6_SOCKET.store(false, Ordering::Release);
+        DEVICE_LOOPBACKS.lock().unwrap().clear();
         service.stop();
     }
     true
@@ -586,6 +681,8 @@ fn stop_service() {
     if let Some(refresh) = REFRESH.lock().unwrap().take() {
         refresh.abort();
     }
+    HAS_IPV6_SOCKET.store(false, Ordering::Release);
+    DEVICE_LOOPBACKS.lock().unwrap().clear();
     if let Some(service) = SERVICE.lock().unwrap().take() {
         service.stop();
     }
@@ -635,6 +732,7 @@ pub(crate) fn ensure(h: &Shared) {
         }
         _ => traverse::node::any_ipv4(),
     };
+    let has_ipv6_socket = node_bind.is_ipv6();
     let mut running = SERVICE.lock().unwrap();
     if running.is_some() {
         return;
@@ -664,6 +762,7 @@ pub(crate) fn ensure(h: &Shared) {
         }
     };
     *running = Some(host.clone());
+    HAS_IPV6_SOCKET.store(has_ipv6_socket, Ordering::Release);
     drop(running);
     host.set_devices(devices(h));
     tracing::info!(
@@ -786,5 +885,65 @@ mod lan_priority_tests {
         }
         assert!(!is_virtual_or_vpn_interface("Ethernet"));
         assert!(!is_virtual_or_vpn_interface("Wi-Fi"));
+    }
+
+    #[test]
+    fn outer_ipv6_detection_handles_loopback_tunnels() {
+        use traverse::host::{PathStatus, Status};
+        let tunnel_v4_loopback: IpAddr = "127.77.10.20".parse().unwrap();
+        let client_v4_loopback: IpAddr = "127.78.10.20".parse().unwrap();
+        let lan: IpAddr = "192.168.1.50".parse().unwrap();
+
+        let v6_status = Status {
+            paths: vec![
+                PathStatus {
+                    device: "Phone".into(),
+                    peer: Some("[2001:db8::1]:50000".parse().unwrap()),
+                    connected: true,
+                },
+                PathStatus {
+                    device: "Laptop".into(),
+                    peer: Some("198.51.100.2:50001".parse().unwrap()),
+                    connected: true,
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(outer_ipv6_from_status(
+            tunnel_v4_loopback,
+            &v6_status,
+            Some("Phone"),
+            true
+        ));
+        assert!(!outer_ipv6_from_status(
+            tunnel_v4_loopback,
+            &v6_status,
+            Some("Laptop"),
+            true
+        ));
+        // Unmatched loopback/shared peer falls back to connected tunnel paths,
+        // and non-tunnelled LAN peers never return true.
+        assert!(outer_ipv6_from_status(
+            client_v4_loopback,
+            &v6_status,
+            None,
+            false
+        ));
+        assert!(!outer_ipv6_from_status(lan, &v6_status, None, true));
+
+        // Mid-repunch tunnel-range peer reserves IPv6 conservatively when dual-stack socket is active.
+        let idle_status = Status::default();
+        assert!(outer_ipv6_from_status(
+            tunnel_v4_loopback,
+            &idle_status,
+            Some("Phone"),
+            true
+        ));
+        assert!(!outer_ipv6_from_status(
+            tunnel_v4_loopback,
+            &idle_status,
+            Some("Phone"),
+            false
+        ));
     }
 }

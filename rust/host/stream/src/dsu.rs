@@ -18,6 +18,7 @@ use butterpollo_input_policy::{
 use butterpollo_session::session::Warnings;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -40,6 +41,8 @@ struct Server {
     /// When each source last got Ports-info replies, so a spoofed source cannot
     /// reflection-amplify a small Ports request into replies without bound.
     ports_replies: Mutex<std::collections::HashMap<SocketAddr, Instant>>,
+    /// Whether at least one emulator subscriber is registered; updated under `clients`.
+    has_subscribers: AtomicBool,
     wake: Condvar,
 }
 
@@ -111,6 +114,7 @@ pub fn start(port: Option<u16>, lan: bool, warnings: &Warnings) {
         state: Mutex::new(State::default()),
         clients: Mutex::new(Clients::default()),
         ports_replies: Mutex::new(std::collections::HashMap::new()),
+        has_subscribers: AtomicBool::new(false),
         wake: Condvar::new(),
     });
     if SERVER.set(server.clone()).is_err() {
@@ -145,32 +149,13 @@ pub fn start(port: Option<u16>, lan: bool, warnings: &Warnings) {
 /// A streamed controller's input from `session`: updates its slot.
 pub fn observe(session: &str, input: &Input) {
     let Some(server) = SERVER.get() else { return };
-    if !matches!(
-        input,
-        Input::Controller { .. }
-            | Input::Arrival { .. }
-            | Input::ControllerTouch { .. }
-            | Input::Motion { .. }
-            | Input::Battery { .. }
-    ) {
-        return;
-    }
-    let now = server.started.elapsed().as_micros() as u64;
-    let mut state = server.state.lock().unwrap();
-    if let Some(slot) = state.slots.apply(session, input, now) {
-        state.dirty[usize::from(slot)] = true;
-        server.wake.notify_one();
-    }
+    server.observe_on(session, input);
 }
 
 /// A session ended: its controllers leave their slots.
 pub fn forget(session: &str) {
     let Some(server) = SERVER.get() else { return };
-    let mut state = server.state.lock().unwrap();
-    for slot in state.slots.forget(session) {
-        state.dirty[usize::from(slot)] = true;
-    }
-    server.wake.notify_one();
+    server.forget_on(session);
 }
 
 /// How often one source may get a batch of Ports-info replies.
@@ -183,10 +168,10 @@ fn ports_reply_allowed(
     now: Instant,
 ) -> bool {
     // Forgotten sources leave the map, so it stays the size of the LAN's emulators.
-    at.retain(|_, seen| now.duration_since(*seen) < Duration::from_secs(60));
+    at.retain(|_, seen| now.saturating_duration_since(*seen) < Duration::from_secs(60));
     if at
         .get(&from)
-        .is_some_and(|seen| now.duration_since(*seen) < PORTS_REPLY_INTERVAL)
+        .is_some_and(|seen| now.saturating_duration_since(*seen) < PORTS_REPLY_INTERVAL)
     {
         return false;
     }
@@ -195,6 +180,55 @@ fn ports_reply_allowed(
 }
 
 impl Server {
+    fn observe_on(&self, session: &str, input: &Input) {
+        if !matches!(
+            input,
+            Input::Controller { .. }
+                | Input::Arrival { .. }
+                | Input::ControllerTouch { .. }
+                | Input::Motion { .. }
+                | Input::Battery { .. }
+        ) {
+            return;
+        }
+        let now = self.started.elapsed().as_micros() as u64;
+        let notify = {
+            let mut state = self.state.lock().unwrap();
+            let changed = state.slots.apply_mask(session, input, now);
+            if changed != 0 && self.has_subscribers.load(Ordering::Acquire) {
+                for (slot, dirty) in state.dirty.iter_mut().enumerate() {
+                    if changed & (1 << slot) != 0 {
+                        *dirty = true;
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if notify {
+            self.wake.notify_one();
+        }
+    }
+
+    fn forget_on(&self, session: &str) {
+        let notify = {
+            let mut state = self.state.lock().unwrap();
+            let freed = state.slots.forget(session);
+            if !freed.is_empty() && self.has_subscribers.load(Ordering::Acquire) {
+                for slot in freed {
+                    state.dirty[usize::from(slot)] = true;
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if notify {
+            self.wake.notify_one();
+        }
+    }
+
     /// Answers requests and records subscriptions.
     fn receive(&self, socket: &UdpSocket) {
         self.receive_with_warnings(socket, None);
@@ -221,7 +255,10 @@ impl Server {
                     ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
                 ) =>
             {
-                self.clients.lock().unwrap().prune(Instant::now());
+                let mut clients = self.clients.lock().unwrap();
+                clients.prune(Instant::now());
+                self.has_subscribers
+                    .store(!clients.is_empty(), Ordering::Release);
                 return true;
             }
             // Windows reports an ICMP reset or oversized UDP datagram (`WSAEMSGSIZE`, 10040)
@@ -281,17 +318,27 @@ impl Server {
             Request::PadData { flags, slot, mac } => {
                 // The clients have their own lock: registering never
                 // delays [`observe`] on the control thread.
-                self.clients
-                    .lock()
-                    .unwrap()
-                    .register(from, flags, slot, mac, Instant::now());
+                {
+                    let mut clients = self.clients.lock().unwrap();
+                    clients.register(from, flags, slot, mac, Instant::now());
+                    self.has_subscribers
+                        .store(!clients.is_empty(), Ordering::Release);
+                }
                 // A new subscriber gets the current state now, not at the
                 // controller's next change.
-                let mut state = self.state.lock().unwrap();
-                for slot in 0..SLOTS {
-                    state.dirty[slot] |= state.slots.pad(slot as u8).is_some();
+                let notify = {
+                    let mut state = self.state.lock().unwrap();
+                    let mut any = false;
+                    for slot in 0..SLOTS {
+                        let active = state.slots.pad(slot as u8).is_some();
+                        state.dirty[slot] |= active;
+                        any |= state.dirty[slot];
+                    }
+                    any
+                };
+                if notify {
+                    self.wake.notify_one();
                 }
-                self.wake.notify_one();
             }
         }
         true
@@ -302,22 +349,26 @@ impl Server {
     /// are read after it is released: walking the client map never holds up
     /// a controller packet.
     fn send(&self) {
+        let mut packets: Vec<(Vec<u8>, Vec<SocketAddr>)> = Vec::with_capacity(SLOTS);
         let mut state = self.state.lock().unwrap();
         loop {
             while !state.dirty.contains(&true) {
                 state = self.wake.wait(state).unwrap();
             }
             let now = Instant::now();
-            let mut changed = Vec::new();
-            for slot in 0..SLOTS as u8 {
-                if !std::mem::take(&mut state.dirty[usize::from(slot)]) {
+            let mut changed: [Option<SlotSnapshot>; SLOTS] = std::array::from_fn(|_| None);
+            for (slot, entry) in changed.iter_mut().enumerate() {
+                if !std::mem::take(&mut state.dirty[slot]) {
                     continue;
                 }
-                let pad = state.slots.pad(slot).cloned();
-                changed.push((slot, pad, state.slots.next_number(slot)));
+                let slot_u8 = slot as u8;
+                *entry = Some(SlotSnapshot {
+                    pad: state.slots.pad(slot_u8).cloned(),
+                    number: state.slots.next_number(slot_u8),
+                });
             }
             drop(state);
-            let packets = build_packets(self.id, &self.clients, changed, now);
+            self.collect_packets(&changed, now, &mut packets);
             for (packet, subscribers) in &packets {
                 for to in subscribers {
                     self.reply(packet, *to);
@@ -327,6 +378,22 @@ impl Server {
         }
     }
 
+    fn collect_packets(
+        &self,
+        changed: &[Option<SlotSnapshot>; SLOTS],
+        now: Instant,
+        packets: &mut Vec<(Vec<u8>, Vec<SocketAddr>)>,
+    ) {
+        collect_packets_with(
+            self.id,
+            &self.clients,
+            &self.has_subscribers,
+            changed,
+            now,
+            packets,
+        );
+    }
+
     fn reply(&self, packet: &[u8], to: SocketAddr) {
         if let Err(error) = self.socket.send_to(packet, to) {
             tracing::debug!(%error, %to, "DSU packet not sent");
@@ -334,27 +401,62 @@ impl Server {
     }
 }
 
+struct SlotSnapshot {
+    pad: Option<dsu::Pad>,
+    number: u32,
+}
+
+fn collect_packets_with(
+    server_id: u32,
+    clients: &Mutex<Clients>,
+    has_subscribers: &AtomicBool,
+    changed: &[Option<SlotSnapshot>; SLOTS],
+    now: Instant,
+    packets: &mut Vec<(Vec<u8>, Vec<SocketAddr>)>,
+) {
+    packets.clear();
+    if changed.iter().all(Option::is_none) {
+        return;
+    }
+    let mut clients = clients.lock().unwrap();
+    for (slot, entry) in changed.iter().enumerate() {
+        let Some(snapshot) = entry else { continue };
+        let slot_u8 = slot as u8;
+        let subscribers = clients.subscribers(slot_u8, now);
+        if !subscribers.is_empty() {
+            let packet = match &snapshot.pad {
+                Some(pad) => dsu::pad_data(server_id, slot_u8, pad, snapshot.number),
+                None => dsu::pad_data_disconnected(server_id, slot_u8, snapshot.number),
+            };
+            packets.push((packet, subscribers));
+        }
+    }
+    has_subscribers.store(!clients.is_empty(), Ordering::Release);
+}
+
+/// Encodes outgoing packets under the clients lock separately from the input
+/// state lock; empty-slot changes never wait on subscriber matching.
+#[cfg(test)]
 fn build_packets(
     server_id: u32,
     clients: &Mutex<Clients>,
     changed: Vec<(u8, Option<dsu::Pad>, u32)>,
     now: Instant,
 ) -> Vec<(Vec<u8>, Vec<SocketAddr>)> {
-    let mut packets = Vec::new();
-    if changed.is_empty() {
-        return packets;
-    }
-    let mut clients = clients.lock().unwrap();
+    let mut array: [Option<SlotSnapshot>; SLOTS] = std::array::from_fn(|_| None);
     for (slot, pad, number) in changed {
-        let subscribers = clients.subscribers(slot, now);
-        if !subscribers.is_empty() {
-            let packet = match pad {
-                Some(pad) => dsu::pad_data(server_id, slot, &pad, number),
-                None => dsu::pad_data_disconnected(server_id, slot, number),
-            };
-            packets.push((packet, subscribers));
-        }
+        array[usize::from(slot)] = Some(SlotSnapshot { pad, number });
     }
+    let has_subscribers = AtomicBool::new(true);
+    let mut packets = Vec::new();
+    collect_packets_with(
+        server_id,
+        clients,
+        &has_subscribers,
+        &array,
+        now,
+        &mut packets,
+    );
     packets
 }
 
@@ -482,6 +584,7 @@ mod tests {
             state: Mutex::default(),
             clients: Mutex::default(),
             ports_replies: Mutex::default(),
+            has_subscribers: AtomicBool::new(false),
             wake: std::sync::Condvar::new(),
         });
         let warnings = Warnings::default();
@@ -526,6 +629,115 @@ mod tests {
         let snap = fatal_warnings.snapshot();
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0].code, WARNING);
+    }
+
+    #[test]
+    fn zero_subscriber_observe_skips_dirty_and_wake_until_subscriber_registers() {
+        let server_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = server_sock.local_addr().unwrap();
+        let client_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server_sock
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+
+        let server = Arc::new(Server {
+            socket: server_sock.try_clone().unwrap(),
+            id: 77,
+            started: Instant::now(),
+            state: Mutex::default(),
+            clients: Mutex::default(),
+            ports_replies: Mutex::default(),
+            has_subscribers: AtomicBool::new(false),
+            wake: Condvar::new(),
+        });
+
+        let a_pressed = Input::Controller {
+            id: 0,
+            active: 1,
+            buttons: dsu::button::A,
+            left_trigger: 0,
+            right_trigger: 0,
+            sticks: [0; 4],
+        };
+        server.observe_on("s1", &a_pressed);
+        assert!(!server.has_subscribers.load(Ordering::Acquire));
+        {
+            let state = server.state.lock().unwrap();
+            assert_eq!(state.dirty, [false; SLOTS]);
+            assert!(
+                state.slots.pad(0).is_some(),
+                "controller slot must still update for future Ports/PadData queries"
+            );
+        }
+
+        // Disconnecting with zero subscribers also avoids dirtying/waking.
+        server.forget_on("s1");
+        assert_eq!(server.state.lock().unwrap().dirty, [false; SLOTS]);
+
+        // Reconnect before a subscriber arrives, then send a valid PadData subscription.
+        server.observe_on("s1", &a_pressed);
+        let mut sub_req = [0u8; 28];
+        sub_req[0..4].copy_from_slice(b"DSUC");
+        sub_req[4..6].copy_from_slice(&1001u16.to_le_bytes());
+        sub_req[6..8].copy_from_slice(&12u16.to_le_bytes());
+        sub_req[16..20].copy_from_slice(&dsu::MSG_PAD_DATA.to_le_bytes());
+        sub_req[20] = 1; // flags: slot-based registration
+        sub_req[21] = 0; // slot 0
+        let crc = crc32(&sub_req);
+        sub_req[8..12].copy_from_slice(&crc.to_le_bytes());
+        client_sock.send_to(&sub_req, addr).unwrap();
+
+        let mut buf = [0u8; 1024];
+        let mut throttle = crate::network::Throttle::new();
+        assert!(server.receive_one(&server_sock, &mut buf, None, &mut throttle));
+        assert!(server.has_subscribers.load(Ordering::Acquire));
+        {
+            let mut state = server.state.lock().unwrap();
+            assert!(
+                state.dirty[0],
+                "new subscriber must see existing connected slot marked dirty"
+            );
+            state.dirty = [false; SLOTS];
+        }
+
+        // Subsequent observe with an active subscriber marks dirty normally.
+        server.observe_on(
+            "s1",
+            &Input::Controller {
+                id: 0,
+                active: 1,
+                buttons: dsu::button::B,
+                left_trigger: 0,
+                right_trigger: 0,
+                sticks: [0; 4],
+            },
+        );
+        assert!(server.state.lock().unwrap().dirty[0]);
+
+        // Timed-out subscriber clears `has_subscribers` via `collect_packets_with`.
+        let future = Instant::now() + dsu::CLIENT_TIMEOUT + Duration::from_secs(1);
+        let changed: [Option<SlotSnapshot>; SLOTS] = std::array::from_fn(|i| {
+            (i == 0).then_some(SlotSnapshot {
+                pad: None,
+                number: 1,
+            })
+        });
+        let mut packets = Vec::new();
+        collect_packets_with(
+            server.id,
+            &server.clients,
+            &server.has_subscribers,
+            &changed,
+            future,
+            &mut packets,
+        );
+        assert!(packets.is_empty());
+        assert!(!server.has_subscribers.load(Ordering::Acquire));
+
+        // Receive-timeout prune also clears stale `has_subscribers`.
+        server.has_subscribers.store(true, Ordering::Release);
+        assert!(server.receive_one(&server_sock, &mut buf, None, &mut throttle));
+        assert!(!server.has_subscribers.load(Ordering::Acquire));
     }
 
     fn crc32(bytes: &[u8]) -> u32 {

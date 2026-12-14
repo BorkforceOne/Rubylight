@@ -334,6 +334,9 @@ struct Inbox {
     /// The waiting copy, and whether the peer has gone.
     slot: Mutex<(Option<Item>, bool)>,
     ready: Condvar,
+    /// Shared shutdown signal observed by async file materialization threads
+    /// before and right after registering each chunk pull ticket.
+    closed: Arc<AtomicBool>,
 }
 /// The peer has gone, and no copy waits.
 #[derive(Debug, PartialEq)]
@@ -344,6 +347,7 @@ impl Inbox {
         self.ready.notify_one();
     }
     fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         self.slot.lock().unwrap().1 = true;
         self.ready.notify_one();
     }
@@ -452,12 +456,13 @@ impl PeerSync {
                 device_uuid: s.launch.client.uuid.clone(),
             };
             let worker = inbox;
-            let watch = Watch::for_device(
+            let mut watch = Watch::for_device(
                 system(),
                 allowed,
                 s.launch.client.uuid.clone(),
                 s.launch.id.clone(),
             );
+            watch.closed = worker.closed.clone();
             let outbox = self.outbox.clone();
             let (client, warnings, wake) = (
                 s.launch.client.name.clone(),
@@ -670,6 +675,8 @@ struct Watch<C> {
     staging: Option<StagingGuard>,
     /// A file offer still downloading on its own thread; at most one at a time.
     pending_files: Option<PendingFiles>,
+    /// Set by `Mailbox::drop` so background chunk downloads abort immediately.
+    closed: Arc<AtomicBool>,
     /// Whether an item too large to send was warned about.
     warned_large: bool,
     /// Whether a copy kept back for want of the read permission was warned about.
@@ -707,6 +714,7 @@ impl<C: Clipboard> Watch<C> {
             recent_hashes: HashEchoCache::default(),
             staging: None,
             pending_files: None,
+            closed: Arc::new(AtomicBool::new(false)),
             warned_large: false,
             warned_unread: false,
         }
@@ -800,6 +808,7 @@ impl<C: Clipboard> Watch<C> {
                 let device_uuid = self.device_uuid.clone();
                 let session_id = self.session_id.clone();
                 let offer = offer.clone();
+                let closed = self.closed.clone();
                 let spawned = std::thread::Builder::new()
                     .name("clipboard files".into())
                     .spawn(move || {
@@ -809,6 +818,7 @@ impl<C: Clipboard> Watch<C> {
                             &offer,
                             &outbox,
                             &wake,
+                            &closed,
                         );
                         let _ = tx.send(result);
                     });
@@ -842,7 +852,14 @@ impl<C: Clipboard> Watch<C> {
                 let pending = self.pending_files.take().expect("checked above");
                 if self.last.as_ref() == Some(&pending.resolved) {
                     match self.clipboard.write_files(&top_paths) {
-                        Ok(()) => self.staging = Some(guard),
+                        Ok(()) => {
+                            self.staging = Some(guard);
+                            self.seen = self.clipboard.sequence();
+                            if let Item::Files(offer) = &pending.resolved {
+                                self.recent_hashes
+                                    .record(content_hash_file_offer(offer), Instant::now());
+                            }
+                        }
                         Err(e) => tracing::warn!(
                             client = %self.device_uuid,
                             error = %format!("{e:#}"),
@@ -1045,6 +1062,7 @@ fn materialize_client_offer(
     offer: &FileOffer,
     outbox: &Outbox,
     wake: &UdpSocket,
+    closed: &AtomicBool,
 ) -> Result<(StagingGuard, Vec<PathBuf>)> {
     if !offer.validate() {
         bail!("invalid clipboard file offer");
@@ -1052,6 +1070,9 @@ fn materialize_client_offer(
     let guard = StagingGuard::create(session_id, &offer.id)?;
     let started = Instant::now();
     for (idx, entry) in offer.files.iter().enumerate() {
+        if closed.load(Ordering::SeqCst) {
+            bail!("clipboard sync session closed");
+        }
         let dest = guard.safe_join(&entry.path)?;
         let rel = dest
             .strip_prefix(guard.root())
@@ -1071,12 +1092,23 @@ fn materialize_client_offer(
             .open(&dest)?;
         let mut offset: u64 = 0;
         while offset < entry.size {
+            if closed.load(Ordering::SeqCst) {
+                bail!("clipboard sync session closed");
+            }
             if started.elapsed() > MAX_MATERIALIZE_AGE {
                 bail!("clipboard file download is taking too long; dropped");
             }
             let remaining = entry.size - offset;
             let req_len = remaining.min(DEFAULT_FILE_CHUNK_BYTES as u64) as usize;
             let (ticket, rx) = CLIPBOARD_BLOBS.register_chunk_ticket(device_uuid, req_len);
+            if closed.load(Ordering::SeqCst) {
+                let _ = CLIPBOARD_BLOBS.complete_chunk_ticket(
+                    device_uuid,
+                    &ticket,
+                    Err("session closed".into()),
+                );
+                bail!("clipboard sync session closed");
+            }
             let req = FileChunkRequest {
                 ticket,
                 id: offer.id.clone(),
@@ -1211,3 +1243,108 @@ fn run<C: Clipboard>(
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
+
+#[cfg(test)]
+mod sync_fix_tests {
+    use super::tests::Fake;
+    use super::*;
+
+    fn sample_offer(id_hex: &str, size: u64) -> FileOffer {
+        FileOffer {
+            version: FileOffer::VERSION,
+            id: id_hex.into(),
+            source: "clipboard".into(),
+            total_size: size,
+            expires_in: 3600,
+            files: vec![rubylight_protocol::clipboard_sync::FileOfferEntry {
+                path: "clip.bin".into(),
+                size,
+                dir: false,
+                mtime: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn apply_materialized_updates_seen_so_write_only_and_rw_clients_do_not_re_poll() {
+        let offer = sample_offer(&"cd".repeat(32), 0);
+        for read in [false, true] {
+            let fake = Fake::default();
+            let mut watch = Watch::new(
+                fake.clone(),
+                Allowed {
+                    write: true,
+                    read,
+                    png: None,
+                    files_read: read,
+                    files_write: true,
+                },
+            );
+            let guard = StagingGuard::create("sess-hsm11", &offer.id).unwrap();
+            let top = vec![guard.root().join("clip.bin")];
+            fs::write(&top[0], b"").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Ok((guard, top))).unwrap();
+            let item = Item::Files(offer.clone());
+            watch.last = Some(item.clone());
+            watch.pending_files = Some(PendingFiles { rx, resolved: item });
+
+            let before = fake.sequence();
+            watch.apply_materialized();
+            let after = fake.sequence();
+            assert!(after > before, "write_files must bump sequence");
+            assert_eq!(watch.seen, after);
+            assert!(watch.pending_files.is_none());
+            // Neither write-only (`Err(Unread)`) nor read-enabled clients must re-walk or warn.
+            assert!(watch.poll_frames().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn mailbox_drop_prevents_registering_new_chunk_tickets_and_cleans_staging() {
+        let inbox = Arc::new(Inbox::default());
+        let closed = inbox.closed.clone();
+        let mailbox = Mailbox {
+            inbox,
+            device_uuid: "dev-hsm15".into(),
+        };
+        let offer = sample_offer(&"ef".repeat(32), 64);
+        let outbox = Arc::new(Outbox::default());
+        let wake = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+        // Simulate `Mailbox::drop` landing just before `register_chunk_ticket`.
+        drop(mailbox);
+        let started = Instant::now();
+        let err =
+            materialize_client_offer("dev-hsm15", "sess-hsm15", &offer, &outbox, &wake, &closed)
+                .err()
+                .expect("expected closed error");
+        assert!(err.to_string().contains("closed"), "{err:#}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            outbox.take().is_none(),
+            "no chunk request may be emitted after close"
+        );
+
+        // Also test closing mid-loop right before a second file entry would register a ticket.
+        let closed_mid = Arc::new(AtomicBool::new(true));
+        let staging_check = StagingGuard::create("sess-hsm15-clean", &offer.id).unwrap();
+        let root = staging_check.root().to_path_buf();
+        drop(staging_check);
+        let err = materialize_client_offer(
+            "dev-hsm15",
+            "sess-hsm15-clean",
+            &offer,
+            &outbox,
+            &wake,
+            &closed_mid,
+        )
+        .err()
+        .expect("expected closed error");
+        assert!(err.to_string().contains("closed"), "{err:#}");
+        assert!(
+            !root.exists(),
+            "staging directory must be removed on early close"
+        );
+    }
+}

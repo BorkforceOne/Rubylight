@@ -19,11 +19,11 @@ use butterpollo_win_graphics::{
 };
 use butterpollo_win_io::net::ReplySocket;
 pub(crate) use mtu::{
-    TUNNEL_OVERHEAD, check_route_mtu, oversized_warning, peer_wire_overhead, reached_socket,
-    report_oversized, tunnel_capped_packet_size,
+    TUNNEL_OVERHEAD, check_route_mtu, oversized_warning, peer_is_ipv6, peer_wire_overhead,
+    reached_socket, report_oversized, tunnel_capped_packet_size,
 };
 #[cfg(test)]
-use mtu::{mtu_carries, mtu_warning};
+use mtu::{mtu_carries, mtu_warning, tunnel_capped_packet_size_with_outer};
 #[cfg(test)]
 use slot::RECYCLED_BLOCKS;
 use slot::{Frame, Part, Prepared, Slot, State};
@@ -324,7 +324,7 @@ impl Sender {
                         return Ok(packetizer.frame);
                     }
                     let wire_per_packet = early::datagram(&wire)
-                        + peer_wire_overhead(peer.ip().to_canonical().is_ipv6(), peer);
+                        + peer_wire_overhead(peer_is_ipv6(peer.ip()), peer);
                     let planned_packets: usize = counts.iter().sum();
                     let planned = Some((planned_packets, planned_packets * wire_per_packet));
                     tracing::trace!(target: "pacing", stream_id = %s.launch.id,
@@ -419,7 +419,7 @@ impl Sender {
                     s.launch.warnings.event("network_fec", "FEC was reduced or omitted for large video frames because they exceed Moonlight's four-block limit. Packet loss in those frames is harder to recover; lower bitrate or resolution to keep full FEC protection.", butterpollo_session::session::EVENT_PERIOD);
                 }
                 let wire_per_packet = early::datagram(&wire)
-                    + peer_wire_overhead(peer.ip().to_canonical().is_ipv6(), peer);
+                    + peer_wire_overhead(peer_is_ipv6(peer.ip()), peer);
                 let planned_packets: usize = counts.iter().sum();
                 let planned = Some((planned_packets, planned_packets * wire_per_packet));
                 tracing::trace!(target: "pacing", stream_id = %s.launch.id,

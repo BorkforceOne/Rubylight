@@ -760,14 +760,10 @@ impl Media {
                     // packet pace instead of bursting the socket (whose
                     // ENOBUFS wait then stalls the drain); their positions
                     // already carry where each packet belongs.
-                    if let Some(until) =
-                        audio_sink::burst_send_at(now, interval, index, packet_count)
-                    {
-                        let wait = until.saturating_duration_since(Instant::now());
-                        if !wait.is_zero() {
-                            thread::sleep(wait);
-                        }
-                    }
+                    pace_burst_packet(
+                        &timer,
+                        audio_sink::burst_send_at(now, interval, index, packet_count),
+                    );
                     if index >= pre_processed && !hires {
                         couch.process_with_party(
                             &s.audio,
@@ -834,6 +830,14 @@ impl Media {
             }
         }
         Ok(())
+    }
+}
+
+/// Waits until a burst packet's paced deadline using the high-resolution
+/// waitable timer instead of coarse `thread::sleep`.
+fn pace_burst_packet(timer: &butterpollo_win_graphics::timing::Timer, until: Option<Instant>) {
+    if let Some(deadline) = until {
+        timer.until(deadline);
     }
 }
 
@@ -1045,6 +1049,25 @@ mod tests {
             Some(start + Duration::from_millis(24))
         );
         assert_eq!(burst_send_at(start, Duration::from_millis(32), 2, 3), None);
+    }
+
+    #[test]
+    fn burst_drain_paces_through_high_res_timer_and_skips_past_deadlines() {
+        let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
+        let past = Instant::now() - Duration::from_millis(20);
+        let t0 = Instant::now();
+        super::pace_burst_packet(&timer, None);
+        super::pace_burst_packet(&timer, Some(past));
+        assert!(
+            t0.elapsed() < Duration::from_millis(10),
+            "None or past burst deadlines must return without sleeping"
+        );
+        let deadline = Instant::now() + Duration::from_millis(8);
+        super::pace_burst_packet(&timer, Some(deadline));
+        assert!(
+            Instant::now() >= deadline,
+            "pace_burst_packet must not wake before the paced deadline"
+        );
     }
 }
 

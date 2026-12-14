@@ -81,49 +81,13 @@ impl InlineSender {
         });
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
-        // A client that roamed takes another route.
-        if crate::video_send::recovery::new_route(&mut self.routed, peer) {
-            self.link = None;
-        }
-        let first_link = self.link.is_none();
-        let link_started = Instant::now();
-        let route = self.link_watch.get(peer);
-        let link_time = link_started.elapsed();
-        self.link = Some(route);
-        if first_link {
-            crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
-        }
-        let crate::video_send::recovery::Pace { bps, needed, safe } =
-            crate::video_send::recovery::pace_with(
-                ctx.s,
-                self.pacing_config,
-                &self.packetizer,
-                ctx.stream_period,
-                peer,
-                route,
-            );
-        let configured_kbps = self.pacing_config.manual_pacing_kbps;
-        let bps = ctx.s.keyframe_loss_bps(bps, safe, wire_frame, frame.idr);
-        if Instant::now() >= self.pacing_report_due {
-            self.pacing_report_due = Instant::now() + Duration::from_secs(2);
-            crate::video_send::recovery::report_selected_pacing(
-                ctx.s,
-                route,
-                bps,
-                needed,
-                configured_kbps,
-                &mut self.reported_pacing,
-            );
-        }
-        let bps = crate::video_send::recovery::apply_recovery_pace(
-            ctx.s,
-            route,
-            bps,
-            safe,
-            configured_kbps,
+        let (bps, link_time) = self.select_route_and_pace(
+            ctx,
+            peer,
+            wire_frame,
+            frame.idr,
             frame.idr || frame.after_invalidation,
         );
-        self.inline_paced |= butterpollo_media_policy::network_pacing::paced(bps, needed);
         // A frame beyond Moonlight's packet limit (very high
         // bitrates) costs that frame and a keyframe, not the
         // session.
@@ -274,7 +238,7 @@ impl InlineSender {
                         wire_frame,
                         bps,
                         remaining[0].len(),
-                        peer.ip().to_canonical().is_ipv6(),
+                        crate::video_send::peer_is_ipv6(peer.ip()),
                         max_batch,
                         ctx.stream_period,
                     );
@@ -313,14 +277,13 @@ impl InlineSender {
                         }
                     },
                 };
-                let ipv6 = peer.ip().to_canonical().is_ipv6();
                 let finished = Instant::now();
                 super::record_inline_sent(
                     ctx.s,
                     &mut self.network_pacer,
                     &remaining[..count],
                     (bytes, sent_count, sent_mask),
-                    ipv6,
+                    peer,
                     bps,
                     send_started,
                     finished,

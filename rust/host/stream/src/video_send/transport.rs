@@ -383,9 +383,9 @@ impl Transport<'_> {
         // An IPv4 client on a dual-stack socket arrives IPv4-mapped: its
         // packets carry IPv4 headers, which the pacer counts too. A
         // tunnelled peer's sealing rides on every packet as well.
-        let ipv6 = peer.ip().to_canonical().is_ipv6();
+        let ipv6 = super::peer_is_ipv6(peer.ip());
         let wire_overhead = super::peer_wire_overhead(ipv6, peer);
-        let tunnelled = crate::network::tunnelled(peer);
+        let tunnelled = crate::network::tunnelled_ip(peer.ip());
         let bps = cur.bps;
         // The datagram size, pace and batch cap are constant for the frame,
         // so the batch payload limit is computed once, not for every batch.
@@ -608,16 +608,9 @@ impl Transport<'_> {
             sent_bytes,
             ..
         } = cur;
-        let ipv6 = frame.peer.ip().to_canonical().is_ipv6();
         let frame_drops = self.batch.drops_since(drops_before);
         let (link_packets, link_bytes) =
-            super::reached_socket(sent_packets, frame_drops.dropped, sent_bytes, ipv6);
-        let link_bytes = link_bytes
-            + (link_packets as u64)
-                * u64::try_from(
-                    super::peer_wire_overhead(ipv6, frame.peer) - network_pacing::overhead(ipv6),
-                )
-                .unwrap_or(0);
+            super::reached_socket(sent_packets, frame_drops.dropped, sent_bytes, frame.peer);
         s.record_link_sent(frame.wire_frame, link_packets, link_bytes);
         let non_route_unrecoverable = lost.unrecoverable();
         let unrecoverable = non_route_unrecoverable || frame_drops.route_unavailable > 0;

@@ -270,7 +270,10 @@ impl Sender {
                 }
                 shared.stop.store(true, Ordering::Release);
                 let _ = shared.stop_signal.set();
-                shared.changed.notify_all();
+                {
+                    let _pending = shared.pending.lock().unwrap();
+                    shared.changed.notify_all();
+                }
             },
         )?);
         Ok(sender)
@@ -326,8 +329,18 @@ impl Sender {
             'frames: while !shared.stop.load(Ordering::Acquire) && !current.stopping() && !host.stop.load(Ordering::Acquire) {
                 let frame = {
                     let mut pending = shared.pending.lock().unwrap();
-                    if pending.is_none() {
+                    if pending.is_none()
+                        && !shared.stop.load(Ordering::Acquire)
+                        && !current.stopping()
+                        && !host.stop.load(Ordering::Acquire)
+                    {
                         pending = shared.changed.wait_timeout(pending, IDLE_WAIT).unwrap().0;
+                    }
+                    if shared.stop.load(Ordering::Acquire)
+                        || current.stopping()
+                        || host.stop.load(Ordering::Acquire)
+                    {
+                        break 'frames;
                     }
                     pending.take()
                 };
@@ -397,7 +410,7 @@ impl Sender {
                     };
                     let Some((packets, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
                     let blocks = blocks.map(|item| item.map(|slab| SentBlock { slab }));
-                    let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(peer.ip().to_canonical().is_ipv6(), peer), current.config.fps_millihz());
+                    let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
                     let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
                         age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
                         claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
@@ -424,7 +437,7 @@ impl Sender {
                 let prepared = match frame.payload() {
                     Ok(payload) => packetizer.pyrowave_blocks_slab_pooled_with_options(payload, timestamp, processing, PyrowaveFec {
                         records: current.config.pyrowave_records, critical_percentage, detail_percentage,
-                        wire_budget, ipv6: peer.ip().to_canonical().is_ipv6(),
+                        wire_budget, ipv6: crate::video_send::peer_is_ipv6(peer.ip()),
                     }, Some(&shared.pool), options),
                     Err(error) => Err(error),
                 };
@@ -434,7 +447,7 @@ impl Sender {
                     fec_reported = Some(Instant::now());
                     current.launch.warnings.event("pyrowave_fec_frame", "PyroWave error correction was reduced or omitted because the frame and its parity cannot fit the supported wire blocks. Recovery protection is reduced; lower bitrate/resolution or use HEVC/AV1 on a lossy link.", butterpollo_session::session::EVENT_PERIOD);
                 }
-                let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(peer.ip().to_canonical().is_ipv6(), peer), current.config.fps_millihz());
+                let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
                 let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
                     age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
                     claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
@@ -461,8 +474,14 @@ impl Sender {
             }
             shared.stop.store(true, Ordering::Release);
             let _ = shared.stop_signal.set();
-            shared.changed.notify_all();
-            shared.ready_changed.notify_all();
+            {
+                let _pending = shared.pending.lock().unwrap();
+                shared.changed.notify_all();
+            }
+            {
+                let _ready = shared.ready.lock().unwrap();
+                shared.ready_changed.notify_all();
+            }
         })?;
         Ok(Self {
             slot,
@@ -520,14 +539,58 @@ impl Drop for Sender {
     fn drop(&mut self) {
         self.slot.stop.store(true, Ordering::Release);
         let _ = self.slot.stop_signal.set();
-        self.slot.changed.notify_all();
-        self.slot.ready_changed.notify_all();
+        {
+            let _pending = self.slot.pending.lock().unwrap();
+            self.slot.changed.notify_all();
+        }
+        {
+            let _ready = self.slot.ready.lock().unwrap();
+            self.slot.ready_changed.notify_all();
+        }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
         if let Some(worker) = self.transport.take() {
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_idle_sender_wakes_packetizer_and_transport_without_idle_wait_stall() -> Result<()> {
+        let fixture = crate::state::test_support::Fixture::new();
+        let session = fixture.session(
+            fixture.client(0),
+            butterpollo_session::session::Role::Stream,
+        );
+        let config = fixture.host.config.read().unwrap().clone();
+        // Repeat multiple iterations to catch the lost-wakeup race where `drop`
+        // would otherwise notify outside `pending` / `ready` and wait 250-500 ms.
+        for _ in 0..8 {
+            let socket = Arc::new(ReplySocket::bind("127.0.0.1:0")?);
+            let sender = Sender::new(
+                socket,
+                session.clone(),
+                config.clone(),
+                fixture.host.clone(),
+                Instant::now(),
+                None,
+            )?;
+            // Let workers enter their wait_timeout loops, then drop immediately.
+            thread::sleep(Duration::from_millis(5));
+            let started = Instant::now();
+            drop(sender);
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < Duration::from_millis(150),
+                "idle Sender::drop stalled for {elapsed:?} (lost condvar wakeup)"
+            );
+        }
+        Ok(())
     }
 }
 

@@ -28,12 +28,22 @@ pub(super) fn run(
     {
         let frame = {
             let mut ready = shared.ready.lock().unwrap();
-            if ready.frame.is_none() {
+            if ready.frame.is_none()
+                && !shared.stop.load(Ordering::Acquire)
+                && !current.stopping()
+                && !host.stop.load(Ordering::Acquire)
+            {
                 ready = shared
                     .ready_changed
                     .wait_timeout(ready, IDLE_WAIT)
                     .unwrap()
                     .0;
+            }
+            if shared.stop.load(Ordering::Acquire)
+                || current.stopping()
+                || host.stop.load(Ordering::Acquire)
+            {
+                break;
             }
             let frame = ready.frame.take();
             ready.sending |= frame.is_some();
@@ -76,9 +86,9 @@ pub(super) fn run(
         let mut sent_packets = 0;
         let mut first_sent = None;
         let drops_before = batch.drops();
-        let ipv6 = frame.peer.ip().to_canonical().is_ipv6();
+        let ipv6 = crate::video_send::peer_is_ipv6(frame.peer.ip());
         let wire_overhead = crate::video_send::peer_wire_overhead(ipv6, frame.peer);
-        let tunnelled = crate::network::tunnelled(frame.peer);
+        let tunnelled = crate::network::tunnelled_ip(frame.peer.ip());
         current
             .stats
             .video_frame
