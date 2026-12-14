@@ -577,3 +577,65 @@ fn client_idr_storm_is_rate_limited_and_raises_decoder_warning() {
         storm.message
     );
 }
+
+#[test]
+fn gf16_packet_loss_with_idr_requests_does_not_diagnose_decoder_stuck() {
+    use rubylight_wire::fec_status::Status;
+
+    let s = Session::new(
+        launch("gf16-loss-not-decoder-stuck", Role::Stream),
+        Negotiated {
+            codec: 1,
+            fec_gf16: true,
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            ..Default::default()
+        },
+    );
+    s.configure_keyframe_loss(true);
+    s.idr.store(false, Ordering::Release);
+    let t0 = Instant::now();
+    s.keyframe_loss_bps_at(FAST, SAFE, 1, true, t0);
+    s.keyframe_loss.lock().unwrap().settle();
+
+    // Feed oversized GF(2^16) unrecoverable FEC status reports paired with client IDR requests
+    // (real packet loss over GF(2^16), NOT a stuck decoder with zero loss).
+    for i in 1..=20u32 {
+        let frame = i + 1;
+        s.stats
+            .video_frame
+            .store(u64::from(frame + 1), Ordering::Release);
+        let report = Status {
+            frame,
+            highest_received: 1799,
+            next_contiguous: 0,
+            missing_before_highest: 700,
+            data: 1500,
+            parity: 300,
+            received_data: 1000,
+            received_parity: 100,
+            percentage: 20,
+            block: 0,
+            blocks: 1,
+        }
+        .encode();
+        s.record_fec_status(&report);
+        let now = t0 + Duration::from_millis(u64::from(i) * 16);
+        s.request_client_keyframe_at(now);
+        if s.idr.swap(false, Ordering::AcqRel) {
+            s.keyframe_loss_bps_at(FAST, SAFE, frame + 1, true, now + Duration::from_millis(1));
+        }
+    }
+
+    assert!(s.keyframe_loss_active());
+    let warnings = s.launch.warnings.snapshot();
+    assert!(
+        warnings.iter().any(|w| w.code == "network_keyframe_loss"),
+        "expected network_keyframe_loss warning: {warnings:?}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w.message.contains("video decoder is stuck")),
+        "GF(2^16) network loss must never falsely diagnose a stuck decoder: {warnings:?}"
+    );
+}

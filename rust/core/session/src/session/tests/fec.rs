@@ -776,3 +776,96 @@ fn ltr_ack_enabled_automatically_for_stock_moonlight_when_references_allowed() {
     );
     assert!(!pyrowave.ltr_ack_enabled());
 }
+
+#[test]
+fn gf16_oversized_fec_status_updates_performance_adaptive_fec_and_audio_redundancy() {
+    use butterpollo_media_policy::extensions::FecChoice;
+    use rubylight_wire::fec_status::Status;
+
+    let status_bytes = |frame: u32,
+                        data: u16,
+                        parity: u16,
+                        received_data: u16,
+                        received_parity: u16,
+                        missing_before_highest: u16,
+                        percentage: u8| {
+        Status {
+            frame,
+            highest_received: (data + parity).saturating_sub(1),
+            next_contiguous: 0,
+            missing_before_highest,
+            data,
+            parity,
+            received_data,
+            received_parity,
+            percentage,
+            block: 0,
+            blocks: 1,
+        }
+        .encode()
+    };
+
+    // Without fec_gf16 negotiated, oversized (>1023 data / >255 total) reports stay rejected.
+    let gf8 = Session::new(
+        launch("gf8-rejects-oversized", Role::Stream),
+        Negotiated {
+            codec: 1,
+            fec_gf16: false,
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            ..Default::default()
+        },
+    );
+    gf8.stats.video_frame.store(200, Ordering::Release);
+    gf8.record_fec_status(&status_bytes(10, 1500, 300, 1100, 100, 400, 20));
+    assert_eq!(
+        gf8.stats
+            .performance
+            .lock()
+            .unwrap()
+            .snapshot(Instant::now())["fec_invalid_reports"],
+        1
+    );
+
+    // With fec_gf16 negotiated, oversized 0x5502 cleanly updates Performance, HostAdaptiveFec,
+    // and AudioRedundancy across Clean, Recovered, and Unrecoverable frames.
+    let s = Session::new(
+        launch("gf16-oversized-controllers", Role::Stream),
+        Negotiated {
+            codec: 1,
+            fec_gf16: true,
+            audio_redundancy: true,
+            bitrate_kbps: 20_000,
+            configured_bitrate_kbps: 20_000,
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            pyrowave_client_link_mbps: 1000,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        s.configure_fec_choice_link_aware(FecChoice::Host, 20, 50, true),
+        10
+    );
+    s.configure_host_adaptive_fec(true);
+    s.stats.video_frame.store(200, Ordering::Release);
+    s.stats.packets.store(10_000, Ordering::Release);
+
+    // Clean oversized GF(2^16) frame (1500 data, 300 parity > GF(2^8) caps) and Recovered frame.
+    s.record_fec_status(&status_bytes(10, 1500, 300, 1500, 300, 0, 20));
+    s.record_fec_status(&status_bytes(11, 1500, 300, 1480, 20, 20, 20));
+    // Two unrecoverable oversized GF(2^16) frames boost adaptive FEC and feed AudioRedundancy.
+    s.record_fec_status(&status_bytes(12, 1500, 300, 1100, 100, 600, 20));
+    s.record_fec_status(&status_bytes(13, 1500, 300, 1100, 100, 600, 20));
+
+    let perf = s.stats.performance.lock().unwrap().snapshot(Instant::now());
+    assert_eq!(perf["fec_invalid_reports"], 0, "{perf:?}");
+    assert_eq!(perf["fec_recovered_frames"], 1, "{perf:?}");
+    assert_eq!(perf["fec_unrecoverable_frames"], 2, "{perf:?}");
+    assert_eq!(s.fec_percent(), 20);
+    assert!(s.fec_split_on.load(Ordering::Acquire));
+
+    assert!(
+        s.tick_audio_redundancy(Instant::now() + Duration::from_secs(3)),
+        "AudioRedundancy must engage from unscaled GF(2^16) loss counters"
+    );
+    assert!(s.audio_redundancy_active.load(Ordering::Relaxed));
+}

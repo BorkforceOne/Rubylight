@@ -812,3 +812,43 @@ fn output_revision_bumps_only_on_write_and_disabled_video_pacing_skips_mutex() {
         800_000_000
     );
 }
+
+#[test]
+fn gf16_unrecoverable_fec_status_engages_adaptive_pacing() {
+    use rubylight_wire::fec_status::Status;
+
+    let cfg = Negotiated {
+        codec: 1,
+        fec_gf16: true,
+        moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+        pyrowave_client_link_mbps: 1000,
+        ..Default::default()
+    };
+    let s = Session::new(launch("gf16-adaptive-pacing", Role::Stream), cfg);
+    s.configure_adaptive_pacing_on_loss(true);
+    s.configure_keyframe_loss(true);
+    let t0 = Instant::now() - Duration::from_secs(1);
+    assert_eq!(s.keyframe_loss_bps_at(FAST, SAFE, 1, true, t0), FAST);
+    s.stats.video_frame.store(20, Ordering::Release);
+    for frame in 10..=12 {
+        let report = Status {
+            frame,
+            highest_received: 1919,
+            next_contiguous: 0,
+            missing_before_highest: 720,
+            data: 1600,
+            parity: 320,
+            received_data: 1100,
+            received_parity: 100,
+            percentage: 20,
+            block: 0,
+            blocks: 1,
+        }
+        .encode();
+        s.record_fec_status(&report);
+    }
+    assert!(
+        s.automatic_pacing_enabled(),
+        "oversized GF(2^16) unrecoverable FEC status must engage adaptive pacing"
+    );
+}

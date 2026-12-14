@@ -189,18 +189,15 @@ impl<P, A> Session<P, A> {
         count(&mut link.rate, network, now);
     }
     /// One validated, deduplicated FEC block (E1 and E2).
-    pub(super) fn link_status(
+    pub(super) fn link_status_parsed(
         &self,
-        payload: &[u8],
+        status: &rubylight_wire::fec_status::Status,
         frame: u32,
         block: butterpollo_media_policy::performance::Block,
     ) {
         if !self.link_sent.live() {
             return;
         }
-        let Ok(status) = rubylight_wire::fec_status::Status::parse(payload) else {
-            return;
-        };
         let now = Instant::now();
         let (network, abandoned, keyframe) = {
             let loss = self.keyframe_loss.lock().unwrap();
@@ -218,9 +215,16 @@ impl<P, A> Session<P, A> {
         // Packets of a frame the host stopped sending are its own loss,
         // counted once on send (E3), not as the network's (E2).
         if !abandoned {
-            link.rate.on_status(&status, now);
+            link.rate.on_status(status, now);
         }
-        if network && link.rate.frame_lost(&status) {
+        if network
+            && (link.rate.frame_lost(status)
+                || (self.config.fec_gf16
+                    && matches!(
+                        block,
+                        butterpollo_media_policy::performance::Block::Unrecoverable
+                    )))
+        {
             link.rate.on_unrecoverable(frame, keyframe, now);
         }
     }

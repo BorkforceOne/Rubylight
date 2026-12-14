@@ -871,3 +871,59 @@ fn congestion_notices_stay_synced_with_link_rate_ramp_up_and_effective_ceiling()
         "once both LinkRate and Congestion are Full, Full notice must be emitted"
     );
 }
+
+#[test]
+fn gf16_and_pyrowave_gf16_unrecoverable_fec_status_cuts_link_rate() {
+    use butterpollo_media_policy::link_notice::{INTERVAL, LinkState};
+    use rubylight_wire::fec_status::Status;
+
+    for (name, codec, parity, percentage) in [
+        ("gf16-oversized-link-cut", 1u8, 300u16, 20u8),
+        ("pyrowave-gf16-zero-parity-link-cut", 3u8, 0u16, 0u8),
+    ] {
+        let s = Session::new(
+            launch(name, Role::Stream),
+            Negotiated {
+                codec,
+                fec_gf16: true,
+                pyrowave_records: codec == 3,
+                bitrate_kbps: 20_000,
+                configured_bitrate_kbps: 20_000,
+                moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+                ..Default::default()
+            },
+        );
+        s.configure_link_rate(true, 0);
+        ask_for_notices(&s);
+        let end = Instant::now();
+        for frame in 1..=60 {
+            let at = end - Duration::from_millis(17 * u64::from(60 - frame));
+            s.record_link_sent_at(frame, 1500 + usize::from(parity), 2_000_000, at);
+        }
+        s.stats.video_frame.store(70, Ordering::Release);
+        for frame in 50..=54 {
+            let report = Status {
+                frame,
+                highest_received: 1499 + parity,
+                next_contiguous: 0,
+                missing_before_highest: 400 + parity,
+                data: 1500,
+                parity,
+                received_data: 1100,
+                received_parity: 0,
+                percentage,
+                block: 0,
+                blocks: 1,
+            }
+            .encode();
+            s.record_fec_status(&report);
+        }
+        let (from, to) = s
+            .tick_link_rate(end + Duration::from_millis(200), Duration::from_millis(10))
+            .expect("GF(2^16) unrecoverable burst must cut LinkRate");
+        assert_eq!(from, 20_000, "{name}");
+        assert!(to < 20_000, "{name}: {to}");
+        let notice = notice_at(&s, end + INTERVAL).expect("LinkState::Limited notice");
+        assert_eq!(notice.state, LinkState::Limited, "{name}");
+    }
+}

@@ -17,7 +17,169 @@ pub(super) struct WholePayloadCache {
     limit: usize,
 }
 
+fn parse_gf16_fec_status(payload: &[u8]) -> Option<rubylight_wire::fec_status::Status> {
+    use rubylight_wire::fec_status::Status;
+    if payload.len() != Status::BYTES {
+        return None;
+    }
+    let word = |offset| u16::from_be_bytes([payload[offset], payload[offset + 1]]);
+    let frame = u32::from_be_bytes(payload[..4].try_into().ok()?);
+    let highest_received = word(4);
+    let next_contiguous = word(6);
+    let missing_before_highest = word(8);
+    let data = word(10);
+    let parity = word(12);
+    let received_data = word(14);
+    let received_parity = word(16);
+    let percentage = payload[18];
+    let block = payload[19];
+    let blocks = payload[20];
+    if !(1..=4).contains(&blocks) || block >= blocks || data == 0 {
+        return None;
+    }
+    if received_data > data || received_parity > parity {
+        return None;
+    }
+    let total = u32::from(data) + u32::from(parity);
+    let received = u32::from(received_data) + u32::from(received_parity);
+    if u32::from(missing_before_highest) > total - received {
+        return None;
+    }
+    let seq_span = u32::from(
+        highest_received
+            .wrapping_add(1)
+            .wrapping_sub(next_contiguous),
+    );
+    if seq_span > total {
+        return None;
+    }
+    Some(Status {
+        frame,
+        highest_received,
+        next_contiguous,
+        missing_before_highest,
+        data,
+        parity,
+        received_data,
+        received_parity,
+        percentage,
+        block,
+        blocks,
+    })
+}
+
+fn block_from_status(
+    status: &rubylight_wire::fec_status::Status,
+) -> butterpollo_media_policy::performance::Block {
+    use butterpollo_media_policy::performance::Block;
+    if status.received_data == status.data {
+        Block::Clean
+    } else if u32::from(status.received_data) + u32::from(status.received_parity)
+        >= u32::from(status.data)
+    {
+        Block::Recovered {
+            lost: status.data - status.received_data,
+            data: status.data,
+        }
+    } else {
+        Block::Unrecoverable
+    }
+}
+
+fn gf16_performance_surrogate(
+    status: &rubylight_wire::fec_status::Status,
+) -> rubylight_wire::fec_status::Status {
+    use butterpollo_media_policy::performance::Block;
+    use rubylight_wire::fec_status::Status;
+    match block_from_status(status) {
+        Block::Unrecoverable => {
+            let missing = status.missing_before_highest.min(1023);
+            let received_data = 1023u16 - missing.max(1);
+            Status {
+                frame: status.frame,
+                highest_received: 0,
+                next_contiguous: 0,
+                missing_before_highest: missing,
+                data: 1023,
+                parity: 0,
+                received_data,
+                received_parity: 0,
+                percentage: 0,
+                block: status.block,
+                blocks: status.blocks,
+            }
+        }
+        Block::Recovered { lost, .. } => {
+            let lost = lost.clamp(1, 127);
+            let missing = status.missing_before_highest.min(127);
+            Status {
+                frame: status.frame,
+                highest_received: 0,
+                next_contiguous: 0,
+                missing_before_highest: missing,
+                data: 127,
+                parity: 127,
+                received_data: 127 - lost,
+                received_parity: lost,
+                percentage: 100,
+                block: status.block,
+                blocks: status.blocks,
+            }
+        }
+        Block::Clean => {
+            if status.missing_before_highest == 0 {
+                Status {
+                    frame: status.frame,
+                    highest_received: 0,
+                    next_contiguous: 0,
+                    missing_before_highest: 0,
+                    data: 1023,
+                    parity: 0,
+                    received_data: 1023,
+                    received_parity: 0,
+                    percentage: 0,
+                    block: status.block,
+                    blocks: status.blocks,
+                }
+            } else {
+                let missing = status.missing_before_highest.min(127);
+                Status {
+                    frame: status.frame,
+                    highest_received: 0,
+                    next_contiguous: 0,
+                    missing_before_highest: missing,
+                    data: 127,
+                    parity: 127,
+                    received_data: 127,
+                    received_parity: 127 - missing,
+                    percentage: 100,
+                    block: status.block,
+                    blocks: status.blocks,
+                }
+            }
+        }
+    }
+}
+
 impl<P, A> Session<P, A> {
+    pub(super) fn parse_fec_status_bytes(
+        &self,
+        payload: &[u8],
+    ) -> Option<(
+        rubylight_wire::fec_status::Status,
+        Option<[u8; rubylight_wire::fec_status::Status::BYTES]>,
+    )> {
+        if let Ok(status) = rubylight_wire::fec_status::Status::parse(payload) {
+            return Some((status, None));
+        }
+        if !self.config.fec_gf16 {
+            return None;
+        }
+        let status = parse_gf16_fec_status(payload)?;
+        let surrogate = gf16_performance_surrogate(&status).encode();
+        Some((status, Some(surrogate)))
+    }
+
     pub fn record_fec_status(&self, payload: &[u8]) {
         let last_sent = self
             .stats
@@ -25,32 +187,45 @@ impl<P, A> Session<P, A> {
             .load(Ordering::Acquire)
             .checked_sub(1)
             .map(|v| v as u32);
-        let block = self
+        let Some((status, surrogate)) = self.parse_fec_status_bytes(payload) else {
+            let _ = self
+                .stats
+                .performance
+                .lock()
+                .unwrap()
+                .record_fec_status(payload, last_sent);
+            return;
+        };
+        let perf_payload = surrogate.as_ref().map_or(payload, |s| s.as_slice());
+        let perf_block = self
             .stats
             .performance
             .lock()
             .unwrap()
-            .record_fec_status(payload, last_sent);
-        if let Some(block) = block {
+            .record_fec_status(perf_payload, last_sent);
+        if let Some(perf_block) = perf_block {
+            let block = if surrogate.is_some() {
+                block_from_status(&status)
+            } else {
+                perf_block
+            };
             // Parsing and sent-frame/block validation above succeeded. The
             // additional controller fence rejects feedback from an older rate.
-            if let Ok(status) = rubylight_wire::fec_status::Status::parse(payload) {
-                let status_received =
-                    u32::from(status.received_data) + u32::from(status.received_parity);
-                let lost = u32::from(status.missing_before_highest);
-                let sent_since = self.take_audio_redundancy_sent_packets();
-                let received = sent_since.saturating_sub(lost).max(status_received);
-                let active =
-                    self.audio_redundancy
-                        .lock()
-                        .unwrap()
-                        .report(Instant::now(), received, lost);
-                self.audio_redundancy_active
-                    .store(active, Ordering::Relaxed);
-            }
-            let frame = u32::from_be_bytes(payload[..4].try_into().unwrap());
+            let status_received =
+                u32::from(status.received_data) + u32::from(status.received_parity);
+            let lost = u32::from(status.missing_before_highest);
+            let sent_since = self.take_audio_redundancy_sent_packets();
+            let received = sent_since.saturating_sub(lost).max(status_received);
+            let active =
+                self.audio_redundancy
+                    .lock()
+                    .unwrap()
+                    .report(Instant::now(), received, lost);
+            self.audio_redundancy_active
+                .store(active, Ordering::Relaxed);
+            let frame = status.frame;
             let period = self.stream_mode().period();
-            self.link_status(payload, frame, block);
+            self.link_status_parsed(&status, frame, block);
             let (route_abandoned, keyframe, path_epoch) = {
                 let mut loss = self.keyframe_loss.lock().unwrap();
                 let path_epoch = self.path_epoch.load(Ordering::Acquire);
