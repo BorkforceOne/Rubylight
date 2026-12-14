@@ -790,6 +790,56 @@ impl Host {
             device_guests,
         }))
     }
+
+    /// Reset only web console credentials and persisted browser/API token revocations
+    /// inside `directory` without running full [`Host::load`] startup recovery, staged
+    /// backup restoration, Big Picture close, privacy-curtain cleanup, or party-audio
+    /// recovery against a live host.
+    pub fn reset_credentials_in_profile(
+        directory: &std::path::Path,
+        username: String,
+        password: &str,
+    ) -> Result<()> {
+        let credentials = Credentials::new(username, password)?;
+        std::fs::create_dir_all(directory)?;
+        let config = Config::load(&directory.join("sunshine.conf"))?;
+        let files = ProfileFiles::new(&config, directory);
+
+        // Clear browser sessions and API tokens in `aliases` before updating
+        // `credentials` so a running host polling `reload_credentials` observes
+        // the revocation in the same order as `Host::revoke_sign_ins`.
+        let mut aliases =
+            butterpollo_session::state::load_json(&files.aliases, json!({"root":{}}))?;
+        if !aliases.is_object() {
+            aliases = json!({"root":{}});
+        }
+        if !aliases["root"].is_object() {
+            aliases["root"] = json!({});
+        }
+        aliases["root"]["session_tokens"] = json!([]);
+        aliases["root"]["api_tokens"] = json!([]);
+        butterpollo_session::state::write_json(&files.aliases, &aliases)?;
+
+        let default_credentials = if files.credentials == files.paired {
+            json!({"root":{"uniqueid": uuid::Uuid::new_v4().to_string(), "named_devices": []}})
+        } else {
+            json!({})
+        };
+        let mut document =
+            butterpollo_session::state::load_json(&files.credentials, default_credentials)?;
+        let target = document
+            .as_object_mut()
+            .context("credentials file must be a JSON object")?;
+        let values = serde_json::to_value(&credentials)?;
+        for (key, value) in values
+            .as_object()
+            .context("serialized credentials must be a JSON object")?
+        {
+            target.insert(key.clone(), value.clone());
+        }
+        butterpollo_session::state::write_json(&files.credentials, &document)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

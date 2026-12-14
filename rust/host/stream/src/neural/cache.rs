@@ -255,31 +255,46 @@ pub async fn fetch_locked(
     h: &Shared,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(PathBuf, Package, Hold)> {
-    let root = cache_root(h);
-    ensure_root(&root)?;
-    let data_root = data_root(h);
-    // Held before the check, as the NVIDIA components' folders are: the cache
-    // that was checked cannot be renamed away and replaced while it is read,
-    // verified or downloaded into.
-    let held = Hold::new([root.as_path(), data_root.as_path()])
-        .context("cannot open the Neural Rendering cache")?;
-    trusted_root(&root, &data_root, butterpollo_win_io::process::is_system())?;
-    let pin = pinned(h);
-    // Its files as checked when they came, or it goes and comes again.
-    if let Some(have) = cached(&root).filter(|(_, package)| serves(package, &pin)) {
-        let h = h.clone();
-        let checked = tokio::task::spawn_blocking(move || {
-            let (folder, package) = have;
-            verify_cache(&h, &folder, &package).map(|()| (folder, package))
-        })
-        .await?;
-        match checked {
-            Ok((folder, package)) => return Ok((folder, package, held)),
-            Err(error) => {
-                tracing::warn!(error = %format!("{error:#}"), "Neural Rendering: the cached release is damaged; it is downloaded again")
-            }
-        }
+    enum CacheLookup {
+        Hit((PathBuf, Package, Hold)),
+        Miss {
+            root: PathBuf,
+            held: Hold,
+            pin: neural::Pin<'static>,
+        },
     }
+    let lookup = {
+        let h = h.clone();
+        tokio::task::spawn_blocking(move || -> Result<CacheLookup> {
+            let root = cache_root(&h);
+            ensure_root(&root)?;
+            let data_root = data_root(&h);
+            // Held before the check, as the NVIDIA components' folders are: the cache
+            // that was checked cannot be renamed away and replaced while it is read,
+            // verified or downloaded into.
+            let held = Hold::new([root.as_path(), data_root.as_path()])
+                .context("cannot open the Neural Rendering cache")?;
+            trusted_root(&root, &data_root, butterpollo_win_io::process::is_system())?;
+            let pin = pinned(&h);
+            // Its files as checked when they came, or it goes and comes again.
+            if let Some((folder, package)) =
+                cached(&root).filter(|(_, package)| serves(package, &pin))
+            {
+                match verify_cache(&h, &folder, &package) {
+                    Ok(()) => return Ok(CacheLookup::Hit((folder, package, held))),
+                    Err(error) => {
+                        tracing::warn!(error = %format!("{error:#}"), "Neural Rendering: the cached release is damaged; it is downloaded again");
+                    }
+                }
+            }
+            Ok(CacheLookup::Miss { root, held, pin })
+        })
+        .await??
+    };
+    let (root, held, pin) = match lookup {
+        CacheLookup::Hit(hit) => return Ok(hit),
+        CacheLookup::Miss { root, held, pin } => (root, held, pin),
+    };
     let (api_origin, files_origin) = origins(h);
     let api = http(h, Duration::from_secs(35))?;
     let listed: Value = api
@@ -299,11 +314,12 @@ pub async fn fetch_locked(
     // the digests GitHub reports.
     let sums_path = root.join(format!("{}.partial", release.sums.asset));
     let text = match download(h, &release.sums, &sums_path, &|_, _| {}).await {
-        Ok(()) => std::fs::read_to_string(&sums_path)
+        Ok(()) => tokio::fs::read_to_string(&sums_path)
+            .await
             .with_context(|| format!("the release's {} is unreadable", release.sums.asset)),
         Err(error) => Err(error),
     };
-    let _ = std::fs::remove_file(&sums_path);
+    let _ = tokio::fs::remove_file(&sums_path).await;
     let sums = neural::sums(&text?).map_err(anyhow::Error::msg)?;
     let archives = [&release.full, &release.addon];
     neural::check_archives(&archives, &sums).map_err(|e| anyhow!("{e}; nothing was downloaded"))?;
@@ -311,22 +327,17 @@ pub async fn fetch_locked(
         .iter()
         .map(|archive| root.join(format!("{}.partial", archive.asset)))
         .collect();
-    let discard = || {
-        for path in &paths {
-            let _ = std::fs::remove_file(path);
-        }
-    };
     let total = archives.iter().map(|archive| archive.size).sum();
     let mut before = 0;
     for (archive, path) in archives.iter().zip(&paths) {
         let progress = |done: u64, _: u64| progress(before + done, total);
         if let Err(error) = download(h, archive, path, &progress).await {
-            discard();
+            remove_partials(&paths).await;
             return Err(error);
         }
         before += archive.size;
     }
-    let (folder, package) = {
+    let extracted = {
         let (h, root, release, paths) = (h.clone(), root.clone(), release.clone(), paths.clone());
         tokio::task::spawn_blocking(move || {
             // No copy reads the cache while a release in it is replaced
@@ -349,11 +360,23 @@ pub async fn fetch_locked(
             Ok::<_, anyhow::Error>((folder, package))
         })
         .await?
-    }
-    .inspect_err(|_| discard())?;
-    discard();
+    };
+    let (folder, package) = match extracted {
+        Ok(extracted) => extracted,
+        Err(error) => {
+            remove_partials(&paths).await;
+            return Err(error);
+        }
+    };
+    remove_partials(&paths).await;
     tracing::info!(release = %release.tag, folder = %folder.display(), "Neural Rendering: downloaded and checked the frame generation release");
     Ok((folder, package, held))
+}
+
+async fn remove_partials(paths: &[PathBuf]) {
+    for path in paths {
+        let _ = tokio::fs::remove_file(path).await;
+    }
 }
 
 pub async fn download(
@@ -368,7 +391,7 @@ pub async fn download(
         "{} is not a file Rubylight fetches",
         release.asset
     );
-    let _ = std::fs::remove_file(path);
+    let _ = tokio::fs::remove_file(path).await;
     let mut response = http(h, Duration::from_secs(1800))?
         .get(&release.url)
         .send()

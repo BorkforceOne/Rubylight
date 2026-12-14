@@ -482,90 +482,114 @@ pub(super) async fn pake_finish(
         strike_abandoned_approvals(&h, abandoned);
         return json_error(StatusCode::FORBIDDEN, "SPAKE2 session identity mismatch");
     }
-    if let Err(e) = active.pake.finish(&confirm_bytes) {
-        // Attempt was already counted at /start; do not double-count here.
-        crate::pairing_approvals::failed(&h, &active.pairing_id);
-        tracing::warn!(client = %active.pake.name, "SPAKE2 confirmation failed");
-        return json_error(StatusCode::FORBIDDEN, e.to_string());
-    }
-    h.pake_sessions.lock().unwrap().clear_failures(peer);
-    if let Some(invite) = active.pake.invite {
-        if let Err(e) =
-            pairing::complete_invite_pairing(&h, invite, &active.pake.name, &active.cert_pem, peer)
-        {
-            tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 invite pairing failed");
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "invite pairing could not be completed",
-            );
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = active.pake.finish(&confirm_bytes) {
+            // Attempt was already counted at /start; do not double-count here.
+            crate::pairing_approvals::failed(&h, &active.pairing_id);
+            tracing::warn!(client = %active.pake.name, "SPAKE2 confirmation failed");
+            return json_error(StatusCode::FORBIDDEN, e.to_string());
         }
-        return Json(FinishResponse {
-            paired: true,
-            error: None,
-        })
-        .into_response();
-    }
-    let saved = (|| -> Result<()> {
-        let mut state = h.paired.write().unwrap();
-        let perm = state.paired_device_permission(active.permission);
-        let extra = state.paired_device_extra(perm, active.permission);
-        let crate::pairing_approvals::Granted {
-            perm,
-            extra,
-            approver,
-        } = crate::pairing_approvals::capped(&state, active.approver.as_deref(), perm, extra)?;
-        let uuid = uuid::Uuid::new_v4().to_string();
-        state.add(
-            &h.paired_path,
-            Client {
-                name: active.pake.name.clone(),
-                cert: active.cert_pem.clone(),
-                uuid: uuid.clone(),
-                perm,
-                enabled: true,
-                extra,
-            },
-        )?;
-        drop(state);
-        tracing::info!(client = %active.pake.name, "Client paired via SPAKE2 and saved");
-        let mut paired = serde_json::json!({
-            "device": crate::webhooks::device(&uuid, &active.pake.name),
-            "transport": "moonlight"
-        });
-        if let Some(approver) = &approver {
-            crate::pairing_approvals::paired(
+        h.pake_sessions.lock().unwrap().clear_failures(peer);
+        if let Some(invite) = active.pake.invite {
+            if let Err(e) = pairing::complete_invite_pairing(
                 &h,
-                &active.pairing_id,
-                approver,
+                invite,
                 &active.pake.name,
+                &active.cert_pem,
                 peer,
-            );
-            paired["approved_by"] = crate::webhooks::device(&approver.uuid, &approver.name);
-        } else {
-            crate::pairing_approvals::paired_by_owner(&h, peer);
-        }
-        h.webhook("pairing.paired", paired);
-        Ok(())
-    })();
-    match saved {
-        Ok(()) => Json(FinishResponse {
-            paired: true,
-            error: None,
-        })
-        .into_response(),
-        Err(e) => {
-            if let Some(revoked) = e.downcast_ref::<crate::pairing_approvals::ApproverRevoked>() {
-                crate::pairing_approvals::approver_revoked(&h, &active.pairing_id, revoked.missing);
-                return json_error(StatusCode::FORBIDDEN, revoked.to_string());
+            ) {
+                tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 invite pairing failed");
+                return json_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "invite pairing could not be completed",
+                );
             }
-            tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 paired device could not be saved");
-            crate::pairing_approvals::not_saved(&h, &active.pairing_id);
-            json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "paired device could not be saved",
-            )
+            return Json(FinishResponse {
+                paired: true,
+                error: None,
+            })
+            .into_response();
         }
-    }
+        let saved = (|| -> Result<()> {
+            let mut state = h.paired.write().unwrap();
+            let perm = state.paired_device_permission(active.permission);
+            let extra = state.paired_device_extra(perm, active.permission);
+            let crate::pairing_approvals::Granted {
+                perm,
+                extra,
+                approver,
+            } = crate::pairing_approvals::capped(
+                &state,
+                active.approver.as_deref(),
+                perm,
+                extra,
+            )?;
+            let uuid = uuid::Uuid::new_v4().to_string();
+            state.add(
+                &h.paired_path,
+                Client {
+                    name: active.pake.name.clone(),
+                    cert: active.cert_pem.clone(),
+                    uuid: uuid.clone(),
+                    perm,
+                    enabled: true,
+                    extra,
+                },
+            )?;
+            drop(state);
+            tracing::info!(client = %active.pake.name, "Client paired via SPAKE2 and saved");
+            let mut paired = serde_json::json!({
+                "device": crate::webhooks::device(&uuid, &active.pake.name),
+                "transport": "moonlight"
+            });
+            if let Some(approver) = &approver {
+                crate::pairing_approvals::paired(
+                    &h,
+                    &active.pairing_id,
+                    approver,
+                    &active.pake.name,
+                    peer,
+                );
+                paired["approved_by"] = crate::webhooks::device(&approver.uuid, &approver.name);
+            } else {
+                crate::pairing_approvals::paired_by_owner(&h, peer);
+            }
+            h.webhook("pairing.paired", paired);
+            Ok(())
+        })();
+        match saved {
+            Ok(()) => Json(FinishResponse {
+                paired: true,
+                error: None,
+            })
+            .into_response(),
+            Err(e) => {
+                if let Some(revoked) =
+                    e.downcast_ref::<crate::pairing_approvals::ApproverRevoked>()
+                {
+                    crate::pairing_approvals::approver_revoked(
+                        &h,
+                        &active.pairing_id,
+                        revoked.missing,
+                    );
+                    return json_error(StatusCode::FORBIDDEN, revoked.to_string());
+                }
+                tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 paired device could not be saved");
+                crate::pairing_approvals::not_saved(&h, &active.pairing_id);
+                json_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "paired device could not be saved",
+                )
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|e| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("SPAKE2 pairing failed: {e}"),
+        )
+    })
 }
 
 #[cfg(test)]

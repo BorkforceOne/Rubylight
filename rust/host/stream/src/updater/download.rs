@@ -61,14 +61,22 @@ pub(super) fn verify(size: u64, digest: &str, candidate: &Installer) -> Result<(
 }
 
 pub(super) async fn download(h: &Shared, id: &str, candidate: &Installer) -> Result<PathBuf> {
-    check_recovery(&h.directory)?;
-    // No record names a backup still to be restored.
-    remove_legacy_downloads(&h.directory.join("updates"));
-    // A transfer of the same installer that paused or broke off goes on where it stopped.
-    let kept = h.updates.lock().unwrap()["partial"].take();
-    let path = match resumable(&kept, candidate) {
-        Some(path) => path,
-        None => prepare_download(&install_folder()?, id)?.join("setup.exe"),
+    let path = {
+        let h = h.clone();
+        let id = id.to_owned();
+        let candidate = candidate.clone();
+        tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+            check_recovery(&h.directory)?;
+            // No record names a backup still to be restored.
+            remove_legacy_downloads(&h.directory.join("updates"));
+            // A transfer of the same installer that paused or broke off goes on where it stopped.
+            let kept = h.updates.lock().unwrap()["partial"].take();
+            match resumable(&kept, &candidate) {
+                Some(path) => Ok(path),
+                None => Ok(prepare_download(&install_folder()?, &id)?.join("setup.exe")),
+            }
+        })
+        .await??
     };
     let directory = path
         .parent()
@@ -76,18 +84,23 @@ pub(super) async fn download(h: &Shared, id: &str, candidate: &Installer) -> Res
         .to_path_buf();
     let result = transfer(h, id, candidate, &path).await;
     if let Err(error) = &result {
-        let mut state = h.updates.lock().unwrap();
-        // Not a cancelled download, nor an installer refused for its release.
-        if state["download_id"] == id && !error.is::<InstallerRejected>() {
-            state["partial"] = json!({
-                "path": path,
-                "url": candidate.url,
-                "size": candidate.size,
-                "digest": candidate.digest,
-            });
-        } else {
-            drop(state);
-            remove_download(&directory);
+        let should_remove = {
+            let mut state = h.updates.lock().unwrap();
+            // Not a cancelled download, nor an installer refused for its release.
+            if state["download_id"] == id && !error.is::<InstallerRejected>() {
+                state["partial"] = json!({
+                    "path": path,
+                    "url": candidate.url,
+                    "size": candidate.size,
+                    "digest": candidate.digest,
+                });
+                false
+            } else {
+                true
+            }
+        };
+        if should_remove {
+            let _ = tokio::task::spawn_blocking(move || remove_download(&directory)).await;
         }
     }
     result

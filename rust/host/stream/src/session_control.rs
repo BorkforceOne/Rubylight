@@ -384,7 +384,7 @@ impl Host {
     /// Follow the host between launches and teardowns: a stream starts or
     /// ends, a launch is never joined, the game exits. Every housekeeping
     /// tick.
-    pub fn session_tick(&self) {
+    pub fn session_tick(self: &std::sync::Arc<Self>) {
         self.with_session(|_, _, _| ());
         // A teardown that outlives TEARDOWN_MAX_AGE is wedged: forget its
         // registry entry (its stream thread's own removal then no-ops)
@@ -402,31 +402,20 @@ impl Host {
         let stuck =
             locked(&self.sessions).reap_stuck_teardown(TEARDOWN_MAX_AGE, std::time::Instant::now());
         if !stuck.is_empty() {
-            let now_app = locked(&self.current_app).as_ref().map(app_identity);
-            let claimed_by_live = before.as_ref().is_some_and(|(app_id, owner, _)| {
-                let sessions = locked(&self.sessions);
-                sessions.active.values().any(|s| {
-                    !s.stopping() && s.launch.app_id == *app_id && &s.launch.client.uuid == owner
-                }) || sessions
-                    .pending
-                    .values()
-                    .any(|p| p.live() && p.app_id == *app_id && &p.client.uuid == owner)
-            });
-            if before != now_app {
-                tracing::warn!(
-                    sessions = %stuck.join(","),
-                    "wedged stream teardown reaped, but the running app changed before it could be stopped; leaving the new app alone"
+            // Stop the wedged app on a dedicated worker locking `launch_transition`
+            // so housekeeping ticks (`spawn_session_tick`) never stall up to 20+ s
+            // waiting on `stop_app_if` or contend unsynchronized against `/launch`.
+            let h = self.clone();
+            let sessions = stuck.join(",");
+            if let Err(error) = std::thread::Builder::new()
+                .name("wedged-teardown-reap".into())
+                .spawn(move || h.stop_reaped_teardown(stuck, before))
+            {
+                tracing::error!(
+                    %error,
+                    sessions = %sessions,
+                    "wedged teardown reaper thread could not start"
                 );
-            } else if claimed_by_live {
-                tracing::warn!(
-                    sessions = %stuck.join(","),
-                    "wedged stream teardown reaped, but the running app belongs to a live session; leaving it alone"
-                );
-            } else {
-                // Guarded: stop_app rechecks this identity where it takes
-                // the app, after its settle, so a launch that replaced the
-                // app meanwhile is not stopped either.
-                self.stop_app_if(crate::state::AppStop::TeardownWedged, before.clone());
             }
         }
         crate::quick_suspend::tick(self);
@@ -444,6 +433,49 @@ impl Host {
                     now,
                 );
             }
+        }
+    }
+
+    /// Finish reaping a wedged stream teardown under `launch_transition` so a
+    /// concurrent `/launch` or `/resume` that replaced or claimed the running
+    /// app is never torn down beneath it.
+    fn stop_reaped_teardown(&self, stuck: Vec<String>, before: Option<crate::state::AppIdentity>) {
+        let _transition = locked(&self.launch_transition);
+        if self.stop.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let now_app = locked(&self.current_app).as_ref().map(app_identity);
+        let claimed_by_live = match &before {
+            Some((app_id, owner, _)) => {
+                let sessions = locked(&self.sessions);
+                sessions.active.values().any(|s| {
+                    !s.stopping() && s.launch.app_id == *app_id && &s.launch.client.uuid == owner
+                }) || sessions
+                    .pending
+                    .values()
+                    .any(|p| p.live() && p.app_id == *app_id && &p.client.uuid == owner)
+            }
+            None => {
+                let sessions = locked(&self.sessions);
+                sessions.active.values().any(|s| !s.stopping())
+                    || sessions.pending.values().any(|p| p.live())
+            }
+        };
+        if before != now_app {
+            tracing::warn!(
+                sessions = %stuck.join(","),
+                "wedged stream teardown reaped, but the running app changed before it could be stopped; leaving the new app alone"
+            );
+        } else if claimed_by_live {
+            tracing::warn!(
+                sessions = %stuck.join(","),
+                "wedged stream teardown reaped, but the running app belongs to a live session; leaving it alone"
+            );
+        } else {
+            // Guarded: stop_app rechecks this identity where it takes
+            // the app, after its settle, so a launch that replaced the
+            // app meanwhile is not stopped either.
+            self.stop_app_if(crate::state::AppStop::TeardownWedged, before);
         }
     }
 
@@ -844,3 +876,86 @@ impl Drop for LaunchSession<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod wedged_reap_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use std::time::Instant;
+
+    fn seed_app(f: &Fixture, owner: &str, generation: &str) {
+        let app = f.host.apps.read().unwrap()[0].clone();
+        let mut running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        running.owner = owner.into();
+        running.generation = generation.into();
+        *f.host.current_app.lock().unwrap() = Some(running);
+        *f.host.app_audio.lock().unwrap() = Some(std::sync::Arc::new(
+            butterpollo_win_io::audio_route::Route::detached(&f.host.directory),
+        ));
+    }
+
+    #[test]
+    fn session_tick_does_not_block_on_launch_transition_and_leaves_resumed_app_alone() {
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        seed_app(&f, &client.uuid, "gen-1");
+        let stale_teardown = Instant::now() - TEARDOWN_MAX_AGE - Duration::from_secs(1);
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .teardown
+            .insert("wedged-1".into(), stale_teardown);
+
+        // Concurrent `/launch` or `/resume` holds `launch_transition` before inserting `pending`.
+        let transition = f.host.launch_transition.lock().unwrap();
+        let started = Instant::now();
+        f.host.session_tick();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "session_tick must not block waiting on launch_transition or stop_app_if"
+        );
+        assert!(f.host.sessions.lock().unwrap().teardown.is_empty());
+
+        // The launch resumes the same running app and registers its live pending launch.
+        let pending = f.launch(client, Role::Stream);
+        let id = pending.id.clone();
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .pending
+            .insert(id.clone(), pending);
+        drop(transition);
+
+        // Give the reaper worker time to run once `launch_transition` is released;
+        // verify it leaves the resumed app and its audio route intact.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(f.host.current_app.lock().unwrap().is_some());
+        assert!(f.host.app_audio.lock().unwrap().is_some());
+        f.host.sessions.lock().unwrap().pending.remove(&id);
+    }
+
+    #[test]
+    fn wedged_reaper_stops_orphaned_app_once_launch_transition_is_free() {
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        seed_app(&f, &client.uuid, "gen-1");
+        let stale_teardown = Instant::now() - TEARDOWN_MAX_AGE - Duration::from_secs(1);
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .teardown
+            .insert("wedged-2".into(), stale_teardown);
+
+        f.host.session_tick();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while f.host.current_app.lock().unwrap().is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(f.host.current_app.lock().unwrap().is_none());
+        assert!(f.host.app_audio.lock().unwrap().is_none());
+    }
+}

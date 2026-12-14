@@ -369,93 +369,104 @@ async fn do_pair_peer(
     } else {
         bail!("unknown pairing phase")
     };
-    let mut pairings = h.pairings.lock().unwrap();
-    pairings.expire();
-    let p = pairings
-        .sessions
-        .get_mut(&id)
-        .context("no pending pairing")?;
-    if p.peer.is_some_and(|started| started != peer) {
-        bail!("this pairing was started from another address");
-    }
-    let result = (|| -> Result<Vec<(String, String)>> {
-        match &step {
-            Step::Challenge(challenge) => {
-                let response = p.client_challenge(&h.identity, challenge)?;
-                Ok(vec![
-                    ("paired".into(), "1".into()),
-                    ("challengeresponse".into(), hex::encode(response)),
-                ])
-            }
-            Step::Response(response) => {
-                let response = p.server_response(&h.identity, response)?;
-                Ok(vec![
-                    ("paired".into(), "1".into()),
-                    ("pairingsecret".into(), hex::encode(response)),
-                ])
-            }
-            Step::Secret(secret) if p.invite.is_some() => {
-                p.finish(secret)?;
-                finish_invite(&h, p, peer)
-            }
-            Step::Secret(secret) => {
-                p.finish(secret)?;
-                let mut state = h.paired.write().unwrap();
-                let perm = state.paired_device_permission(p.permission);
-                let extra = state.paired_device_extra(perm, p.permission);
-                let crate::pairing_approvals::Granted {
-                    perm,
-                    extra,
-                    approver,
-                } = crate::pairing_approvals::capped(&state, p.approver.as_deref(), perm, extra)?;
-                let uuid = uuid::Uuid::new_v4().to_string();
-                state
-                    .add(
-                        &h.paired_path,
-                        Client {
-                            name: p.name.clone(),
-                            cert: p.certificate.clone(),
-                            uuid: uuid.clone(),
-                            perm,
-                            enabled: true,
-                            extra,
-                        },
-                    )
-                    .map_err(|error| {
-                        // Moonlight hears only the generic words below.
-                        tracing::error!(error = %format!("{error:#}"), "a Moonlight device could not be saved");
-                        error.context(crate::pairing_approvals::NotSaved)
-                    })?;
-                drop(state);
-                tracing::info!(client=%p.name,"Client paired and saved");
-                let mut paired = serde_json::json!({"device": crate::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
-                if let Some(approver) = &approver {
-                    crate::pairing_approvals::paired(&h, &id, approver, &p.name, peer);
-                    paired["approved_by"] = crate::webhooks::device(&approver.uuid, &approver.name);
-                } else {
-                    crate::pairing_approvals::paired_by_owner(&h, peer);
+    tokio::task::spawn_blocking(move || -> Result<Vec<(String, String)>> {
+        let mut pairings = h.pairings.lock().unwrap();
+        pairings.expire();
+        let p = pairings
+            .sessions
+            .get_mut(&id)
+            .context("no pending pairing")?;
+        if p.peer.is_some_and(|started| started != peer) {
+            bail!("this pairing was started from another address");
+        }
+        let result = (|| -> Result<Vec<(String, String)>> {
+            match &step {
+                Step::Challenge(challenge) => {
+                    let response = p.client_challenge(&h.identity, challenge)?;
+                    Ok(vec![
+                        ("paired".into(), "1".into()),
+                        ("challengeresponse".into(), hex::encode(response)),
+                    ])
                 }
-                h.webhook("pairing.paired", paired);
-                Ok(vec![("paired".into(), "1".into())])
+                Step::Response(response) => {
+                    let response = p.server_response(&h.identity, response)?;
+                    Ok(vec![
+                        ("paired".into(), "1".into()),
+                        ("pairingsecret".into(), hex::encode(response)),
+                    ])
+                }
+                Step::Secret(secret) if p.invite.is_some() => {
+                    p.finish(secret)?;
+                    finish_invite(&h, p, peer)
+                }
+                Step::Secret(secret) => {
+                    p.finish(secret)?;
+                    let mut state = h.paired.write().unwrap();
+                    let perm = state.paired_device_permission(p.permission);
+                    let extra = state.paired_device_extra(perm, p.permission);
+                    let crate::pairing_approvals::Granted {
+                        perm,
+                        extra,
+                        approver,
+                    } = crate::pairing_approvals::capped(
+                        &state,
+                        p.approver.as_deref(),
+                        perm,
+                        extra,
+                    )?;
+                    let uuid = uuid::Uuid::new_v4().to_string();
+                    state
+                        .add(
+                            &h.paired_path,
+                            Client {
+                                name: p.name.clone(),
+                                cert: p.certificate.clone(),
+                                uuid: uuid.clone(),
+                                perm,
+                                enabled: true,
+                                extra,
+                            },
+                        )
+                        .map_err(|error| {
+                            // Moonlight hears only the generic words below.
+                            tracing::error!(error = %format!("{error:#}"), "a Moonlight device could not be saved");
+                            error.context(crate::pairing_approvals::NotSaved)
+                        })?;
+                    drop(state);
+                    tracing::info!(client=%p.name,"Client paired and saved");
+                    let mut paired = serde_json::json!({"device": crate::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
+                    if let Some(approver) = &approver {
+                        crate::pairing_approvals::paired(&h, &id, approver, &p.name, peer);
+                        paired["approved_by"] =
+                            crate::webhooks::device(&approver.uuid, &approver.name);
+                    } else {
+                        crate::pairing_approvals::paired_by_owner(&h, peer);
+                    }
+                    h.webhook("pairing.paired", paired);
+                    Ok(vec![("paired".into(), "1".into())])
+                }
+            }
+        })();
+        if result.is_err() || matches!(step, Step::Secret(_)) {
+            pairings.sessions.remove(&id);
+        }
+        if let Err(error) = &result {
+            if let Some(revoked) = error.downcast_ref::<crate::pairing_approvals::ApproverRevoked>()
+            {
+                crate::pairing_approvals::approver_revoked(&h, &id, revoked.missing);
+            } else if error.is::<crate::pairing_approvals::NotSaved>() {
+                crate::pairing_approvals::not_saved(&h, &id);
+            } else {
+                // Any other step that fails still counts, malformed ones too: the PIN can
+                // be worked out from an earlier reply, so a device must not choose to fail
+                // in a way that costs it nothing.
+                crate::pairing_approvals::failed(&h, &id);
             }
         }
-    })();
-    if result.is_err() || matches!(step, Step::Secret(_)) {
-        pairings.sessions.remove(&id);
-    }
-    if let Err(error) = &result {
-        if let Some(revoked) = error.downcast_ref::<crate::pairing_approvals::ApproverRevoked>() {
-            crate::pairing_approvals::approver_revoked(&h, &id, revoked.missing);
-        } else if error.is::<crate::pairing_approvals::NotSaved>() {
-            crate::pairing_approvals::not_saved(&h, &id);
-        } else {
-            // Any other step that fails still counts, malformed ones too: the PIN can
-            // be worked out from an earlier reply, so a device must not choose to fail
-            // in a way that costs it nothing.
-            crate::pairing_approvals::failed(&h, &id);
-        }
-    }
-    result
+        result
+    })
+    .await
+    .context("pairing step stopped")?
 }
 
 /// The end of a pairing that answered an invite: the invite is spent, and the device is paired as
@@ -564,15 +575,20 @@ pub(super) async fn unpair(
         return xml(200, &[("unpaired", "0".into())], None);
     };
     // From either of its screens, the device goes, with both screens' streams.
-    let device = butterpollo_session::state::device_uuid(&client.uuid);
-    let removed = h.unpair_with_network_history(Some(device));
-    if let Err(e) = removed {
-        return xml(500, &[("unpaired", "0".into())], Some(e.to_string()));
+    let device = butterpollo_session::state::device_uuid(&client.uuid).to_owned();
+    let outcome = tokio::task::spawn_blocking(move || {
+        h.unpair_with_network_history(Some(&device))?;
+        end_device(&h, &device);
+        h.notify_webrtc_clients_changed();
+        release_device(&h, &device);
+        Ok::<_, anyhow::Error>(())
+    })
+    .await;
+    match outcome {
+        Ok(Ok(())) => xml(200, &[("unpaired", "1".into())], None),
+        Ok(Err(e)) => xml(500, &[("unpaired", "0".into())], Some(e.to_string())),
+        Err(e) => xml(500, &[("unpaired", "0".into())], Some(e.to_string())),
     }
-    end_device(&h, device);
-    h.notify_webrtc_clients_changed();
-    release_device(&h, device);
-    xml(200, &[("unpaired", "1".into())], None)
 }
 
 #[cfg(test)]

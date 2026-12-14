@@ -106,53 +106,58 @@ pub fn trigger_update(h: &Shared, tell: bool) {
             )
         }
         .await;
-        let mut state = h.updates.lock().unwrap();
-        record_check(&mut state, &result);
-        match result {
-            Ok(releases) => {
-                let current = env!("CARGO_PKG_VERSION");
-                let latest = releases
-                    .iter()
-                    .filter_map(|r| r["tag_name"].as_str())
-                    .filter(|tag| newer(tag, current))
-                    .max_by(|a, b| {
-                        if newer(a, b) {
-                            std::cmp::Ordering::Greater
-                        } else if newer(b, a) {
-                            std::cmp::Ordering::Less
-                        } else {
-                            std::cmp::Ordering::Equal
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut state = h.updates.lock().unwrap();
+            record_check(&mut state, &result);
+            match result {
+                Ok(releases) => {
+                    let current = env!("CARGO_PKG_VERSION");
+                    let latest = releases
+                        .iter()
+                        .filter_map(|r| r["tag_name"].as_str())
+                        .filter(|tag| newer(tag, current))
+                        .max_by(|a, b| {
+                            if newer(a, b) {
+                                std::cmp::Ordering::Greater
+                            } else if newer(b, a) {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Equal
+                            }
+                        })
+                        .map(str::to_owned);
+                    state["current_version"] = json!(current);
+                    state["update_available"] = json!(latest.is_some());
+                    state["latest_version"] = json!(latest);
+                    state["releases"] = json!(releases);
+                    drop(state);
+                    crate::updater::remember_check(&h);
+                    tracing::info!(current, latest = ?latest, "release check succeeded");
+                    if let Some(latest) = latest {
+                        if !announce(&h, &latest) && tell {
+                            notify_update(&latest);
                         }
-                    })
-                    .map(str::to_owned);
-                state["current_version"] = json!(current);
-                state["update_available"] = json!(latest.is_some());
-                state["latest_version"] = json!(latest);
-                state["releases"] = json!(releases);
-                drop(state);
-                crate::updater::remember_check(&h);
-                tracing::info!(current, latest = ?latest, "release check succeeded");
-                if let Some(latest) = latest {
-                    if !announce(&h, &latest) && tell {
-                        notify_update(&latest);
+                        let automatic = h.config.read().unwrap().updates()
+                            == butterpollo_config::config::UpdatesMode::Install;
+                        if automatic
+                            && let Err(error) = crate::updater::queue(&h, true, false, None)
+                        {
+                            tracing::warn!(error = %format!("{error:#}"), "automatic update could not be queued");
+                        }
                     }
-                    let automatic = h.config.read().unwrap().updates()
-                        == butterpollo_config::config::UpdatesMode::Install;
-                    if automatic && let Err(error) = crate::updater::queue(&h, true, false, None) {
-                        tracing::warn!(error = %format!("{error:#}"), "automatic update could not be queued");
+                }
+                Err(error) => {
+                    tracing::warn!(error = %format!("{error:#}"), "release check failed");
+                    if tell {
+                        butterpollo_win_io::tray::notify(
+                            "Update check failed",
+                            "GitHub could not be reached. See Maintenance in the console.",
+                        );
                     }
                 }
             }
-            Err(error) => {
-                tracing::warn!(error = %format!("{error:#}"), "release check failed");
-                if tell {
-                    butterpollo_win_io::tray::notify(
-                        "Update check failed",
-                        "GitHub could not be reached. See Maintenance in the console.",
-                    );
-                }
-            }
-        }
+        })
+        .await;
     });
 }
 /// Note the outcome of a release check in the update state.

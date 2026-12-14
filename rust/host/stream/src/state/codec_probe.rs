@@ -478,16 +478,39 @@ impl Host {
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
         let mut retry_pyrowave = None;
         if !self.stop.load(std::sync::atomic::Ordering::Acquire) {
-            let result = if busy() {
-                Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
-            } else {
-                crate::win_bridge::probe_pyrowave(config, &busy)
-            };
-            let (optional, retry) = pyrowave_pass(result, pyrowave, flags & STANDARD_CODECS != 0);
+            let (optional, retry) = self.pass_pyrowave_probe(
+                config,
+                pyrowave,
+                flags & STANDARD_CODECS != 0,
+                crate::win_bridge::probe_pyrowave,
+            );
             flags |= optional;
             retry_pyrowave = retry;
         }
         Ok(Some((flags, first_error, retry_pyrowave)))
+    }
+
+    /// Run the optional PyroWave probe after standard codecs publish, serialized
+    /// behind [`Self::optional_probe`] and yielding unconditionally to any active
+    /// or pending stream even on the initial startup pass.
+    pub(super) fn pass_pyrowave_probe(
+        &self,
+        config: &Config,
+        pyrowave: u32,
+        standard: bool,
+        probe: PyroWaveProbe,
+    ) -> (u32, Option<Duration>) {
+        let _probe = self.optional_probe.lock().unwrap();
+        if self.stop.load(std::sync::atomic::Ordering::Acquire) {
+            return (pyrowave, None);
+        }
+        let streaming = || !self.sessions.lock().unwrap().idle();
+        let result = if streaming() {
+            Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
+        } else {
+            probe(config, &streaming)
+        };
+        pyrowave_pass(result, pyrowave, standard)
     }
 
     /// Say why each missing codec is missing, once per pass: a log line per
@@ -653,5 +676,70 @@ impl Host {
             delay = (delay * 2).min(Duration::from_secs(60));
         }
         attempts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+    use butterpollo_win_graphics::codec_probe::Interrupted;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    fn pass_pyrowave_probe_defers_when_session_is_not_idle_and_yields_mid_probe() {
+        static CALLS: AtomicU32 = AtomicU32::new(0);
+        fn probe(_: &Config, stop: &dyn Fn() -> bool) -> Result<u32> {
+            CALLS.fetch_add(1, Ordering::AcqRel);
+            if stop() {
+                return Err(Interrupted.into());
+            }
+            Ok(PYROWAVE)
+        }
+
+        let f = Fixture::new();
+        let config = f.host.config.read().unwrap().clone();
+        let client = f.client(u32::MAX);
+        let session = f.session(client, Role::Stream);
+
+        let (flags, retry) = f.host.pass_pyrowave_probe(&config, 0, true, probe);
+        assert_eq!((flags, retry), (0, Some(Duration::from_secs(5))));
+        assert_eq!(CALLS.load(Ordering::Acquire), 0);
+
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .remove(&session.launch.id);
+        let (flags, retry) = f.host.pass_pyrowave_probe(&config, 0, true, probe);
+        assert_eq!((flags, retry), (PYROWAVE, None));
+        assert_eq!(CALLS.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn pass_pyrowave_probe_serializes_with_optional_probe_mutex() {
+        static ENTERED: AtomicBool = AtomicBool::new(false);
+        fn probe(_: &Config, _: &dyn Fn() -> bool) -> Result<u32> {
+            ENTERED.store(true, Ordering::Release);
+            Ok(PYROWAVE)
+        }
+
+        let f = Fixture::new();
+        let config = f.host.config.read().unwrap().clone();
+        let guard = f.host.optional_probe.lock().unwrap();
+        let host = f.host.clone();
+        let worker = std::thread::spawn(move || host.pass_pyrowave_probe(&config, 0, true, probe));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !ENTERED.load(Ordering::Acquire),
+            "PyroWave pass probe must wait on optional_probe"
+        );
+        drop(guard);
+        assert_eq!(worker.join().unwrap(), (PYROWAVE, None));
+        assert!(ENTERED.load(Ordering::Acquire));
     }
 }

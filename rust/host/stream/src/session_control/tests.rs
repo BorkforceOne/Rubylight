@@ -23,7 +23,7 @@ impl Setup {
         *fixture.host.config.write().unwrap() = Config::parse(settings).unwrap();
         Self { fixture, client }
     }
-    fn host(&self) -> &Host {
+    fn host(&self) -> &crate::state::Shared {
         &self.fixture.host
     }
     fn uuid(&self) -> &str {

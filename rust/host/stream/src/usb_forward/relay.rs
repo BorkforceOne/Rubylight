@@ -56,6 +56,23 @@ impl UsbForwarding {
     where
         T: AsyncRead + AsyncWrite + Unpin + Send,
     {
+        struct RelayGuard<'a> {
+            forwarding: &'a UsbForwarding,
+            id: u64,
+            settled: bool,
+        }
+        impl Drop for RelayGuard<'_> {
+            fn drop(&mut self) {
+                if !self.settled {
+                    self.forwarding.cancel_unsettled(self.id);
+                }
+            }
+        }
+        let mut guard = RelayGuard {
+            forwarding: self,
+            id: opened.id,
+            settled: false,
+        };
         let vhci = self.vhci();
         let busid = opened.device.busid.clone();
         let (mut driver, tcp_port, port) = match open(vhci.clone(), &mut tunnel, &opened).await {
@@ -66,8 +83,10 @@ impl UsbForwarding {
             }) => (driver, tcp_port, port),
             Ok(OpenOutcome::Stopped { tcp_port, port }) => {
                 if let Err(error) = unplug_blocking(vhci, port, tcp_port, busid).await {
+                    guard.settled = true;
                     return self.stuck(&opened, port, tcp_port, error, Vec::new());
                 }
+                guard.settled = true;
                 return self.finish(&opened, Vec::new());
             }
             Err(failed) => {
@@ -77,8 +96,10 @@ impl UsbForwarding {
                 if let Some(tcp_port) = failed.tcp_port
                     && let Err(error) = unplug_blocking(vhci, failed.port, tcp_port, busid).await
                 {
+                    guard.settled = true;
                     return self.stuck(&opened, failed.port, tcp_port, error, notice);
                 }
+                guard.settled = true;
                 return self.finish(&opened, notice);
             }
         };
@@ -107,6 +128,7 @@ impl UsbForwarding {
                 UsbState::Failed,
                 UsbReason::Driver,
             )];
+            guard.settled = true;
             return self.stuck(&opened, held, tcp_port, error, natural);
         }
         let natural = match outcome {
@@ -144,6 +166,7 @@ impl UsbForwarding {
                 )]
             }
         };
+        guard.settled = true;
         self.finish(&opened, natural);
     }
 }

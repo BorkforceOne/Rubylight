@@ -231,13 +231,6 @@ pub fn run() -> Result<()> {
     if args.capture_smoke {
         return smoke(&args);
     }
-    let assets = args.assets.clone().unwrap_or_else(|| {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("assets/web")
-    });
     if let Some(creds) = &args.creds {
         // The service's profile, unless another one is named.
         let directory = match args.config_dir.clone() {
@@ -251,14 +244,20 @@ pub fn run() -> Result<()> {
                 }
             }
         };
-        let saved_dir =
-            reset_credentials(directory, assets, args.port, creds[0].clone(), &creds[1])?;
+        let saved_dir = reset_credentials(directory, creds[0].clone(), &creds[1])?;
         println!(
             "Saved the web console sign-in in {}. Sign in with it now; a running Rubylight takes it up without a restart.",
             saved_dir.display()
         );
         return Ok(());
     }
+    let assets = args.assets.clone().unwrap_or_else(|| {
+        std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("assets/web")
+    });
     let workers = tokio_worker_threads(
         std::thread::available_parallelism()
             .map(std::num::NonZeroUsize::get)
@@ -280,21 +279,10 @@ fn tokio_worker_threads(available: usize) -> usize {
     available.clamp(2, 4)
 }
 
-fn reset_credentials(
-    directory: PathBuf,
-    assets: PathBuf,
-    port: Option<u16>,
-    username: String,
-    password: &str,
-) -> Result<PathBuf> {
-    let h = state::Host::load(directory, assets, port)?;
-    let credentials = butterpollo_session::state::Credentials::new(username, password)?;
-    // As with a password change in the console, signed-in browsers and API
-    // tokens sign in again: a token is bound only to the username.
-    h.revoke_sign_ins()?;
-    h.save_credentials(&credentials)
+fn reset_credentials(directory: PathBuf, username: String, password: &str) -> Result<PathBuf> {
+    state::Host::reset_credentials_in_profile(&directory, username, password)
         .context("saving the credentials (an installed host needs an administrator)")?;
-    Ok(h.directory.clone())
+    Ok(directory)
 }
 
 fn smoke(args: &Args) -> Result<()> {
@@ -335,14 +323,7 @@ mod tests {
 
         let dir = fixture.host.directory.clone();
         let assets = fixture.host.assets.clone();
-        super::reset_credentials(
-            dir.clone(),
-            assets.clone(),
-            None,
-            "admin".into(),
-            "newpassword",
-        )
-        .unwrap();
+        super::reset_credentials(dir.clone(), "admin".into(), "newpassword").unwrap();
 
         let reloaded = butterpollo_stream::state::Host::load(dir, assets, None).unwrap();
         let creds = reloaded.credentials.read().unwrap();
@@ -352,6 +333,71 @@ mod tests {
         let aliases = reloaded.aliases.lock().unwrap();
         assert_eq!(aliases["root"]["session_tokens"], serde_json::json!([]));
         assert_eq!(aliases["root"]["api_tokens"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn cli_creds_reset_skips_host_load_recovery_and_live_file_rewrites() {
+        let dir =
+            std::env::temp_dir().join(format!("butterpollo-creds-hsc01-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let conf = dir.join("sunshine.conf");
+        let conf_bytes = b"credentials_file = creds.json\nmin_threads = 2\n";
+        std::fs::write(&conf, conf_bytes).unwrap();
+
+        let paired = dir.join("sunshine_state.json");
+        let paired_bytes = br#"{"root":{"uniqueid":"keep-me","named_devices":[]}}"#;
+        std::fs::write(&paired, paired_bytes).unwrap();
+
+        let aliases_path = dir.join("vibeshine_state.json");
+        let seeded_aliases = serde_json::json!({
+            "root": {
+                "keep_marker": "preserved",
+                "session_tokens": [{"hash": "session-1", "username": "admin"}],
+                "api_tokens": [{"hash": "token-1", "username": "admin", "scopes": []}],
+            }
+        });
+        butterpollo_session::state::write_json(&aliases_path, &seeded_aliases).unwrap();
+
+        let big_picture = dir.join(butterpollo_session::steam_big_picture::JOURNAL_FILE);
+        std::fs::write(&big_picture, br#"{"app_id":42}"#).unwrap();
+
+        let party_journal = butterpollo_win_io::audio_party_route::journal_path(&dir);
+        std::fs::write(&party_journal, b"party-journal").unwrap();
+
+        let curtain_journal = dir.join(butterpollo_session::privacy_curtain::JOURNAL_FILE);
+        std::fs::write(&curtain_journal, b"curtain-journal").unwrap();
+
+        let staged_dir = dir.join(butterpollo_session::settings_backup::BACKUPS);
+        std::fs::create_dir_all(&staged_dir).unwrap();
+        let staged = staged_dir.join(butterpollo_session::settings_backup::STAGED);
+        std::fs::write(&staged, b"staged-backup").unwrap();
+
+        super::reset_credentials(dir.clone(), "admin".into(), "newpassword").unwrap();
+
+        let creds = butterpollo_session::state::Credentials::load(&dir.join("creds.json"))
+            .unwrap()
+            .expect("saved credentials");
+        assert!(creds.verifies("admin", "newpassword"));
+
+        let aliases_after =
+            butterpollo_session::state::load_json(&aliases_path, serde_json::Value::Null).unwrap();
+        assert_eq!(
+            aliases_after["root"]["session_tokens"],
+            serde_json::json!([])
+        );
+        assert_eq!(aliases_after["root"]["api_tokens"], serde_json::json!([]));
+        assert_eq!(aliases_after["root"]["keep_marker"], "preserved");
+
+        assert_eq!(std::fs::read(&conf).unwrap(), conf_bytes);
+        assert_eq!(std::fs::read(&paired).unwrap(), paired_bytes);
+        assert!(!dir.join("apps.json").exists());
+        assert_eq!(std::fs::read(&big_picture).unwrap(), br#"{"app_id":42}"#);
+        assert_eq!(std::fs::read(&party_journal).unwrap(), b"party-journal");
+        assert_eq!(std::fs::read(&curtain_journal).unwrap(), b"curtain-journal");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"staged-backup");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

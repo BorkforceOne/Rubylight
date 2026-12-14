@@ -735,6 +735,15 @@ async fn run_logged(
         move || resetting.session_shutdown(),
     )
     .await;
+    // Wait for any USB/IP detach relays woken by `h.usb.disable()` (or started right
+    // before HTTP listeners aborted) to unplug from `usbip-win2` before the Tokio
+    // runtime drops.
+    h.usb.disable();
+    if !h.usb.wait_drained(left(Duration::from_secs(6))).await {
+        tracing::warn!(
+            "USB forwarding devices had not finished detaching when the host's shutdown wait ran out"
+        );
+    }
     // Whatever a session changed goes back before the host exits; the restore thread has had the
     // work since the start of the shutdown. The wait is blocking, so it leaves the async executor.
     // It is shorter than the worker's 150 s limit on one driver call: a restore still stuck
