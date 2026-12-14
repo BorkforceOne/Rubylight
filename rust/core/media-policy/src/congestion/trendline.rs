@@ -262,6 +262,10 @@ impl Trendline {
                 self.time_over = 0.;
                 self.overuse_count = 0;
                 self.usage = Usage::Overusing;
+            } else {
+                // Edge-triggered: while delay is draining (`trend < previous_trend`) or waiting
+                // for the next confirmation window, do not keep `Overusing` sticky.
+                self.usage = Usage::Normal;
             }
         } else if self.modified < -self.threshold {
             self.time_over = -1.;

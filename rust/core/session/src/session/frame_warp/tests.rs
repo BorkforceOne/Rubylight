@@ -333,3 +333,45 @@ fn the_pointer_is_queued_only_when_it_changes() {
         assert_eq!(lock(&warp.inbox).len(), 1);
     });
 }
+
+#[test]
+fn on_thumbnail_learns_model_via_staged_off_lock_fit_job() {
+    let (epoch, warp) = state();
+    assert_eq!(warp.on_request(&request(true, None, 0)), Some(true));
+    let _ = warp.take_outgoing();
+
+    let h = thumbnail_height((1920, 1080));
+    let mut measurer = Measurer::default();
+    let lag_us = 40_000u64;
+    let gain = 0.4f32;
+    let mut ox = 0.0f32;
+    let mut history: Vec<(u64, i16)> = Vec::new();
+    let mut applied_idx = 0usize;
+
+    for step in 0..80u64 {
+        let t_us = step * 16_667;
+        let dx = if (step / 6).is_multiple_of(2) {
+            8i16
+        } else {
+            -6i16
+        };
+        let input_at = epoch + Duration::from_micros(t_us + 2_000);
+        warp.on_mouse(dx, 0, input_at);
+        history.push((t_us + 2_000, dx));
+
+        let cap_us = t_us + 10_000;
+        while applied_idx < history.len() && history[applied_idx].0 <= cap_us.saturating_sub(lag_us)
+        {
+            ox -= f32::from(history[applied_idx].1) * gain;
+            applied_idx += 1;
+        }
+        let thumb = scene(256, h, ox, 0.0, cap_us);
+        let _learned = warp.on_thumbnail(&mut measurer, thumb, cap_us);
+        if let Some(m) = warp.take_outgoing().model
+            && Model::decode(&m).is_some_and(|m| m.mouse_locked)
+        {
+            return;
+        }
+    }
+    panic!("on_thumbnail with stage_measured + FitJob failed to lock mouse");
+}

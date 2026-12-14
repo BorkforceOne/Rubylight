@@ -243,8 +243,7 @@ fn startup_can_prime_a_driver_that_needs_four_inputs() {
 fn preanalysis_keeps_its_lookahead_even_if_output_temporarily_drains() {
     for depth in 1..AMF_SURFACE_LIMIT {
         let mut queue = AmfBacklog::new(Some(depth));
-        // Priming stops at four inputs whatever the driver's lookahead depth.
-        assert_eq!(queue.limit(), 4);
+        assert_eq!(queue.limit(), (depth + 1).clamp(4, AMF_SURFACE_LIMIT));
         for _ in 0..=depth {
             queue.submitted();
         }
@@ -449,5 +448,67 @@ fn a_still_desktop_cannot_keep_a_stalled_encoder_out_of_recovery() {
     assert_eq!(
         backpressure(encoding, 0, DEFAULT_LIMIT),
         Backpressure::Encoder
+    );
+}
+
+#[test]
+fn preanalysis_lookahead_four_to_seven_primes_without_startup_starvation() {
+    for depth in 4..AMF_SURFACE_LIMIT {
+        let mut queue = AmfBacklog::new(Some(depth));
+        assert_eq!(queue.limit(), depth + 1);
+        for pending in 0..=depth {
+            assert_eq!(
+                backpressure(pending, 0, queue.limit()),
+                Backpressure::None,
+                "depth {depth} starved at pending {pending}"
+            );
+            queue.submitted();
+        }
+        assert_eq!(
+            backpressure(depth + 1, 0, queue.limit()),
+            Backpressure::Encoder
+        );
+        complete(&mut queue);
+        assert_eq!(queue.limit(), depth + 1);
+    }
+}
+
+#[test]
+fn fast_loading_frame_service_time_decays_out_of_rolling_window() {
+    let now = Instant::now();
+    let mut queue = AmfBacklog::new(Some(0)).with_output_thread(true);
+    // Steady 5 ms encode, 1 ms prep -> 3.5 ms overlap lead.
+    queue.submitted_at(now);
+    queue.completed(now, Duration::from_millis(5), Duration::from_millis(1));
+    assert_eq!(queue.overlap_lead, Some(Duration::from_micros(3_500)));
+
+    // A single 0.5 ms black/loading frame collapses overlap_lead to 0 temporarily.
+    queue.submitted_at(now);
+    queue.completed(now, Duration::from_micros(500), Duration::from_millis(1));
+    assert_eq!(queue.overlap_lead, Some(Duration::ZERO));
+    assert_eq!(queue.admission_limit(now), 2);
+
+    // One slow spike does not move the window min.
+    queue.submitted_at(now);
+    queue.completed(now, Duration::from_millis(15), Duration::from_millis(1));
+    assert_eq!(queue.overlap_lead, Some(Duration::ZERO));
+
+    // Once SERVICE_WINDOW steady 5 ms frames complete, the loading frame ages out
+    // and timed overlap recovers instead of double-queuing for the whole session.
+    for i in 0..SERVICE_WINDOW {
+        let t = now + Duration::from_millis(16 * (i as u64 + 1));
+        queue.submitted_at(t);
+        queue.completed(t, Duration::from_millis(5), Duration::from_millis(1));
+    }
+    assert_eq!(queue.overlap_lead, Some(Duration::from_micros(3_500)));
+    let probe_at = now + Duration::from_secs(2);
+    queue.submitted_at(probe_at);
+    assert_eq!(
+        queue.admission_limit(probe_at + Duration::from_millis(2)),
+        1
+    );
+    assert_eq!(
+        queue.admission_limit(probe_at + Duration::from_millis(4)),
+        2
     );
 }

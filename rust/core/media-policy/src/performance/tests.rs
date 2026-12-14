@@ -270,3 +270,32 @@ fn stamped(start: Instant, stages: [u64; 9]) -> Stamps {
 
 mod stages;
 mod stutter;
+
+#[test]
+fn out_of_order_timestamps_never_panic_in_record_timing_window_or_snapshot() {
+    let mut p = Performance::default();
+    let t0 = Instant::now();
+    let t1 = t0 + Duration::from_millis(50);
+    let t2 = t0 + Duration::from_millis(1200);
+
+    // Later thread acquires the lock and records first (setting bucket = t2 and frames.front = t2).
+    p.record(t2, 2_000, 12_000);
+    // Earlier timestamps arrive afterwards (bucket rollover check + frames pruning check).
+    p.record(t1, 1_500, 10_000);
+    p.record(t0, 1_000, 8_000);
+
+    // Window & snapshot taken with an instant earlier than `frames.front().at`.
+    let window = p.window(t0);
+    assert_eq!(window.frames.len(), 3);
+    let snap = window.snapshot();
+    assert_eq!(snap["sample_frames"], 3);
+    assert_eq!(snap["fps"], 0.0);
+    assert_eq!(snap["bitrate_mbps"], 0.0);
+
+    // Rollover after bucket was reset to t0, followed by another out-of-order stamp.
+    p.record(t2 + Duration::from_millis(100), 2_200, 14_000);
+    p.record(t1, 1_800, 9_000);
+    let latest = p.snapshot(t2 + Duration::from_millis(150));
+    assert!(latest["fps"].as_f64().is_some_and(f64::is_finite));
+    assert!(latest["bitrate_mbps"].as_f64().is_some_and(f64::is_finite));
+}

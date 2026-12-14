@@ -461,3 +461,49 @@ fn audio_wake_fires_when_speaker_or_haptics_frames_are_produced() {
     assert_eq!(pad.take_pcm_at(start).len(), 1);
     assert!(!ready.load(Ordering::Acquire));
 }
+
+#[test]
+fn repeated_identical_audio_output_reports_are_deduplicated() {
+    let mut pad = DualSense::new(0, 2);
+    pad.capabilities(haptics::CAPABILITY);
+    pad.audio(controller_audio::CONTROL, &[1, 1, 2, 0, 7, 0, 0, 0]);
+    // Drain initial capability replay.
+    let _ = pad.take_feedback();
+
+    // DualSense SDK / SDL3 style full 0x02 report with all audio validity bits set.
+    let mut report = [0u8; 48];
+    report[0] = 2;
+    report[1] = 0xF0;
+    report[2] = 0x03;
+    report[5] = 10;
+    report[6] = 20;
+    report[7] = 30;
+    report[8] = 40;
+    report[9] = 50;
+    report[10] = 60;
+
+    // First report emits one 0x5533 control message.
+    assert!(pad.output(3, &report));
+    let first = pad.take_feedback();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, controller_audio::CONTROL);
+    assert_eq!(&first[0].1[4..], &[0xF0, 0x03, 10, 20, 30, 40, 50, 60]);
+
+    // 250 identical reports emit zero messages.
+    for _ in 0..250 {
+        assert!(pad.output(3, &report));
+        assert!(pad.take_feedback().is_empty());
+    }
+
+    // Coalesce multiple audio changes before one take_feedback, then deduplicate again.
+    report[7] = 31;
+    assert!(pad.output(3, &report));
+    report[10] = 61;
+    assert!(pad.output(3, &report));
+    let changed = pad.take_feedback();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, controller_audio::CONTROL);
+    assert_eq!(&changed[0].1[4..], &[0xF0, 0x03, 10, 20, 31, 40, 50, 61]);
+    assert!(pad.output(3, &report));
+    assert!(pad.take_feedback().is_empty());
+}

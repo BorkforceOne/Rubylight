@@ -525,3 +525,108 @@ fn fifteen_seconds_of_stillness_preserves_v2_lock_and_avoids_twitch_gain_jump() 
         "gain exploded after stillness twitch: {final_model:?}"
     );
 }
+
+#[test]
+fn staged_chunks_and_lens_offload_matches_synchronous_learning_for_stick_and_gyro() {
+    let (stick_gain, stick_lag, curve) = (-55.0, 32_000u64, (0.15f32, 1.0f32));
+    let (gyro_gain, gyro_lag) = (-105.0, 44_000u64);
+    let end = 1_600_000u64;
+
+    let stick_hist = stick_flicks(end + 200_000);
+    let axes = GyroAxes {
+        yaw: YawSource::Auto,
+        ..GyroAxes::default()
+    };
+    let mut gyro_hist = GyroHistory::new(Some(0), axes);
+    gyro_turns(end + 200_000, false, &mut |n, k, xyz, t| {
+        gyro_hist.on_motion(n, k, xyz, t);
+    });
+
+    let mut inputs: Vec<(u64, Input)> = stick_states(end + 200_000)
+        .into_iter()
+        .map(|(t, s)| (t, Input::Stick(s)))
+        .collect();
+    inputs.extend(gyro_inputs(end + 200_000, false));
+    inputs.sort_by_key(|(t, _)| *t);
+
+    let offset = |t: u64| {
+        let s = stick_hist.stick_integral(0, t.saturating_sub(stick_lag), curve.0, curve.1);
+        let g = gyro_hist.angle(0, t.saturating_sub(gyro_lag), false);
+        [
+            stick_gain * s[0] + gyro_gain * g[0],
+            stick_gain * s[1] + gyro_gain * g[1],
+        ]
+    };
+
+    let mut sync_stream = Stream::new(request(Some(YawSource::Auto), 0), inputs.clone());
+    sync_stream.run(end, &offset, |_| None);
+
+    // Run identical inputs through `stage_measured` + `fit_job` + `publish_fit` (the production
+    // lock-free worker pattern).
+    let mut staged_host = FrameWarpHost::new(PICTURE);
+    assert_eq!(
+        staged_host.on_request(&request(Some(YawSource::Auto), 0).encode()),
+        Some(true)
+    );
+    let mut next = 0usize;
+    let mut last: Option<(u64, [f64; 2])> = None;
+    let mut t = FIRST_CAPTURE_US;
+    let mut jobs_run = 0usize;
+    while t < end {
+        while let Some(&(at, input)) = inputs.get(next).filter(|(at, _)| *at <= t) {
+            match input {
+                Input::Mouse(dx, dy) => staged_host.on_mouse(dx, dy, at),
+                Input::Stick(stick) => staged_host.on_controller(0, stick, at),
+                Input::Gyro(xyz) => staged_host.on_motion(0, GYRO_KIND, xyz, at),
+            }
+            next += 1;
+        }
+        let cur = offset(rendered(t));
+        if let Some((t0, before)) = last {
+            let moved = [cur[0] - before[0], cur[1] - before[1]];
+            let measured = Measured {
+                size: staged_host.thumbnail,
+                at_us: t,
+                shift: Some((t0, Motion::uniform(moved[0] as f32, moved[1] as f32, 0.9))),
+                resets: staged_host.resets.thumbnail,
+                scene: None,
+            };
+            let locked_before = staged_host.v2().unwrap().locked_fits();
+            assert!(staged_host.stage_measured(&measured, t));
+            // Staging alone never mutates the learners synchronously under the lock.
+            assert_eq!(staged_host.v2().unwrap().locked_fits(), locked_before);
+            if let Some(job) = staged_host.fit_job(t) {
+                let fitted = job.run();
+                staged_host.publish_fit(fitted);
+                jobs_run += 1;
+            }
+        }
+        last = Some((t, cur));
+        let _ = staged_host.take_model();
+        t += FRAME_US;
+    }
+
+    assert!(jobs_run > 0, "staged chunks must drive FitJob runs");
+    let sync_fits = sync_stream.host.v2().unwrap().locked_fits();
+    let staged_fits = staged_host.v2().unwrap().locked_fits();
+    assert!(
+        staged_fits[1].is_some(),
+        "stick failed to lock: {staged_fits:?}"
+    );
+    assert!(
+        staged_fits[2].is_some(),
+        "gyro failed to lock: {staged_fits:?}"
+    );
+    let (sync_s, staged_s) = (sync_fits[1].unwrap(), staged_fits[1].unwrap());
+    let (sync_g, staged_g) = (sync_fits[2].unwrap(), staged_fits[2].unwrap());
+    assert!(
+        (staged_s.gain[0] - sync_s.gain[0]).abs() < 1e-9,
+        "{staged_s:?} vs {sync_s:?}"
+    );
+    assert_eq!(staged_s.lag_us, sync_s.lag_us);
+    assert!(
+        (staged_g.gain[0] - sync_g.gain[0]).abs() < 1e-9,
+        "{staged_g:?} vs {sync_g:?}"
+    );
+    assert_eq!(staged_g.lag_us, sync_g.lag_us);
+}

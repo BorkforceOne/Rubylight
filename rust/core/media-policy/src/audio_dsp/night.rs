@@ -238,13 +238,14 @@ impl Night {
     fn resume(&mut self, from: f32, left: u32) {
         self.state = State::On;
         let total_db = self.compressor_db + self.leveller_db;
-        let share = if total_db == 0. {
-            0.
-        } else {
-            20. * ramp(from, left).log10() / total_db
-        };
-        self.compressor_db *= share;
-        self.leveller_db *= share;
+        let share =
+            if !total_db.is_finite() || total_db.abs() < 1e-4 || !from.is_finite() || from <= 0. {
+                0.
+            } else {
+                (20. * ramp(from, left).log10() / total_db).clamp(0., 1.)
+            };
+        self.compressor_db = flush((self.compressor_db * share).min(0.));
+        self.leveller_db = (self.leveller_db * share).clamp(LEVEL_MIN_DB, LEVEL_MAX_DB);
         self.leveller_lin = fast_exp2(self.leveller_db * LOG2_PER_DB20);
     }
 

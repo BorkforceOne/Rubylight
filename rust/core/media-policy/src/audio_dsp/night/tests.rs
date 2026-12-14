@@ -310,3 +310,42 @@ fn nan_and_infinite_samples_become_zero_and_are_reported() {
     assert!(night.take_bad_samples());
     assert!(!night.take_bad_samples());
 }
+
+#[test]
+fn resume_under_near_cancelling_compressor_and_leveller_db_never_explodes_gain() {
+    for residual in [1e-7_f32, -1e-7, 5e-5, -5e-5, 0.0] {
+        let mut night = Night::default();
+        // Start with quiet speech so Night enters State::On and builds valid detector state.
+        let mut warmup = sine(-30., 440., 480, 2);
+        night.process(&mut warmup, 2, true);
+        // Set cancelling compressor_db and leveller_db such that total_db == residual.
+        night.compressor_db = -6.0;
+        night.leveller_db = 6.0 + residual;
+        night.leveller_lin = fast_exp2(night.leveller_db * LOG2_PER_DB20);
+
+        // Toggle off for 120 frames (inside the 480-frame off-ramp), then back on with a
+        // quiet 2-frame packet (below compressor threshold) so `gain()` stays right at unity.
+        let mut off = sine(-40., 440., 120, 2);
+        night.process(&mut off, 2, false);
+        let mut resume_pkt = sine(-40., 440., 2, 2);
+        night.process(&mut resume_pkt, 2, true);
+
+        assert!(night.leveller_db().is_finite());
+        assert!(
+            (LEVEL_MIN_DB..=LEVEL_MAX_DB).contains(&night.leveller_db()),
+            "leveller_db exploded for residual {residual}: {}",
+            night.leveller_db()
+        );
+        assert!(night.compressor_db().is_finite() && night.compressor_db() <= 0.0);
+        assert!(
+            night.gain().is_finite() && (night.gain() - 1.0).abs() < 0.01,
+            "unexpected gain after resume for residual {residual}: {}",
+            night.gain()
+        );
+        assert!(
+            resume_pkt
+                .iter()
+                .all(|s| s.is_finite() && s.abs() <= CLIP_CEILING)
+        );
+    }
+}

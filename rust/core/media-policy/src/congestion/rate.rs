@@ -5,8 +5,9 @@ use std::time::Duration;
 use super::{
     ADDITIVE_INCREASE, APP_LIMITED, Change, ChangeKind, Congestion, DECREASE_FACTOR, Decision,
     FEC_ABSORBS, FORGET_CAPACITY, LOSS_CUT_GAP_US, LOSS_HIGH, LOSS_LOW, MAX_CUT, MIN_ADDITIVE_BPS,
-    MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, PACE_FRACTION, PACE_HEADROOM, PACE_SAMPLES,
-    PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US, RateState, STALE_US,
+    MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, PACE_FRACTION, PACE_HEADROOM, PACE_PROBE_FACTOR,
+    PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US,
+    RateState, STALE_US,
 };
 
 impl Congestion {
@@ -32,7 +33,21 @@ impl Congestion {
             self.state = RateState::Hold;
             self.recovering = None;
             self.loss_fence_us = None;
-            return Decision::default();
+            self.bottleneck.clear();
+            self.bottleneck_bps = None;
+            self.last_bottleneck_us = None;
+            self.bottleneck_active = false;
+            return super::Decision::default();
+        }
+        if self.bottleneck_active
+            && self
+                .last_bottleneck_us
+                .is_none_or(|at| now_us.saturating_sub(at) > PACE_WINDOW_US + PACE_PROBE_US)
+        {
+            self.bottleneck.clear();
+            self.bottleneck_bps = None;
+            self.last_bottleneck_us = None;
+            self.bottleneck_active = false;
         }
         let before = self.target_bps();
         let acked = self.acked_bps();
@@ -47,7 +62,7 @@ impl Congestion {
         } else if target < self.max_bps {
             self.limited = true;
         }
-        Decision {
+        super::Decision {
             video_bps: (target < self.max_bps).then_some(target),
             pace_bps: self.pace_bps(now_us),
         }
@@ -168,17 +183,24 @@ impl Congestion {
     }
 
     pub(super) fn pace_bps(&self, now_us: u64) -> Option<u64> {
+        let est = self.bottleneck_bps?;
+        let target_floor = self.target_bps() as f64 * PACE_HEADROOM;
         let recent = self
             .bottleneck
             .iter()
-            .filter(|(at, _)| at + PACE_WINDOW_US >= now_us)
+            .filter(|(at, _)| at.saturating_add(PACE_WINDOW_US) >= now_us)
             .count();
-        if recent < PACE_SAMPLES {
-            return None;
+        if recent >= PACE_SAMPLES {
+            return Some((est * PACE_FRACTION).max(target_floor) as u64);
         }
-        let pace =
-            (self.bottleneck_bps? * PACE_FRACTION).max(self.target_bps() as f64 * PACE_HEADROOM);
-        Some(pace as u64)
+        if self.bottleneck_active
+            && self
+                .last_bottleneck_us
+                .is_some_and(|at| now_us.saturating_sub(at) <= PACE_WINDOW_US + PACE_PROBE_US)
+        {
+            return Some((est * PACE_PROBE_FACTOR).max(target_floor) as u64);
+        }
+        None
     }
 
     fn note(&mut self, kind: ChangeKind, from_bps: u64, to_bps: u64, acked_bps: u64, loss: f64) {

@@ -79,6 +79,21 @@ pub fn bitrate_decrease_due(
 pub const DEFAULT_LIMIT: usize = 2;
 /// The native AMF adapter's existing bound on retained input surfaces.
 pub const AMF_SURFACE_LIMIT: usize = 8;
+/// Rolling sample window for `service_time` and `frame_time` so temporary
+/// slowdowns do not lengthen overlap waits while brief fast frames (e.g. black
+/// or loading screens) decay out instead of locking an extra queued frame.
+const SERVICE_WINDOW: usize = 64;
+
+fn push_window_min(
+    window: &mut std::collections::VecDeque<Duration>,
+    sample: Duration,
+) -> Duration {
+    if window.len() == SERVICE_WINDOW {
+        window.pop_front();
+    }
+    window.push_back(sample);
+    window.iter().copied().min().unwrap_or(sample)
+}
 
 /// Learn the smallest demonstrated AMF pipeline without shrinking its driver
 /// queue or releasing surfaces before their native ownership callbacks.
@@ -94,6 +109,8 @@ pub struct AmfBacklog {
     overlap_margin: Duration,
     retained: Option<usize>,
     outstanding: usize,
+    service_times: std::collections::VecDeque<Duration>,
+    frame_times: std::collections::VecDeque<Duration>,
     service_time: Option<Duration>,
     frame_time: Option<Duration>,
     overlap_lead: Option<Duration>,
@@ -108,13 +125,17 @@ impl AmfBacklog {
         let lookahead = lookahead.filter(|depth| *depth < AMF_SURFACE_LIMIT);
         Self {
             lookahead,
-            // Priming deeper than four inputs bought no throughput and could
-            // hold a burst of frames behind pre-analysis lookahead.
-            startup_limit: lookahead.map_or(DEFAULT_LIMIT, |depth| (4 + depth * 2).min(4)),
+            // Prime at least 4 inputs and enough to satisfy pre-analysis lookahead
+            // (`depth + 1`), bounded by AMF's retained surface pool.
+            startup_limit: lookahead.map_or(DEFAULT_LIMIT, |depth| {
+                depth.saturating_add(1).clamp(4, AMF_SURFACE_LIMIT)
+            }),
             pipeline_floor: 1,
             overlap_margin: QUERY_TIMEOUT * 2,
             retained: None,
             outstanding: 0,
+            service_times: std::collections::VecDeque::new(),
+            frame_times: std::collections::VecDeque::new(),
             service_time: None,
             frame_time: None,
             overlap_lead: None,
@@ -226,12 +247,13 @@ impl AmfBacklog {
             // A saturated encoder needs conversion of its next input to overlap
             // the current picture. Claim near its predicted completion, rather
             // than keeping that next picture queued for an entire encode.
-            // Keep the fastest sample so delayed polls and temporary GPU load
-            // do not lengthen the wait and leave the encoder idle.
-            let service = self.service_time.map_or(encoding, |old| old.min(encoding));
+            // Keep the fastest sample over a bounded window so delayed polls and
+            // temporary GPU load do not lengthen the wait, while brief black or
+            // loading frames decay out once normal frames resume.
+            let service = push_window_min(&mut self.service_times, encoding);
             self.service_time = Some(service);
             let total = encoding.saturating_add(preparation);
-            self.frame_time = Some(self.frame_time.map_or(total, |old| old.min(total)));
+            self.frame_time = Some(push_window_min(&mut self.frame_times, total));
             // Leave a wake-up jitter margin before the predicted finish so conversion overlaps
             // the end of the current encode without double-queuing behind split-frame VCN.
             let lead = service.saturating_sub(preparation + self.overlap_margin);

@@ -474,17 +474,21 @@ impl DualSense {
                 }
             }
         }
-        // Preserve partial audio controls independently of triggers and lights.
-        for (flag, src, target) in [(0x10, 5, 2), (0x20, 6, 3), (0x40, 7, 4), (0x80, 8, 5)] {
-            if bytes[1] & flag != 0 {
-                self.audio_output[0] |= flag;
-                self.audio_output[target] = bytes[src];
-                self.audio_pending = true;
-            }
-        }
-        for (flag, src, target) in [(1, 9, 6), (2, 10, 7)] {
-            if bytes[2] & flag != 0 {
-                self.audio_output[1] |= flag;
+        // Preserve partial audio controls independently of triggers and lights,
+        // only marking pending when a validity flag or byte actually changed.
+        for &(byte_idx, out_idx, flag, src, target) in &[
+            (1usize, 0usize, 0x10u8, 5usize, 2usize),
+            (1, 0, 0x20, 6, 3),
+            (1, 0, 0x40, 7, 4),
+            (1, 0, 0x80, 8, 5),
+            (2, 1, 0x01, 9, 6),
+            (2, 1, 0x02, 10, 7),
+        ] {
+            if bytes[byte_idx] & flag != 0
+                && ((self.audio_output[out_idx] & flag) == 0
+                    || self.audio_output[target] != bytes[src])
+            {
+                self.audio_output[out_idx] |= flag;
                 self.audio_output[target] = bytes[src];
                 self.audio_pending = true;
             }

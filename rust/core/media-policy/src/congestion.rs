@@ -102,6 +102,9 @@ pub const STALE_US: u64 = 500_000;
 pub const BOTTLENECK_RATIO: f64 = 0.8;
 pub const PACE_SAMPLES: usize = 8;
 pub const PACE_WINDOW_US: u64 = 2_000_000;
+/// Gentle probe window after `PACE_WINDOW_US` expires cleanly before dropping pacing to `None`.
+const PACE_PROBE_US: u64 = 500_000;
+const PACE_PROBE_FACTOR: f64 = 1.5;
 pub const PACE_FRACTION: f64 = 0.95;
 pub const PACE_HEADROOM: f64 = 1.25;
 /// A group needs this many packets to say anything about the bottleneck.
@@ -271,6 +274,8 @@ pub struct Congestion {
     /// Bottleneck rate samples: (host µs, bps), and their smoothed value.
     bottleneck: VecDeque<(u64, f64)>,
     bottleneck_bps: Option<f64>,
+    last_bottleneck_us: Option<u64>,
+    bottleneck_active: bool,
     base_delay: BaseDelay,
     window_delay: DelayHistogram,
     stream_delay: DelayHistogram,
@@ -312,6 +317,8 @@ impl Congestion {
             capacity_bps: None,
             bottleneck: VecDeque::new(),
             bottleneck_bps: None,
+            last_bottleneck_us: None,
+            bottleneck_active: false,
             base_delay: BaseDelay::default(),
             window_delay: DelayHistogram::default(),
             stream_delay: DelayHistogram::default(),
@@ -483,6 +490,22 @@ impl Congestion {
 
     /// A group sent faster than it arrived shows the bottleneck's rate.
     fn bottleneck_sample(&mut self, now_us: u64, g: &Group, stride: u64) {
+        while self
+            .bottleneck
+            .front()
+            .is_some_and(|(at, _)| at.saturating_add(PACE_WINDOW_US) < now_us)
+        {
+            self.bottleneck.pop_front();
+        }
+        if self.bottleneck.is_empty()
+            && self
+                .last_bottleneck_us
+                .is_none_or(|at| now_us.saturating_sub(at) > PACE_WINDOW_US + PACE_PROBE_US)
+        {
+            self.bottleneck_bps = None;
+            self.last_bottleneck_us = None;
+            self.bottleneck_active = false;
+        }
         if g.packets < PACE_MIN_PACKETS {
             return;
         }
@@ -499,32 +522,17 @@ impl Congestion {
         } else {
             bits * 1e6 / send_span as f64
         };
-        let sample = if received < BOTTLENECK_RATIO * sent {
-            received
-        } else if let Some(estimate) = self.bottleneck_bps {
-            // The link kept up. Sent at about the estimate (paced at it): the estimate holds.
-            // Sent well above it: the bottleneck is at least what arrived.
-            if sent <= 1.1 * estimate {
-                estimate
-            } else {
-                estimate.max(received)
+        if received < BOTTLENECK_RATIO * sent {
+            self.bottleneck.push_back((now_us, received));
+            self.last_bottleneck_us = Some(now_us);
+            if self.bottleneck.len() >= PACE_SAMPLES {
+                self.bottleneck_active = true;
             }
-        } else {
-            return;
-        };
-        let received = sample;
-        self.bottleneck.push_back((now_us, received));
-        while self
-            .bottleneck
-            .front()
-            .is_some_and(|(at, _)| at.saturating_add(PACE_WINDOW_US) < now_us)
-        {
-            self.bottleneck.pop_front();
+            self.bottleneck_bps = Some(match self.bottleneck_bps {
+                Some(old) => 0.8 * old + 0.2 * received,
+                None => received,
+            });
         }
-        self.bottleneck_bps = Some(match self.bottleneck_bps {
-            Some(old) => 0.8 * old + 0.2 * received,
-            None => received,
-        });
     }
 
     /// What the client received over the last [`ACKED_WINDOW_US`], bps.

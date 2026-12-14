@@ -225,7 +225,7 @@ impl Stamps {
         let mut stages = [0; 11];
         for (stage, point) in stages.iter_mut().zip(&points[1..]) {
             let next = reached.max(*point);
-            *stage = micros(next.duration_since(reached));
+            *stage = micros(next.saturating_duration_since(reached));
             reached = next;
         }
         stages
@@ -497,21 +497,23 @@ impl Performance {
         } = timing;
         self.send_gaps.note(now, period);
         if let Some(start) = self.bucket
-            && now.duration_since(start) >= Duration::from_secs(1)
+            && now.saturating_duration_since(start) >= Duration::from_secs(1)
         {
-            let elapsed = now.duration_since(start).as_secs_f64();
+            let elapsed = now.saturating_duration_since(start).as_secs_f64();
             let count = self.count.max(1) as f64;
-            self.history.push_back(Second {
-                fps: self.count as f64 / elapsed,
-                bitrate_mbps: self.bytes as f64 * 8. / elapsed / 1_000_000.,
-                encode_mean_ms: self.latency as f64 / count / 1000.,
-                encode_max_ms: self.maximum as f64 / 1000.,
-                host_processing_mean_ms: self.processing as f64 / count / 1000.,
-                host_processing_max_ms: self.processing_maximum as f64 / 1000.,
-                frame_age_mean_ms: self.age as f64 / count / 1000.,
-            });
-            if self.history.len() > 120 {
-                self.history.pop_front();
+            if elapsed > 0. {
+                self.history.push_back(Second {
+                    fps: self.count as f64 / elapsed,
+                    bitrate_mbps: self.bytes as f64 * 8. / elapsed / 1_000_000.,
+                    encode_mean_ms: self.latency as f64 / count / 1000.,
+                    encode_max_ms: self.maximum as f64 / 1000.,
+                    host_processing_mean_ms: self.processing as f64 / count / 1000.,
+                    host_processing_max_ms: self.processing_maximum as f64 / 1000.,
+                    frame_age_mean_ms: self.age as f64 / count / 1000.,
+                });
+                if self.history.len() > 120 {
+                    self.history.pop_front();
+                }
             }
             self.bucket = Some(now);
             self.count = 0;
@@ -551,7 +553,7 @@ impl Performance {
             || self
                 .frames
                 .front()
-                .is_some_and(|f| now.duration_since(f.at) > Duration::from_secs(2))
+                .is_some_and(|f| now.saturating_duration_since(f.at) > Duration::from_secs(2))
         {
             self.frames.pop_front();
         }
@@ -658,7 +660,7 @@ impl Performance {
             frames: self
                 .frames
                 .iter()
-                .filter(|f| now.duration_since(f.at) <= Duration::from_secs(2))
+                .filter(|f| now.saturating_duration_since(f.at) <= Duration::from_secs(2))
                 .copied()
                 .collect(),
             stages: self
@@ -758,9 +760,9 @@ impl Window {
     }
     pub fn snapshot(&self) -> Value {
         let frames = &self.frames;
-        let seconds = frames
-            .first()
-            .map_or(0., |f| self.now.duration_since(f.at).as_secs_f64());
+        let seconds = frames.first().map_or(0., |f| {
+            self.now.saturating_duration_since(f.at).as_secs_f64()
+        });
         let sorted = |value: fn(&Frame) -> u64| {
             let mut values: Vec<_> = frames.iter().map(value).collect();
             values.sort_unstable();

@@ -112,7 +112,7 @@ impl FrameWarpHost {
         let mut base = self.prior();
         let mut gyro = self.v2_prior.unwrap_or_default();
         if let Some(v2) = self.v2.as_deref() {
-            let scale = v2.scale;
+            let scale = v2.scale();
             let picture = |g: [f64; 2]| [(g[0] * scale[0]) as f32, (g[1] * scale[1]) as f32];
             let [mouse, stick, gyro_fit] = v2.locked_fits();
             if mouse.is_some() || stick.is_some() {
@@ -137,7 +137,7 @@ impl FrameWarpHost {
                 gyro = GyroPrior {
                     gain: Some(picture(fit.gain)),
                     lag_us: Some(fit.lag_us),
-                    yaw_z: v2.yaw.decided().then(|| v2.yaw.yaw_z()),
+                    yaw_z: v2.yaw_z_decided(),
                     picture: content,
                 };
             }

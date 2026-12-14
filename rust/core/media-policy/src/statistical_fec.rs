@@ -478,13 +478,13 @@ impl HostAdaptiveFec {
             self.sent_at_clean = sent_packets;
             now
         });
-        if now.saturating_duration_since(since) < Self::CLEAN_HOLD {
+        if sent_packets < self.sent_at_clean {
+            self.sent_at_clean = sent_packets;
             return None;
         }
-        if sent_packets.saturating_sub(self.sent_at_clean) < Self::CLEAN_MIN_PACKETS {
-            // Static/idle stream: hold current protection until active frames prove clean.
-            self.clean_since = Some(now);
-            self.sent_at_clean = sent_packets;
+        if now.saturating_duration_since(since) < Self::CLEAN_HOLD
+            || sent_packets.saturating_sub(self.sent_at_clean) < Self::CLEAN_MIN_PACKETS
+        {
             return None;
         }
         let old = self.current;

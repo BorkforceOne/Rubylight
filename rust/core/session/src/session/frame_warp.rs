@@ -315,7 +315,7 @@ impl FrameWarpState {
     ) -> Learned {
         let measured = measurer.measure(&thumbnail);
         let (keep, resets, job, learned) = self.with(|host| {
-            let keep = host.on_measured(&measured, now_us);
+            let keep = host.stage_measured(&measured, now_us);
             (keep, host.resets(), host.fit_job(now_us), host.learned())
         });
         measurer.keep(thumbnail, keep, resets);

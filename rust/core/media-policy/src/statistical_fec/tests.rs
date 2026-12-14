@@ -365,7 +365,8 @@ fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back()
     );
     assert_eq!(fec.percent(), 50);
 
-    // Decay requires both 15 s clean AND >= 300 packets sent; an idle period resets the window.
+    // Decay requires both 15 s clean AND >= 300 packets sent; fewer than 300 packets holds
+    // without discarding accumulated clean progress.
     assert_eq!(fec.tick(start + Duration::from_secs(62), 3_000), None);
     assert_eq!(fec.percent(), 50);
     assert_eq!(
@@ -393,4 +394,46 @@ fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back()
         None
     );
     assert_eq!(high_base.percent(), 60);
+}
+
+#[test]
+fn host_adaptive_fec_decays_on_low_packet_rate_stream_below_20_pps() {
+    let start = Instant::now();
+    let mut fec = HostAdaptiveFec::new(20, 50);
+    // Boost 20 -> 30% on a brief burst.
+    assert_eq!(fec.on_unrecoverable(start, 100), None);
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_millis(500), 110),
+        Some((20, 30))
+    );
+    assert_eq!(fec.percent(), 30);
+
+    // Stream drops to 10 pkt/s (< 20 pkt/s, so 150 packets per 15 s < CLEAN_MIN_PACKETS=300).
+    // Ticking every 1 s must accumulate clean packets past 15 s and step down once >= 300 arrive.
+    let mut now = start + Duration::from_millis(500);
+    let mut sent = 110u64;
+    let mut step_down_at = None;
+    for sec in 1..=35u64 {
+        now += Duration::from_secs(1);
+        sent += 10;
+        if let Some(step) = fec.tick(now, sent) {
+            step_down_at = Some((sec, step));
+            break;
+        }
+    }
+    assert_eq!(step_down_at, Some((30, (30, 25))));
+    assert_eq!(fec.percent(), 25);
+
+    // Another 30 s at 10 pkt/s decays all the way back to base 20%.
+    let mut second_step = None;
+    for sec in 1..=35u64 {
+        now += Duration::from_secs(1);
+        sent += 10;
+        if let Some(step) = fec.tick(now, sent) {
+            second_step = Some((sec, step));
+            break;
+        }
+    }
+    assert_eq!(second_step, Some((30, (25, 20))));
+    assert!(!fec.boosted());
 }

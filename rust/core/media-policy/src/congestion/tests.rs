@@ -1084,3 +1084,78 @@ fn loss_bps_recovers_at_low_packet_rate_with_zero_loss_and_under_fec_repaired_lo
         cut_fec_loss_bps
     );
 }
+
+#[test]
+fn trendline_overusing_clears_during_queue_drain_without_compounding_cuts() {
+    let group = |at: u64| Group {
+        first_send: 0,
+        last_send: 0,
+        first_arrival: at,
+        last_arrival: at,
+        bytes: 0,
+        packets: 1,
+    };
+    let mut tl = Trendline::default();
+    let mut at = 0u64;
+    let mut overused_at = None;
+    for step in 0..80u64 {
+        at += 22_000;
+        let usage = tl.update(&Deltas {
+            send_ms: 16.,
+            arrival_ms: 22.,
+            group: group(at),
+        });
+        if usage == Usage::Overusing {
+            overused_at = Some(step);
+            break;
+        }
+    }
+    assert!(
+        overused_at.is_some(),
+        "expected Trendline to signal Overusing"
+    );
+    // Once delay starts falling (`trend < previous_trend`), `Overusing` must not stay sticky even
+    // while `modified > threshold` remains true.
+    at += 14_000;
+    let next_usage = tl.update(&Deltas {
+        send_ms: 16.,
+        arrival_ms: 14.,
+        group: group(at),
+    });
+    assert_eq!(
+        next_usage,
+        Usage::Normal,
+        "sticky Overusing must clear as soon as trend starts falling"
+    );
+}
+
+#[test]
+fn bottleneck_pacing_expires_when_clean_and_clears_on_stale_feedback() {
+    let max = 60_000_000;
+    let mut cc = Congestion::new(2_000_000, max);
+    let mut link = Link::new(20e6);
+    let narrow = run(&mut cc, &mut link, 0, 10, max);
+    let narrow_pace = narrow.last.pace_bps.expect("bottleneck pacing active");
+    assert!(
+        (15e6..40e6).contains(&(narrow_pace as f64)),
+        "{narrow_pace}"
+    );
+
+    // Widening the link to 400 Mbps with clean traffic must let bottleneck pacing expire back
+    // to `None` rather than sustaining synthetic ceiling echoes forever.
+    link.bps = 400e6;
+    let clean = run(&mut cc, &mut link, 10_000_000, 6, max);
+    assert_eq!(
+        clean.last.pace_bps, None,
+        "synthetic echoes must not keep bottleneck pacing pinned after link widens"
+    );
+
+    // Stale feedback clears active bottleneck pacing immediately too.
+    let mut link2 = Link::new(20e6);
+    let _ = run(&mut cc, &mut link2, 16_000_000, 6, max);
+    let before_stale = cc.tick(22_000_000, Duration::from_millis(5), 20);
+    assert!(before_stale.pace_bps.is_some());
+    let after_stale = cc.tick(22_000_000 + STALE_US + 1_000, Duration::from_millis(5), 20);
+    assert_eq!(after_stale.pace_bps, None);
+    assert_eq!(after_stale.video_bps, None);
+}
