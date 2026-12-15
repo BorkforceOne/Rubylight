@@ -1,0 +1,1 @@
+- Fixed repeated attempts to restore an unavailable audio device that could interrupt sound or reset spatial audio while Rubylight was idle.

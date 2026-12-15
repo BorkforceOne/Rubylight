@@ -1742,6 +1742,79 @@ fn restore_microphone_keeps_journal_when_windows_ignores_set_default() -> Result
     Ok(())
 }
 
+#[test]
+fn restore_microphone_does_not_call_set_default_for_an_absent_target() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let journal = butterpollo_media_policy::audio_defaults::MicrophoneDefaults::new(
+        std::array::from_fn(|_| Some("{usb-mic}".into())),
+        "{steam-mic}".into(),
+        None,
+    );
+    butterpollo_session::state::write_json(&microphone_path(dir.path()), &Some(&journal))?;
+
+    let steam_mic = Endpoint {
+        id: "{steam-mic}".into(),
+        name: "Microphone (Steam Streaming Microphone)".into(),
+        description: "Microphone".into(),
+        adapter: "Steam Streaming Microphone".into(),
+        default: true,
+        virtual_sink: false,
+    };
+    let current = Mutex::new(std::array::from_fn(|_| Some("{steam-mic}".into())));
+    let set_calls = std::sync::atomic::AtomicUsize::new(0);
+
+    let (res, called) = restore_microphone_with_endpoints(
+        dir.path(),
+        std::slice::from_ref(&steam_mic),
+        || Ok(current.lock().unwrap().clone()),
+        |_id, _role| {
+            set_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        },
+    );
+    let err = res.unwrap_err();
+    assert!(
+        err.to_string().contains("still waiting for its device"),
+        "{err:#}"
+    );
+    assert!(!called);
+    assert_eq!(set_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(microphone_pending(dir.path())?.is_some());
+
+    // Once the USB mic returns to the active capture endpoints, restore runs and clears the journal.
+    let active = vec![
+        steam_mic,
+        Endpoint {
+            id: "{usb-mic}".into(),
+            name: "Microphone (USB)".into(),
+            description: "Microphone".into(),
+            adapter: "USB Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+    ];
+    let (res, called) = restore_microphone_with_endpoints(
+        dir.path(),
+        &active,
+        || Ok(current.lock().unwrap().clone()),
+        |id, role| {
+            set_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let index = ROLES.iter().position(|r| *r == role).unwrap();
+            current.lock().unwrap()[index] = Some(id.to_owned());
+            Ok(())
+        },
+    );
+    res?;
+    assert!(called);
+    assert_eq!(set_calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert!(microphone_pending(dir.path())?.is_none());
+    assert_eq!(
+        *current.lock().unwrap(),
+        std::array::from_fn(|_| Some("{usb-mic}".into()))
+    );
+    Ok(())
+}
+
 struct FormatTrackingRestoreBackend {
     playback: Mutex<[Option<String>; 3]>,
     capture: Mutex<[Option<String>; 3]>,

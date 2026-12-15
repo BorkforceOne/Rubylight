@@ -63,6 +63,7 @@ pub enum NotifyFilter {
 #[implement(IMMNotificationClient)]
 struct Listener {
     wake: Wake,
+    default_wake: Option<Wake>,
     filter: NotifyFilter,
 }
 
@@ -87,7 +88,11 @@ impl IMMNotificationClient_Impl for Listener_Impl {
         _: ERole,
         _: &PCWSTR,
     ) -> windows::core::Result<()> {
-        (self.wake)();
+        if let Some(default_wake) = &self.default_wake {
+            (default_wake)();
+        } else {
+            (self.wake)();
+        }
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
@@ -119,6 +124,18 @@ impl EndpointWatch {
         Self::register_filtered(Box::new(super::policy::enumerator()?), wake, filter)
     }
 
+    /// Register with the Windows device enumerator for deferred restore retries,
+    /// routing endpoint topology events (`OnDeviceAdded`, `OnDeviceStateChanged`)
+    /// to `on_topology` and default-device changes (`OnDefaultDeviceChanged`) to
+    /// `on_default` while ignoring removals and property-value bursts.
+    pub fn new_restore_watch(on_topology: Wake, on_default: Wake) -> Result<Self> {
+        Self::register_restore_watch(
+            Box::new(super::policy::enumerator()?),
+            on_topology,
+            on_default,
+        )
+    }
+
     /// Register with `source`; on failure nothing stays registered.
     pub fn register(source: Box<dyn EndpointEvents>, wake: Wake) -> Result<Self> {
         Self::register_filtered(source, wake, NotifyFilter::All)
@@ -130,7 +147,28 @@ impl EndpointWatch {
         wake: Wake,
         filter: NotifyFilter,
     ) -> Result<Self> {
-        let client: IMMNotificationClient = Listener { wake, filter }.into();
+        let client: IMMNotificationClient = Listener {
+            wake,
+            default_wake: None,
+            filter,
+        }
+        .into();
+        source.register(&client)?;
+        Ok(Self { source, client })
+    }
+
+    /// Register with `source` using separate topology and default-change wakes.
+    pub fn register_restore_watch(
+        source: Box<dyn EndpointEvents>,
+        on_topology: Wake,
+        on_default: Wake,
+    ) -> Result<Self> {
+        let client: IMMNotificationClient = Listener {
+            wake: on_topology,
+            default_wake: Some(on_default),
+            filter: NotifyFilter::EndpointChanges,
+        }
+        .into();
         source.register(&client)?;
         Ok(Self { source, client })
     }

@@ -39,7 +39,7 @@ pub use microphone::{
 #[cfg(test)]
 use microphone::{
     check_matched, matching_playback_format, microphone_path, microphone_pending,
-    restore_microphone_with, restore_saved_defaults, unity_cap,
+    restore_microphone_with, restore_microphone_with_endpoints, restore_saved_defaults, unity_cap,
 };
 #[cfg(test)]
 use policy::PolicyVtbl;
@@ -188,18 +188,25 @@ impl RestoreBackend for HostRestoreBackend {
 }
 
 fn restore(directory: &Path) -> Result<()> {
-    restore_inner(directory, false)
+    restore_inner_report(directory, false).0
 }
 
-fn restore_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
+fn restore_inner_report(directory: &Path, quiet_retry: bool) -> (Result<()>, bool) {
     let file = path(directory);
     if !file.exists() {
-        return Ok(());
+        return (Ok(()), false);
     }
-    let _com = crate::os_helpers::ComGuard::new()?;
-    let policy = Policy::new()?;
+    let _com = match crate::os_helpers::ComGuard::new() {
+        Ok(com) => com,
+        Err(error) => return (Err(error), false),
+    };
+    let policy = match Policy::new() {
+        Ok(policy) => policy,
+        Err(error) => return (Err(error), false),
+    };
     let all = all_endpoints();
-    restore_with_logging(
+    restore_with_logging_lock_report(
+        &JOURNAL_FILE,
         directory,
         &all,
         microphone_owns_recording(directory),
@@ -215,26 +222,17 @@ fn restore_with(
     mic_owns_recording: bool,
     backend: &dyn RestoreBackend,
 ) -> Result<()> {
-    restore_with_logging(directory, all, mic_owns_recording, backend, false)
-}
-
-fn restore_with_logging(
-    directory: &Path,
-    all: &[Endpoint],
-    mic_owns_recording: bool,
-    backend: &dyn RestoreBackend,
-    quiet_retry: bool,
-) -> Result<()> {
     restore_with_logging_lock(
         &JOURNAL_FILE,
         directory,
         all,
         mic_owns_recording,
         backend,
-        quiet_retry,
+        false,
     )
 }
 
+#[cfg(test)]
 fn restore_with_logging_lock(
     journal_file: &Mutex<()>,
     directory: &Path,
@@ -243,6 +241,25 @@ fn restore_with_logging_lock(
     backend: &dyn RestoreBackend,
     quiet_retry: bool,
 ) -> Result<()> {
+    restore_with_logging_lock_report(
+        journal_file,
+        directory,
+        all,
+        mic_owns_recording,
+        backend,
+        quiet_retry,
+    )
+    .0
+}
+
+fn restore_with_logging_lock_report(
+    journal_file: &Mutex<()>,
+    directory: &Path,
+    all: &[Endpoint],
+    mic_owns_recording: bool,
+    backend: &dyn RestoreBackend,
+    quiet_retry: bool,
+) -> (Result<()>, bool) {
     let mut journal = match read_journal_with(journal_file, directory) {
         Ok(journal) => journal,
         Err(error)
@@ -250,12 +267,12 @@ fn restore_with_logging_lock(
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
         {
-            return Ok(());
+            return (Ok(()), false);
         }
-        Err(error) => return Err(error),
+        Err(error) => return (Err(error), false),
     };
     if !journal.pending() {
-        return Ok(());
+        return (Ok(()), false);
     }
     // A role on the endpoint this host set, or on a Steam endpoint, goes back to
     // the user's device. A Steam endpoint is never restored to. (`applied` is
@@ -273,6 +290,7 @@ fn restore_with_logging_lock(
     let mut failed = None;
     let mut playback_failed = false;
     let mut restored = 0;
+    let mut called_set_default = false;
     let mut playback_after: Option<[Option<String>; 3]> = None;
     for (flow, direction, saved) in [
         (eRender, "playback", &journal.before),
@@ -320,6 +338,7 @@ fn restore_with_logging_lock(
                 });
                 continue;
             }
+            called_set_default = true;
             match backend.set_default(&target, ROLES[index]) {
                 Ok(()) => attempted.push((index, target)),
                 Err(error) => {
@@ -527,9 +546,9 @@ fn restore_with_logging_lock(
                 "could not persist updated audio recovery journal"
             );
         }
-        return Err(error);
+        return (Err(error), called_set_default);
     }
-    save(directory, &Journal::default())
+    (save(directory, &Journal::default()), called_set_default)
 }
 /// Whether a playback audio restore journal is currently pending on disk.
 pub(super) fn has_pending_playback(directory: &Path) -> bool {
@@ -562,11 +581,11 @@ fn originals(
     })
 }
 pub fn recover(directory: &Path) -> Result<()> {
-    recover_inner(directory, false)
+    recover_inner_report(directory, false).0
 }
 
-pub(super) fn recover_quiet(directory: &Path) -> Result<()> {
-    recover_inner(directory, true)
+pub(super) fn recover_quiet_report(directory: &Path) -> (Result<()>, bool) {
+    recover_inner_report(directory, true)
 }
 
 fn recover_inner_with(
@@ -587,15 +606,18 @@ fn recover_inner_with(
     run(directory)
 }
 
-fn recover_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
-    recover_inner_with(&PLAYBACK_SETUP, &ACTIVE, directory, |directory| {
-        let route_res = restore_inner(directory, quiet_retry);
+fn recover_inner_report(directory: &Path, quiet_retry: bool) -> (Result<()>, bool) {
+    let mut called_set_default = false;
+    let res = recover_inner_with(&PLAYBACK_SETUP, &ACTIVE, directory, |directory| {
+        let (route_res, switched) = restore_inner_report(directory, quiet_retry);
+        called_set_default = switched;
         let party_res = crate::audio_party_route::recover(directory);
         // Mouse Keys a crashed host left on for the user go back too, and the
         // directory is remembered for later journal writes.
         let mouse_res = crate::input::recover_mouse_keys(directory).map(|_| ());
         route_res.and(party_res).and(mouse_res)
-    })
+    });
+    (res, called_set_default)
 }
 
 /// Select the user's pre-stream physical speaker endpoint for couch mirroring, excluding any

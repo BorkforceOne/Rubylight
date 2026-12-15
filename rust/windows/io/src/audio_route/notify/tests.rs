@@ -121,6 +121,40 @@ fn endpoint_changes_filter_ignores_property_value_and_removal_callbacks() {
 }
 
 #[test]
+fn restore_watch_routes_topology_and_default_changes_separately() {
+    let fake = Rc::new(Fake::default());
+    let (topology_count, on_topology) = counter();
+    let (default_count, on_default) = counter();
+    let watch = EndpointWatch::register_restore_watch(
+        Box::new(Source(fake.clone())),
+        on_topology,
+        on_default,
+    )
+    .unwrap();
+    let client = fake.held.lock().unwrap().clone().unwrap();
+    let id = w!("{0.0.0.00000000}.{fake}");
+    // SAFETY: `id` is a static NUL-terminated string and `client` is the live
+    // listener the fake holds.
+    unsafe {
+        client
+            .OnPropertyValueChanged(id, PROPERTYKEY::default())
+            .unwrap();
+        client.OnDeviceRemoved(id).unwrap();
+        client
+            .OnDefaultDeviceChanged(eRender, eConsole, id)
+            .unwrap();
+        client
+            .OnDeviceStateChanged(id, DEVICE_STATE_ACTIVE)
+            .unwrap();
+        client.OnDeviceAdded(id).unwrap();
+    }
+    assert_eq!(default_count.load(Ordering::SeqCst), 1);
+    assert_eq!(topology_count.load(Ordering::SeqCst), 2);
+    drop(client);
+    drop(watch);
+}
+
+#[test]
 fn dropping_the_watch_unregisters_and_releases_the_listener() {
     let fake = Rc::new(Fake::default());
     let (count, wake) = counter();

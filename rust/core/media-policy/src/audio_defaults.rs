@@ -131,7 +131,9 @@ pub fn adopt(saved: &mut Defaults, current: &Defaults, owned: impl Fn(&str) -> b
     for (saved, current) in saved.iter_mut().zip(current) {
         if let Some(id) = current
             && !owned(id)
-            && saved.as_ref() != Some(id)
+            && !saved
+                .as_deref()
+                .is_some_and(|saved| saved.eq_ignore_ascii_case(id))
         {
             *saved = Some(id.clone());
             changed = true;
@@ -154,7 +156,7 @@ pub fn switches(
         .filter_map(|index| {
             let target = targets[index].as_ref()?;
             let restore = match current[index].as_deref() {
-                Some(now) => owned(now) && now != target,
+                Some(now) => owned(now) && !now.eq_ignore_ascii_case(target),
                 // No current default: try the target, as
                 // [`MicrophoneDefaults::restore`] does.
                 None => true,
@@ -396,5 +398,16 @@ mod tests {
             with_pending(current.clone(), Some(&pending), owned),
             current
         );
+    }
+
+    #[test]
+    fn switches_and_adopt_compare_endpoint_ids_case_insensitively() {
+        let upper = SPEAKERS.to_ascii_uppercase();
+        let mut saved = ids([&upper, &upper, &upper]);
+        let current = ids([SPEAKERS, SPEAKERS, SPEAKERS]);
+        assert!(!adopt(&mut saved, &current, owned));
+        let targets = ids([&upper, &upper, &upper]);
+        let own_upper = |id: &str| id.eq_ignore_ascii_case(SPEAKERS);
+        assert!(switches(&current, &targets, own_upper).is_empty());
     }
 }
