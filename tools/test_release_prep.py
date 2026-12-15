@@ -96,8 +96,23 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
     rn.write_text(rn_text, encoding="utf-8", newline="\n")
 
     # Initialize git repo and create previous stable tag matching current Cargo.toml version.
+    # Normalize the fixture's Nightjar versionName to match cur_ver so client-only hotfix releases
+    # (where client/app/build.gradle is ahead of Cargo.toml) keep the synthetic baseline clean.
     cur_ver = release_prep.read_cargo_version(dest)
-    _, cur_code = release_prep.read_gradle_version(dest)
+    gradle_ver, cur_code = release_prep.read_gradle_version(dest)
+    if gradle_ver != cur_ver:
+        gradle = dest / "client/app/build.gradle"
+        gradle.write_text(
+            re.sub(
+                r'^(\s*versionName\s+")[^"]+(")',
+                rf'\g<1>{cur_ver}\2',
+                gradle.read_text(encoding="utf-8"),
+                count=1,
+                flags=re.MULTILINE,
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
     _git(dest, "init", "-q")
     _git(dest, "config", "user.name", "RamazanKara")
     _git(dest, "config", "user.email", "mail@r-kara.de")
