@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "D3D12 másolási soros virtuális kijelző",
     "virtual_display_d3d12_desc": "A Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chainjét használja a virtuális kijelzőkhöz a D3D11 helyett. Alapértelmezés szerint ki van kapcsolva (D3D11).",
     "back_button_timeout": "Home/Guide gomb emuláció időkorlát",
-    "back_button_timeout_desc": "Ha a Back/Select gombot a megadott ezredmásodpercig nyomva tartod, egy Home/Guide gomb lenyomás kerül emulálásra. Ha < 0 értékre állítod (alapértelmezett), a Back/Select gomb nyomva tartása nem emulálja a Home/Guide gombot."
+    "back_button_timeout_desc": "Ha a Back/Select gombot a megadott ezredmásodpercig nyomva tartod, egy Home/Guide gomb lenyomás kerül emulálásra. Ha < 0 értékre állítod (alapértelmezett), a Back/Select gomb nyomva tartása nem emulálja a Home/Guide gombot.",
+    "nvenc_high_refresh": "Magas képfrissítésű mód",
+    "nvenc_high_refresh_desc": "120 képkocka/s felett, valamint 120 és 119,88 képkocka/s esetén egy menetben kódolja a HEVC- és AV1-adatfolyamokat. Ez némi részletvesztés árán csökkentheti a kódoló terhelését."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",

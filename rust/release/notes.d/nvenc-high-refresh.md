@@ -1,0 +1,1 @@
+- **High refresh mode for NVIDIA.** If the encoder struggles to keep up at 120 fps or higher, try **All settings → Picture → NVIDIA NVENC → High refresh mode**. It uses a single pass for HEVC and AV1, including at 119.88 fps. This can reduce encoder load at the cost of some fine detail. The option starts off and can be set per app or device.

@@ -754,7 +754,9 @@
     "virtual_display_d3d12": "D3D12 copy-queue virtual display",
     "virtual_display_d3d12_desc": "Use the Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chain for virtual displays instead of D3D11. Off by default (D3D11).",
     "back_button_timeout": "Home/Guide Button Emulation Timeout",
-    "back_button_timeout_desc": "If the Back/Select button is held down for the specified number of milliseconds, a Home/Guide button press is emulated. If set to a value < 0 (default), holding the Back/Select button will not emulate the Home/Guide button."
+    "back_button_timeout_desc": "If the Back/Select button is held down for the specified number of milliseconds, a Home/Guide button press is emulated. If set to a value < 0 (default), holding the Back/Select button will not emulate the Home/Guide button.",
+    "nvenc_high_refresh": "High refresh mode",
+    "nvenc_high_refresh_desc": "Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail."
   },
   "index": {
     "description": "Rubylight is a self-hosted game stream host for Moonlight.",

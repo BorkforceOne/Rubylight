@@ -106,6 +106,11 @@ follow Foundation Sunshine's src/nvenc/. Its native YUV 4:4:4 path for NVENC (co
 79423092eda6ccd011e58d04236c8f16e02765c5, src/nvenc/common_impl/ and the
 convert_yuv444_* shaders) was compared with LizardByte Sunshine's, where that path
 originates and from which Rubylight's is ported (see LizardByte Sunshine below).
+
+The optional NVENC high refresh mode in rust/core/media-policy/src/nvenc.rs
+follows resolve_two_pass in AlkaidLab/foundation-sunshine, src/nvenc/frame_budget.cpp
+(commit 9a4542b42084c325a37f0565f40cf4bdc80f88e0, Foundation Sunshine authors, GPL-3.0).
+
 Per-app stream-menu commands (the app key menu-cmd with name, cmd and elevated,
 rust/core/input-policy/src/menu_commands.rs) follow Foundation Sunshine's menu commands
 (src/process.cpp, src/nvhttp/apps.cpp); the undo is Rubylight's.

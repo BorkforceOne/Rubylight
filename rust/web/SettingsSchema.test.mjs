@@ -74,6 +74,7 @@ test('search finds words that moved behind More, and configuration keys', () => 
   assert.equal(find('fec percentage', 'fec_percentage'), true);
   assert.equal(find('amd quality', 'amd_quality'), true);
   assert.equal(find('nvenc preset', 'nvenc_preset'), true);
+  assert.equal(find('nvenc high refresh', 'nvenc_high_refresh'), true);
   assert.equal(find('amd quality', 'nvenc_preset'), false);
 });
 
@@ -256,6 +257,12 @@ test('the NVENC group holds exactly the settings the NVENC encoder reads, with i
   assert.deepEqual(shown.map(setting => setting.key).sort(), read);
   assert(shown.every(setting => setting.group === 'NVIDIA NVENC' && setting.category === 'encoders'));
   assert.equal(settings.get('nvenc_preset').default, '1');
+  const highRefresh = settings.get('nvenc_high_refresh');
+  assert.equal(highRefresh.default, false);
+  assert.equal(highRefresh.control.kind, 'toggle');
+  assert.equal(differsFromDefault(highRefresh, {}, { nvenc_high_refresh: true }), true);
+  const { OVERRIDE_ALLOWED } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts');
+  assert(OVERRIDE_ALLOWED.includes(highRefresh.key));
   for (const setting of shown) assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details ?? ''}`, /experimental|FFmpeg/i, setting.key);
 });
 
@@ -1019,7 +1026,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 232);
+  assert.equal(parts.length, 233);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {

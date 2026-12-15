@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "Ekran wirtualny z kolejką kopiowania D3D12",
     "virtual_display_d3d12_desc": "Używa łańcucha wymiany Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine dla ekranów wirtualnych zamiast D3D11. Domyślnie wyłączone (D3D11).",
     "back_button_timeout": "Limit czasu emulacji przycisku Home/Guide",
-    "back_button_timeout_desc": "Jeśli przycisk Wstecz/Wybierz zostanie przytrzymany przez określoną liczbę milisekund, nastąpi emulacja naciśnięcia przycisku Home/Guide. Jeśli ustawiono wartość < 0 (domyślnie), przytrzymanie przycisku Wstecz/Wybierz nie będzie emulować przycisku Home/Guide."
+    "back_button_timeout_desc": "Jeśli przycisk Wstecz/Wybierz zostanie przytrzymany przez określoną liczbę milisekund, nastąpi emulacja naciśnięcia przycisku Home/Guide. Jeśli ustawiono wartość < 0 (domyślnie), przytrzymanie przycisku Wstecz/Wybierz nie będzie emulować przycisku Home/Guide.",
+    "nvenc_high_refresh": "Tryb wysokiej częstotliwości odświeżania",
+    "nvenc_high_refresh_desc": "Koduje w jednym przebiegu strumienie HEVC i AV1 od 120 kl./s, w tym 119,88 kl./s. Może to zmniejszyć obciążenie enkodera kosztem utraty części szczegółów."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

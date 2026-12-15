@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "Pantalla virtual con cola de copia D3D12",
     "virtual_display_d3d12_desc": "Usa la cadena de intercambio IddCx 1.11 D3D12 Copy Engine de Windows 11 24H2+ para pantallas virtuales en lugar de D3D11. Desactivado por defecto (D3D11).",
     "back_button_timeout": "Tiempo de Emulación de Botón de Inicio/Guía",
-    "back_button_timeout_desc": "Si se mantiene presionado el botón Atrás/Seleccionar para el número de milisegundos especificado, se emula un botón Inicio/Guía. Si se establece un valor < 0 (por defecto), mantener presionado el botón Volver/Seleccionar no se activará el botón Inicio/Guía."
+    "back_button_timeout_desc": "Si se mantiene presionado el botón Atrás/Seleccionar para el número de milisegundos especificado, se emula un botón Inicio/Guía. Si se establece un valor < 0 (por defecto), mantener presionado el botón Volver/Seleccionar no se activará el botón Inicio/Guía.",
+    "nvenc_high_refresh": "Modo de alta frecuencia de actualización",
+    "nvenc_high_refresh_desc": "Codifica en una sola pasada las transmisiones HEVC y AV1 a partir de 120 fps, incluidos 119,88 fps. Puede reducir la carga del codificador a costa de perder algo de detalle."
   },
   "index": {
     "description": "Rubylight es un servidor de transmisión de juego autoalojado para Moonlight.",

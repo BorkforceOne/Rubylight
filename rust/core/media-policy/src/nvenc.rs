@@ -408,14 +408,18 @@ impl Tuning {
     pub fn new(config: &Config, stream: &Negotiated) -> Result<Self> {
         let preset = crate::stream_preset::selected(config);
         let lowest_latency = preset.id == "lowest_latency";
+        // Foundation Sunshine's resolve_two_pass (src/nvenc/frame_budget.cpp).
+        // Use the negotiated rate so 120000/1001 Hz also qualifies.
+        let high_refresh = matches!(stream.codec, 1 | 2)
+            && stream.fps_millihz() >= 119_880
+            && config.boolean("nvenc_high_refresh", false);
         let vbv_increase = if preset.id == "reference" { 400 } else { 0 };
         let split = if lowest_latency { 1 } else { 0 };
         Ok(Self {
             preset: config.integer("nvenc_preset", 1).clamp(1, 7) as usize,
-            // Lowest latency disables two-pass and CUDA/SM spatial AQ to avoid
-            // second-pass encode overhead and SM contention with 99%-loaded games.
-            // Balanced and Reference keep quarter-res two-pass and spatial AQ.
-            multipass: if lowest_latency {
+            // High refresh mode removes only the extra pass. Lowest latency
+            // also disables spatial AQ to avoid SM contention with games.
+            multipass: if lowest_latency || high_refresh {
                 MULTI_PASS_DISABLED
             } else {
                 MULTI_PASS_QUARTER_RES

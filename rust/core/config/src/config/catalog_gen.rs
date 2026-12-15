@@ -113,6 +113,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "amd_quality",
     "amd_realtime_gpu_priority",
     "nvenc_preset",
+    "nvenc_high_refresh",
     "nvenc_realtime_hags",
     "encoder_focus",
     "hdr_peak_brightness",

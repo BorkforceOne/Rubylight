@@ -107,6 +107,50 @@ fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
     assert_eq!(default.vbv_increase, 0);
 }
 #[test]
+fn high_refresh_only_changes_pass_count_for_high_rate_hevc_and_av1() {
+    for codec in [0, 1, 2] {
+        for (fps, rate_millihz, qualifies) in [
+            (60, 0, false),
+            (120, 119_879, false),
+            (120, 119_880, true),
+            (120, 0, true),
+            (240, 0, true),
+        ] {
+            let stream = Negotiated {
+                codec,
+                fps,
+                rate_millihz,
+                ..Default::default()
+            };
+            for preset in ["balanced", "reference", "lowest_latency"] {
+                let read = |enabled| {
+                    let config = Config::parse(&format!(
+                        "stream_preset = {preset}\nnvenc_high_refresh = {enabled}\n"
+                    ))
+                    .unwrap();
+                    Tuning::new(&config, &stream).unwrap()
+                };
+                let original = read(false);
+                let enabled = read(true);
+                let lowest = preset == "lowest_latency";
+                assert_eq!(original.multipass == MULTI_PASS_DISABLED, lowest);
+                assert_eq!(
+                    enabled.multipass == MULTI_PASS_DISABLED,
+                    lowest || (codec != 0 && qualifies),
+                    "{preset}, codec {codec}, {fps} fps, {rate_millihz} mHz"
+                );
+                assert_eq!(enabled.spatial_aq, original.spatial_aq);
+                assert_eq!(enabled.split, original.split);
+                assert_eq!(enabled.vbv_increase, original.vbv_increase);
+                assert_eq!(
+                    enabled.d3d12_max_in_flight(),
+                    original.d3d12_max_in_flight()
+                );
+            }
+        }
+    }
+}
+#[test]
 fn presets_and_nvenc_preset_clamp_cleanly() {
     let latency = tuning("stream_preset = lowest_latency\n", 1);
     assert_eq!(latency.split, 1);

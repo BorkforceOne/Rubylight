@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "Affichage virtuel avec file de copie D3D12",
     "virtual_display_d3d12_desc": "Utilise la chaîne d’échange IddCx 1.11 D3D12 Copy Engine de Windows 11 24H2+ pour les affichages virtuels au lieu de D3D11. Désactivé par défaut (D3D11).",
     "back_button_timeout": "Délai d'émulation du bouton Home/Guide",
-    "back_button_timeout_desc": "Si le bouton Précédent/Sélection est enfoncé pour le nombre spécifié de millisecondes, un bouton Accueil/Guide est émulé. Si défini à une valeur < 0 (par défaut), maintenir le bouton Retour/Sélectionner n'émulera pas le bouton Accueil/Guide."
+    "back_button_timeout_desc": "Si le bouton Précédent/Sélection est enfoncé pour le nombre spécifié de millisecondes, un bouton Accueil/Guide est émulé. Si défini à une valeur < 0 (par défaut), maintenir le bouton Retour/Sélectionner n'émulera pas le bouton Accueil/Guide.",
+    "nvenc_high_refresh": "Mode haute fréquence de rafraîchissement",
+    "nvenc_high_refresh_desc": "Encode en une seule passe les flux HEVC et AV1 à partir de 120 i/s, y compris à 119,88 i/s. La charge de l’encodeur peut diminuer au prix d’une légère perte de détails."
   },
   "index": {
     "description": "Rubylight est un serveur de streaming auto-hébergé pour Moonlight.",

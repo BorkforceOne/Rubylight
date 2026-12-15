@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "Virtuell skärm med D3D12-kopieringskö",
     "virtual_display_d3d12_desc": "Använder Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chain för virtuella skärmar i stället för D3D11. Av som standard (D3D11).",
     "back_button_timeout": "Hem/Guide Knapp Emulation Timeout",
-    "back_button_timeout_desc": "Om knappen Bakåt/Select hålls ned för det angivna antalet millisekunder, emuleras en Hem/Guide knapptryckning. Om satt till ett värde < 0 (standard) kommer inte knappen Hem/Guide att efterliknas knappen."
+    "back_button_timeout_desc": "Om knappen Bakåt/Select hålls ned för det angivna antalet millisekunder, emuleras en Hem/Guide knapptryckning. Om satt till ett värde < 0 (standard) kommer inte knappen Hem/Guide att efterliknas knappen.",
+    "nvenc_high_refresh": "Läge för hög uppdateringsfrekvens",
+    "nvenc_high_refresh_desc": "Koda HEVC- och AV1-strömmar i ett pass vid 120 bilder/s eller mer, inklusive 119,88 bilder/s. Det kan minska belastningen på kodaren men vissa detaljer kan gå förlorade."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

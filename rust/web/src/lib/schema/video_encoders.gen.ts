@@ -91,6 +91,18 @@ export const settings: Setting[] = [
     visibleWhen: nvenc,
   },
   {
+    key: 'nvenc_high_refresh',
+    label: 'High refresh mode',
+    description: 'Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail.',
+    details: 'Try this if NVENC struggles to keep up. It uses the requested stream rate, leaves spatial adaptive quantization as configured, and takes effect on the next stream. Lowest latency already uses a single pass.',
+    category: 'encoders',
+    group: 'NVIDIA NVENC',
+    control: { kind: 'toggle' },
+    default: false,
+    inactiveHint: 'Applies when encoding with NVIDIA NVENC.',
+    visibleWhen: nvenc,
+  },
+  {
     key: 'nvenc_realtime_hags',
     label: 'Realtime GPU priority (HAGS)',
     description: 'Run NVENC at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games and frame generation do not starve encoding.',

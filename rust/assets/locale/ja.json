@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "D3D12 コピーキュー仮想ディスプレイ",
     "virtual_display_d3d12_desc": "仮想ディスプレイに D3D11 の代わりに Windows 11 24H2+ の IddCx 1.11 D3D12 Copy Engine スワップチェーンを使用します。既定ではオフ (D3D11) です。",
     "back_button_timeout": "ホーム/ガイドボタンエミュレーションのタイムアウト",
-    "back_button_timeout_desc": "Back/Selectボタンが指定されたミリ秒の間押し続けられると、Home/Guideボタン押下がエミュレートされる。値＜0（デフォルト）に設定すると、Back/Selectボタンを押し続けてもHome/Guideボタンはエミュレートされない。"
+    "back_button_timeout_desc": "Back/Selectボタンが指定されたミリ秒の間押し続けられると、Home/Guideボタン押下がエミュレートされる。値＜0（デフォルト）に設定すると、Back/Selectボタンを押し続けてもHome/Guideボタンはエミュレートされない。",
+    "nvenc_high_refresh": "高リフレッシュレートモード",
+    "nvenc_high_refresh_desc": "120 fps 以上（119.88 fps を含む）の HEVC と AV1 の配信でシングルパスエンコードを使用します。エンコーダーの負荷を軽減できる一方で、細部が失われることがあります。"
   },
   "index": {
     "description": "サンシャインはムーンライトのための自己ホストゲームストリームホストです。",

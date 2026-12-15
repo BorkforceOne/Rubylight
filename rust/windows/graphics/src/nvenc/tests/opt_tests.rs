@@ -584,6 +584,46 @@ fn lowest_latency_disables_multipass_and_spatial_aq_while_balanced_keeps_them() 
 }
 
 #[test]
+fn high_refresh_selects_single_pass_without_disabling_spatial_aq() -> Result<()> {
+    use butterpollo_media_policy::nvenc::{MULTI_PASS_DISABLED, MULTI_PASS_QUARTER_RES};
+    // At 1080p the budget guard alone would leave two-pass enabled.
+    for (codec, rate_millihz, settings, expected) in [
+        (1, 120_000u32, "", MULTI_PASS_QUARTER_RES),
+        (
+            0,
+            120_000,
+            "nvenc_high_refresh = true",
+            MULTI_PASS_QUARTER_RES,
+        ),
+        (
+            1,
+            119_879,
+            "nvenc_high_refresh = true",
+            MULTI_PASS_QUARTER_RES,
+        ),
+        (1, 119_880, "nvenc_high_refresh = true", MULTI_PASS_DISABLED),
+        (2, 144_000, "nvenc_high_refresh = true", MULTI_PASS_DISABLED),
+    ] {
+        reset();
+        let stream = Negotiated {
+            width: 1920,
+            height: 1080,
+            codec,
+            fps: rate_millihz.div_ceil(1000),
+            rate_millihz,
+            ..Default::default()
+        };
+        let encoder = session_with(&stream, ApiVersion(13, 0), settings)?;
+        let (_, cfg) = initialized();
+        assert_eq!(cfg.rcParams.multiPass, expected);
+        assert_eq!(cfg.rcParams.enableAQ(), 1);
+        drop(encoder);
+        assert_clean();
+    }
+    Ok(())
+}
+
+#[test]
 fn auto_split_forces_multi_engine_above_500_mpix_per_sec_even_at_1440p_p1() -> Result<()> {
     // 1440p240 at P1 fits one engine's frame budget (2.58 ms <= 2.71 ms) and is below
     // NVIDIA's 2112-row implicit height, so pixel_rate (884.7 Mpix/s >= 500 Mpix/s)

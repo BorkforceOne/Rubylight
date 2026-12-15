@@ -707,7 +707,9 @@
     "virtual_display_d3d12": "Virtuální displej s D3D12 frontou kopírování",
     "virtual_display_d3d12_desc": "Použije pro virtuální displeje řetězec swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine místo D3D11. Ve výchozím nastavení vypnuto (D3D11).",
     "back_button_timeout": "Časový limit emulace tlačítka Domů/Návod",
-    "back_button_timeout_desc": "Pokud je tlačítko Zpět/Vybrat podrženo po zadaný počet milisekund, je emulováno stisknutí tlačítka Domů/Průvodce. Pokud je nastavena hodnota < 0 (výchozí), podržením tlačítka Zpět/Vybrat se tlačítko Domů/Průvodce neemuluje."
+    "back_button_timeout_desc": "Pokud je tlačítko Zpět/Vybrat podrženo po zadaný počet milisekund, je emulováno stisknutí tlačítka Domů/Průvodce. Pokud je nastavena hodnota < 0 (výchozí), podržením tlačítka Zpět/Vybrat se tlačítko Domů/Průvodce neemuluje.",
+    "nvenc_high_refresh": "Režim vysoké obnovovací frekvence",
+    "nvenc_high_refresh_desc": "U streamů HEVC a AV1 od 120 sn./s včetně 119,88 sn./s používá jednoprůchodové kódování. Snižuje tak zátěž kodéru za cenu možné ztráty detailů."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

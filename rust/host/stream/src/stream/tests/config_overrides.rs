@@ -250,6 +250,34 @@ fn a_devices_controller_type_wins_over_the_hosts_and_an_apps_over_the_devices() 
     assert_eq!(gamepad(&switch), "vhf_ds5");
 }
 #[test]
+fn nvenc_high_refresh_follows_device_and_app_overrides() {
+    use crate::state::test_support::Fixture;
+    use butterpollo_media_policy::nvenc::{MULTI_PASS_DISABLED, MULTI_PASS_QUARTER_RES, Tuning};
+    use serde_json::json;
+    let f = Fixture::new();
+    let mut device = f.client(u32::MAX);
+    let stream = butterpollo_media_policy::rtsp::Negotiated {
+        codec: 1,
+        fps: 120,
+        ..Default::default()
+    };
+    let passes = |client: &butterpollo_session::state::Client| {
+        let config = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        Tuning::new(&config, &stream).unwrap().multipass
+    };
+    assert_eq!(passes(&device), MULTI_PASS_QUARTER_RES);
+    device.extra.insert(
+        "config_overrides".into(),
+        json!({"nvenc_high_refresh":true}),
+    );
+    assert_eq!(passes(&device), MULTI_PASS_DISABLED);
+    f.host.apps.write().unwrap()[0].extra.insert(
+        "config-overrides".into(),
+        json!({"nvenc_high_refresh":false}),
+    );
+    assert_eq!(passes(&device), MULTI_PASS_QUARTER_RES);
+}
+#[test]
 fn stream_presets_fill_the_host_and_a_device_or_app_can_pick_its_own() {
     use crate::state::test_support::Fixture;
     use serde_json::json;
