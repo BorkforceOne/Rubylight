@@ -1774,7 +1774,7 @@ fn restore_microphone_does_not_call_set_default_for_an_absent_target() -> Result
     );
     let err = res.unwrap_err();
     assert!(
-        err.to_string().contains("still waiting for its device"),
+        format!("{err:#}").contains("still waiting for its device"),
         "{err:#}"
     );
     assert!(!called);
