@@ -296,9 +296,20 @@ fn gipa_gdpa_and_physical_gipa_route_commands_correctly() {
                 .map(|p| p as usize),
             Some(create as *const () as usize)
         );
+        assert_eq!(
+            vkGetInstanceProcAddr(
+                ptr::null_mut(),
+                c"vk_layerGetPhysicalDeviceProcAddr".as_ptr()
+            )
+            .map(|p| p as usize),
+            Some(vkGetPhysicalDeviceProcAddr as *const () as usize)
+        );
+        assert_eq!(
+            vkGetInstanceProcAddr(ptr::null_mut(), c"vkCreateDevice".as_ptr()).map(|p| p as usize),
+            Some(create_device as *const () as usize)
+        );
         assert!(vkGetInstanceProcAddr(ptr::null_mut(), c"vkUnknownGlobal".as_ptr()).is_none());
         for non_global in [
-            c"vkCreateDevice",
             c"vkGetDeviceProcAddr",
             c"vkDestroyInstance",
             c"vkCreateWin32SurfaceKHR",
@@ -392,12 +403,20 @@ fn gipa_gdpa_and_physical_gipa_route_commands_correctly() {
             );
         }
 
-        // GIPA exposes enabled hooks on valid instances, rejects vkCreateInstance when non-null,
+        // GIPA exposes bootstrap commands and enabled hooks on valid instances,
         // and forwards unknown instance commands through `d.next`.
-        assert!(vkGetInstanceProcAddr(inst, c"vkCreateInstance".as_ptr()).is_none());
+        assert_eq!(
+            vkGetInstanceProcAddr(inst, c"vkCreateInstance".as_ptr()).map(|p| p as usize),
+            Some(create as *const () as usize)
+        );
         assert_eq!(
             vkGetInstanceProcAddr(inst, c"vkGetInstanceProcAddr".as_ptr()).map(|p| p as usize),
             Some(vkGetInstanceProcAddr as *const () as usize)
+        );
+        assert_eq!(
+            vkGetInstanceProcAddr(inst, c"vk_layerGetPhysicalDeviceProcAddr".as_ptr())
+                .map(|p| p as usize),
+            Some(vkGetPhysicalDeviceProcAddr as *const () as usize)
         );
         assert_eq!(
             vkGetInstanceProcAddr(inst, c"vkCreateWin32SurfaceKHR".as_ptr()).map(|p| p as usize),
@@ -513,9 +532,27 @@ fn proc_addr_gates_extensions_on_instance_support_and_rejects_unknown_handles() 
     let unknown_handle = (&raw const unknown).cast_mut().cast();
     // SAFETY: `unknown_handle` points to a valid FakeDispatchable not registered in `state()`.
     unsafe {
+        // The Khronos Vulkan loader queries `vkCreateInstance` with a non-null,
+        // not-yet-registered `*created_instance` pointer (`loader/loader.c`),
+        // so bootstrap entry points must resolve even before `create()` runs (#292).
+        assert_eq!(
+            vkGetInstanceProcAddr(unknown_handle, c"vkCreateInstance".as_ptr()).map(|p| p as usize),
+            Some(create as *const () as usize)
+        );
+        assert_eq!(
+            vkGetInstanceProcAddr(unknown_handle, c"vkGetInstanceProcAddr".as_ptr())
+                .map(|p| p as usize),
+            Some(vkGetInstanceProcAddr as *const () as usize)
+        );
+        assert_eq!(
+            vkGetInstanceProcAddr(
+                unknown_handle,
+                c"vk_layerGetPhysicalDeviceProcAddr".as_ptr()
+            )
+            .map(|p| p as usize),
+            Some(vkGetPhysicalDeviceProcAddr as *const () as usize)
+        );
         for cmd in [
-            c"vkGetInstanceProcAddr",
-            c"vkCreateInstance",
             c"vkCreateDevice",
             c"vkGetDeviceProcAddr",
             c"vkDestroyInstance",
@@ -900,4 +937,59 @@ fn inject_cache_reuses_window_and_stream_probes_within_ttl_and_expires() {
     s.surfaces.remove(&surface_a);
     s.surfaces.remove(&surface_b);
     s.inject = InjectCache::default();
+}
+
+#[test]
+fn loader_bootstrap_queries_create_instance_with_unregistered_non_null_handle() {
+    let _state_lock = state_test_lock();
+    // Khronos Vulkan-Loader (`loader_create_instance_chain`) allocates the
+    // loader_instance before calling into the layer chain and passes that
+    // non-null, not-yet-registered pointer into `next_gipa(*created_instance, "vkCreateInstance")`.
+    let loader_stub = FakeDispatchable {
+        dispatch_table: 0xDEAD_10AD,
+    };
+    let pre_created: Handle = (&raw const loader_stub).cast_mut().cast();
+    let mut link = Link {
+        next: ptr::null_mut(),
+        gipa: fake_next_gipa,
+        physical_gipa: fn_ptr(fake_next_physical_gipa as *const ()),
+    };
+    let chain = Chain {
+        kind: 47,
+        next: ptr::null(),
+        function: 0,
+        link: &mut link,
+    };
+    let info = CreateInfo {
+        kind: 1,
+        next: (&raw const chain).cast(),
+        flags: 0,
+        app: ptr::null(),
+        layers: 0,
+        layer_names: ptr::null(),
+        extensions: 0,
+        extension_names: ptr::null(),
+    };
+    // SAFETY: `pre_created` points to a live FakeDispatchable, `info` holds valid layer chain
+    // links, and the returned `vkCreateInstance` entry point matches `Create`.
+    unsafe {
+        let create_fn = vkGetInstanceProcAddr(pre_created, c"vkCreateInstance".as_ptr())
+            .expect("vkGetInstanceProcAddr must resolve vkCreateInstance for loader pre-created handles (#292)");
+        let create_fn: Create = std::mem::transmute(create_fn);
+        let mut inst: Handle = pre_created;
+        assert_eq!(create_fn(&info, ptr::null(), &mut inst), SUCCESS);
+        assert_ne!(inst, pre_created);
+        assert!(vkGetInstanceProcAddr(inst, c"vkDestroyInstance".as_ptr()).is_some());
+        destroy(inst, ptr::null());
+        drop(Box::from_raw(inst.cast::<FakeDispatchable>()));
+    }
+}
+
+#[test]
+fn manifest_declares_vulkan_1_4_api_version() {
+    let manifest = include_str!("../VkLayer_butterpollo_hdr.json");
+    assert!(
+        manifest.contains("\"api_version\": \"1.4.0\""),
+        "layer manifest should advertise Vulkan 1.4.0 to avoid loader version warnings"
+    );
 }

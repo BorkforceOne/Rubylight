@@ -580,17 +580,30 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
             return None;
         }
         let cmd = CStr::from_ptr(name).to_bytes();
+        // The Khronos Vulkan loader itself queries
+        // `next_gipa(*created_instance, "vkCreateInstance")` with a non-null,
+        // not-yet-registered instance pointer (`loader/loader.c`), and outer
+        // implicit layers do the same. Resolve these loader bootstrap commands
+        // before checking `state().instances`, matching
+        // `loader_gpa_instance_terminator` (#292).
+        match cmd {
+            b"vkGetInstanceProcAddr" => return proc_fn(vkGetInstanceProcAddr as *const ()),
+            b"vkCreateInstance" => return proc_fn(create as *const ()),
+            b"vk_layerGetPhysicalDeviceProcAddr" => {
+                return proc_fn(vkGetPhysicalDeviceProcAddr as *const ());
+            }
+            b"vkCreateDevice" if handle.is_null() => {
+                // Match Vulkan-Loader's `loader_gpa_instance_terminator` compatibility
+                // allowance for layers (such as RTSS) that query `vkCreateDevice` with NULL.
+                return proc_fn(create_device as *const ());
+            }
+            _ => {}
+        }
         if handle.is_null() {
-            return match cmd {
-                b"vkGetInstanceProcAddr" => proc_fn(vkGetInstanceProcAddr as *const ()),
-                b"vkCreateInstance" => proc_fn(create as *const ()),
-                _ => None,
-            };
+            return None;
         }
         let d = instance(handle)?;
         match cmd {
-            b"vkGetInstanceProcAddr" => proc_fn(vkGetInstanceProcAddr as *const ()),
-            b"vkCreateInstance" => None,
             b"vkCreateDevice" => proc_fn(create_device as *const ()),
             b"vkGetDeviceProcAddr" => proc_fn(vkGetDeviceProcAddr as *const ()),
             b"vkDestroyInstance" => proc_fn(destroy as *const ()),
