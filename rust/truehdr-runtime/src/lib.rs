@@ -737,8 +737,8 @@ pub unsafe extern "C" fn butterpollo_ngx_configure(path: *const u16) -> u32 {
     if path.is_null() {
         return 0;
     }
-    // SAFETY: the caller passes a NUL-terminated wide string.
     let wide = PCWSTR(path);
+    // SAFETY: the caller passes a NUL-terminated wide string.
     let text = unsafe { wide.as_wide() }.to_vec();
     // A drive (C:\...) or a UNC path (\\...): never the current folder,
     // which is System32 for the service.
