@@ -196,7 +196,7 @@ pub(super) enum AudioEncoder {
 
 impl AudioEncoder {
     /// The passthrough encoder for `codec` (chunked high quality); Opus is opened by `open_audio_encoder`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn passthrough(
         directory: &Path,
         codec: Codec,

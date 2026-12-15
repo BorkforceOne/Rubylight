@@ -183,13 +183,13 @@ So each stage takes its own lane (`tools/build_lock.py`) in the lock directory:
 | Stage | Lane |
 | --- | --- |
 | host, service, client-protocol, interop (Cargo) | one of the Cargo slots, and a warm target slot |
-| app (Gradle) | the Gradle lane `D:\CodexArtifacts\locks\gradle-lane`, the one manual Gradle runs take with `--lock-directory` |
+| app (Gradle) | the Gradle lane (`gradle-lane` in the lock directory, shared with manual Gradle runs using `--lock-directory`) |
 | web | the web lane |
 
 The Cargo slot count caps the Cargo stages at once: CPU threads per `-j 4`
 stage and memory above a 16 GB reserve per stage peak (7 GB of commit charge
-measured for a host stage on 2026-11-18), whichever is fewer. That is 4 on this
-PC (16 threads, 64 GB) and 2 on the laptop (16 threads, 31 GB);
+measured for a host stage on 2026-11-18), whichever is fewer (for example, 4 on
+a 16-thread / 64 GB desktop and 2 on a 16-thread / 32 GB laptop);
 `RUBYLIGHT_CARGO_SLOTS` overrides it. When fewer Cargo stages are active, Cargo
 scales `-j` up dynamically (up to 12; `RUBYLIGHT_CARGO_JOBS` overrides it).
 `dev.py` also auto-enables `sccache` when found on `PATH` (`RUBYLIGHT_NO_SCCACHE=1`
@@ -224,8 +224,7 @@ python tools/build_lock.py --status
 ```
 
 A warm target slot remembers the checkout that last built in it
-(`.rubylight-checkout`, and the slot's `<n>.owner` that `C:\src\rl-quick.ps1`
-writes too). A stage prefers its own checkout's slot, then another checkout's
+(`.rubylight-checkout`, plus legacy `<n>.owner` markers). A stage prefers its own checkout's slot, then another checkout's
 least recently used one. When another checkout built there last, the
 fingerprints of this repository's own packages are removed first: Cargo judges
 a path package fresh when none of its files is newer than its last build and
@@ -249,7 +248,7 @@ start independent parallel builds inside a single lease.
 being deleted by an older waiter. If a runner is forcibly terminated, its file
 remains: check the named owner **and surviving child processes** before removing
 it manually. A timeout reports the holder and leaves it untouched. Use separate
-Orca worktrees for overlapping edits; one coordinator should integrate their
+Git worktrees for overlapping edits; one coordinator should integrate their
 changes and verify the combined commit before pushing main.
 
 #### Other lanes: GitHub CI and the laptop

@@ -8,6 +8,7 @@
   import CommandList from './CommandList.svelte';
   import DeviceCouchOverrides from './DeviceCouchOverrides.svelte';
   import DeviceDisplayOverrides from './DeviceDisplayOverrides.svelte';
+  import { errorMessage as reason } from '../../lib/errors';
   import OverrideCascadeCards from '../library/OverrideCascadeCards.svelte';
   import { CASCADE_KEYS, setCount } from '../library/override-cascade';
   import DeviceFoldersSection from './DeviceFoldersSection.svelte';
@@ -128,7 +129,6 @@
   // Open while the device holds a grant; choosing No access must not snap it shut.
   let foldersOpen = $state(untrack(() => Object.keys(draft.shared_folders).length > 0));
 
-  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   function loadHostConfig() {
     hostConfigError = '';

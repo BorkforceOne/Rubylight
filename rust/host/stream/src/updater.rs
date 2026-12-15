@@ -647,29 +647,3 @@ fn installing_record(version: &str, install: &Path, setup: Option<(u32, u64)>) -
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod hsc16_tests {
-    use super::*;
-    use crate::state::test_support::Fixture;
-
-    #[test]
-    fn updater_busy_includes_teardown_settling_and_guests_but_ignores_installing_phase() {
-        let f = Fixture::new();
-        assert!(!busy(&f.host));
-
-        f.host.webrtc_links.put(
-            "guest".into(),
-            Box::new(crate::webrtc_bridge::DummyMediaLink),
-        );
-        assert!(busy(&f.host), "active webrtc link must make updater busy");
-        f.host.webrtc_links.discard("guest");
-        assert!(!busy(&f.host));
-
-        *f.host.updates.lock().unwrap() = json!({ "phase": "installing" });
-        assert!(
-            !busy(&f.host),
-            "updater::busy excludes installing phase so install handoff does not block itself"
-        );
-    }
-}

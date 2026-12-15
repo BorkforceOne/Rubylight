@@ -322,6 +322,7 @@ class RuleLintTests(unittest.TestCase):
                     '    false\n'
                     '}\n'
                     '#[cfg(test)] mod tests { fn ok(f: Family) { let _ = f == Family::Rubylight; } }\n'
+                    '// POSIX unix test fixture.\n'
                     '#[cfg(all(unix, test))] mod unix_tests { fn ok(f: Family) { let _ = f == Family::Rubylight; } }\n'
                 ),
                 'client/app/src/main/java/com/limelight/NewBad.java': (
@@ -410,11 +411,17 @@ class RuleLintTests(unittest.TestCase):
                     '    cfg!(unix)\n'
                     '}\n'
                 ),
+                'client/protocol/client/src/bad_unix.rs': (
+                    '//! Bad client unix.\n'
+                    '#[cfg(unix)]\n'
+                    'fn missing_in_client() {}\n'
+                ),
             })
             violations = arch_check.check_repo(root)
             self.assertEqual(
                 [(p, line, rule) for p, line, rule, _ in violations],
                 [
+                    ('client/protocol/client/src/bad_unix.rs', 2, 'unannotated-cfg-unix'),
                     ('client/protocol/desktop/src/bad.rs', 2, 'unannotated-cfg-unix'),
                     ('client/protocol/desktop/src/bad.rs', 6, 'unannotated-cfg-unix'),
                     ('client/protocol/desktop/src/bad.rs', 10, 'unannotated-cfg-unix'),
@@ -569,6 +576,38 @@ class CliAndDevIntegrationTests(unittest.TestCase):
 
     def test_live_repository_passes_arch_check(self):
         self.assertEqual(arch_check.check_repo(ROOT), [])
+
+    def test_zero_arg_path_version_info_exemption_is_rubylight_and_stale_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_configs(root, baselines={
+                'missing_headers': {'rust': ['src/already_fixed.rs'], 'java_kt': []},
+                'raw_config_read': {},
+                'rubylight_family_gating': {'allowed': {}, 'legacy': {}},
+                'unannotated_cfg_unix': {},
+            })
+            _write_files(root, {
+                'src/already_fixed.rs': '//! Now documented.\npub fn ok() {}\n',
+                'rust/assets/version_info.rs': 'fn embed() {}\n',
+                'rust/host/stream/src/stream/dir_walk.rs': (
+                    '//! Uses std::fs::DirEntry::path().\n'
+                    'fn f(entry: &std::fs::DirEntry) { let _ = entry.path(); }\n'
+                ),
+                'client/app/src/main/java/com/limelight/BadGate.java': (
+                    'package com.limelight;\n'
+                    '/** Bad gate. */\n'
+                    'public class BadGate {\n'
+                    '    boolean bad(HostCapabilities c) { return c.isRubylight(); }\n'
+                    '}\n'
+                ),
+            })
+            violations = arch_check.check_repo(root)
+            self.assertEqual(
+                [(p, r) for p, _, r, _ in violations],
+                [('client/app/src/main/java/com/limelight/BadGate.java', 'rubylight-family-gating')],
+            )
+            stale = arch_check.find_stale_baselines(root)
+            self.assertEqual(stale, ['missing_headers.rust: src/already_fixed.rs'])
 
 
 if __name__ == '__main__':

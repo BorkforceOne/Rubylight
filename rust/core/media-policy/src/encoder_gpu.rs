@@ -5,7 +5,7 @@
 //! working AMF encoder and any NVIDIA GPU with a working NVENC encoder
 //! qualify. Intel graphics stay on Rubylight 2.6.x.
 //!
-//! The file uses only `std`, so setup includes it by path.
+//! `rust/setup/src/main.rs` compiles this file standalone via `#[path]`: keep it `std`-only.
 
 /// The PCI vendor ID of AMD (ATI) display adapters.
 pub const AMD_VENDOR: u32 = 0x1002;

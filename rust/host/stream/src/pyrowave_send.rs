@@ -560,42 +560,4 @@ impl Drop for Sender {
 }
 
 #[cfg(test)]
-mod drop_tests {
-    use super::*;
-
-    #[test]
-    fn dropping_idle_sender_wakes_packetizer_and_transport_without_idle_wait_stall() -> Result<()> {
-        let fixture = crate::state::test_support::Fixture::new();
-        let session = fixture.session(
-            fixture.client(0),
-            butterpollo_session::session::Role::Stream,
-        );
-        let config = fixture.host.config.read().unwrap().clone();
-        // Repeat multiple iterations to catch the lost-wakeup race where `drop`
-        // would otherwise notify outside `pending` / `ready` and wait 250-500 ms.
-        for _ in 0..8 {
-            let socket = Arc::new(ReplySocket::bind("127.0.0.1:0")?);
-            let sender = Sender::new(
-                socket,
-                session.clone(),
-                config.clone(),
-                fixture.host.clone(),
-                Instant::now(),
-                None,
-            )?;
-            // Let workers enter their wait_timeout loops, then drop immediately.
-            thread::sleep(Duration::from_millis(5));
-            let started = Instant::now();
-            drop(sender);
-            let elapsed = started.elapsed();
-            assert!(
-                elapsed < Duration::from_millis(150),
-                "idle Sender::drop stalled for {elapsed:?} (lost condvar wakeup)"
-            );
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
 mod tests;

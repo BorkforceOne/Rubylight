@@ -1,3 +1,5 @@
+//! Encrypted and plaintext RTSP session handshake server for incoming stream launches.
+
 use crate::state::{Launch, Shared};
 use anyhow::{Context, Result, bail};
 use butterpollo_crypto::crypto;

@@ -41,11 +41,6 @@ export function buttonMessage(button: number, down: boolean): InputMessage | nul
  */
 export const MAX_BUFFERED_AMOUNT = 128 * 1024;
 
-/** Motion a coalescer may hold back: relative deltas and absolute positions. */
-export function isMotion(message: InputMessage): boolean {
-  return message.type === 'mouse-move' || message.type === 'mouse-position';
-}
-
 const nextFrame = (callback: () => void): unknown =>
   typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => callback()) : setTimeout(callback, 16);
 

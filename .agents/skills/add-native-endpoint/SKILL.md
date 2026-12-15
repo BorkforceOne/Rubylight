@@ -42,14 +42,22 @@ Use this skill when adding a paired-client HTTPS endpoint under `/api/native/v1`
 
 ## Verification
 
+### Tier 0 (Linux / local fast loop — wire types, pure session projection & Nightjar)
+
+```bash
+python3 tools/dev.py cargo --client --incremental -- nextest run -p rubylight-native-api -p nightjar-policy -p nightjar-core --locked
+python3 tools/dev.py cargo --incremental -- nextest run -p butterpollo-session --locked
+python3 tools/dev.py check --local
+python3 tools/arch_check.py --check-stale
+python3 tools/code_map.py check
+git diff --check
+```
+
+### Tier 1 (Windows — host HTTPS routes & nvhttp parity)
+
 ```powershell
 $env:TEMP="D:\t"; $env:TMP="D:\t"
-# Fast inner loop (pinned incremental target):
-python tools/dev.py cargo --client --incremental -- nextest run -p rubylight-native-api -p nightjar-policy -p nightjar-core --locked
-python tools/dev.py cargo --incremental -- nextest run -p butterpollo-session -p butterpollo-web --locked
+python tools/dev.py cargo --incremental -- nextest run -p butterpollo-web --locked
 python tools/dev.py cargo --incremental -- nextest run -p butterpollo-host-tests --test nvhttp_parity --locked
-python tools/arch_check.py
-python tools/code_map.py check
 tools\dev.ps1 check -Local
-git diff --check
 ```

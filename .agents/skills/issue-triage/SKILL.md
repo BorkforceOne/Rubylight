@@ -5,7 +5,7 @@ description: Take one GitHub issue (Rubylight host or Nightjar mirror) from read
 
 # Issue Triage (one issue, end to end)
 
-Use this skill for a single issue or feature request. When draining several issues or requests at once, use `rubylight-backlog` (or `merge-train` for a release batch).
+Use this skill for a single issue or feature request (or loop through multiple open issues one at a time using the same rubric).
 
 ## 1. Read
 

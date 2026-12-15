@@ -10,7 +10,8 @@
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
-  import { buttonChanges, CachedRect, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
+  import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
+  import { createSurfaceInput } from '../lib/webrtc/surface-input';
 
   type Phase = 'name' | 'joining' | 'waiting' | 'streaming' | 'ended';
 
@@ -52,9 +53,6 @@
   let retry: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
   let gone = false;
-  /** The mouse buttons the host holds, as a `MouseEvent.buttons` mask. */
-  let buttons = 0;
-  let wheelInput = new Wheel();
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
   let canPointerLock = $state(false);
@@ -64,6 +62,28 @@
   const videoRect = new CachedRect();
   const surfaceRect = new CachedRect();
   const playerRect = new CachedRect();
+  const surfaceInput = createSurfaceInput({
+    isActive: () => phase === 'streaming' && typing,
+    getSurface: () => surface,
+    getVideo: () => video,
+    getStream: () => stream,
+    getVideoRect: () => videoRect,
+    getTargetSize: () => joined,
+    getPointerLockPref: () => pointerLockPref,
+    setPointerLockPref: (v) => (pointerLockPref = v),
+    getPointerLocked: () => pointerLocked,
+    setPointerLocked: (v) => (pointerLocked = v),
+    canLock: () => typing,
+    onUnlocked: () => {
+      if (phase === 'streaming') wake();
+    },
+    onBeforeRequestLock: () => {
+      barShown = false;
+      barHeld = false;
+      clearTimeout(barTimer);
+    },
+    onEscape: () => wake(),
+  });
   $effect(() => {
     videoRect.setElement(video);
     return () => videoRect.destroy();
@@ -163,8 +183,7 @@
     permission = joined?.permission ?? permission;
     phase = 'streaming';
     wake();
-    buttons = 0;
-    wheelInput = new Wheel();
+    surfaceInput.reset();
     exitPointerLock();
     pointerLocked = false;
     if (!joined || !keyboardMouse(joined.permission)) pointerLockPref = false;
@@ -257,38 +276,13 @@
     video.muted = muted = !muted;
   }
 
-  function syncPointerLock() {
-    const wasLocked = pointerLocked;
-    pointerLocked = surface != null && document.pointerLockElement === surface;
-    if (pointerLocked) {
-      if (document.activeElement !== surface) surface?.focus();
-    } else if (wasLocked) {
-      stream?.releaseAll();
-      buttons = 0;
-      if (phase === 'streaming') wake();
-    }
-  }
-
-  function onPointerLockError() {
-    syncPointerLock();
-  }
-
-  function togglePointerLock(event?: MouseEvent) {
-    if (!typing) return;
-    if (pointerLockPref) {
-      pointerLockPref = false;
-      exitPointerLock();
-      return;
-    }
-    const pointerType = (event as PointerEvent | undefined)?.pointerType;
-    if (pointerType === 'touch' || pointerType === 'pen') return;
-    pointerLockPref = true;
-    barShown = false;
-    barHeld = false;
-    clearTimeout(barTimer);
-    surface?.focus();
-    if (surface) void requestPointerLock(surface);
-  }
+  const syncPointerLock = () => surfaceInput.syncPointerLock();
+  const onPointerLockError = () => surfaceInput.syncPointerLock();
+  const togglePointerLock = (event?: MouseEvent) => surfaceInput.togglePointerLock(event);
+  const key = (event: KeyboardEvent, down: boolean) => surfaceInput.key(event, down);
+  const pointer = (event: PointerEvent) => surfaceInput.pointer(event);
+  const pressed = (mask: number) => surfaceInput.pressed(mask);
+  const wheel = (event: WheelEvent) => surfaceInput.wheel(event);
 
   /** Shows the bar, and hides it again after a while unless the pointer or the focus is on it. */
   function wake() {
@@ -322,68 +316,13 @@
     if (event.pointerType === 'mouse' ? inWakeBand(event) : touchStartedInWakeBand && inWakeBand(event)) wake();
   }
 
-  // Keys and the mouse go to the host only with that permission, and while the picture has the focus.
-  function key(event: KeyboardEvent, down: boolean) {
-    if (phase !== 'streaming' || !typing) return;
-    // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
-    if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
-      event.preventDefault();
-      exitPointerLock();
-      surface?.blur();
-      wake();
-      return;
-    }
-    event.preventDefault();
-    stream?.send(keyMessage(event.code, down));
-  }
-
   $effect(() => {
     if (video && joined) return cropPadding(video, { width: joined.width, height: joined.height });
   });
 
-  function pointer(event: PointerEvent) {
-    if (phase !== 'streaming' || !typing || !video) return;
-    if (event.type === 'pointerdown') {
-      event.preventDefault();
-      surface?.focus();
-    } else if (document.activeElement !== surface) {
-      return;
-    }
-    const route = routePointer(event, buttons, { pointerLockPref, pointerLocked });
-    if (route.kind === 'request-lock') {
-      if (surface) void requestPointerLock(surface);
-      return;
-    }
-    if (route.kind === 'relative') {
-      stream?.send(route.move);
-      for (const change of route.buttons) stream?.send(change);
-      buttons = route.mask;
-      return;
-    }
-    if (route.capture) surface?.setPointerCapture(event.pointerId);
-    const box = videoRect.read();
-    if (box) {
-      const size = { width: video.videoWidth, height: video.videoHeight };
-      const shown = joined ? shownSize(size, joined) : size;
-      stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
-    }
-    pressed(event.buttons);
-  }
-
-  function pressed(mask: number) {
-    for (const change of buttonChanges(buttons, mask)) stream?.send(change);
-    buttons = mask;
-  }
-
-  function wheel(event: WheelEvent) {
-    if (phase !== 'streaming' || !typing || document.activeElement !== surface) return;
-    event.preventDefault();
-    stream?.send(wheelInput.message(event.deltaX, event.deltaY, event.deltaMode));
-  }
-
   function blurred() {
     surfaceFocused = false;
-    buttons = 0;
+    surfaceInput.resetButtons();
     exitPointerLock();
     try {
       stream?.releaseAll();

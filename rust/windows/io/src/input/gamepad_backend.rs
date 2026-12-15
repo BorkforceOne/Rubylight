@@ -1,3 +1,5 @@
+//! Virtual gamepad driver backend dispatch and VHF/ViGEmBus availability diagnostics.
+
 use super::gamepads::{GamepadTouchRequest, request};
 use super::{open_interface, vigem};
 use anyhow::{Context, Result, bail};

@@ -29,10 +29,11 @@ import argparse, collections, pathlib, re, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCES = ('.rs', '.java', '.kt', '.svelte', '.ts', '.js', '.mjs', '.cjs', '.py', '.ps1', '.hlsl', '.c', '.cpp', '.h')
 # Other people's code and generated output: never ours to map.
-FOREIGN = re.compile(r'(^|/)(vendor|third-party|node_modules|include|openssl|moonlight-common-c)/')
+FOREIGN = re.compile(r'(^|/)(vendor|third-party|node_modules|include|openssl|moonlight-common-c|adrenotools)/')
 # The translations of one text change together; count them as one file.
 GROUPS = ((re.compile(r'(client/protocol/desktop-config/src/strings/)\w+\.jsonl$'), r'\1*.jsonl'),
-          (re.compile(r'(client/protocol/desktop-config/src/strings/)\w+\.rs$'), r'\1*.rs'),
+          (re.compile(r'(client/protocol/desktop-config/src/strings/)(?!tests\.rs$)[a-z]{2}(?:_[a-z]{2,4})?\.rs$'), r'\1*.rs'),
+          (re.compile(r'(client/protocol/desktop/src/strings/)(?!tests\.rs$)[a-z]{2}(?:_[a-z]{2,4})?\.rs$'), r'\1*.rs'),
           (re.compile(r'(client/app/src/main/res/values)[^/]*(/\w+\.xml)$'), r'\1*\2'),
           (re.compile(r'((?:rust/release|client)/notes\.d/).*$'), r'\1*'))
 TESTS = {'.rs': re.compile(r'^\s*#\[(?:tokio::)?test\b', re.M), '.java': re.compile(r'^\s*@Test\b', re.M),
@@ -48,6 +49,67 @@ NAMED = ('.gradle', '.xml', '.toml', '.yml', '.json')
 LINK = re.compile(r'\[([^\]]+)\]\(([^)\s]+)\)')
 NAME = re.compile(r'`([A-Za-z_][\w:]*)(?:\(\))?`')
 PATH = re.compile(r'`([\w.-]+(?:/[\w.-]+)*/?)`')
+HEADER_BASE = re.compile(r'`([\w.*,{}-]+(?:/[\w.*,{}-]+)*/)`')
+
+
+def _expand_header_bases(pattern, root):
+    """Expand a table column header path like `rust/windows/{abi,io}/src/` or `protocol/desktop*/src/`.
+
+    Returns concrete base directories (relative to `root`, ending with `/`). When a pattern uses
+    brace alternation `{a,b}` or a `*` wildcard, the shared parent prefix before that segment is
+    also included so cells may write either `<crate>/src/file.rs` or `<file.rs>`.
+    """
+    expanded = [pattern]
+    while True:
+        changed = False
+        next_items = []
+        for item in expanded:
+            match = re.search(r'\{([^{}]+)\}', item)
+            if not match:
+                next_items.append(item)
+                continue
+            options = [opt.strip() for opt in match.group(1).split(',') if opt.strip()]
+            if not options:
+                raise ValueError(f'malformed brace pattern: {pattern}')
+            changed = True
+            prefix, suffix = item[:match.start()], item[match.end():]
+            for opt in options:
+                next_items.append(f'{prefix}{opt}{suffix}')
+        expanded = next_items
+        if not changed:
+            break
+    if any('{' in item or '}' in item for item in expanded):
+        raise ValueError(f'malformed brace pattern: {pattern}')
+    bases = []
+    seen = set()
+
+    def add(rel):
+        rel = rel.strip('/')
+        if not rel:
+            return
+        entry = rel + '/'
+        if entry not in seen:
+            seen.add(entry)
+            bases.append(entry)
+
+    has_meta = ('{' in pattern and '}' in pattern) or ('*' in pattern)
+    for candidate in expanded:
+        if '*' in candidate:
+            for matched in sorted(root.glob(candidate.rstrip('/'))):
+                if matched.is_dir():
+                    add(matched.relative_to(root).as_posix())
+        else:
+            add(candidate)
+    if has_meta:
+        # Include the static directory prefix before the first `{` or `*` segment.
+        parts = []
+        for seg in pattern.strip('/').split('/'):
+            if '{' in seg or '*' in seg:
+                break
+            parts.append(seg)
+        if parts:
+            add('/'.join(parts))
+    return bases
 
 
 def block(lines, mark):
@@ -204,24 +266,55 @@ def stale(text, folder):
         cells = plain.split('|') if line.lstrip().startswith('|') else []
         header = bool(cells) and number < len(lines) and re.match(r'\s*\|[\s|:-]+\|\s*$', lines[number])
         if header:
-            found = {column: [path for path in PATH.findall(cell) if path.endswith('/')] for column, cell in enumerate(cells)}
-            bases = {column: paths[0] for column, paths in found.items() if paths}
+            found = {}
+            for column, cell in enumerate(cells):
+                col_bases = []
+                for raw in HEADER_BASE.findall(cell):
+                    try:
+                        col_bases.extend(_expand_header_bases(raw, root))
+                    except ValueError as err:
+                        missing.append((number, raw, str(err)))
+                if col_bases:
+                    found[column] = col_bases
+            bases = found
         elif not cells:
             bases = {}
         # What a column's folder holds is that folder's, even where its first part is a folder of the tree too.
-        cell_paths = [(base, path) for column, base in bases.items() if not header and column < len(cells)
+        cell_paths = [(col_bases, path) for column, col_bases in bases.items() if not header and column < len(cells)
                       for path in PATH.findall(cells[column])]
-        held = {path for base, path in cell_paths if (root / base / path).exists()}
+        held = {path for col_bases, path in cell_paths if any((root / base / path).exists() for base in col_bases)}
         missing += [(number, path, 'no such file') for path in PATH.findall(plain)
                     if path not in held and rooted(path) and not (root / path).exists()]
-        missing += [(number, base + path, 'no such file') for base, path in cell_paths
-                    if ('.' in path or path.endswith('/')) and path not in held and not rooted(path)]
+        missing += [(number, col_bases[0] + path, 'no such file') for col_bases, path in cell_paths
+                    if (path.endswith(SOURCES) or '/' in path) and path not in held and not rooted(path)]
     return missing
 
 
 def log(since, paths, full=False, root=ROOT):
     args = ['log', f'--since={since}', '--no-merges', '--name-only', '--format=@@%s']
     return commits(git(*args, *(['--full-diff'] if full else []), '--', *paths, root=root))
+
+
+def _exists_on_disk(path, root=ROOT):
+    """Whether a concrete path or a grouped wildcard pattern matches at least one live file."""
+    if '*' in path:
+        return any(
+            p.is_file() and grouped(p.relative_to(root).as_posix()) == path
+            for p in root.glob(path)
+        )
+    return (root / path).exists()
+
+
+def _is_translation_group(path):
+    return '*' in path and path.endswith(('.jsonl', '.rs', '.xml')) and not FOREIGN.search(path)
+
+
+def _hot_rows(history, include_deleted=False, root=ROOT):
+    return [
+        row for row in fixes(history)
+        if (ours(row[2]) or _is_translation_group(row[2]))
+        and (include_deleted or _exists_on_disk(row[2], root=root))
+    ]
 
 
 def main(argv=None):
@@ -231,6 +324,8 @@ def main(argv=None):
     parser.add_argument('--dirs', action='store_true', help='index: one line per folder')
     parser.add_argument('--since', default='6 months ago', help='with, hot: how far back to read git log')
     parser.add_argument('--top', type=int, default=30, help='with, hot: how many lines to print')
+    parser.add_argument('--all', action='store_true', dest='include_deleted',
+                        help='hot: include deleted or moved paths that no longer exist on disk')
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -264,7 +359,8 @@ def main(argv=None):
             print(f'{n:4} {share:4.0%}  {path}')
     else:
         print('fixes/commits  file')
-        for fixed, total, path in [row for row in fixes(log(args.since, paths)) if ours(row[2])][:args.top]:
+        rows = _hot_rows(log(args.since, paths), include_deleted=args.include_deleted)
+        for fixed, total, path in rows[:args.top]:
             print(f'{fixed:5}/{total:<5}  {path}')
     return 0
 

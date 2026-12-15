@@ -3,25 +3,26 @@
 Checks tracked non-foreign, non-generated source files for:
 1. Rust `//!` and Java/Kotlin `/**` module headers on new modules.
 2. Rule lints (baselined via tools/arch_baselines.json):
-   - raw-config-read: raw Config reads in rust/host/src/stream(.rs|/**) outside stream/config.rs.
-   - rubylight-family-gating: Family::Rubylight / Family.RUBYLIGHT feature gating in client/.
-   - unannotated-cfg-unix: cfg(...unix...) in client/protocol/desktop{,-*}/ without OS-intent // comment.
+   - raw-config-read: raw Config reads in rust/host/stream/src/stream(.rs|/**) outside stream/config.rs.
+   - rubylight-family-gating: Family::Rubylight / Family.RUBYLIGHT / isRubylight() feature gating in client/.
+   - unannotated-cfg-unix: cfg(...unix...) in client/protocol/{client,desktop,desktop-*}/ without OS-intent // comment.
 
 The three rule-lint baselines are pinned, not counted: each entry is the
-sorted list of SHA-256 prefixes (16 hex) of the whitespace-normalized text
-of the violating line. A pin excuses only that exact hit, as a multiset, so
-deleting one violation and adding a different one at the same count still
-fails (no rotation). Pins are shrink-only: fixing a violation leaves its
-pin harmless until `--write-baselines` drops it. A legacy integer entry is
-still read as a plain count limit. Regenerate only after reviewing the
-diff: never to admit a violation that is not already in the tree.
+sorted list of SHA-256 prefixes (16 hex) of the whitespace-normalized
+violating line plus the next non-empty line. A pin excuses only that exact
+hit, as a multiset, so deleting one violation and adding a different one at
+the same count still fails (no rotation). Pins are shrink-only: fixing a
+violation leaves its pin harmless until `--write-baselines` drops it (use
+`--check-stale` to verify zero leftover pins). Legacy bare integer entries
+are rejected with ValueError. Regenerate only after reviewing the diff:
+never to admit a violation that is not already in the tree.
 
 `missing_headers` stays a plain path allowlist. It has no expiry date in
 the file: an entry is debt to remove when the file gains its header, and
 the list must only shrink toward zero; never add an entry for a new file.
 
 Usage:
-    python tools/arch_check.py [--root PATH] [--write-baselines]
+    python tools/arch_check.py [--root PATH] [--write-baselines] [--check-stale]
 """
 import argparse
 import collections
@@ -38,6 +39,14 @@ EXTENSIONS = ('.rs', '.java', '.kt', '.c', '.cpp', '.h', '.hpp', '.ts', '.svelte
 FOREIGN = re.compile(r'(^|/)(vendor|third-party|node_modules|include|openssl|moonlight-common-c|adrenotools)/')
 GENERATED = re.compile(r'(^|/)shaders_spv\.h$')
 SKIP_WALK_DIRS = frozenset({'.git', 'target', 'node_modules', '.gradle', 'build', 'dist', '__pycache__', '.venv', 'venv'})
+CFG_UNIX_SCOPE = (
+    'client/protocol/client/',
+    'client/protocol/desktop/',
+    'client/protocol/desktop-config/',
+    'client/protocol/desktop-ui/',
+    'client/protocol/desktop-media/',
+    'client/protocol/desktop-usb/',
+)
 
 TYPE_RE = re.compile(
     r'^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*'
@@ -52,7 +61,7 @@ KT_TOP_LEVEL_RE = re.compile(
     re.M,
 )
 
-RAW_METHOD_RE = re.compile(r'\.\s*(?:boolean|integer|path)\s*\(')
+RAW_METHOD_RE = re.compile(r'\.\s*(?:boolean|integer|path)\s*\(\s*[^)\s]')
 RAW_LIST_RE = re.compile(r'\.\s*list\s*\(')
 RAW_GET_RE = re.compile(r'\.\s*get\s*\(')
 RAW_VALUES_RE = re.compile(
@@ -61,7 +70,7 @@ RAW_VALUES_RE = re.compile(
 NON_CONFIG_GET_RECEIVERS = frozenset({'peers', 'ciphers'})
 
 RUST_FAMILY_RE = re.compile(r'\bFamily\s*::\s*Rubylight\b')
-JAVA_FAMILY_RE = re.compile(r'\bFamily\s*\.\s*RUBYLIGHT\b|\bcase\s+RUBYLIGHT\s*:')
+JAVA_FAMILY_RE = re.compile(r'\bFamily\s*\.\s*RUBYLIGHT\b|\bcase\s+RUBYLIGHT\s*:|\.\s*isRubylight\s*\(\s*\)')
 
 CFG_UNIX_RE = re.compile(r'#\[\s*cfg(?:_attr)?\s*\(|cfg!\s*\(')
 UNIX_WORD_RE = re.compile(r'\bunix\b')
@@ -141,9 +150,16 @@ def is_client_test_file(rel_path):
 
 
 def is_module_header_exempt(rel_path):
-    """Tests and Cargo build.rs scripts do not require library //! or /** module headers."""
+    """Tests, Cargo build.rs scripts, and include!()d build fragments do not require //! or /** headers."""
     if rel_path.endswith('.rs'):
-        return is_rust_test_file(rel_path) or rel_path == 'build.rs' or rel_path.endswith('/build.rs')
+        # rust/assets/version_info.rs is pulled via include!() inside 8 build.rs scripts (where
+        # Rust rejects inner //! doc comments) and hash-pinned by rust/release/service_inputs.py.
+        return (
+            is_rust_test_file(rel_path)
+            or rel_path == 'build.rs'
+            or rel_path.endswith('/build.rs')
+            or rel_path == 'rust/assets/version_info.rs'
+        )
     if rel_path.endswith(('.java', '.kt')):
         return is_client_test_file(rel_path)
     return False
@@ -814,7 +830,7 @@ def find_rubylight_family_gating(rel_path, text):
         stripped = strip_cfg_test_blocks(strip_rust_comments_and_strings(text))
         pattern = RUST_FAMILY_RE
     else:
-        if 'RUBYLIGHT' not in text or ('Family' not in text and 'case' not in text):
+        if 'RUBYLIGHT' not in text and 'isRubylight' not in text:
             return []
         suffix = pathlib.PurePosixPath(rel_path).suffix
         stripped = strip_java_kt(text, suffix=suffix, strip_comments=True, strip_strings=True)
@@ -963,6 +979,7 @@ def compute_baselines(root):
     allowed_family_files = {
         'client/protocol/policy/src/http/capabilities.rs',
         'client/app/src/main/java/com/limelight/nvstream/http/HostCapabilities.java',
+        'client/app/src/main/java/com/limelight/update/HostUpdateChecker.java',
         'client/protocol/desktop-ui/src/host_page.rs',
     }
 
@@ -992,7 +1009,7 @@ def compute_baselines(root):
                 else:
                     family_legacy[rel] = sorted(_hit_hashes(text, hits))
 
-        if rel.startswith(('client/protocol/desktop/', 'client/protocol/desktop-config/', 'client/protocol/desktop-ui/', 'client/protocol/desktop-media/', 'client/protocol/desktop-usb/')) and rel.endswith('.rs'):
+        if rel.startswith(CFG_UNIX_SCOPE) and rel.endswith('.rs'):
             hits = find_unannotated_cfg_unix(text)
             if hits:
                 cfg_unix[rel] = sorted(_hit_hashes(text, hits))
@@ -1074,7 +1091,7 @@ def check_repo(root):
                 ))
 
         # 4. Rule 3: unannotated-cfg-unix
-        if rel.startswith(('client/protocol/desktop/', 'client/protocol/desktop-config/', 'client/protocol/desktop-ui/', 'client/protocol/desktop-media/', 'client/protocol/desktop-usb/')) and rel.endswith('.rs'):
+        if rel.startswith(CFG_UNIX_SCOPE) and rel.endswith('.rs'):
             hits = find_unannotated_cfg_unix(text)
             excess = _unpinned_lines(hits, _hit_hashes(text, hits), cfg_unix_allow.get(rel))
             for line_no in excess:
@@ -1088,11 +1105,43 @@ def check_repo(root):
     return sorted(violations, key=lambda item: (item[0], item[1], item[2], item[3]))
 
 
+def find_stale_baselines(root):
+    """Return human-readable descriptions of dead/stale baseline entries in tools/arch_baselines.json."""
+    root = pathlib.Path(root)
+    saved = load_json(root / 'tools/arch_baselines.json', {})
+    live = compute_baselines(root)
+    stale = []
+    for lang in ('rust', 'java_kt'):
+        live_set = set(live['missing_headers'][lang])
+        for rel in saved.get('missing_headers', {}).get(lang, []):
+            if rel not in live_set:
+                stale.append(f'missing_headers.{lang}: {rel}')
+    for section in ('raw_config_read', 'unannotated_cfg_unix'):
+        live_map = live[section]
+        for rel, pins in saved.get(section, {}).items():
+            if not isinstance(pins, list):
+                continue
+            extra = collections.Counter(pins) - collections.Counter(live_map.get(rel, []))
+            if extra:
+                stale.append(f'{section}: {rel} ({sum(extra.values())} stale pin(s))')
+    for bucket in ('allowed', 'legacy'):
+        live_map = live['rubylight_family_gating'][bucket]
+        for rel, pins in saved.get('rubylight_family_gating', {}).get(bucket, {}).items():
+            if not isinstance(pins, list):
+                continue
+            extra = collections.Counter(pins) - collections.Counter(live_map.get(rel, []))
+            if extra:
+                stale.append(f'rubylight_family_gating.{bucket}: {rel} ({sum(extra.values())} stale pin(s))')
+    return sorted(stale)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--root', type=pathlib.Path, default=ROOT, help='Repository root to check')
     parser.add_argument('--write-baselines', action='store_true',
                         help='Regenerate tools/arch_baselines.json from --root')
+    parser.add_argument('--check-stale', action='store_true',
+                        help='Fail if tools/arch_baselines.json contains leftover stale pins or header allowlists')
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -1113,6 +1162,13 @@ def main(argv=None):
     if violations:
         print(f'ERROR: arch_check failed ({len(violations)} violation(s))')
         return 1
+    if args.check_stale:
+        stale = find_stale_baselines(root)
+        for item in stale:
+            print(f'tools/arch_baselines.json:1: stale-baseline: {item}')
+        if stale:
+            print(f'ERROR: arch_check found {len(stale)} stale baseline entry/entries')
+            return 1
     print('arch_check passed (0 violations)')
     return 0
 

@@ -6,8 +6,9 @@ python tools/generated_docs.py install    # register the merge driver in this cl
 python tools/generated_docs.py merge %O %A %B %P   # the merge driver git calls
 
 Host settings live in rust/core/config/settings.toml (parsed with stdlib tomllib). From that
-single source of truth this tool generates the Rust config catalog, retired tables, fallback
-console tables, web console schema modules, and the All settings tables in docs/configuration.md.
+single source of truth this tool generates the Rust config catalog, retired tables, web console
+schema modules, and the All settings tables in docs/configuration.md. It also verifies Nightjar
+settings, Nightjar design tokens, device tables, and website CSS tokens.
 
 Two branches that both change what a generated file or table is made from conflict in the
 generated output, never in what it is made from. The merge driver (.gitattributes:
@@ -24,6 +25,8 @@ SETTINGS_TOML = 'rust/core/config/settings.toml'
 HOST_SETTINGS_INPUTS = (SETTINGS_TOML, 'tools/generated_docs.py')
 NIGHTJAR_SETTINGS_TOML = 'client/protocol/policy/settings.toml'
 NIGHTJAR_SETTINGS_INPUTS = (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py')
+NIGHTJAR_DESIGN_TOKENS_INPUTS = ('client/design/tokens.json', 'client/scripts/gen_design_tokens.py')
+SITE_TOKENS_INPUTS = ('rust/web/src/styles/tokens.css', 'tools/sync_site_tokens.py')
 SETTINGS_MARKERS = ('<!-- BEGIN GENERATED SETTINGS -->', '<!-- END GENERATED SETTINGS -->')
 
 
@@ -887,6 +890,27 @@ DOCS = [
     Doc('rust/web/src/lib/schema/library.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('library', export_launcher_groups=True)),
     Doc('rust/web/src/lib/schema/extensions.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('extensions')),
     Doc('docs/configuration.md', markers=SETTINGS_MARKERS, inputs=HOST_SETTINGS_INPUTS, render=render_config_doc),
+    # Rubylight website design tokens synced from rust/web/src/styles/tokens.css
+    Doc('site/tokens.css', [sys.executable, 'tools/sync_site_tokens.py'], '.',
+        inputs=SITE_TOKENS_INPUTS,
+        check_command=[sys.executable, 'tools/sync_site_tokens.py', '--check']),
+    # Nightjar design tokens generated from client/design/tokens.json
+    Doc('client/app/src/main/res/values/design_tokens.xml',
+        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
+        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
+        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
+    Doc('client/protocol/desktop-ui/src/ui/design_tokens.rs',
+        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
+        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
+        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
+    Doc('client/protocol/desktop-ui/src/ui/design_tokens/looks.rs',
+        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
+        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
+        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
+    Doc('client/site/assets/design-tokens.css',
+        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
+        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
+        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
 ]
 
 
@@ -937,6 +961,32 @@ def _is_nightjar_settings_doc(doc):
     return doc.render is None and NIGHTJAR_SETTINGS_TOML in doc.inputs
 
 
+def _is_nightjar_tokens_doc(doc):
+    return doc.render is None and 'client/design/tokens.json' in doc.inputs
+
+
+def _check_nightjar_tokens(root):
+    """Run gen_design_tokens.py --check once and return the set of stale repo-relative paths."""
+    out = subprocess.run(
+        [sys.executable, 'scripts/gen_design_tokens.py', '--check'],
+        cwd=root / 'client',
+        capture_output=True,
+        text=True,
+    )
+    if out.returncode == 0:
+        return set()
+    stale = set()
+    combined = (out.stdout or '') + '\n' + (out.stderr or '')
+    for line in combined.splitlines():
+        m = re.match(r'^\s*stale:\s+(.+?)\s+\(', line)
+        if m:
+            rel = m.group(1).strip().replace('\\', '/')
+            stale.add(f'client/{rel}')
+    if stale:
+        return stale
+    raise RuntimeError(f'gen_design_tokens.py --check failed: {combined.strip()}')
+
+
 def _run_check_command(doc, root):
     program = shutil.which(doc.check_command[0])
     if not program:
@@ -945,7 +995,7 @@ def _run_check_command(doc, root):
     if out.returncode == 0:
         return False
     combined = (out.stderr or '') + '\n' + (out.stdout or '')
-    if 'out of date' in combined.lower() or 'stale' in combined.lower():
+    if 'out of date' in combined.lower() or 'out of sync' in combined.lower() or 'stale' in combined.lower():
         return True
     raise RuntimeError(f'{" ".join(doc.check_command)} failed for {doc.path}: {combined.strip()}')
 
@@ -960,6 +1010,8 @@ def run_all(check, docs=None, root=ROOT):
         gen = _load_nightjar_gen(root)
         rel_targets = [d.path.removeprefix('client/') for d in nightjar_docs]
         nightjar_stale = {f'client/{p}' for p in gen.run(targets=rel_targets, check=check, root=root / 'client')}
+    nightjar_token_docs = [d for d in targets if _is_nightjar_tokens_doc(d)]
+    nightjar_tokens_stale = _check_nightjar_tokens(root) if (check and nightjar_token_docs) else None
     for doc in targets:
         path = root / doc.path
         if doc.render is not None:
@@ -974,6 +1026,10 @@ def run_all(check, docs=None, root=ROOT):
             continue
         if _is_nightjar_settings_doc(doc):
             if doc.path in nightjar_stale:
+                stale.append(doc.path)
+            continue
+        if check and _is_nightjar_tokens_doc(doc):
+            if doc.path in nightjar_tokens_stale:
                 stale.append(doc.path)
             continue
         if check and doc.check_command is not None:

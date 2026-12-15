@@ -8,6 +8,7 @@
   import SuspendedGameBanner from '../components/session/SuspendedGameBanner.svelte';
   import LoadState from '../components/LoadState.svelte';
   import PageHeader from '../components/PageHeader.svelte';
+  import { errorMessage as reason } from '../lib/errors';
   import Panel from '../components/Panel.svelte';
   import Table from '../components/Table.svelte';
   import { api, CODEC_NAMES, type App, type QuickSuspendStatus, type SessionHistoryEntry, type SessionStatus, type StreamSession } from '../lib/api';
@@ -70,9 +71,6 @@
     }
   }
 
-  function reason(value: unknown) {
-    return value instanceof Error ? value.message : String(value);
-  }
 
   async function loadHistory() {
     try {

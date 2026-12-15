@@ -214,6 +214,24 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(out)['status'], 'timeout')
 
+    def test_default_branch_and_main_read_only_status(self):
+        runs = json.dumps([
+            _run_item(501, 'Rubylight Windows', 'completed', 'success'),
+            _run_item(502, 'Developer workflow checks', 'completed', 'success'),
+        ])
+        out = io.StringIO()
+        with mock.patch.object(ci, 'current_branch', return_value='main'), \
+                mock.patch.object(ci, 'remote_head', return_value='abcdef1234567890'), \
+                mock.patch.object(ci, 'gh', return_value=runs), \
+                contextlib.redirect_stdout(out):
+            code = ci.main(['--json', '--no-wait'])
+        self.assertEqual(code, 0, out.getvalue())
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload['branch'], 'main')
+        self.assertEqual(payload['status'], 'passed')
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ci.main(['main', '--dispatch', 'host'])
+
 
 if __name__ == '__main__':
     unittest.main()

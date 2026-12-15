@@ -771,3 +771,71 @@ fn a_drifted_dpi_baseline_is_kept_for_retry_and_a_settled_one_clears() {
     retain_drifted_baseline(&mut baseline, &["tv".to_owned()]);
     assert_eq!(baseline, None);
 }
+
+mod adoption_tests {
+    use super::super::*;
+
+    #[test]
+    fn adopting_stale_entry_clears_stale_and_stamps_current_host_while_leaving_other_stale_entries()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let pid = std::process::id();
+        let started = identity(pid)?.unwrap();
+        let initial = Journal {
+            pid: 0,
+            started: 0,
+            entries: BTreeMap::from([
+                (
+                    "adopted".into(),
+                    Entry {
+                        output: r"\\.\DISPLAY1".into(),
+                        hdr: Some((false, true)),
+                        stale: true,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "leftover".into(),
+                    Entry {
+                        output: r"\\.\DISPLAY2".into(),
+                        hdr: Some((false, true)),
+                        stale: false,
+                        ..Default::default()
+                    },
+                ),
+            ]),
+        };
+        butterpollo_session::state::write_json(&path, &initial)?;
+
+        let (_, updated) = update_journal_at(&path, pid, started, |journal| {
+            let entry = journal.entries.entry("adopted".into()).or_default();
+            entry.output = r"\\.\DISPLAY1".into();
+            entry.stale = false;
+            entry.absent_since_unix_ms = None;
+        })?;
+        assert_eq!(updated.pid, pid);
+        assert_eq!(updated.started, started);
+        assert!(!updated.entries["adopted"].stale);
+        assert!(updated.entries["leftover"].stale);
+
+        let mut recovered_ids = Vec::new();
+        let ran = recover_pending_at(&path, |p| {
+            let mut j = read_journal(p)?;
+            for (id, entry) in j.entries.iter() {
+                if entry.stale {
+                    recovered_ids.push(id.clone());
+                }
+            }
+            j.entries.retain(|_, entry| !entry.stale);
+            butterpollo_session::state::write_json(p, &j)
+        })?;
+        assert!(ran);
+        assert_eq!(recovered_ids, ["leftover"]);
+        let after = read_journal(&path)?;
+        assert!(after.entries.contains_key("adopted"));
+        assert!(!after.entries["adopted"].stale);
+        assert!(!path_has_pending_recovery(&path));
+        Ok(())
+    }
+}

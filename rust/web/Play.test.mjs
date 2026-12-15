@@ -462,7 +462,7 @@ test('Play suppresses both cursors while pointer-locked and exits pointer lock o
 
   // Opening the dock (including 1s Escape hold in fullscreen) always releases pointer lock before focusing the dock.
   const openMenu = page.slice(page.indexOf('async function openMenu()'), page.indexOf('function closeMenu()'));
-  assert.match(openMenu, /exitPointerLock\(\);[\s\S]*?stream\?\.releaseAll\(\);[\s\S]*?buttons = 0;/);
+  assert.match(openMenu, /exitPointerLock\(\);[\s\S]*?stream\?\.releaseAll\(\);[\s\S]*?surfaceInput\.resetButtons\(\);/);
 
   // Disconnect, quit, ended, blurred, Ctrl+Alt+Shift+Z, and destroy all exit pointer lock.
   const disconnect = page.slice(page.indexOf('function disconnect()'), page.indexOf('async function quit()'));
@@ -585,9 +585,9 @@ test('Play.svelte schedules rAF before poll logic with error isolation and clear
 
   const blurredBody = page.slice(page.indexOf('function blurred()'), page.indexOf('function pointed('));
   assert.ok(
-    blurredBody.indexOf('buttons = 0;') >= 0 &&
+    blurredBody.indexOf('surfaceInput.resetButtons();') >= 0 &&
       blurredBody.indexOf('backKey = false;') >= 0 &&
-      blurredBody.indexOf('buttons = 0;') < blurredBody.indexOf('pollPads') &&
+      blurredBody.indexOf('surfaceInput.resetButtons();') < blurredBody.indexOf('pollPads') &&
       blurredBody.indexOf('backKey = false;') < blurredBody.indexOf('pollPads'),
     blurredBody,
   );

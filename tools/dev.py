@@ -26,7 +26,7 @@ with <=40-line structured failure digests and each check's output in
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
 import argparse, concurrent.futures, dataclasses, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
-import build_lock, generated_docs
+import build_lock, code_map, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -36,12 +36,26 @@ def default_log_root():
     return build_lock.default_directory() / 'unified' / 'dev-check'
 
 
+DEFAULT_TOOLCHAIN_CHANNEL = '1.98.1'
+
+
+def pinned_toolchain_channel(root=ROOT):
+    """Pinned Rust toolchain channel from rust-toolchain.toml (e.g. '1.98.1')."""
+    try:
+        data = tomllib.loads((pathlib.Path(root) / 'rust-toolchain.toml').read_text(encoding='utf-8'))
+        channel = data.get('toolchain', {}).get('channel')
+        if isinstance(channel, str) and channel.strip():
+            return channel.strip()
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_TOOLCHAIN_CHANNEL
+
+
 _IMPORT_LOG_ROOT = default_log_root()
 LOG_ROOT = _IMPORT_LOG_ROOT
-HOST_TOOLCHAIN = '1.98.1-x86_64-pc-windows-gnu'
-DEFAULT_TOOLCHAIN_CHANNEL = '1.98.1'
+HOST_TOOLCHAIN = f'{pinned_toolchain_channel()}-x86_64-pc-windows-gnu'
 NEXTEST_CONFIG = '.config/nextest.toml'
-DIGEST_MAX_LINES = 40
+DIGEST_MAX_LINES = log_digest.DIGEST_MAX_LINES
 CLIENT_WORKSPACE = 'client/protocol'
 ANDROID_DEV_ABI = 'arm64-v8a'
 ANDROID_DEV_PROFILE = 'android-dev'
@@ -49,14 +63,25 @@ ANDROID_DEV_PROFILE = 'android-dev'
 HOST_WIDE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', '.cargo/',
              'rust/assets/version_info.rs')
 # Host workspace members that depend on Windows APIs or Windows host crates and cannot run on Linux/macOS.
+# Note: rust/vulkan-layer provides #[cfg(not(windows))] probe stubs and runs its unit tests on Linux.
 WINDOWS_ONLY_HOST_PREFIXES = (
     'rust/windows/',
     'rust/host',
-    'rust/vulkan-layer',
     'rust/setup',
     'rust/probes',
     'tests/host',
     'tests/interop',
+)
+# Cross-crate files compiled directly by rust/setup/src/main.rs via #[path = "../../..."].
+# Because rust/setup does not declare a Cargo dependency on rust/windows/io, edits here must
+# explicitly pull rust/setup into host_dirs so dev.py catches standalone-compilation breaks.
+SETUP_PATH_INPUTS = (
+    'rust/core/media-policy/src/encoder_gpu.rs',
+    'rust/core/session/src/host_service.rs',
+    'rust/core/session/src/version.rs',
+    'rust/core/src/update_files.rs',
+    'rust/windows/io/src/net_adapter.rs',
+    'rust/windows/io/src/wmi.rs',
 )
 WINDOWS_ONLY_DRIVER_DIRS = (
     'rust/drivers/rubylight-vdisplay',
@@ -166,18 +191,6 @@ def owner(path, dirs):
 def under(path, entries):
     """Whether path is one of the files, or inside one of the directories (ending in /), in entries."""
     return any(path.startswith(e) if e.endswith('/') else path == e for e in entries)
-
-
-def pinned_toolchain_channel(root=ROOT):
-    """Pinned Rust toolchain channel from rust-toolchain.toml (e.g. '1.98.1')."""
-    try:
-        data = tomllib.loads((pathlib.Path(root) / 'rust-toolchain.toml').read_text(encoding='utf-8'))
-        channel = data.get('toolchain', {}).get('channel')
-        if isinstance(channel, str) and channel.strip():
-            return channel.strip()
-    except (OSError, ValueError):
-        pass
-    return DEFAULT_TOOLCHAIN_CHANNEL
 
 
 def is_windows_only_host_dir(rel):
@@ -308,11 +321,15 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
 
     host_dirs, client_dirs, wdk_drivers = set(), set(), set()
     app_sources, notes, release = [], [], set()
-    client_all = service = gradle_all = web = tools = interop_hit = arch_hit = i18n = False
+    client_all = service = gradle_all = web = tools = client_scripts = decky = interop_hit = arch_hit = i18n = code_map_hit = False
     for path in paths:
         hit = False
+        if path in code_map.MAPS:
+            code_map_hit = True
+            hit = True
         if path.endswith('.md'):
-            notes.append(path)
+            if not hit and not generated_docs.affected([path]):
+                notes.append(path)
             continue
         if path.endswith(('.rs', '.java', '.kt', '.c', '.cpp', '.h', '.hpp', '.ts', '.svelte')):
             arch_hit = True
@@ -326,11 +343,13 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
             if d.startswith('rust/core') or d.startswith('rust/host'):
                 interop_hit = True
-        if not is_windows:
-            for drv in WINDOWS_ONLY_DRIVER_DIRS:
-                if path == drv or path.startswith(drv + '/'):
-                    wdk_drivers.add(pathlib.PurePosixPath(drv).name)
-                    hit = True
+        if path in SETUP_PATH_INPUTS and 'rust/setup' in host:
+            host_dirs.add('rust/setup')
+            hit = True
+        for drv in WINDOWS_ONLY_DRIVER_DIRS:
+            if path == drv or path.startswith(drv + '/'):
+                wdk_drivers.add(pathlib.PurePosixPath(drv).name)
+                hit = True
         if path in ('rust/core/src/update_recovery.rs', 'rust/core/src/update_files.rs', 'rust/core/src/state/file.rs') and 'rust/core/session' in host:
             host_dirs.add('rust/core/session')
             interop_hit = True
@@ -367,9 +386,18 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
         if path.startswith('tools/'):
             tools = True
+            if path == 'tools/code_map.py':
+                code_map_hit = True
+            hit = True
+        if path.startswith('client/scripts/'):
+            client_scripts = True
+            hit = True
+        if path.startswith('client/decky/'):
+            decky = True
             hit = True
         if not hit:
-            notes.append(path)
+            if not generated_docs.affected([path]):
+                notes.append(path)
 
     checks = []
     local_tests = local and not fast
@@ -386,8 +414,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)))
     if wdk_drivers:
         ordered_drivers = sorted(wdk_drivers)
-        checks.append(Check('drivers', 'driver', ordered_drivers,
-                            skip='windows-only: ' + ', '.join(ordered_drivers)))
+        skip_reason = ('windows-only: ' if not is_windows else 'WDK build required (rust\\build.ps1): ') + ', '.join(ordered_drivers)
+        checks.append(Check('drivers', 'driver', ordered_drivers, skip=skip_reason))
     if client_dirs or client_all:
         # A lock file change checks the default members; a crate changed with it still gets its own check.
         dirs = dependants(client, client_dirs) | (set(client_default) if client_all else set())
@@ -416,6 +444,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(Check('release-py', 'python', skip='skipped in --fast'))
         if tools:
             checks.append(Check('tools-py', 'tools', ['tools/test_*.py']))
+        if client_scripts:
+            checks.append(Check('client-scripts', 'client_scripts', ['client/scripts/test_*.py', 'client/scripts/*.test.mjs']))
+        if decky:
+            checks.append(Check('decky', 'decky', ['client/decky/tests']))
         if i18n:
             checks.append(Check('i18n', 'i18n', ['tools/i18n.py check']))
         checks.append(Check('code-map', 'code_map', ['docs/code-map.md', 'client/docs/code-map.md']))
@@ -449,12 +481,18 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
                                     skip='windows-only: ' + ', '.join(win_rel)))
     if tools:
         checks.append(Check('tools-py', 'tools', ['tools/test_*.py']))
+    if client_scripts:
+        checks.append(Check('client-scripts', 'client_scripts', ['client/scripts/test_*.py', 'client/scripts/*.test.mjs']))
+    if decky:
+        checks.append(Check('decky', 'decky', ['client/decky/tests']))
     if i18n:
         checks.append(Check('i18n', 'i18n', ['tools/i18n.py check']))
     # A generated doc, its generator or its sources: is the doc still what they generate?
     generated = generated_docs.affected(paths)
     if generated:
         checks.append(Check('generated-docs', 'generated', [d.path for d in generated]))
+    if code_map_hit:
+        checks.append(Check('code-map', 'code_map', list(code_map.MAPS)))
     if checks or arch_hit:
         checks.append(Check('arch-check', 'arch', ['tools/arch_check.py']))
     return checks, notes
@@ -1616,6 +1654,36 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
     if check.kind == 'tools':
         env = tool_env(fast=fast, lock_directory=lock_directory)
         return run_unittest_parallel(root, 'tools', ['test_*.py'], log, env)
+    if check.kind == 'client_scripts':
+        env = tool_env(fast=fast, lock_directory=lock_directory)
+        if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env):
+            return False
+        mjs_tests = sorted(p.relative_to(root).as_posix() for p in (root / 'client/scripts').glob('*.test.mjs'))
+        if mjs_tests and shutil.which('node', path=env.get('PATH')):
+            if run(['node', '--test', *mjs_tests], log, root, env=env) != 0:
+                return False
+        return True
+    if check.kind == 'decky':
+        env = tool_env(fast=fast, lock_directory=lock_directory)
+        if not run_unittest_parallel(root, 'client/decky/tests', ['test_*.py'], log, env):
+            return False
+        steam_test = root / 'client/decky/tests/steam.test.mjs'
+        node_bin = shutil.which('node', path=env.get('PATH'))
+        if steam_test.is_file() and node_bin:
+            ver = subprocess.run([node_bin, '--version'], capture_output=True, text=True, env=env)
+            m = re.match(r'^v(\d+)\.(\d+)', (ver.stdout or '').strip())
+            node_ver = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+            if (node_ver[0] == 22 and node_ver[1] >= 18) or node_ver >= (23, 6):
+                node_cmd = [node_bin, '--test', str(steam_test)]
+            elif (node_ver[0] == 22 and node_ver[1] >= 6) or (node_ver[0] == 23 and node_ver[1] < 6):
+                node_cmd = [node_bin, '--experimental-strip-types', '--test', str(steam_test)]
+            else:
+                node_cmd = None
+                log.write(f'== skipping {steam_test.name}: Node {ver.stdout.strip()} < 22.6 (needs native TS stripping)\n')
+                log.flush()
+            if node_cmd and run(node_cmd, log, root, env=env) != 0:
+                return False
+        return True
     if check.kind == 'generated':
         env = tool_env(fast=fast, lock_directory=lock_directory)
         py = preferred_python(env)
@@ -1636,78 +1704,26 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
     raise ValueError(check.kind)
 
 
-_ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+_ANSI_RE = log_digest.ANSI_RE
 
 
 def extract_failure_lines(kind, log_text):
     """Extract structured `file:line:col` diagnostics and failing test names from a check log."""
-    lines = [_ANSI_RE.sub('', raw).rstrip('\r') for raw in log_text.splitlines()]
+    lines = [log_digest.strip_ansi(raw) for raw in log_text.splitlines()]
     out = []
     if kind in ('host', 'client', 'service', 'interop'):
-        i = 0
-        while i < len(lines):
-            stripped = lines[i].strip()
-            m_err = re.match(r'^error(?:\[([^\]]+)\])?:\s*(.+)$', stripped)
-            if m_err and not m_err.group(2).startswith(('could not compile', 'aborting due to')):
-                code = f'[{m_err.group(1)}]' if m_err.group(1) else ''
-                msg = m_err.group(2)
-                loc = None
-                for j in range(i + 1, min(i + 4, len(lines))):
-                    m_loc = re.match(r'^\s*-->\s+((?:[A-Za-z]:)?.+?:\d+:\d+)\s*$', lines[j])
-                    if m_loc:
-                        loc = m_loc.group(1)
-                        break
-                out.append(f'{loc}: error{code}: {msg}' if loc else f'error{code}: {msg}')
-            elif re.match(r'^[^\s].*?\.(?:rs|c|cpp|h):\d+:\d+:\s*(?:error|warning)', stripped):
-                out.append(stripped)
-            elif m_fmt := re.match(r'^Diff in (.+?) at line (\d+):', stripped):
-                out.append(f'{m_fmt.group(1)}:{m_fmt.group(2)}:1: rustfmt diff')
-            elif re.match(r'^(?:FAIL|TIMEOUT|LEAK)\s+\[[^\]]+\]\s+\S+', stripped):
-                out.append(stripped)
-            elif m_test := re.match(r'^test\s+(\S+)\s+\.\.\.\s+FAILED$', stripped):
-                out.append(f'FAILED test {m_test.group(1)}')
-            elif m_panic := re.match(r"^thread '[^']+' panicked at ((?:[A-Za-z]:)?[^:]+:\d+:\d+):$", stripped):
-                detail = lines[i + 1].strip() if i + 1 < len(lines) else ''
-                out.append(f'{m_panic.group(1)}: panicked: {detail}' if detail else f'{m_panic.group(1)}: panicked')
-            elif m_old_panic := re.match(r"^thread '[^']+' panicked at '(.+?)',\s*((?:[A-Za-z]:)?[^:]+:\d+:\d+)$", stripped):
-                out.append(f'{m_old_panic.group(2)}: panicked: {m_old_panic.group(1)}')
-            elif any(tok in stripped for tok in ('undefined reference to', 'ld.lld: error:', 'ld.lld.exe: error:', 'error: linking with')):
-                out.append(stripped)
-            i += 1
+        for i in range(len(lines)):
+            if hit := log_digest.extract_rust_line(lines, i):
+                out.append(hit)
     elif kind == 'gradle':
-        for i, line in enumerate(lines):
-            stripped = line.strip()
-            if m := re.match(r'^(.+?\.java):(\d+):\s*error:\s*(.+)$', stripped):
-                out.append(f'{m.group(1)}:{m.group(2)}:1: error: {m.group(3)}')
-            elif m := re.match(r'^e:\s*(?:file:///)?(.+?\.kt):(\d+):(\d+)\s+(.+)$', stripped):
-                out.append(f'{m.group(1)}:{m.group(2)}:{m.group(3)}: error: {m.group(4)}')
-            elif m := re.match(r'^e:\s*(.+?\.kt):\s*\((\d+),\s*(\d+)\):\s*(.+)$', stripped):
-                out.append(f'{m.group(1)}:{m.group(2)}:{m.group(3)}: error: {m.group(4)}')
-            elif m := re.match(r'^(.+?):(\d+):\s*Error:\s*(.+)$', stripped):
-                out.append(f'{m.group(1)}:{m.group(2)}:1: lint error: {m.group(3)}')
-            elif re.match(r'^\S.*?>\s*\S.*?\s+FAILED$', stripped):
-                out.append(stripped)
-            elif stripped == '* What went wrong:' and i + 1 < len(lines) and lines[i + 1].strip():
-                out.append(lines[i + 1].strip())
+        for i in range(len(lines)):
+            if hit := log_digest.extract_gradle_line(lines, i):
+                out.append(hit)
     elif kind == 'web':
-        i = 0
-        while i < len(lines):
-            stripped = lines[i].strip()
-            if m := re.match(r'^([^\s].*?\.(?:svelte|ts|tsx|js|mjs)):(\d+):(\d+)\s+(Error|Warn):\s*(.+)$', stripped):
-                out.append(f'{m.group(1)}:{m.group(2)}:{m.group(3)}: {m.group(4)}: {m.group(5)}')
-            elif m := re.match(r'^([^\s].*?\.(?:svelte|ts|tsx|js|mjs)):(\d+):(\d+)$', stripped):
-                if i + 1 < len(lines) and lines[i + 1].strip():
-                    out.append(f'{m.group(1)}:{m.group(2)}:{m.group(3)}: {lines[i + 1].strip()}')
-                else:
-                    out.append(stripped)
-            elif re.match(r'^(?:[✖✗]\s+|not ok \d+\s+-\s+)', stripped):
-                out.append(stripped)
-            elif m := re.search(r'at .*?\(([^()]+\.(?:svelte|ts|tsx|js|mjs):\d+:\d+)\)', stripped):
-                out.append(f'{m.group(1)}: {stripped}')
-            elif stripped.startswith(('error during build:', '[vite]')) or re.match(r'^file:\s*\S+:\d+:\d+', stripped):
-                out.append(stripped)
-            i += 1
-    elif kind in ('python', 'tools', 'code_map', 'arch', 'generated', 'i18n'):
+        for i in range(len(lines)):
+            if hit := log_digest.extract_web_line(lines, i):
+                out.append(hit)
+    elif kind in ('python', 'tools', 'client_scripts', 'decky', 'code_map', 'arch', 'generated', 'i18n'):
         pending_test = None
         for line in lines:
             stripped = line.strip()
@@ -1724,6 +1740,8 @@ def extract_failure_lines(kind, log_text):
                 ln = m.group(2) or '1'
                 col = m.group(3) or '1'
                 out.append(f'{m.group(1)}:{ln}:{col}: {m.group(4)}')
+            elif re.match(r'^(?:[✖✗]\s+|not ok \d+\s+-\s+)', stripped):
+                out.append(stripped)
             elif stripped.startswith(('Stale:', 'AssertionError', 'RuntimeError:', 'SyntaxError:', 'ImportError:')):
                 out.append(stripped)
     deduped = list(dict.fromkeys(out))
@@ -1744,31 +1762,19 @@ def format_failure_digest(failed_items, max_lines=DIGEST_MAX_LINES):
         except OSError:
             text = ''
         extracted = extract_failure_lines(check.kind, text)
-        blocks.append((check.name, log_path, extracted))
-    lines = []
-    if len(blocks) == 1:
-        name, log_path, extracted = blocks[0]
-        lines.append(f'FAIL {name} ({log_path}):')
-        lines.extend(f'  {item}' for item in extracted)
-    else:
-        per_block = max(2, (max_lines - 1) // len(blocks) - 1)
-        overflow = []
-        for name, log_path, extracted in blocks:
-            lines.append(f'FAIL {name} ({log_path}):')
-            shown = extracted[:per_block]
-            lines.extend(f'  {item}' for item in shown)
-            overflow.extend(f'  [{name}] {item}' for item in extracted[per_block:])
-        lines.extend(overflow)
-    if len(lines) > max_lines:
-        omitted = len(lines) - (max_lines - 1)
-        lines = lines[:max_lines - 1] + [f'... (+{omitted} more diagnostic lines in logs)']
-    return lines
+        blocks.append((check.name, f'FAIL {check.name} ({log_path}):', extracted))
+    return log_digest.format_bounded_digest(
+        blocks,
+        max_lines=max_lines,
+        min_per_block=2,
+        overflow_suffix=' in logs',
+    )
 
 
 def check_lane(check):
     if check.kind in ('host', 'client', 'service', 'interop'):
         return 'cargo'
-    if check.kind in ('python', 'tools'):
+    if check.kind in ('python', 'tools', 'client_scripts', 'decky'):
         return 'python'
     return check.kind
 

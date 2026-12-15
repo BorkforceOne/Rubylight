@@ -1,3 +1,5 @@
+//! Paced UDP packet transmission loop and route/MTU monitoring for PyroWave video frames.
+
 use super::*;
 use butterpollo_media_policy::network_pacing::{self, ClientPath, Pacer};
 use butterpollo_win_graphics::timing::Timer;

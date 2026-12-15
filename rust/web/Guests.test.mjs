@@ -746,8 +746,8 @@ test('Guest.svelte schedules rAF before pollPads with error isolation and clears
 
   const blurredBody = page.slice(page.indexOf('function blurred()'), page.indexOf('onMount(() =>'));
   assert.ok(
-    blurredBody.indexOf('buttons = 0;') >= 0 &&
-      blurredBody.indexOf('buttons = 0;') < blurredBody.indexOf('pollPads'),
+    blurredBody.indexOf('surfaceInput.resetButtons();') >= 0 &&
+      blurredBody.indexOf('surfaceInput.resetButtons();') < blurredBody.indexOf('pollPads'),
     blurredBody,
   );
   assert.match(blurredBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);

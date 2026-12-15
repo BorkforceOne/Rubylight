@@ -4,6 +4,7 @@
   import Field from '../Field.svelte';
   import AppCover from './AppCover.svelte';
   import { api } from '../../lib/api';
+  import { errorMessage as reason } from '../../lib/errors';
   import { failed } from '../../lib/feedback.svelte';
   import { coverPath } from './app';
   import { coverFromFile, searchCovers, type CoverCandidate } from './covers';
@@ -44,7 +45,6 @@
   });
   $effect(() => () => controller?.abort());
 
-  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   async function search(text: string) {
     controller?.abort();

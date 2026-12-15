@@ -1,5 +1,6 @@
 """Tests for the TOML host settings catalog and tools/generated_docs.py codegen."""
-import pathlib, shutil, sys, tempfile, tomllib, unittest
+import pathlib, shutil, subprocess, sys, tempfile, tomllib, unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import generated_docs  # noqa: E402
@@ -105,6 +106,20 @@ class NightjarSettingsCodegen(unittest.TestCase):
                 self.assertTrue(text.startswith('//! '), f'{doc.path} missing //! module header')
             if doc.path.endswith('.java'):
                 self.assertIn('/**\n', text.split('public class', 1)[0], f'{doc.path} missing Javadoc header')
+
+    def test_nightjar_token_check_reports_only_actually_stale_target(self):
+        token_docs = [d for d in generated_docs.DOCS if generated_docs._is_nightjar_tokens_doc(d)]
+        self.assertEqual(len(token_docs), 4)
+        fake_out = subprocess.CompletedProcess(
+            args=[],
+            returncode=1,
+            stdout='stale: site/assets/design-tokens.css (run python scripts/gen_design_tokens.py)\n',
+            stderr='',
+        )
+        with mock.patch.object(generated_docs.subprocess, 'run', return_value=fake_out) as run_mock:
+            stale = generated_docs.run_all(check=True, docs=token_docs, root=ROOT)
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertEqual(stale, ['client/site/assets/design-tokens.css'])
 
 
 if __name__ == '__main__':

@@ -34,9 +34,19 @@ Use this skill whenever writing or reviewing changes touching NVENC, CUDA intero
 
 ## Verification commands
 
+### Tier 0 (Linux — cross-platform policy crate & guardrails)
+
+```bash
+python3 tools/dev.py cargo --incremental -- nextest run -p butterpollo-media-policy --locked -E 'test(nvenc) | test(nvidia_)'
+python3 tools/dev.py cargo --incremental -- clippy -p butterpollo-media-policy --all-targets -- -D warnings
+python3 tools/arch_check.py --check-stale
+```
+
+### Tier 1 (Windows — Windows NVENC/NGX/NVAPI fake-driver tests)
+
 ```powershell
 $env:TEMP="D:\t"; $env:TMP="D:\t"
 python tools/dev.py cargo --incremental -- nextest run -p butterpollo-media-policy -p butterpollo-win-graphics --locked -E 'test(nvenc) | test(nvidia_)'
 python tools/dev.py cargo --incremental -- clippy -p butterpollo-media-policy -p butterpollo-win-graphics --all-targets -- -D warnings
-python tools/arch_check.py
+python tools/arch_check.py --check-stale
 ```

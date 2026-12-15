@@ -443,10 +443,13 @@ impl Returns {
                     .and_then(|()| self.context.Wait(&self.drained.1, value))
                     .context("order shared texture return after GPU readers")
             },
-            || unsafe {
-                mutex
-                    .ReleaseSync(key)
-                    .context("return shared texture mutex")
+            || {
+                // SAFETY: Caller holds `mutex` and releases it exactly once here.
+                unsafe {
+                    mutex
+                        .ReleaseSync(key)
+                        .context("return shared texture mutex")
+                }
             },
         );
         // SAFETY: The context is live and multithread-protected. Flush an enqueued

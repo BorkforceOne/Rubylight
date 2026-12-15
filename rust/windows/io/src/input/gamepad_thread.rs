@@ -23,11 +23,8 @@ use windows::Win32::{
     System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
 };
 
-#[path = "gamepad_thread/losses.rs"]
 mod losses;
-#[path = "gamepad_thread/state.rs"]
 mod state;
-#[path = "gamepad_thread/worker.rs"]
 mod worker;
 
 #[allow(unused_imports)]
@@ -778,8 +775,6 @@ impl Drop for GamepadThread {
 }
 
 #[cfg(test)]
-#[path = "gamepad_thread/recovery_tests.rs"]
 mod recovery_tests;
 #[cfg(test)]
-#[path = "gamepad_thread/tests.rs"]
 pub(crate) mod tests;

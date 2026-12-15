@@ -47,18 +47,25 @@ Use this skill when adding, changing, renaming, or retiring a setting in Rubylig
 
 ## Verification
 
-Always set `$env:TEMP="D:\t"; $env:TMP="D:\t"` and run Cargo with `tools/dev.py cargo` and wrap Web builds with `tools/build_lock.py`:
+### Tier 0 (Linux / local fast loop — runs all config, schema, locale, and Nightjar setting checks)
+
+```bash
+python3 tools/dev.py cargo --incremental -- nextest run -p butterpollo-config --locked
+(cd rust/web && node --test SettingsSchema.test.mjs SettingsHome.test.mjs SettingsTiers.test.mjs)
+python3 tools/dev.py cargo --client --incremental -- nextest run -p nightjar-policy --test settings_catalog --locked
+python3 tools/dev.py cargo --client --incremental -- nextest run -p nightjar-desktop-config --test settings_catalog_parity --locked
+python3 tools/dev.py cargo --client --incremental -- nextest run -p nightjar-desktop-ui -E 'test(settings)' --locked
+python3 client/scripts/test_generate_settings.py
+python3 tools/generated_docs.py --check
+python3 tools/i18n.py check
+python3 tools/arch_check.py --check-stale
+python3 tools/code_map.py check
+python3 tools/dev.py check --local
+```
+
+### Tier 1 (Windows — full host + Windows crate verification)
 
 ```powershell
-python tools/dev.py cargo -- test -p butterpollo-config --locked
-python tools/build_lock.py --lane web -- pwsh -c "cd rust/web; node --test SettingsSchema.test.mjs SettingsHome.test.mjs SettingsTiers.test.mjs"
-python tools/dev.py cargo -- test --manifest-path client/protocol/Cargo.toml -p nightjar-policy --test settings_catalog --locked
-python tools/dev.py cargo -- test --manifest-path client/protocol/Cargo.toml -p nightjar-desktop-config --test settings_catalog_parity --locked
-python tools/dev.py cargo -- test --manifest-path client/protocol/Cargo.toml -p nightjar-desktop-ui settings --locked
-python client/scripts/test_generate_settings.py
-python tools/generated_docs.py --check
-python tools/i18n.py check
-python tools/arch_check.py
-python tools/code_map.py check
+$env:TEMP="D:\t"; $env:TMP="D:\t"
 tools\dev.ps1 check
 ```

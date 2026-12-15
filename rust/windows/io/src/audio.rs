@@ -1,3 +1,5 @@
+//! Windows WASAPI system and per-process loopback audio capture.
+
 use anyhow::{Context, Result, bail};
 use std::{
     ffi::c_void,

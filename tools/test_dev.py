@@ -1381,7 +1381,7 @@ class LinuxTier0(unittest.TestCase):
         for path in (
             'rust/windows/display/src/lib.rs',
             'rust/host/src/main.rs',
-            'rust/vulkan-layer/src/lib.rs',
+            'rust/probes/src/lib.rs',
             'rust/setup/src/main.rs',
         ):
             with self.subTest(path=path):
@@ -1389,6 +1389,10 @@ class LinuxTier0(unittest.TestCase):
                 self.assertNotIn('host', planned)
                 self.assertIn('host-windows', planned)
                 self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
+        vk, _ = checks('rust/vulkan-layer/src/lib.rs', platform='linux')
+        self.assertEqual(vk['host'].items, ['butterpollo-vulkan-layer'])
+        self.assertEqual(vk['host'].skip, '')
+        self.assertNotIn('host-windows', vk)
         svc, _ = checks('rust/service/src/supervisor.rs', platform='linux')
         self.assertTrue(svc['service'].skip.startswith('windows-only:'))
         self.assertIn('release-py', svc)
@@ -1460,6 +1464,30 @@ class LinuxTier0(unittest.TestCase):
                 self.assertNotIn('RUSTFLAGS', env)
             self.assertEqual(g_env['ANDROID_HOME'], str(sdk))
             self.assertEqual(g_env['ANDROID_SDK_ROOT'], str(sdk))
+
+    def test_setup_path_inputs_code_map_client_scripts_and_decky_are_planned(self):
+        # Cross-crate #[path] files compiled by rust/setup pull butterpollo-setup into host checks.
+        planned_win, _ = checks('rust/windows/io/src/net_adapter.rs', platform='win32')
+        self.assertIn('butterpollo-setup', planned_win['host'].items)
+
+        # Code maps run code_map.py check even in non-fast / --local mode.
+        cm, unchecked = checks('docs/code-map.md', platform='linux')
+        self.assertIn('code-map', cm)
+        self.assertEqual(unchecked, [])
+
+        # client/scripts and client/decky have their own test lanes.
+        cs, _ = checks('client/scripts/play_upload.py', platform='linux')
+        self.assertIn('client-scripts', cs)
+        dk, _ = checks('client/decky/main.py', platform='linux')
+        self.assertIn('decky', dk)
+
+        # Token sources trigger generated-docs.
+        tok, _ = checks('client/design/tokens.json', platform='linux')
+        self.assertIn('generated-docs', tok)
+        self.assertIn('client/protocol/desktop-ui/src/ui/design_tokens.rs', tok['generated-docs'].items)
+        site_tok, _ = checks('rust/web/src/styles/tokens.css', platform='linux')
+        self.assertIn('generated-docs', site_tok)
+        self.assertIn('site/tokens.css', site_tok['generated-docs'].items)
 
 
 if __name__ == '__main__':

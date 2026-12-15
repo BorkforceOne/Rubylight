@@ -608,3 +608,15 @@ fn client_bitrate_set_warning_names_codec_runtime_cap() {
         hevc_warning.message
     );
 }
+
+mod xml_escape_tests {
+    use super::super::*;
+
+    #[test]
+    fn escape_strips_xml10_illegal_control_chars_and_keeps_valid_whitespace() {
+        assert_eq!(
+            escape("A\x00B\x07C\x08D\tE\nF\rG\x0BH\x0CI\x1FJ\u{FFFE}K<&>\"'"),
+            "ABCD\tE\nF\rGHIJK&lt;&amp;&gt;&quot;&apos;"
+        );
+    }
+}

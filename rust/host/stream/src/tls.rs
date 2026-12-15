@@ -1,3 +1,5 @@
+//! TLS listener, client-certificate verification, and connection delivery tracking for host HTTP servers.
+
 use anyhow::Result;
 use axum::body::Bytes;
 use axum::{Extension, Router};

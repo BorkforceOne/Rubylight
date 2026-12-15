@@ -128,7 +128,7 @@ duplicated output.
 
 The virtual mouse with its choice of Automatic, Virtual mouse and Injection
 (mouse_mode, rust/core/input-policy/src/input_policy.rs; rust/core/input-policy/src/virtual_hid.rs and
-rust/windows/io/src/input/virtual_hid.rs) follows Foundation Sunshine's virtual mouse,
+rust/windows/io/src/input/virtual_hid.rs and rust/windows/io/src/input/virtual_hid/) follows Foundation Sunshine's virtual mouse,
 which is a driver of its own; Rubylight's runs natively through its first-party UMDF2 VHF
 driver (with NKRO keyboard and Consumer Control HID descriptor layouts adapted from
 Nonary/libvirtualgamepad, MIT) and falls back cleanly to its USB/IP virtual device or
@@ -371,7 +371,8 @@ Steam Controller paths in rust/windows/io/src/input/gamepads.rs: the explicit-cl
 split trackpads, haptic and settings forwarding, firmware attributes) follows
 Nonary/Vibepollo 2.0.6's docs/steam_controller.md (GPL-3.0). The wire format is the one
 rubylight_protocol::steam_controller already credits. Nightjar's direct HID protocol decoder and drivers for the physical Steam Controller (2026)
-(client/protocol/policy/src/sc26_hid.rs, client/protocol/desktop-media/src/steam_controller_2026.rs,
+(client/protocol/policy/src/sc26_hid.rs, client/protocol/desktop-media/src/steam_controller_2026.rs
+and client/protocol/desktop-media/src/steam_controller_2026/,
 client/app/src/main/java/com/limelight/binding/input/driver/SteamController2026Driver.java,
 SteamControllerBleDriver.java, and SteamControllerBleManager.java) follow the HID input, battery,
 feature, and haptic report layouts documented in libvirtualgamepad
@@ -548,7 +549,7 @@ Clipboard sync (control message 0x5508) uses Moonlight V+'s frame and behaviour
 GPL-3.0), so a V+ client syncs with the host unchanged: the frame and its echo tokens
 in client/protocol/core/src/clipboard_sync.rs, the rules in
 client/protocol/client/src/control/clipboard_sync.rs, the host's side in
-rust/host/stream/src/stream/clipboard_sync.rs, and Nightjar's in
+rust/host/stream/src/stream/clipboard_sync.rs and rust/host/stream/src/stream/clipboard_sync/, and Nightjar's in
 client/app/src/main/java/com/limelight/utils/ClipboardSync.java and
 client/protocol/desktop-media/src/stream/clipboard_sync.rs.
 

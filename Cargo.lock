@@ -387,7 +387,6 @@ name = "butterpollo"
 version = "7.9.2"
 dependencies = [
  "anyhow",
- "butterpollo-config",
  "butterpollo-media-policy",
  "butterpollo-session",
  "butterpollo-stream",
@@ -526,9 +525,7 @@ dependencies = [
  "anyhow",
  "butterpollo-config",
  "butterpollo-crypto",
- "butterpollo-input-policy",
  "butterpollo-media-policy",
- "butterpollo-session",
  "butterpollo-win-display",
  "butterpollo-win-graphics",
  "butterpollo-win-io",
@@ -539,10 +536,8 @@ dependencies = [
  "rubylight-protocol",
  "serde_json",
  "socket2",
- "tracing",
  "tracing-subscriber",
  "windows",
- "windows-core",
 ]
 
 [[package]]

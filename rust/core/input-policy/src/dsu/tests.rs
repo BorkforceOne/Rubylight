@@ -556,3 +556,20 @@ fn apply_mask_sweeps_multiple_disconnected_controllers_and_keeps_others() {
     assert!(slots.pad(1).is_none());
     assert!(slots.pad(3).is_some());
 }
+
+mod touch_id_tests {
+    use super::super::Pad;
+    use super::super::touch_event;
+
+    #[test]
+    fn a_new_contact_never_reuses_a_held_touch_id() {
+        let mut pad = Pad::default();
+        pad.touch(touch_event::DOWN, 1, 0.5, 0.5);
+        // Force the counter back onto the held contact's id, as after 256 contacts.
+        pad.next_touch_id = pad.touches.iter().flatten().next().expect("held").id;
+        pad.touch(touch_event::DOWN, 2, 0.25, 0.25);
+        let ids: Vec<u8> = pad.touches.iter().flatten().map(|held| held.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1], "the new contact skipped the held id");
+    }
+}

@@ -31,6 +31,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/generated_docs.py --check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/i18n.py check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check workflow coordination without hardware
         run: |
           python tools/dev.py test-suite tools

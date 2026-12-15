@@ -7,6 +7,7 @@ import {
   type SessionGuestsStatus,
   type SessionStatus,
 } from './api';
+import { errorMessage as message } from './errors';
 import { marked } from './format';
 import { navigate, route } from './router.svelte';
 import type { LiveState } from './shell';
@@ -39,7 +40,6 @@ export function unreachable(error: unknown): boolean {
   return error instanceof TypeError || (error instanceof ApiError && error.status === 0);
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function checkSession() {
   try {

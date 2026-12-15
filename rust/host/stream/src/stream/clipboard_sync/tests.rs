@@ -1,4 +1,11 @@
 use super::*;
+use butterpollo_session::clipboard_image::ImageError;
+#[cfg(test)]
+use butterpollo_session::{clipboard_image, session::Warnings};
+#[cfg(test)]
+use rubylight_protocol::clipboard_sync::{INLINE_THRESHOLD_BYTES, MAX_PAYLOAD_BYTES};
+#[cfg(test)]
+use std::fs;
 use std::sync::LazyLock;
 
 /// An in-memory clipboard; a write raises its count as Windows does.
@@ -704,4 +711,111 @@ fn a_slow_file_offer_does_not_hold_up_the_next_copy() {
         "the cancelled download did not finish"
     );
     assert_eq!(fake.read().unwrap(), "after", "the newer copy stands");
+}
+
+#[cfg(test)]
+mod sync_fix_tests {
+    use super::super::*;
+    use super::Fake;
+    use crate::stream::clipboard_blobs::StagingGuard;
+    use std::fs;
+
+    fn sample_offer(id_hex: &str, size: u64) -> FileOffer {
+        FileOffer {
+            version: FileOffer::VERSION,
+            id: id_hex.into(),
+            source: "clipboard".into(),
+            total_size: size,
+            expires_in: 3600,
+            files: vec![rubylight_protocol::clipboard_sync::FileOfferEntry {
+                path: "clip.bin".into(),
+                size,
+                dir: false,
+                mtime: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn apply_materialized_updates_seen_so_write_only_and_rw_clients_do_not_re_poll() {
+        let offer = sample_offer(&"cd".repeat(32), 0);
+        for read in [false, true] {
+            let fake = Fake::default();
+            let mut watch = Watch::new(
+                fake.clone(),
+                Allowed {
+                    write: true,
+                    read,
+                    png: None,
+                    files_read: read,
+                    files_write: true,
+                },
+            );
+            let guard = StagingGuard::create("sess-hsm11", &offer.id).unwrap();
+            let top = vec![guard.root().join("clip.bin")];
+            fs::write(&top[0], b"").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Ok((guard, top))).unwrap();
+            let item = Item::Files(offer.clone());
+            watch.last = Some(item.clone());
+            watch.pending_files = Some(PendingFiles { rx, resolved: item });
+
+            let before = fake.sequence();
+            watch.apply_materialized();
+            let after = fake.sequence();
+            assert!(after > before, "write_files must bump sequence");
+            assert_eq!(watch.seen, after);
+            assert!(watch.pending_files.is_none());
+            // Neither write-only (`Err(Unread)`) nor read-enabled clients must re-walk or warn.
+            assert!(watch.poll_frames().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn mailbox_drop_prevents_registering_new_chunk_tickets_and_cleans_staging() {
+        let inbox = Arc::new(Inbox::default());
+        let closed = inbox.closed.clone();
+        let mailbox = Mailbox {
+            inbox,
+            device_uuid: "dev-hsm15".into(),
+        };
+        let offer = sample_offer(&"ef".repeat(32), 64);
+        let outbox = Arc::new(Outbox::default());
+        let wake = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+        // Simulate `Mailbox::drop` landing just before `register_chunk_ticket`.
+        drop(mailbox);
+        let started = Instant::now();
+        let err =
+            materialize_client_offer("dev-hsm15", "sess-hsm15", &offer, &outbox, &wake, &closed)
+                .err()
+                .expect("expected closed error");
+        assert!(err.to_string().contains("closed"), "{err:#}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            outbox.take().is_none(),
+            "no chunk request may be emitted after close"
+        );
+
+        // Also test closing mid-loop right before a second file entry would register a ticket.
+        let closed_mid = Arc::new(AtomicBool::new(true));
+        let staging_check = StagingGuard::create("sess-hsm15-clean", &offer.id).unwrap();
+        let root = staging_check.root().to_path_buf();
+        drop(staging_check);
+        let err = materialize_client_offer(
+            "dev-hsm15",
+            "sess-hsm15-clean",
+            &offer,
+            &outbox,
+            &wake,
+            &closed_mid,
+        )
+        .err()
+        .expect("expected closed error");
+        assert!(err.to_string().contains("closed"), "{err:#}");
+        assert!(
+            !root.exists(),
+            "staging directory must be removed on early close"
+        );
+    }
 }

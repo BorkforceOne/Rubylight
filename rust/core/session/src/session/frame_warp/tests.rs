@@ -375,3 +375,47 @@ fn on_thumbnail_learns_model_via_staged_off_lock_fit_job() {
     }
     panic!("on_thumbnail with stage_measured + FitJob failed to lock mouse");
 }
+
+mod fast_path_tests {
+    use super::super::*;
+    use butterpollo_media_policy::frame_warp::{FrameWarpRequest, Tags};
+    use std::time::Duration;
+
+    #[test]
+    fn uncontended_input_skips_inbox_outbox_and_params_locks() {
+        let epoch = Instant::now();
+        let warp = FrameWarpState::new((1920, 1080), epoch);
+        let req = RequestV2 {
+            gyro: true,
+            gyro_controller: Some(0),
+            ..RequestV2::new(FrameWarpRequest {
+                enabled: true,
+                controller: Some(0),
+                mask_max_width: 0,
+                lens: true,
+            })
+        };
+        assert_eq!(warp.on_request(&req.encode()), Some(true));
+        let _ = warp.take_outgoing();
+
+        // Hold `inbox`, `outbox`, and `params` on this same thread: if `on_mouse`,
+        // `on_controller`, or `on_motion` attempted to lock any of them while `host` is free,
+        // the non-reentrant `std::sync::Mutex` would deadlock immediately.
+        let _inbox = lock(&warp.inbox);
+        let _outbox = lock(&warp.outbox);
+        let _params = lock(&warp.params);
+        warp.on_mouse(12, -4, epoch + Duration::from_millis(1));
+        warp.on_controller(0, (500, -250), epoch + Duration::from_millis(2));
+        warp.on_motion(0, 2, [0.0, 25.0, 0.0], epoch + Duration::from_millis(3));
+        drop((_inbox, _outbox, _params));
+
+        warp.tag(9, Some(epoch + Duration::from_millis(200)));
+        let sent = warp.take_outgoing();
+        let tags = Tags::decode(sent.tags.last().expect("tags")).unwrap();
+        let tag = tags.tags.last().unwrap();
+        assert_eq!(
+            (tag.frame, tag.mouse_x, tag.mouse_y, tag.controller_seq),
+            (9, 12, -4, 1)
+        );
+    }
+}

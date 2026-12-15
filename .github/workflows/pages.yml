@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       - name: Build the site
         run: |
+          python3 tools/sync_site_tokens.py --check
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -r site/requirements.txt
           "$RUNNER_TEMP/venv/bin/python" site/build.py

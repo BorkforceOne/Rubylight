@@ -1,8 +1,10 @@
-"""GitHub CI as a check lane for a pushed wip/** branch: start or find its runs, watch them, print the result.
+"""GitHub CI status and check lane: inspect main or watch a pushed wip/** branch, emit bounded digests.
 
-python tools/ci.py <branch> [--dispatch host,android,macos,ios,tools|all] [--timeout SECONDS] [--no-wait] [--json]
+python tools/ci.py [branch] [--dispatch host,android,macos,ios,tools|all] [--timeout SECONDS] [--no-wait] [--json]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
+When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
+--dispatch is refused on `main`, while status and --json digests work for `main` as well as `wip/**`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
 nightjar-macos.yml, nightjar-ios.yml) and tools (developer-tools.yml) workflows whose path filter
 matches what the push changed, as on main: docs-only pushes run nothing. GitHub
@@ -14,10 +16,11 @@ structured failure digest (and machine-readable JSON with --json). Exit codes:
 0 all runs passed, 1 a run failed or was cancelled, 2 no run to watch, 3 timed out.
 """
 import argparse, json, pathlib, re, subprocess, sys, time
+import log_digest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = 'RamazanKara/Rubylight'
-DIGEST_MAX_LINES = 40
+DIGEST_MAX_LINES = log_digest.DIGEST_MAX_LINES
 WORKFLOWS = {
     'host': 'rust-windows.yml',
     'android': 'nightjar-android.yml',
@@ -32,8 +35,8 @@ WORKFLOW_NAMES = {
     'ios': 'Nightjar iOS',
     'tools': 'Developer workflow checks',
 }
-_ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-_ISO_TS_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s*')
+_ANSI_RE = log_digest.ANSI_RE
+_ISO_TS_RE = log_digest.ISO_TS_RE
 
 
 def run(*command, check=True):
@@ -105,6 +108,12 @@ def expected(branch, files):
         if branch_matches(branches, branch) and triggers(paths, files):
             found.append(key)
     return found
+
+
+def current_branch():
+    """Return the currently checked-out local branch name (or 'main' when detached)."""
+    name = run('git', 'rev-parse', '--abbrev-ref', 'HEAD', check=False).strip()
+    return name if name and name != 'HEAD' else 'main'
 
 
 def remote_head(branch):
@@ -185,72 +194,7 @@ def fetch_failed_logs(run_id):
 
 def extract_log_diagnostics(lines, tail_fallback=8):
     """Extract high-signal failure diagnostics (or a clean log tail) from CI job log lines."""
-    out = []
-    exit_notes = []
-    i = 0
-    while i < len(lines):
-        stripped = lines[i].strip()
-        if not stripped or stripped.startswith(('##[group]', '##[endgroup]', '##[command]')):
-            i += 1
-            continue
-        if stripped.startswith('##[error]'):
-            msg = stripped[len('##[error]'):].strip()
-            if msg.startswith('Process completed with exit code'):
-                exit_notes.append(msg)
-            elif msg:
-                out.append(msg)
-            i += 1
-            continue
-        m_err = re.match(r'^error(?:\[([^\]]+)\])?:\s*(.+)$', stripped)
-        if m_err and not m_err.group(2).startswith(('could not compile', 'aborting due to')):
-            code = f'[{m_err.group(1)}]' if m_err.group(1) else ''
-            msg = m_err.group(2)
-            loc = None
-            for j in range(i + 1, min(i + 4, len(lines))):
-                m_loc = re.match(r'^\s*-->\s+((?:[A-Za-z]:)?.+?:\d+:\d+)\s*$', lines[j])
-                if m_loc:
-                    loc = m_loc.group(1)
-                    break
-            out.append(f'{loc}: error{code}: {msg}' if loc else f'error{code}: {msg}')
-        elif re.match(r'^[^\s].*?\.(?:rs|c|cpp|h|hpp|java|kt|svelte|ts|tsx|js|mjs):\d+:\d+:\s*(?:error|warning|Error)', stripped):
-            out.append(stripped)
-        elif m_java := re.match(r'^(.+?\.java):(\d+):\s*error:\s*(.+)$', stripped):
-            out.append(f'{m_java.group(1)}:{m_java.group(2)}:1: error: {m_java.group(3)}')
-        elif m_kt := re.match(r'^e:\s*(?:file:///)?(.+?\.kt):(\d+):(\d+)\s+(.+)$', stripped):
-            out.append(f'{m_kt.group(1)}:{m_kt.group(2)}:{m_kt.group(3)}: error: {m_kt.group(4)}')
-        elif m_fmt := re.match(r'^Diff in (.+?) at line (\d+):', stripped):
-            out.append(f'{m_fmt.group(1)}:{m_fmt.group(2)}:1: rustfmt diff')
-        elif re.match(r'^(?:FAIL|TIMEOUT|LEAK)\s+\[[^\]]+\]\s+\S+', stripped):
-            out.append(stripped)
-        elif m_test := re.match(r'^test\s+(\S+)\s+\.\.\.\s+FAILED$', stripped):
-            out.append(f'FAILED test {m_test.group(1)}')
-        elif m_panic := re.match(r"^thread '[^']+' panicked at ((?:[A-Za-z]:)?[^:]+:\d+:\d+):$", stripped):
-            detail = lines[i + 1].strip() if i + 1 < len(lines) else ''
-            out.append(f'{m_panic.group(1)}: panicked: {detail}' if detail else f'{m_panic.group(1)}: panicked')
-        elif re.match(r'^\S.*?>\s*\S.*?\s+FAILED$', stripped):
-            out.append(stripped)
-        elif stripped == '* What went wrong:' and i + 1 < len(lines) and lines[i + 1].strip():
-            out.append(lines[i + 1].strip())
-        elif re.match(r'^(?:FAIL|ERROR):\s+.+$', stripped):
-            out.append(stripped)
-        elif stripped.startswith(('AssertionError', 'RuntimeError:', 'SyntaxError:', 'ImportError:', 'error during build:')):
-            out.append(stripped)
-        elif re.match(r'^(?:[✖✗]\s+|not ok \d+\s+-\s+)', stripped):
-            out.append(stripped)
-        elif any(tok in stripped for tok in ('undefined reference to', 'ld.lld: error:', 'ld.lld.exe: error:', 'error: linking with')):
-            out.append(stripped)
-        i += 1
-    deduped = list(dict.fromkeys(out))
-    if not deduped:
-        tail = [
-            line.strip()
-            for line in lines
-            if line.strip() and not line.strip().startswith(('##[group]', '##[endgroup]', '##[command]', '##[error]'))
-        ]
-        deduped = list(dict.fromkeys(tail[-tail_fallback:] if tail_fallback > 0 else []))
-    if not deduped and exit_notes:
-        deduped = list(dict.fromkeys(exit_notes))
-    return deduped
+    return log_digest.extract_ci_diagnostics(lines, tail_fallback=tail_fallback)
 
 
 def format_failure_digest(failed_entries, max_lines=DIGEST_MAX_LINES):
@@ -275,26 +219,12 @@ def format_failure_digest(failed_entries, max_lines=DIGEST_MAX_LINES):
                 blocks.append((f'{workflow}/{jname}' if jname else workflow, header, extracted))
         else:
             blocks.append((workflow, f'FAIL {workflow} ({url}):', []))
-    if not blocks:
-        return []
-    lines = []
-    if len(blocks) == 1:
-        _, header, extracted = blocks[0]
-        lines.append(header)
-        lines.extend(f'  {item}' for item in extracted)
-    else:
-        per_block = max(1, (max_lines - 1) // len(blocks) - 1)
-        overflow = []
-        for tag, header, extracted in blocks:
-            lines.append(header)
-            shown = extracted[:per_block]
-            lines.extend(f'  {item}' for item in shown)
-            overflow.extend(f'  [{tag}] {item}' for item in extracted[per_block:])
-        lines.extend(overflow)
-    if len(lines) > max_lines:
-        omitted = len(lines) - (max_lines - 1)
-        lines = lines[:max_lines - 1] + [f'... (+{omitted} more diagnostic lines; see run URL)']
-    return lines
+    return log_digest.format_bounded_digest(
+        blocks,
+        max_lines=max_lines,
+        min_per_block=1,
+        overflow_suffix='; see run URL',
+    )
 
 
 def _run_payload(workflow_name, run_info, failed_jobs_list=None):
@@ -328,7 +258,8 @@ def seconds(run_info):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('branch')
+    parser.add_argument('branch', nargs='?', default=None,
+                        help='branch on origin to inspect (defaults to the current git branch)')
     parser.add_argument('--dispatch', default='', help='start these workflows on the branch: ' + ','.join(WORKFLOWS) + ' or all')
     parser.add_argument('--timeout', type=float, default=5400, help='give up watching after this many seconds')
     parser.add_argument('--settle', type=float, default=90, help='how long to wait for expected runs to appear')
@@ -341,9 +272,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.digest_lines < 0:
         parser.error('--digest-lines must be nonnegative')
-    branch = args.branch.removeprefix('refs/heads/').removeprefix('origin/')
-    if branch == 'main':
-        parser.error('main has its own CI; this lane is for wip/** branches')
+    raw_branch = args.branch if args.branch is not None else current_branch()
+    branch = raw_branch.removeprefix('refs/heads/').removeprefix('origin/')
+    if branch == 'main' and args.dispatch:
+        parser.error('main has its own CI; --dispatch is only for wip/** branches')
     as_json = args.json_output
 
     def say(*a, **k):
@@ -375,11 +307,14 @@ def main(argv=None):
             say(f'started {WORKFLOWS[key]} on {branch}')
         hint = wanted
     else:
-        files = branch_files(sha)
-        hint = expected(branch, files) if files is not None else []
-        if not branch_matches(path_filter(WORKFLOWS['host'])[0], branch):
-            say(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
-        say('expected by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint) or 'none (docs only)'))
+        if branch == 'main':
+            hint = []
+        else:
+            files = branch_files(sha)
+            hint = expected(branch, files) if files is not None else []
+            if not branch_matches(path_filter(WORKFLOWS['host'])[0], branch):
+                say(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
+            say('expected by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint) or 'none (docs only)'))
     want_names = {WORKFLOW_NAMES[k] for k in hint}
     expected_names = sorted(want_names)
     started = time.monotonic()

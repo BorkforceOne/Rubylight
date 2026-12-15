@@ -8,6 +8,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import BrandMark from '../components/BrandMark.svelte';
   import PlayDock from './PlayDock.svelte';
+  import { errorMessage as errorText } from '../lib/errors';
   import PlayErrorCard from './PlayErrorCard.svelte';
   import PlayGlyphBar from './PlayGlyphBar.svelte';
   import PlayLaunchCurtain from './PlayLaunchCurtain.svelte';
@@ -17,7 +18,8 @@
   import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { buttonChanges, CachedRect, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
+  import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
+  import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
   import { RefusedError, SignallingError } from '../lib/webrtc/signalling';
   import { readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
@@ -78,13 +80,29 @@
   let gone = false;
   let libraryRun = 0;
   let quitting = false;
-  let buttons = 0;
-  let wheelInput = new Wheel();
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
   const videoRect = new CachedRect();
   const surfaceRect = new CachedRect();
+  const surfaceInput = createSurfaceInput({
+    isActive: () => phase === 'stream' && !menu,
+    getSurface: () => surface,
+    getVideo: () => video,
+    getStream: () => stream,
+    getVideoRect: () => videoRect,
+    getTargetSize: () => choice,
+    getPointerLockPref: () => pointerLockPref,
+    setPointerLockPref: (v) => (pointerLockPref = v),
+    getPointerLocked: () => pointerLocked,
+    setPointerLocked: (v) => (pointerLocked = v),
+    onLocked: () => (pointerLockNotice = ''),
+    onKey: (event, down) => {
+      if (keyAction(event) === 'back' && !event.repeat) backKey = down;
+      unmute();
+    },
+    onPointerDown: () => unmute(),
+  });
   $effect(() => {
     videoRect.setElement(video);
     return () => videoRect.destroy();
@@ -144,7 +162,6 @@
     Boolean(overlayCursor) && phase === 'stream' && !menu && !pointerLocked && !showCssCursor && source !== 'mouse',
   );
 
-  const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   function savedChoice(): Choice | null {
     try {
@@ -366,8 +383,7 @@
     if (attempt !== current) return;
     phase = 'stream';
     status = '';
-    buttons = 0;
-    wheelInput = new Wheel();
+    surfaceInput.reset();
     hint = true;
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => (hint = false), HINT_MS);
@@ -388,17 +404,7 @@
 
   const toggleFullscreen = () => (document.fullscreenElement ? leaveFullscreen() : enterFullscreen());
 
-  function syncPointerLock() {
-    const wasLocked = pointerLocked;
-    pointerLocked = surface != null && document.pointerLockElement === surface;
-    if (pointerLocked) {
-      pointerLockNotice = '';
-      if (document.activeElement !== surface) surface?.focus();
-    } else if (wasLocked) {
-      stream?.releaseAll();
-      buttons = 0;
-    }
-  }
+  const syncPointerLock = () => surfaceInput.syncPointerLock();
 
   function onPointerLockError() {
     syncPointerLock();
@@ -469,7 +475,7 @@
   async function openMenu() {
     exitPointerLock();
     stream?.releaseAll();
-    buttons = 0;
+    surfaceInput.resetButtons();
     // The focus moves to the menu, so the picture never sees this key let go.
     backKey = false;
     menu = true;
@@ -608,71 +614,19 @@
     if (keyAction(event) === 'back') backKey = false;
   }
 
-  // Keys and the mouse go to the PC while the picture has the focus.
-  function key(event: KeyboardEvent, down: boolean) {
-    if (phase !== 'stream' || menu) return;
-    // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
-    if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
-      event.preventDefault();
-      exitPointerLock();
-      surface?.blur();
-      return;
-    }
-    if (keyAction(event) === 'back' && !event.repeat) backKey = down;
-    event.preventDefault();
-    unmute();
-    stream?.send(keyMessage(event.code, down));
-  }
+  const key = (event: KeyboardEvent, down: boolean) => surfaceInput.key(event, down);
+  const pointer = (event: PointerEvent) => surfaceInput.pointer(event);
+  const pressed = (mask: number) => surfaceInput.pressed(mask);
+  const wheel = (event: WheelEvent) => surfaceInput.wheel(event);
 
   function unmute() {
     if (!muted || !video) return;
     video.muted = muted = false;
   }
 
-  function pointer(event: PointerEvent) {
-    if (phase !== 'stream' || menu || !video) return;
-    if (event.type === 'pointerdown') {
-      event.preventDefault();
-      unmute();
-      surface?.focus();
-    } else if (document.activeElement !== surface) {
-      return;
-    }
-    const route = routePointer(event, buttons, { pointerLockPref, pointerLocked });
-    if (route.kind === 'request-lock') {
-      if (surface) void requestPointerLock(surface);
-      return;
-    }
-    if (route.kind === 'relative') {
-      stream?.send(route.move);
-      for (const change of route.buttons) stream?.send(change);
-      buttons = route.mask;
-      return;
-    }
-    if (route.capture) surface?.setPointerCapture(event.pointerId);
-    const box = videoRect.read();
-    if (box) {
-      const size = { width: video.videoWidth, height: video.videoHeight };
-      const shown = choice ? shownSize(size, choice) : size;
-      stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
-    }
-    pressed(event.buttons);
-  }
-
-  function pressed(mask: number) {
-    for (const change of buttonChanges(buttons, mask)) stream?.send(change);
-    buttons = mask;
-  }
-
-  function wheel(event: WheelEvent) {
-    if (phase !== 'stream' || menu || document.activeElement !== surface) return;
-    event.preventDefault();
-    stream?.send(wheelInput.message(event.deltaX, event.deltaY, event.deltaMode));
-  }
-
   function blurred() {
     surfaceFocused = false;
-    buttons = 0;
+    surfaceInput.resetButtons();
     backKey = false;
     exitPointerLock();
     try {

@@ -9,7 +9,6 @@ license.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-butterpollo-config = { path = "../core/config" }
 butterpollo-media-policy = { path = "../core/media-policy" }
 butterpollo-session = { path = "../core/session" }
 butterpollo-win-display = { path = "../windows/display" }

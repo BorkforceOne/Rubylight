@@ -108,14 +108,7 @@ impl SessionThread<'_> {
             s.record_display_caps(&calibrated.to_display_caps().encode());
         }
         let timer = butterpollo_win_graphics::timing::Timer::new()?;
-        let output = s
-            .launch
-            .client
-            .extra
-            .get("output_name_override")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(c.get("output_name", ""));
+        let output = crate::stream::config::effective_output_name(&s.launch, &c);
         if s.launch.role == Role::InputOnly {
             let monitors = butterpollo_win_io::input::on_input_desktop(
                 butterpollo_win_display::display::monitors,
@@ -372,9 +365,8 @@ impl SessionThread<'_> {
             &s.launch.warnings,
         );
         // One frame a second gets QP feedback for `qp_delta`.
-        let focus_verify = c
-            .boolean("encoder_focus_verify", false)
-            .then(|| s.config.fps.max(1));
+        let focus_verify =
+            crate::stream::config::encoder_focus_verify(&c).then(|| s.config.fps.max(1));
         Ok(Some(Captured { gpu_adapter, focus_verify, focus, enhancer, capture_wake, latest }))
     }
 

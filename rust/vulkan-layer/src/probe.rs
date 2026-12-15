@@ -2,7 +2,6 @@
 
 use std::{
     collections::BTreeMap,
-    ffi::c_void,
     time::{Duration, Instant},
 };
 
@@ -73,6 +72,7 @@ fn stream_active() -> bool {
 
 #[cfg(windows)]
 fn hdr_supported(window: usize) -> bool {
+    use std::ffi::c_void;
     use windows::Win32::{Devices::Display::*, Foundation::*, Graphics::Gdi::*};
     // SAFETY: every pointer passed is to a local of the size its header
     // states, and the path and mode buffers hold the counts Windows reported.

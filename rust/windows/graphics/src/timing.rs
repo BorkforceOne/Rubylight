@@ -1,3 +1,5 @@
+//! Windows high-resolution waitable timers, event signals, and console display-awake guards.
+
 use anyhow::Result;
 use std::{
     sync::atomic::{AtomicU32, Ordering},

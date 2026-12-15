@@ -8,6 +8,7 @@
   import InviteCard from '../components/overview/InviteCard.svelte';
   import { coverPath, coverStyle, coverVersion, placeholder } from '../components/library/app';
   import { homeLead, problems } from '../lib/host-readiness';
+  import { errorMessage as reason } from '../lib/errors';
   import { applyFix, dismissWarning, fixes } from '../lib/host-fixes.svelte';
   import CopyButton from '../components/CopyButton.svelte';
   import Panel from '../components/Panel.svelte';
@@ -145,7 +146,6 @@
   );
 
   const devices = (count: number) => `${count} ${count === 1 ? 'device' : 'devices'}`;
-  const reason = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
 
   const heading = $derived.by(() => {
     if (lead === 'unavailable') return 'Can’t reach this PC';

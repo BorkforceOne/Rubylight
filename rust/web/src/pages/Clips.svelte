@@ -8,6 +8,7 @@
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import ClipPreview from '../components/dvr/ClipPreview.svelte';
+  import { errorMessage as reason } from '../lib/errors';
   import ClipsPanel from '../components/dvr/ClipsPanel.svelte';
   import DvrLivePanel from '../components/dvr/DvrLivePanel.svelte';
   import { clipName, mergeFirstPage, refusalText, savedAt } from '../components/dvr/dvr-view';
@@ -31,7 +32,6 @@
   $effect(() => () => clearTimeout(folderTimer));
   let previewing = $state<ClipSummary | null>(null);
 
-  const reason = (value: unknown) => (value instanceof Error ? value.message : String(value));
 
   // Only the newest poll may land, as the Sessions page's stream poll does.
   let latest = 0;

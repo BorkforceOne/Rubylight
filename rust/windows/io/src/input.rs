@@ -29,7 +29,6 @@ mod dispatch;
 mod display_rect;
 mod dualsense_pad;
 mod gamepad_backend;
-#[path = "input/gamepad_thread.rs"]
 mod gamepad_thread;
 mod gamepads;
 mod keyboard_mouse;

@@ -588,3 +588,15 @@ fn rate_144hz_cap_confirms_exact_integer_limit_and_sync_mode() {
     ]);
     assert_eq!(confirmed(&wanted, &oversized, true), Err("Limit".into()));
 }
+
+mod lock_tests {
+    use super::super::*;
+
+    #[test]
+    fn state_lock_remains_uncontended_while_rtss_op_is_held() {
+        let op = rtss_op().lock().unwrap();
+        assert!(state().try_lock().is_ok());
+        let _ = active_rate();
+        drop(op);
+    }
+}

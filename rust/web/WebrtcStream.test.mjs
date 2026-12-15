@@ -7,6 +7,7 @@ globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
 const server = await createTestServer();
 const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
+const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
 const signalling = await server.ssrLoadModule('/src/lib/webrtc/signalling.ts');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
@@ -172,10 +173,13 @@ test('the element is placed while padded, follows its size, and is left alone ot
 });
 
 test('every page that shows a stream crops the padding and maps the pointer to the picture using cached rects', () => {
+  const surfaceInputSrc = readFileSync(new URL('./src/lib/webrtc/surface-input.ts', import.meta.url), 'utf8');
+  assert.match(surfaceInputSrc, /positionMessage\(event\.clientX, event\.clientY, box, size, shown\)/);
+  assert.doesNotMatch(surfaceInputSrc, /video\.getBoundingClientRect\(\)/);
   for (const file of ['./src/play/Play.svelte', './src/pages/Stream.svelte', './src/guest/Guest.svelte']) {
     const page = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.match(page, /cropPadding\(video, /, file);
-    assert.match(page, /positionMessage\(event\.clientX, event\.clientY, box, size, shown\)/, file);
+    assert.match(page, /createSurfaceInput\(/, file);
     assert.doesNotMatch(page, /video\.getBoundingClientRect\(\)/, file);
   }
 });
@@ -622,11 +626,13 @@ test('concurrent signalling requests preserve each other’s waiters and correla
 
 test('browser stream pages gate pointer moves and wheel events on surface focus after Ctrl+Alt+Shift+Z', async () => {
   const { readFileSync } = await import('node:fs');
+  const shared = readFileSync(new URL('./src/lib/webrtc/surface-input.ts', import.meta.url), 'utf8');
+  assert.match(shared, /event\.code === 'KeyZ'[\s\S]*?event\.preventDefault\(\);[\s\S]*?\.blur\(\);/, 'surface-input.ts releases focus on Ctrl+Alt+Shift+Z');
+  assert.match(shared, /else if \(document\.activeElement !== surface\)\s*\{\s*return;\s*\}/, 'surface-input.ts ignores pointer moves when surface is unfocused');
+  assert.match(shared, /function wheel\(event: WheelEvent\)\s*\{[\s\S]*?document\.activeElement !== surface/, 'surface-input.ts ignores wheel events when surface is unfocused');
   for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');
-    assert.match(src, /event\.code === 'KeyZ'[\s\S]*?event\.preventDefault\(\);[\s\S]*?surface\?\.blur\(\);/, `${file} releases focus on Ctrl+Alt+Shift+Z`);
-    assert.match(src, /else if \(document\.activeElement !== surface\)\s*\{\s*return;\s*\}/, `${file} ignores pointer moves when surface is unfocused`);
-    assert.match(src, /function wheel\(event: WheelEvent\)\s*\{[\s\S]*?document\.activeElement !== surface/, `${file} ignores wheel events when surface is unfocused`);
+    assert.match(src, /createSurfaceInput\(/, `${file} uses shared createSurfaceInput`);
   }
 });
 
@@ -875,18 +881,124 @@ test('routePointer separates locked relative motion, unlocked absolute motion, a
   }
 });
 
-test('all three stream pages wire pointer lock, cursor suppression, unlock releaseAll, and cleanup invariants', () => {
+test('createSurfaceInput handles pointer lock, Ctrl+Alt+Shift+Z escape, relative motion, and touch/pen guards', () => {
+  const prevDoc = globalThis.document;
+  const sent = [];
+  let released = 0;
+  let focused = 0;
+  let blurred = 0;
+  let escaped = 0;
+  let unlocked = 0;
+  let exited = 0;
+  let requested = 0;
+  let captured = 0;
+  let pointerLocked = false;
+  let pointerLockPref = false;
+  let active = true;
+  let canLock = true;
+  const surface = {
+    focus() {
+      focused += 1;
+      globalThis.document.activeElement = surface;
+    },
+    blur() {
+      blurred += 1;
+      globalThis.document.activeElement = null;
+    },
+    setPointerCapture() {
+      captured += 1;
+    },
+    requestPointerLock() {
+      requested += 1;
+      return Promise.resolve();
+    },
+  };
+  globalThis.document = {
+    activeElement: null,
+    pointerLockElement: null,
+    exitPointerLock() {
+      exited += 1;
+      globalThis.document.pointerLockElement = null;
+    },
+  };
+  try {
+    const ctrl = createSurfaceInput({
+      isActive: () => active,
+      getSurface: () => surface,
+      getVideo: () => ({ videoWidth: 1920, videoHeight: 1080 }),
+      getStream: () => ({
+        send: (m) => m && sent.push(m),
+        releaseAll: () => (released += 1),
+      }),
+      getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1920, height: 1080 }) }),
+      getTargetSize: () => null,
+      getPointerLockPref: () => pointerLockPref,
+      setPointerLockPref: (v) => (pointerLockPref = v),
+      getPointerLocked: () => pointerLocked,
+      setPointerLocked: (v) => (pointerLocked = v),
+      canLock: () => canLock,
+      onUnlocked: () => (unlocked += 1),
+      onEscape: () => (escaped += 1),
+    });
+
+    // Respects canLock gate and ignores touch/pen toggle clicks.
+    canLock = false;
+    ctrl.togglePointerLock({ pointerType: 'mouse' });
+    assert.equal(pointerLockPref, false);
+    canLock = true;
+    ctrl.togglePointerLock({ pointerType: 'touch' });
+    ctrl.togglePointerLock({ pointerType: 'pen' });
+    assert.equal(pointerLockPref, false);
+    assert.equal(requested, 0);
+
+    // Enabling lock focuses surface and requests pointer lock.
+    ctrl.togglePointerLock({ pointerType: 'mouse' });
+    assert.equal(pointerLockPref, true);
+    assert.equal(requested, 1);
+    assert.equal(focused, 1);
+
+    // Acquiring lock updates state; relative mouse motion skips setPointerCapture.
+    globalThis.document.pointerLockElement = surface;
+    ctrl.syncPointerLock();
+    assert.equal(pointerLocked, true);
+    ctrl.pointer({
+      type: 'pointermove',
+      pointerType: 'mouse',
+      pointerId: 1,
+      movementX: 12,
+      movementY: -4,
+      buttons: 1,
+      preventDefault() {},
+    });
+    assert.equal(captured, 0);
+    assert.deepEqual(sent[0], { v: 1, type: 'mouse-move', dx: 12, dy: -4 });
+    assert.deepEqual(sent[1], { v: 1, type: 'mouse-button', button: 0, down: true });
+
+    // Losing lock calls releaseAll(), resets buttons, and triggers onUnlocked.
+    globalThis.document.pointerLockElement = null;
+    ctrl.syncPointerLock();
+    assert.equal(pointerLocked, false);
+    assert.equal(released, 1);
+    assert.equal(unlocked, 1);
+
+    // Ctrl+Alt+Shift+Z exits pointer lock, blurs surface, and invokes onEscape.
+    globalThis.document.pointerLockElement = surface;
+    ctrl.key({ ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyZ', preventDefault() {} }, true);
+    assert.equal(exited, 1);
+    assert.equal(blurred, 1);
+    assert.equal(escaped, 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('all three stream pages wire createSurfaceInput, pointer lock, cursor suppression, and cleanup invariants', () => {
   for (const file of ['./src/play/Play.svelte', './src/pages/Stream.svelte', './src/guest/Guest.svelte']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(src, /createSurfaceInput\(/, `${file} delegates input handling to createSurfaceInput`);
     assert.match(src, /onpointerlockchange=\{syncPointerLock\}/, `${file} listens to pointerlockchange`);
     assert.match(src, /onpointerlockerror=\{onPointerLockError\}/, `${file} listens to pointerlockerror`);
-    assert.match(src, /routePointer\(event, buttons, \{ pointerLockPref, pointerLocked \}\)/, `${file} routes pointer events through routePointer`);
-    assert.match(src, /if \(route\.capture\) surface\?\.setPointerCapture\(event\.pointerId\);/, `${file} skips setPointerCapture when locking or locked`);
     assert.match(src, /pointerLocked \? 'none' :/, `${file} hides cursor on surface while locked`);
-    const syncBody = src.slice(src.indexOf('function syncPointerLock()'), src.indexOf('function onPointerLockError()'));
-    assert.match(syncBody, /stream\?\.releaseAll\(\);[\s\S]*?buttons = 0;/, `${file} releases held inputs on unlock`);
-    const keyBody = src.slice(src.indexOf('function key('), src.indexOf('function pointer('));
-    assert.match(keyBody, /event\.code === 'KeyZ'[\s\S]*?exitPointerLock\(\);[\s\S]*?surface\?\.blur\(\);/, `${file} exits pointer lock on Ctrl+Alt+Shift+Z`);
     const blurBody = src.slice(src.indexOf('function blurred()'), src.indexOf('onDestroy('));
     assert.match(blurBody, /exitPointerLock\(\);/, `${file} exits pointer lock on blur`);
     const destroyBody = src.slice(src.indexOf('onDestroy('), src.indexOf('</script>'));
@@ -895,15 +1007,13 @@ test('all three stream pages wire pointer lock, cursor suppression, unlock relea
 
   const guestSrc = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
   assert.match(guestSrc, /\{#if typing && canPointerLock\}/, 'Guest.svelte gates Lock mouse button on typing permission');
-  assert.match(guestSrc, /function togglePointerLock\([^)]*\)\s*\{\s*if \(!typing\) return;/, 'Guest.svelte guards togglePointerLock on typing');
-  assert.match(guestSrc, /pointerType === 'touch' \|\| pointerType === 'pen'/, 'Guest.svelte ignores touch/pen clicks on Lock mouse');
+  assert.match(guestSrc, /canLock:\s*\(\)\s*=>\s*typing/, 'Guest.svelte guards togglePointerLock on typing');
   assert.match(guestSrc, /overlayCursor && phase === 'streaming' && !pointerLocked/, 'Guest.svelte suppresses overlay cursor while locked');
   assert.match(guestSrc, /function stagePointerMove[\s\S]*?if \(pointerLocked\) return;/, 'Guest.svelte keeps floating bar hidden while locked');
   const stoppedBody = guestSrc.slice(guestSrc.indexOf('function stopped()'), guestSrc.indexOf('function over('));
   assert.match(stoppedBody, /exitPointerLock\(\);/, 'Guest.svelte exits pointer lock on stop/leave');
 
   const streamSrc = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
-  assert.match(streamSrc, /pointerType === 'touch' \|\| pointerType === 'pen'/, 'Stream.svelte ignores touch/pen clicks on Lock mouse');
   const leaveBody = streamSrc.slice(streamSrc.indexOf('function leave()'), streamSrc.indexOf('function disconnect()'));
   assert.match(leaveBody, /exitPointerLock\(\);/, 'Stream.svelte exits pointer lock on disconnect/quit');
   const endedBody = streamSrc.slice(streamSrc.indexOf('function ended('), streamSrc.indexOf('async function refreshApps()'));
@@ -924,10 +1034,9 @@ test('Stream.svelte invalidates CachedRect when flow bar or notices above video 
     /\$effect\(\(\) => \{[\s\S]*?void phase;[\s\S]*?void status;[\s\S]*?void error;[\s\S]*?void quitting;[\s\S]*?void muted;[\s\S]*?void anyNetwork;[\s\S]*?videoRect\.invalidate\(\);/,
     'Stream.svelte invalidates videoRect when conditional banner/bar state changes',
   );
-  const pointerBody = streamSrc.slice(streamSrc.indexOf('function pointer('), streamSrc.indexOf('function pressed('));
   assert.match(
-    pointerBody,
-    /event\.type === 'pointerdown'[\s\S]*?videoRect\.invalidate\(\);[\s\S]*?unmute\(\);[\s\S]*?position\(event\);/,
+    streamSrc,
+    /onPointerDown:\s*\(\)\s*=>\s*\{[\s\S]*?videoRect\.invalidate\(\);[\s\S]*?unmute\(\);[\s\S]*?\}/,
     'Stream.svelte invalidates videoRect on pointerdown before mapping pointer coordinates',
   );
 

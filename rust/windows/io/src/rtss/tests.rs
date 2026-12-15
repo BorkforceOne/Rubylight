@@ -860,3 +860,138 @@ fn wait_ready_retries_until_probe_succeeds_and_surfaces_last_error_on_expiry() {
     .unwrap_err();
     assert!(err.to_string().contains("UpdateProfiles"), "{err}");
 }
+
+mod ipc_tests {
+    use super::super::*;
+
+    #[test]
+    fn overlapped_rtss_pipe_round_trips_messages_and_times_out_cleanly() {
+        let (server, name) = RtssPipe::server(PIPE_PREFIX).unwrap();
+        let pid = std::process::id();
+        let client_name = name.clone();
+        let client = std::thread::spawn(move || {
+            let client = RtssPipe::client(&client_name, pid, PIPE_PREFIX).unwrap();
+            let now = Instant::now();
+            let req: Request = client
+                .receive(&PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "client read",
+                    peer: None,
+                })
+                .unwrap();
+            assert!(req.reload);
+            client
+                .send(
+                    &Response::Step {
+                        step: "SaveProfile".into(),
+                    },
+                    &PipeWait {
+                        started: now,
+                        deadline: now + Duration::from_secs(2),
+                        step: "client step",
+                        peer: None,
+                    },
+                )
+                .unwrap();
+            client
+                .send(
+                    &Response::Done {
+                        reply: Reply {
+                            flags: 0,
+                            values: BTreeMap::new(),
+                        },
+                    },
+                    &PipeWait {
+                        started: now,
+                        deadline: now + Duration::from_secs(2),
+                        step: "client reply",
+                        peer: None,
+                    },
+                )
+                .unwrap();
+            let _: () = client
+                .receive(&PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "client ack",
+                    peer: None,
+                })
+                .unwrap();
+        });
+
+        let now = Instant::now();
+        server
+            .connect(
+                pid,
+                &PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "starting",
+                    peer: None,
+                },
+            )
+            .unwrap();
+        server
+            .send(
+                &Request {
+                    root: PathBuf::from(r"C:\RTSS"),
+                    set: BTreeMap::new(),
+                    disabled: Some(false),
+                    reload: true,
+                },
+                &PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "sending request",
+                    peer: None,
+                },
+            )
+            .unwrap();
+        let step: Response = server
+            .receive(&PipeWait {
+                started: now,
+                deadline: now + Duration::from_secs(2),
+                step: "reading request",
+                peer: None,
+            })
+            .unwrap();
+        assert!(matches!(step, Response::Step { step } if step == "SaveProfile"));
+        let done: Response = server
+            .receive(&PipeWait {
+                started: now,
+                deadline: now + Duration::from_secs(2),
+                step: "SaveProfile",
+                peer: None,
+            })
+            .unwrap();
+        assert!(matches!(done, Response::Done { .. }));
+        server
+            .send(
+                &(),
+                &PipeWait {
+                    started: now,
+                    deadline: now + Duration::from_secs(2),
+                    step: "server ack",
+                    peer: None,
+                },
+            )
+            .unwrap();
+        client.join().unwrap();
+
+        // A second server with no client must return `HelperTimeout` cleanly on deadline.
+        let (idle_server, _) = RtssPipe::server(PIPE_PREFIX).unwrap();
+        let err = idle_server
+            .connect(
+                pid,
+                &PipeWait {
+                    started: Instant::now(),
+                    deadline: Instant::now() + Duration::from_millis(20),
+                    step: "starting",
+                    peer: None,
+                },
+            )
+            .unwrap_err();
+        assert!(err.downcast_ref::<HelperTimeout>().is_some(), "{err:#}");
+    }
+}

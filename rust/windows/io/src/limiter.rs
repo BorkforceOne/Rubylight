@@ -1050,16 +1050,3 @@ pub fn status(config: &Config) -> Json {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod lock_tests {
-    use super::*;
-
-    #[test]
-    fn state_lock_remains_uncontended_while_rtss_op_is_held() {
-        let op = rtss_op().lock().unwrap();
-        assert!(state().try_lock().is_ok());
-        let _ = active_rate();
-        drop(op);
-    }
-}

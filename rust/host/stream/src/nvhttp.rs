@@ -1,3 +1,5 @@
+//! GameStream/Moonlight HTTP and HTTPS API routing, pairing, serverinfo, and app launch handlers.
+
 use crate::{
     state::{AppStop, Launch, PendingPin, Session, Sessions, Shared},
     tls::Connection,
@@ -721,16 +723,3 @@ async fn abr(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Re
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod xml_escape_tests {
-    use super::*;
-
-    #[test]
-    fn escape_strips_xml10_illegal_control_chars_and_keeps_valid_whitespace() {
-        assert_eq!(
-            escape("A\x00B\x07C\x08D\tE\nF\rG\x0BH\x0CI\x1FJ\u{FFFE}K<&>\"'"),
-            "ABCD\tE\nF\rGHIJK&lt;&amp;&gt;&quot;&apos;"
-        );
-    }
-}

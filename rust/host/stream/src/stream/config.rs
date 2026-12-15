@@ -640,6 +640,35 @@ pub(super) fn capture_setting(config: &Config) -> &str {
     config.get("capture", "")
 }
 
+/// The `output_name` chosen for a stream: a per-client `output_name_override` wins when non-empty.
+pub(super) fn effective_output_name<'a>(launch: &'a Launch, config: &'a Config) -> &'a str {
+    launch
+        .client
+        .extra
+        .get("output_name_override")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| output_name(config))
+}
+
+/// The `encoder` setting (`"auto"`, `"amf"`, `"nvenc"`, ...).
+pub(super) fn encoder_setting(config: &Config) -> &str {
+    config.get("encoder", "auto")
+}
+
+/// Whether per-second encoder-focus QP feedback is enabled (`encoder_focus_verify`).
+pub(super) fn encoder_focus_verify(config: &Config) -> bool {
+    config.boolean("encoder_focus_verify", false)
+}
+
+/// The user's `max_bitrate` clamped to the codec's protocol ceiling.
+pub(super) fn max_bitrate_kbps(codec: u8, config: &Config) -> u32 {
+    config.integer("max_bitrate", 0).clamp(
+        0,
+        i64::from(butterpollo_media_policy::rtsp::max_bitrate_kbps_for(codec)),
+    ) as u32
+}
+
 pub(super) fn adapter_name(config: &Config) -> &str {
     config.get("adapter_name", "")
 }

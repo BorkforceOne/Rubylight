@@ -1,3 +1,5 @@
+//! Host GPU utilization sampling and stream telemetry collection.
+
 use crate::state::{Host, Shared};
 use axum::http::StatusCode;
 use butterpollo_session::session::Role;

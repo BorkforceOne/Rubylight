@@ -1,3 +1,5 @@
+//! Shared host state test fixtures for parity and protocol integration tests.
+
 use super::*;
 use crate::tls::Connection;
 use butterpollo_media_policy::rtsp::Negotiated;

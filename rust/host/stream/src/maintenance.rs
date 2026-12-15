@@ -1,3 +1,5 @@
+//! Host release update checks and startup support-bundle housekeeping.
+
 use crate::state::Shared;
 
 mod support_bundle;

@@ -57,6 +57,7 @@ export function scopeLabel(path: string): string {
     '/api/dvr/clips': 'Clips',
     '/api/dvr/clips/{id}': 'A clip',
     '/api/dvr/clips/{id}/video': "A clip's video",
+    '/api/dvr/clips/{id}/download': 'Download a clip',
     '/api/session/status': 'Whether a stream is live',
     '/api/session/console': 'The console session',
     '/api/session/suspend': 'Pause the running game',
@@ -70,6 +71,7 @@ export function scopeLabel(path: string): string {
     '/api/display/golden': 'The virtual-display golden snapshot',
     '/api/display/terminate_virtual': 'End virtual displays',
     '/api/display/arrange': 'Arrange displays',
+    '/api/reset-display-device-persistence': 'Reset saved display persistence',
     '/api/framegen/edid-refresh': 'Refresh frame-generation display info',
     '/api/frame-limiter/status': 'Frame-limiter status',
     '/api/internet-play': 'Internet play',
@@ -80,6 +82,7 @@ export function scopeLabel(path: string): string {
     '/api/health/crashdump/dismiss': 'Dismiss a crash report',
     '/api/privacy-curtain': 'Privacy curtain',
     '/api/privacy-curtain/mode': 'Privacy-curtain mode',
+    '/api/privacy-curtain/dismiss': 'Dismiss the privacy curtain',
     '/api/updates': 'Updates',
     '/api/updates/check': 'Check for updates',
     '/api/updates/install': 'Install an update',
@@ -119,7 +122,6 @@ export function scopeLabel(path: string): string {
     '/api/radeon': 'Radeon settings',
     '/api/restart': 'Restart Rubylight',
     '/api/quit': 'Quit Rubylight',
-    '/api/power': 'Wake-on-LAN',
   };
   return exact[clean] ?? clean.replace(/^\/api\//, '/api/').replaceAll('{id}', 'an item').replaceAll('{number}', 'a number');
 }
@@ -146,6 +148,7 @@ export function scopeGroup(path: string): string {
     rtsp: 'Sessions & streams',
     display: 'Displays',
     'display-devices': 'Displays',
+    'reset-display-device-persistence': 'Displays',
     framegen: 'Displays',
     logs: 'Logs',
     updates: 'Updates',
@@ -156,7 +159,6 @@ export function scopeGroup(path: string): string {
     webhooks: 'Webhooks',
     restart: 'Rubylight control',
     quit: 'Rubylight control',
-    power: 'Rubylight control',
   };
   return groups[segment] ?? (segment ? segment.replaceAll('_', ' ').replace(/^\w/, (c) => c.toUpperCase()) : 'Other');
 }

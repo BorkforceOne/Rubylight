@@ -8,6 +8,7 @@
   import AppEditor from '../components/library/AppEditor.svelte';
   import LibraryGrid from '../components/library/LibraryGrid.svelte';
   import LauncherSources from '../components/library/LauncherSources.svelte';
+  import { errorMessage as reason } from '../lib/errors';
   import { api, type App, type SessionStatus } from '../lib/api';
   import { failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
@@ -25,7 +26,6 @@
   /** null on the grid, 'new' for a new app, otherwise the app's uuid. */
   const editing = $derived(match('/library/new') ? 'new' : (match('/library/:uuid')?.uuid ?? null));
 
-  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   async function load() {
     // A slow reload must not put an older list back.

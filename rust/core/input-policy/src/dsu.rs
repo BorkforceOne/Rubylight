@@ -647,22 +647,4 @@ impl Clients {
 }
 
 #[cfg(test)]
-mod touch_id_tests {
-    use super::Pad;
-    use super::touch_event;
-
-    #[test]
-    fn a_new_contact_never_reuses_a_held_touch_id() {
-        let mut pad = Pad::default();
-        pad.touch(touch_event::DOWN, 1, 0.5, 0.5);
-        // Force the counter back onto the held contact's id, as after 256 contacts.
-        pad.next_touch_id = pad.touches.iter().flatten().next().expect("held").id;
-        pad.touch(touch_event::DOWN, 2, 0.25, 0.25);
-        let ids: Vec<u8> = pad.touches.iter().flatten().map(|held| held.id).collect();
-        assert_eq!(ids.len(), 2);
-        assert_ne!(ids[0], ids[1], "the new contact skipped the held id");
-    }
-}
-
-#[cfg(test)]
 mod tests;
