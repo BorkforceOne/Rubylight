@@ -385,7 +385,14 @@ pub fn library_stamp(roots: &[PathBuf]) -> u64 {
 /// opening a network share would hand it the PC's account, so a library on
 /// a share is skipped before anything opens it.
 fn on_this_pc(path: &Path) -> bool {
-    crate::nucleus::generic::on_this_pc(&path.to_string_lossy()).is_some()
+    local_path(&path.to_string_lossy()).is_some()
+}
+
+fn local_path(path: &str) -> Option<String> {
+    if crate::network_path::posix_absolute(path) {
+        return Some(path.replace('\\', "/"));
+    }
+    crate::nucleus::generic::on_this_pc(path)
 }
 
 /// The roots on this PC's drives ([`on_this_pc`]).

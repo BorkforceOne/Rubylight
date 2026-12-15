@@ -98,7 +98,7 @@ Cargo alone cannot build the Windows crates: `butterpollo-win-abi`'s build scrip
 | `BUTTERPOLLO_MSVC_ROOT` | `rust/build.ps1` | Default for `-MsvcSdk`. |
 | `BUTTERPOLLO_TEST_FFMPEG_ROOT` | the ignored FFmpeg tests | The FFmpeg build's `bin` folder; `rust/build.ps1` sets it and runs them. |
 
-The core crates under `rust/core` (`butterpollo-config`, `butterpollo-session`, `butterpollo-media-policy`, `butterpollo-input-policy`, `butterpollo-crypto`) need none of them and build and test on any OS, for example with plain `cargo test -p butterpollo-media-policy`.
+The crates under `rust/core` build and test on any OS without the Windows SDKs. To run just the host library tests from the checkout root, use `python3 tools/dev.py cargo --incremental -- test -p butterpollo-session --locked --lib library::`.
 
 ## Development checks
 
@@ -124,6 +124,27 @@ cargo +1.98.1-x86_64-pc-windows-gnu clippy --workspace --all-targets --locked --
 The service is a separate workspace: `rust/build.ps1` runs the same three commands for it with `--manifest-path rust/service/Cargo.toml`.
 
 ### Faster local builds
+
+From the repository root, preview the checks for your changes, run them, or focus on a few files and directories.
+
+```sh
+python3 tools/dev.py check --local --dry-run
+python3 tools/dev.py check --local
+python3 tools/dev.py check --local --paths rust/core/session/src/library client/protocol/policy/src/console
+```
+
+`--paths` replaces change detection. A directory includes tracked files and new files that Git does not ignore. You can also name a deleted file. Add `--dry-run` to see which crates get tests and which dependants get a compile check. Local host formatting covers the crates selected for testing. The full pre-push check still checks workspace formatting.
+
+For Android, name a production class to select its tests or name a test file to run that class directly. For example, `python3 tools/dev.py check --local --paths client/app/src/main/java/com/limelight/AppView.java` selects AppView tests. Planning a folder reads each candidate test source at most once.
+
+Local Android checks keep generated classes, test results and lint reports under the locked Gradle target. Look for `-PrubylightAppBuildDir` in the app log to find the directory (normally `gradle-rust/app` in the target pool). Android Studio, CI and standalone Gradle builds still use `client/app/build`.
+
+To measure library changes, run the two release benchmarks separately on an idle machine. Each reports the median of 11 runs and checks the result. The host imports 1,500 ROMs using one emulator. Nightjar merges 5,000 games and hides 500 of them. Both use synthetic, in-memory libraries, so the timings exclude disk scans, network requests and rendering.
+
+```sh
+python3 tools/dev.py cargo --incremental -- test --locked --release -p butterpollo-session --lib library_import_benchmark -- --ignored --nocapture
+python3 tools/dev.py cargo --client --incremental -- test --locked --release -p nightjar-policy --lib library_merge_benchmark -- --ignored --nocapture
+```
 
 Use `tools\dev.ps1 check -DryRun` to preview the checks selected for this
 worktree's changes, `tools\dev.ps1 check -Local` for fast inner-loop checks

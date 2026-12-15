@@ -144,6 +144,46 @@ fn game(id: &str, name: &str, last: Option<i64>) -> Game {
     }
 }
 #[test]
+fn refresh_reports_only_real_changes_and_leaves_a_legacy_name_alone() {
+    let settings = Settings::from_config(&Config::default());
+    let games = [game("AA", "Current", None), game("BB", "Dismissed", None)];
+    let mut apps = vec![json!({
+        "name": "Custom", "playnite-id": "AA", "synced-by": "playnite",
+        "cmd": "obsolete", "playnite-icon-path": "old.png", "exit-timeout": 10,
+        "custom": {"nested": ["untouched"]}
+    })];
+    let refresh = |apps: &mut Vec<Value>, art: &Artwork| {
+        reconcile(
+            apps,
+            &games,
+            &settings,
+            123,
+            art,
+            true,
+            &[library::playnite_dismissed_key("BB")],
+        )
+    };
+    let empty = Artwork::new();
+    assert!(refresh(&mut apps, &empty));
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0]["name"], "Custom");
+    for field in [PLAYNITE_NAME, "cmd", "playnite-icon-path", "exit-timeout"] {
+        assert!(apps[0].get(field).is_none());
+    }
+    assert!(!refresh(&mut apps, &empty));
+    let art = Artwork::from([(
+        "aa".into(),
+        (Some("cover.jpg".into()), Some("icon.png".into())),
+    )]);
+    assert!(refresh(&mut apps, &art));
+    assert!(!refresh(&mut apps, &art));
+    assert!(refresh(&mut apps, &empty));
+    assert!(!refresh(&mut apps, &empty));
+    assert_eq!(apps[0]["image-path"], "cover.jpg");
+    assert_eq!(apps[0]["custom"]["nested"][0], "untouched");
+}
+
+#[test]
 fn a_steam_game_in_the_export_does_not_duplicate_the_steam_app() {
     let settings = Settings::from_config(&Config::default());
     let mut dota = game("aa", "Dota 2", None);

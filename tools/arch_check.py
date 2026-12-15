@@ -185,6 +185,9 @@ _BYTE_CHAR_LIT_RE = re.compile(
     r"b'(?:[^'\\\n\r]|\\(?:[^xu\n\r]|x[0-9a-fA-F]{2}))'"
 )
 _RAW_STR_RE = re.compile(r'([bc]?r)(#*)"')
+# Ordinary code needs no transformation. Find the next possible comment, quoted
+# literal or literal prefix in one search instead of visiting every character.
+_RUST_TOKEN_START = re.compile(r"""//|/\*|["']|(?<!\w)(?:[bc]?r#*"|b')""")
 
 
 def _attr_bracket_delta(line):
@@ -462,6 +465,12 @@ def strip_rust_comments_and_strings(text):
     i = 0
     n = len(text)
     while i < n:
+        token = _RUST_TOKEN_START.search(text, i)
+        if token is None:
+            out.append(text[i:])
+            break
+        out.append(text[i:token.start()])
+        i = token.start()
         ch = text[i]
         # Line comment //
         if ch == '/' and i + 1 < n and text[i + 1] == '/':
@@ -499,21 +508,14 @@ def strip_rust_comments_and_strings(text):
                 out.append(rm.group(0))
                 i = rm.end()
                 end_tok = '"' + hashes
-                while i < n:
-                    if text.startswith(end_tok, i):
-                        out.append(end_tok)
-                        i += len(end_tok)
-                        break
-                    out.append('\n' if text[i] == '\n' else ' ')
-                    i += 1
+                end = text.find(end_tok, i)
+                out.append(_blank_keep_newlines(text[i:n if end == -1 else end]))
+                if end == -1:
+                    break
+                out.append(end_tok)
+                i = end + len(end_tok)
                 continue
-        # Byte/C string prefix b"..." or c"..."
-        if ch in ('b', 'c') and i + 1 < n and text[i + 1] == '"' and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_')):
-            out.append(ch + '"')
-            i += 2
-            i = _consume_rust_quoted(text, i, out)
-            continue
-        # Normal string "..."
+        # Normal string "...", including a byte/C prefix already copied above.
         if ch == '"':
             out.append('"')
             i += 1
@@ -599,6 +601,8 @@ def _find_matching_delim(code, open_idx, open_ch, close_ch):
 
 def strip_cfg_test_blocks(code):
     """Blank out #[cfg(test)] items/statements/blocks in stripped Rust code while preserving newlines."""
+    if 'test' not in code or 'cfg' not in code:
+        return code
     chars = list(code)
     n = len(chars)
     b_depth = 0
@@ -804,12 +808,14 @@ def find_raw_config_reads(text):
 
 def find_rubylight_family_gating(rel_path, text):
     """Return sorted 1-based line numbers of Family::Rubylight / Family.RUBYLIGHT in non-test code."""
-    if 'Rubylight' not in text and 'RUBYLIGHT' not in text:
-        return []
     if rel_path.endswith('.rs'):
+        if 'Rubylight' not in text or 'Family' not in text:
+            return []
         stripped = strip_cfg_test_blocks(strip_rust_comments_and_strings(text))
         pattern = RUST_FAMILY_RE
     else:
+        if 'RUBYLIGHT' not in text or ('Family' not in text and 'case' not in text):
+            return []
         suffix = pathlib.PurePosixPath(rel_path).suffix
         stripped = strip_java_kt(text, suffix=suffix, strip_comments=True, strip_strings=True)
         pattern = JAVA_FAMILY_RE
@@ -841,7 +847,7 @@ def _skip_preceding_rust_attrs(code, pos):
 
 def find_unannotated_cfg_unix(text):
     """Return sorted 1-based line numbers of cfg(...unix...) lacking an OS-intent // comment."""
-    if 'unix' not in text:
+    if 'unix' not in text or 'cfg' not in text or not UNIX_WORD_RE.search(text):
         return []
     code = strip_rust_comments_and_strings(text)
     raw_lines = text.splitlines()
@@ -907,6 +913,8 @@ def _hit_hashes(text, hits):
     on different items therefore pin distinctly, and moving an annotation
     between identical lines no longer passes.
     """
+    if not hits:
+        return []
     lines = text.splitlines()
     hashes = []
     for line_no in hits:

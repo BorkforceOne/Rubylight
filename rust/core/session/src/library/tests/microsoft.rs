@@ -250,7 +250,7 @@ fn the_cover_is_the_config_logo_when_the_file_is_there() {
     std::fs::write(folder.path().join("Assets").join("Logo150.png"), b"png").unwrap();
     assert_eq!(
         with(folder.path()).cover,
-        Some(folder.path().join(r"Assets\Logo150.png"))
+        Some(folder.path().join("Assets").join("Logo150.png"))
     );
 }
 

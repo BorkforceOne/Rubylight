@@ -59,8 +59,8 @@ pub(super) fn anti_cheat_of(name: &str) -> Option<&'static str> {
 pub(super) fn shared_folder(folder: &str) -> bool {
     let name = file_name(folder);
     let is = |other: &str| name.eq_ignore_ascii_case(other);
-    folder.trim_end_matches('\\').len() <= 3
-        || !folder.contains('\\')
+    folder.trim_end_matches(['\\', '/']).len() <= 3
+        || !folder.contains(['\\', '/'])
         || [
             "Program Files",
             "Program Files (x86)",

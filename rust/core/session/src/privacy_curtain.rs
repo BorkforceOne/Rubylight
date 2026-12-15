@@ -117,11 +117,11 @@ pub fn validate_image_path(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
     {
         return Err(ImagePathError::NetworkPathRejected);
     }
-    if !is_absolute_local_drive_path(trimmed) {
+    if !is_absolute_local_drive_path(trimmed) && !crate::network_path::posix_absolute(trimmed) {
         return Err(ImagePathError::RelativePathRejected);
     }
     let path = PathBuf::from(trimmed);
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+    if trimmed.split(['\\', '/']).any(|part| part == "..") {
         return Err(ImagePathError::TraversalRejected);
     }
     let ext = path
@@ -174,7 +174,8 @@ pub fn validate_image_file(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
     }
     let canonical = std::fs::canonicalize(&path)
         .map_err(|error| ImagePathError::NotFoundOrUnreadable(error.to_string()))?;
-    if !is_absolute_local_drive_path(&canonical.to_string_lossy()) {
+    let resolved = canonical.to_string_lossy();
+    if !is_absolute_local_drive_path(&resolved) && !crate::network_path::posix_absolute(&resolved) {
         return Err(ImagePathError::NetworkPathRejected);
     }
     let meta = std::fs::symlink_metadata(&canonical)

@@ -1019,9 +1019,13 @@ def conflicts_inside(text, markers):
 
 def merge(base, ours, theirs, name):
     """git's merge driver: 0 and the merged file in ours, or 1 and a conflicted file."""
+    def merge_file(*options):
+        # Git for Windows can invoke the driver without a valid stdin handle.
+        return subprocess.run(['git', 'merge-file', '-p', *options, ours, base, theirs],
+                              stdin=subprocess.DEVNULL, capture_output=True)
+
     doc = next((d for d in DOCS if d.path == name.replace('\\', '/')), None)
-    labels = ['-L', 'ours', '-L', 'base', '-L', 'theirs']
-    marked = subprocess.run(['git', 'merge-file', '-p', *labels, ours, base, theirs], capture_output=True)
+    marked = merge_file('-L', 'ours', '-L', 'base', '-L', 'theirs')
     if marked.returncode < 0 or marked.returncode > 127:
         return 1  # merge-file failed: git keeps this side's file as a conflict
     if marked.returncode == 0:
@@ -1030,7 +1034,9 @@ def merge(base, ours, theirs, name):
     if doc is None or not conflicts_inside(marked.stdout.decode('utf-8', 'replace'), doc.markers):
         pathlib.Path(ours).write_bytes(marked.stdout)
         return 1
-    resolved = subprocess.run(['git', 'merge-file', '-p', '--ours', ours, base, theirs], capture_output=True)
+    resolved = merge_file('--ours')
+    if resolved.returncode:
+        return 1
     pathlib.Path(ours).write_bytes(resolved.stdout)
     print(f'{name}: generated table merged as this side\'s; run `python tools/generated_docs.py` '
           'after the merge to regenerate it from the merged sources.', file=sys.stderr)

@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 mod battlenet;
@@ -25,6 +25,7 @@ pub use rom::{
 pub use stores::{
     ea, ea_link2ea, epic, epic_cover_key, epic_covers, epic_v2, gog, gog_registry, ubisoft,
 };
+pub(crate) use sync::{AppEdit, PLAYNITE_PREFIX};
 pub use sync::{
     AppIndex, DISMISSED, LAUNCHER_COMMAND, LAUNCHER_NAME, MANAGED, SYNC_OWNER_VERSION, SYNCED_BY,
     Stamped, SyncChange, chosen, dismissal_keys, dismissed_key, hand_over, managed_key,
@@ -317,10 +318,14 @@ impl Settings {
     }
     /// Whether the folder scan leaves out the game folder `folder`.
     pub fn excluded(&self, folder: &Path) -> bool {
-        let name = folder.file_name().map(|name| name.to_string_lossy());
+        !self.local_exclude.is_empty() && self.excluded_key(&folder_key(&folder.to_string_lossy()))
+    }
+
+    fn excluded_key(&self, folder: &str) -> bool {
+        let name = file_name_of(folder);
         self.local_exclude.iter().any(|entry| {
-            same_folder(entry, &folder.to_string_lossy())
-                || name.as_deref().is_some_and(|name| same_folder(entry, name))
+            let entry = folder_key(entry);
+            !entry.is_empty() && (entry == folder || entry == name)
         })
     }
     /// Whether the folder scan reads the game folder a game-folder id names: a
@@ -332,7 +337,7 @@ impl Settings {
             self.local_folders
                 .iter()
                 .any(|root| same_folder(&root.to_string_lossy(), parent))
-        }) && !self.excluded(Path::new(&folder))
+        }) && !self.excluded_key(&folder)
     }
     /// Whether any configured ROM profile covers the ROM game id `<profile_id>:<rom_path_key>`.
     pub fn reads_rom(&self, id: &str) -> bool {
@@ -352,16 +357,35 @@ pub(crate) fn name_key(name: &str) -> String {
 /// A folder path compared as Windows does: any case, either slash, no trailing slash, and no
 /// quotes around it, as some launchers write their registry values.
 pub fn folder_key(path: &str) -> String {
-    path.trim()
+    let path = path
+        .trim()
         .trim_matches('"')
         .trim()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_lowercase()
+        .trim_end_matches(['\\', '/']);
+    if path.contains('/') {
+        path.replace('/', "\\").to_lowercase()
+    } else {
+        path.to_lowercase()
+    }
+}
+
+/// Launcher metadata uses Windows filenames on every build of the core.
+fn file_name_of(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// All nonempty folder keys that can contain a normalized path, including itself.
+fn containing_folders(path: &str) -> impl Iterator<Item = &str> {
+    let valid = !path.split('\\').any(|part| part == "..");
+    path.match_indices('\\')
+        .map(|(end, _)| &path[..end])
+        .chain([path])
+        .filter(move |folder| valid && !folder.is_empty())
 }
 /// Whether `a` and `b` name one folder ([`folder_key`]); a blank path names none.
 pub fn same_folder(a: &str, b: &str) -> bool {
-    !folder_key(a).is_empty() && folder_key(a) == folder_key(b)
+    let a = folder_key(a);
+    !a.is_empty() && a == folder_key(b)
 }
 /// Whether `path` is `folder` or inside it. A path that climbs out with `..` is in no folder.
 fn within(path: &str, folder: &str) -> bool {
@@ -495,7 +519,7 @@ impl Game {
                     .chain([command_program(text("cmd"))])
                     .any(|path| within(path, &self.install_dir)))
     }
-    fn app(&self) -> Result<Value> {
+    fn launch_command(&self) -> Result<(&Launch, String)> {
         if let Some(reason) = &self.unavailable_reason {
             bail!("{reason}");
         }
@@ -513,6 +537,11 @@ impl Game {
         } else {
             launch.command()
         };
+        Ok((launch, command))
+    }
+
+    fn app(&self) -> Result<Value> {
+        let (launch, command) = self.launch_command()?;
         let mut app = json!({
             "uuid": self.uuid(), "name": self.name, "cmd": command,
             "working-dir": self.working_dir, "auto-detach": true,
@@ -553,6 +582,16 @@ pub struct ImportResult {
 }
 
 pub fn import(apps: &mut Vec<Value>, games: &[Game], selected: &[Selection]) -> Vec<ImportResult> {
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    // Keep the first scan result for each key, just as a single selection's search does.
+    let mut by_id = HashMap::new();
+    if selected.len() > 1 {
+        for game in games {
+            by_id.entry((game.source, game.id.as_str())).or_insert(game);
+        }
+    }
     // Each selected game looks up its few candidate apps in the index ([`AppIndex`])
     // instead of trying every app, and an app just added joins the index as a search
     // would find it for the next selection.
@@ -566,10 +605,16 @@ pub fn import(apps: &mut Vec<Value>, games: &[Game], selected: &[Selection]) -> 
                 result: "failed",
                 error: None,
             };
-            let Some(game) = games
-                .iter()
-                .find(|g| g.source == selection.source && g.id == selection.id)
-            else {
+            let game = if selected.len() == 1 {
+                games
+                    .iter()
+                    .find(|g| g.source == selection.source && g.id == selection.id)
+            } else {
+                by_id
+                    .get(&(selection.source, selection.id.as_str()))
+                    .copied()
+            };
+            let Some(game) = game else {
                 result.error = Some(
                     "The game is no longer installed or could not be read. Scan again.".into(),
                 );

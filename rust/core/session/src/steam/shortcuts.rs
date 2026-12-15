@@ -72,13 +72,6 @@ fn unquote_path(raw: &str) -> &str {
     trimmed
 }
 
-fn trim_trailing_sep(mut path: String) -> String {
-    while path.len() > 3 && path.ends_with('\\') {
-        path.pop();
-    }
-    path
-}
-
 /// Validate that `raw` is a local absolute drive path on this PC (never touching UNC shares or
 /// relative paths while running as SYSTEM).
 fn local_absolute(raw: &str) -> Option<PathBuf> {
@@ -86,12 +79,7 @@ fn local_absolute(raw: &str) -> Option<PathBuf> {
     if unquoted.is_empty() || unquoted.contains('\0') {
         return None;
     }
-    let local = crate::nucleus::generic::on_this_pc(unquoted)?;
-    let bytes = local.as_bytes();
-    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != br":\" {
-        return None;
-    }
-    Some(PathBuf::from(trim_trailing_sep(local)))
+    super::local_path(unquoted).map(PathBuf::from)
 }
 
 pub(super) fn is_reparse_point(meta: &std::fs::Metadata) -> bool {

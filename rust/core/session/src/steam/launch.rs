@@ -269,13 +269,10 @@ pub(super) fn library_folder(exe: &Path) -> Option<(PathBuf, String, String)> {
 }
 
 fn library_folder_lexical(source: &Path) -> Option<(PathBuf, String, String)> {
-    let local = crate::nucleus::generic::on_this_pc(&source.to_string_lossy())?;
-    let mut raw = local.split('\\');
+    let local = super::local_path(&source.to_string_lossy())?;
+    let separator = if local.starts_with('/') { "/" } else { "\\" };
+    let mut raw = local.split(separator);
     let root = raw.next()?;
-    let bytes = root.as_bytes();
-    if bytes.len() != 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
-        return None;
-    }
     let mut parts: Vec<&str> = vec![root];
     for part in raw {
         match part {
@@ -293,15 +290,15 @@ fn library_folder_lexical(source: &Path) -> Option<(PathBuf, String, String)> {
     let at = (1..parts.len().saturating_sub(3))
         .rev()
         .find(|&at| is(at, "steamapps") && is(at + 1, "common"))?;
-    let library = PathBuf::from(parts[..=at].join("\\"));
+    let library = PathBuf::from(parts[..=at].join(separator));
     let game_folder = &parts[at + 2];
     if let Ok(common_real) = std::fs::canonicalize(library.join("common").join(game_folder))
-        && crate::nucleus::generic::on_this_pc(&common_real.to_string_lossy()).is_none()
+        && !on_this_pc(&common_real)
     {
         return None;
     }
     if let Ok(exe_real) = std::fs::canonicalize(source)
-        && crate::nucleus::generic::on_this_pc(&exe_real.to_string_lossy()).is_none()
+        && !on_this_pc(&exe_real)
     {
         return None;
     }
@@ -569,7 +566,12 @@ mod tests {
     fn vac_check_is_not_bypassed_by_dot_dot_or_verbatim_prefix() {
         let root = tempfile::tempdir().unwrap();
         let steamapps = root.path().join("steamapps");
-        let bin = steamapps.join(r"common\CSGO\game\bin\win64");
+        let bin = steamapps
+            .join("common")
+            .join("CSGO")
+            .join("game")
+            .join("bin")
+            .join("win64");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("cs2.exe"), b"MZ").unwrap();
         std::fs::write(
@@ -595,22 +597,17 @@ mod tests {
         data.extend(kv);
         data.extend(0u32.to_le_bytes());
         std::fs::create_dir_all(root.path().join("appcache")).unwrap();
-        std::fs::write(root.path().join(r"appcache\appinfo.vdf"), data).unwrap();
+        std::fs::write(root.path().join("appcache/appinfo.vdf"), data).unwrap();
 
         let roots = [root.path().to_path_buf()];
-        let traversal = PathBuf::from(format!(
-            r"{}\steamapps\common\CSGO\game\bin\win64\..\win64\cs2.exe",
-            root.path().display()
-        ));
-        let verbatim = PathBuf::from(format!(
-            r"\\?\{}\steamapps\common\CSGO\game\bin\win64\cs2.exe",
-            root.path().display()
-        ));
-        let both = PathBuf::from(format!(
-            r"\\?\{}\steamapps\common\CSGO\game\bin\win64\..\win64\cs2.exe",
-            root.path().display()
-        ));
-        for exe in [&traversal, &verbatim, &both] {
+        let traversal = bin.join("..").join("win64").join("cs2.exe");
+        let mut paths = vec![traversal.clone()];
+        if cfg!(windows) {
+            for path in [bin.join("cs2.exe"), traversal] {
+                paths.push(PathBuf::from(format!(r"\\?\{}", path.display())));
+            }
+        }
+        for exe in &paths {
             assert_eq!(
                 valve_anti_cheat(None, exe, "", &roots),
                 Ok(true),

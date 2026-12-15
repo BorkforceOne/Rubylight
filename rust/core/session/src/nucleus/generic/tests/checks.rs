@@ -120,9 +120,9 @@ fn a_battle_net_game_has_blizzards_anti_cheat() {
         );
     }
     // Never above the game's folder or in a folder games share.
-    let deep = dir.path().join(r"Mods\a\b\c\Mod.exe");
+    let deep = dir.path().join("Mods/a/b/c/Mod.exe");
     std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
-    std::fs::write(dir.path().join(r"Mods\.build.info"), b"").unwrap();
+    std::fs::write(dir.path().join("Mods/.build.info"), b"").unwrap();
     assert_eq!(
         anti_cheat(&Setup::new(&deep.to_string_lossy(), "G", None)),
         None
@@ -130,7 +130,7 @@ fn a_battle_net_game_has_blizzards_anti_cheat() {
     let programs = dir.path().join("Program Files (x86)");
     std::fs::create_dir_all(programs.join("Puzzle")).unwrap();
     std::fs::write(programs.join(".build.info"), b"").unwrap();
-    let puzzle = programs.join(r"Puzzle\Puzzle.exe");
+    let puzzle = programs.join("Puzzle/Puzzle.exe");
     assert_eq!(
         anti_cheat(&Setup::new(&puzzle.to_string_lossy(), "G", None)),
         None

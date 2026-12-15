@@ -1,15 +1,8 @@
-import argparse, contextlib, io, pathlib, re, subprocess, sys, tempfile, textwrap, unittest
+import argparse, contextlib, functools, io, pathlib, re, subprocess, sys, tempfile, textwrap, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'hw'))
 import run  # noqa: E402
-
-# The runner marks each run for user_idle.py; a test's marks stay out of this machine's real file,
-# where they would count the user's input during them as a test's.
-_MARKS = tempfile.TemporaryDirectory()
-_BEGIN, _END = run.user_idle.begin, run.user_idle.end
-run.user_idle.begin = lambda **kw: _BEGIN(**{'path': pathlib.Path(_MARKS.name) / 'USER-IDLE.json', **kw})
-run.user_idle.end = lambda mark, **kw: _END(mark, **{'path': pathlib.Path(_MARKS.name) / 'USER-IDLE.json', **kw})
 
 CASE = '''
   - id: {id}
@@ -225,6 +218,7 @@ class Preconditions(unittest.TestCase):
             ''')
         self.assertEqual(run.bound_ports(netstat), {48123, 48989, 48530})
 
+    @unittest.skipUnless(sys.platform == 'win32', 'live input, fullscreen and netstat probes need Windows')
     def test_live_probes_answer(self):
         for probe in (run.probe_input_idle, run.probe_fullscreen, run.probe_ports):
             ok, detail = probe()
@@ -233,6 +227,20 @@ class Preconditions(unittest.TestCase):
 
 
 class Batch(unittest.TestCase):
+    def setUp(self):
+        # Keep test marks out of the user's idle history and restore the real functions afterwards.
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        path = pathlib.Path(stack.enter_context(tempfile.TemporaryDirectory())) / 'USER-IDLE.json'
+        for name in ('begin', 'end'):
+            mark = functools.partial(getattr(run.user_idle, name), path=path)
+            stack.enter_context(mock.patch.object(run.user_idle, name, mark))
+        if sys.platform != 'win32':
+            # Run the fixture commands in a real subprocess on both platforms.
+            stack.enter_context(mock.patch.object(run.user_idle, 'system_last_input', return_value=0))
+            runner = stack.enter_context(mock.patch.object(run, 'subprocess', STDOUT=subprocess.STDOUT))
+            runner.run.side_effect = lambda args, **kw: subprocess.run(['sh', '-c', args[-1]], **kw)
+
     def test_verdicts(self):
         _, (case,) = run.load(catalog())
         self.assertEqual(run.verdict(case, 0, ''), 'PASS')
@@ -265,6 +273,11 @@ class Batch(unittest.TestCase):
               "Set-Content {{out}}\\e2e\\result.json '{\"passed\": true}'; "
               "Set-Content {{out}}\\e2e\\config\\logs\\butterpollo.log 'stream timings capture 1 ms'; "
               "Set-Content {{out}}\\shot.png 'png'; if (Test-Path {{lock}}) { exit 0 } else { exit 1 }")
+        if sys.platform != 'win32':
+            ok = ('mkdir -p "{{out}}/e2e/config/logs" && '
+                  'echo \'{"passed": true}\' > "{{out}}/e2e/result.json" && '
+                  'echo "stream timings capture 1 ms" > "{{out}}/e2e/config/logs/butterpollo.log" && '
+                  'echo png > "{{out}}/shot.png" && test -f "{{lock}}"')
         text = catalog(dict(id='first', command=ok.replace("'", "''"), pre='[gpu-lock]'),
                        dict(id='hang', command='exit 3'), dict(id='after'),
                        variables='vars: {lock: "%LOCK%"}\n')
@@ -282,7 +295,7 @@ class Batch(unittest.TestCase):
             batch, = (root / 'hw').glob('*/desktop')
             summary = (batch / 'summary.md').read_text(encoding='utf-8')
             self.assertIn('| first | PASS | 0 |', summary)
-            self.assertIn('e2e\\result.json (True)', summary)
+            self.assertIn(f'{pathlib.Path("e2e/result.json")} (True)', summary)
             self.assertIn('| hang | HANG | 3 |', summary)
             self.assertIn('| after | NOT RUN |', summary)
             self.assertIn('encoder hang', summary)
@@ -308,6 +321,8 @@ class Batch(unittest.TestCase):
         # Each case's exit code says whether it ran under the batch's GPU lock.
         held = 'if (Test-Path {{lock}}) { exit 0 } else { exit 1 }'
         free = 'if (Test-Path {{lock}}) { exit 1 } else { exit 0 }'
+        if sys.platform != 'win32':
+            held, free = 'test -f "{{lock}}"', 'test ! -f "{{lock}}"'
         text = catalog(dict(id='first', command=held, pre='[gpu-lock]'), dict(id='check', command=free),
                        dict(id='after', command=held, pre='[gpu-lock]'), variables='vars: {lock: "%LOCK%"}\n')
         text = text.replace('id: check\n    device: desktop\n', 'id: check\n    device: desktop\n    manages_locks: true\n')

@@ -40,6 +40,10 @@ pub(super) fn relative_file(folder: &Path, value: &str) -> Result<PathBuf> {
                 .all(|part| matches!(part, Component::Normal(_) | Component::CurDir)),
         "The game record has an invalid relative file path."
     );
+    // A manifest can use either Windows separator even on a native POSIX filesystem.
+    if cfg!(not(windows)) && folder.is_absolute() && value.contains('\\') {
+        return Ok(folder.join(value.replace('\\', "/")));
+    }
     Ok(folder.join(path))
 }
 

@@ -487,6 +487,45 @@ fn launcher_handoff_never_owns_shared_launchers_even_inside_the_game_folder() {
     assert!(tracker.tracked.is_empty());
 }
 #[test]
+fn refresh_reports_changes_once_when_artwork_appears_or_disappears() {
+    let settings = Settings::from_config(&Config::default());
+    let mut game = game(570, "Game", 0);
+    game.icon_path = Some("icon.PNG".into());
+    let covers = HashMap::from([(570, PathBuf::from("cover.png"))]);
+    let mut apps = vec![];
+    for (covers, image) in [(&covers, "cover.png"), (&HashMap::new(), FALLBACK_IMAGE)] {
+        assert!(reconcile(&mut apps, &[&game], &settings, covers, &[]));
+        assert_eq!(apps[0]["image-path"], image);
+        assert!(!reconcile(&mut apps, &[&game], &settings, covers, &[]));
+    }
+    assert_eq!(apps[0]["steam-artwork-format"], "png");
+    apps[0]["custom"] = json!({"unchanged": true});
+    game.icon_path = None;
+    assert!(reconcile(
+        &mut apps,
+        &[&game],
+        &settings,
+        &HashMap::new(),
+        &[]
+    ));
+    assert!(!reconcile(
+        &mut apps,
+        &[&game],
+        &settings,
+        &HashMap::new(),
+        &[]
+    ));
+    for key in [
+        "steam-artwork-format",
+        "steam-artwork-path",
+        "steam-icon-path",
+    ] {
+        assert!(apps[0].get(key).is_none());
+    }
+    assert_eq!(apps[0]["custom"]["unchanged"], true);
+}
+
+#[test]
 fn steams_own_cover_drops_a_steamgriddb_mark() {
     let ours = "C:/profile/covers/sgdb_x.png";
     let mut app =

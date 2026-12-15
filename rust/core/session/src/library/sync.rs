@@ -1,5 +1,5 @@
 //! Launcher sync ownership stamps, dismissal keys, app indexing, and reconciliation.
-use super::{Game, Settings, Source, command_program, folder_key, name_key};
+use super::{Game, Settings, Source, command_program, containing_folders, folder_key, name_key};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -47,9 +47,11 @@ pub fn dismissal_keys(app: &Value) -> Vec<String> {
     keys
 }
 
+pub(crate) const PLAYNITE_PREFIX: &str = "playnite:";
+
 /// How a Playnite game is named in [`DISMISSED`]: its id in lower case.
 pub fn playnite_dismissed_key(id: &str) -> String {
-    format!("playnite:{}", id.to_ascii_lowercase())
+    format!("{PLAYNITE_PREFIX}{}", id.to_ascii_lowercase())
 }
 
 /// The app field naming the sync that created an app in this profile and still owns it:
@@ -80,6 +82,52 @@ pub fn hand_over(app: &mut Value, sync: &str) {
     fields.remove(SYNCED_BY);
     if let Some((_, marker)) = SYNC_MARKERS.iter().find(|(name, _)| *name == sync) {
         fields.insert((*marker).into(), json!("manual"));
+    }
+}
+
+/// Update only the fields a sync owns. Each field is written once, so an
+/// unchanged refresh needs neither a copy of the app nor a new JSON string.
+pub(crate) struct AppEdit<'a> {
+    fields: &'a mut serde_json::Map<String, Value>,
+    changed: bool,
+}
+
+impl<'a> AppEdit<'a> {
+    pub(crate) fn new(app: &'a mut Value) -> Self {
+        let changed = !app.is_object();
+        if changed {
+            *app = json!({});
+        }
+        Self {
+            fields: app.as_object_mut().unwrap(),
+            changed,
+        }
+    }
+
+    pub(crate) fn set<T: Into<Value>>(&mut self, field: &str, value: T)
+    where
+        Value: PartialEq<T>,
+    {
+        if self.fields.get(field).is_none_or(|old| old != &value) {
+            self.fields.insert(field.into(), value.into());
+            self.changed = true;
+        }
+    }
+
+    pub(crate) fn remove(&mut self, field: &str) {
+        self.changed |= self.fields.remove(field).is_some();
+    }
+
+    pub(crate) fn optional_text(&mut self, field: &str, value: Option<&str>) {
+        if let Some(text) = value.filter(|text| !text.is_empty()) {
+            self.set(field, text);
+        } else {
+            self.remove(field);
+        }
+    }
+
+    pub(crate) fn changed(&self) -> bool {
+        self.changed
     }
 }
 
@@ -254,14 +302,13 @@ pub fn reconcile_at(
             continue;
         }
         if edited_outside(app) {
-            let before = app.clone();
             hand_over(app, "launcher");
-            change.handed_over += usize::from(*app != before);
+            change.handed_over += 1;
         }
     }
-    let installed: HashSet<(Source, &str)> = games
+    let installed: HashMap<(Source, &str), &Game> = games
         .iter()
-        .map(|game| (game.source, game.id.as_str()))
+        .map(|game| ((game.source, game.id.as_str()), game))
         .collect();
     let wanted = chosen(games, settings, now);
     let before = apps.len();
@@ -281,7 +328,7 @@ pub fn reconcile_at(
         if !read.contains(&source) {
             return true;
         }
-        if installed.contains(&(source, id)) {
+        if installed.contains_key(&(source, id)) {
             // Out of the recent games: it leaves, as Steam's does.
             options.sync_all_installed || wanted.contains(&(source, id))
         } else {
@@ -293,7 +340,8 @@ pub fn reconcile_at(
     let mut index = AppIndex::new(apps);
     for game in games {
         if !wanted.contains(&(game.source, game.id.as_str()))
-            || dismissed.contains(dismissed_key(game.source, &game.id).as_str())
+            || (!dismissed.is_empty()
+                && dismissed.contains(dismissed_key(game.source, &game.id).as_str()))
             || index.matches(apps, game)
         {
             continue;
@@ -315,11 +363,6 @@ pub fn reconcile_at(
     // save does), so nothing here overwrites or later removes it. The name follows the
     // launcher only while it is still the synced one; an app made before the name
     // baseline existed keeps its name. Custom fields and a cover the user set stay.
-    let fresh_games: HashMap<(Source, &str), &Game> = games
-        .iter()
-        .filter(|game| wanted.contains(&(game.source, game.id.as_str())))
-        .map(|game| ((game.source, game.id.as_str()), game))
-        .collect();
     for app in apps.iter_mut() {
         if !synced_by(app, "launcher") {
             continue;
@@ -331,49 +374,15 @@ pub fn reconcile_at(
             continue;
         }
         let id = app["launcher-id"].as_str().unwrap_or("");
-        let Some(game) = fresh_games.get(&(source, id)) else {
-            continue;
-        };
-        if app[LAUNCHER_COMMAND]
-            .as_str()
-            .is_none_or(|command| command.is_empty())
-        {
+        let key = (source, id);
+        if !wanted.contains(&key) || app[LAUNCHER_COMMAND].as_str().is_none_or(str::is_empty) {
             continue;
         }
-        if edited_outside(app) {
-            let before = app.clone();
-            hand_over(app, "launcher");
-            change.handed_over += usize::from(*app != before);
-            continue;
+        // Externally edited apps lost their stamp before the removal pass.
+        // Refresh only managed fields, without cloning user data or rebuilding the app.
+        if let Some(game) = installed.get(&key) {
+            change.updated += usize::from(refresh(app, game));
         }
-        let name_baseline = app[LAUNCHER_NAME]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned);
-        let name = app["name"].as_str().unwrap_or("").to_owned();
-        let Ok(fresh) = game.app() else {
-            continue;
-        };
-        let before = app.clone();
-        for field in [
-            "cmd",
-            "working-dir",
-            "launcher-install-dir",
-            LAUNCHER_COMMAND,
-            "launcher-launch",
-        ] {
-            if let Some(value) = fresh.get(field) {
-                app[field] = value.clone();
-            }
-        }
-        if name_baseline
-            .as_deref()
-            .is_some_and(|base| base == name.as_str())
-        {
-            app["name"] = fresh["name"].clone();
-            app[LAUNCHER_NAME] = fresh["name"].clone();
-        }
-        change.updated += usize::from(*app != before);
     }
     // A cover the launcher has now, for its games' apps that have none: an app synced before
     // the launcher's covers were read, or an import without one. A cover of the user's stays.
@@ -382,6 +391,9 @@ pub fn reconcile_at(
         .filter(|game| settings.syncs(game.source).is_some())
         .filter_map(|game| Some(((game.source, game.id.as_str()), game.cover.as_deref()?)))
         .collect();
+    if covers.is_empty() {
+        return change;
+    }
     for app in apps.iter_mut() {
         let Some(source) = source_of(app) else {
             continue;
@@ -405,11 +417,33 @@ pub fn reconcile_at(
     }
     change
 }
+
+/// Refresh a launcher's own fields once, leaving a name without a baseline alone.
+fn refresh(app: &mut Value, game: &Game) -> bool {
+    let Ok((launch, command)) = game.launch_command() else {
+        return false;
+    };
+    let has_baseline = app[LAUNCHER_NAME]
+        .as_str()
+        .is_some_and(|name| !name.is_empty());
+    let mut edit = AppEdit::new(app);
+    edit.set("cmd", command.as_str());
+    edit.set(LAUNCHER_COMMAND, command);
+    edit.set("working-dir", game.working_dir.to_string_lossy().as_ref());
+    edit.set("launcher-install-dir", game.install_dir.as_str());
+    edit.set("launcher-launch", json!(launch));
+    if has_baseline {
+        edit.set("name", game.name.as_str());
+        edit.set(LAUNCHER_NAME, game.name.as_str());
+    }
+    edit.changed()
+}
+
 /// A key [`Game::matches`] can find an app by.
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum AppKey {
     /// `launcher-source` and `launcher-id`.
-    Launcher(String, String),
+    Launcher(Source, String),
     Uuid(String),
     /// The Steam app ID it starts ([`crate::steam::game_of`]).
     Steam(String),
@@ -433,98 +467,84 @@ impl AppIndex {
     /// Notes `app`, found at `at` in the apps.
     pub fn add(&mut self, at: usize, app: &Value) {
         let text = |key: &str| app[key].as_str();
-        let mut keys = Vec::new();
-        if let (Some(source), Some(id)) = (text("launcher-source"), text("launcher-id")) {
-            keys.push(AppKey::Launcher(source.into(), id.into()));
-        }
-        if let Some(uuid) = text("uuid") {
-            keys.push(AppKey::Uuid(uuid.into()));
-        }
-        if let Some(id) = crate::steam::game_of(app) {
-            keys.push(AppKey::Steam(id.to_string()));
-        }
-        let name = name_key(text("name").unwrap_or(""));
-        if !name.is_empty() {
-            keys.push(AppKey::Name(name));
-        }
-        let paths = ["working-dir", "launcher-install-dir", "steam-install-dir"]
-            .map(|key| text(key).unwrap_or(""));
-        for path in paths
-            .into_iter()
-            .chain([command_program(text("cmd").unwrap_or(""))])
-        {
-            // The path itself and every folder above it: what `within` finds it in.
-            let path = folder_key(path);
-            let above = path.match_indices('\\').map(|(end, _)| &path[..end]);
-            for folder in above.chain([path.as_str()]) {
-                if !folder.is_empty() {
-                    keys.push(AppKey::Folder(folder.into()));
-                }
-            }
-        }
-        for key in keys {
+        let mut record = |key| {
             let found = self.0.entry(key).or_default();
             if found.last() != Some(&at) {
                 found.push(at);
             }
+        };
+        if let (Some(source), Some(id)) = (source_of(app), text("launcher-id")) {
+            record(AppKey::Launcher(source, id.into()));
+        }
+        if let Some(uuid) = text("uuid") {
+            record(AppKey::Uuid(uuid.into()));
+        }
+        if let Some(id) = crate::steam::game_of(app) {
+            record(AppKey::Steam(id.to_string()));
+        }
+        // Only Steam and Playnite copies can match by title.
+        if ["playnite-id", "steam-id"]
+            .into_iter()
+            .any(|key| text(key).is_some_and(|id| !id.is_empty()))
+        {
+            let name = name_key(text("name").unwrap_or(""));
+            if !name.is_empty() {
+                record(AppKey::Name(name));
+            }
+        }
+        let paths = [
+            text("working-dir").unwrap_or(""),
+            text("launcher-install-dir").unwrap_or(""),
+            text("steam-install-dir").unwrap_or(""),
+            command_program(text("cmd").unwrap_or("")),
+        ];
+        for (i, path) in paths.iter().enumerate() {
+            if path.is_empty() || paths[..i].contains(path) {
+                continue;
+            }
+            let path = folder_key(path);
+            for folder in containing_folders(&path) {
+                record(AppKey::Folder(folder.into()));
+            }
         }
     }
+
+    fn candidates(&self, game: &Game) -> impl Iterator<Item = usize> + '_ {
+        // Only a game-folder scan can match a path. In particular every ROM can
+        // share one emulator directory without being a candidate for every other ROM.
+        let keys = [
+            Some(AppKey::Launcher(game.source, game.id.clone())),
+            Some(AppKey::Uuid(game.uuid())),
+            (game.source == Source::Steam).then(|| AppKey::Steam(game.id.clone())),
+            Some(AppKey::Name(name_key(&game.name))),
+            (game.source == Source::Local).then(|| AppKey::Folder(folder_key(&game.install_dir))),
+        ];
+        keys.into_iter()
+            .flatten()
+            .filter_map(|key| self.0.get(&key))
+            .flatten()
+            .copied()
+    }
+
     /// The first of `apps`, the apps this index was made from, in the apps' order, that
     /// is `game`: what `apps.iter().find(|app| game.matches(app))` finds, reached
     /// through the index's candidates, so a caller that needs the app itself (its
     /// uuid, its cover) need not search every app.
     pub fn find<'a>(&self, apps: &'a [Value], game: &Game) -> Option<&'a Value> {
-        let mut keys = vec![
-            AppKey::Launcher(game.source.key().into(), game.id.clone()),
-            AppKey::Uuid(game.uuid()),
-        ];
-        if game.source == Source::Steam {
-            keys.push(AppKey::Steam(game.id.clone()));
+        let mut first = None;
+        for at in self.candidates(game) {
+            if first.is_none_or(|found| at < found)
+                && apps.get(at).is_some_and(|app| game.matches(app))
+            {
+                first = Some(at);
+            }
         }
-        let name = name_key(&game.name);
-        if !name.is_empty() {
-            keys.push(AppKey::Name(name));
-        }
-        let folder = folder_key(&game.install_dir);
-        if !folder.is_empty() {
-            keys.push(AppKey::Folder(folder));
-        }
-        // Each app that can match has one of these keys; `matches` decides. The
-        // candidates are tried in the apps' order, as a search would.
-        let mut candidates: Vec<usize> = keys
-            .iter()
-            .filter_map(|key| self.0.get(key))
-            .flatten()
-            .copied()
-            .collect();
-        candidates.sort_unstable();
-        candidates.dedup();
-        candidates
-            .into_iter()
-            .find_map(|at| apps.get(at).filter(|app| game.matches(app)))
+        first.map(|at| &apps[at])
     }
     /// Whether any of `apps`, the apps this index was made from, is `game`: what
     /// `apps.iter().any(|app| game.matches(app))` says.
     pub fn matches(&self, apps: &[Value], game: &Game) -> bool {
-        let mut keys = vec![
-            AppKey::Launcher(game.source.key().into(), game.id.clone()),
-            AppKey::Uuid(game.uuid()),
-        ];
-        if game.source == Source::Steam {
-            keys.push(AppKey::Steam(game.id.clone()));
-        }
-        let name = name_key(&game.name);
-        if !name.is_empty() {
-            keys.push(AppKey::Name(name));
-        }
-        let folder = folder_key(&game.install_dir);
-        if !folder.is_empty() {
-            keys.push(AppKey::Folder(folder));
-        }
-        // Each app that can match has one of these keys; `matches` decides.
-        keys.iter()
-            .filter_map(|key| self.0.get(key))
-            .flatten()
-            .any(|&at| game.matches(&apps[at]))
+        self.candidates(game)
+            .any(|at| apps.get(at).is_some_and(|app| game.matches(app)))
     }
 }

@@ -553,6 +553,20 @@ class CliAndDevIntegrationTests(unittest.TestCase):
         self.assertIn('let _ = y == "  ";', stripped)
         self.assertIn("<'a, 'b>", stripped)
 
+    def test_rust_lexer_preserves_offsets_through_raw_strings_and_nested_comments(self):
+        src = (
+            'let a = br##"x"#\nFamily::Rubylight // y"##;\n'
+            'let b = cr#"/* " */"#; /* outer /* nested */ */\n'
+            'let c = c"//"; let d = b"\\\""; Family::Rubylight;\n'
+            'let tail = r#"Family::Rubylight\n'
+        )
+        stripped = arch_check.strip_rust_comments_and_strings(src)
+        self.assertEqual(len(stripped), len(src))
+        self.assertEqual([i for i, c in enumerate(stripped) if c == '\n'],
+                         [i for i, c in enumerate(src) if c == '\n'])
+        self.assertEqual(stripped.count("Family::Rubylight"), 1)
+        self.assertEqual(stripped.index("Family::Rubylight"), src.index("Family::Rubylight;"))
+
     def test_live_repository_passes_arch_check(self):
         self.assertEqual(arch_check.check_repo(ROOT), [])
 

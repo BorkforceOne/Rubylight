@@ -1,4 +1,4 @@
-import contextlib, io, json, os, pathlib, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, pathlib, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -14,6 +14,34 @@ def checks(*paths, platform='win32'):
 
 
 class Plan(unittest.TestCase):
+    def test_selecting_a_directory_includes_new_files_and_skips_ignored_build_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve()
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            (root / '.gitignore').write_text('build/\n', encoding='utf-8')
+            folder = root / 'client/app'
+            (folder / 'build').mkdir(parents=True)
+            old = folder / 'Old.java'
+            old.touch()
+            dev.git('add', '.', root=root)
+            dev.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                    '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture', root=root)
+            old.unlink()
+            (folder / 'Ünicode Test.kt').touch()
+            (folder / 'build/Ignore.java').touch()
+            expected = ['client/app/Old.java', 'client/app/Ünicode Test.kt']
+            self.assertEqual(sorted(dev.changed('HEAD', root)[1]), expected)
+            self.assertEqual(dev.explicit_paths(['./client/app/', str(old), r'client\app'], root), expected)
+            self.assertEqual(dev.explicit_paths(['client/app/Old.java'], root), expected[:1])
+            with self.assertRaisesRegex(SystemExit, 'outside this checkout'):
+                dev.explicit_paths(['../other'], root)
+
+    def test_non_cargo_edits_do_not_read_unrelated_manifests(self):
+        with mock.patch.object(dev, 'workspace', side_effect=AssertionError('unexpected Cargo scan')):
+            planned, _ = checks('client/app/build.gradle', 'rust/web/src/App.svelte', 'tools/dev.py',
+                                'rust/core/README.md', 'rust/release/e2e.py')
+        self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'tools-py', 'release-py'})
+
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')
         crates = set(planned['host'].items)
@@ -118,6 +146,44 @@ class Plan(unittest.TestCase):
         planned, _ = checks('client/app/src/main/java/com/limelight/AppView.java')
         self.assertIn('com.limelight.AppViewLifecycleTest', planned['app'].items)
         self.assertNotIn('com.limelight.GameInputTest', planned['app'].items)
+
+    def test_batch_app_selection_preserves_priority_and_reads_each_test_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / 'client/app/src'
+            fixtures = {
+                'test/java/a/FooTest.java': 'class FooTest {}',
+                'test/java/b/FooTests.java': 'class FooTests {}',
+                'test/java/a/FooViewTest.java': 'Foo Bar',
+                'testDebug/kotlin/b/BarViewTest.kt': 'Bar',
+                'test/java/a/ReferencesTest.java': 'One Two NotMissing Foo$Nested',
+                'test/java/a/OtherTest.java': 'One Two ThreeSuffix',
+                'test/java/a/Helper.java': 'Missing',
+            }
+            for name, body in fixtures.items():
+                path = src / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body, encoding='utf-8')
+            sources = [f'client/app/src/main/java/a/{c}.java'
+                       for c in ('Foo', 'Bar', 'One', 'Two', 'Missing', 'Three', 'Foo$Nested')]
+            sources.extend(['client/app/src/main/kotlin/b/One.kt', 'client/app/src/test/java/a/EditedTest.java'])
+            read = pathlib.Path.read_text
+            with mock.patch.object(pathlib.Path, 'read_text', autospec=True, side_effect=read) as reads:
+                filters, uncovered = dev.gradle_tests(root, sources)
+            self.assertEqual(filters, ['a.EditedTest', 'a.FooTest', 'a.OtherTest', 'a.ReferencesTest',
+                                       'b.BarViewTest', 'b.FooTests'])
+            self.assertEqual(uncovered, ['Missing', 'Three'])
+            paths = [call.args[0] for call in reads.call_args_list]
+            self.assertEqual(len(paths), len(set(paths)))
+
+    def test_app_test_only_edits_skip_discovery_and_named_matches_skip_text_search(self):
+        with mock.patch.object(pathlib.Path, 'glob', side_effect=AssertionError('unexpected discovery')):
+            self.assertEqual(dev.gradle_tests(ROOT, ['client/app/src/test/java/a/WidgetTest.java']),
+                             (['a.WidgetTest'], []))
+        with mock.patch.object(pathlib.Path, 'read_text', side_effect=AssertionError('unexpected source read')):
+            filters, uncovered = dev.gradle_tests(ROOT, ['client/app/src/main/java/com/limelight/AppView.java'])
+        self.assertIn('com.limelight.AppViewLifecycleTest', filters)
+        self.assertEqual(uncovered, [])
 
     def test_uncovered_app_class_is_reported(self):
         planned, _ = checks('client/app/src/main/java/com/limelight/NoSuchClassAnywhere.java')
@@ -706,6 +772,7 @@ class EnvironmentAndNextest(unittest.TestCase):
                 return 1 if cmd[:3] == ['cargo', 'nextest', 'run'] and '--no-run' not in cmd else 0
             with mock.patch.object(dev, 'host_env', return_value={'PATH': ''}), \
                     mock.patch.object(dev, 'has_nextest', return_value=True), \
+                    mock.patch.object(dev.sys, 'platform', 'win32'), \
                     mock.patch.object(dev, 'run', side_effect=fake_run), \
                     mock.patch.object(dev, 'start_user_idle', return_value=('100.0', '50.0')) as idle_begin, \
                     mock.patch.object(dev, 'end_user_idle') as idle_end:
@@ -725,6 +792,20 @@ class EnvironmentAndNextest(unittest.TestCase):
             self.assertNotIn('--no-run', calls[3][0])
             self.assertIn('--config-file', calls[3][0])
 
+    def test_local_linux_run_formats_only_edited_crates_and_starts_tests_once(self):
+        check = dev.Check('host', 'host', ['butterpollo-config'], check_only=['butterpollo-session'])
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(dev.sys, 'platform', 'linux'), \
+                mock.patch.object(dev, 'host_env', return_value={}), \
+                mock.patch.object(dev, 'has_nextest', return_value=True), \
+                mock.patch.object(dev, 'run', return_value=0) as run:
+            self.assertTrue(dev.execute(check, ROOT, pathlib.Path(directory) / 'log', directory, local=True))
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual([cmd[1] for cmd in commands], ['fmt', 'clippy', 'check', 'nextest'])
+        self.assertEqual(commands[0], ['cargo', 'fmt', '-p', 'butterpollo-config', '--', '--check'])
+        self.assertIn('butterpollo-session', commands[2])
+        self.assertNotIn('--no-run', commands[3])
+
     def test_nextest_fallback_to_cargo_test_and_client_doctests(self):
         with tempfile.TemporaryDirectory() as directory:
             base = pathlib.Path(directory)
@@ -742,6 +823,7 @@ class EnvironmentAndNextest(unittest.TestCase):
             # When cargo-nextest is absent, host and client fall back to cargo test cleanly.
             with mock.patch.object(dev, 'host_env', return_value={'PATH': ''}), \
                     mock.patch.object(dev, 'has_nextest', return_value=False), \
+                    mock.patch.object(dev.sys, 'platform', 'win32'), \
                     mock.patch.object(dev, 'run', return_value=0) as run_mock, \
                     mock.patch.object(dev, 'start_user_idle', return_value=None):
                 self.assertTrue(dev.execute(dev.Check('host', 'host', ['butterpollo-core']), ROOT, log, base / 't'))
@@ -941,6 +1023,26 @@ class Execution(unittest.TestCase):
         with mock.patch.dict(os.environ, {'GRADLE_OPTS': '-Dx=' + 'y' * 6000}):
             with self.assertRaises(ValueError):
                 dev.gradle_command(ROOT, few)
+
+    def test_only_local_gradle_checks_share_the_locked_output_folder(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(dev, '_ensure_gradle_daemon', return_value=True), \
+                mock.patch.object(dev, 'run', return_value=0) as run:
+            root = pathlib.Path(directory).resolve()
+            target = root / 'pool with spaces' / 'gradle-rust'
+            arg = f'-PrubylightAppBuildDir={target / "app"}'
+            for local, ci, expected in [(True, False, True), (False, False, False), (True, True, False)]:
+                for items in ([], ['example.OneTest'], [f'example.LongAppName{i}Test' for i in range(600)]):
+                    with self.subTest(local=local, ci=ci, count=len(items)), \
+                            mock.patch.object(dev, 'gradle_env', return_value={'CI': '1'} if ci else {}):
+                        ok = dev.execute(dev.Check('app', 'gradle', items), ROOT,
+                                         root / 'check.log', target, local=local)
+                        self.assertTrue(ok)
+                        command = run.call_args.args[0]
+                        self.assertEqual(arg in command, expected)
+                        self.assertEqual(dev.GRADLE_LINT_TASK in command, not items)
+                        self.assertEqual(any(a.startswith('-PrubylightTestList=') for a in command),
+                                         len(items) == 600)
 
     def test_long_app_class_list_writes_temp_list_and_cleans_up_on_success_and_failure(self):
         many = [f'com.limelight.binding.video.MediaCodecSomethingLongerTest{i}' for i in range(170)]

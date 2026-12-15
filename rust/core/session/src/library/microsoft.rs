@@ -1,6 +1,6 @@
 //! Microsoft Store and Xbox PC package manifest parsing and AUMID validation.
 use super::stores::{identifier, relative_file};
-use super::{Game, Launch, Source};
+use super::{Game, Launch, Source, file_name_of};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::path::Path;
@@ -74,9 +74,6 @@ pub struct StorePackage<'a> {
 fn shown_name(name: &str) -> Option<&str> {
     let name = name.trim();
     (!name.is_empty() && !name.to_ascii_lowercase().starts_with("ms-resource:")).then_some(name)
-}
-fn file_name_of(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// An application user model id (`Name_PublisherId!App`), which `shell:AppsFolder\` takes to

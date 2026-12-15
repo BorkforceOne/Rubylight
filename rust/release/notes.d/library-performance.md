@@ -1,0 +1,1 @@
+- **Faster library imports.** Adding a large ROM collection no longer compares every game with every other game that uses the same emulator. Scanning game folders alongside launcher libraries also takes less work.

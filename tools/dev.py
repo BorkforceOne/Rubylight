@@ -121,6 +121,7 @@ def posix(path):
 
 def workspace(root, manifest_dir):
     """Package name, directory and path dependencies of each workspace member."""
+    root = root.resolve()
     base = root / manifest_dir
     manifest = tomllib.loads((base / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']
     members, defaults = {}, set()
@@ -133,8 +134,8 @@ def workspace(root, manifest_dir):
             for kind in ('dependencies', 'dev-dependencies', 'build-dependencies'):
                 for spec in table.get(kind, {}).values():
                     if isinstance(spec, dict) and 'path' in spec:
-                        deps.add(posix((directory / spec['path']).resolve().relative_to(root.resolve())))
-        rel = posix(directory.relative_to(root.resolve()))
+                        deps.add(posix((directory / spec['path']).resolve().relative_to(root)))
+        rel = posix(directory.relative_to(root))
         members[rel] = (package['package']['name'], deps)
         if member in manifest.get('default-members', manifest['members']):
             defaults.add(rel)
@@ -224,34 +225,68 @@ def _is_i18n_input(path):
 
 def gradle_tests(root, sources):
     """Gradle --tests filters for the unit tests covering the changed app sources."""
-    tests = [p for p in (root / 'client/app/src').glob('test*/**/*') if p.suffix in ('.java', '.kt')]
-    names = {p: p.stem for p in tests}
+    src = root / 'client/app/src'
 
     def qualified(path):
-        parts = path.relative_to(root / 'client/app/src').parts
+        parts = path.relative_to(src).parts
         # src/<set>/<java|kotlin>/<package...>/<Class>.<ext>
         return '.'.join(parts[2:-1] + (path.stem,))
 
-    filters, uncovered = set(), []
+    filters, classes = set(), set()
     for source in sources:
-        path = root / source
-        if posix(source).split('/')[3].startswith('test'):  # a test itself
+        path = root / posix(source)
+        if path.relative_to(src).parts[0].startswith('test'):
             filters.add(qualified(path))
-            continue
-        # FooTest, else FooSomethingTest, else the tests that name Foo.
-        cls = path.stem
-        direct = [t for t, n in names.items() if re.fullmatch(re.escape(cls) + r'Tests?', n)]
-        if not direct:
-            direct = [t for t, n in names.items() if re.fullmatch(re.escape(cls) + r'[A-Z]\w*Tests?', n)]
-        if not direct:
-            word = re.compile(r'\b%s\b' % re.escape(cls))
-            direct = [t for t in tests if re.fullmatch(r'\w*Tests?', t.stem)
-                      and word.search(t.read_text(encoding='utf-8', errors='replace'))]
-        if direct:
-            filters.update(qualified(t) for t in direct)
         else:
-            uncovered.append(cls)
-    return sorted(filters), uncovered
+            classes.add(path.stem)
+    if not classes:
+        return sorted(filters), []
+
+    # Prefer FooTest(s) over FooSomethingTest(s), independently for each edited class.
+    exact, related, tests = {}, {}, []
+    for path in src.glob('test*/**/*'):
+        if path.suffix not in ('.java', '.kt'):
+            continue
+        match = re.fullmatch(r'(.*)Tests?', path.stem)
+        if not match:
+            continue
+        name = match[1]
+        if name in classes:
+            exact.setdefault(name, []).append(path)
+        for boundary in re.finditer(r'(?=[A-Z]\w*$)', name):
+            prefix = name[:boundary.start()]
+            if prefix in classes:
+                related.setdefault(prefix, []).append(path)
+        if re.fullmatch(r'\w*', name):
+            tests.append(path)
+    for cls in classes:
+        filters.update(qualified(t) for t in exact.get(cls, related.get(cls, ())))
+
+    # Fall back to whole-word references. Read each test at most once per plan, even
+    # when hundreds of production classes changed. Keep finding *all* referring tests.
+    pending = classes - exact.keys() - related.keys()
+    uncovered = pending.copy()
+    if pending:
+        # A single literal search is cheaper than tokenizing the whole tree.
+        words = {cls for cls in pending if re.fullmatch(r'\w+', cls)} if len(pending) > 1 else set()
+        literals = {cls: re.compile(r'\b%s\b' % re.escape(cls)) for cls in pending - words}
+        for test in tests:
+            body = test.read_text(encoding='utf-8', errors='replace')
+            found = words.intersection(re.findall(r'\w+', body)) if words else set()
+            found.update(cls for cls, pattern in literals.items() if cls in body and pattern.search(body))
+            if found:
+                filters.add(qualified(test))
+                uncovered.difference_update(found)
+    return sorted(filters), sorted(uncovered)
+
+
+def crate_check(name, kind, members, affected, edited=()):
+    """Local runs test edits and compile their dependants. With no direct edit,
+    e.g. a shared dependency outside this workspace, test every affected crate."""
+    crates = {members[d][0] for d in affected}
+    direct = {members[d][0] for d in edited if d in affected}
+    tests = direct or crates
+    return Check(name, kind, sorted(tests), check_only=sorted(crates - tests))
 
 
 def plan(paths, root=ROOT, fast=False, local=False, platform=None):
@@ -259,16 +294,21 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     platform = sys.platform if platform is None else platform
     is_windows = platform == 'win32'
     paths = sorted({posix(p) for p in paths})
-    host, host_default = workspace(root, '.')
-    client, client_default = workspace(root, CLIENT_WORKSPACE)
-    # Directories outside the host workspace that host crates take by path (client/protocol/core).
-    host_external = {d for _, deps in host.values() for d in deps if d not in host}
+    # App, console, docs and tooling edits do not need either Cargo dependency graph.
+    # The host also consumes Nightjar crates by path, so protocol edits need both.
+    cargo_paths = [p for p in paths if not p.endswith('.md')
+                   and not p.startswith(('client/app/', 'docs/', 'tools/', 'rust/web/', 'rust/release/'))]
+    host = workspace(root, '.')[0] if cargo_paths else {}
+    client, client_default = {}, set()
+    if any(p.startswith(CLIENT_WORKSPACE + '/') for p in cargo_paths):
+        client, client_default = workspace(root, CLIENT_WORKSPACE)
+    host_paths = set(host).union(*(deps for _, deps in host.values()))
     interop = root / 'tests/interop'
     interop_in_host = 'tests/interop' in host
 
-    host_dirs, client_dirs, client_all, service = set(), set(), False, False
-    wdk_drivers = set()
-    app_sources, gradle_all, web, release, tools, interop_hit, arch_hit, i18n, notes = [], False, False, set(), False, False, False, False, []
+    host_dirs, client_dirs, wdk_drivers = set(), set(), set()
+    app_sources, notes, release = [], [], set()
+    client_all = service = gradle_all = web = tools = interop_hit = arch_hit = i18n = False
     for path in paths:
         hit = False
         if path.endswith('.md'):
@@ -280,7 +320,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         if under(path, HOST_WIDE):
             host_dirs.update(host)
             hit = True
-        d = owner(path, set(host) | host_external)
+        d = owner(path, host_paths)
         if d:
             host_dirs.add(d)
             hit = True
@@ -295,7 +335,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             host_dirs.add('rust/core/session')
             interop_hit = True
             hit = True
-        d = owner(path, set(client))
+        d = owner(path, client)
         if d or under(path, CLIENT_WIDE):
             if d:
                 client_dirs.add(d)
@@ -319,13 +359,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             web = True
             hit = True
         if under(path, RELEASE_INPUTS):
-            release.update(release_suites(root))
-            # The script's own suite, or the suite itself.
-            name = pathlib.PurePosixPath(path).name
-            for suite in (name, f'test_{name}'):
-                if path.startswith('rust/release/') and re.fullmatch(r'test_\w+\.py', suite) \
-                        and (root / 'rust/release' / suite).is_file():
-                    release.add(suite)
+            if not release:
+                release.update(release_suites(root))
             hit = True
         if _is_i18n_input(path):
             i18n = True
@@ -337,38 +372,18 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             notes.append(path)
 
     checks = []
+    local_tests = local and not fast
     if host_dirs:
-        dep_dirs = [d for d in dependants(host, host_dirs) if d in host]
-        if interop_in_host and interop_hit and 'tests/interop' not in dep_dirs:
-            dep_dirs.append('tests/interop')
-        if is_windows:
-            crates = sorted(host[d][0] for d in dep_dirs)
-            if local and not fast:
-                direct = sorted(host[d][0] for d in host_dirs if d in host)
-                if direct and len(direct) < len(crates):
-                    extra = [c for c in crates if c not in direct]
-                    checks.append(Check('host', 'host', direct, check_only=extra))
-                else:
-                    checks.append(Check('host', 'host', crates))
-            else:
-                checks.append(Check('host', 'host', crates))
-        else:
-            portable_crates = sorted(host[d][0] for d in dep_dirs if not is_windows_only_host_dir(d))
-            win_crates = sorted(host[d][0] for d in dep_dirs if is_windows_only_host_dir(d))
-            if portable_crates:
-                if local and not fast:
-                    direct = sorted(host[d][0] for d in host_dirs
-                                    if d in host and not is_windows_only_host_dir(d))
-                    if direct and len(direct) < len(portable_crates):
-                        extra = [c for c in portable_crates if c not in direct]
-                        checks.append(Check('host', 'host', direct, check_only=extra))
-                    else:
-                        checks.append(Check('host', 'host', portable_crates))
-                else:
-                    checks.append(Check('host', 'host', portable_crates))
-            if win_crates:
-                checks.append(Check('host-windows', 'host', win_crates,
-                                    skip='windows-only: ' + ', '.join(win_crates)))
+        affected = dependants(host, host_dirs)
+        if interop_in_host and interop_hit:
+            affected.add('tests/interop')
+        windows = {d for d in affected if not is_windows and is_windows_only_host_dir(d)}
+        runnable = affected - windows
+        if runnable:
+            checks.append(crate_check('host', 'host', host, runnable, host_dirs if local_tests else ()))
+        if windows:
+            skipped = sorted(host[d][0] for d in windows)
+            checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)))
     if wdk_drivers:
         ordered_drivers = sorted(wdk_drivers)
         checks.append(Check('drivers', 'driver', ordered_drivers,
@@ -376,16 +391,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     if client_dirs or client_all:
         # A lock file change checks the default members; a crate changed with it still gets its own check.
         dirs = dependants(client, client_dirs) | (set(client_default) if client_all else set())
-        crates = sorted(client[d][0] for d in dirs)
-        if local and not fast and client_dirs and not client_all:
-            direct = sorted(client[d][0] for d in client_dirs if d in client)
-            if direct and len(direct) < len(crates):
-                extra = [c for c in crates if c not in direct]
-                checks.append(Check('client-protocol', 'client', direct, check_only=extra))
-            else:
-                checks.append(Check('client-protocol', 'client', crates))
-        else:
-            checks.append(Check('client-protocol', 'client', crates))
+        edited = client_dirs if local_tests and not client_all else ()
+        checks.append(crate_check('client-protocol', 'client', client, dirs, edited))
     if interop_hit and not interop_in_host:
         if (interop / 'Cargo.toml').is_file():
             if is_windows:
@@ -415,7 +422,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         checks.append(Check('arch-check', 'arch', ['tools/arch_check.py']))
         checks.append(Check('generated-docs', 'generated', [d.path for d in generated_docs.DOCS]))
         return checks, notes
-    sdk_skip = '' if (is_windows or android_sdk_dir(root) is not None) else 'Android SDK unavailable (set ANDROID_HOME or ANDROID_SDK_ROOT)'
+    sdk_skip = ''
+    if (gradle_all or app_sources) and not is_windows and android_sdk_dir(root) is None:
+        sdk_skip = 'Android SDK unavailable (set ANDROID_HOME or ANDROID_SDK_ROOT)'
     if gradle_all:
         checks.append(Check('app', 'gradle', [], skip=sdk_skip))
     elif app_sources:
@@ -424,7 +433,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(Check('app', 'gradle', filters, skip=sdk_skip))
         if uncovered:
             checks.append(Check('app-uncovered', 'gradle',
-                                skip='no unit tests cover ' + ', '.join(sorted(set(uncovered)))))
+                                skip='no unit tests cover ' + ', '.join(uncovered)))
     if web:
         checks.append(Check('web', 'web', ['check', 'node --test', 'build']))
     if release:
@@ -460,9 +469,30 @@ def git(*args, root=ROOT):
 
 def changed(base, root=ROOT):
     merge_base = git('merge-base', 'HEAD', base, root=root).strip()
-    files = git('diff', '--name-only', '--no-renames', merge_base, root=root).splitlines()
-    files += git('ls-files', '--others', '--exclude-standard', root=root).splitlines()
-    return merge_base, [f for f in files if f]
+    files = git('diff', '--name-only', '--no-renames', '-z', merge_base, root=root)
+    files += git('ls-files', '-z', '--others', '--exclude-standard', root=root)
+    return merge_base, files.split('\0')[:-1]
+
+
+def explicit_paths(paths, root=ROOT):
+    """Expand directories like changed(): tracked files plus unignored new files.
+    Preserve explicit filenames, including those deleted from the checkout."""
+    files, directories = set(), set()
+    for arg in paths:
+        path = (root / posix(arg)).absolute()
+        try:
+            rel = pathlib.Path(os.path.normpath(path)).relative_to(root).as_posix()
+        except ValueError:
+            raise SystemExit(f'Path outside this checkout: {arg}') from None
+        if path.is_dir():
+            directories.add(rel)
+        else:
+            files.add(rel)
+    if directories:
+        listed = git('--literal-pathspecs', 'ls-files', '-z', '--cached', '--others',
+                     '--exclude-standard', '--', *sorted(directories), root=root)
+        files.update(listed.split('\0')[:-1])
+    return sorted(files)
 
 
 def worktree_name(root=ROOT):
@@ -1021,7 +1051,7 @@ def default_gradle_test_forks(cpus=None, memory_gb=None):
 
 
 def gradle_command(root, items, test_list_path=None, temp_dir=None, daemon=None, max_workers=None,
-                   unit_test_forks=None, platform=None):
+                   unit_test_forks=None, platform=None, app_build_dir=None):
     """The app tests for these classes (via --tests or -PrubylightTestList), or the whole suite + lint."""
     # By its full path: with NoDefaultCurrentDirectoryInExePath set, cmd
     # doesn't look in its working folder for a bare gradlew.bat.
@@ -1042,6 +1072,8 @@ def gradle_command(root, items, test_list_path=None, temp_dir=None, daemon=None,
         command.append(f'-PrustProfile={ANDROID_DEV_PROFILE}')
     if temp_dir:
         command.append(f'-Djava.io.tmpdir={temp_dir}')
+    if app_build_dir is not None:
+        command.append(f'-PrubylightAppBuildDir={app_build_dir}')
     command.append(GRADLE_TASK)
     if not items:
         return command + [GRADLE_LINT_TASK]
@@ -1462,7 +1494,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             cmd = ['cargo', 'check', *p_args, '--tests', '--locked', '-j', jobs,
                    '--target-dir', str(target), '--message-format=json']
             return run(cmd, log, root, env, json_messages=True) == 0
-        if run(['cargo', 'fmt', '--', '--check'], log, root, env) != 0:
+        if run(['cargo', 'fmt', *(p_args if local else []), '--', '--check'], log, root, env) != 0:
             return False
         clippy_cmd = ['cargo', 'clippy', *p_args, '--all-targets', '--locked', '-j', jobs,
                       '--target-dir', str(target), '--message-format=json', '--', '-D', 'warnings']
@@ -1476,19 +1508,15 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 return False
         use_nextest = has_nextest(env)
         if use_nextest:
-            pre_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, '--locked',
-                       '--build-jobs', jobs, '--target-dir', str(target), '--no-run']
+            test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, '--locked',
+                        '--build-jobs', jobs, '--target-dir', str(target)]
         else:
-            pre_cmd = ['cargo', 'test', *p_args, '--locked', '-j', jobs, '--target-dir', str(target), '--no-run']
-        if run(pre_cmd, log, root, env) != 0:
+            test_cmd = ['cargo', 'test', *p_args, '--locked', '-j', jobs, '--target-dir', str(target)]
+        # Only the Windows idle monitor needs compilation outside the measured interval.
+        if sys.platform == 'win32' and run([*test_cmd, '--no-run'], log, root, env) != 0:
             return False
         mark = start_user_idle(root, env)
         try:
-            if use_nextest:
-                test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, '--locked',
-                            '--build-jobs', jobs, '--target-dir', str(target)]
-            else:
-                test_cmd = ['cargo', 'test', *p_args, '--locked', '-j', jobs, '--target-dir', str(target)]
             ok = run(test_cmd, log, root, env) == 0
             if ok and use_nextest and not local:
                 doc_crates = doctest_crates(root, '.', check.items)
@@ -1552,15 +1580,19 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         before = os.environ.get('TEMP'), os.environ.get('TMP')
         env = gradle_env(fast=fast, lock_directory=lock_directory, target=target)
         normalized = env.get('TEMP') if os.name == 'nt' and env.get('TEMP') and (env.get('TEMP'), env.get('TMP')) != before else None
+        # The Gradle stage holds the target lock through tests and lint. Keep generated
+        # app classes and reports there too, without redirecting CI or standalone builds.
+        app_dir = pathlib.Path(target).resolve() / 'app' if local and target and not env.get('CI') else None
         list_path = None
         try:
             try:
-                command = gradle_command(root, check.items, temp_dir=normalized)
+                command = gradle_command(root, check.items, temp_dir=normalized, app_build_dir=app_dir)
             except ValueError:
                 fd, raw = tempfile.mkstemp(prefix='rubylight-tests-', suffix='.txt', dir=env.get('TEMP') or env.get('TMPDIR'))
                 os.close(fd)
                 list_path = pathlib.Path(raw)
-                command = gradle_command(root, check.items, test_list_path=list_path, temp_dir=normalized)
+                command = gradle_command(root, check.items, test_list_path=list_path,
+                                         temp_dir=normalized, app_build_dir=app_dir)
             if '--no-daemon' not in command and not _ensure_gradle_daemon(root, env, temp_dir=normalized):
                 prefix_len = 3 if sys.platform == 'win32' else 1
                 command = [*command[:prefix_len], '--no-daemon', *command[prefix_len:]]
@@ -1762,7 +1794,7 @@ def main(argv=None):
                         help='use a checkout-pinned CARGO_INCREMENTAL=1 target slot instead of shared sccache slots')
     parser.add_argument('--log-dir', type=pathlib.Path)
     parser.add_argument('--target-dir', type=pathlib.Path)
-    parser.add_argument('--paths', nargs='*', help='plan for these paths instead of the changed files')
+    parser.add_argument('--paths', nargs='*', help='check these files or directories relative to the repository root')
     parser.add_argument('--keep-going', action='store_true', help='run remaining independent checks after a failure')
     parser.add_argument('--fresh-dependencies', action='store_true', help='force npm ci for web checks')
     parser.add_argument('--lock-directory', type=pathlib.Path, help='shared machine lock directory')
@@ -1789,9 +1821,10 @@ def main(argv=None):
         merge_base, paths = changed(args.base, root)
         print(f'{len(paths)} changed files against {args.base} (merge base {merge_base[:9]})')
     else:
-        paths = args.paths
+        paths = explicit_paths(args.paths, root)
     checks, unchecked = plan(paths, root, fast=args.fast, local=args.local)
-    where = str(args.target_dir) if args.target_dir else f'a warm slot of {args.pool or build_lock.pool_directory(args.lock_directory)}'
+    slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
+    where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
     base_log_root = (build_lock.lock_directory(args.lock_directory) / 'unified' / 'dev-check') if args.lock_directory else (
         LOG_ROOT if LOG_ROOT != _IMPORT_LOG_ROOT else default_log_root()
@@ -1807,6 +1840,8 @@ def main(argv=None):
         print(f'Plan (Cargo target: {where}; logs in {log_dir}):')
         for check in checks:
             print(f'  {check.name:<16} {"SKIP" if check.skip else "run":<5} {check.describe()}')
+            if check.check_only:
+                print(f'  {"":<16} check {", ".join(check.check_only)}')
         return 0
     log_dir.mkdir(parents=True, exist_ok=True)
     rows = [None] * len(checks)
