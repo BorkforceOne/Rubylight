@@ -523,7 +523,10 @@ fn browser_layout_and_mode_compatibility_decisions() {
     ));
     assert!(display_shows_game(Some("a"), Some("a")));
     assert!(!display_shows_game(Some("b"), Some("a")));
+    // Guest-to-independent reconnect: a retained display on "a" does not satisfy target "b".
+    assert!(!display_shows_game(Some("a"), Some("b")));
     assert!(display_shows_game(None, Some("a")));
+    assert!(display_shows_game(Some("a"), None));
 
     assert_eq!(
         display_changes(false, true, true),
@@ -564,4 +567,151 @@ fn browser_layout_and_mode_compatibility_decisions() {
     assert!(brings_back_game(false, true));
     assert!(!brings_back_game(true, true));
     assert!(!brings_back_game(false, false));
+}
+
+#[test]
+fn retained_display_matches_covers_physical_virtual_and_joined_transitions() {
+    // Physical guest -> physical guest reuses the retained physical guest lease.
+    assert!(retained_display_matches(
+        None, true, true, false, false, None
+    ));
+    // Owned physical -> physical guest must drop so the guest lease starts with joined=true.
+    assert!(!retained_display_matches(
+        None, false, true, false, false, None
+    ));
+    // Virtual -> physical guest must drop to join the physical display instead.
+    assert!(!retained_display_matches(
+        Some("b"),
+        false,
+        true,
+        false,
+        false,
+        None
+    ));
+    assert!(!retained_display_matches(
+        Some("a"),
+        true,
+        true,
+        false,
+        false,
+        None
+    ));
+
+    // Physical guest -> independent virtual Desktop under per_client must drop so fresh
+    // preparation creates this device's own virtual display with joined=false.
+    assert!(!retained_display_matches(
+        None,
+        true,
+        false,
+        true,
+        false,
+        Some("b")
+    ));
+    // Physical guest -> independent physical Desktop must also drop to clear joined=true
+    // and reapply the physical display mode/authority.
+    assert!(retained_display_matches(
+        None, false, false, false, false, None
+    ));
+    assert!(!retained_display_matches(
+        None, true, false, false, false, None
+    ));
+
+    // Owned physical (e.g. lock-screen fallback or earlier hostDisplay=physical) ->
+    // independent virtual Desktop must drop to try creating the requested virtual display.
+    assert!(!retained_display_matches(
+        None,
+        false,
+        false,
+        true,
+        false,
+        Some("b")
+    ));
+    // Retained virtual display -> independent physical Desktop must drop to switch to physical.
+    assert!(!retained_display_matches(
+        Some("b"),
+        false,
+        false,
+        false,
+        false,
+        None
+    ));
+
+    // Virtual guest on "a" -> virtual guest on "a" reuses; -> independent Desktop on "b" drops.
+    assert!(retained_display_matches(
+        Some("a"),
+        true,
+        false,
+        true,
+        true,
+        Some("a")
+    ));
+    assert!(!retained_display_matches(
+        Some("a"),
+        true,
+        false,
+        true,
+        false,
+        Some("b")
+    ));
+    // A stale joined=true virtual lease on "a" must not be reused for a non-joining launch on "a".
+    assert!(!retained_display_matches(
+        Some("a"),
+        true,
+        false,
+        true,
+        false,
+        Some("a")
+    ));
+    // Virtual owner on "a" reuses when reconnecting to its own running game or Desktop.
+    assert!(retained_display_matches(
+        Some("a"),
+        false,
+        false,
+        true,
+        true,
+        Some("a")
+    ));
+    assert!(retained_display_matches(
+        Some("a"),
+        false,
+        false,
+        true,
+        false,
+        Some("a")
+    ));
+    // Own display on "b" drops when joining a live running game on "a".
+    assert!(!retained_display_matches(
+        Some("b"),
+        false,
+        false,
+        true,
+        true,
+        Some("a")
+    ));
+    // Shared mode: rejects before a shared GUID exists (expected=None) and when identity differs,
+    // and reuses only when identity matches the shared GUID.
+    assert!(!retained_display_matches(
+        Some("b"),
+        false,
+        false,
+        true,
+        false,
+        None
+    ));
+    assert!(!retained_display_matches(
+        Some("b"),
+        false,
+        false,
+        true,
+        false,
+        Some("shared-guid")
+    ));
+    assert!(retained_display_matches(
+        Some("shared-guid"),
+        false,
+        false,
+        true,
+        false,
+        Some("shared-guid")
+    ));
 }

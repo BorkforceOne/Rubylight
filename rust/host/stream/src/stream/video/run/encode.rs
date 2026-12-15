@@ -44,27 +44,33 @@ pub(super) enum EncodeStep {
     Continue,
 }
 
-/// Keeps `s.output` and `timings`'s display name aligned with the live capture source,
-/// including guest streams following an owner monitor switch.
+/// Keeps `s.output`, `s.client_cursor`, and `timings`'s display name aligned with
+/// the live capture source, including followers tracking a shared monitor override.
 pub(super) fn sync_stream_output(
     s: &Session,
     prepared: &crate::display_session::Ready,
     latest: &Source,
     output: &mut String,
 ) {
+    let mut output_changed = false;
     let live = if s.launch.guest().is_some() {
         let live = latest.output();
         if *output != live {
             *output = live.clone();
+            output_changed = true;
         }
         live
     } else {
         let display_target = prepared.display_target().0;
         if *output != display_target {
             *output = display_target;
+            output_changed = true;
         }
         prepared.output()
     };
+    if output_changed {
+        s.client_cursor.follow_output(output);
+    }
     if s.output.read().unwrap().as_str() != live {
         *s.output.write().unwrap() = live;
     }

@@ -212,8 +212,11 @@ pub(super) fn joining_physical_game(
 
 /// The display a launch resumes, if `serves` says it still does for the stream. A
 /// launch that asked for the running game does not take its own empty display over
-/// the game's, while that is `live`: only a new setup can join it. Handed back as by
-/// [`crate::state::take_retained`], for the caller to drop outside the lock.
+/// the game's, while that is `live`: only a new setup can join it. Likewise, a
+/// non-guest launch expecting its own virtual display does not reuse a retained
+/// lease that points at another device's display (for example after an earlier
+/// guest session). Handed back as by [`crate::state::take_retained`], for the
+/// caller to drop outside the lock.
 pub(crate) fn take_retained_display(
     h: &Shared,
     launch: &Launch,
@@ -222,18 +225,70 @@ pub(crate) fn take_retained_display(
     serves: impl FnOnce(&Ready) -> bool,
     live: impl FnOnce(&str) -> bool,
 ) -> std::result::Result<Arc<Ready>, Option<Arc<Ready>>> {
+    let background = butterpollo_session::background::enabled(config);
+    let joining_physical =
+        launch.is_guest_room() || joining_physical_game(h, launch, app, background);
     let mode = virtual_display_mode(
         config,
         &launch.client,
         app,
         butterpollo_win_display::display::virtual_display_os(),
     );
+    let output_override = super::virtual_dd::display_output_override(launch, app);
+    let virtual_requested = !joining_physical
+        && super::virtual_dd::virtual_display_request(
+            launch,
+            app,
+            config,
+            client_display(launch),
+            background,
+            mode,
+            output_override,
+        )
+        .requested();
+    let held_headless_fallback = !joining_physical
+        && !virtual_requested
+        && h.app_display
+            .lock()
+            .unwrap()
+            .get(&launch.client.uuid)
+            .is_some_and(|(lease, _)| lease.is_headless_fallback());
+    let virtual_target = virtual_requested || held_headless_fallback;
     let identity = virtual_display_identity(config, launch, app);
-    let game = asked_game_display(h, launch, app, true, mode, &identity).filter(|id| live(id));
+    let game = if virtual_target {
+        asked_game_display(h, launch, app, true, mode, &identity).filter(|id| live(id))
+    } else {
+        None
+    };
+    let joining_game = game.is_some();
+    let expected = if !virtual_target {
+        None
+    } else if game.is_some() {
+        game
+    } else if mode == "shared" {
+        h.paired.read().unwrap().document["root"]["shared_virtual_display_guid"]
+            .as_str()
+            .filter(|value| uuid::Uuid::parse_str(value).is_ok())
+            .map(str::to_owned)
+    } else {
+        Some(identity)
+    };
     crate::state::take_retained(
         &mut h.app_display.lock().unwrap(),
         &launch.client.uuid,
-        |lease| serves(lease) && lease.shows(game.as_deref()),
+        |lease| {
+            let wants_virtual =
+                !joining_physical && (virtual_requested || lease.is_headless_fallback());
+            serves(lease)
+                && machine::retained_display_matches(
+                    lease.display_identity(),
+                    lease.is_joined(),
+                    joining_physical,
+                    wants_virtual,
+                    joining_game,
+                    expected.as_deref(),
+                )
+        },
     )
 }
 

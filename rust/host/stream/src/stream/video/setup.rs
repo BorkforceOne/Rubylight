@@ -232,6 +232,7 @@ impl SessionThread<'_> {
             drop(previous);
         }
         if let Some(scope) = Media::switch_scope(&h, &s, c, &prepared) {
+            *s.switch_scope.write().unwrap() = Some(scope.clone());
             let shared = {
                 let mut overrides = h.monitor_overrides.lock().unwrap();
                 overrides.retain(|_, state| state.strong_count() > 0);
@@ -243,15 +244,31 @@ impl SessionThread<'_> {
                     fresh
                 }
             };
-            let is_owner = s.launch.guest().is_none() && !prepared.is_joined();
-            prepared.bind_monitor_override(shared, is_owner);
-            if is_owner {
+            let is_owner = Media::is_monitor_switch_owner(&h, &s, &prepared);
+            let owner_gen = prepared.bind_monitor_override(shared, is_owner && !s.stopping());
+            let registered = if let Some(owner_gen) = owner_gen {
                 let mut targets = h.monitor_targets.lock().unwrap();
                 targets.retain(|_, target| target.strong_count() > 0);
                 if !s.stopping() {
+                    s.monitor_switch_generation
+                        .store(owner_gen, Ordering::Release);
                     targets.insert(s.launch.id.clone(), Arc::downgrade(&prepared));
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
+            };
+            if !registered {
+                s.monitor_switch_generation.store(0, Ordering::Release);
             }
+            s.monitor_switch_eligible
+                .store(registered, Ordering::Release);
+        } else {
+            *s.switch_scope.write().unwrap() = None;
+            s.monitor_switch_generation.store(0, Ordering::Release);
+            s.monitor_switch_eligible.store(false, Ordering::Release);
         }
         let output = prepared.output();
         *s.output.write().unwrap() = output.clone();

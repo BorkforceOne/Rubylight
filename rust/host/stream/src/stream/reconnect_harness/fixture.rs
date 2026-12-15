@@ -406,6 +406,12 @@ impl Fixture {
             &self.monitor_displays.lock().unwrap(),
             1,
         ) {
+            s.monitor_switch_eligible.store(
+                s.launch.role == Role::Stream
+                    && s.launch.guest().is_none()
+                    && s.launch.nucleus.is_none(),
+                Ordering::Release,
+            );
             let mut out = s.output.write().unwrap();
             if out.is_empty() {
                 *out = initial;

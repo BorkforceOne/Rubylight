@@ -242,6 +242,7 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         recovery_dimensions: (2560, 1440),
         recovery_profile: None,
         virtual_mode: false,
+        headless_fallback: false,
         profile_choice: None,
         host: Arc::downgrade(&fixture.host),
     };
@@ -497,6 +498,7 @@ fn reconnect_preserves_retained_fractional_limiter_rate_and_detects_framegen_mis
         recovery_dimensions: (2560, 1440),
         recovery_profile: None,
         virtual_mode: true,
+        headless_fallback: false,
         profile_choice: None,
         host: Arc::downgrade(&fixture.host),
     };

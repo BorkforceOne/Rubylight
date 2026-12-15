@@ -83,8 +83,10 @@ impl Drop for StreamPreparation {
             debug_assert_eq!(prev_active.saturating_sub(1), detach.phase.active_streams());
             if detach.capture_chosen_preferences {
                 prepared.keep_chosen_preferences();
-                if self.display.clears_override_on_drop.load(Ordering::Acquire) {
-                    self.display.clear_monitor_override();
+                let mut membership = self.display.override_membership.lock().unwrap();
+                membership.generation = next_override_generation(membership.generation);
+                if let Some(attached) = membership.attached.take() {
+                    attached.detach_owner();
                 }
             }
         }
@@ -92,6 +94,21 @@ impl Drop for StreamPreparation {
             retained.stream_stopped();
         }
     }
+}
+
+fn next_override_generation(current: u64) -> u64 {
+    let next = current.wrapping_add(1);
+    if next == 0 { 1 } else { next }
+}
+
+/// Tracks whether this `Ready` participates as an active owner of its bound
+/// [`MonitorOverride`] so shared scopes clear only when the last active owner leaves.
+struct OverrideMembership {
+    is_owner: bool,
+    attached: Option<Arc<MonitorOverride>>,
+    /// Monotonic non-zero token bumped on detach, resume, and rebind so an in-flight
+    /// monitor switch from an earlier session cannot cross a disconnect/resume boundary.
+    generation: u64,
 }
 
 /// A game may keep its display across transport disconnects. The heartbeat
@@ -113,6 +130,7 @@ pub struct Ready {
     live_retime_gen: AtomicU64,
     display_hdr: Option<bool>,
     virtual_mode: bool,
+    headless_fallback: bool,
     client_display: Option<HostDisplay>,
     virtual_layout: Option<String>,
     pub(super) exclusive_layout: bool,
@@ -123,9 +141,9 @@ pub struct Ready {
     /// One game window's stream (`Ready::window`): never kept for a
     /// reconnect, whose launch prepares and checks the window again.
     game_window: bool,
-    /// Whether detaching this display's last transport clears its shared monitor override
-    /// (`true` for owners, `false` for joined guests sharing the owner's override slot).
-    clears_override_on_drop: AtomicBool,
+    /// Whether this `Ready` owns an active slot on its bound [`MonitorOverride`]
+    /// (`is_owner = true` for primary/shared owners, `false` for joined non-owners/guests).
+    override_membership: Mutex<OverrideMembership>,
     /// The launch's policy, or the stream request's once `retime` raised it.
     pub(super) framegen: Mutex<Policy>,
     mode_report: ModeReport,
@@ -143,6 +161,7 @@ impl Ready {
         let mode = prepared.mode;
         let display_hdr = prepared.display_hdr;
         let virtual_mode = prepared.virtual_mode;
+        let headless_fallback = prepared.headless_fallback;
         let client_display = prepared.client_display;
         let virtual_layout = prepared.virtual_layout.clone();
         let exclusive_layout = prepared
@@ -218,6 +237,13 @@ impl Ready {
         if let Some(retained) = &retained {
             retained.stream_started();
         }
+        let initial_override = target.override_state();
+        initial_override.attach_owner(false);
+        let override_membership = Mutex::new(OverrideMembership {
+            is_owner: true,
+            attached: Some(initial_override),
+            generation: 1,
+        });
         let display = Arc::new(Self {
             _state: state,
             target,
@@ -227,13 +253,14 @@ impl Ready {
             live_retime_gen: AtomicU64::new(0),
             display_hdr,
             virtual_mode,
+            headless_fallback,
             client_display,
             virtual_layout,
             exclusive_layout,
             identity,
             joined,
             game_window: false,
-            clears_override_on_drop: AtomicBool::new(true),
+            override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
             turned,
@@ -304,6 +331,13 @@ impl Ready {
                 }
             })?;
         let mode = stream_mode(stream);
+        let initial_override = target.override_state();
+        initial_override.attach_owner(false);
+        let override_membership = Mutex::new(OverrideMembership {
+            is_owner: true,
+            attached: Some(initial_override),
+            generation: 1,
+        });
         let display = Arc::new(Self {
             _state: Arc::new(Mutex::new(prepared)),
             target,
@@ -313,13 +347,14 @@ impl Ready {
             live_retime_gen: AtomicU64::new(0),
             display_hdr,
             virtual_mode: false,
+            headless_fallback: false,
             client_display: None,
             virtual_layout: None,
             exclusive_layout: false,
             identity: None,
             joined: false,
             game_window: true,
-            clears_override_on_drop: AtomicBool::new(true),
+            override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
             turned: Arc::new(Mutex::new(None)),
@@ -367,12 +402,18 @@ impl Ready {
                         prepared.put_scale_back()
                     },
                 )?;
-                if self.clears_override_on_drop.load(Ordering::Acquire) {
-                    self.target.set_monitor_override(None);
+                let prev_active = self.active.fetch_add(1, Ordering::AcqRel);
+                prepared.machine.attach_stream();
+                if prev_active == 0 {
+                    let mut membership = self.override_membership.lock().unwrap();
+                    membership.generation = next_override_generation(membership.generation);
+                    if membership.is_owner && membership.attached.is_none() {
+                        let current = self.target.override_state();
+                        current.attach_owner(true);
+                        membership.attached = Some(current);
+                    }
                 }
                 self.target.publish(prepared.capture_target());
-                self.active.fetch_add(1, Ordering::AcqRel);
-                prepared.machine.attach_stream();
                 Ok(())
             })
         })?;
@@ -548,6 +589,10 @@ impl Ready {
         self.joined
     }
 
+    pub fn is_headless_fallback(&self) -> bool {
+        self.headless_fallback
+    }
+
     pub fn output(&self) -> String {
         self.target.current().0
     }
@@ -584,6 +629,37 @@ impl Ready {
         self.target.set_monitor_override(display)
     }
 
+    /// Returns the current non-zero ownership generation when this `Ready` is actively
+    /// attached as an owner of its bound [`MonitorOverride`].
+    pub fn monitor_override_generation(&self) -> Option<u64> {
+        let membership = self.override_membership.lock().unwrap();
+        membership
+            .attached
+            .is_some()
+            .then_some(membership.generation)
+    }
+
+    /// Sets or clears the live monitor override only while this `Ready` still holds the
+    /// exact `expected_generation` ownership token and `still_active()` holds under the
+    /// membership lock. Returns `None` if this owner disconnected, stopped, or was resumed
+    /// by a newer session so an in-flight switch cannot cross a disconnect/resume boundary.
+    pub fn set_monitor_override_if_owned(
+        &self,
+        expected_generation: u64,
+        display: Option<String>,
+        still_active: impl FnOnce() -> bool,
+    ) -> Option<bool> {
+        if expected_generation == 0 {
+            return None;
+        }
+        let membership = self.override_membership.lock().unwrap();
+        if membership.generation != expected_generation || !still_active() {
+            return None;
+        }
+        let attached = membership.attached.as_ref()?;
+        attached.set_if_owned(display)
+    }
+
     pub fn clear_monitor_override(&self) -> bool {
         self.target.set_monitor_override(None)
     }
@@ -592,10 +668,41 @@ impl Ready {
         self.target.clear_monitor_override_if(expected)
     }
 
-    pub fn bind_monitor_override(&self, shared: Arc<MonitorOverride>, clears_on_drop: bool) {
-        self.clears_override_on_drop
-            .store(clears_on_drop, Ordering::Release);
-        self.target.bind_monitor_override(shared);
+    pub fn bind_monitor_override(
+        &self,
+        shared: Arc<MonitorOverride>,
+        is_owner: bool,
+    ) -> Option<u64> {
+        let mut membership = self.override_membership.lock().unwrap();
+        if membership
+            .attached
+            .as_ref()
+            .is_some_and(|prev| Arc::ptr_eq(prev, &shared))
+        {
+            membership.is_owner = is_owner;
+            if !is_owner && let Some(prev) = membership.attached.take() {
+                membership.generation = next_override_generation(membership.generation);
+                prev.detach_owner();
+            }
+            return membership
+                .attached
+                .is_some()
+                .then_some(membership.generation);
+        }
+        if let Some(prev) = membership.attached.take() {
+            prev.detach_owner();
+        }
+        self.target.bind_monitor_override(shared.clone());
+        membership.is_owner = is_owner;
+        membership.generation = next_override_generation(membership.generation);
+        if is_owner && self.active.load(Ordering::Acquire) > 0 {
+            shared.attach_owner(false);
+            membership.attached = Some(shared);
+        }
+        membership
+            .attached
+            .is_some()
+            .then_some(membership.generation)
     }
 
     pub fn has_monitor_override(&self) -> bool {
@@ -1010,6 +1117,15 @@ impl CaptureTarget {
 
 impl Drop for Ready {
     fn drop(&mut self) {
+        if let Some(attached) = self
+            .override_membership
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .attached
+            .take()
+        {
+            attached.detach_owner();
+        }
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             worker.thread().unpark();
@@ -1263,7 +1379,14 @@ pub fn retime(
             {
                 let mut prepared = display._state.lock().unwrap();
                 display.active.fetch_sub(1, Ordering::AcqRel);
-                let _ = prepared.machine.detach_stream();
+                let detach = prepared.machine.detach_stream();
+                if detach.capture_chosen_preferences {
+                    let mut membership = display.override_membership.lock().unwrap();
+                    membership.generation = next_override_generation(membership.generation);
+                    if let Some(attached) = membership.attached.take() {
+                        attached.detach_owner();
+                    }
+                }
             }
             if let Some(retained) = &display.retained {
                 retained.stream_stopped();

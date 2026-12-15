@@ -362,10 +362,47 @@ pub fn display_serves(
         && held_virtual_layout.is_none_or(|old| old == layout)
 }
 
-/// Whether a retained display shows `game`, the display a launch asking for the running
-/// game would join.
-pub fn display_shows_game(held_identity: Option<&str>, game: Option<&str>) -> bool {
-    game.is_none_or(|game| held_identity.is_none_or(|own| own == game))
+/// Whether a retained display matches `target`, the virtual display identity a launch
+/// expects (either the running game's joined display, or this launch's own virtual
+/// identity when not joining another display).
+pub fn display_shows_game(held_identity: Option<&str>, target: Option<&str>) -> bool {
+    target.is_none_or(|target| held_identity.is_none_or(|own| own == target))
+}
+
+/// Whether a retained display lease can be reused for a new launch, taking physical vs
+/// virtual selection, joined-guest state, and virtual display identity into account.
+///
+/// - `held_identity`: `Some(id)` when the retained lease is a virtual display with that
+///   identity, `None` when it is a physical display.
+/// - `held_joined`: whether the retained lease joined another stream's display (a running
+///   game's virtual display, a physical game/Desktop as a guest, or a guest room).
+/// - `joining_physical`: whether this launch joins a physical display as a guest or guest room.
+/// - `wants_virtual`: whether this launch requests a virtual display.
+/// - `joining_game`: whether this launch is joining a live running game's virtual display.
+/// - `expected_identity`: the virtual display identity this launch expects (`Some(id)` for a
+///   joined live game, per-client/app identity, or existing shared GUID; `None` when `shared`
+///   has not allocated a GUID yet or when not requesting a virtual display).
+pub fn retained_display_matches(
+    held_identity: Option<&str>,
+    held_joined: bool,
+    joining_physical: bool,
+    wants_virtual: bool,
+    joining_game: bool,
+    expected_identity: Option<&str>,
+) -> bool {
+    if joining_physical {
+        return held_identity.is_none() && held_joined;
+    }
+    if !wants_virtual {
+        return held_identity.is_none() && !held_joined;
+    }
+    if held_joined && !joining_game {
+        return false;
+    }
+    match (held_identity, expected_identity) {
+        (Some(own), Some(expected)) => own == expected,
+        _ => false,
+    }
 }
 
 /// A display recovery's steps after the heartbeat brought the display back.

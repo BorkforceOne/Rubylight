@@ -302,6 +302,19 @@ pub struct Session<P = (), A = ()> {
     pub doctor: std::sync::Mutex<crate::native::doctor::Trials>,
     pub started: Instant,
     pub output: OutputSlot,
+    /// Live monitor-switch scope shared by streams on the same virtual display or
+    /// owner/guest group; written during video setup so monitor switches update
+    /// every follower's output and client cursor.
+    pub switch_scope: std::sync::RwLock<Option<String>>,
+    /// Whether this stream owns monitor-switching authority for its display target
+    /// (`false` until display setup registers an owned target, and `false` for
+    /// guests, joined non-owner streams, and game-window captures), keeping keyboard
+    /// shortcut interception aligned with target registration.
+    pub monitor_switch_eligible: AtomicBool,
+    /// Ownership generation issued by `Ready::bind_monitor_override` when this session
+    /// acquired monitor-switching authority (`0` when unregistered or torn down), so
+    /// an in-flight switch cannot cross a disconnect/resume boundary on a retained display.
+    pub monitor_switch_generation: AtomicU64,
     /// Whether the stream is currently sending HDR; starts at `config.hdr`,
     /// drops to `false` if a GameStream display leaves HDR, and returns to
     /// `true` once display HDR becomes active again so the encoder, `0x010e`
@@ -475,6 +488,9 @@ impl<P, A> Session<P, A> {
             doctor: Default::default(),
             started,
             output: OutputSlot::new(),
+            switch_scope: std::sync::RwLock::new(None),
+            monitor_switch_eligible: AtomicBool::new(false),
+            monitor_switch_generation: AtomicU64::new(0),
             hdr_active: AtomicBool::new(hdr),
             hdr_metadata: Default::default(),
             hdr_revision: AtomicU64::new(1),

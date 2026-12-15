@@ -1038,6 +1038,27 @@ impl Media {
             }
         })
     }
+    /// Whether session `s` owns monitor-switching authority for its bound switch scope.
+    /// Non-joined streams (standalone, per-client Desktop, shared virtual displays) and a
+    /// returning owner reattaching to the live display of its own running app keep authority;
+    /// guests and non-owner joined streams follow the scope's override without steering it.
+    pub(super) fn is_monitor_switch_owner(
+        h: &Shared,
+        s: &Session,
+        prepared: &crate::display_session::Ready,
+    ) -> bool {
+        if s.launch.guest().is_some() {
+            return false;
+        }
+        if !prepared.is_joined() {
+            return true;
+        }
+        h.current_app.lock().unwrap().as_ref().is_some_and(|app| {
+            !app.background
+                && !app.owner.is_empty()
+                && butterpollo_session::state::device_uuid(&app.owner) == s.launch.client.uuid
+        })
+    }
     fn open_session_capture<'a>(
         &self,
         h: &Shared,
