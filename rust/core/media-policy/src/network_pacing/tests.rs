@@ -466,6 +466,92 @@ fn gf16_video_frame_wire_rate_tracks_full_parity_past_four_block_limit() {
 }
 
 #[test]
+fn wire_rate_extra_overhead_adds_exact_per_datagram_wire_bytes() {
+    let period = Duration::from_secs(1);
+    let extra = 40usize;
+    for ipv6 in [false, true] {
+        for key in [None, Some([7u8; 16])] {
+            let packetizer = crate::packet::VideoPacketizer {
+                sequence: 0,
+                iv_counter: 0,
+                frame: 1,
+                packet_size: 1392,
+                fec_percent: 20,
+                min_fec: 2,
+                key,
+            };
+
+            // Conventional GF(2^8) layout: exact per-datagram delta.
+            let payload = 100_000usize;
+            let packets: usize = packetizer
+                .conventional_plan(payload)
+                .layout
+                .iter()
+                .map(|(data, parity)| data + parity)
+                .sum();
+            let base = video_frame_wire_rate_bps(&packetizer, payload, period, ipv6, false);
+            let with_extra = video_frame_wire_rate_bps_with_extra(
+                &packetizer,
+                payload,
+                period,
+                ipv6,
+                false,
+                extra,
+            );
+            assert_eq!(with_extra, base + packets as u64 * extra as u64 * 8);
+
+            // GF(2^16) layout past the four-block conventional limit.
+            let gf16_payload = 3_100_000usize;
+            let gf16_packets = gf16_frame_packets(&packetizer, gf16_payload).unwrap();
+            let base16 = video_frame_wire_rate_bps(&packetizer, gf16_payload, period, ipv6, true);
+            let with_extra16 = video_frame_wire_rate_bps_with_extra(
+                &packetizer,
+                gf16_payload,
+                period,
+                ipv6,
+                true,
+                extra,
+            );
+            assert_eq!(
+                with_extra16,
+                base16 + gf16_packets as u64 * extra as u64 * 8
+            );
+            // Zero extra overhead matches the unparameterized helpers.
+            assert_eq!(
+                video_frame_wire_rate_bps_with_extra(
+                    &packetizer,
+                    gf16_payload,
+                    period,
+                    ipv6,
+                    true,
+                    0,
+                ),
+                base16
+            );
+
+            // Stream-level helper delegates to the frame-level helper.
+            let kbps = 50_000u32;
+            let stream_payload = (f64::from(kbps) * 125. * period.as_secs_f64()).ceil() as usize;
+            assert_eq!(
+                video_wire_rate_bps_for(&packetizer, kbps, period, ipv6, false),
+                video_frame_wire_rate_bps(&packetizer, stream_payload, period, ipv6, false)
+            );
+            assert_eq!(
+                video_wire_rate_bps_with_extra(&packetizer, kbps, period, ipv6, false, extra),
+                video_frame_wire_rate_bps_with_extra(
+                    &packetizer,
+                    stream_payload,
+                    period,
+                    ipv6,
+                    false,
+                    extra,
+                )
+            );
+        }
+    }
+}
+
+#[test]
 fn pyrowave_demand_cannot_override_an_explicit_cap_or_link_limit() {
     let demand = 512_000 * 60 * 8;
     assert_eq!(

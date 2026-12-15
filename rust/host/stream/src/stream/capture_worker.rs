@@ -799,6 +799,10 @@ impl Media {
                             if desktop_updated || image.origin == publication {
                                 origin = publication;
                             }
+                            // Publish every newest snapshot before the stream loop can
+                            // skip a cursor-only encode: `client_cursor.note_frame` needs
+                            // it. `Latest` coalesces only a redundant wakeup when an
+                            // unclaimed pending cursor-only slot is overwritten.
                             worker.publish_capture(image, captured, focus, desktop_updated)?;
                         }
                         Ok(None) => {

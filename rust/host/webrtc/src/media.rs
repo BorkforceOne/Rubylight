@@ -35,7 +35,7 @@ use worker::{
     DATAGRAM_BUF_MAX_RETAINED_CAP, DATAGRAM_POOL_CAP, DatagramPool, MAX_COMMANDS_PER_PASS,
     RECV_ERROR_BACKOFF, RECV_ERRORS_BEFORE_BACKOFF, drain_commands, enforce_backlog,
     handle_command, note_channel_send, receive_loop, recv_error_backoff, send_due, start_threads,
-    sync_pacing_bitrate,
+    sync_pacing_bitrate, sync_pacing_destination,
 };
 
 /// Socket send buffer: a 4K keyframe is a few hundred KB sent in one pacing pass.
@@ -92,6 +92,9 @@ impl Pacing {
 #[derive(Clone, Copy, Debug)]
 pub struct TransportOptions {
     pub pacing: Pacing,
+    /// Whether host bitrate adaptation (`bitrate_adaptation != off`) is enabled; when off,
+    /// WebRTC BWE updates leave both the encoded bitrate and automatic WAN pacing unchanged.
+    pub bitrate_adaptation: bool,
     pub video_queue: usize,
     pub audio_queue: usize,
     pub datagram_queue: usize,
@@ -104,6 +107,7 @@ impl Default for TransportOptions {
     fn default() -> Self {
         Self {
             pacing: Pacing::DEFAULT,
+            bitrate_adaptation: true,
             video_queue: DEFAULT_VIDEO_QUEUE,
             audio_queue: DEFAULT_AUDIO_QUEUE,
             datagram_queue: DEFAULT_DATAGRAM_QUEUE,

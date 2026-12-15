@@ -5,7 +5,7 @@ mod reply;
 use super::batch::segmented_retries_in_place;
 use super::datagram::{
     BUFFER_RETRY_DELAY, SegmentedFailure, WaitBudget, buffer_available, classify_segmented_error,
-    send_with_retry, transient, writable,
+    send_with_retry, transient, writable, writable_tail,
 };
 use super::*;
 use anyhow::Result;
@@ -195,6 +195,98 @@ fn no_buffer_space_waits_even_when_the_socket_is_already_writable() -> Result<()
     ));
     assert_eq!(waits.count, 1);
     assert!(!spent.has_timer());
+    Ok(())
+}
+
+/// IMPORTANT #10: a delayed timer wake must not poll writable or authorize a
+/// retry after the deadline has expired.
+#[test]
+fn a_late_timer_wake_past_the_deadline_does_not_retry() {
+    let us = std::time::Duration::from_micros;
+    let base = std::time::Instant::now();
+    let deadline = base + us(50);
+    let mut budget = WaitBudget {
+        deadline: Some(deadline),
+        refusals: 1,
+        ..Default::default()
+    };
+    let mut polls = 0;
+    let mut clock_calls = 0;
+    let ready = writable_tail(
+        &mut budget,
+        base,
+        us(50),
+        || {
+            clock_calls += 1;
+            deadline + std::time::Duration::from_millis(5)
+        },
+        || {
+            polls += 1;
+            false
+        },
+    );
+    assert!(!ready, "expired budget must report not ready");
+    assert_eq!(polls, 1, "late wake must not poll again after expiry");
+    assert_eq!(clock_calls, 1);
+
+    // A poll that reports ready only after the deadline is also refused.
+    let mut budget = WaitBudget {
+        deadline: Some(deadline),
+        refusals: 1,
+        ..Default::default()
+    };
+    let mut polls = 0;
+    let ready = writable_tail(
+        &mut budget,
+        base,
+        us(50),
+        || deadline + std::time::Duration::from_millis(5),
+        || {
+            polls += 1;
+            true
+        },
+    );
+    assert!(!ready, "a ready poll after the deadline must be refused");
+    assert_eq!(polls, 1);
+}
+
+#[test]
+fn a_sub_millisecond_writable_budget_probes_without_rounding_up() -> Result<()> {
+    let us = std::time::Duration::from_micros;
+    let start = std::time::Instant::now();
+    let mut budget = WaitBudget {
+        deadline: Some(start + us(750)),
+        ..Default::default()
+    };
+    assert_eq!(budget.remaining(start, false), us(750));
+    assert_eq!(budget.remaining(start + us(250), false), us(500));
+    assert_eq!(
+        budget.remaining(start + us(1_000), false),
+        std::time::Duration::ZERO
+    );
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    let mut waits = WritableWaits::default();
+    let mut live = WaitBudget {
+        deadline: Some(start + std::time::Duration::from_secs(1)),
+        refusals: 1,
+        ..Default::default()
+    };
+    assert!(writable(&socket, &mut live, Some(&mut waits)));
+    assert_eq!(waits.count, 1);
+    // The first WSAEWOULDBLOCK refusal probes readiness at once without
+    // spending the repeated-refusal 1 ms pause.
+    let mut first = WaitBudget::for_frame(
+        Some(std::time::Instant::now() + std::time::Duration::from_millis(20)),
+        None,
+    );
+    let mut first_waits = WritableWaits::default();
+    assert!(buffer_available(
+        &socket,
+        WSAEWOULDBLOCK,
+        &mut first,
+        Some(&mut first_waits)
+    ));
+    assert_eq!((first.refusals, first_waits.count), (1, 1));
     Ok(())
 }
 

@@ -659,7 +659,7 @@ fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
     let make_prepared = || {
         let now = Instant::now();
         Prepared {
-            blocks: InlineBlocks::new(),
+            blocks: PreparedBlocks::Blocks(InlineBlocks::new()),
             counts: InlineBlocks::new(),
             layout: InlineBlocks::new(),
             packetizer: packetizer(None),
@@ -691,6 +691,7 @@ fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
     };
     let slot = Arc::new(Slot {
         state: Mutex::new(empty_state()),
+        slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),
         stop: AtomicBool::new(false),

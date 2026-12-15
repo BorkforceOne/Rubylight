@@ -646,7 +646,28 @@ impl Encoder {
                     }
                 }
             }
-            headers => butterpollo_media_policy::bitstream::repaired(headers, bytes, skipped),
+            // H.264's frame_num renumbering plans before taking a pooled buffer,
+            // so unchanged frames (e.g. ordinary P-frames with skipped == 0)
+            // avoid acquiring and immediately freeing one.
+            Some(butterpollo_media_policy::bitstream::RepairHeaders::H264(numbers)) => {
+                match numbers.plan_rewrite(bytes, skipped) {
+                    Ok(false) => Ok(std::borrow::Cow::Borrowed(bytes)),
+                    Ok(true) => {
+                        let mut pooled = crate::frame_pool::take(
+                            bytes.len().saturating_add(64).saturating_add(headroom),
+                        );
+                        match numbers.apply_planned_into(bytes, &mut pooled) {
+                            Ok(()) => Ok(std::borrow::Cow::Owned(pooled)),
+                            Err(error) => {
+                                crate::frame_pool::give(pooled);
+                                Err(error)
+                            }
+                        }
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            None => Ok(std::borrow::Cow::Borrowed(bytes)),
         };
         match result {
             Ok(bytes) => Some(bytes),

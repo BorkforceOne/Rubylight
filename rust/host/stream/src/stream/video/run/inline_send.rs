@@ -404,17 +404,25 @@ impl InlineSender {
         );
         let crate::video_send::recovery::Pace { bps, needed, .. } = pace;
         let steady_fec = self.packetizer.fec_percent;
+        let outer_ipv6 = crate::video_send::peer_is_ipv6(peer.ip());
+        let tunnel_overhead = if crate::network::tunnelled_ip(peer.ip()) {
+            crate::video_send::TUNNEL_OVERHEAD
+        } else {
+            0
+        };
         let large_frame = output.iter().any(|frame| {
             self.packetizer.fec_percent = ctx
                 .s
                 .video_fec_percent(frame.idr || frame.after_invalidation, frame.bytes.len());
-            let wire = butterpollo_media_policy::network_pacing::video_frame_wire_rate_bps(
-                &self.packetizer,
-                frame.bytes.len(),
-                ctx.stream_period,
-                crate::video_send::peer_is_ipv6(peer.ip()),
-                ctx.s.config.fec_gf16,
-            );
+            let wire =
+                butterpollo_media_policy::network_pacing::video_frame_wire_rate_bps_with_extra(
+                    &self.packetizer,
+                    frame.bytes.len(),
+                    ctx.stream_period,
+                    outer_ipv6,
+                    ctx.s.config.fec_gf16,
+                    tunnel_overhead,
+                );
             butterpollo_media_policy::network_pacing::paced(bps, wire)
         });
         self.packetizer.fec_percent = steady_fec;

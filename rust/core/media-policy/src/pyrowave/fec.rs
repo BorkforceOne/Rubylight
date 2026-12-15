@@ -197,25 +197,58 @@ pub(crate) fn plan_inline(
     Ok(out)
 }
 /// A record's contents without the sequence bits of its fourth byte, which
-/// change every frame. Eight bytes a step: a byte at a time took 0.9 ms of a
-/// 0.83 MB frame (800 Mbps at 120 fps) before its first packet could leave.
+/// change every frame. Four independent 8-byte lanes mix consecutive words so
+/// a core can issue their multiplies in parallel, then combine with a final
+/// mix; a byte at a time took 0.9 ms of a 0.83 MB frame (800 Mbps at 120 fps)
+/// before its first packet could leave.
 pub(super) fn record_hash(bytes: &[u8]) -> u64 {
-    let mix = |h: u64, word: u64| {
-        (h ^ word)
-            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            .rotate_left(29)
-    };
+    const K: u64 = 0x9e37_79b9_7f4a_7c15;
+    #[inline(always)]
+    fn mix(h: u64, word: u64) -> u64 {
+        (h ^ word).wrapping_mul(K).rotate_left(29)
+    }
+    #[inline(always)]
+    fn masked_byte(index: usize, byte: u8) -> u64 {
+        u64::from(if index == 3 { byte & 0x8f } else { byte })
+    }
+    let len = bytes.len();
     let (words, rest) = bytes.as_chunks::<8>();
-    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ bytes.len() as u64;
-    for (i, word) in words.iter().enumerate() {
-        let word = u64::from_le_bytes(*word);
-        h = mix(h, if i == 0 { word & !(0x70 << 24) } else { word });
+    let mut lanes = [
+        0xcbf2_9ce4_8422_2325u64 ^ len as u64,
+        0x9e37_79b9_7f4a_7c15u64,
+        0xbf58_476d_1ce4_e5b9u64,
+        0x94d0_49bb_1331_11ebu64,
+    ];
+    let (chunks, remainder) = words.as_chunks::<4>();
+    let mut first_word = true;
+    for chunk in chunks {
+        let word = u64::from_le_bytes(chunk[0]);
+        let word = if first_word {
+            word & !(0x70u64 << 24)
+        } else {
+            word
+        };
+        lanes[0] = mix(lanes[0], word);
+        lanes[1] = mix(lanes[1], u64::from_le_bytes(chunk[1]));
+        lanes[2] = mix(lanes[2], u64::from_le_bytes(chunk[2]));
+        lanes[3] = mix(lanes[3], u64::from_le_bytes(chunk[3]));
+        first_word = false;
+    }
+    for (lane, word) in remainder.iter().enumerate() {
+        let mut word = u64::from_le_bytes(*word);
+        if first_word && lane == 0 {
+            word &= !(0x70u64 << 24);
+        }
+        lanes[lane] = mix(lanes[lane], word);
     }
     let start = words.len() * 8;
-    for (i, &b) in rest.iter().enumerate() {
-        h = mix(h, u64::from(if start + i == 3 { b & 0x8f } else { b }));
+    for (offset, &byte) in rest.iter().enumerate() {
+        let index = words.len() + offset;
+        lanes[index & 3] = mix(lanes[index & 3], masked_byte(start + offset, byte));
     }
-    h
+    let a = mix(lanes[0], lanes[1]);
+    let b = mix(lanes[2], lanes[3]);
+    mix(mix(a, b), len as u64)
 }
 /// No idle credit: detail protection is bounded by this frame's allowance.
 pub struct DetailFec {
@@ -241,6 +274,11 @@ type RecordMap = HashMap<u32, (u64, usize), BuildHasherDefault<IndexHasher>>;
 const SAMPLE_THRESHOLD: usize = 128;
 /// Target number of records checked in the fast sample pass on large frames.
 const SAMPLE_TARGET: usize = 128;
+
+/// Whether a record with `index` is part of the uniform sample selected by `mask`.
+fn is_sampled(index: u32, mask: u32) -> bool {
+    ((index.wrapping_mul(0x9e37_79b9)) >> 20) & mask == 0
+}
 
 /// A record index hashed as itself spread by a Fibonacci multiplier: two
 /// lookups a record, where SipHash spends its full word round on each.
@@ -315,7 +353,9 @@ impl DetailFec {
                 elapsed
             };
         };
+        let mut sampled = false;
         if records.len() > SAMPLE_THRESHOLD {
+            sampled = true;
             let desired_mask = ((records.len() / SAMPLE_TARGET)
                 .max(1)
                 .next_power_of_two()
@@ -329,7 +369,7 @@ impl DetailFec {
             self.sample_building.clear();
             let (mut sample_total, mut sample_unchanged) = (0usize, 0usize);
             for r in records {
-                if ((r.index.wrapping_mul(0x9e37_79b9)) >> 20) & mask != 0 {
+                if !is_sampled(r.index, mask) {
                     continue;
                 }
                 let hash = record_hash(&frame[r.offset..r.offset + r.size]);
@@ -363,7 +403,19 @@ impl DetailFec {
         self.building.clear();
         let (mut unchanged, mut changed) = (0usize, 0usize);
         for r in records.iter() {
-            let hash = record_hash(&frame[r.offset..r.offset + r.size]);
+            // Reuse the hash already computed for this record in the sample
+            // pass when there is one, so sampled records are not hashed twice.
+            // Check the sampling predicate before the map lookup so records
+            // outside the sample skip the lookup entirely.
+            let hash = if sampled
+                && is_sampled(r.index, self.sample_mask)
+                && let Some(&(hash, size)) = self.sample_seen.get(&r.index)
+                && size == r.size
+            {
+                hash
+            } else {
+                record_hash(&frame[r.offset..r.offset + r.size])
+            };
             if self.seen.get(&r.index) == Some(&(hash, r.size)) {
                 unchanged += r.size;
             } else {
@@ -402,6 +454,48 @@ impl DetailFec {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn record_hash_masks_only_byte_three_sequence_bits_and_is_length_sensitive() {
+        let record: Vec<u8> = (0..96u8).collect();
+        let base = record_hash(&record);
+        let mut sequence = record.clone();
+        sequence[3] ^= 0x70;
+        assert_eq!(record_hash(&sequence), base);
+        for bit in [0x01u8, 0x02, 0x04, 0x08, 0x80] {
+            let mut changed = record.clone();
+            changed[3] ^= bit;
+            assert_ne!(record_hash(&changed), base, "byte 3 bit {bit:#x}");
+        }
+        for at in [0, 1, 2, 4, 7, 8, 31, 32, 33, 63, 64, 95] {
+            let mut changed = record.clone();
+            changed[at] ^= 0x01;
+            assert_ne!(record_hash(&changed), base, "byte {at}");
+        }
+        // Length sensitivity and byte-3 masking across sizes, including short
+        // records below 32 bytes and the 8/32-byte lane boundaries.
+        for len in 0..=40 {
+            let empty = vec![0u8; len];
+            let longer = vec![0u8; len + 1];
+            assert_ne!(record_hash(&empty), record_hash(&longer), "length {len}");
+            if len > 3 {
+                let mut masked = empty.clone();
+                masked[3] = 0x70;
+                assert_eq!(record_hash(&empty), record_hash(&masked), "len {len}");
+            }
+        }
+        for len in [1usize, 4, 5, 7, 8, 15, 16, 31, 32, 33] {
+            let short = vec![7u8; len];
+            let mut sequence = short.clone();
+            if len > 3 {
+                sequence[3] ^= 0x70;
+            }
+            assert_eq!(record_hash(&short), record_hash(&sequence), "short {len}");
+            let mut changed = short.clone();
+            changed[0] ^= 1;
+            assert_ne!(record_hash(&short), record_hash(&changed), "short {len}");
+        }
+    }
 
     #[test]
     fn sample_mask_adapts_after_small_late_frame_on_moving_vrr_gameplay() {

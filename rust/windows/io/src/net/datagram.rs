@@ -149,6 +149,9 @@ pub fn datagram_lost(error: &std::io::Error) -> bool {
 /// this long after the frame's first refusal.
 pub const WRITABLE_WAIT: std::time::Duration = std::time::Duration::from_millis(4);
 pub(super) const BUFFER_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1);
+/// High-resolution retry step for a socket that is not yet writable within the
+/// sub-millisecond tail of its budget, or on the first refusal.
+pub(super) const WRITABLE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_micros(200);
 /// Default shared transient `WSAENOBUFS` retry budget for one audio send pass.
 pub const AUDIO_ENOBUFS_WAIT: std::time::Duration = std::time::Duration::from_millis(12);
 
@@ -298,6 +301,16 @@ impl<'a> WaitBudget<'a> {
         let left = self.deadline_at(now).saturating_duration_since(now);
         left.as_micros().div_ceil(1000) as i32
     }
+    /// Time left in the wait budget for the next retry (`enobufs` chooses the
+    /// separate transient no-buffer window).
+    pub(super) fn remaining(
+        &mut self,
+        now: std::time::Instant,
+        enobufs: bool,
+    ) -> std::time::Duration {
+        self.deadline_for(now, enobufs)
+            .saturating_duration_since(now)
+    }
     /// Reserve a short pause only when it leaves time for the retry. All
     /// datagrams in a batch share this deadline, including time already spent
     /// polling a full socket or sending earlier datagrams.
@@ -435,16 +448,8 @@ pub(super) fn send_with_retry<T>(
     }
 }
 
-pub(super) fn writable(
-    socket: &UdpSocket,
-    budget: &mut WaitBudget<'_>,
-    trace: Option<&mut WritableWaits>,
-) -> bool {
-    let timeout_ms = budget.take(std::time::Instant::now());
-    if timeout_ms == 0 {
-        return false;
-    }
-    let started = trace.as_ref().map(|_| std::time::Instant::now());
+/// Poll `socket` for writability up to `timeout_ms`; 0 probes readiness once.
+fn poll_writable(socket: &UdpSocket, timeout_ms: i32) -> bool {
     let mut poll = [WSAPOLLFD {
         fd: SOCKET(socket.as_raw_socket() as usize),
         events: POLLWRNORM,
@@ -452,8 +457,67 @@ pub(super) fn writable(
     }];
     // SAFETY: `poll` is a one-element array that outlives the call, for a socket the borrow keeps
     // open.
-    let ready = (unsafe { WSAPoll(poll.as_mut_ptr(), 1, timeout_ms) }) > 0
-        && poll[0].revents.0 & POLLWRNORM.0 != 0;
+    (unsafe { WSAPoll(poll.as_mut_ptr(), 1, timeout_ms) }) > 0
+        && poll[0].revents.0 & POLLWRNORM.0 != 0
+}
+
+/// Poll writability in the sub-millisecond (or first-refusal) tail. `clock`
+/// is injected as a test seam so a delayed timer wake past the deadline can be
+/// simulated without sleeping past the budget.
+pub(super) fn writable_tail(
+    budget: &mut WaitBudget<'_>,
+    mut now: std::time::Instant,
+    mut remaining: std::time::Duration,
+    mut clock: impl FnMut() -> std::time::Instant,
+    mut poll: impl FnMut() -> bool,
+) -> bool {
+    loop {
+        // Check expiry before every poll: a late timer wake must not revive a
+        // spent budget by polling a now-writable socket again.
+        if remaining.is_zero() {
+            return false;
+        }
+        if poll() {
+            // Even a poll that returns ready after the deadline has expired
+            // must not authorize a retry past the budget.
+            return !budget.remaining(clock(), false).is_zero();
+        }
+        let wait = WRITABLE_RETRY_DELAY.min(remaining);
+        match budget.timer() {
+            Some(timer) => timer.until(now + wait),
+            None => std::thread::sleep(wait),
+        }
+        now = clock();
+        remaining = budget.remaining(now, false);
+    }
+}
+
+pub(super) fn writable(
+    socket: &UdpSocket,
+    budget: &mut WaitBudget<'_>,
+    trace: Option<&mut WritableWaits>,
+) -> bool {
+    let now = std::time::Instant::now();
+    let remaining = budget.remaining(now, false);
+    if remaining.is_zero() {
+        return false;
+    }
+    let started = trace.as_ref().map(|_| std::time::Instant::now());
+    let ready = if remaining < BUFFER_RETRY_DELAY || budget.refusals == 1 {
+        // A sub-millisecond tail (or the first refusal, before the repeated
+        // refusal backoff starts) must not round up to a full 1 ms WSAPoll:
+        // probe readiness at once and wait in bounded sub-millisecond steps on
+        // the high-resolution timer while the socket stays full.
+        writable_tail(budget, now, remaining, std::time::Instant::now, || {
+            poll_writable(socket, 0)
+        })
+    } else {
+        let timeout_ms = budget.take(now);
+        timeout_ms != 0
+            && budget.remaining(now, false) != std::time::Duration::ZERO
+            && poll_writable(socket, timeout_ms)
+            && budget.remaining(std::time::Instant::now(), false) != std::time::Duration::ZERO
+    };
     if let (Some(trace), Some(started)) = (trace, started) {
         trace.count += 1;
         trace.elapsed += started.elapsed();

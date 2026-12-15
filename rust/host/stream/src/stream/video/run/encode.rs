@@ -70,25 +70,92 @@ pub(super) fn sync_stream_output(
     }
 }
 
-/// Computes this stream's desired capture cursor policy (`idd_hardware_cursor` separation
-/// and `wgc_cursor_capture` compositing) from its live client-cursor (`0x5540`), Frame Warp
-/// (`0x5543`), and config state (`#262` / `#216`).
-pub(super) fn desired_cursor_policy(s: &Session, config: &Config) -> CursorPolicy {
-    let client_cursor_active = s.client_cursor.active();
-    let frame_warp_active = s.frame_warp.enabled();
-    let idd_hardware_cursor =
-        butterpollo_media_policy::capture_policy::idd_hardware_cursor_for_stream(
-            config::idd_hardware_cursor(config),
-            client_cursor_active,
-            frame_warp_active,
-        );
-    // Trackpad mode (`client_cursor == false`) must keep the OS cursor composited in WGC
-    // even if `wgc_cursor_capture = false`, unless Nucleus explicitly owns cursor hiding.
-    let wgc_cursor_capture =
-        (!client_cursor_active && s.launch.nucleus.is_none()) || config::wgc_cursor_capture(config);
-    CursorPolicy {
-        idd_hardware_cursor,
-        wgc_cursor_capture,
+/// Last evaluated cursor-policy inputs and policy for [`sync_cursor_policy`].
+///
+/// Every input the desired policy reads is keyed: the runtime configuration
+/// revision and the effective `idd_hardware_cursor` / `wgc_cursor_capture`
+/// flags it selects, live client-cursor (`0x5540`) and Frame Warp (`0x5543`)
+/// state, and whether a Nucleus launch owns cursor hiding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CursorPolicyCache {
+    config_revision: u64,
+    config_idd_hardware_cursor: bool,
+    config_wgc_cursor_capture: bool,
+    client_cursor_active: bool,
+    frame_warp_enabled: bool,
+    nucleus_is_none: bool,
+    policy: CursorPolicy,
+}
+
+impl CursorPolicyCache {
+    fn new(s: &Session, config: &Config, config_revision: u64) -> Self {
+        let mut cache = Self {
+            config_revision,
+            config_idd_hardware_cursor: config::idd_hardware_cursor(config),
+            config_wgc_cursor_capture: config::wgc_cursor_capture(config),
+            client_cursor_active: s.client_cursor.active(),
+            frame_warp_enabled: s.frame_warp.enabled(),
+            nucleus_is_none: s.launch.nucleus.is_none(),
+            policy: CursorPolicy {
+                idd_hardware_cursor: false,
+                wgc_cursor_capture: false,
+            },
+        };
+        let policy = cache.desired();
+        cache.policy = policy;
+        cache
+    }
+
+    fn desired(&self) -> CursorPolicy {
+        let idd_hardware_cursor =
+            butterpollo_media_policy::capture_policy::idd_hardware_cursor_for_stream(
+                self.config_idd_hardware_cursor,
+                self.client_cursor_active,
+                self.frame_warp_enabled,
+            );
+        // Trackpad mode (`client_cursor == false`) must keep the OS cursor composited in WGC
+        // even if `wgc_cursor_capture = false`, unless Nucleus explicitly owns cursor hiding.
+        let wgc_cursor_capture =
+            (!self.client_cursor_active && self.nucleus_is_none) || self.config_wgc_cursor_capture;
+        CursorPolicy {
+            idd_hardware_cursor,
+            wgc_cursor_capture,
+        }
+    }
+
+    /// Refreshes the cached inputs and returns the desired policy only when it
+    /// changed, preserving the exact transition pushes `sync_cursor_policy` made.
+    fn refresh(
+        &mut self,
+        s: &Session,
+        config: &Config,
+        config_revision: u64,
+    ) -> Option<CursorPolicy> {
+        let config_changed = self.config_revision != config_revision;
+        if config_changed {
+            self.config_revision = config_revision;
+            self.config_idd_hardware_cursor = config::idd_hardware_cursor(config);
+            self.config_wgc_cursor_capture = config::wgc_cursor_capture(config);
+        }
+        let client_cursor_active = s.client_cursor.active();
+        let frame_warp_enabled = s.frame_warp.enabled();
+        let nucleus_is_none = s.launch.nucleus.is_none();
+        if !config_changed
+            && self.client_cursor_active == client_cursor_active
+            && self.frame_warp_enabled == frame_warp_enabled
+            && self.nucleus_is_none == nucleus_is_none
+        {
+            return None;
+        }
+        self.client_cursor_active = client_cursor_active;
+        self.frame_warp_enabled = frame_warp_enabled;
+        self.nucleus_is_none = nucleus_is_none;
+        let desired = self.desired();
+        if desired == self.policy {
+            return None;
+        }
+        self.policy = desired;
+        Some(desired)
     }
 }
 
@@ -98,12 +165,20 @@ pub(super) fn sync_cursor_policy(
     consumer: &Arc<Consumer>,
     s: &Session,
     config: &Config,
-    last_policy: &mut Option<CursorPolicy>,
+    config_revision: u64,
+    last_policy: &mut Option<CursorPolicyCache>,
 ) {
-    let desired = desired_cursor_policy(s, config);
-    if *last_policy != Some(desired) {
-        latest.update_cursor_policy(consumer, desired);
-        *last_policy = Some(desired);
+    match last_policy {
+        Some(cache) => {
+            if let Some(desired) = cache.refresh(s, config, config_revision) {
+                latest.update_cursor_policy(consumer, desired);
+            }
+        }
+        None => {
+            let cache = CursorPolicyCache::new(s, config, config_revision);
+            latest.update_cursor_policy(consumer, cache.policy);
+            *last_policy = Some(cache);
+        }
     }
 }
 
@@ -113,11 +188,12 @@ pub(super) fn encode_frame(
     thread: &SessionThread<'_>,
     c: &Config,
     runtime_config: &Config,
+    runtime_revision: u64,
     prepared: &Arc<crate::display_session::Ready>,
     progress: &crate::stall_watch::Progress,
     latest: &Source,
     capture_wake: &Arc<Consumer>,
-    last_cursor_policy: &mut Option<CursorPolicy>,
+    last_cursor_policy: &mut Option<CursorPolicyCache>,
     active: &mut Encoder,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
@@ -270,7 +346,14 @@ pub(super) fn encode_frame(
             separated
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
-    sync_cursor_policy(latest, capture_wake, s, runtime_config, last_cursor_policy);
+    sync_cursor_policy(
+        latest,
+        capture_wake,
+        s,
+        runtime_config,
+        runtime_revision,
+        last_cursor_policy,
+    );
     if should_skip_cursor_only_encode(
         fresh,
         has_previous_frame,
@@ -638,8 +721,9 @@ const fn is_repeat_picture(
 #[cfg(test)]
 mod tests {
     use super::{
-        EncodeOutcome, RFI_CONFIRM_KEYFRAME, arm_confirm_keyframe, can_leave_pointer_out,
-        encode_outcome, is_repeat_picture, should_skip_cursor_only_encode, submit_accepted,
+        CursorPolicy, CursorPolicyCache, EncodeOutcome, RFI_CONFIRM_KEYFRAME, arm_confirm_keyframe,
+        can_leave_pointer_out, encode_outcome, is_repeat_picture, should_skip_cursor_only_encode,
+        submit_accepted,
     };
     use std::time::{Duration, Instant};
 
@@ -825,5 +909,71 @@ mod tests {
         assert!(!should_skip_cursor_only_encode(
             true, true, false, true, false, false, false, false, true, false
         ));
+    }
+
+    #[test]
+    fn cursor_policy_cache_recomputes_only_when_a_keyed_input_changes() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_config::config::Config;
+        use butterpollo_input_policy::client_cursor::CursorShapeRequest;
+        use butterpollo_media_policy::frame_warp::{FrameWarpRequest, RequestV2};
+        use butterpollo_session::session::Role;
+
+        let fixture = Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        let config = Config::parse("wgc_cursor_capture = false\n").unwrap();
+        let mut cache = CursorPolicyCache::new(&session, &config, 0);
+        assert_eq!(
+            cache.policy,
+            CursorPolicy {
+                idd_hardware_cursor: true,
+                wgc_cursor_capture: true,
+            }
+        );
+        assert_eq!(cache.refresh(&session, &config, 0), None);
+
+        // Live client-cursor state changes the desired WGC compositing policy.
+        let enable = CursorShapeRequest {
+            enabled: true,
+            max_edge: 96,
+            want_position: false,
+            want_state: false,
+        };
+        assert_eq!(
+            session.client_cursor.on_request(&enable.encode(), true, 1),
+            Some(true)
+        );
+        assert_eq!(
+            cache.refresh(&session, &config, 0),
+            Some(CursorPolicy {
+                idd_hardware_cursor: true,
+                wgc_cursor_capture: false,
+            })
+        );
+        assert_eq!(cache.refresh(&session, &config, 0), None);
+
+        // Frame Warp state is keyed even when the policy result stays the same.
+        let request = RequestV2::new(FrameWarpRequest {
+            enabled: true,
+            controller: None,
+            mask_max_width: 0,
+            lens: true,
+        })
+        .encode();
+        assert_eq!(session.frame_warp.on_request(&request), Some(true));
+        assert_eq!(cache.refresh(&session, &config, 0), None);
+        assert!(cache.frame_warp_enabled);
+        assert_eq!(cache.refresh(&session, &config, 0), None);
+
+        // A changed config revision with changed effective flags pushes the transition.
+        let config = Config::parse("wgc_cursor_capture = true\n").unwrap();
+        assert_eq!(
+            cache.refresh(&session, &config, 1),
+            Some(CursorPolicy {
+                idd_hardware_cursor: true,
+                wgc_cursor_capture: true,
+            })
+        );
+        assert_eq!(cache.refresh(&session, &config, 1), None);
     }
 }

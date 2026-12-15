@@ -274,7 +274,7 @@ impl Streams {
                     let recycled = shared.state.lock().unwrap().take_block();
                     let out = std::mem::replace(shards, recycled);
                     let prepared = Prepared {
-                        blocks: InlineBlocks::one(out),
+                        blocks: PreparedBlocks::Blocks(InlineBlocks::one(out)),
                         counts: InlineBlocks::one(filled),
                         layout: InlineBlocks::one((block.data, block.parity)),
                         packetizer: wire.clone(),

@@ -2,6 +2,7 @@
 
 mod benchmark_and_mtu;
 mod early_blocks_and_pool;
+mod slab_handoff;
 mod slot_and_capacity;
 mod streamed_delivery;
 mod timing_and_fec;

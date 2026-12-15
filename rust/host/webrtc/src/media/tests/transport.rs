@@ -696,6 +696,103 @@ fn twcc_feedback_adapts_bitrate_on_loss_and_accepts_trickle_candidates() {
 }
 
 #[test]
+fn ice_control_transmits_do_not_reclassify_the_video_pacing_path() {
+    let video_dest: SocketAddr = CLIENT.parse().unwrap();
+    let stun_dest: SocketAddr = "203.0.113.9:4444".parse().unwrap();
+    for (video_on_link, stun_on_link, expected_remote) in [
+        // WAN video then an on-link STUN check must keep WAN pacing.
+        (false, true, true),
+        // On-link video then a remote STUN check must keep LAN pacing.
+        (true, false, false),
+    ] {
+        let mut link = Link::connected(spec(VideoCodec::H264, false));
+        link.video(h264_frame(true, 4_000), 0, true);
+        let mut emitted_video = false;
+        for ms in 0..50 {
+            link.host
+                .advance(link.now + Duration::from_millis(ms))
+                .unwrap();
+            for out in link.host.take_outgoing() {
+                if out.paced && is_media_rtp(&out.data) && out.data[1] & 0x7f == VIDEO_PT {
+                    emitted_video = true;
+                    assert_eq!(out.destination, video_dest);
+                }
+            }
+            if emitted_video {
+                break;
+            }
+        }
+        assert!(emitted_video, "primary video RTP should have been emitted");
+        assert_eq!(link.host.media_destination(), Some(video_dest));
+
+        let mut queue = SendQueue::new(Pacing::DEFAULT, 20_000, PERIOD, false, link.now);
+        let mut last_destination = None;
+        sync_pacing_destination(
+            &mut queue,
+            &mut last_destination,
+            link.host.media_destination(),
+            |addr| {
+                if addr == video_dest {
+                    video_on_link
+                } else {
+                    stun_on_link
+                }
+            },
+        );
+        assert_eq!(last_destination, Some(video_dest));
+        assert_eq!(queue.remote(), expected_remote);
+
+        // A connected ICE STUN check aimed at another candidate must not replace the video
+        // destination or flip the pacing classification.
+        link.host
+            .inject_transmit(stun_dest, forged_stun("peer:remote"));
+        assert_eq!(
+            link.host.media_destination(),
+            Some(video_dest),
+            "control transmit must not reclassify the active video path"
+        );
+        sync_pacing_destination(
+            &mut queue,
+            &mut last_destination,
+            link.host.media_destination(),
+            |addr| {
+                if addr == video_dest {
+                    video_on_link
+                } else {
+                    stun_on_link
+                }
+            },
+        );
+        assert_eq!(
+            queue.remote(),
+            expected_remote,
+            "pacing must keep the video path's classification after a STUN check"
+        );
+
+        // ICE handover/disconnect invalidates the cached destination and pacing classification.
+        ice(&mut link, IceConnectionState::Checking);
+        assert_eq!(link.host.media_destination(), None);
+        sync_pacing_destination(
+            &mut queue,
+            &mut last_destination,
+            link.host.media_destination(),
+            |addr| {
+                if addr == video_dest {
+                    video_on_link
+                } else {
+                    stun_on_link
+                }
+            },
+        );
+        assert_eq!(last_destination, None);
+        assert!(
+            !queue.remote(),
+            "a handover clears the cached remote classification"
+        );
+    }
+}
+
+#[test]
 fn datagram_pool_reuses_buffers_bounds_size_and_drops_oversized() {
     let pool = DatagramPool::default();
     let first = pool.fill(&[0xAA; 256]);

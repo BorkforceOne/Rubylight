@@ -90,7 +90,7 @@ fn the_packetizer_thread_sends_each_block_of_a_streamed_frame_as_one_part() {
     );
     assert_eq!(first.layout.len(), 1);
     assert_eq!(first.counts[0], first.layout[0].0 + first.layout[0].1);
-    assert_eq!(first.blocks[0].len(), first.counts[0]);
+    assert_eq!(first.blocks.stored_packets(0), first.counts[0]);
     // The next frame's number is spent as soon as block 0 is built.
     assert_eq!(first.payload_bytes, 20 * 1008);
     submit_units(&sender, vec![last(1, 20, 2)]);
@@ -707,6 +707,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
             error: Some("transport dead".into()),
             ..empty_state()
         }),
+        slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),
         stop: AtomicBool::new(false),
@@ -763,6 +764,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
     // 2. Stop signaled while `enqueue` waits on a full `ready` slot aborts block 1.
     let slot_stop = Arc::new(Slot {
         state: Mutex::new(empty_state()),
+        slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),
         stop: AtomicBool::new(false),
@@ -792,7 +794,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
     // Pre-fill `ready` so block 0's `enqueue` waits until `slot_stop.stop()` wakes it.
     slot_stop
         .enqueue(Prepared {
-            blocks: InlineBlocks::new(),
+            blocks: PreparedBlocks::Blocks(InlineBlocks::new()),
             counts: InlineBlocks::new(),
             layout: InlineBlocks::new(),
             packetizer: wire_stop.clone(),

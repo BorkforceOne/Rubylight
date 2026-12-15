@@ -10,7 +10,7 @@ use crate::state::{Session, Shared};
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
-    packet::{ConventionalPlan, InlineBlocks, PacketBlock, VideoPacketizer},
+    packet::{ConventionalPlan, InlineBlocks, PacketBlock, PacketSlab, SlabPool, VideoPacketizer},
     performance::{Claim, Claims},
 };
 use butterpollo_win_graphics::{
@@ -26,7 +26,7 @@ pub(crate) use mtu::{
 use mtu::{mtu_carries, mtu_warning, tunnel_capped_packet_size_with_outer};
 #[cfg(test)]
 use slot::RECYCLED_BLOCKS;
-use slot::{Frame, Part, Prepared, Slot, State};
+use slot::{Frame, Part, Prepared, PreparedBlocks, Slot, State};
 use std::{
     net::SocketAddr,
     sync::{
@@ -150,7 +150,8 @@ impl Sender {
         // A tunnelled peer's packets ride inside the tunnel sealing on a
         // punched path with no PMTU discovery, and the route MTU check below
         // sees only this PC's (loopback) side: cap the packetizer here so
-        // the outer packet fits (see `mtu::tunnel_capped_packet_size`).
+        // the outer packet fits on IPv4 or an IPv4->IPv6 roam (see
+        // `mtu::tunnel_capped_packet_size`).
         packetizer.packet_size = tunnel_capped_packet_size(
             packetizer.packet_size,
             packetizer.key.is_some(),
@@ -268,8 +269,14 @@ impl Sender {
                 if s.config.fec_gf16 {
                     let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&packetizer);
                     let gf16_details =
-                        |blocks, counts, layout, stream, frame_wire_bytes, planned_frame| Prepared {
-                            blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr,
+                        |blocks: InlineBlocks<PacketSlab>,
+                         counts: InlineBlocks<usize>,
+                         layout: InlineBlocks<(usize, usize)>,
+                         stream: Option<Part>,
+                         frame_wire_bytes: Option<usize>,
+                         planned_frame: Option<(usize, usize)>| Prepared {
+                            blocks: PreparedBlocks::Slabs(blocks), counts, layout,
+                            packetizer: wire.clone(), wire_frame, idr,
                             after_invalidation, frame_cap_bytes,
                             cap_target_bytes, reencoded,
                             fec_limited: false, payload_bytes, peer, claimed, polled,
@@ -307,11 +314,11 @@ impl Sender {
                             "packetized picture with GF(2^16) FEC block by block");
                         return Ok(packetizer.frame);
                     }
-                    let mut blocks: InlineBlocks<PacketBlock> = InlineBlocks::new();
+                    let mut blocks: InlineBlocks<PacketSlab> = InlineBlocks::new();
                     let mut counts: InlineBlocks<usize> = InlineBlocks::new();
                     let mut layout: InlineBlocks<(usize, usize)> = InlineBlocks::new();
                     let prepared = (|| -> Result<()> {
-                        let (_, gf_blocks, mut next) = packetizer.gf16_blocks_with_options(
+                        let (_, gf_blocks, mut next) = packetizer.gf16_blocks_slab_with_options(
                             &frame.bytes,
                             frame.idr,
                             frame.after_invalidation,
@@ -320,16 +327,14 @@ impl Sender {
                             fec,
                             options,
                         )?;
-                        {
-                            let mut state = shared.state.lock().unwrap();
-                            for _ in 0..gf_blocks.len() {
-                                blocks.push(state.take_block());
-                            }
+                        let block_count = gf_blocks.len();
+                        layout = gf_blocks;
+                        for _ in 0..block_count {
+                            blocks.push(shared.take_slab());
                         }
-                        for (dst, block) in blocks.iter_mut().zip(&gf_blocks) {
-                            let count = next(dst)?;
+                        for slab in blocks.iter_mut() {
+                            let count = next(slab)?;
                             counts.push(count);
-                            layout.push((block.data, block.parity));
                         }
                         Ok(())
                     })();
@@ -338,8 +343,7 @@ impl Sender {
                         tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
                         s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit.", butterpollo_session::session::EVENT_PERIOD);
                         s.request_host_keyframe();
-                        let mut spill = Vec::new();
-                        shared.state.lock().unwrap().recycle(blocks, &mut spill);
+                        shared.recycle_slabs(blocks);
                         return Ok(packetizer.frame);
                     }
                     let wire_per_packet = early::datagram(&wire)
@@ -355,8 +359,14 @@ impl Sender {
                 let plan = packetizer.conventional_plan_for_header(payload_bytes, header_bytes);
                 let fec_limited = plan.limited(packetizer.fec_percent);
                 let details =
-                    |blocks, counts, layout, stream, frame_wire_bytes, planned_frame| Prepared {
-                        blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr,
+                    |blocks: InlineBlocks<PacketSlab>,
+                     counts: InlineBlocks<usize>,
+                     layout: InlineBlocks<(usize, usize)>,
+                     stream: Option<Part>,
+                     frame_wire_bytes: Option<usize>,
+                     planned_frame: Option<(usize, usize)>| Prepared {
+                        blocks: PreparedBlocks::Slabs(blocks), counts, layout,
+                        packetizer: wire.clone(), wire_frame, idr,
                         after_invalidation, frame_cap_bytes,
                         cap_target_bytes, reencoded, fec_limited,
                         payload_bytes, peer, claimed, polled, last_polled: polled,
@@ -401,13 +411,11 @@ impl Sender {
                         "packetized picture block by block");
                     return Ok(packetizer.frame);
                 }
-                let mut blocks: InlineBlocks<PacketBlock> = {
-                    let mut state = shared.state.lock().unwrap();
-                    (0..plan.layout.len()).map(|_| state.take_block()).collect()
-                };
+                let mut blocks: InlineBlocks<PacketSlab> =
+                    (0..plan.layout.len()).map(|_| shared.take_slab()).collect();
                 let mut counts = InlineBlocks::new();
                 let prepared = (|| -> Result<()> {
-                    let (_, mut next) = packetizer.conventional_blocks_planned_with_options(
+                    let (_, mut next) = packetizer.conventional_blocks_slab_planned_with_options(
                         &frame.bytes, frame.idr, frame.after_invalidation, timestamp, processing,
                         &plan, options,
                     )?;
@@ -422,15 +430,13 @@ impl Sender {
                 // Any block the layout over-counted goes back to the pool.
                 if prepared.is_ok() && blocks.len() > counts.len() {
                     let unused = blocks.split_off(counts.len());
-                    let mut spill = Vec::new();
-                    shared.state.lock().unwrap().recycle(unused, &mut spill);
+                    shared.recycle_slabs(unused);
                 }
                 if let Err(error) = prepared {
                     tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
                     s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit.", butterpollo_session::session::EVENT_PERIOD);
                     s.request_host_keyframe();
-                    let mut spill = Vec::new();
-                    shared.state.lock().unwrap().recycle(blocks, &mut spill);
+                    shared.recycle_slabs(blocks);
                     return Ok(packetizer.frame);
                 }
                 if !frame.idr && fec_limited
@@ -486,6 +492,7 @@ impl Sender {
                 dvr_discontinuity: false,
                 error: None,
             }),
+            slabs: SlabPool::default(),
             changed: Condvar::new(),
             ready_changed: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -547,52 +554,58 @@ impl Sender {
         processing_started: Instant,
     ) -> Result<()> {
         let polled = Instant::now();
-        // Declared before the guard, so it drops after the lock is released.
+        // Declared before the guard, so they drop after the lock is released.
         let mut spill = Vec::new();
-        let mut state = self.slot.state.lock().unwrap();
-        state.backlog()?;
-        for (encoded, dvr_discontinuity) in frames {
-            // One claim per picture: a streamed frame takes it with its first unit.
-            let claim = match encoded.unit {
-                Unit::Whole | Unit::Slice { index: 0 } | Unit::Last { index: 0 } => {
-                    claims.take(encoded.presentation, encoded.ready_at)
-                }
-                _ => None,
-            };
-            let latency = encoded.latency.unwrap_or(latency);
-            // Stamp every output from this poll before any capacity wait.
-            let claimed = polled.checked_sub(latency).unwrap_or(polled);
-            // A keyframe goes out next, not after the frame waiting before it.
-            if encoded.idr && state.skip_pending(&mut spill) {
-                tracing::debug!(stream_id=%self.slot.stream_id, "video frame queued before a keyframe skipped");
-                self.slot.skipped();
-            }
-            while state.pending.is_some() && !self.slot.stop.load(Ordering::Acquire) {
-                state = self.slot.changed.wait(state).unwrap();
-                state.backlog()?;
-            }
+        let mut slab_spills: Vec<InlineBlocks<PacketSlab>> = Vec::new();
+        let result = (|| -> Result<()> {
+            let mut state = self.slot.state.lock().unwrap();
             state.backlog()?;
-            if self.slot.stop.load(Ordering::Acquire) {
-                return Ok(());
+            for (encoded, dvr_discontinuity) in frames {
+                // One claim per picture: a streamed frame takes it with its first unit.
+                let claim = match encoded.unit {
+                    Unit::Whole | Unit::Slice { index: 0 } | Unit::Last { index: 0 } => {
+                        claims.take(encoded.presentation, encoded.ready_at)
+                    }
+                    _ => None,
+                };
+                let latency = encoded.latency.unwrap_or(latency);
+                // Stamp every output from this poll before any capacity wait.
+                let claimed = polled.checked_sub(latency).unwrap_or(polled);
+                // A keyframe goes out next, not after the frame waiting before it.
+                if encoded.idr && state.skip_pending(&mut spill, &mut slab_spills) {
+                    tracing::debug!(stream_id=%self.slot.stream_id, "video frame queued before a keyframe skipped");
+                    self.slot.skipped();
+                }
+                while state.pending.is_some() && !self.slot.stop.load(Ordering::Acquire) {
+                    state = self.slot.changed.wait(state).unwrap();
+                    state.backlog()?;
+                }
+                state.backlog()?;
+                if self.slot.stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                state.pending = Some(Frame {
+                    encoded,
+                    peer,
+                    claimed,
+                    polled,
+                    latency,
+                    processing_started,
+                    skipped: 0,
+                    dvr_discontinuity,
+                    claim,
+                    slice_blocks: self.slice_blocks.load(Ordering::Relaxed),
+                });
+                tracing::trace!(target: "pacing", pending=usize::from(state.pending.is_some()),
+                    sending=usize::from(state.sending), inventory=state.backlog()?,
+                    stream_id=%self.slot.stream_id, "send queue");
+                self.slot.changed.notify_all();
             }
-            state.pending = Some(Frame {
-                encoded,
-                peer,
-                claimed,
-                polled,
-                latency,
-                processing_started,
-                skipped: 0,
-                dvr_discontinuity,
-                claim,
-                slice_blocks: self.slice_blocks.load(Ordering::Relaxed),
-            });
-            tracing::trace!(target: "pacing", pending=usize::from(state.pending.is_some()),
-                sending=usize::from(state.sending), inventory=state.backlog()?,
-                stream_id=%self.slot.stream_id, "send queue");
-            self.slot.changed.notify_all();
-        }
-        Ok(())
+            Ok(())
+        })();
+        drop(spill);
+        self.slot.recycle_slabs(slab_spills.into_iter().flatten());
+        result
     }
     pub fn backlog(&self) -> Result<usize> {
         self.slot.state.lock().unwrap().backlog()
@@ -627,15 +640,21 @@ impl Sender {
     /// client would discard, so the keyframe is claimed without waiting for
     /// it. Returns the backlog left.
     pub fn skip_pending(&self) -> Result<usize> {
-        // Declared before the guard, so it drops after the lock is released.
+        // Declared before the guard, so they drop after the lock is released.
         let mut spill = Vec::new();
-        let mut state = self.slot.state.lock().unwrap();
-        state.backlog()?;
-        if state.skip_pending(&mut spill) {
-            tracing::debug!(stream_id=%self.slot.stream_id, "video frame queued before a keyframe request skipped");
-            self.slot.skipped();
-        }
-        state.backlog()
+        let mut slab_spills: Vec<InlineBlocks<PacketSlab>> = Vec::new();
+        let result = (|| -> Result<usize> {
+            let mut state = self.slot.state.lock().unwrap();
+            state.backlog()?;
+            if state.skip_pending(&mut spill, &mut slab_spills) {
+                tracing::debug!(stream_id=%self.slot.stream_id, "video frame queued before a keyframe request skipped");
+                self.slot.skipped();
+            }
+            state.backlog()
+        })();
+        drop(spill);
+        self.slot.recycle_slabs(slab_spills.into_iter().flatten());
+        result
     }
     /// Recreated encoders must start after every accepted output, including
     /// frames whose packetization has not yet advanced the wire index.

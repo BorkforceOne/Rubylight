@@ -38,7 +38,14 @@ fn an_idle_sender_gets_a_whole_frame_block_by_block() {
         first.frame_wire_bytes,
         Some(packets * (1040 + butterpollo_media_policy::network_pacing::overhead(false)))
     );
-    assert_eq!(first.blocks[0][0].len(), 1040);
+    match &first.blocks {
+        PreparedBlocks::Slabs(slabs) => {
+            assert_eq!(slabs.len(), 1);
+            assert_eq!(slabs[0].stride(), 1040);
+            assert_eq!(slabs[0].len(), first.counts[0]);
+        }
+        PreparedBlocks::Blocks(_) => panic!("whole frame must be prepared as a slab"),
+    }
     // The paced sender sends block 0 while the packetizer hands over block 1
     // and waits to hand over block 2: one frame in the backlog, not three.
     {
@@ -283,7 +290,7 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
     let template = wire.clone();
     let now = Instant::now();
     let make = |blocks, counts, block, part, planned: Option<(usize, usize)>| Prepared {
-        blocks,
+        blocks: PreparedBlocks::Slabs(blocks),
         counts,
         layout: InlineBlocks::one(block),
         packetizer: template.clone(),
@@ -341,11 +348,21 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
     let error = dropped.expect("the frame was given up");
     assert!(format!("{error:#}").contains("block layout"), "{error:#}");
     slot.abandon_whole();
-    let state = slot.state.lock().unwrap();
-    assert!(state.ready.is_none());
-    assert!(!state.whole_open && !state.transmitting_keyframe);
-    assert_eq!(state.transmitting_remaining, None);
-    assert_eq!(state.recycled.len(), 1, "block 1's buffers");
+    {
+        let state = slot.state.lock().unwrap();
+        assert!(state.ready.is_none());
+        assert!(!state.whole_open && !state.transmitting_keyframe);
+        assert_eq!(state.transmitting_remaining, None);
+        assert!(
+            state.recycled.is_empty(),
+            "slab blocks leave the block pool"
+        );
+    }
+    let recycled = slot.take_slab();
+    assert!(
+        recycled.capacity_bytes() > 0,
+        "block 1's slab returned to the slab pool"
+    );
 }
 /// Whole frames and blocks sent one at a time draw on one pool: after warm-up,
 /// alternating cycles allocate no block and the pool stays within its cap.
@@ -429,6 +446,7 @@ fn block_pool_trims_oversized_gf16_burst_blocks_and_clears_on_finish() {
     // Slot::finish drops all recycled blocks immediately on stream teardown.
     let slot = Slot {
         state: Mutex::new(state),
+        slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),
         stop: AtomicBool::new(false),

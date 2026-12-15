@@ -17,7 +17,8 @@ use reed_solomon_simd::ReedSolomonEncoder;
 use std::cell::RefCell;
 
 use crate::packet::{
-    BlockPool, FrameOptions, PacketBlock, PacketSlab, PooledBlock, SlabPool, VideoPacketizer,
+    BlockPool, FrameOptions, InlineBlocks, PacketBlock, PacketSlab, PooledBlock, SlabPool,
+    VideoPacketizer,
 };
 use crate::pyrowave::Payload;
 pub use rubylight_protocol::fec_gf16::{
@@ -561,6 +562,85 @@ impl VideoPacketizer {
         Ok((packet_count, blocks))
     }
 
+    /// Build each GF(2^16) FEC block into a caller-provided contiguous [`PacketSlab`],
+    /// returning `(total_packets, layout, next_block)`. `layout` carries each block's
+    /// `(data_shards, parity_shards)` in send order for `Part.first`/`last` and planned
+    /// recovery accounting before block 0 is built.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub fn gf16_blocks_slab_with_options<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        options: FrameOptions,
+    ) -> Result<(
+        usize,
+        InlineBlocks<(usize, usize)>,
+        impl FnMut(&mut PacketSlab) -> Result<usize> + 'a,
+    )> {
+        self.gf16_slab_blocks_inner(
+            payload.into(),
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            options,
+        )
+    }
+
+    /// Pooled iterator over GF(2^16) FEC blocks writing directly into contiguous
+    /// [`PacketSlab`]s, returning `(packet_count, layout, blocks)` so planned
+    /// recovery accounting and `Part.first`/`last` are known before block 0.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub fn gf16_blocks_slab_pooled_with_layout_options<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        pool: Option<&'a SlabPool>,
+        options: FrameOptions,
+    ) -> Result<(
+        usize,
+        InlineBlocks<(usize, usize)>,
+        impl Iterator<Item = Result<PacketSlab>> + 'a,
+    )> {
+        let (packet_count, layout, mut next) = self.gf16_slab_blocks_inner(
+            payload.into(),
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            options,
+        )?;
+        let blocks = std::iter::from_fn(move || {
+            let mut slab = pool.map(SlabPool::take).unwrap_or_default();
+            match next(&mut slab) {
+                Ok(0) => {
+                    if let Some(pool) = pool {
+                        pool.unused(slab);
+                    }
+                    None
+                }
+                Ok(_) => Some(Ok(slab)),
+                Err(error) => {
+                    if let Some(pool) = pool {
+                        pool.give(slab);
+                    }
+                    Some(Err(error))
+                }
+            }
+        });
+        Ok((packet_count, layout, blocks))
+    }
+
     /// Pooled iterator over GF(2^16) FEC blocks writing directly into contiguous [`PacketSlab`]s
     /// drawn from `pool` for zero per-packet heap allocations and single-`WSABUF` GSO.
     #[allow(clippy::too_many_arguments)]
@@ -575,7 +655,34 @@ impl VideoPacketizer {
         pool: Option<&'a SlabPool>,
         options: FrameOptions,
     ) -> Result<(usize, impl Iterator<Item = Result<PacketSlab>> + 'a)> {
-        let payload = payload.into();
+        let (packet_count, _, iter) = self.gf16_blocks_slab_pooled_with_layout_options(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            pool,
+            options,
+        )?;
+        Ok((packet_count, iter))
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn gf16_slab_blocks_inner<'a>(
+        &'a mut self,
+        payload: Payload<'a>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        options: FrameOptions,
+    ) -> Result<(
+        usize,
+        InlineBlocks<(usize, usize)>,
+        impl FnMut(&mut PacketSlab) -> Result<usize> + 'a,
+    )> {
         if !(256..=usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET))
             .contains(&self.packet_size)
         {
@@ -597,6 +704,10 @@ impl VideoPacketizer {
         let total = payload_len + header_len;
         let total_shards = total.div_ceil(slice);
         let blocks = plan(total_shards, fec)?;
+        let layout: InlineBlocks<(usize, usize)> = blocks
+            .iter()
+            .map(|block| (block.data, block.parity))
+            .collect();
         let packet_count: usize = blocks.iter().map(|b| b.data + b.parity).sum();
         let mut header_buf = [0u8; 16];
         header_buf[0] = 1;
@@ -622,9 +733,10 @@ impl VideoPacketizer {
         let mut plan_iter = blocks.into_iter().enumerate();
         let mut cursor = payload.cursor();
         let mut first_shard = 0;
-        let iter = std::iter::from_fn(move || {
-            let (index, block) = plan_iter.next()?;
-            let mut slab = pool.map(SlabPool::take).unwrap_or_default();
+        let next = move |slab: &mut PacketSlab| -> Result<usize> {
+            let Some((index, block)) = plan_iter.next() else {
+                return Ok(0);
+            };
             let count = block.data;
             let needed = count + block.parity;
             slab.prepare(needed, stride);
@@ -644,108 +756,94 @@ impl VideoPacketizer {
                 }
                 s[h + n..].fill(0);
             }
-            let res = (|| -> Result<()> {
-                encode_parity_slab(raw, stride, count, block.parity, envelope + PAYLOAD_OFFSET)?;
-                let base_seq = self.sequence;
-                let base_iv = self.iv_counter;
-                if sealer.is_some() {
-                    self.iv_counter = self
-                        .iv_counter
-                        .checked_add(needed as u64)
-                        .context("video nonce exhausted")?;
-                }
-                let ts_bytes = timestamp.to_be_bytes();
-                let frame_bytes = frame.to_le_bytes();
-                let fec_field = ((fec.percentage as u32) << 4).to_le_bytes();
-                let finalize_one = |i: usize, shard: &mut [u8]| -> Result<()> {
-                    let s = &mut shard[envelope..];
-                    let sequence = base_seq.wrapping_add(i as u32);
-                    s[0] = 0x90;
-                    s[1] = 0;
-                    s[2..4].copy_from_slice(&(sequence as u16).to_be_bytes());
-                    s[4..8].copy_from_slice(&ts_bytes);
-                    s[8..16].fill(0);
-                    s[16..20].copy_from_slice(&(sequence << 8).to_le_bytes());
-                    s[20..24].copy_from_slice(&frame_bytes);
-                    s[24] = if i < count {
-                        1 | if i == 0 { 4 } else { 0 } | if i == count - 1 { 2 } else { 0 }
-                    } else {
-                        0
-                    };
-                    s[25] = options.extra_flags;
-                    s[MULTI_FEC_FLAGS_OFFSET] = 0x10 | MULTI_FEC_FLAG_GF16;
-                    s[27] = 0;
-                    s[28..32].copy_from_slice(&fec_field);
-                    let block_header = BlockHeader {
-                        shard_index: i as u16,
-                        data_shards: count as u16,
-                        parity_shards: block.parity as u16,
-                        block_index: index as u8,
-                        block_count: block_count as u8,
-                    };
-                    s[HEADER_OFFSET..PAYLOAD_OFFSET].copy_from_slice(&block_header.encode());
-                    if let Some(sealer) = &sealer {
-                        let mut iv = [0; 12];
-                        iv[..8].copy_from_slice(&(base_iv + i as u64).to_le_bytes());
-                        iv[11] = b'V';
-                        let tag = sealer.seal(&iv, s)?;
-                        shard[..12].copy_from_slice(&iv);
-                        shard[12..16].copy_from_slice(&frame_bytes);
-                        shard[16..32].copy_from_slice(&tag);
-                    }
-                    Ok(())
-                };
-                if sealer.is_some() && needed >= 96 {
-                    let chunks = (needed / 64)
-                        .clamp(2, crate::packet::parallel_concurrency())
-                        .min(needed);
-                    let per_chunk = needed.div_ceil(chunks);
-                    let actual = needed.div_ceil(per_chunk);
-                    let failed = std::sync::atomic::AtomicBool::new(false);
-                    let ptr = raw.as_mut_ptr() as usize;
-                    crate::packet::parallel_for_each(actual, |c| {
-                        let start_i = c * per_chunk;
-                        let end_i = (start_i + per_chunk).min(needed);
-                        for i in start_i..end_i {
-                            // SAFETY: Disjoint `i * stride..(i + 1) * stride` range within `raw`.
-                            let shard = unsafe {
-                                std::slice::from_raw_parts_mut(
-                                    (ptr as *mut u8).add(i * stride),
-                                    stride,
-                                )
-                            };
-                            if finalize_one(i, shard).is_err() {
-                                failed.store(true, std::sync::atomic::Ordering::Release);
-                            }
-                        }
-                    });
-                    ensure!(
-                        !failed.load(std::sync::atomic::Ordering::Acquire),
-                        "GF(2^16) video packet sealing failed"
-                    );
+            encode_parity_slab(raw, stride, count, block.parity, envelope + PAYLOAD_OFFSET)?;
+            let base_seq = self.sequence;
+            let base_iv = self.iv_counter;
+            if sealer.is_some() {
+                self.iv_counter = self
+                    .iv_counter
+                    .checked_add(needed as u64)
+                    .context("video nonce exhausted")?;
+            }
+            let ts_bytes = timestamp.to_be_bytes();
+            let frame_bytes = frame.to_le_bytes();
+            let fec_field = ((fec.percentage as u32) << 4).to_le_bytes();
+            let finalize_one = |i: usize, shard: &mut [u8]| -> Result<()> {
+                let s = &mut shard[envelope..];
+                let sequence = base_seq.wrapping_add(i as u32);
+                s[0] = 0x90;
+                s[1] = 0;
+                s[2..4].copy_from_slice(&(sequence as u16).to_be_bytes());
+                s[4..8].copy_from_slice(&ts_bytes);
+                s[8..16].fill(0);
+                s[16..20].copy_from_slice(&(sequence << 8).to_le_bytes());
+                s[20..24].copy_from_slice(&frame_bytes);
+                s[24] = if i < count {
+                    1 | if i == 0 { 4 } else { 0 } | if i == count - 1 { 2 } else { 0 }
                 } else {
-                    for i in 0..needed {
-                        finalize_one(i, &mut raw[i * stride..(i + 1) * stride])?;
-                    }
+                    0
+                };
+                s[25] = options.extra_flags;
+                s[MULTI_FEC_FLAGS_OFFSET] = 0x10 | MULTI_FEC_FLAG_GF16;
+                s[27] = 0;
+                s[28..32].copy_from_slice(&fec_field);
+                let block_header = BlockHeader {
+                    shard_index: i as u16,
+                    data_shards: count as u16,
+                    parity_shards: block.parity as u16,
+                    block_index: index as u8,
+                    block_count: block_count as u8,
+                };
+                s[HEADER_OFFSET..PAYLOAD_OFFSET].copy_from_slice(&block_header.encode());
+                if let Some(sealer) = &sealer {
+                    let mut iv = [0; 12];
+                    iv[..8].copy_from_slice(&(base_iv + i as u64).to_le_bytes());
+                    iv[11] = b'V';
+                    let tag = sealer.seal(&iv, s)?;
+                    shard[..12].copy_from_slice(&iv);
+                    shard[12..16].copy_from_slice(&frame_bytes);
+                    shard[16..32].copy_from_slice(&tag);
                 }
-                self.sequence = self.sequence.wrapping_add(needed as u32);
-                if index == 0 {
-                    self.frame = self.frame.wrapping_add(1);
-                }
-                first_shard += count;
                 Ok(())
-            })();
-            match res {
-                Ok(()) => Some(Ok(slab)),
-                Err(error) => {
-                    if let Some(pool) = pool {
-                        pool.give(slab);
+            };
+            if sealer.is_some() && needed >= 96 {
+                let chunks = (needed / 64)
+                    .clamp(2, crate::packet::parallel_concurrency())
+                    .min(needed);
+                let per_chunk = needed.div_ceil(chunks);
+                let actual = needed.div_ceil(per_chunk);
+                let failed = std::sync::atomic::AtomicBool::new(false);
+                let ptr = raw.as_mut_ptr() as usize;
+                crate::packet::parallel_for_each(actual, |c| {
+                    let start_i = c * per_chunk;
+                    let end_i = (start_i + per_chunk).min(needed);
+                    for i in start_i..end_i {
+                        // SAFETY: Disjoint `i * stride..(i + 1) * stride` range within `raw`.
+                        let shard = unsafe {
+                            std::slice::from_raw_parts_mut((ptr as *mut u8).add(i * stride), stride)
+                        };
+                        if finalize_one(i, shard).is_err() {
+                            failed.store(true, std::sync::atomic::Ordering::Release);
+                        }
                     }
-                    Some(Err(error))
+                });
+                ensure!(
+                    !failed.load(std::sync::atomic::Ordering::Acquire),
+                    "GF(2^16) video packet sealing failed"
+                );
+            } else {
+                for i in 0..needed {
+                    finalize_one(i, &mut raw[i * stride..(i + 1) * stride])?;
                 }
             }
-        });
-        Ok((packet_count, iter))
+            self.sequence = self.sequence.wrapping_add(needed as u32);
+            if index == 0 {
+                self.frame = self.frame.wrapping_add(1);
+            }
+            first_shard += count;
+            Ok(needed)
+        };
+        Ok((packet_count, layout, next))
     }
 }
 

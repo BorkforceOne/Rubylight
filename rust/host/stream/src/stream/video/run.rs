@@ -100,8 +100,20 @@ impl SessionThread<'_> {
             latest,
             consumer: &capture_wake,
         };
+        // The runtime configuration's revision, raised whenever it is
+        // replaced: cached derivations (the enhancement choice and cursor
+        // policy inputs below) are parsed again only then, not for every
+        // picture.
+        let mut runtime_revision = 0_u64;
         let mut last_cursor_policy = None;
-        sync_cursor_policy(latest, &capture_wake, s, &c, &mut last_cursor_policy);
+        sync_cursor_policy(
+            latest,
+            &capture_wake,
+            s,
+            &c,
+            runtime_revision,
+            &mut last_cursor_policy,
+        );
         // The rate pacing follows, and the period the send path reads.
         let mut paced_rate = stream.fps_millihz();
         let mut stream_period = rates.period;
@@ -197,10 +209,6 @@ impl SessionThread<'_> {
             .lock()
             .unwrap()
             .set_enabled(config::phase_lock_enabled(&runtime_config));
-        // The runtime configuration's revision, raised whenever it is
-        // replaced: the enhancement choice below is parsed again only then,
-        // not for every picture.
-        let mut runtime_revision = 0_u64;
         // The capture backend, read once and again only after a recovery:
         // every backend change goes through a capture reset, and the worker
         // writes the backend it opened before the capture's first new
@@ -331,6 +339,7 @@ impl SessionThread<'_> {
                     &capture_wake,
                     s,
                     &runtime_config,
+                    runtime_revision,
                     &mut last_cursor_policy,
                 );
                 sync_stream_output(s, &prepared, latest, &mut output);
@@ -388,8 +397,7 @@ impl SessionThread<'_> {
                 s.phase_sync.lock().unwrap().reset();
             }
             let period = stream_period;
-            latest.check()?;
-            if latest.needs_release(&capture_wake) {
+            if latest.check_and_release_needed(&capture_wake)? {
                 release_capture_resources(
                     encoder,
                     &mut last_image,
@@ -727,6 +735,7 @@ impl SessionThread<'_> {
                     self,
                     &runtime_config,
                     &runtime_config,
+                    runtime_revision,
                     &prepared,
                     &progress,
                     latest,

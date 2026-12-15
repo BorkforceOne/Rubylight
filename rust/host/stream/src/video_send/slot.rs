@@ -22,9 +22,69 @@ pub(super) struct Frame {
     pub(super) slice_blocks: usize,
 }
 
+/// Prepared FEC blocks: contiguous pooled slabs for whole frames and early
+/// blocks, or per-packet shard buffers for streamed slices and legacy tests.
+/// Both variants stay inline so whole-frame handoff avoids heap allocation.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum PreparedBlocks {
+    Blocks(InlineBlocks<PacketBlock>),
+    Slabs(InlineBlocks<PacketSlab>),
+}
+
+impl PreparedBlocks {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks.len(),
+            Self::Slabs(slabs) => slabs.len(),
+        }
+    }
+
+    /// Packets stored in block `index` before clamping to its filled count.
+    #[cfg(test)]
+    pub(super) fn stored_packets(&self, index: usize) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks[index].len(),
+            Self::Slabs(slabs) => slabs[index].len(),
+        }
+    }
+
+    /// Packet payload bytes of the selected `counts` packets in these blocks.
+    pub(super) fn used_bytes(&self, counts: &[usize]) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .zip(counts)
+                .map(|(block, &count)| block[..count].iter().map(Vec::len).sum::<usize>())
+                .sum(),
+            Self::Slabs(slabs) => slabs
+                .iter()
+                .zip(counts)
+                .map(|(slab, &count)| count * slab.stride())
+                .sum(),
+        }
+    }
+
+    /// Returns block packets to the sender's block pool, handing excess
+    /// [`PacketBlock`]s to `spill` and detached contiguous slabs to the caller
+    /// so both are freed or returned after the state lock is released.
+    pub(super) fn recycle(
+        self,
+        state: &mut State,
+        spill: &mut Vec<PacketBlock>,
+    ) -> Option<InlineBlocks<PacketSlab>> {
+        match self {
+            Self::Blocks(blocks) => {
+                state.recycle(blocks, spill);
+                None
+            }
+            Self::Slabs(slabs) => Some(slabs),
+        }
+    }
+}
+
 /// Fully prepared packets. Their Moonlight timing is immutable before the send queue.
 pub(super) struct Prepared {
-    pub(super) blocks: InlineBlocks<PacketBlock>,
+    pub(super) blocks: PreparedBlocks,
     pub(super) counts: InlineBlocks<usize>,
     pub(super) layout: InlineBlocks<(usize, usize)>,
     pub(super) packetizer: VideoPacketizer,
@@ -131,8 +191,13 @@ impl State {
     /// already half on the wire, and dropping a piece of it would leave a
     /// frame the client cannot finish and an index nobody consumed.
     /// Blocks past the pool's cap go to `spill`, which the caller drops after
-    /// releasing the state lock.
-    pub(super) fn skip_pending(&mut self, spill: &mut Vec<PacketBlock>) -> bool {
+    /// releasing the state lock. Detached slab blocks go to `slab_spills` so
+    /// the caller returns them to the slot's slab pool after unlocking too.
+    pub(super) fn skip_pending(
+        &mut self,
+        spill: &mut Vec<PacketBlock>,
+        slab_spills: &mut Vec<InlineBlocks<PacketSlab>>,
+    ) -> bool {
         let raw = self
             .pending
             .as_ref()
@@ -149,7 +214,9 @@ impl State {
         if prepared {
             // Packetization has already spent this frame's numbers and IVs.
             let frame = self.ready.take().unwrap();
-            self.recycle(frame.blocks, spill);
+            if let Some(slabs) = frame.blocks.recycle(self, spill) {
+                slab_spills.push(slabs);
+            }
         }
         raw || prepared
     }
@@ -242,6 +309,10 @@ impl State {
 
 pub(super) struct Slot {
     pub(super) state: Mutex<State>,
+    /// Contiguous slabs the packetizer fills again for conventional whole
+    /// frames, early blocks and GF(2^16) frames. The pool has its own lock, so
+    /// trimming and freeing slabs never runs under the sender `state` mutex.
+    pub(super) slabs: SlabPool,
     /// The pending slot and the backlog: the packetizer waits here for a
     /// frame, the stream thread for room. The paced sender never does.
     pub(super) changed: Condvar,
@@ -289,8 +360,21 @@ impl Drop for FinishOnDrop<'_> {
 }
 
 impl Slot {
+    /// Takes a contiguous slab from the pool, or an empty one that allocates on use.
+    pub(super) fn take_slab(&self) -> PacketSlab {
+        self.slabs.take()
+    }
+
+    /// Returns contiguous slabs to the pool for the next frame to fill again.
+    /// Callers must not hold the sender state mutex across this.
+    pub(super) fn recycle_slabs(&self, slabs: impl IntoIterator<Item = PacketSlab>) {
+        for slab in slabs {
+            self.slabs.give(slab);
+        }
+    }
+
     pub(super) fn finish(&self, result: Result<()>) {
-        let recycled = {
+        let (recycled, pending, ready) = {
             let mut state = self
                 .state
                 .lock()
@@ -300,8 +384,8 @@ impl Slot {
             }
             self.stop.store(true, Ordering::Release);
             let _ = self.stop_signal.set();
-            state.pending = None;
-            state.ready = None;
+            let pending = state.pending.take();
+            let ready = state.ready.take();
             state.sending = false;
             state.sending_keyframe = false;
             state.streaming = false;
@@ -315,9 +399,16 @@ impl Slot {
             let recycled = std::mem::take(&mut state.recycled);
             self.changed.notify_all();
             self.ready_changed.notify_all();
-            recycled
+            (recycled, pending, ready)
         };
         drop(recycled);
+        drop(pending);
+        if let Some(frame) = ready {
+            match frame.blocks {
+                PreparedBlocks::Slabs(slabs) => self.recycle_slabs(slabs),
+                PreparedBlocks::Blocks(blocks) => drop(blocks),
+            }
+        }
     }
 
     pub(super) fn enqueue(&self, frame: Prepared) -> Result<()> {

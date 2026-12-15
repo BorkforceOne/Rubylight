@@ -1,7 +1,7 @@
 //! Reproducible CPU cost of frame packetization, FEC and optional encryption.
 use anyhow::Result;
 use butterpollo_crypto::crypto;
-use butterpollo_media_policy::packet::VideoPacketizer;
+use butterpollo_media_policy::packet::{SlabPool, VideoPacketizer};
 use std::{
     hint::black_box,
     time::{Duration, Instant},
@@ -31,6 +31,30 @@ fn main() -> Result<()> {
                 let packet_count = packets.len();
                 let wire_bytes: usize = packets.iter().map(Vec::len).sum();
                 let fingerprint = hex::encode(crypto::hash(&packets.concat()));
+                let slab_fingerprint = {
+                    let mut wire = packetizer(encrypted);
+                    let pool = SlabPool::default();
+                    let (_, _, blocks) = wire.conventional_blocks_slab_pooled_with_options(
+                        &payload,
+                        true,
+                        false,
+                        9000,
+                        500,
+                        Default::default(),
+                        Some(&pool),
+                    )?;
+                    let mut flat = Vec::new();
+                    for block in blocks {
+                        for packet in block?.to_vec_packets() {
+                            flat.extend_from_slice(&packet);
+                        }
+                    }
+                    hex::encode(crypto::hash(&flat))
+                };
+                anyhow::ensure!(
+                    slab_fingerprint == fingerprint,
+                    "conventional slab path SHA-256 {slab_fingerprint} differs from scalar {fingerprint} for data_shards={shards} encrypted={encrypted}"
+                );
                 let mut samples = Vec::new();
                 for _ in 0..7 {
                     let mut wire = packetizer(encrypted);
@@ -66,7 +90,7 @@ fn main() -> Result<()> {
                     samples.push(started.elapsed().as_secs_f64() * 1_000_000. / f64::from(count));
                 }
                 samples.sort_by(f64::total_cmp);
-                let case = serde_json::json!({"data_shards":shards,"payload_bytes":bytes,"encrypted":encrypted,"reusable":reusable,"fec_percent":20,"packets":packet_count,"wire_bytes":wire_bytes,"first_frame_sha256":fingerprint,"median_us":samples[3],"samples_us":samples});
+                let case = serde_json::json!({"data_shards":shards,"payload_bytes":bytes,"encrypted":encrypted,"reusable":reusable,"fec_percent":20,"packets":packet_count,"wire_bytes":wire_bytes,"first_frame_sha256":fingerprint,"slab_first_frame_sha256":slab_fingerprint,"slab_matches_scalar":slab_fingerprint == fingerprint,"median_us":samples[3],"samples_us":samples});
                 eprintln!("{case}");
                 cases.push(case);
             }

@@ -542,8 +542,28 @@ pub fn video_wire_rate_bps_for(
     ipv6: bool,
     fec_gf16: bool,
 ) -> u64 {
+    video_wire_rate_bps_with_extra(packetizer, stream_kbps, period, ipv6, fec_gf16, 0)
+}
+
+/// [`video_wire_rate_bps_for`] with `extra_overhead_bytes` charged per
+/// datagram beyond Ethernet/IP/UDP framing (for example a tunnel header).
+pub fn video_wire_rate_bps_with_extra(
+    packetizer: &crate::packet::VideoPacketizer,
+    stream_kbps: u32,
+    period: Duration,
+    ipv6: bool,
+    fec_gf16: bool,
+    extra_overhead_bytes: usize,
+) -> u64 {
     let payload = (f64::from(stream_kbps) * 125. * period.as_secs_f64()).ceil() as usize;
-    video_frame_wire_rate_bps(packetizer, payload, period, ipv6, fec_gf16)
+    video_frame_wire_rate_bps_with_extra(
+        packetizer,
+        payload,
+        period,
+        ipv6,
+        fec_gf16,
+        extra_overhead_bytes,
+    )
 }
 
 fn gf16_frame_packets(
@@ -583,6 +603,19 @@ pub fn video_frame_wire_rate_bps(
     ipv6: bool,
     fec_gf16: bool,
 ) -> u64 {
+    video_frame_wire_rate_bps_with_extra(packetizer, payload, period, ipv6, fec_gf16, 0)
+}
+
+/// [`video_frame_wire_rate_bps`] with `extra_overhead_bytes` charged per
+/// datagram beyond Ethernet/IP/UDP framing (for example a tunnel header).
+pub fn video_frame_wire_rate_bps_with_extra(
+    packetizer: &crate::packet::VideoPacketizer,
+    payload: usize,
+    period: Duration,
+    ipv6: bool,
+    fec_gf16: bool,
+    extra_overhead_bytes: usize,
+) -> u64 {
     if payload == 0 {
         return 0;
     }
@@ -600,8 +633,10 @@ pub fn video_frame_wire_rate_bps(
             .sum()
     });
     let datagram = packetizer.packet_size + 16 + if packetizer.key.is_some() { 32 } else { 0 };
-    (packets as f64 * (datagram + overhead(ipv6)) as f64 * 8. / period.as_secs_f64().max(1e-6))
-        .ceil() as u64
+    let wire_packet = datagram
+        .saturating_add(overhead(ipv6))
+        .saturating_add(extra_overhead_bytes);
+    (packets as f64 * wire_packet as f64 * 8. / period.as_secs_f64().max(1e-6)).ceil() as u64
 }
 
 /// Pace used to size and send a recovery picture (an IDR keyframe or

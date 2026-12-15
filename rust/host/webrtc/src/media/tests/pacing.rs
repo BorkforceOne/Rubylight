@@ -614,3 +614,66 @@ fn live_bitrate_updates_adjust_pacing_rate_and_backlog_for_owner_and_guests() {
     assert_eq!(guest_queue.rate(), 33_000_000);
     assert!(!owner_queue.backlog_exceeded());
 }
+
+#[test]
+fn remote_bwe_target_caps_automatic_wan_pacing_rate_and_keeps_idr_backlog_exception() {
+    let now = Instant::now();
+    let huge = 300_000;
+    let mut queue = SendQueue::new(Pacing::DEFAULT, 20_000, PERIOD, false, now);
+    queue.set_bwe_target_kbps(5_000);
+    queue.note_frame(huge);
+    // On-link/LAN keeps the routed ceiling (800 Mbps wired with no known link speed).
+    assert_eq!(queue.rate(), 800_000_000);
+    // A remote (off-link) ICE destination is bounded to 1.25x the 5 Mbps BWE target.
+    queue.set_remote(true);
+    assert_eq!(queue.rate(), 6_250_000);
+
+    // A 300 KB IDR at 6.25 Mbps takes ~384 ms, far beyond the 50 ms backlog window, but the
+    // two-largest-frames exception keeps a lone keyframe from being dropped.
+    for _ in 0..270 {
+        queue.push(rtp_packet(1100));
+    }
+    assert!(queue.paced_wire_bytes > huge);
+    assert!(!queue.backlog_exceeded());
+    // More than two frames' worth is still a real backlog.
+    for _ in 0..300 {
+        queue.push(rtp_packet(1100));
+    }
+    assert!(queue.backlog_exceeded());
+}
+
+#[test]
+fn explicit_configured_cap_and_lan_peers_keep_existing_pacing_behavior() {
+    let now = Instant::now();
+    let huge = 300_000;
+    let rate = |pacing: Pacing, bwe_kbps: u32, remote: bool| {
+        let mut queue = SendQueue::new(pacing, 20_000, PERIOD, false, now);
+        queue.set_bwe_target_kbps(bwe_kbps);
+        queue.set_remote(remote);
+        queue.note_frame(huge);
+        queue.rate()
+    };
+    // A LAN/on-link peer keeps the existing 800 Mbps ceiling even with a low BWE target.
+    assert_eq!(rate(Pacing::DEFAULT, 5_000, false), 800_000_000);
+    // Explicit configured cap stays authoritative on a remote path.
+    assert_eq!(rate(capped(50_000), 5_000, true), 50_000_000);
+    // Adaptation off leaves the route ceiling unchanged.
+    let mut adaptation_off = SendQueue::new(Pacing::DEFAULT, 20_000, PERIOD, false, now);
+    adaptation_off.set_bwe_target_kbps(5_000);
+    adaptation_off.set_remote(true);
+    adaptation_off.set_bitrate_adaptation(false);
+    adaptation_off.note_frame(huge);
+    assert_eq!(adaptation_off.rate(), 800_000_000);
+    // Pacing::Off hands everything over at once.
+    let mut off = SendQueue::new(Pacing::Off, 20_000, PERIOD, false, now);
+    off.set_bwe_target_kbps(5_000);
+    off.set_remote(true);
+    off.note_frame(huge);
+    assert_eq!(off.rate(), u64::MAX);
+    // A guest's per-stream uplink allocation caps below its transport's own BWE target.
+    let mut guest = SendQueue::new(Pacing::DEFAULT, 4_000, PERIOD, false, now);
+    guest.set_bwe_target_kbps(10_000);
+    guest.set_remote(true);
+    guest.note_frame(huge);
+    assert_eq!(guest.rate(), 5_000_000);
+}

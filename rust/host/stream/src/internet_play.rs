@@ -18,7 +18,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Digest;
 use std::{
-    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         LazyLock, Mutex,
@@ -88,85 +87,120 @@ static SERVICE: Mutex<Option<HostService>> = Mutex::new(None);
 static BIND: Mutex<Option<IpAddr>> = Mutex::new(None);
 /// The task that keeps the rendezvous's devices current while it runs.
 static REFRESH: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
-/// Maps per-device `127.77.x.y` tunnel loopback addresses to device names for outer IPv6 checks.
-static DEVICE_LOOPBACKS: LazyLock<Mutex<HashMap<IpAddr, String>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Whether the active rendezvous socket is IPv6/dual-stack and can carry IPv6 outer tunnels.
 static HAS_IPV6_SOCKET: AtomicBool = AtomicBool::new(false);
 
-/// Pure decision helper for [`peer_outer_is_ipv6`] so tests can verify outer
-/// IPv6 detection without mutating process-wide tunnel globals.
-fn outer_ipv6_from_status(
-    peer: IpAddr,
-    status: &traverse::host::Status,
-    device_name: Option<&str>,
-    has_ipv6_socket: bool,
-) -> bool {
-    let peer = peer.to_canonical();
-    if peer.is_ipv6() {
+/// The outer route state a stream reads from a running rendezvous: the read-mostly tunnel
+/// snapshot. It answers per inner address, never `HostService::status()`, and never locks a
+/// tunnel. Tests stand in for the rendezvous with their own connected/roamed/ended answers.
+trait OuterRoutes {
+    fn outer_peer(&self, inner: IpAddr) -> Option<SocketAddr>;
+    fn outer_family(&self, inner: IpAddr) -> Option<bool>;
+    fn revision(&self) -> u64;
+}
+
+impl OuterRoutes for HostService {
+    fn outer_peer(&self, inner: IpAddr) -> Option<SocketAddr> {
+        self.outer_peer_for_inner_ip(inner)
+    }
+
+    fn outer_family(&self, inner: IpAddr) -> Option<bool> {
+        self.outer_is_ipv6_for_inner_ip(inner)
+    }
+
+    fn revision(&self) -> u64 {
+        self.outer_route_revision()
+    }
+}
+
+/// No rendezvous runs, so no tunnel has an outer path to answer for.
+struct NoRoutes;
+
+impl OuterRoutes for NoRoutes {
+    fn outer_peer(&self, _inner: IpAddr) -> Option<SocketAddr> {
+        None
+    }
+
+    fn outer_family(&self, _inner: IpAddr) -> Option<bool> {
+        None
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+/// The tunnel's outer address for `peer`, from `routes`: only a tunnelled peer rides one.
+fn outer_endpoint_of(routes: &impl OuterRoutes, peer: IpAddr) -> Option<SocketAddr> {
+    let inner = peer.to_canonical();
+    crate::network::tunnelled_ip(inner)
+        .then(|| routes.outer_peer(inner))
+        .flatten()
+}
+
+/// Whether `peer`'s outer path uses IPv6 headers, from the family `routes` reports for its
+/// tunnel. A tunnelled IPv4 loopback whose tunnel has no connected outer path yet reserves
+/// IPv6's outer headers whenever this PC's rendezvous socket can carry them: the MTU budget
+/// and wire pacing must never assume a narrower outer path than the punched one may be.
+fn outer_ipv6_of(routes: &impl OuterRoutes, peer: IpAddr, has_ipv6_socket: bool) -> bool {
+    let outer = peer.to_canonical();
+    if outer.is_ipv6() {
         return true;
     }
-    if !crate::network::tunnelled_ip(peer) {
+    if !crate::network::tunnelled_ip(outer) {
         return false;
     }
-    let paths_ipv6 = |only_name: Option<&str>| -> Option<bool> {
-        let mut matched = false;
-        for path in &status.paths {
-            if !path.connected {
-                continue;
-            }
-            if let Some(name) = only_name
-                && path.device != name
-            {
-                continue;
-            }
-            matched = true;
-            if path
-                .peer
-                .is_some_and(|addr| addr.ip().to_canonical().is_ipv6())
-            {
-                return Some(true);
-            }
-        }
-        matched.then_some(false)
-    };
-    if let Some(name) = device_name
-        && let Some(ipv6) = paths_ipv6(Some(name))
-    {
-        return ipv6;
+    routes
+        .outer_family(outer)
+        .unwrap_or_else(|| traverse::peers::tunnel_range(outer) && has_ipv6_socket)
+}
+
+/// Whether the active rendezvous socket is IPv6/dual-stack and can carry IPv6 outer
+/// tunnels. Lock-free: safe to read on the video send path while `SERVICE` is held.
+pub(crate) fn has_ipv6_socket() -> bool {
+    HAS_IPV6_SOCKET.load(Ordering::Acquire)
+}
+
+/// The connected outer endpoint of the internet play tunnel `peer` rides behind, or None
+/// when the peer is not tunnelled or its tunnel is not connected.
+pub(crate) fn peer_outer_endpoint(peer: IpAddr) -> Option<SocketAddr> {
+    // Ordinary LAN/direct peers never touch the rendezvous service lock.
+    let inner = peer.to_canonical();
+    if !crate::network::tunnelled_ip(inner) {
+        return None;
     }
-    if let Some(ipv6) = paths_ipv6(None) {
-        return ipv6;
+    let routes = service();
+    match routes.as_ref() {
+        Some(routes) => outer_endpoint_of(routes, peer),
+        None => outer_endpoint_of(&NoRoutes, peer),
     }
-    traverse::peers::tunnel_range(peer)
-        && (has_ipv6_socket
-            || status
-                .public
-                .iter()
-                .any(|addr| addr.ip().to_canonical().is_ipv6()))
 }
 
 /// Whether `peer` (when tunnelled over loopback or shared-address mode) rides
 /// an outer Internet Play path whose punched peer uses IPv6.
 pub(crate) fn peer_outer_is_ipv6(peer: IpAddr) -> bool {
-    let canonical = peer.to_canonical();
-    if canonical.is_ipv6() {
+    // IPv6 outer headers and direct non-tunnelled peers need no rendezvous state:
+    // answer on the video send path without acquiring the global `SERVICE` lock.
+    let outer = peer.to_canonical();
+    if outer.is_ipv6() {
         return true;
     }
-    if !crate::network::tunnelled_ip(canonical) {
+    if !crate::network::tunnelled_ip(outer) {
         return false;
     }
-    let Some(service) = service() else {
-        return false;
-    };
-    let status = service.status();
-    let device_name = DEVICE_LOOPBACKS.lock().unwrap().get(&canonical).cloned();
-    outer_ipv6_from_status(
-        canonical,
-        &status,
-        device_name.as_deref(),
-        HAS_IPV6_SOCKET.load(Ordering::Acquire),
-    )
+    let has_ipv6_socket = has_ipv6_socket();
+    let routes = service();
+    match routes.as_ref() {
+        Some(routes) => outer_ipv6_of(routes, peer, has_ipv6_socket),
+        None => outer_ipv6_of(&NoRoutes, peer, has_ipv6_socket),
+    }
+}
+
+/// Revision of the rendezvous's outer routes: connect, roam, disconnect and tunnel
+/// replacement all advance it. 0 while no rendezvous runs.
+pub(crate) fn outer_route_revision() -> u64 {
+    let routes = service();
+    routes.as_ref().map_or(0, |routes| routes.revision())
 }
 
 pub fn update_mapping(change: impl FnOnce(&mut MappingStatus)) {
@@ -299,15 +333,6 @@ fn devices(h: &Shared) -> Vec<Device> {
             .into_iter()
             .map(|(id, name, secret)| Device { id, name, secret }),
     );
-    let mut loopbacks = DEVICE_LOOPBACKS.lock().unwrap();
-    loopbacks.clear();
-    for device in &devices {
-        loopbacks.insert(
-            traverse::tunnel::loopback_for(77, &device.id),
-            device.name.clone(),
-        );
-    }
-    drop(loopbacks);
     devices
 }
 
@@ -661,7 +686,6 @@ fn stop_unless_needed(h: &Shared, from_refresh: bool) -> bool {
     }
     if let Some(service) = running.take() {
         HAS_IPV6_SOCKET.store(false, Ordering::Release);
-        DEVICE_LOOPBACKS.lock().unwrap().clear();
         service.stop();
     }
     true
@@ -682,7 +706,6 @@ fn stop_service() {
         refresh.abort();
     }
     HAS_IPV6_SOCKET.store(false, Ordering::Release);
-    DEVICE_LOOPBACKS.lock().unwrap().clear();
     if let Some(service) = SERVICE.lock().unwrap().take() {
         service.stop();
     }

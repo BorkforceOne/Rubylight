@@ -723,6 +723,9 @@ fn start(
     owner
         .followers
         .set_uplink_kbps(uplink_seed(&bridge.guests, link.bps / 1000));
+    let owner_session = owner.session.upgrade();
+    let bitrate_adaptation = super::bitrate_adaptation_for(h, owner_session.as_deref());
+    bridge.set_bitrate_adaptation(bitrate_adaptation);
     let configured_kbps = h.config.read().unwrap().manual_pacing_kbps().unwrap_or(0);
     let options = TransportOptions {
         pacing: Pacing::Paced {
@@ -730,12 +733,11 @@ fn start(
             link_bps: link.bps,
             wireless: link.wireless,
         },
+        bitrate_adaptation,
         video_queue: GUEST_VIDEO_QUEUE,
         loss_permille: 0,
         ..TransportOptions::default()
     };
-    let owner_session = owner.session.upgrade();
-    bridge.set_bitrate_adaptation(super::bitrate_adaptation_for(h, owner_session.as_deref()));
     let handle = MediaHandle::spawn(
         socket,
         local,

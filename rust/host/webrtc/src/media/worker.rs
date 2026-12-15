@@ -188,6 +188,9 @@ pub(super) fn media_loop(
         let mut batch = Batch::default();
         // Cache the last reported peer address locally so steady-state sends skip `shared.peer.lock()`.
         let mut last_peer: Option<SocketAddr> = None;
+        // Last ICE media destination classified as on-link or remote (WAN), so route probing
+        // runs only when the selected path changes.
+        let mut last_destination: Option<SocketAddr> = None;
         loop {
             if shared.stop.load(Ordering::Acquire) {
                 return Ok(());
@@ -200,7 +203,6 @@ pub(super) fn media_loop(
             }) {
                 return Ok(());
             }
-            sync_pacing_bitrate(&mut queue, &shared);
             let timeout = engine.advance(Instant::now())?;
             // The frame's size first: it sets the pace its own packets are sent at.
             let frame = engine.take_frame_wire_bytes();
@@ -210,6 +212,8 @@ pub(super) fn media_loop(
             for out in engine.drain_outgoing() {
                 queue.push(out);
             }
+            sync_pacing_bitrate(&mut queue, &shared);
+            sync_bwe_pacing(&mut queue, &engine, &shared, &mut last_destination);
             if enforce_backlog(&mut queue, &shared) {
                 engine.note_pacer_backlog(Instant::now());
             }
@@ -262,6 +266,46 @@ pub(super) fn media_loop(
 /// Refresh the pacer's stream bitrate from the latest value published by the session worker.
 pub(super) fn sync_pacing_bitrate(queue: &mut SendQueue, shared: &Shared) {
     queue.set_stream_kbps(shared.stream_kbps.load(Ordering::Acquire));
+}
+
+/// Sync the pacer's BWE target and classify the selected ICE media destination as on-link or
+/// remote (WAN). Classification is keyed on the actual outbound primary-video destination, never
+/// the WebSocket signalling peer, and only reruns when that destination changes.
+pub(super) fn sync_bwe_pacing(
+    queue: &mut SendQueue,
+    engine: &Engine,
+    shared: &Shared,
+    last_destination: &mut Option<SocketAddr>,
+) {
+    queue.set_bwe_target_kbps(engine.bwe_target_kbps());
+    queue.set_bitrate_adaptation(shared.options.bitrate_adaptation);
+    sync_pacing_destination(
+        queue,
+        last_destination,
+        engine.media_destination(),
+        butterpollo_win_io::net::routed_same_link,
+    );
+}
+
+/// Apply a changed primary-video destination to the pacer. `None` clears the cached route
+/// classification (ICE handover/disconnect or before the first video RTP), so the next active
+/// path is classified from fresh traffic. The route classifier is injectable for deterministic
+/// tests.
+pub(super) fn sync_pacing_destination(
+    queue: &mut SendQueue,
+    last_destination: &mut Option<SocketAddr>,
+    destination: Option<SocketAddr>,
+    same_link: impl FnOnce(SocketAddr) -> bool,
+) {
+    if *last_destination == destination {
+        return;
+    }
+    *last_destination = destination;
+    let remote = match destination {
+        Some(address) => !same_link(address),
+        None => false,
+    };
+    queue.set_remote(remote);
 }
 
 /// The pacer fell further behind than it can ever catch up: what it holds is stale, so drop it

@@ -197,6 +197,19 @@ impl InlineSender {
                 ctx.stream_period,
             ),
         );
+        let max_batch = butterpollo_media_policy::network_pacing::recv_buf_batch_cap(
+            ctx.s.config.client_recv_buf_kib,
+            self.batch_kb * 1024,
+        );
+        let budget =
+            butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
+                wire_frame,
+                bps,
+                packet_bytes,
+                crate::video_send::peer_is_ipv6(peer.ip()),
+                max_batch,
+                ctx.stream_period,
+            );
         'blocks: loop {
             let block_started = Instant::now();
             let block_count = match next_block.next_block(&mut self.packets) {
@@ -236,19 +249,6 @@ impl InlineSender {
                     }
                     pacing_wait += wait_started.elapsed();
                 }
-                let max_batch = butterpollo_media_policy::network_pacing::recv_buf_batch_cap(
-                    ctx.s.config.client_recv_buf_kib,
-                    self.batch_kb * 1024,
-                );
-                let budget =
-                    butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
-                        wire_frame,
-                        bps,
-                        remaining[0].len(),
-                        crate::video_send::peer_is_ipv6(peer.ip()),
-                        max_batch,
-                        ctx.stream_period,
-                    );
                 let count = butterpollo_win_io::net::Batch::count(remaining, budget);
                 let send_started = Instant::now();
                 let batch_before = self.batch.drops();

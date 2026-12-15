@@ -14,6 +14,7 @@ pub type Result<T> = std::result::Result<T, Unsupported>;
 pub const TRUNCATED: Unsupported = Unsupported("header cut short");
 /// A NAL unit's new bytes, and the index in the old unit from which its
 /// bytes follow them unchanged.
+#[cfg(test)]
 pub type Replacement = (Vec<u8>, usize);
 /// One NAL unit edit whose replacement bytes live in a shared `heads` scratch
 /// buffer, so rewriting a multi-slice frame allocates no per-slice vectors.
@@ -307,6 +308,7 @@ impl Writer {
 
 /// The NAL units of an Annex B buffer, each without its start code. Zero
 /// bytes before a start code belong to it, as a NAL unit never ends in zero.
+#[cfg(test)]
 pub fn units(bytes: &[u8]) -> Vec<(usize, usize)> {
     let mut starts = Vec::new();
     let mut out = Vec::new();
@@ -415,6 +417,7 @@ pub fn splice_into(
 }
 
 /// `bytes` with the NAL units at `edits` replaced, copied once.
+#[cfg(test)]
 pub fn assemble(bytes: &[u8], edits: Vec<((usize, usize), Replacement)>) -> Vec<u8> {
     let mut output = Vec::new();
     assemble_into(bytes, edits, &mut output);
@@ -422,6 +425,7 @@ pub fn assemble(bytes: &[u8], edits: Vec<((usize, usize), Replacement)>) -> Vec<
 }
 
 /// [`assemble`] into `output`, which is cleared first and keeps its capacity.
+#[cfg(test)]
 pub fn assemble_into(
     bytes: &[u8],
     edits: Vec<((usize, usize), Replacement)>,

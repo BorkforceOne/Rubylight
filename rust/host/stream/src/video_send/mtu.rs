@@ -21,16 +21,10 @@ const OUTER_OVERHEAD_BASE: usize = 38;
 /// fragment it onward.
 const TUNNEL_MTU_BUDGET: usize = 1400;
 
-/// `packet_size` capped so a stream to a tunnelled peer fits
-/// [`TUNNEL_MTU_BUDGET`] on the outer wire: the datagram is
-/// `packet_size` + 16 (RTP) + 32 (the encryption envelope, when encrypted),
-/// then the tunnel sealing and the outer IP/UDP header. Rounded down to a
-/// multiple of 16, as Moonlight rounds its packet size. A peer that is not
-/// tunnelled (and Nightjar's 1024-byte Auto size, already under the cap)
-/// keeps its negotiated size unchanged.
 /// Whether `peer` uses IPv6 headers on the outer wire, accounting for
 /// Internet Play tunnels whose host-side socket uses an IPv4 loopback address
-/// while the punched outer path may be IPv6.
+/// while the punched outer path may be IPv6. Read from the rendezvous's
+/// read-mostly outer-route snapshot, never `HostService::status()`.
 pub(crate) fn peer_is_ipv6(peer: IpAddr) -> bool {
     crate::internet_play::peer_outer_is_ipv6(peer)
 }
@@ -53,6 +47,28 @@ pub(crate) fn tunnel_capped_packet_size_with_outer(
     packet_size.min(room & !15)
 }
 
+/// [`tunnel_capped_packet_size`] with both the tunnel's current outer family and
+/// the host rendezvous's IPv6-socket capability supplied by the caller. A tunnel
+/// that can roam from an IPv4 to an IPv6 outer path must reserve IPv6's headers
+/// from the start so the packet size never has to grow mid-session.
+pub(super) fn tunnel_capped_packet_size_for_roam(
+    packet_size: usize,
+    encrypted: bool,
+    peer: IpAddr,
+    outer_ipv6: bool,
+    host_ipv6_socket: bool,
+) -> usize {
+    if !crate::network::tunnelled_ip(peer) {
+        return packet_size;
+    }
+    tunnel_capped_packet_size_with_outer(
+        packet_size,
+        encrypted,
+        peer,
+        outer_ipv6 || host_ipv6_socket,
+    )
+}
+
 /// `packet_size` capped so a stream to a tunnelled peer fits
 /// [`TUNNEL_MTU_BUDGET`] on the outer wire: the datagram is
 /// `packet_size` + 16 (RTP) + 32 (the encryption envelope, when encrypted),
@@ -60,16 +76,24 @@ pub(crate) fn tunnel_capped_packet_size_with_outer(
 /// multiple of 16, as Moonlight rounds its packet size. A peer that is not
 /// tunnelled (and Nightjar's 1024-byte Auto size, already under the cap)
 /// keeps its negotiated size unchanged.
+///
+/// When this PC's rendezvous socket can carry IPv6 tunnels, the cap always
+/// reserves IPv6's outer headers even while the tunnel is currently connected
+/// over IPv4: an IPv4-to-IPv6 roam must never push a packet past the budget.
 pub(crate) fn tunnel_capped_packet_size(
     packet_size: usize,
     encrypted: bool,
     peer: IpAddr,
 ) -> usize {
-    tunnel_capped_packet_size_with_outer(
+    if !crate::network::tunnelled_ip(peer) {
+        return packet_size;
+    }
+    tunnel_capped_packet_size_for_roam(
         packet_size,
         encrypted,
         peer,
         crate::internet_play::peer_outer_is_ipv6(peer),
+        crate::internet_play::has_ipv6_socket(),
     )
 }
 
@@ -153,6 +177,51 @@ pub(crate) fn check_route_mtu(s: &Session, packet_size: usize, mtu: Option<u32>)
             "network_mtu",
             mtu_warning(mtu, packet_size),
             butterpollo_session::session::EVENT_PERIOD,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An IPv4 tunnel path that can roam to an IPv6 outer path must reserve
+    /// IPv6's 48-byte outer header from packetizer construction, for both
+    /// encrypted and unencrypted streams.
+    #[test]
+    fn an_ipv4_tunnel_with_an_ipv6_socket_reserves_ipv6_roam_headroom() {
+        let tunnel: IpAddr = "127.78.1.2".parse().unwrap();
+        for encrypted in [false, true] {
+            let envelope = if encrypted { 32 } else { 0 };
+            let ipv4_cap =
+                tunnel_capped_packet_size_for_roam(1392, encrypted, tunnel, false, false);
+            let roam_cap = tunnel_capped_packet_size_for_roam(1392, encrypted, tunnel, false, true);
+            let ipv6_cap = tunnel_capped_packet_size_with_outer(1392, encrypted, tunnel, true);
+            assert_eq!(roam_cap, ipv6_cap, "encrypted={encrypted}");
+            assert_eq!(
+                roam_cap,
+                if encrypted { 1264 } else { 1296 },
+                "encrypted={encrypted}"
+            );
+            assert!(
+                roam_cap + 16 + envelope + TUNNEL_OVERHEAD + 48 <= TUNNEL_MTU_BUDGET,
+                "encrypted={encrypted}: {roam_cap} must keep IPv6 headroom"
+            );
+            assert!(
+                ipv4_cap >= roam_cap,
+                "encrypted={encrypted}: IPv4 cap {ipv4_cap} vs roam cap {roam_cap}"
+            );
+            // The old IPv4-only cap would exceed 1400 after an IPv6 roam.
+            assert!(
+                ipv4_cap + 16 + envelope + TUNNEL_OVERHEAD + 48 > TUNNEL_MTU_BUDGET,
+                "encrypted={encrypted}: IPv4 cap {ipv4_cap} must not fit an IPv6 roam"
+            );
+        }
+        // A LAN peer keeps its negotiated packet size regardless of the capability.
+        let lan: IpAddr = "192.168.1.50".parse().unwrap();
+        assert_eq!(
+            tunnel_capped_packet_size_for_roam(1392, true, lan, false, true),
+            1392
         );
     }
 }

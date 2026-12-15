@@ -154,6 +154,10 @@ pub struct Engine {
     closed: bool,
     /// Since when the ICE path has been down, while it is (mirrored from `ice`).
     pub(super) disconnected_since: Option<Instant>,
+    /// Remote address of the latest primary-video RTP transmission on the active ICE path;
+    /// classifies whether media is on-link or WAN for pacing. Cleared on ICE handover/disconnect
+    /// so the next path is classified from its first video packet, never from control traffic.
+    media_destination: Option<SocketAddr>,
     ice: IceRestartState,
     bwe: WebRtcBwe,
     /// RTP timestamp and accumulated wire bytes of the video frame currently being emitted in `poll`.
@@ -216,6 +220,7 @@ impl Engine {
             connected: false,
             closed: false,
             disconnected_since: None,
+            media_destination: None,
             ice: IceRestartState::default(),
             bwe: WebRtcBwe::new(negotiated_video_kbps),
             emitting_rtp_ts: None,
@@ -247,6 +252,16 @@ impl Engine {
         std::mem::take(&mut self.frame_wire_bytes)
     }
 
+    /// Current bounded video bitrate target (kbps) from the TWCC BWE controller.
+    pub fn bwe_target_kbps(&self) -> u32 {
+        self.bwe.target_kbps()
+    }
+
+    /// Remote address of the selected ICE media path, once outbound media has used it.
+    pub fn media_destination(&self) -> Option<SocketAddr> {
+        self.media_destination
+    }
+
     /// Datagrams dropped as not the peer's, and ones str0m refused, since the start.
     pub fn dropped_datagrams(&self) -> (u64, u64) {
         (self.rejected, self.failed)
@@ -260,6 +275,11 @@ impl Engine {
     #[cfg(test)]
     pub fn take_outgoing(&mut self) -> Vec<Outgoing> {
         self.drain_outgoing().collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn inject_transmit(&mut self, destination: SocketAddr, data: Vec<u8>) {
+        self.on_transmit(destination, data);
     }
 
     pub fn take_events(&mut self) -> Vec<TransportEvent> {
@@ -482,38 +502,47 @@ impl Engine {
                 Output::Timeout(at) => return Ok(at.max(now)),
                 Output::Transmit(t) => {
                     let data: Vec<u8> = t.contents.into();
-                    // Only primary video (`VIDEO_PT`) waits for the pacer; audio (`AUDIO_PT`) and
-                    // RTX retransmissions (`VIDEO_RTX_PT`) go unpaced so NACK recovery leaves
-                    // immediately and survives `drop_paced()`. The payload type sits in the clear.
-                    let rtp_pt = is_media_rtp(&data).then(|| data[1] & 0x7f);
-                    let paced = rtp_pt == Some(VIDEO_PT);
-                    // Track per-frame wire size on primary video RTP only (`VIDEO_PT`), never
-                    // RTX retransmissions whose timestamps belong to older retransmitted frames.
-                    if paced {
-                        let ts = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-                        let wire = data.len()
-                            + network_pacing::overhead(t.destination.ip().to_canonical().is_ipv6());
-                        if self.emitting_rtp_ts == Some(ts) {
-                            self.emitting_frame_bytes += wire;
-                        } else {
-                            self.emitting_rtp_ts = Some(ts);
-                            self.emitting_frame_bytes = wire;
-                        }
-                        self.frame_wire_bytes =
-                            self.frame_wire_bytes.max(self.emitting_frame_bytes);
-                        if data[1] & 0x80 != 0 {
-                            self.emitting_rtp_ts = None;
-                        }
-                    }
-                    self.outgoing.push_back(Outgoing {
-                        destination: t.destination,
-                        data,
-                        paced,
-                    });
+                    self.on_transmit(t.destination, data);
                 }
                 Output::Event(event) => self.on_event(now, event),
             }
         }
+    }
+
+    /// Stage one datagram str0m wants to send, classifying the primary-video RTP that carries
+    /// the active media path and pacing it. STUN, DTLS, RTCP, audio and RTX control traffic never
+    /// reclassify the path because they may be addressed to a different ICE candidate.
+    fn on_transmit(&mut self, destination: SocketAddr, data: Vec<u8>) {
+        // Only primary video (`VIDEO_PT`) waits for the pacer; audio (`AUDIO_PT`) and
+        // RTX retransmissions (`VIDEO_RTX_PT`) go unpaced so NACK recovery leaves
+        // immediately and survives `drop_paced()`. The payload type sits in the clear.
+        let rtp_pt = is_media_rtp(&data).then(|| data[1] & 0x7f);
+        let paced = rtp_pt == Some(VIDEO_PT);
+        if paced {
+            if self.connected && self.disconnected_since.is_none() {
+                self.media_destination = Some(destination);
+            }
+            // Track per-frame wire size on primary video RTP only (`VIDEO_PT`), never
+            // RTX retransmissions whose timestamps belong to older retransmitted frames.
+            let ts = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+            let wire =
+                data.len() + network_pacing::overhead(destination.ip().to_canonical().is_ipv6());
+            if self.emitting_rtp_ts == Some(ts) {
+                self.emitting_frame_bytes += wire;
+            } else {
+                self.emitting_rtp_ts = Some(ts);
+                self.emitting_frame_bytes = wire;
+            }
+            self.frame_wire_bytes = self.frame_wire_bytes.max(self.emitting_frame_bytes);
+            if data[1] & 0x80 != 0 {
+                self.emitting_rtp_ts = None;
+            }
+        }
+        self.outgoing.push_back(Outgoing {
+            destination,
+            data,
+            paced,
+        });
     }
 
     pub(super) fn on_event(&mut self, now: Instant, event: Event) {
@@ -531,10 +560,15 @@ impl Engine {
                     // it, Disconnected is an outage and Checking is ICE searching for a new pair
                     // (a handover): the path is down until a pair is back.
                     IceConnectionState::Disconnected | IceConnectionState::Checking => {
-                        if self.connected && self.ice.on_disconnected(now) {
-                            tracing::warn!("webrtc: the ICE path is down");
-                            self.disconnected_since = self.ice.disconnected_since();
-                            self.events.push(TransportEvent::Disconnected);
+                        if self.connected {
+                            // Any handover or outage invalidates the cached pacing destination;
+                            // the first primary video RTP on the new path reclassifies it.
+                            self.media_destination = None;
+                            if self.ice.on_disconnected(now) {
+                                tracing::warn!("webrtc: the ICE path is down");
+                                self.disconnected_since = self.ice.disconnected_since();
+                                self.events.push(TransportEvent::Disconnected);
+                            }
                         }
                     }
                     IceConnectionState::Connected | IceConnectionState::Completed
@@ -543,6 +577,7 @@ impl Engine {
                         self.pending_ice_restart = None;
                         self.pending_ice_restart_since = None;
                         self.disconnected_since = None;
+                        self.media_destination = None;
                         self.bwe.on_ice_reconnected();
                         tracing::info!("webrtc: the ICE path is back");
                         self.events.push(TransportEvent::Reconnected);
