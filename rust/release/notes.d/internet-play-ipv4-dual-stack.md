@@ -1,0 +1,1 @@
+- **Internet Play over IPv4-only networks.** Fixed a dual-stack rendezvous regression from 7.8.6 where IPv4 datagrams and STUN answers could be dropped on IPv4-only networks (such as phone hotspots and carrier-grade NAT). Thanks to **Jason Tsorlinis** (@jtsorlinis, #286).
