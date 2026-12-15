@@ -74,6 +74,7 @@ fn join_ask<'a>() -> JoinAsk<'a> {
         display_mode: "per_client",
         identity: "b",
         claim_live: false,
+        guest: false,
     }
 }
 fn joined_game(display: Option<&str>) -> Option<JoinedGame<'_>> {
@@ -139,7 +140,7 @@ fn a_second_screen_on_physical_displays_shows_another_monitor() {
 }
 
 #[test]
-fn a_plain_second_stream_keeps_its_own_display_while_explicit_desktop_join_shares() {
+fn a_second_paired_device_on_desktop_gets_its_own_display_while_guest_joins_share() {
     let plain = JoinAsk {
         resumes: false,
         ..join_ask()
@@ -159,14 +160,21 @@ fn a_plain_second_stream_keeps_its_own_display_while_explicit_desktop_join_share
         ..join_ask()
     };
     assert_eq!(joined_display(&returning_plain, desktop()), None);
-    // Explicitly joining Desktop (`/resume`, guest join, or Stream here too) shares its display.
-    assert_eq!(joined_display(&join_ask(), desktop()).as_deref(), Some("a"));
+    // Stream here too / `/resume` of Desktop by another paired device under `per_client`
+    // creates that device's own virtual display instead of mirroring the first (#297).
+    assert_eq!(joined_display(&join_ask(), desktop()), None);
     let returning = JoinAsk {
         client: "a",
         identity: "a",
         ..join_ask()
     };
-    assert_eq!(joined_display(&returning, desktop()).as_deref(), Some("a"));
+    assert_eq!(joined_display(&returning, desktop()), None);
+    // An admitted guest joining Desktop shares the owner's virtual display.
+    let guest = JoinAsk {
+        guest: true,
+        ..join_ask()
+    };
+    assert_eq!(joined_display(&guest, desktop()).as_deref(), Some("a"));
 }
 
 #[test]

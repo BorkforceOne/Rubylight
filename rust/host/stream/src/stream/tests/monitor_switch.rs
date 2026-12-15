@@ -69,3 +69,64 @@ fn capture_key_switch_scope_isolates_independent_owners_and_disallowed_roles() {
     assert_ne!(owner_a, owner_b);
     assert_ne!(owner_a, base);
 }
+
+#[test]
+fn switch_scope_shares_capture_across_streams_on_same_virtual_display_and_isolates_separate_ones() {
+    let f = crate::state::test_support::Fixture::new();
+    let config = Config::default();
+
+    let mut client_a = f.client(u32::MAX);
+    client_a.uuid = "device-a".into();
+    let session_a = f.session(client_a, Role::Stream);
+
+    let mut client_b = f.client(u32::MAX);
+    client_b.uuid = "device-b".into();
+    let session_b = f.session(client_b, Role::Stream);
+
+    // Non-guest stream joining device-a's virtual display (e.g. Stream here too on a game)
+    // shares device-a's switch_scope so both share one idd-push capture worker.
+    let owner_vd =
+        crate::display_session::test_support::retained_on(&f.host, &config, "device-a", false);
+    let joined_vd =
+        crate::display_session::test_support::retained_on(&f.host, &config, "device-a", true);
+    assert_eq!(
+        Media::switch_scope(&f.host, &session_a, &config, &owner_vd).as_deref(),
+        Some("device-a")
+    );
+    assert_eq!(
+        Media::switch_scope(&f.host, &session_b, &config, &joined_vd).as_deref(),
+        Some("device-a")
+    );
+
+    // Shared virtual display mode: both devices share the shared GUID's capture scope.
+    let shared_a =
+        crate::display_session::test_support::retained_on(&f.host, &config, "shared-guid", false);
+    let shared_b =
+        crate::display_session::test_support::retained_on(&f.host, &config, "shared-guid", false);
+    assert_eq!(
+        Media::switch_scope(&f.host, &session_a, &config, &shared_a),
+        Media::switch_scope(&f.host, &session_b, &config, &shared_b)
+    );
+
+    // Separate per-client virtual displays (e.g. two Desktop streams) stay isolated.
+    let own_b =
+        crate::display_session::test_support::retained_on(&f.host, &config, "device-b", false);
+    assert_ne!(
+        Media::switch_scope(&f.host, &session_a, &config, &owner_vd),
+        Media::switch_scope(&f.host, &session_b, &config, &own_b)
+    );
+
+    // Independent physical display streams remain isolated by client UUID.
+    let phys_a =
+        crate::display_session::test_support::retained_output(&f.host, &config, r"\\.\DISPLAY1");
+    let phys_b =
+        crate::display_session::test_support::retained_output(&f.host, &config, r"\\.\DISPLAY1");
+    assert_eq!(
+        Media::switch_scope(&f.host, &session_a, &config, &phys_a).as_deref(),
+        Some("device-a")
+    );
+    assert_eq!(
+        Media::switch_scope(&f.host, &session_b, &config, &phys_b).as_deref(),
+        Some("device-b")
+    );
+}

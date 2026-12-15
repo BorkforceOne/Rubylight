@@ -15,6 +15,7 @@ fn join_ask<'a>() -> JoinAsk<'a> {
         identity: "b",
         claim_live: false,
         second_screen: false,
+        guest: false,
     }
 }
 
@@ -178,11 +179,25 @@ fn roam_continue_here_and_multiclient_join_rules() {
         ),
         None
     );
-    // Explicitly joining Desktop shares the running Desktop's virtual display,
-    // while a plain non-resuming stream of Desktop keeps a display of its own.
+    // Under per_client, another paired device streaming Desktop (even via Stream
+    // here too / `/resume`) gets its own virtual display, while an admitted guest
+    // joining Desktop mirrors the owner's virtual display (#297).
     assert_eq!(
         joined_display(
             &join_ask(),
+            Some(JoinedGame {
+                desktop: true,
+                ..joined_game(Some("a")).unwrap()
+            })
+        ),
+        None
+    );
+    assert_eq!(
+        joined_display(
+            &JoinAsk {
+                guest: true,
+                ..join_ask()
+            },
             Some(JoinedGame {
                 desktop: true,
                 ..joined_game(Some("a")).unwrap()

@@ -540,6 +540,14 @@ impl Ready {
         display_shows_game(self.identity.as_deref(), game)
     }
 
+    pub fn display_identity(&self) -> Option<&str> {
+        self.identity.as_deref()
+    }
+
+    pub fn is_joined(&self) -> bool {
+        self.joined
+    }
+
     pub fn output(&self) -> String {
         self.target.current().0
     }

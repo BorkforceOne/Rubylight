@@ -243,7 +243,7 @@ impl SessionThread<'_> {
                     fresh
                 }
             };
-            let is_owner = s.launch.guest().is_none();
+            let is_owner = s.launch.guest().is_none() && !prepared.is_joined();
             prepared.bind_monitor_override(shared, is_owner);
             if is_owner {
                 let mut targets = h.monitor_targets.lock().unwrap();

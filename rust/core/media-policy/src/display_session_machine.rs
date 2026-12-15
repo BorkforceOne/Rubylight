@@ -68,6 +68,9 @@ pub struct JoinAsk<'a> {
     pub claim_live: bool,
     /// Whether `client` is a device's second screen (Dual screen mode).
     pub second_screen: bool,
+    /// Whether this stream joined as a guest of the device playing (`guest_join`
+    /// or an invite link). Guests mirror the owner's display even for Desktop.
+    pub guest: bool,
 }
 
 /// What deciding on a join needs of the running game ([`joined_display`]).
@@ -83,12 +86,15 @@ pub struct JoinedGame<'a> {
 
 /// The identity of the display a stream shares because it asked for the running
 /// game: that game's, where it is. Asked for means `/resume`, a guest join, or a
-/// launch joining the same running app (including Desktop): a plain non-resuming
-/// stream has a display of its own. A device coming back to the display a game is
-/// on needs no asking: its display can only be live if others stream it. Only under
-/// `per_client` with the device's own identity: elsewhere its identity already says
-/// which display it shares. Never for a device's second screen (Dual screen mode): it
-/// resumes the game its first screen plays, and is there to show a second display.
+/// launch joining the same running game: a plain non-resuming stream has a display
+/// of its own. For Desktop under `per_client`, only guest joins share the owner's
+/// virtual display; another paired device gets its own virtual display at its own
+/// mode (use `virtual_display_mode = shared` to mirror Desktop across own devices).
+/// A device coming back to the display a game is on needs no asking: its display
+/// can only be live if others stream it. Only under `per_client` with the device's
+/// own identity: elsewhere its identity already says which display it shares. Never
+/// for a device's second screen (Dual screen mode): it resumes the game its first
+/// screen plays, and is there to show a second display.
 pub fn joined_display(ask: &JoinAsk<'_>, game: Option<JoinedGame<'_>>) -> Option<String> {
     if ask.role != SessionRole::Stream
         || !ask.virtual_mode
@@ -102,7 +108,7 @@ pub fn joined_display(ask: &JoinAsk<'_>, game: Option<JoinedGame<'_>>) -> Option
     let game = game?;
     let display = game.display?;
     (!game.background
-        && (!game.desktop || ask.resumes)
+        && (!game.desktop || ask.guest)
         && ask.launched == Some(game.id)
         && (ask.resumes || display == ask.identity))
         .then(|| display.to_owned())

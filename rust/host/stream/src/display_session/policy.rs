@@ -98,6 +98,8 @@ pub(super) struct JoinAsk<'a> {
     /// A press of Continue here is under way: the game's display goes with the
     /// previous owner, and the device that pressed has none yet.
     pub(super) claim_live: bool,
+    /// Whether this stream joined as a guest of the device playing.
+    pub(super) guest: bool,
 }
 
 /// The identity of the display a stream shares because it asked for the running game.
@@ -112,6 +114,7 @@ pub(super) fn joined_display(ask: &JoinAsk<'_>, game: Option<JoinedGame<'_>>) ->
         identity: ask.identity,
         claim_live: ask.claim_live,
         second_screen: is_second_screen(ask.client),
+        guest: ask.guest,
     };
     machine::joined_display(&pure_ask, game)
 }
@@ -170,6 +173,7 @@ pub(super) fn asked_game_display(
         display_mode,
         identity,
         claim_live: h.claim_live(),
+        guest: launch.guest().is_some(),
     };
     joined_display(
         &ask,

@@ -1194,7 +1194,7 @@ mod tests {
     }
 
     #[test]
-    fn joining_running_game_or_desktop_shares_per_client_virtual_display() {
+    fn joining_running_game_shares_display_while_non_guest_desktop_gets_own_display() {
         let resumes = should_resume_game_display(
             false,
             Role::Stream,
@@ -1215,6 +1215,7 @@ mod tests {
             identity: "device-2",
             claim_live: false,
             second_screen: false,
+            guest: false,
         };
         let running_game = JoinedGame {
             id: 7,
@@ -1226,12 +1227,17 @@ mod tests {
             desktop: true,
             ..running_game
         };
+        // Joining a running game mirrors the game's display (nightjar#292).
         assert_eq!(
             joined_display(&ask, Some(running_game)).as_deref(),
             Some("device-1")
         );
+        // Another paired device streaming Desktop under per_client gets its own virtual display (#297).
+        assert_eq!(joined_display(&ask, Some(running_desktop)), None);
+        // An admitted guest joining Desktop still mirrors the owner's virtual display.
+        let guest_ask = JoinAsk { guest: true, ..ask };
         assert_eq!(
-            joined_display(&ask, Some(running_desktop)).as_deref(),
+            joined_display(&guest_ask, Some(running_desktop)).as_deref(),
             Some("device-1")
         );
     }

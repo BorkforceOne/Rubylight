@@ -1018,7 +1018,13 @@ impl Media {
             && !prepared.is_game_window()
             && !butterpollo_session::background::enabled(c))
         .then(|| {
-            if s.launch.guest().is_some() {
+            // Virtual displays are keyed by their lease identity so streams sharing one
+            // virtual display (shared mode, Stream here too on a running game, or guests)
+            // share one capture worker and direct driver frame push instead of colliding on
+            // the exclusive frame ring, while independent per-client displays stay isolated.
+            if let Some(identity) = prepared.display_identity() {
+                identity.to_owned()
+            } else if s.launch.guest().is_some() {
                 h.current_app
                     .lock()
                     .unwrap()
