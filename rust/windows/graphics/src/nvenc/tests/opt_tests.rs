@@ -79,7 +79,8 @@ fn async_output_event_resets_on_reuse_and_avoids_lock_busy_spin() -> Result<()> 
     event.set()?;
     assert!(event.is_set());
     state(|d| d.lock_busy = 1);
-    encoder.collect()?;
+    assert!(encoder.poll()?.is_empty());
+    assert!(encoder.output_held);
     assert_eq!(encoder.pending.len(), 1);
     assert!(
         encoder.async_output_event().is_none(),
@@ -88,6 +89,7 @@ fn async_output_event_resets_on_reuse_and_avoids_lock_busy_spin() -> Result<()> 
 
     let frames = encoder.poll()?;
     assert_eq!(frames.len(), 1);
+    assert!(!encoder.output_held);
     assert!(encoder.async_output_event().is_none());
 
     // Reusing the same slot must reset its manual-reset event before encode.

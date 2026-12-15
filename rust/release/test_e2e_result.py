@@ -1,6 +1,6 @@
 import json, pathlib, subprocess, sys, tempfile, unittest
 from unittest.mock import patch
-from e2e_result import active_clients, evaluate, host_frames, not_in_front, strip_behind
+from e2e_result import active_clients, completed_motion_log, evaluate, host_frames, not_in_front, strip_behind
 
 
 GOOD = '''RESULT frames=1800 decoded_frames=1800 audio_packets=6000 failures=0
@@ -30,6 +30,25 @@ PICTURE_AGE samples=1621 mean_ms=12.000 p50_ms=11.000 p95_ms=18.000 p99_ms=22.00
 
 
 class ReleaseMeasurements(unittest.TestCase):
+    def test_virtual_display_focus_is_checked_through_receiver_exit(self):
+        taken = 'MOTION stage=foreground taken=true\n'
+        lost = 'MOTION stage=foreground taken=false holder=other.exe\n'
+        for during_stream in (True, False):
+            with self.subTest(during_stream=during_stream), tempfile.TemporaryDirectory() as tmp:
+                case = pathlib.Path(tmp)
+                (case / 'receiver').mkdir()
+                log = case / 'motion.log'
+                log.write_text(taken)
+                self.assertIsNone(completed_motion_log(case))
+                if during_stream:
+                    log.write_text(taken + lost)
+                (case / 'receiver' / 'moonlight-interop.log').touch()
+                observed = completed_motion_log(case)
+                log.write_text(taken + lost)
+                self.assertEqual(bool(strip_behind(observed)), during_stream)
+                self.assertEqual((case / 'motion-stream.log').read_text(), taken + (lost if during_stream else ''))
+                self.assertIn('other.exe', strip_behind(log.read_text()))
+
     def test_source_refresh_query_uses_the_current_windows_mode_without_setting_it(self):
         from e2e_result import display_refresh
         def query(name, current, pointer):

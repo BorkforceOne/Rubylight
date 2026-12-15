@@ -22,6 +22,7 @@ fn an_oversize_scene_cut_alone_in_flight_is_encoded_again_as_a_keyframe() -> Res
     assert_eq!(output[0].bytes, 2u64.to_le_bytes());
     assert_eq!(output[0].presentation, Some(presentation));
     assert_eq!(encoder.reencoded_cuts, 1);
+    assert!(!encoder.output_held);
     assert_eq!(encoder.next, 3);
     // A cut with a later frame in flight is sent: that frame references it.
     encoder.submit(slot, None, false, Instant::now())?;
@@ -55,8 +56,10 @@ fn a_reencoded_scene_cut_has_its_own_completion_deadline() -> Result<()> {
     // Its keyframe is not ready at the first lock; that is no timeout.
     state(|d| d.keyframe_busy = 1);
     assert!(encoder.poll()?.is_empty());
+    assert!(encoder.output_held);
     assert_eq!(encoder.pending.len(), 1);
     let output = encoder.poll()?;
+    assert!(!encoder.output_held);
     assert!(output[0].idr && output[0].reencoded);
     // Its encode time still counts from the first submission.
     assert!(output[0].latency.unwrap() >= slow);
@@ -79,6 +82,7 @@ fn a_failed_scene_cut_reencode_sends_the_inter_frame_and_says_so() -> Result<()>
     assert!(!output[0].idr && !output[0].reencoded);
     assert!(encoder.reencode_failure.take().is_some());
     assert_eq!(encoder.reencoded_cuts, 0);
+    assert!(!encoder.output_held);
     // The rejected keyframe left nothing mapped, and the next frame is one.
     state(|d| {
         assert!(d.mapped.is_empty());

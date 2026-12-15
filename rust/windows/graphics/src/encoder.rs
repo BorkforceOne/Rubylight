@@ -343,6 +343,14 @@ impl Encoder {
             Self::Pyrowave(e) => e.output_event(),
         }
     }
+    /// An empty poll consumed output and needs another wake or a lock retry.
+    pub fn output_held(&self) -> bool {
+        match self {
+            Self::Amf(e) => e.output_held(),
+            Self::Nvenc(e) => e.output_held(),
+            _ => false,
+        }
+    }
     /// A poll can wait in the driver: AMF's output thread owns QueryOutput,
     /// and the others return at once.
     pub fn poll_blocks(&self) -> bool {

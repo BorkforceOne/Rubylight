@@ -303,6 +303,10 @@ pub(super) trait EncoderOutput {
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         None
     }
+    /// An empty poll made progress and needs another output wake.
+    fn output_held(&self) -> bool {
+        false
+    }
     /// A poll can wait in the driver.
     fn poll_blocks(&self) -> bool {
         true
@@ -334,6 +338,9 @@ impl EncoderOutput for Encoder {
     }
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         self.output_event()
+    }
+    fn output_held(&self) -> bool {
+        self.output_held()
     }
     fn poll_blocks(&self) -> bool {
         self.poll_blocks()

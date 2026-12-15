@@ -565,6 +565,9 @@ impl Encoder {
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
         self.finish_poll(true)
     }
+    pub(crate) fn output_held(&self) -> bool {
+        self.session.output_held
+    }
     fn finish_poll(&mut self, collect: bool) -> Result<Vec<Encoded>> {
         if let Some(converter) = self.compute.as_deref_mut() {
             converter.release_completed();

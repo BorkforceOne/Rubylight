@@ -48,7 +48,8 @@ struct Pool {
     submit: Mutex<()>,
     lock: Mutex<PoolState>,
     wake: Condvar,
-    /// Background workers still executing the active job. Stored on `&'static Pool`
+    /// Outstanding worker slots, including unclaimed slots until the caller
+    /// closes the job to new claims. Stored on `&'static Pool`
     /// (never on the caller's stack `Job`) so the last worker can safely acquire
     /// `done_lock` and notify `done_cvar` after decrementing `remaining` to 0.
     remaining: AtomicUsize,
@@ -205,7 +206,19 @@ impl Pool {
         // Calling thread executes chunks alongside workers.
         run_job(&job);
 
-        // Wait for all workers to finish before clearing `state.job` and dropping `job`.
+        // All chunks have been taken. Close the job under the same lock used
+        // by workers to claim it. Sleeping workers no longer have to wake just
+        // to discover there is nothing left to do. Anyone who already copied
+        // the stack pointer still owns a slot and must finish before we return.
+        let unclaimed = {
+            let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            state.job = std::ptr::null();
+            std::mem::take(&mut state.to_claim)
+        };
+        if unclaimed != 0 {
+            self.remaining.fetch_sub(unclaimed, Ordering::AcqRel);
+        }
+
         // Brief spin avoids a kernel park when workers finish within a few microseconds.
         let mut spins = 0u32;
         while self.remaining.load(Ordering::Acquire) != 0 {
@@ -225,12 +238,6 @@ impl Pool {
                 }
                 break;
             }
-        }
-
-        {
-            let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-            state.job = std::ptr::null();
-            state.to_claim = 0;
         }
 
         let panicked = job.panicked.load(Ordering::Acquire);
@@ -388,6 +395,29 @@ mod tests {
             });
             assert_eq!(sum.load(Ordering::Relaxed), count * (count + 1) / 2);
         }
+    }
+
+    #[test]
+    fn finished_chunks_do_not_wait_for_workers_that_have_not_started() {
+        let pool: &'static Pool = Box::leak(Box::new(Pool::with_target(1)));
+        let (done, completion) = std::sync::mpsc::channel();
+        let caller = thread::spawn(move || {
+            let hits = [AtomicUsize::new(0), AtomicUsize::new(0)];
+            pool.for_each_with(1, 2, |i| {
+                hits[i].fetch_add(1, Ordering::Relaxed);
+            });
+            done.send(hits.map(AtomicUsize::into_inner)).unwrap();
+        });
+        // Delay the worker until the caller should be done. Start it even on
+        // timeout so a regression fails the test without stranding the caller.
+        let result = completion.recv_timeout(Duration::from_secs(2));
+        let worker = thread::spawn(move || pool.worker_loop());
+        caller.join().unwrap();
+        let claims = pool.worker_claims.load(Ordering::Relaxed);
+        pool.shutdown_for_test();
+        worker.join().unwrap();
+        assert_eq!(result.unwrap(), [1, 1]);
+        assert_eq!(claims, 0);
     }
 
     #[test]

@@ -25,13 +25,13 @@ impl Session {
     /// after this frame was armed; a set event whose frame is not written is
     /// therefore reset, so it never ends every wait at once.
     pub(super) fn arm_output(&self, event: &crate::timing::Signal) -> Result<bool> {
-        let (Some(d3d12), Some(signal)) = (
-            &self.d3d12,
-            self.pending.front().and_then(|pending| pending.signal),
-        ) else {
+        let (Some(d3d12), Some(pending)) = (&self.d3d12, self.pending.front()) else {
             return Ok(false);
         };
-        if !self.ready.is_empty() {
+        let Some(signal) = pending.signal else {
+            return Ok(false);
+        };
+        if !self.ready.is_empty() || self.slots[pending.slot].signaled {
             return Ok(false);
         }
         // A removed device fails the read; the next collect reports it.
@@ -130,6 +130,9 @@ impl Session {
             if status == _NVENCSTATUS_NV_ENC_ERR_LOCK_BUSY
                 || status == _NVENCSTATUS_NV_ENC_ERR_NEED_MORE_INPUT
             {
+                // A D3D12 lock is attempted only after the output fence passed.
+                // Re-arming that value would wake every wait immediately.
+                slot.signaled |= pending.signal.is_some();
                 if pending.submitted.elapsed() > COMPLETION_TIMEOUT {
                     bail!("NVENC output lock timed out");
                 }
@@ -508,6 +511,9 @@ impl Session {
         let (index, signal) = (pending.slot, pending.signal);
         let millis = timeout.as_millis().clamp(1, u32::MAX as u128) as u32;
         if let (Some(d3d12), Some(signal)) = (&self.d3d12, signal) {
+            if self.slots[index].signaled {
+                return Ok(drain::DrainWait::Unavailable);
+            }
             // A removed device fails the read; the next collect reports it.
             let Ok(completed) = d3d12.fence.completed() else {
                 return Ok(drain::DrainWait::Unavailable);
@@ -568,7 +574,16 @@ impl Session {
         Ok(drain::DrainWait::Waited)
     }
     pub(super) fn poll(&mut self) -> Result<Vec<Encoded>> {
+        let cuts = self.reencoded_cuts;
         self.collect()?;
+        // A replacement has its own completion. Count the resubmission once,
+        // so an unrelated empty wake cannot keep rearming a stale event.
+        self.output_held = self.ready.is_empty()
+            && (self.reencoded_cuts != cuts
+                || self
+                    .pending
+                    .front()
+                    .is_some_and(|p| self.slots[p.slot].signaled));
         Ok(self.ready.drain(..).collect())
     }
 }

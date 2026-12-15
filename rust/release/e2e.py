@@ -62,7 +62,7 @@ import argparse, json, os, pathlib, re, shutil, subprocess, sys, time
 import xml.etree.ElementTree as ET
 import requests
 import demo_content
-from e2e_result import evaluate, host_frames, not_in_front, strip_behind, virtual_display_refresh_hz
+from e2e_result import completed_motion_log, evaluate, host_frames, not_in_front, strip_behind, virtual_display_refresh_hz
 from e2e_host import installed_idle, prepare, receiver_environment, window_source_size
 from gpu_hang import EXIT_GPU_HANG, Guard, hang_result
 from machine_load import load_since, snapshot
@@ -338,6 +338,7 @@ stream_load = None
 player = content = None
 window_source = None
 elevated_host = False
+stream_motion = None
 try:
     fixture_seconds = str(int(args.seconds) + (MOTION_SCRIPT_EXTRA if args.motion_script else 90))
     motion_rate = args.motion_script or (int(fps) if at_rate else int(fps) * 2)
@@ -446,6 +447,8 @@ try:
             vdd_output = _virtual_display_output(log.read_bytes()[log_offset:].decode(errors='replace'))
             if vdd_output and vdd_output in _active_displays():
                 motion = spawn([str(motion_probe), vdd_output, fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
+        if virtual_display and at_rate and motion is not None and stream_motion is None:
+            stream_motion = completed_motion_log(case)
         if player and not player.started:
             if demo_content.stream_starts(log.read_text(errors='replace')) > opened:
                 player.resume()
@@ -525,7 +528,8 @@ result = evaluate(client, rc, args.codec, args.mode, args.vrr, recovery=args.rec
                   virtual_display_refresh=vdd_refresh if virtual_display else None)
 result = dict(case=name, **result, machine_load=stream_load, quiet_wait=quiet_wait, **audio_sink)
 if at_rate:
-    motion_log = (case / 'motion.log').read_text(errors='replace')
+    # Keep the full log as the conservative fallback if no exit was observed.
+    motion_log = stream_motion if stream_motion is not None else (case / 'motion.log').read_text(errors='replace')
     behind = not_in_front(motion_log, 'repainter', 'the repainted window') if args.strip_behind else strip_behind(motion_log)
     if args.strip_behind or args.beside:
         result['repainted'] = args.strip_behind or f'beside:{args.beside}'

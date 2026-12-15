@@ -1052,7 +1052,12 @@ fn wait_for_capture_or_recovery<T, E: EncoderOutput>(
                     Some(_) => {
                         let poll_tick = Instant::now();
                         let output = recovery.collect(encoder, &s.launch.warnings, Instant::now)?;
-                        let idle = output.is_empty();
+                        // A joined slice, a scene-cut replacement or a busy
+                        // NVENC lock can consume a wake without yielding bytes.
+                        // Resume the encoder's event or timed poll even when
+                        // the desktop stays still for the rest of this period.
+                        let idle = output.is_empty()
+                            && !encoder.as_ref().is_some_and(EncoderOutput::output_held);
                         send_output(output, poll_tick)?;
                         if recovery_or_menu_pending(s, menu, target) {
                             break latest.current();
@@ -1138,6 +1143,54 @@ mod tests {
         fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
             self.event.as_deref()
         }
+        fn output_held(&self) -> bool {
+            // An empty batch before another scripted batch models a held slice.
+            !self.outputs.is_empty()
+        }
+    }
+
+    #[test]
+    fn admission_capture_wait_drains_joined_slices_without_another_capture() -> Result<()> {
+        let fixture = crate::state::test_support::Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        session.idr.store(false, Ordering::Release);
+        let latest = capture::Latest::new();
+        let image = Arc::new(7u8);
+        latest.publish_captured(image.clone(), Instant::now())?;
+        let wake = latest.subscribe(std::sync::Weak::new())?;
+        let signal = Arc::new(butterpollo_win_graphics::timing::Signal::new()?);
+        signal.set()?;
+        // All three slices belong to a keyframe. Each next slice is ready
+        // by the time the video thread returns to its wait.
+        let mut encoder = Some(FakePendingEncoder {
+            outputs: std::collections::VecDeque::from([
+                vec![],
+                vec![],
+                vec![crate::stream::encoder_tests::frame(true)],
+            ]),
+            pending_count: 1,
+            event: Some(signal),
+        });
+        let mut sent = 0;
+        let got = wait_for_capture_or_recovery(
+            &session,
+            &mut crate::couch_menu::VideoOverlay::default(),
+            [3840, 2160],
+            &mut encoder,
+            &mut EncoderRecovery::default(),
+            &latest,
+            &butterpollo_win_graphics::timing::Timer::new()?,
+            &wake,
+            &Some(Arc::downgrade(&image)),
+            Instant::now() + Duration::from_millis(200),
+            |batch, _| {
+                sent += batch.len();
+                Ok(())
+            },
+        )?;
+        assert!(Arc::ptr_eq(&got.unwrap(), &image));
+        assert_eq!(sent, 1, "the encoder completed before the next capture");
+        Ok(())
     }
 
     #[test]

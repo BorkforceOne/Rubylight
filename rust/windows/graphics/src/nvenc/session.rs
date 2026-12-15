@@ -152,6 +152,7 @@ impl Session {
             cap_scale_applied: 1.,
             cut_limit: None,
             reencoded_cuts: 0,
+            output_held: false,
             keyframes_over_cap: 0,
             rfi_fallbacks: 0,
             oversize_warned: None,

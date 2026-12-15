@@ -154,6 +154,8 @@ struct Slot {
     deltas: Vec<i8>,
     event: Option<crate::timing::Signal>,
     event_registered: bool,
+    /// Completion was observed for this submission. A busy bitstream lock
+    /// needs a timed retry, since this event or fence cannot signal again.
     signaled: bool,
 }
 impl Slot {
@@ -336,6 +338,8 @@ struct Session {
     /// The largest inter frame sent as encoded ([`Session::reencodes`]).
     cut_limit: Option<u64>,
     reencoded_cuts: u64,
+    /// The last empty poll replaced a scene cut or consumed a completion.
+    output_held: bool,
     keyframes_over_cap: u64,
     rfi_fallbacks: u64,
     /// When a frame over twice its cap was last reported.

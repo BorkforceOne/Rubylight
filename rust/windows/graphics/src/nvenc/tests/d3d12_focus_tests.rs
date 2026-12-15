@@ -162,6 +162,69 @@ fn the_output_event_is_armed_only_for_an_unwritten_d3d12_frame() -> Result<()> {
     Ok(())
 }
 #[test]
+fn a_busy_bitstream_does_not_rearm_a_completed_d3d12_fence() -> Result<()> {
+    reset();
+    let event = crate::timing::Signal::new()?;
+    let mut encoder = d3d12_session(&Negotiated::default(), ApiVersion(13, 0), "")?;
+    let slot = d3d12_input(&mut encoder, 17)?;
+    encoder.submit(slot, converted(1), true, Instant::now())?;
+    assert!(encoder.arm_output(&event)? && event.is_set());
+    for status in [
+        _NVENCSTATUS_NV_ENC_ERR_LOCK_BUSY,
+        _NVENCSTATUS_NV_ENC_ERR_NEED_MORE_INPUT,
+    ] {
+        state(|d| d.lock_status = Some(status));
+        assert!(encoder.poll()?.is_empty());
+        assert!(encoder.output_held);
+        assert!(!encoder.arm_output(&event)?);
+        assert_eq!(
+            encoder.wait_oldest(Duration::from_millis(1))?,
+            drain::DrainWait::Unavailable
+        );
+    }
+    state(|d| d.lock_status = None);
+    assert_eq!(encoder.poll()?.len(), 1);
+    assert!(!encoder.output_held);
+
+    // The slot's next submission has a fresh completion to wait for.
+    state(|d| d.hold_fence = true);
+    encoder.submit(slot, converted(2), false, Instant::now())?;
+    assert!(encoder.arm_output(&event)? && !event.is_set());
+    state(|d| d.fence = 2);
+    assert_eq!(encoder.poll()?.len(), 1);
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+#[test]
+fn a_d3d12_scene_cut_rearms_for_the_replacement_only_once() -> Result<()> {
+    reset();
+    let event = crate::timing::Signal::new()?;
+    let mut encoder = d3d12_session(&Negotiated::default(), ApiVersion(13, 0), "")?;
+    let slot = d3d12_input(&mut encoder, 17)?;
+    encoder.cut_limit = Some(4);
+    encoder.submit(slot, converted(1), true, Instant::now())?;
+    assert_eq!(encoder.poll()?.len(), 1);
+    encoder.submit(slot, converted(2), false, Instant::now())?;
+    assert!(encoder.arm_output(&event)? && event.is_set());
+    state(|d| d.hold_fence = true);
+    assert!(encoder.poll()?.is_empty());
+    assert!(encoder.output_held);
+    assert!(encoder.arm_output(&event)? && !event.is_set());
+    state(|d| assert_eq!(d.notified, [3]));
+    assert!(encoder.poll()?.is_empty());
+    assert!(!encoder.output_held, "an empty poll made no more progress");
+    state(|d| d.fence = 3);
+    assert!(encoder.arm_output(&event)? && event.is_set());
+    let frames = encoder.poll()?;
+    assert_eq!(frames.len(), 1);
+    assert!(frames[0].idr && frames[0].reencoded);
+    assert!(!encoder.output_held);
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+#[test]
 fn a_d3d12_session_needs_api_12_and_has_no_slices_or_weighted_prediction() -> Result<()> {
     reset();
     let error = d3d12_session(&Negotiated::default(), ApiVersion(11, 0), "")

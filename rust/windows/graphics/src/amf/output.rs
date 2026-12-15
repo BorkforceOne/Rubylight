@@ -146,6 +146,12 @@ impl Encoder {
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
         self.poll_now()
     }
+    /// The last poll consumed a slice of a joined frame or resubmitted a
+    /// scene cut as an IDR. Both need another output event before a complete
+    /// frame can be sent. A poll of an empty queue clears this flag.
+    pub(crate) fn output_held(&self) -> bool {
+        self.unit_held
+    }
     /// An event set while the output thread has output queued, to end the
     /// caller's wait for output; `None` while nothing is in flight.
     pub fn output_event(&self) -> Option<&crate::timing::Signal> {

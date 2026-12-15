@@ -53,6 +53,20 @@ def host_frames(receiver):
     return None, None
 
 
+def completed_motion_log(case):
+    """Snapshot foreground evidence after the receiver exits, before VDD removal.
+
+    interop.py creates moonlight-interop.log only after the receiver process
+    has finished. Its subsequent /cancel removes the virtual display and can
+    put another window in front while motion_probe is still running.
+    """
+    if not (case / 'receiver' / 'moonlight-interop.log').is_file():
+        return None
+    raw = (case / 'motion.log').read_bytes()
+    (case / 'motion-stream.log').write_bytes(raw)
+    return raw.decode(errors='replace')
+
+
 def not_in_front(motion_log, stage='foreground', what='the motion strip'):
     """Why a window of motion_probe that was to be the foreground window cannot be judged, or None: Windows refused it
     the foreground, the probe saw another window in front at some time it ran, or it is too old to say. Stage
