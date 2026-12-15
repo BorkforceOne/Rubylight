@@ -272,10 +272,10 @@ impl Media {
         let _priority = Priority::input();
         let config = effective_config(&h, &s.launch)?;
         let capture_mode = super::config::audio_capture_mode_setting(&config);
-        let game_audio = capture_mode == "game";
+        let game_audio = matches!(capture_mode, "game" | "display");
         anyhow::ensure!(
-            matches!(capture_mode, "system" | "game"),
-            "unknown audio capture mode; choose System audio or Game only in Audio settings"
+            matches!(capture_mode, "system" | "game" | "display"),
+            "unknown audio capture mode; choose System audio, Game only or Display app in Audio settings"
         );
         let muted = !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor
@@ -675,7 +675,9 @@ impl Media {
             // Sunshine sends them. On a fixed tick each waited up to a packet,
             // and a tick just before a late chunk sent silence in its place.
             let mut on_interrupted = |error: &anyhow::Error| {
-                let recovery = if game_audio {
+                let recovery = if capture_mode == "display" {
+                    "sending silence until this display has a verified app again."
+                } else if game_audio {
                     "sending silence until a verified game process can be captured again. No system audio is captured. Check the game's launch entry if this repeats."
                 } else {
                     "reopening WASAPI and sending silence until it recovers. Check the playback device if this repeats."

@@ -157,7 +157,7 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
             "virtual_display_refresh",
             &["legacy", "enabled", "480hz", "vrr", "disabled"][..],
         ),
-        ("audio_capture_mode", &["system", "game"][..]),
+        ("audio_capture_mode", &["system", "game", "display"][..]),
         ("mouse_mode", &["auto", "virtual_mouse", "injection"][..]),
         ("touch_mode", &["client", "mouse", "trackpad"][..]),
         (
@@ -296,6 +296,7 @@ mod tests {
             assert!(saved(bad.clone()).is_err(), "expected refusal: {bad}");
         }
         for good in [
+            json!({"audio_capture_mode": "display"}),
             json!({"fec_percentage": 80}),
             json!({"pyrowave_critical_fec_percentage": 255}),
             json!({"max_bitrate": 0}),

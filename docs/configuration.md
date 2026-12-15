@@ -108,7 +108,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | Windows HDR Calibration on virtual displays — `virtual_display_hdr_calibration` | `false` | That profile describes your monitor, not the device you stream to. |
 | **Sound and input** | | |
 | Stream audio — `stream_audio` | `true` | The host's sound goes to the device. |
-| Audio to stream — `audio_capture_mode` | `system` | The selected playback device. [Game only](#game-only-audio) is a choice. |
+| Audio to stream — `audio_capture_mode` | `system` | The selected playback device. [Game only and Display app](#game-only-audio) isolate application sound. |
 | Use the device microphone — `stream_mic` | `true` | A device sends its microphone only when you turn it on there. |
 | Controllers — `controller` | `true` | Devices can use game controllers on the host. |
 | Haptics from game audio — `audio_haptics` | `false` | A matter of taste, so you turn it on. |
@@ -416,6 +416,21 @@ the existing playback-device capture and routing. Select **Game only**
 (`audio_capture_mode = game`) to capture the launched game's process tree using
 [Windows application loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
 Reconnect to apply; this setting also supports app and device overrides.
+
+**Display app** (`audio_capture_mode = display`) follows the frontmost app on the
+display each client is watching, including a Remote Monitor. Choose it on **each**
+device that needs independent sound, enable streaming audio and leave Remote Monitor
+unmuted. For example, put a game on one virtual display and a video player on the
+other. The two clients each hear their own app in stereo. Local PC playback stays
+unchanged. This mode requires Windows build 20348 or later.
+
+Windows supplies sound per process tree. Use separate apps because two browser
+windows often share one process. If there is no eligible window or its process
+tree has windows on multiple displays, the affected stream sends silence and
+shows a warning. A window belongs to the display containing most of it. Changes
+are sampled every quarter second, so allow a moment after moving windows. This
+is a listening preference, not a privacy boundary. For streams restricted to one
+window, use **Game only**.
 
 Direct executable launches
 follow their owned process job. Steam library entries use the game's existing
@@ -1251,7 +1266,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | --- | --- | --- | --- |
 | **Sound: Stream audio** | `stream_audio` | `true` | Send this PC's audio to the client device. Turn off for video-only remote monitor streams. |
 | Sound: Keep PC audio playing | `play_audio_on_pc` | `false` | Keep audio playing on this PC's speakers while streaming instead of muting them with virtual speakers. |
-| Sound: Audio source | `audio_capture_mode` | `system` (System audio) | System audio captures all PC sound. Game only captures just the launched game in stereo, excluding browsers and notifications. |
+| Sound: Audio source | `audio_capture_mode` | `system` (System audio) | Stream all PC sound, the launched game, or the frontmost app on each streamed display. |
 | Audio devices: Audio output device | `audio_sink` | empty | Windows playback device to capture when PC audio stays active or no virtual speakers are used. Leave empty for the Windows default. |
 | Audio devices: Virtual audio device | `virtual_sink` | empty | Virtual speakers set as the Windows default during a stream so your PC stays silent. Leave empty to use Steam Streaming Speakers. |
 | Audio devices: Capture without switching default | `audio_sink_capture_only` | `false` | Capture the chosen Audio output device without making it the Windows default. Only apps routed to that device will be heard. |

@@ -301,7 +301,7 @@ fn check_known_override(key: &str, raw: &str) -> Result<()> {
         "virtual_display_refresh" => {
             check_enum_override(key, raw, &["legacy", "enabled", "480hz", "vrr", "disabled"])?;
         }
-        "audio_capture_mode" => check_enum_override(key, raw, &["system", "game"])?,
+        "audio_capture_mode" => check_enum_override(key, raw, &["system", "game", "display"])?,
         "mouse_mode" => check_enum_override(key, raw, &["auto", "virtual_mouse", "injection"])?,
         "touch_mode" => check_enum_override(key, raw, &["client", "mouse", "trackpad"])?,
         "frame_limiter_enable" => {

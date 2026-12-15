@@ -12,6 +12,7 @@ This update fixes a startup crash in Vulkan apps and stops repeated audio device
 
 ### What's new
 
+- **Separate sound for each display.** Select **Display app (stereo)** as the audio source on each device to hear the frontmost app on its streamed display. Use different apps on each screen. Windows cannot separate two windows that share an audio process.
 - **Hold Back for Guide** is back under **Sound & controls → Controllers**. Pick a hold time for all controllers, or override it for one device or app. It stays off by default. The Guide keyboard shortcut is under **Keyboard**.
 - **Faster library imports.** Rubylight does less work when scanning large ROM collections and game folders alongside launcher libraries.
 

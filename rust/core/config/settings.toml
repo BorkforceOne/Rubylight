@@ -1314,10 +1314,10 @@ override_allowed = true
 category = "audio"
 group = "Sound"
 label = "Audio source"
-description = "System audio captures all PC sound. Game only captures just the launched game in stereo, excluding browsers and notifications."
-details = "Reconnect to apply. Game only requires a verified game process (otherwise streams silence with a warning), outputs stereo only, and routes the game to virtual speakers without changing the Windows default."
+description = "Stream all PC sound, the launched game, or the frontmost app on each streamed display."
+details = "Reconnect to apply. Game only and Display app use stereo process capture on Windows build 20348 or newer. Display app leaves PC playback unchanged. Use separate apps on each display. If the selected app has windows on multiple displays, the stream goes silent."
 inactive_hint = "Enable Stream audio to use this setting."
-control = { kind = "select", options = [{ value = "system", label = "System audio" }, { value = "game", label = "Game only (stereo)" }] }
+control = { kind = "select", options = [{ value = "system", label = "System audio" }, { value = "game", label = "Game only (stereo)" }, { value = "display", label = "Display app (stereo)" }] }
 visible_when = { ref = "streamsAudio" }
 
 [[setting]]
