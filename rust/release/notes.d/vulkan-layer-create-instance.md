@@ -1,1 +1,0 @@
-- Fixed a startup crash that could prevent Vulkan games and apps from opening on a PC with Rubylight installed.

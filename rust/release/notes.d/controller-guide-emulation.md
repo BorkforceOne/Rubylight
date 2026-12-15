@@ -1,1 +1,0 @@
-- **Hold Back for Guide** is back under **Sound & controls → Controllers**. Pick a hold time for a controller without a Guide button, or leave it off. The Guide keyboard shortcut is now under **Keyboard**.
