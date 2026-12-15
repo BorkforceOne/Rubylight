@@ -705,7 +705,9 @@
     "amd_realtime_gpu_priority": "Ưu tiên GPU thời gian thực",
     "amd_realtime_gpu_priority_desc": "Yêu cầu mức ưu tiên tiến trình WDDM thời gian thực và hàng đợi D3D12/Vulkan thời gian thực toàn cục trên GPU AMD. Mặc định tắt (ưu tiên cao).",
     "virtual_display_d3d12": "Màn hình ảo dùng hàng đợi sao chép D3D12",
-    "virtual_display_d3d12_desc": "Dùng swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine cho màn hình ảo thay vì D3D11. Mặc định tắt (D3D11)."
+    "virtual_display_d3d12_desc": "Dùng swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine cho màn hình ảo thay vì D3D11. Mặc định tắt (D3D11).",
+    "back_button_timeout": "Thời gian chờ cho nút Home/Hướng dẫn",
+    "back_button_timeout_desc": "Nếu nút Back/Select được giữ nhấn trong số mili giây đã chỉ định, thao tác nhấn nút Home/Guide sẽ được mô phỏng. Nếu giá trị được đặt nhỏ hơn 0 (mặc định), việc giữ nút Back/Select sẽ không mô phỏng thao tác nhấn nút Home/Guide."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",
@@ -1373,7 +1375,7 @@
       "encoder_focus": "Trọng tâm bộ mã hóa",
       "sleep_after_idle_minutes": "Ngủ khi không hoạt động"
     }
-},
+  },
   "support": {
     "bundle_desc": "Gói hỗ trợ gồm nhật ký và thông tin chẩn đoán của máy chủ để khắc phục sự cố, trong đó địa chỉ, tên người dùng và thiết bị cùng tên trò chơi được thay bằng ký hiệu.",
     "bundle_download": "Tải gói hỗ trợ",

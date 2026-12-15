@@ -33,7 +33,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "controller",
     "gamepad",
     "ds4_back_as_touchpad_click",
-    "guide_button_hotkey",
+    "back_button_timeout",
     "motion_as_ds4",
     "touchpad_as_ds4",
     "back_grip_r4",
@@ -46,6 +46,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "key_repeat_frequency",
     "always_send_scancodes",
     "key_rightalt_to_key_win",
+    "guide_button_hotkey",
     "mouse",
     "high_resolution_scrolling",
     "native_pen_touch",
@@ -239,6 +240,12 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && parse_boolean(&next.values["audio_headphone_surround"]).is_none()
     {
         bail!("audio_headphone_surround must be true or false");
+    }
+    if changed("back_button_timeout")
+        && !parse_integer(&next.values["back_button_timeout"])
+            .is_some_and(|n| (-1..=60000).contains(&n))
+    {
+        bail!("back_button_timeout must be between -1 and 60000");
     }
     if changed("dsu_server_port")
         && !parse_integer(&next.values["dsu_server_port"])

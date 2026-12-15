@@ -602,3 +602,25 @@ fn touchpad_packets_need_the_mouse_and_native_touchpad() {
         assert!(!policy.allows(&touchpad), "{text}");
     }
 }
+
+#[test]
+fn back_button_timeout_is_off_by_default_and_clamps_to_sixty_seconds() {
+    let resolved = |text: &str| {
+        Policy::resolve(&Config::parse(text).unwrap())
+            .unwrap()
+            .back_button_timeout
+    };
+    assert_eq!(resolved(""), None);
+    assert_eq!(resolved("back_button_timeout = -1\n"), None);
+    assert_eq!(resolved("back_button_timeout = -50\n"), None);
+    assert_eq!(resolved("back_button_timeout = bogus\n"), None);
+    assert_eq!(resolved("back_button_timeout = 0\n"), Some(Duration::ZERO));
+    assert_eq!(
+        resolved("back_button_timeout = 500\n"),
+        Some(Duration::from_millis(500))
+    );
+    assert_eq!(
+        resolved("back_button_timeout = 999999\n"),
+        Some(Duration::from_millis(60000))
+    );
+}

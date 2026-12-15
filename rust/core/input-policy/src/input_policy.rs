@@ -308,7 +308,7 @@ impl Policy {
             },
             repeat_period,
             left_release_delay: Duration::from_millis(2),
-            back_button_timeout: None,
+            back_button_timeout: back_button_timeout(config),
             back_grips: BACK_GRIP_KEYS.map(|key| grip_target(key, config.get(key, "none"))),
             steam_deck: deck_pad(config.get("steam_deck_controller", "auto")),
             session_pad: match config.get("gamepad", "auto") {
@@ -463,9 +463,12 @@ pub fn pad_back_grips(profile: u16, identity: Option<(u16, u16)>) -> u32 {
     }
 }
 
-/// Back-to-Home emulation is retired (`None`).
-pub fn back_button_timeout(_config: &Config) -> Option<Duration> {
-    None
+/// `back_button_timeout`: how long Back/Select is held before the host presses
+/// Guide/Home (see [`BackButton`]), `None` when off (any negative value).
+pub fn back_button_timeout(config: &Config) -> Option<Duration> {
+    u64::try_from(config.integer("back_button_timeout", -1))
+        .ok()
+        .map(|ms| Duration::from_millis(ms.min(60000)))
 }
 
 /// Back-to-Home emulation, advanced by the input worker without blocking it.

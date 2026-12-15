@@ -705,7 +705,9 @@
     "amd_realtime_gpu_priority": "Gerçek zamanlı GPU önceliği",
     "amd_realtime_gpu_priority_desc": "AMD GPU'larda gerçek zamanlı WDDM işlem önceliği ve genel gerçek zamanlı D3D12/Vulkan kuyrukları ister. Varsayılan olarak kapalıdır (yüksek öncelik).",
     "virtual_display_d3d12": "D3D12 kopyalama kuyruklu sanal ekran",
-    "virtual_display_d3d12_desc": "Sanal ekranlar için D3D11 yerine Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine takas zincirini kullanır. Varsayılan olarak kapalıdır (D3D11)."
+    "virtual_display_d3d12_desc": "Sanal ekranlar için D3D11 yerine Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine takas zincirini kullanır. Varsayılan olarak kapalıdır (D3D11).",
+    "back_button_timeout": "Ana/Ev Tuşu Emülasyon Zaman Aşımı",
+    "back_button_timeout_desc": "Geri/Seçim düğmesi belirtilen milisaniye sayısı kadar basılı tutulursa, Ana Sayfa/Güdüm düğmesine basılması taklit edilir. <0 (varsayılan) değerine ayarlanırsa, Geri/Seç düğmesinin basılı tutulması Ana Sayfa/Güdüm düğmesini taklit etmeyecektir."
   },
   "index": {
     "description": "Rubylight, Moonlight için kendi kendine barındırılan bir oyun akışı sunucusudur.",
@@ -1373,7 +1375,7 @@
       "encoder_focus": "Kodlayıcı odağı",
       "sleep_after_idle_minutes": "Boştayken uyu"
     }
-},
+  },
   "support": {
     "bundle_desc": "Destek paketi, sorun giderme için ana bilgisayarın günlüklerini ve tanılama bilgilerini içerir; adresler, kullanıcı ve cihaz adları ve oyun adları işaretlerle değiştirilir.",
     "bundle_download": "Destek paketini indir",

@@ -452,6 +452,22 @@ fn couch_menu_select_chord_warns_when_back_button_timeout_fires_first() {
         ),
         None
     );
+    // And when read from Config via Policy::back_button_timeout:
+    let from_cfg = |text: &str| {
+        let config = Config::parse(text).unwrap();
+        OpenWith::from_config(&config)
+            .select_conflict(crate::input_policy::back_button_timeout(&config))
+    };
+    assert_eq!(from_cfg(select), None);
+    assert_eq!(
+        from_cfg(&format!("{select}back_button_timeout = -1\n")),
+        None
+    );
+    assert!(from_cfg(&format!("{select}back_button_timeout = 500\n")).is_some());
+    assert_eq!(
+        from_cfg(&format!("{select}back_button_timeout = 1000\n")),
+        None
+    );
 }
 
 #[test]

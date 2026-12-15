@@ -1019,7 +1019,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 231);
+  assert.equal(parts.length, 232);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
@@ -1065,4 +1065,27 @@ test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and
   assert.equal(ALWAYS_ON.includes('phase_lock'), false);
   assert.equal(differsFromDefault(setting, {}, {}), false);
   assert.equal(differsFromDefault(setting, {}, { phase_lock: false }), true);
+});
+
+test('controller Guide emulation lives under Controllers and the keyboard Guide shortcut lives under Keyboard', async () => {
+  const { OVERRIDE_ALLOWED } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts');
+  const backGuide = settings.get('back_button_timeout');
+  assert.ok(backGuide);
+  assert.deepEqual([backGuide.category, backGuide.group, backGuide.default], ['input', 'Controllers', -1]);
+  assert.equal(backGuide.control.kind, 'number');
+  assert.equal(describeDefault(backGuide).text, 'Off');
+  assert.ok(OVERRIDE_ALLOWED.includes('back_button_timeout'));
+  assert.equal(backGuide.visibleWhen({}), true);
+  assert.equal(backGuide.visibleWhen({ controller: false }), false);
+  for (const ok of ['-1', '0', '500', '60000']) assert.equal(numberError(backGuide, ok), '', ok);
+  for (const bad of ['-2', '60001', '12.5']) assert.notEqual(numberError(backGuide, bad), '', bad);
+
+  const keyGuide = settings.get('guide_button_hotkey');
+  assert.ok(keyGuide);
+  assert.deepEqual([keyGuide.category, keyGuide.group, keyGuide.default], ['input', 'Keyboard', '']);
+  assert.ok(OVERRIDE_ALLOWED.includes('guide_button_hotkey'));
+  assert.equal(keyGuide.visibleWhen({}), true);
+  assert.equal(keyGuide.visibleWhen({ keyboard: false }), false);
+  assert.equal(keyGuide.visibleWhen({ controller: false }), false);
+  assert.equal(keyGuide.visibleWhen({ keyboard: true, controller: true }), true);
 });

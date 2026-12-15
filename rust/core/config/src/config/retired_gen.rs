@@ -144,7 +144,6 @@ pub const REMOVED_KEYS: &[&str] = &[
     "frame_limiter_provider",
     "rtss_allow_virtual_display_override",
     "absolute_left_release_delay",
-    "back_button_timeout",
     "dualsense_haptics_gain",
     "audio_haptics_curve",
     "audio_haptics_gate",

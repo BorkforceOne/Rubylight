@@ -271,6 +271,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     if let Some(app) = &app {
         for (source, target) in [
             ("gamepad", "gamepad"),
+            ("back-button-timeout", "back_button_timeout"),
             ("guide-button-hotkey", "guide_button_hotkey"),
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
@@ -819,6 +820,44 @@ mod tests {
         let eff = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
         assert!(!eff.boolean("stream_audio", true));
         assert_eq!(eff.get("audio_sink", ""), "HDMI AVR");
+    }
+
+    #[test]
+    fn back_button_timeout_overrides_per_device_and_app_reach_input_policy() {
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() = Config::parse("back_button_timeout = 800\n").unwrap();
+        let mut client = f.client(u32::MAX);
+        let eff = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        assert_eq!(
+            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
+                .unwrap()
+                .back_button_timeout,
+            Some(std::time::Duration::from_millis(800))
+        );
+
+        client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"back_button_timeout": 400}),
+        );
+        let eff = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        assert_eq!(
+            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
+                .unwrap()
+                .back_button_timeout,
+            Some(std::time::Duration::from_millis(400))
+        );
+
+        f.host.apps.write().unwrap()[0].extra.insert(
+            "config-overrides".into(),
+            serde_json::json!({"back_button_timeout": -1}),
+        );
+        let eff = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
+        assert_eq!(
+            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
+                .unwrap()
+                .back_button_timeout,
+            None
+        );
     }
 
     #[test]

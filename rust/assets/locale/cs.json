@@ -705,7 +705,9 @@
     "amd_realtime_gpu_priority": "Priorita GPU v reálném čase",
     "amd_realtime_gpu_priority_desc": "Požaduje prioritu procesu WDDM v reálném čase a globální fronty D3D12/Vulkan v reálném čase na GPU AMD. Ve výchozím nastavení vypnuto (vysoká priorita).",
     "virtual_display_d3d12": "Virtuální displej s D3D12 frontou kopírování",
-    "virtual_display_d3d12_desc": "Použije pro virtuální displeje řetězec swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine místo D3D11. Ve výchozím nastavení vypnuto (D3D11)."
+    "virtual_display_d3d12_desc": "Použije pro virtuální displeje řetězec swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine místo D3D11. Ve výchozím nastavení vypnuto (D3D11).",
+    "back_button_timeout": "Časový limit emulace tlačítka Domů/Návod",
+    "back_button_timeout_desc": "Pokud je tlačítko Zpět/Vybrat podrženo po zadaný počet milisekund, je emulováno stisknutí tlačítka Domů/Průvodce. Pokud je nastavena hodnota < 0 (výchozí), podržením tlačítka Zpět/Vybrat se tlačítko Domů/Průvodce neemuluje."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",
@@ -1373,7 +1375,7 @@
       "encoder_focus": "Fokus kodéru",
       "sleep_after_idle_minutes": "Spánek při nečinnosti"
     }
-},
+  },
   "support": {
     "bundle_desc": "Balíček podpory obsahuje protokoly a diagnostiku hostitele pro řešení problémů; adresy, jména uživatelů a zařízení a názvy her jsou nahrazeny značkami.",
     "bundle_download": "Stáhnout balíček podpory",

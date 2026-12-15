@@ -272,6 +272,8 @@ mod tests {
             json!({"hdr_peak_brightness": 100}),
             json!({"touch_sensitivity": 10}),
             json!({"rtx_hdr_middle_gray": 5}),
+            json!({"back_button_timeout": -2}),
+            json!({"back_button_timeout": 60001}),
         ] {
             assert!(saved(bad.clone()).is_err(), "expected refusal: {bad}");
         }
@@ -304,6 +306,9 @@ mod tests {
             json!({"frame_limiter_enable": "auto"}),
             json!({"controller": true}),
             json!({"couch_menu_text_scale": "large"}),
+            json!({"back_button_timeout": -1}),
+            json!({"back_button_timeout": 0}),
+            json!({"back_button_timeout": 500}),
         ] {
             assert!(saved(good.clone()).is_ok(), "expected save: {good}");
         }
