@@ -124,13 +124,17 @@ pub fn audio_windows() -> anyhow::Result<Vec<butterpollo_session::audio_scope::D
                 },
                 ..Default::default()
             };
-            let output = if GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() {
-                crate::text::from_wide(&info.szDevice)
-            } else {
-                String::new()
-            };
+            let output =
+                if GetMonitorInfoW(monitor, (&mut info as *mut MONITORINFOEXW).cast()).as_bool() {
+                    crate::text::from_wide(&info.szDevice)
+                } else {
+                    String::new()
+                };
             let mut cloaked = 0u32;
-            let selectable = !IsIconic(window).as_bool()
+            // Skip untitled utility windows (including the taskbar) when choosing
+            // an app. Retain them when checking for ambiguous process trees.
+            let selectable = GetWindowTextLengthW(window) > 0
+                && !IsIconic(window).as_bool()
                 && DwmGetWindowAttribute(
                     window,
                     DWMWA_CLOAKED,
