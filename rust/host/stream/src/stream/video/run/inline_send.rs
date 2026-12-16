@@ -612,10 +612,10 @@ pub(super) fn record_inline_sent(
     let sent = sent_count.min(packets.len());
     let ipv6 = crate::video_send::peer_is_ipv6(peer.ip());
     let wire_overhead = crate::video_send::peer_wire_overhead(ipv6, peer);
-    if sent_mask != 0 && session.transport_sent.live() {
-        session
-            .transport_sent
-            .record_mask(packets, sent_mask, wire_overhead, send_at);
+    if sent_mask != 0
+        && let Some(ledger) = session.transport_ledger_for(peer)
+    {
+        ledger.record_mask(packets, sent_mask, wire_overhead, send_at);
     }
     let extra =
         wire_overhead.saturating_sub(butterpollo_media_policy::network_pacing::overhead(ipv6));

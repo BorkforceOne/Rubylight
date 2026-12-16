@@ -606,18 +606,18 @@ impl Transport<'_> {
                         (send_started, bytes, sent_packets, sent_mask)
                     }
                 };
-                if sent_mask != 0 {
-                    // Send times for congestion control; nothing while no client reports.
+                if sent_mask != 0
+                    && let Some(ledger) = s.transport_ledger_for(peer)
+                {
                     match chunk {
                         Chunk::Packets(packets) => {
-                            s.transport_sent
-                                .record_mask(packets, sent_mask, wire_overhead, send_at)
+                            ledger.record_mask(packets, sent_mask, wire_overhead, send_at)
                         }
                         Chunk::Slab {
                             bytes,
                             stride,
                             count,
-                        } => s.transport_sent.record_slab_mask(
+                        } => ledger.record_slab_mask(
                             bytes,
                             stride,
                             count,

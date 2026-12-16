@@ -160,8 +160,10 @@ pub(super) fn run(
                 let bytes = batch.send_slab(&socket, chunk, stride, count, frame.peer)?;
                 let left = batch.sent_packets();
                 let sent_mask = batch.last_sent_mask();
-                if sent_mask != 0 {
-                    current.transport_sent.record_slab_mask(
+                if sent_mask != 0
+                    && let Some(ledger) = current.transport_ledger_for(frame.peer)
+                {
+                    ledger.record_slab_mask(
                         chunk,
                         stride,
                         count,

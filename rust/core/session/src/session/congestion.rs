@@ -2,6 +2,21 @@
 use super::*;
 
 impl<P, A> Session<P, A> {
+    /// Check the batch's actual destination after sending. A queued picture
+    /// can go to the old peer after the ledger's timestamp fence. Only a
+    /// roaming stream with live feedback needs the address lock.
+    pub fn transport_ledger_for(
+        &self,
+        peer: SocketAddr,
+    ) -> Option<&butterpollo_media_policy::congestion::SendLedger> {
+        if !self.transport_sent.live()
+            || (self.roams() != 0 && self.roam.lock().unwrap().video_peer != Some(peer))
+        {
+            return None;
+        }
+        Some(&self.transport_sent)
+    }
+
     /// A bitrate the client set in the terms of its launch (0x553C,
     /// `stream_policy::runtime_encoder_kbps`): the host's controllers stand
     /// back for the stream.

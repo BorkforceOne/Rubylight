@@ -9,7 +9,8 @@ pub(super) const WIRED_LAN_DEFAULT_PERCENT: usize = 10;
 #[derive(Default)]
 pub(super) struct FeedbackPath {
     pub(super) previous_frame: Option<u32>,
-    pub(super) since: Option<Instant>,
+    pub(super) roamed: bool,
+    pub(super) first_report_at: Option<Instant>,
     last_report: Option<u32>,
 }
 
@@ -446,16 +447,19 @@ impl<P, A> Session<P, A> {
         let report = butterpollo_media_policy::statistical_fec::FecReport::decode(payload)
             .ok_or_else(|| format!("malformed ({} bytes)", payload.len()))?;
         let mut path = self.fec_report_sync.lock().unwrap();
-        // 0x5539 carries an interval, not frame numbers. Keep sequence
-        // ordering through a rebuild and discard intervals spanning the roam.
-        if let Some(since) = path.since {
+        if path.roamed {
             if path
                 .last_report
                 .is_some_and(|seq| (report.seq.wrapping_sub(seq) as i32) <= 0)
             {
                 return Err("stale FEC report".into());
             }
-            if now.saturating_duration_since(since)
+            // 0x5539 has no frame numbers or send time. Transit delay can
+            // make a window spanning the roam arrive a full interval later.
+            // Use the first fresh sequence as a boundary and wait one whole
+            // reporting interval from there before trusting the counts.
+            let boundary = *path.first_report_at.get_or_insert(now);
+            if now.saturating_duration_since(boundary)
                 < Duration::from_millis(u64::from(report.interval_ms))
             {
                 path.last_report = Some(report.seq);

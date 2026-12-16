@@ -51,7 +51,7 @@ struct FecFrame {
     unrecoverable: bool,
 }
 /// The wire frames block reports are kept for: the last sent one and those before it.
-const FEC_WINDOW: u32 = 1024;
+pub(crate) const FEC_WINDOW: u32 = 1024;
 /// The recent wire frames' block reports, one slot per frame index modulo
 /// [`FEC_WINDOW`]: the frames inside the window each have a slot of their own,
 /// so a report finds its frame without a search.
@@ -423,7 +423,7 @@ impl Performance {
         let status = rubylight_wire::fec_status::Status::parse(payload)
             .ok()
             .zip(last_sent)
-            .filter(|(s, last)| last.wrapping_sub(s.frame) < 1024);
+            .filter(|(s, last)| last.wrapping_sub(s.frame) < FEC_WINDOW);
         let Some((status, last)) = status else {
             self.fec_invalid_reports = self.fec_invalid_reports.saturating_add(1);
             return None;

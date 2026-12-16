@@ -3,7 +3,7 @@
 use butterpollo_media_policy::rtsp::Negotiated;
 use serde::Serialize;
 use std::{
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering},
@@ -388,8 +388,9 @@ pub struct Session<P = (), A = ()> {
 struct Roam {
     client: IpAddr,
     at: Option<Instant>,
-    /// No video ping has come from the path the client roamed to yet.
-    new_path: bool,
+    /// Destination confirmed by the latest video ping. Cleared on every
+    /// roam, including a port change behind the same NAT.
+    video_peer: Option<SocketAddr>,
 }
 fn pack_stream_mode(mode: butterpollo_media_policy::reconfigure::Mode) -> u64 {
     match (u16::try_from(mode.width), u16::try_from(mode.height)) {
@@ -511,7 +512,7 @@ impl<P, A> Session<P, A> {
             roam: std::sync::Mutex::new(Roam {
                 client: launch_peer,
                 at: None,
-                new_path: false,
+                video_peer: None,
             }),
             roams: AtomicU32::new(0),
             audio: Default::default(),
@@ -582,7 +583,7 @@ impl<P, A> Session<P, A> {
         *self.roam.lock().unwrap() = Roam {
             client: client.to_canonical(),
             at: Some(now),
-            new_path: true,
+            video_peer: None,
         };
         self.roams.fetch_add(1, Ordering::AcqRel);
     }
@@ -612,9 +613,12 @@ impl<P, A> Session<P, A> {
             0
         }
     }
-    /// True once per roam, for the first video ping from the new path.
-    pub fn take_new_path(&self) -> bool {
-        std::mem::take(&mut self.roam.lock().unwrap().new_path)
+    /// Remember the video destination. True once per roam, for the first
+    /// video ping from the new path.
+    pub fn take_new_path(&self, peer: SocketAddr) -> bool {
+        let mut roam = self.roam.lock().unwrap();
+        let first = roam.video_peer.replace(peer).is_none();
+        first && roam.at.is_some()
     }
     /// The client's video now takes the path it roamed to: what pacing learned about
     /// the old path no longer holds. The automatic pacing estimate starts over and
@@ -622,7 +626,8 @@ impl<P, A> Session<P, A> {
     pub fn new_network_path(&self) {
         let mut feedback = self.fec_report_sync.lock().unwrap();
         let now = Instant::now();
-        feedback.since = Some(now);
+        feedback.roamed = true;
+        feedback.first_report_at = None;
         feedback.previous_frame = self
             .stats
             .video_frame

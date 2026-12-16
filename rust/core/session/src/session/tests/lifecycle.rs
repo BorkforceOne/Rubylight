@@ -119,14 +119,18 @@ fn a_roam_moves_the_client_and_restarts_the_media_ping_wait() {
         "192.168.1.20".parse::<IpAddr>().unwrap()
     );
     assert_eq!(session.media_wait_start(start), start);
-    assert!(!session.take_new_path());
+    assert!(!session.take_new_path(SocketAddr::new(session.client_ip(), 47998)));
     let at = start + Duration::from_secs(60);
     session.roamed("::ffff:10.0.0.7".parse().unwrap(), at);
     assert_eq!(session.client_ip(), "10.0.0.7".parse::<IpAddr>().unwrap());
     assert_eq!(session.roams(), 1);
     assert_eq!(session.media_wait_start(start), at);
-    assert!(session.take_new_path(), "the first ping from the new path");
-    assert!(!session.take_new_path(), "once");
+    let peer = SocketAddr::new(session.client_ip(), 47998);
+    assert!(
+        session.take_new_path(peer),
+        "the first ping from the new path"
+    );
+    assert!(!session.take_new_path(peer), "once");
 }
 #[test]
 fn a_new_path_forgets_the_old_paths_pacing_estimate_and_keyframe_loss() {

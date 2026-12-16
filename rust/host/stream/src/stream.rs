@@ -449,7 +449,7 @@ fn take_media_ping(
         early = active_session.is_none(),
         "stream peer"
     );
-    active_session.and_then(|s| (!is_audio && s.take_new_path()).then_some(s))
+    active_session.and_then(|s| (!is_audio && s.take_new_path(peer)).then_some(s))
 }
 pub struct Media {
     video: Arc<ReplySocket>,

@@ -959,6 +959,30 @@ fn abandoned_frames_and_repeated_failed_blocks_do_not_amplify_network_loss() {
 }
 
 #[test]
+fn delayed_reports_of_a_burst_of_abandoned_frames_do_not_raise_fec() {
+    let s = Session::new(
+        launch("delayed-abandoned-fec", Role::Stream),
+        Negotiated {
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            ..Default::default()
+        },
+    );
+    s.configure_fec(20);
+    s.configure_host_adaptive_fec(true);
+    for frame in 1..=10 {
+        s.keyframe_abandoned(frame);
+    }
+    // All ten are still eligible for feedback, including the oldest frame.
+    pacing_traffic(&s, 1024);
+    lose_frames(&s, 1..=10);
+    assert_eq!(s.fec_percent(), 20);
+    // New network losses, even with the same window slots, still count.
+    pacing_traffic(&s, 1026);
+    lose_frames(&s, 1025..=1026);
+    assert_eq!(s.fec_percent(), 30);
+}
+
+#[test]
 fn a_roam_rejects_delayed_blocks_before_any_network_consumer_including_at_wrap() {
     for old in [60, u32::MAX] {
         let s = Session::new(
@@ -1036,6 +1060,41 @@ fn statistical_reports_cannot_replay_or_span_the_old_path() {
     assert!(s.record_fec_report_at(&report(8), later).is_err());
     assert_eq!(s.fec_percent(), 20);
     assert!(s.record_fec_report_at(&report(10), later).unwrap().1);
+    assert!(s.fec_percent() > 20);
+}
+
+#[test]
+fn delayed_first_statistical_report_after_roam_may_still_span_the_old_path() {
+    use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
+    let s = Session::new(
+        launch("delayed-roam-report", Role::Stream),
+        Negotiated::default(),
+    );
+    let report = |seq| {
+        FecReport {
+            seq,
+            data_shards: 100,
+            missing_shards: 50,
+            interval_ms: 250,
+            ..Default::default()
+        }
+        .encode()
+    };
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    s.new_network_path();
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    let start = Instant::now();
+    // A window ending 240 ms after the roam arrives 20 ms later.
+    let delayed = start + Duration::from_millis(260);
+    assert!(
+        !s.record_fec_report_at(&report(u32::MAX), delayed)
+            .unwrap()
+            .1
+    );
+    assert_eq!(s.fec_percent(), 20);
+    let next = delayed + Duration::from_millis(250);
+    assert!(s.record_fec_report_at(&report(u32::MAX), next).is_err());
+    assert!(s.record_fec_report_at(&report(0), next).unwrap().1);
     assert!(s.fec_percent() > 20);
 }
 

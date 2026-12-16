@@ -929,6 +929,71 @@ fn gf16_and_pyrowave_gf16_unrecoverable_fec_status_cuts_link_rate() {
 }
 
 #[test]
+fn queued_sends_to_the_old_video_peer_do_not_cut_the_new_paths_bitrate() {
+    use butterpollo_media_policy::congestion::TransportFeedback;
+    use rubylight_protocol::transport_feedback::NOT_RECEIVED;
+
+    let old: SocketAddr = "127.0.0.1:47998".parse().unwrap();
+    for new in ["127.0.0.2:47998", "127.0.0.1:47999"] {
+        let new: SocketAddr = new.parse().unwrap();
+        let s = Session::new(
+            launch("queued-roam", Role::Stream),
+            Negotiated {
+                bitrate_kbps: 40_000,
+                configured_bitrate_kbps: 40_000,
+                ..Default::default()
+            },
+        );
+        s.configure_congestion(true, 0, false);
+        let report = |seq, entries| {
+            TransportFeedback {
+                seq,
+                base: 1,
+                stride: 1,
+                entries,
+                ..Default::default()
+            }
+            .encode()
+            .unwrap()
+        };
+        assert!(s.record_transport_feedback(&report(1, vec![0])));
+        assert!(!s.take_new_path(old));
+        assert!(s.transport_ledger_for(old).is_some());
+        s.roamed(new.ip(), Instant::now());
+        assert!(s.transport_ledger_for(old).is_none());
+        assert!(s.take_new_path(new));
+        s.new_network_path();
+        s.rebuild_congestion(&s.config, true, 0, false);
+
+        // Both batches reach the socket after the timestamp fence. Only the
+        // last 100 packets went to the peer that sent this arrival report.
+        let sent = Instant::now() + Duration::from_millis(5);
+        for (peer, ids) in [(old, 1..=150u16), (new, 151..=250)] {
+            let packets: Vec<_> = ids
+                .map(|id| {
+                    let mut packet = [0; 100];
+                    packet[2..4].copy_from_slice(&id.to_be_bytes());
+                    packet
+                })
+                .collect();
+            if let Some(ledger) = s.transport_ledger_for(peer) {
+                ledger.record(&packets, 28, sent);
+            }
+        }
+        let mut arrivals = vec![NOT_RECEIVED; 150];
+        arrivals.extend(0..100);
+        let now = sent + Duration::from_millis(20);
+        assert!(s.record_transport_feedback_at(&report(2, arrivals), now));
+        s.tick_congestion(now, Duration::from_millis(5));
+        assert_eq!(s.bitrate.load(Ordering::Acquire), 40_000, "{new}");
+        let stats = s.congestion_snapshot();
+        assert_eq!(stats["packets"], 100);
+        assert_eq!(stats["unmatched"], 150);
+        assert_eq!(stats["lost"], 0);
+    }
+}
+
+#[test]
 fn roaming_invalidates_old_sends_and_keeps_transport_sequence_order() {
     use butterpollo_media_policy::congestion::TransportFeedback;
     let (s, _) = link_session(30, true);
