@@ -70,7 +70,7 @@ jobs:
         id: media-cache
         with:
           path: client/protocol/target/ios-native/iphoneos-*/prefix
-          key: ios-media-device-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
+          key: ios-media-device-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-highlight-shoulder.patch', 'client/protocol/vendor/sdl3-src/patches/metal-sharp-downscale.patch') }}
       - name: Build static iOS device media libraries
         if: steps.media-cache.outputs.cache-hit != 'true'
         run: bash desktop-media/ios-deps.sh "$PWD/target/ios-native" iphoneos arm64
@@ -141,7 +141,7 @@ jobs:
         id: media-cache
         with:
           path: client/protocol/target/ios-native/iphonesimulator-*/prefix
-          key: ios-media-simulator-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
+          key: ios-media-simulator-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-highlight-shoulder.patch', 'client/protocol/vendor/sdl3-src/patches/metal-sharp-downscale.patch') }}
       - name: Build static iOS Simulator media libraries
         if: steps.media-cache.outputs.cache-hit != 'true'
         run: bash desktop-media/ios-deps.sh "$PWD/target/ios-native" iphonesimulator "$SIM_ARCH"
