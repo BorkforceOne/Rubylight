@@ -489,6 +489,8 @@ pub(super) struct Step {
     /// The RTT when it was sent: on a path that has shown a queue, a step
     /// confirms only while the RTT stays within [`QUEUE_MARGIN`] of this.
     pub(super) rtt: Duration,
+    /// A tentative higher RTT floor, accepted only after this step stays flat.
+    pub(super) verify_floor: Option<Duration>,
     /// It went past the learned ceiling.
     pub(super) retry: bool,
 }

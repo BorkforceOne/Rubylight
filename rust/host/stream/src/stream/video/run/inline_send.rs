@@ -418,13 +418,16 @@ impl InlineSender {
                 .s
                 .video_fec_percent(frame.idr || frame.after_invalidation, frame.bytes.len());
             let wire =
-                butterpollo_media_policy::network_pacing::video_frame_wire_rate_bps_with_extra(
+                butterpollo_media_policy::network_pacing::video_frame_wire_rate_bps_for_header(
                     &self.packetizer,
                     frame.bytes.len(),
                     ctx.stream_period,
                     outer_ipv6,
                     ctx.s.config.fec_gf16,
                     tunnel_overhead,
+                    butterpollo_media_policy::pyrowave::frame_header_bytes(
+                        ctx.s.config.capture_timing,
+                    ),
                 );
             butterpollo_media_policy::network_pacing::paced(bps, wire)
         });

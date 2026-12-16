@@ -228,6 +228,8 @@ pub struct LinkRate {
     incident: Option<(u64, Instant)>,
     last_ping: Option<Instant>,
     minimum_rtt: Option<Duration>,
+    /// A small RTT shift that persists while the stream is held below its request.
+    flat_rtt: Option<signal::FlatRtt>,
     /// Lowest RTT per second over [`QUEUE_FLOOR_WINDOW`], oldest first.
     rtt_floor: crate::rtt_floor::RttFloor,
     /// Since when every RTT sample was over the floor by [`QUEUE_MARGIN`].
@@ -358,6 +360,7 @@ impl LinkRate {
             incident: None,
             last_ping: None,
             minimum_rtt: None,
+            flat_rtt: None,
             rtt_floor: crate::rtt_floor::RttFloor::new(QUEUE_FLOOR_WINDOW, FLOOR_BUCKETS),
             queue_since: None,
             queue_full_excess: None,

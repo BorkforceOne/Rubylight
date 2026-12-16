@@ -528,11 +528,12 @@ fn pace_with(
     let client = client_path(current);
     // Use a stable budget so different scene sizes cannot continually
     // reset the controller's feedback window. Warn on actual wire demand.
-    let needed = network_pacing::pyrowave_wire_rate_bps(
+    let needed = network_pacing::pyrowave_wire_rate_bps_for_header(
         current.bitrate.load(Ordering::Acquire),
         packet_size,
         current.config.pyrowave_records,
         current.stream_mode().period(),
+        butterpollo_media_policy::pyrowave::frame_header_bytes(current.config.capture_timing),
     );
     let base = network_pacing::pyrowave_route_rate_bps_following_client(
         pacing.manual_pacing_kbps,

@@ -98,6 +98,8 @@ pub struct AdaptivePacing {
     /// control loop supplies the new sent-frame fence before sampling again.
     awaiting_fence: bool,
     recovery_hold: Duration,
+    /// Previously confirmed wireless pace before an isolated loss cut.
+    recover_to: u64,
     /// Wired post-loss refinement (`None` for Wi-Fi/`Always`/`Off`).
     post_loss: Option<PostLoss>,
 }
@@ -141,6 +143,7 @@ impl AdaptivePacing {
             probe: None,
             awaiting_fence: false,
             recovery_hold: Duration::from_secs(8),
+            recover_to: 0,
             post_loss: None,
         }
     }
@@ -276,6 +279,7 @@ impl AdaptivePacing {
             || self.floor != previous_floor
         {
             let route_changed = self.route_ceiling != previous_route_ceiling;
+            self.recover_to = 0;
             if route_changed {
                 // Route activity and RTT from before a changed route ceiling do
                 // not validate probing the replacement route.
@@ -300,10 +304,12 @@ impl AdaptivePacing {
                     // The same report may raise FEC before the control loop
                     // samples it. A changed wire floor must not erase this
                     // failed probe or restart fast startup probing.
+                    let single_repair =
+                        !self.startup && self.failed_frames == 0 && self.lost_packets == 1;
                     self.startup = false;
                     self.recovery_hold = (self.recovery_hold * 2).min(Duration::from_secs(60));
                     if let Some(post_loss) = &mut self.post_loss {
-                        post_loss.on_probe_loss(probe.stable);
+                        post_loss.on_probe_loss(probe.stable, single_repair);
                         self.refresh_bounds(needed, encoder_kbps);
                     }
                 }
@@ -524,6 +530,10 @@ impl AdaptivePacing {
             .post_loss
             .as_mut()
             .is_some_and(PostLoss::take_keyframe_failed);
+        let single_repair = !self.startup
+            && self.failed_frames == 0
+            && self.lost_packets == 1
+            && traffic.send_losses == before.send_losses;
         let substantial = keyframe_failed
             || self.failed_frames >= 2
             || (self.lost_frames >= 2 && packets > 0 && self.lost_packets >= packets.div_ceil(50));
@@ -546,13 +556,18 @@ impl AdaptivePacing {
         if (substantial || (self.probe.is_some() && loss)) && recent && (frames > 0 || probe_loss) {
             self.unhealthy_since = None;
             self.queue_watch = None;
+            if self.probe.is_some() {
+                self.recover_to = 0;
+            } else if self.wireless_unknown_link && self.limit.is_none() && !queued {
+                self.recover_to = old;
+            }
             let next = if let Some(probe) = self.probe.take() {
                 // A failed probe restores the last working rate, and increases
                 // the quiet period before another attempt (up to a minute).
                 self.recovery_hold = (self.recovery_hold * 2).min(Duration::from_secs(60));
                 reason = Some(PacingReason::ProbeLoss);
                 if let Some(post_loss) = &mut self.post_loss {
-                    post_loss.on_probe_loss(probe.stable);
+                    post_loss.on_probe_loss(probe.stable, single_repair);
                     self.ceiling = post_loss.cap_ceiling(self.ceiling, self.floor);
                 }
                 probe.stable
@@ -589,6 +604,7 @@ impl AdaptivePacing {
                 });
             if loss || !ping || !busy || rtt.is_zero() || queued {
                 self.clean_since = None;
+                self.recover_to = 0;
                 if self.wireless_unknown_link {
                     let clear_reason = if loss {
                         Some(PacingReason::MinorLoss)
@@ -678,7 +694,7 @@ impl AdaptivePacing {
                             .clean_since
                             .get_or_insert(if self.startup { previous } else { now });
                     if self.probe.as_ref().is_some_and(|probe| {
-                        let settle = if self.startup {
+                        let settle = if self.startup || probe.settle < Duration::from_secs(2) {
                             probe.settle.max(startup_feedback_wait(rtt))
                         } else {
                             probe.settle
@@ -719,11 +735,28 @@ impl AdaptivePacing {
                                 started: now,
                                 settle: if self.startup {
                                     hold
+                                } else if self.wireless_unknown_link
+                                    && self.post_loss.is_none()
+                                    && old < self.recover_to
+                                    && now.saturating_duration_since(clean)
+                                        >= hold + Duration::from_secs(4)
+                                    && rtt_floor.is_some_and(|floor| {
+                                        rtt <= floor + Duration::from_millis(2)
+                                    })
+                                {
+                                    // After two ordinary confirmations, revisit known
+                                    // headroom in the same 5% steps. Allow at least
+                                    // one second and two round trips for each step.
+                                    Duration::from_secs(1).max(startup_feedback_wait(rtt))
                                 } else {
                                     Duration::from_secs(2)
                                 },
                             });
                             self.after_frame = last_sent;
+                        } else if let Some(post_loss) = &mut self.post_loss
+                            && now.saturating_duration_since(clean) >= Duration::from_secs(60)
+                        {
+                            post_loss.retry_after_clean(old);
                         } else if self.startup {
                             // The initial wire-demand floor can already equal a
                             // low physical ceiling. Confirm it without probing.

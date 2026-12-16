@@ -10,6 +10,8 @@ use crate::{packet::VideoPacketizer, rtsp::Negotiated};
 #[derive(Clone, Copy)]
 pub struct WireBudget {
     pub packet_size: usize,
+    /// Negotiated short video frame header, including capture timing when enabled.
+    pub header_bytes: usize,
     pub min_fec: usize,
     pub encrypted: bool,
     pub audio_bps: u64,
@@ -51,6 +53,7 @@ impl WireBudget {
         };
         Self {
             packet_size: stream.packet_size,
+            header_bytes: crate::pyrowave::frame_header_bytes(stream.capture_timing),
             min_fec: stream.min_fec,
             encrypted: stream.encryption & 2 != 0,
             audio_bps: audio_kbps * 1500 + 500_000,
@@ -73,21 +76,24 @@ impl WireBudget {
 
     pub fn video_bps(&self, kbps: u32, fec: usize, period: Duration) -> u64 {
         if let Some(records) = self.pyrowave_records {
-            return crate::network_pacing::pyrowave_wire_rate_bps(
+            return crate::network_pacing::pyrowave_wire_rate_bps_for_header(
                 kbps,
                 self.packet_size,
                 records,
                 period,
+                self.header_bytes,
             );
         }
         let packetizer = self.packetizer(fec);
         // IPv6 overhead is a conservative bound for both address families.
-        crate::network_pacing::video_wire_rate_bps_for(
+        crate::network_pacing::video_wire_rate_bps_for_header(
             &packetizer,
             kbps,
             period,
             true,
             self.fec_gf16,
+            0,
+            self.header_bytes,
         )
     }
 
@@ -115,13 +121,12 @@ impl WireBudget {
         if self.pyrowave_records.is_some() || self.fec_gf16 || fec == 0 {
             return highest(top, &fits).max(1);
         }
-
         // GF8 can lose parity at *each* four-block percentage step. Search
         // the monotone data-only cost first. Above 1020 data shards parity
         // is always off, so only a bounded set of layouts can remain.
         let mut upper = highest(top, &|kbps| self.video_bps(kbps, 0, period) <= video);
         let slice = self.packet_size.saturating_sub(16).max(1);
-        let header = crate::pyrowave::BASE_FRAME_HEADER_BYTES;
+        let header = self.header_bytes;
         let shards = |kbps: u32| {
             let payload = (f64::from(kbps) * 125. * period.as_secs_f64()).ceil() as usize;
             (payload + header).div_ceil(slice)
@@ -136,12 +141,14 @@ impl WireBudget {
             // Find the highest affordable bucket, then invert only the
             // monotone payload size. Recheck in case one kbps skips a bucket.
             let Some(limit) = (1..data).rev().find(|&n| {
-                crate::network_pacing::video_frame_wire_rate_bps(
+                crate::network_pacing::video_frame_wire_rate_bps_for_header(
                     &packetizer,
-                    n * slice - header,
+                    (n * slice).saturating_sub(header).max(1),
                     period,
                     true,
                     false,
+                    0,
+                    header,
                 ) <= video
             }) else {
                 break;
@@ -178,13 +185,14 @@ impl WireBudget {
             crate::fec_gf16::FecScheme::Gf8
         };
         let fits = |kbps| {
-            crate::pyrowave::budget_with_minimum_for(
+            crate::pyrowave::budget_with_header_and_scheme(
                 kbps,
                 period,
                 self.packet_size,
                 records,
                 fec.min(255) as u32,
                 self.min_fec,
+                self.header_bytes,
                 scheme,
             ) >= 16
         };

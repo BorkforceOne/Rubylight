@@ -502,7 +502,12 @@ fn wire_rate_extra_overhead_adds_exact_per_datagram_wire_bytes() {
 
             // GF(2^16) layout past the four-block conventional limit.
             let gf16_payload = 3_100_000usize;
-            let gf16_packets = gf16_frame_packets(&packetizer, gf16_payload).unwrap();
+            let gf16_packets = gf16_frame_packets(
+                &packetizer,
+                gf16_payload,
+                crate::pyrowave::BASE_FRAME_HEADER_BYTES,
+            )
+            .unwrap();
             let base16 = video_frame_wire_rate_bps(&packetizer, gf16_payload, period, ipv6, true);
             let with_extra16 = video_frame_wire_rate_bps_with_extra(
                 &packetizer,

@@ -541,7 +541,9 @@ impl<P, A> Session<P, A> {
     }
     /// Data shards of a video frame of `payload_bytes`, as the packetizer splits it.
     fn fec_shards(&self, payload_bytes: usize) -> usize {
-        (payload_bytes + 8).div_ceil(self.config.packet_size.saturating_sub(16).max(1))
+        let header =
+            butterpollo_media_policy::pyrowave::frame_header_bytes(self.config.capture_timing);
+        (payload_bytes + header).div_ceil(self.config.packet_size.saturating_sub(16).max(1))
     }
     /// The FEC percentage for a whole video frame of `payload_bytes` about to
     /// be packetized: under `rlFecPercentage=auto` the statistical choice for
@@ -639,7 +641,9 @@ impl<P, A> Session<P, A> {
             drop(whole);
             shards
         };
-        let limit = (shards * slice).saturating_sub(8);
+        let header =
+            butterpollo_media_policy::pyrowave::frame_header_bytes(self.config.capture_timing);
+        let limit = (shards * slice).saturating_sub(header);
         *self.whole_payload_cache.lock().unwrap() = Some(WholePayloadCache {
             revision: rev,
             ceiling,

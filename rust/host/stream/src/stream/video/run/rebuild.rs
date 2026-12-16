@@ -620,9 +620,11 @@ pub(super) fn apply_frame_cap(
             statistical,
         );
         if fec_whole.0 != key || (statistical && now >= *fec_whole_due) {
-            let whole = s
-                .statistical_fec_whole_payload(now)
-                .unwrap_or_else(|| recovery_packetizer.fec_whole_payload_limit());
+            let whole = s.statistical_fec_whole_payload(now).unwrap_or_else(|| {
+                let header =
+                    butterpollo_media_policy::pyrowave::frame_header_bytes(s.config.capture_timing);
+                recovery_packetizer.fec_whole_payload_limit_for_header(header)
+            });
             *fec_whole = (key, whole);
             *fec_whole_due = now + Duration::from_secs(1);
         }

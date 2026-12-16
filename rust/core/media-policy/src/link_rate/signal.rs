@@ -4,6 +4,16 @@ use std::time::{Duration, Instant};
 
 use super::{Evidence, LinkRate, State, types::*};
 
+/// Require a much flatter path for a speculative floor change than for ordinary probes.
+const FLAT_MARGIN: Duration = Duration::from_millis(2);
+
+pub(super) struct FlatRtt {
+    since: Instant,
+    last: Instant,
+    low: Duration,
+    high: Duration,
+}
+
 impl LinkRate {
     /// Call every feedback tick (8 ms is fine; it evaluates every 100 ms). Returns
     /// the encoder bitrate to use while limited, `None` while `Full` or off.
@@ -28,13 +38,14 @@ impl LinkRate {
         if self.next_eval.is_none_or(|at| now >= at) {
             self.next_eval = Some(now + EVALUATE_EVERY);
             self.observe_rtt(now, rtt);
+            self.observe_flat_rtt(now);
             self.events.roll(now);
             self.events.prune(now);
             self.expire_encoder_floor(now);
             if let Some(why) = self.triggered(now) {
                 self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);
-            } else if self.standing_queue(now, busy) {
+            } else if self.verification_queued(now) || self.standing_queue(now, busy) {
                 self.queue_cut(now, fec, period, current_kbps);
             } else if self.state != State::Full {
                 self.advance(now, busy, fec, period);
@@ -67,6 +78,68 @@ impl LinkRate {
                 self.excess_high = 0;
             }
         }
+    }
+
+    /// Only reconsider a small, flat shift after a loss cut. Never age away
+    /// a queue cut, a known bottleneck or a rise as large as the queue margin.
+    /// Require continuous motion, pings and no loss (including repaired blocks).
+    fn observe_flat_rtt(&mut self, now: Instant) {
+        let rtt = self.rtt;
+        if self.state != State::Limited
+            || self.loss_cut_at.is_none()
+            || self.learned.is_some()
+            || self.static_picture
+            || !self.ping_fresh(now)
+            || !self.rtt_elevated()
+            || self.minimum_rtt.is_none_or(|min| rtt >= min + QUEUE_MARGIN)
+            || self.queue_peak >= QUEUE_MARGIN
+            || self.pending[0].is_some()
+            || !self.clean_for_verification(now)
+        {
+            self.flat_rtt = None;
+            return;
+        }
+        if let Some(flat) = &mut self.flat_rtt
+            && now.saturating_duration_since(flat.last) < LOSS_WINDOW
+            && flat.high.max(rtt) - flat.low.min(rtt) <= FLAT_MARGIN
+        {
+            flat.low = flat.low.min(rtt);
+            flat.high = flat.high.max(rtt);
+            flat.last = now;
+        } else {
+            self.flat_rtt = Some(FlatRtt {
+                since: now,
+                last: now,
+                low: rtt,
+                high: rtt,
+            });
+        }
+    }
+
+    pub(super) fn clean_for_verification(&self, now: Instant) -> bool {
+        !self.rtt.is_zero()
+            && self.events.missing == 0
+            && self.events.unrecoverable.is_empty()
+            && self.events.requests.is_empty()
+            && self.events.send_losses.is_empty()
+            && self
+                .reorder_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= EVIDENCE_WINDOW)
+    }
+
+    pub(super) fn verify_floor(&self, now: Instant) -> Option<Duration> {
+        self.flat_rtt
+            .as_ref()
+            .filter(|flat| now.saturating_duration_since(flat.since) >= QUEUE_FLOOR_WINDOW)
+            .map(|flat| flat.low)
+    }
+
+    /// The small test step filled a queue. Reject it before the ordinary
+    /// standing-queue threshold and keep the original minimum.
+    fn verification_queued(&self, now: Instant) -> bool {
+        self.pending[0]
+            .and_then(|step| step.verify_floor)
+            .is_some_and(|floor| self.ping_fresh(now) && self.rtt > floor + FLAT_MARGIN)
     }
 
     pub(super) fn rtt_floor(&self) -> Option<Duration> {
@@ -270,6 +343,38 @@ impl LinkRate {
             latch_failed,
             evidence,
         })
+    }
+
+    /// Just one run of adjacent failures on an established, flat path.
+    /// There must already have been time to hear about the next frame.
+    /// A loss still arriving at evaluation keeps the full cut, as do
+    /// start-up, failed probes, queue growth and host send failures.
+    pub(super) fn isolated_burst(&self, now: Instant, period: Duration) -> bool {
+        let e = &self.events;
+        self.state == State::Full
+            && !self.static_picture
+            && self.ping_fresh(now)
+            && !self.rtt.is_zero()
+            && self.rtt_floor.span() >= EVIDENCE_WINDOW
+            && self.queue_excess_now() <= FLAT_MARGIN
+            && !self.watching(now)
+            && !self.host_limited(now)
+            && e.unrecoverable.len() == UNRECOVERABLE_FRAMES
+            && e.send_losses.is_empty()
+            && e.hot == 0
+            && e.first_loss.zip(e.last_loss).is_some_and(|(first, last)| {
+                last.wrapping_sub(first) == UNRECOVERABLE_FRAMES as u32 - 1
+                    && self
+                        .sent(first)
+                        .and_then(|s| s.at)
+                        .zip(self.sent(last).and_then(|s| s.at))
+                        .is_some_and(|(start, end)| {
+                            end.saturating_duration_since(start) < WATCH_EVENT_GAP
+                        })
+            })
+            && e.unrecoverable
+                .iter()
+                .all(|(at, _)| now.saturating_duration_since(*at) >= period)
     }
 
     /// Frames sent since the fence and since the first frame with loss

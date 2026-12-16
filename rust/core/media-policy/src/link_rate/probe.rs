@@ -27,12 +27,14 @@ impl LinkRate {
         // On a path that has shown a queue, a step whose RTT has risen is
         // filling it, however slowly: it is not clean yet.
         let queued = !self.queue_peak.is_zero() && ping_fresh;
+        let verifying = self.pending[0].is_some_and(|step| step.verify_floor.is_some());
+        let verification_clean = !verifying || self.clean_for_verification(now);
         for slot in &mut self.pending {
             let Some(step) = slot else { continue };
             // A static picture or stale feedback proves nothing: a step sent just
             // before it needs its seconds of motion with fresh pings. Nor does a
             // step past the learned ceiling while the host's own socket refuses frames.
-            if !busy || !ping_fresh || (step.retry && host_limited) {
+            if !busy || !ping_fresh || !verification_clean || (step.retry && host_limited) {
                 step.at = now;
                 continue;
             }
@@ -40,6 +42,13 @@ impl LinkRate {
                 || (queued && self.rtt > step.rtt + QUEUE_MARGIN)
             {
                 continue;
+            }
+            if let Some(floor) = step.verify_floor {
+                // A step without a measurable queue response validates the new
+                // baseline. A lower RTT observed in the meantime still wins.
+                self.minimum_rtt = self.rtt_floor.floor().map(|low| low.min(floor));
+                self.excess_credit = 0;
+                self.excess_high = 0;
             }
             if step.rate > self.good {
                 // A failure now goes back to the rate before this step,
@@ -78,7 +87,15 @@ impl LinkRate {
         }
         self.pending.sort_by_key(|s| s.is_none());
         // Quiet video, stale pings or a queue in the path prove nothing.
-        if !(busy && ping_fresh && !self.rtt.is_zero() && !self.rtt_elevated()) {
+        if verifying && self.pending[0].is_some() {
+            return;
+        }
+        let verify_floor = self.verify_floor(now);
+        if !busy
+            || !ping_fresh
+            || self.rtt.is_zero()
+            || (self.rtt_elevated() && verify_floor.is_none())
+        {
             return;
         }
         // A PC that cannot send is the limit: no probe goes up until its
@@ -116,7 +133,11 @@ impl LinkRate {
         if self.next_probe.is_some_and(|at| now < at) || self.pending[PENDING_CAP - 1].is_some() {
             return;
         }
-        let mut divisor = PROBE_STEP_DIVISOR;
+        let mut divisor = if verify_floor.is_some() {
+            NEAR_STEP_DIVISOR
+        } else {
+            PROBE_STEP_DIVISOR
+        };
         let wait = PROBE_EVERY.max(self.fence_wait());
         if let Some(bad) = self.bad
             && (self.current + self.current / PROBE_STEP_DIVISOR) * 100 >= bad * NEAR_BAD_PERCENT
@@ -139,6 +160,13 @@ impl LinkRate {
         // Up to the learned ceiling probes climb as before.
         let under = limit.min(self.learned.unwrap_or(u64::MAX));
         let step = (self.current / divisor).max(1);
+        // The verification step goes alone and may not round up several
+        // packet-size steps on a low-bitrate stream.
+        let under = if verify_floor.is_some() {
+            under.min(self.current + step)
+        } else {
+            under
+        };
         let below = self.climb(self.current, step, under, ceiling, level, fec, period);
         let (next, retry) = match (below, self.learned) {
             (Some(next), _) => (next, false),
@@ -167,6 +195,7 @@ impl LinkRate {
                 at: now,
                 confirm,
                 rtt: self.rtt,
+                verify_floor,
                 retry,
             });
         }

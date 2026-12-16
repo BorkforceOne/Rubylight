@@ -677,3 +677,25 @@ fn on_status_saturates_ring_missing_count_without_overflow() {
     );
     assert_eq!(lr.sent(1).unwrap().missing, u32::MAX);
 }
+
+#[test]
+fn an_isolated_gap_on_a_flat_busy_path_does_not_halve_the_rate() {
+    for (rtt, sustained, damped) in [(3, false, true), (3, true, false), (15, false, false)] {
+        let mut rig = Rig::new(100_000);
+        rig.rtt = Duration::from_millis(3);
+        rig.clean(10_000);
+        rig.rtt = Duration::from_millis(rtt);
+        let start = rig.frame + 1;
+        rig.run(150, |lr, frame, now| {
+            if sustained || frame < start + 3 {
+                unrecoverable(lr, frame, now);
+            }
+        });
+        assert_eq!(rig.cuts(), 1, "cut on the first evaluation");
+        if damped {
+            assert!((68_000..=70_000).contains(&rig.kbps));
+        } else {
+            assert!(rig.kbps <= 50_000);
+        }
+    }
+}

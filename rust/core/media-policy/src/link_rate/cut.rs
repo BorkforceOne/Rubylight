@@ -251,6 +251,11 @@ impl LinkRate {
             .is_some_and(|at| now.saturating_duration_since(at) < EVIDENCE_WINDOW);
         let lowest = if repeat {
             REPEAT_CUT_FLOOR_BPS
+        } else if holdable && held.is_none() && self.isolated_burst(now, period) {
+            // All three frames in a short gap failed, but that tiny sample
+            // cannot estimate sustained throughput. Still make the ordinary
+            // unknown-share cut immediately, with no change to repeat cuts.
+            from * UNKNOWN_SHARE_PERCENT / 100
         } else {
             from * MIN_CUT_PERCENT / 100
         };

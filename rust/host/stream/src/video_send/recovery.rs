@@ -384,13 +384,14 @@ fn select_with_outer(
     } else {
         0
     };
-    let needed = network_pacing::video_wire_rate_bps_with_extra(
+    let needed = network_pacing::video_wire_rate_bps_for_header(
         packetizer,
         bitrate,
         period,
         outer_ipv6,
         session.config.fec_gf16,
         extra_overhead,
+        butterpollo_media_policy::pyrowave::frame_header_bytes(session.config.capture_timing),
     );
     // A tunnelled conventional stream under software pacing keeps a conservative WAN
     // rate: the route is this PC's internet uplink, not the inner loopback (which would

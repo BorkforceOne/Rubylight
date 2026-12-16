@@ -509,6 +509,19 @@ fn auto_fec_finds_the_largest_recovery_frame_its_own_percentage_covers_in_full()
     auto.record_fec_report_at(&report(0, 0), start).unwrap();
     let clean = auto.statistical_fec_whole_payload(start).unwrap();
     assert_eq!(clean, packetizer(20).fec_whole_payload_limit());
+    let timed = Session::new(
+        launch("timed-whole", Role::Stream),
+        Negotiated {
+            capture_timing: true,
+            ..stream.clone()
+        },
+    );
+    timed.configure_fec_choice(FecChoice::Auto, 20, 40);
+    timed.record_fec_report_at(&report(0, 0), start).unwrap();
+    let timed_limit = timed.statistical_fec_whole_payload(start).unwrap();
+    assert_eq!(timed_limit, clean - 8);
+    assert!(!packetizer(20).fec_limited_for_header(timed_limit, 16));
+    assert!(packetizer(20).fec_limited_for_header(timed_limit + 1, 16));
     // A lossy link raises an average frame's share to 40 %, but a large
     // frame gets the most parity it can carry in full, and a recovery
     // frame at least the configured 20 %: the limit is the 20 % one, not

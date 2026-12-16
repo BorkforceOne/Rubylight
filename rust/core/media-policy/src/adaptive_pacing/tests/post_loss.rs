@@ -110,3 +110,55 @@ fn post_loss_deduplicates_keyframe_blocks_preserves_seed_floor_and_locks_ceiling
     );
     assert_eq!(lock.snapshot()["ceiling_kbps"], 80_000);
 }
+
+#[test]
+fn one_repaired_packet_during_wired_recovery_allows_only_one_clean_retry() {
+    for hard_limit in [false, true] {
+        let mut stream = Stream::fresh(true);
+        stream.pacing = AdaptivePacing::new_after_loss(Some(0), Some(FAST));
+        for _ in 0..30 {
+            stream.pacing.rate(FAST, DEMAND, 40_000);
+            stream.healthy();
+        }
+        assert_eq!(stream.failures(), Some((400_000_000, 200_000_000)));
+        for _ in 0..17 {
+            stream.healthy();
+        }
+        assert_eq!(stream.pacing.current(), 210_000_000);
+        let repair = |stream: &mut Stream| {
+            let frame = stream.last + 1;
+            stream.report(frame, frame, Block::Recovered { lost: 1, data: 100 });
+            assert_eq!(stream.healthy(), Some((210_000_000, 200_000_000)));
+        };
+        repair(&mut stream);
+        for _ in 0..100 {
+            assert_eq!(stream.healthy(), None);
+        }
+        // Idle time cannot serve out the minute of healthy delivery.
+        stream.step(Some(&PING), 0, 0, Duration::from_millis(2));
+        for _ in 0..120 {
+            assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+            assert_eq!(stream.healthy(), None);
+        }
+        for _ in 0..3 {
+            stream.pacing.rate(FAST, DEMAND, 40_000);
+            stream.healthy();
+        }
+        assert_eq!(stream.pacing.current(), 210_000_000);
+        if hard_limit {
+            repair(&mut stream);
+        }
+        for _ in 0..1_200 {
+            let rate = stream.pacing.rate(FAST, DEMAND, 40_000);
+            assert!(rate <= 400_000_000);
+            if hard_limit {
+                assert_eq!(rate, 200_000_000);
+            }
+            stream.healthy();
+        }
+        assert_eq!(
+            stream.pacing.current(),
+            if hard_limit { 200_000_000 } else { 400_000_000 }
+        );
+    }
+}

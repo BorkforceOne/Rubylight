@@ -433,3 +433,70 @@ fn sparse_post_silence_rtt_sample_does_not_rebaseline_minimum_rtt() {
     assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
     assert!(rig.lr.rtt_elevated());
 }
+
+fn shifted_after_loss() -> Rig {
+    let mut rig = Rig::new(100_000);
+    rig.rtt = Duration::from_millis(3);
+    rig.clean(10_000);
+    rig.lose_three();
+    rig.clean(200);
+    assert_eq!(rig.lr.state(), State::Limited);
+    rig.rtt = Duration::from_millis(12);
+    rig
+}
+
+#[test]
+fn a_small_flat_rtt_shift_after_loss_needs_one_clean_verification_step() {
+    let mut rig = shifted_after_loss();
+    for second in 0..29 {
+        rig.rtt = Duration::from_millis(12 + second % 2);
+        rig.clean(1_000);
+    }
+    assert_eq!(rig.probes(), 0);
+    let probe = rig.until_probe();
+    assert!(probe.to_kbps <= probe.from_kbps * 106 / 100);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+    rig.clean(1_900);
+    assert_eq!(rig.probes(), 1);
+    rig.clean(30_000);
+    assert_eq!(rig.lr.state(), State::Full);
+    assert_eq!(rig.kbps, 100_000);
+    assert!(queue_changes(&rig).is_empty());
+}
+
+#[test]
+fn a_small_standing_queue_that_rises_on_verification_keeps_the_old_floor() {
+    let mut rig = shifted_after_loss();
+    let before = rig.kbps;
+    rig.until_probe();
+    // An extra 3 ms after a small step is enough to reject this floor,
+    // even below the usual 15 ms standing-queue threshold.
+    rig.rtt = Duration::from_millis(15);
+    rig.clean(120_000);
+    assert_eq!(rig.probes(), 1);
+    assert_eq!(queue_changes(&rig).len(), 1);
+    assert!(rig.kbps <= before);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+}
+
+#[test]
+fn idle_gaps_jitter_and_repairs_do_not_verify_a_higher_rtt_floor() {
+    let mut rig = shifted_after_loss();
+    rig.clean(20_000);
+    rig.ms += 40_000;
+    rig.clean(15_000);
+    rig.busy = false;
+    rig.clean(35_000);
+    rig.busy = true;
+    for second in 0..35 {
+        rig.rtt = Duration::from_millis(12 + 3 * (second % 2));
+        rig.clean(1_000);
+    }
+    for _ in 0..4 {
+        rig.clean(15_000);
+        let now = rig.now();
+        repaired(&mut rig.lr, rig.frame, 1, now);
+    }
+    assert_eq!(rig.probes(), 0);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+}

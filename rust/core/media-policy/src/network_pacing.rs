@@ -209,8 +209,9 @@ pub fn above_120_fps(period: Duration) -> bool {
     !period.is_zero() && period < HIGH_HZ_PERIOD
 }
 
-/// The wire time of one batch: [`BATCH_WINDOW`], and above 120 fps no more than a quarter of the
-/// frame period, so a frame leaves in at least four paced batches.
+/// Limit a batch to 1 ms of wire time or a quarter period, whichever is
+/// shorter. The quarter-period bound takes effect above 250 Hz. A frame
+/// that needs less wire time can still fit in a single batch.
 pub fn batch_window(period: Duration) -> Duration {
     if above_120_fps(period) {
         BATCH_WINDOW.min(period / 4)
@@ -440,6 +441,23 @@ pub fn pyrowave_wire_rate_bps(
     records: bool,
     period: Duration,
 ) -> u64 {
+    pyrowave_wire_rate_bps_for_header(
+        kbps,
+        packet_size,
+        records,
+        period,
+        crate::pyrowave::BASE_FRAME_HEADER_BYTES,
+    )
+}
+
+/// PyroWave wire allowance including the negotiated short frame header.
+pub fn pyrowave_wire_rate_bps_for_header(
+    kbps: u32,
+    packet_size: usize,
+    records: bool,
+    period: Duration,
+    header_bytes: usize,
+) -> u64 {
     let packet = packet_size.saturating_add(crate::pyrowave::WIRE_OVERHEAD) as f64;
     let minimum = (packet * 8. / period.as_secs_f64().max(0.000_001)).ceil() as u64;
     if records {
@@ -448,8 +466,8 @@ pub fn pyrowave_wire_rate_bps(
     let payload = packet_size.saturating_sub(16).max(1) as f64;
     let bytes = (f64::from(kbps) * 125. * period.as_secs_f64()).ceil();
     // The legacy container's packet count adds four bytes before the
-    // transport's eight-byte frame header. Both can cross a shard boundary.
-    let packets = ((bytes * 1.5 + 12.) / payload).ceil();
+    // negotiated frame header. Both can cross a shard boundary.
+    let packets = ((bytes * 1.5 + 4. + header_bytes as f64) / payload).ceil();
     ((packets * packet * 8. / period.as_secs_f64().max(0.000_001)).ceil() as u64).max(minimum)
 }
 
@@ -564,26 +582,49 @@ pub fn video_wire_rate_bps_with_extra(
     fec_gf16: bool,
     extra_overhead_bytes: usize,
 ) -> u64 {
+    video_wire_rate_bps_for_header(
+        packetizer,
+        stream_kbps,
+        period,
+        ipv6,
+        fec_gf16,
+        extra_overhead_bytes,
+        crate::pyrowave::BASE_FRAME_HEADER_BYTES,
+    )
+}
+
+/// Average frame demand with the negotiated frame header and per-datagram tunnel overhead.
+pub fn video_wire_rate_bps_for_header(
+    packetizer: &crate::packet::VideoPacketizer,
+    stream_kbps: u32,
+    period: Duration,
+    ipv6: bool,
+    fec_gf16: bool,
+    extra_overhead_bytes: usize,
+    header_bytes: usize,
+) -> u64 {
     let payload = (f64::from(stream_kbps) * 125. * period.as_secs_f64()).ceil() as usize;
-    video_frame_wire_rate_bps_with_extra(
+    video_frame_wire_rate_bps_for_header(
         packetizer,
         payload,
         period,
         ipv6,
         fec_gf16,
         extra_overhead_bytes,
+        header_bytes,
     )
 }
 
 fn gf16_frame_packets(
     packetizer: &crate::packet::VideoPacketizer,
     payload: usize,
+    header_bytes: usize,
 ) -> Option<usize> {
     let slice = crate::fec_gf16::slice_bytes(packetizer.packet_size)?;
     if !crate::fec_gf16::shard_bytes_ok(slice) {
         return None;
     }
-    let total_shards = (payload + crate::pyrowave::BASE_FRAME_HEADER_BYTES).div_ceil(slice);
+    let total_shards = (payload + header_bytes).div_ceil(slice);
     let fec = crate::fec_gf16::Gf16Fec {
         percentage: packetizer.fec_percent.min(100),
         minimum: packetizer.min_fec,
@@ -625,17 +666,38 @@ pub fn video_frame_wire_rate_bps_with_extra(
     fec_gf16: bool,
     extra_overhead_bytes: usize,
 ) -> u64 {
+    video_frame_wire_rate_bps_for_header(
+        packetizer,
+        payload,
+        period,
+        ipv6,
+        fec_gf16,
+        extra_overhead_bytes,
+        crate::pyrowave::BASE_FRAME_HEADER_BYTES,
+    )
+}
+
+/// Wire demand for a single encoded frame with negotiated framing.
+pub fn video_frame_wire_rate_bps_for_header(
+    packetizer: &crate::packet::VideoPacketizer,
+    payload: usize,
+    period: Duration,
+    ipv6: bool,
+    fec_gf16: bool,
+    extra_overhead_bytes: usize,
+    header_bytes: usize,
+) -> u64 {
     if payload == 0 {
         return 0;
     }
     let packets: usize = if fec_gf16 {
-        gf16_frame_packets(packetizer, payload)
+        gf16_frame_packets(packetizer, payload, header_bytes)
     } else {
         None
     }
     .unwrap_or_else(|| {
         packetizer
-            .conventional_plan(payload)
+            .conventional_plan_for_header(payload, header_bytes)
             .layout
             .iter()
             .map(|(data, fec)| data + fec)

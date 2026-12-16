@@ -21,6 +21,31 @@ fn fec_rounding_audio_encryption_and_headers_fit_the_same_wire_ceiling() {
 }
 
 #[test]
+fn capture_timing_can_add_a_shard_to_the_wire_budget() {
+    // At 8 ms a kbps buys one byte. Both header sizes cross a different
+    // boundary for the very same encoder rate.
+    let period = Duration::from_millis(8);
+    let stream = Negotiated {
+        packet_size: 1392,
+        min_fec: 2,
+        ..Default::default()
+    };
+    let base = WireBudget::of(&stream);
+    let timed = WireBudget::of(&Negotiated {
+        capture_timing: true,
+        ..stream
+    });
+    let rate = 100 * 1376 - 8;
+    let packet_bps = (1392 + 16 + 86) * 1000;
+    assert_eq!(base.video_bps(rate, 20, period), 120 * packet_bps);
+    assert_eq!(timed.video_bps(rate, 20, period), 122 * packet_bps);
+    assert_eq!(
+        timed.encoder_kbps(base.total_bps(rate, 20, period), rate, 20, period),
+        rate - 8
+    );
+}
+
+#[test]
 fn wire_budget_accounts_for_passthrough_audio_codecs() {
     use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_EAC3, CODEC_OPUS, CODEC_PCM};
     let budget_for = |audio_codec, audio_channels, audio_quality| {
