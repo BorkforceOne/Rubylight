@@ -1,0 +1,1 @@
+- **NVIDIA streaming.** Rubylight now checks whether the GPU is still preparing a frame before restarting the encoder. This avoids unnecessary restarts and a switch to the graphics queue during brief GPU stalls (#267).

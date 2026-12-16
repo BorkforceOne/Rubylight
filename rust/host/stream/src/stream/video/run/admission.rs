@@ -281,7 +281,7 @@ pub(super) fn check_admission(
         if pressure == Backpressure::Sender {
             AdmissionTrace::measure(admission_trace, AdmissionWait::Sender, || -> Result<()> {
                 // Network occupancy must not start encoder stall recovery.
-                recovery.backlog_since = None;
+                recovery.full_backlog = None;
                 if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
                     let output = recovery.collect(encoder, &s.launch.warnings, Instant::now)?;
                     let idle = output.is_empty();
@@ -311,11 +311,8 @@ pub(super) fn check_admission(
             })?;
             return Ok(Admission::Wait);
         }
-        // An encoder that returns nothing for 250 ms is
-        // recreated, as a queue that never drained was;
-        // a shorter stall on a saturated GPU only makes the
-        // stream choppy. A recreated one that is still
-        // silent gets longer each time.
+        // Poll before recreating a silent encoder. A conversion that still
+        // blocks the oldest input gets a bounded wait on the same encoder.
         AdmissionTrace::measure(admission_trace, AdmissionWait::Encoder, || -> Result<()> {
             if let Some(output) = recovery.poll_full(encoder, &s.launch.warnings, Instant::now)? {
                 let idle = output.is_empty();
@@ -335,7 +332,7 @@ pub(super) fn check_admission(
         })?;
         return Ok(Admission::Wait);
     }
-    recovery.backlog_since = None;
+    recovery.full_backlog = None;
     Ok(Admission::Proceed {
         recovering,
         encoding,

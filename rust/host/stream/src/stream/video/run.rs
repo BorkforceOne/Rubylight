@@ -1120,7 +1120,7 @@ fn drain_encoder_before_park<E: EncoderOutput>(
     warnings: &butterpollo_session::session::Warnings,
     claims: &std::cell::RefCell<butterpollo_media_policy::performance::Claims>,
 ) -> Result<bool> {
-    recovery.backlog_since = None;
+    recovery.full_backlog = None;
     if !encoder.as_ref().is_some_and(EncoderOutput::pending) {
         return Ok(false);
     }
@@ -1211,13 +1211,13 @@ mod tests {
     }
 
     #[test]
-    fn drain_encoder_before_park_clears_backlog_since_and_drains_in_flight_frames() {
+    fn drain_encoder_before_park_clears_full_backlog_and_drains_in_flight_frames() {
         let warnings = butterpollo_session::session::Warnings::default();
         let claims =
             std::cell::RefCell::new(butterpollo_media_policy::performance::Claims::default());
         let stale_since = Instant::now() - Duration::from_secs(10);
         let mut recovery = EncoderRecovery {
-            backlog_since: Some(stale_since),
+            full_backlog: Some(encoder_backlog::StallTimer::new(stale_since)),
             ..Default::default()
         };
         let t1 = Instant::now();
@@ -1257,26 +1257,26 @@ mod tests {
             event: None,
         });
 
-        // First pass clears stale backlog_since, drains frame 1, and reports more pending.
+        // First pass clears stale full_backlog, drains frame 1, and reports more pending.
         assert!(
             drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
         );
-        assert!(recovery.backlog_since.is_none());
+        assert!(recovery.full_backlog.is_none());
         assert_eq!(encoder.as_ref().unwrap().pending_count, 1);
 
         // Second pass drains frame 2 and leaves the encoder completely idle.
         assert!(
             !drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
         );
-        assert!(recovery.backlog_since.is_none());
+        assert!(recovery.full_backlog.is_none());
         assert!(!encoder.as_ref().unwrap().pending());
 
-        // Even with nothing pending, a stale backlog_since is cleared before parking.
-        recovery.backlog_since = Some(stale_since);
+        // Even with nothing pending, a stale full_backlog is cleared before parking.
+        recovery.full_backlog = Some(encoder_backlog::StallTimer::new(stale_since));
         assert!(
             !drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
         );
-        assert!(recovery.backlog_since.is_none());
+        assert!(recovery.full_backlog.is_none());
     }
 
     #[test]

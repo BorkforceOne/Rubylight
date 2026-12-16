@@ -58,6 +58,30 @@ fn a_d3d12_session_waits_for_the_conversion_on_the_gpu_and_signals_its_fence() -
     Ok(())
 }
 #[test]
+fn stall_recovery_checks_only_the_oldest_submitted_conversion() -> Result<()> {
+    reset();
+    let mut encoder = d3d12_session(&Negotiated::default(), ApiVersion(13, 0), "")?;
+    assert!(!encoder.input_pending(|_| panic!("no input")));
+    let first = d3d12_input(&mut encoder, 17)?;
+    let second = d3d12_input(&mut encoder, 18)?;
+    state(|d| d.hold_fence = true);
+    encoder.submit(first, converted(10), true, Instant::now())?;
+    encoder.submit(second, converted(11), false, Instant::now())?;
+    assert!(encoder.input_pending(|_| Some(9)));
+    assert!(!encoder.input_pending(|_| Some(10)));
+    assert!(!encoder.input_pending(|_| None), "unreadable fence");
+    state(|d| d.fence = 1);
+    assert_eq!(encoder.poll()?.len(), 1);
+    assert!(encoder.input_pending(|_| Some(10)));
+    state(|d| d.fence = 2);
+    assert_eq!(encoder.poll()?.len(), 1);
+    assert!(!encoder.input_pending(|_| panic!("drained")));
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+
+#[test]
 fn a_game_holding_the_gpu_is_left_to_the_sessions_stall_policy() -> Result<()> {
     // The session recreates a silent encoder after 250 ms, doubling up to
     // 2 s. NVENC's own deadline at 100 ms came first: game loading on an

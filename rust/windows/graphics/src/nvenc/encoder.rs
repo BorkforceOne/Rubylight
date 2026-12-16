@@ -526,6 +526,10 @@ impl Encoder {
     pub fn join_slices(&mut self) {
         self.session.slices_joined = true;
     }
+    /// A failed fence read cannot justify postponing stall recovery.
+    pub(crate) fn input_pending(&self) -> bool {
+        self.session.input_pending(|fence| fence?.completed().ok())
+    }
     /// Snapshot only at failure/recreation, before dropping the driver state.
     pub fn log_stall(&self) {
         let oldest = self.session.pending.front();

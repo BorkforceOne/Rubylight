@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn a_full_encoder_waiting_on_its_input_is_not_a_failed_encoder() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut timer = StallTimer::new(start);
+    assert!(!timer.expired(at(249), 0, || panic!("no fence read on the normal path")));
+    // #267: both conversion fences still trailed their input values when the
+    // first 250 ms expired. A late conversion needs time to encode afterwards.
+    for ms in [250, 327, 491] {
+        assert!(!timer.expired(at(ms), 0, || true));
+    }
+    assert!(!timer.expired(at(492), 0, || false));
+    assert!(!timer.expired(at(740), 0, || false));
+    assert!(timer.expired(at(741), 0, || false));
+}
+
+#[test]
+fn a_stuck_input_is_bounded_and_ready_inputs_keep_the_usual_backoff() {
+    let start = Instant::now();
+    for attempt in [0, 1, 2, 3, u32::MAX] {
+        let deadline = start + crate::stream_policy::encoder_stall_limit(attempt);
+        let mut ready = StallTimer::new(start);
+        assert!(!ready.expired(deadline - Duration::from_nanos(1), attempt, || false));
+        assert!(ready.expired(deadline, attempt, || false));
+        let mut blocked = StallTimer::new(start);
+        for ms in (0..2000).step_by(5) {
+            assert!(!blocked.expired(start + Duration::from_millis(ms), attempt, || true));
+        }
+        assert!(blocked.expired(start + Duration::from_secs(2), attempt, || true));
+    }
+}
+
+#[test]
 fn a_blocking_query_is_skipped_within_its_timeout_of_the_claim() {
     let now = Instant::now();
     assert!(query_fits(now, now + QUERY_TIMEOUT));

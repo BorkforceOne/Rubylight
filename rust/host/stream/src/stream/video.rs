@@ -296,6 +296,9 @@ pub(super) trait EncoderOutput {
     fn backlog(&self) -> usize;
     fn backlog_limit(&self) -> usize;
     fn log_stall(&self);
+    fn input_pending(&self) -> bool {
+        false
+    }
     fn device_removed(&self) -> Option<DeviceLost> {
         None
     }
@@ -333,6 +336,9 @@ impl EncoderOutput for Encoder {
     fn log_stall(&self) {
         self.log_stall();
     }
+    fn input_pending(&self) -> bool {
+        self.input_pending()
+    }
     fn device_removed(&self) -> Option<DeviceLost> {
         self.device_removed()
     }
@@ -356,7 +362,7 @@ pub(super) struct EncoderRecovery {
     /// Counts failure events, not rebuilds: a sequence that fails, rebuilds
     /// and fails again has two epochs even though `failing` never cleared.
     pub(super) failure_epoch: u64,
-    pub(super) backlog_since: Option<Instant>,
+    pub(super) full_backlog: Option<encoder_backlog::StallTimer>,
     pub(super) recreations: u32,
     pub(super) device_loss: Option<DeviceLost>,
     /// Latch set when a failed or device-lost encoder had already fallen back
@@ -442,7 +448,7 @@ impl EncoderRecovery {
         // A capture or repeat wait can collect the next frame before
         // poll_full runs again. Any output ends the previous stall.
         if !output.is_empty() {
-            self.backlog_since = None;
+            self.full_backlog = None;
         }
         encoder_progress(&mut self.failing, !output.is_empty(), now())?;
         Ok(output)
@@ -506,8 +512,10 @@ impl EncoderRecovery {
         if self.failing.is_none() {
             self.recreations = 0;
         }
-        let limit = butterpollo_media_policy::stream_policy::encoder_stall_limit(self.recreations);
-        let backlog_since = *self.backlog_since.get_or_insert_with(&now);
+        let mut timer = self
+            .full_backlog
+            .take()
+            .unwrap_or_else(|| encoder_backlog::StallTimer::new(now()));
         // The host can be descheduled while the GPU finishes its work. Poll
         // before declaring a stall, or a late wake destroys healthy output
         // and unnecessarily restarts the encoder.
@@ -517,26 +525,31 @@ impl EncoderRecovery {
         }
         // collect can have dropped a failed encoder or requested device
         // recovery. Let the session handle that before looking for a stall.
-        if encoder.is_none() || self.device_loss.is_some() {
-            self.backlog_since = None;
+        let Some(active) = encoder.as_ref().filter(|_| self.device_loss.is_none()) else {
+            return Ok(None);
+        };
+        let at = now();
+        // A removed device can never complete its conversion. Keep its
+        // recovery ahead of any allowance for waiting on that fence.
+        if timer.elapsed(at)
+            >= butterpollo_media_policy::stream_policy::encoder_stall_limit(self.recreations)
+            && let Some(loss) = active.device_removed()
+        {
+            self.compute_fell_back |= active.compute_fell_back();
+            self.device_loss = Some(loss);
+            self.record_failure(at);
             return Ok(None);
         }
-        if now().duration_since(backlog_since) >= limit {
-            self.backlog_since = None;
-            let active = encoder.as_ref().unwrap();
+        if timer.expired(at, self.recreations, || active.input_pending()) {
             self.compute_fell_back |= active.compute_fell_back();
-            if let Some(loss) = active.device_removed() {
-                self.device_loss = Some(loss);
-                self.record_failure(now());
-                return Ok(None);
-            }
             let since = self.record_failure(now());
             if now().duration_since(since) >= ENCODER_RECOVERY {
                 return Err(EncoderFailure("the encoder stopped returning frames").into());
             }
-            warnings.set("encoder_recovery", format!("The encoder returned no frame for {} ms; recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats.", limit.as_millis()));
+            let wait_ms = timer.elapsed(at).as_millis();
+            warnings.set("encoder_recovery", format!("The encoder returned no frame for {wait_ms} ms; recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats."));
             tracing::warn!(
-                wait_ms = limit.as_millis(),
+                wait_ms,
                 recreation = self.recreations + 1,
                 recovery_ms = now().duration_since(since).as_millis(),
                 "encoder stall recovery"
@@ -546,6 +559,7 @@ impl EncoderRecovery {
             *encoder = None;
             return Ok(None);
         }
+        self.full_backlog = Some(timer);
         Ok(Some(output))
     }
 }

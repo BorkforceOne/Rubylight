@@ -410,6 +410,10 @@ impl Encoder {
             _ => None,
         }
     }
+    /// Whether a GPU fence still prevents the encoder reading its oldest input.
+    pub fn input_pending(&self) -> bool {
+        matches!(self, Self::Nvenc(e) if e.input_pending())
+    }
     pub fn log_stall(&self) {
         match self {
             Self::Amf(encoder) => encoder.log_stall(),

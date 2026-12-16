@@ -6,6 +6,22 @@ use windows::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::WaitForSingleObject;
 
 impl Session {
+    /// Only the first outstanding picture can account for a missing output.
+    /// Its retained conversion owns the exact inputFencePoint passed to NVENC.
+    pub(super) fn input_pending(
+        &self,
+        completed: impl FnOnce(Option<&ID3D12Fence>) -> Option<u64>,
+    ) -> bool {
+        let Some(Kept::D3d12 { _fence, value, .. }) = self
+            .pending
+            .front()
+            .and_then(|frame| frame._converted.as_ref())
+        else {
+            return false;
+        };
+        completed(_fence.as_ref()).is_some_and(|done| done < *value)
+    }
+
     /// Oldest pending slot's completion event (or the `nvenc-output` worker's
     /// ready signal) for an async D3D11/CUDA session.
     pub(super) fn async_output_event(&self) -> Option<&crate::timing::Signal> {

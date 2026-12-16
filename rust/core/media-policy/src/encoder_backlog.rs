@@ -6,6 +6,50 @@
 
 use std::time::{Duration, Instant};
 
+/// One uninterrupted spell with a full encoder and no output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StallTimer {
+    since: Instant,
+    last_input_wait: Instant,
+}
+
+impl StallTimer {
+    pub fn new(since: Instant) -> Self {
+        Self {
+            since,
+            last_input_wait: since,
+        }
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.since)
+    }
+
+    /// Only probe the oldest input once the ordinary stall limit is up.
+    /// A GPU still converting it has given the encoder no chance to run.
+    /// Allow the usual encode window after the last confirmed wait, but
+    /// never outlive the longest existing stall limit on a stuck fence.
+    pub fn expired(
+        &mut self,
+        now: Instant,
+        recreations: u32,
+        input_pending: impl FnOnce() -> bool,
+    ) -> bool {
+        let elapsed = self.elapsed(now);
+        let limit = crate::stream_policy::encoder_stall_limit(recreations);
+        if elapsed < limit {
+            return false;
+        }
+        if elapsed >= crate::stream_policy::encoder_stall_limit(u32::MAX) {
+            return true;
+        }
+        if input_pending() {
+            self.last_input_wait = now;
+        }
+        now.saturating_duration_since(self.last_input_wait) >= limit
+    }
+}
+
 /// AMF's existing blocking QueryOutput allowance when querying on the stream thread.
 pub const QUERY_TIMEOUT: Duration = Duration::from_millis(1);
 /// AMF's blocking QueryOutput timeout when the dedicated `amf-output` thread owns queries:
