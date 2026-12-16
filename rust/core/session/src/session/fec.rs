@@ -10,7 +10,8 @@ pub(super) const WIRED_LAN_DEFAULT_PERCENT: usize = 10;
 pub(super) struct FeedbackPath {
     pub(super) previous_frame: Option<u32>,
     pub(super) roamed: bool,
-    pub(super) first_report_at: Option<Instant>,
+    pub(super) roamed_at: Option<Instant>,
+    pub(super) passed_boundary: bool,
     last_report: Option<u32>,
 }
 
@@ -454,17 +455,27 @@ impl<P, A> Session<P, A> {
             {
                 return Err("stale FEC report".into());
             }
-            // 0x5539 has no frame numbers or send time. Transit delay can
-            // make a window spanning the roam arrive a full interval later.
-            // Use the first fresh sequence as a boundary and wait one whole
-            // reporting interval from there before trusting the counts.
-            let boundary = *path.first_report_at.get_or_insert(now);
-            if now.saturating_duration_since(boundary)
-                < Duration::from_millis(u64::from(report.interval_ms))
-            {
-                path.last_report = Some(report.seq);
+            path.last_report = Some(report.seq);
+            let interval = Duration::from_millis(u64::from(report.interval_ms));
+            let since_roam = path
+                .roamed_at
+                .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+            // 0x5539 has no frame numbers or send time:
+            // - A report arriving before one full interval after the roam can
+            //   have closed before the roam, so never use it as a post-roam
+            //   boundary.
+            // - Once a full interval has elapsed since the roam, the first
+            //   arriving report can still span the roam due to transit delay;
+            //   discard it as the boundary and accept strictly subsequent
+            //   reports (or once well past any transit delay).
+            if since_roam < interval {
                 return Ok((report, false));
             }
+            if !path.passed_boundary && since_roam < interval.saturating_mul(2) {
+                path.passed_boundary = true;
+                return Ok((report, false));
+            }
+            path.roamed = false;
         }
         let (first, pending) = {
             let mut client = self.client_fec.lock().unwrap();

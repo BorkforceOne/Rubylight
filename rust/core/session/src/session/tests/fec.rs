@@ -1099,6 +1099,101 @@ fn delayed_first_statistical_report_after_roam_may_still_span_the_old_path() {
 }
 
 #[test]
+fn pre_roam_report_arrival_cannot_arm_boundary_for_spanning_report() {
+    use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
+    let s = Session::new(
+        launch("roam-pre-then-span", Role::Stream),
+        Negotiated::default(),
+    );
+    let make = |seq, missing_shards, interval_ms| {
+        FecReport {
+            seq,
+            data_shards: 100,
+            missing_shards,
+            interval_ms,
+            ..Default::default()
+        }
+        .encode()
+    };
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    s.new_network_path();
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    let roam = Instant::now();
+
+    // +5 ms: an earlier clean report that closed before the roam arrives and is ignored.
+    assert!(
+        !s.record_fec_report_at(&make(1, 0, 250), roam + Duration::from_millis(5))
+            .unwrap()
+            .1
+    );
+    assert_eq!(s.fec_percent(), 20);
+
+    // +260 ms: a 250 ms report spanning the roam (with 50% loss) arrives; it must be
+    // discarded as the boundary rather than accepted because +5 ms was pre-roam.
+    assert!(
+        !s.record_fec_report_at(&make(2, 50, 250), roam + Duration::from_millis(260))
+            .unwrap()
+            .1
+    );
+    assert_eq!(s.fec_percent(), 20);
+
+    // +1270 ms: a fully clean post-roam 1 s interval is accepted and drops FEC cleanly.
+    assert!(
+        s.record_fec_report_at(&make(3, 0, 1000), roam + Duration::from_millis(1270))
+            .unwrap()
+            .1
+    );
+    assert!(s.fec_percent() <= 10);
+}
+
+#[test]
+fn post_roam_loss_report_after_spanning_clean_report_is_not_discarded() {
+    use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
+    for transit_ms in [20u64, 75, 150] {
+        let s = Session::new(
+            launch("roam-span-clean-then-loss", Role::Stream),
+            Negotiated::default(),
+        );
+        let make = |seq, missing_shards, interval_ms| {
+            FecReport {
+                seq,
+                data_shards: 100,
+                missing_shards,
+                interval_ms,
+                ..Default::default()
+            }
+            .encode()
+        };
+        s.configure_fec_choice(FecChoice::Auto, 20, 50);
+        s.new_network_path();
+        s.configure_fec_choice(FecChoice::Auto, 20, 50);
+        let roam = Instant::now();
+
+        // A 1000 ms clean report that ended 300 ms after the roam arrives after transit_ms.
+        assert!(
+            !s.record_fec_report_at(
+                &make(1, 0, 1000),
+                roam + Duration::from_millis(300 + transit_ms),
+            )
+            .unwrap()
+            .1
+        );
+        assert_eq!(s.fec_percent(), 20);
+
+        // The following 250 ms loss report is entirely post-roam and must be accepted.
+        assert!(
+            s.record_fec_report_at(
+                &make(2, 50, 250),
+                roam + Duration::from_millis(550 + transit_ms),
+            )
+            .unwrap()
+            .1
+        );
+        assert!(s.fec_percent() > 20);
+    }
+}
+
+#[test]
 fn statistical_fec_immediately_tracks_applied_including_fractional_frame_rates() {
     use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
     let s = Session::new(

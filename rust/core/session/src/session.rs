@@ -627,7 +627,8 @@ impl<P, A> Session<P, A> {
         let mut feedback = self.fec_report_sync.lock().unwrap();
         let now = Instant::now();
         feedback.roamed = true;
-        feedback.first_report_at = None;
+        feedback.roamed_at = Some(now);
+        feedback.passed_boundary = false;
         feedback.previous_frame = self
             .stats
             .video_frame
