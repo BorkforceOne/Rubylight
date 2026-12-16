@@ -19,13 +19,15 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 #### Fixes
 
 - **Per-device virtual displays for Desktop (#297).** With **Virtual display** set to **Automatic (per device)** or **One per device**, connecting a second paired device to **Desktop** (including via **Stream here too**) now gives that device its own virtual display instead of attaching it to the first device's virtual display, while guests joining Desktop and devices joining a running game continue sharing the active display.
+- **RTSS frame limiter waits for Windows sign-in (#294).** Streams launched from the Windows sign-in screen before a user session is active no longer fail RTSS initialization with `0x800703F0` or leave the session uncapped with a stale error in **Maintenance → Frame limiter**. Rubylight now defers starting RTSS until sign-in, attaches automatically (or starts RTSS after a short settle window), applies the active frame limit, and clears stale limiter errors without a service restart.
 
 <details><summary>Under the hood</summary>
 
 - Rearmed the host video loop's encoder output wait in `rust/host/stream/src/stream/video/run.rs` and `rust/windows/graphics/src/amf/output.rs` whenever AMF makes progress across joined HEVC slices or scene-cut IDR resubmissions while preserving the idle sleep path on an empty queue.
 - Added a bounded polling fallback in `rust/windows/graphics/src/nvenc/output.rs` when `nvEncLockBitstream` stays busy after completion signaling, and wired single-pass HEVC/AV1 `high_refresh_mode` through NVENC session setup, config schema, web console, and all 22 host locales.
 - Closed parallel `PacketPool` jobs (`rust/core/media-policy/src/packet/parallel.rs`) as soon as the final chunk is claimed so the caller waits only for workers that actually acquired a job reference, avoiding tail stalls on late worker wakeups.
-- Scoped per-device Desktop virtual display routing and enabled shared direct `idd-push` frame capture across multi-session virtual display clients (`d2a7a3a70d`).
+- Scoped per-device Desktop virtual display routing, hardened retained display reuse and shared monitor-switch ownership, and enabled shared direct `idd-push` frame capture across compatible multi-session virtual display clients (`d2a7a3a70d`, `beb288ba3c`).
+- Classified missing-user `WTSQueryUserToken` errors (`NoSignedInUser`) in `rust/windows/io/src/limiter/sign_in.rs`, deferred RTSS startup off the async runtime until interactive sign-in, preserved shared-lease multi-stream protection, and serialized `display_limiter` warning refreshes (`d342cfd112`).
 
 </details>
 
