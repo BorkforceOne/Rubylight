@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use crate::link_rate::LinkRate;
 
+/// Minimum interval between updates of the host's busy verdict.
+pub(crate) const BUSY_WINDOW: Duration = Duration::from_millis(500);
+
 /// The share of its bitrate in payload bytes that makes an H.26x stream busy.
 pub const BYTE_SHARE: f64 = 0.6;
 /// The same for PyroWave: its rate control holds each picture to one frame's
@@ -204,7 +207,7 @@ impl LinkControl {
             return false;
         };
         let elapsed = now.saturating_duration_since(at);
-        if elapsed < Duration::from_millis(500) {
+        if elapsed < BUSY_WINDOW {
             return self.busy;
         }
         self.sample = Some((now, frames, bytes));

@@ -19,17 +19,64 @@ impl LinkRate {
         fill.clamp(CONFIRM_AFTER, CONFIRM_MAX)
     }
 
+    /// Do not count time across an interruption, even one between evaluations.
+    pub(super) fn reset_confirmation(&mut self) {
+        for step in self.pending.iter_mut().flatten() {
+            step.clean_since = None;
+        }
+        self.verification_rise = None;
+        self.at_ceiling = None;
+        self.near_bad = None;
+    }
+
+    /// The congestion decision follows the link tick. If it prevented a
+    /// brand new probe from ever running, withdraw that proposal from the
+    /// combined limit too. A step already sent may restart from zero.
+    pub fn cap_probe(&mut self, now: Instant, fec: usize, period: Duration) -> Option<u32> {
+        self.reset_confirmation();
+        self.flat_rtt = None;
+        // First re-establish clean traffic at the restored rate. Keep a
+        // longer hold if a previous failure imposed one.
+        let wait = now + CONFIRM_AFTER;
+        self.next_probe = Some(self.next_probe.map_or(wait, |at| at.max(wait)));
+        let from = self.probe_from.take()?;
+        if let Some(slot) = self.pending.iter_mut().rfind(|slot| slot.is_some()) {
+            *slot = None;
+        }
+        self.current = from;
+        Some(self.encoder_kbps(fec, period))
+    }
+
+    /// A single uncovered loss invalidates the tentative floor without
+    /// establishing a bottleneck. Retain the evidence for the normal cuts.
+    pub(super) fn abort_verification(&mut self, now: Instant, fec: usize, period: Duration) {
+        let from_kbps = self.encoder_kbps(fec, period);
+        self.current = self.good;
+        self.pending[0] = None;
+        self.flat_rtt = None;
+        self.reset_confirmation();
+        let to_kbps = self.encoder_kbps(fec, period);
+        self.failed_probes += 1;
+        self.record(
+            now,
+            Change {
+                kind: ChangeKind::ProbeFailed,
+                reason: "verification_loss",
+                from_kbps,
+                to_kbps,
+                delivered_kbps: (self.delivered_bps / 1000) as u32,
+                evidence: self.events.evidence(),
+            },
+        );
+    }
+
     /// No evidence this round: confirm earlier probe steps, then probe or
     /// return to `Full`.
     pub(super) fn advance(&mut self, now: Instant, probe_load: bool, fec: usize, period: Duration) {
         // A still picture or a lower applied bitrate cannot test a step.
         // Do not bank confirmation time or stack more probes behind a cap.
-        if !probe_load {
-            for step in self.pending.iter_mut().flatten() {
-                step.at = now;
-            }
-            self.at_ceiling = None;
-            self.near_bad = None;
+        if !probe_load || !self.events.uncovered_requests.is_empty() {
+            self.reset_confirmation();
             return;
         }
         let host_limited = self.host_limited(now);
@@ -42,10 +89,10 @@ impl LinkRate {
         for slot in &mut self.pending {
             let Some(step) = slot else { continue };
             if !ping_fresh || !verification_clean || (step.retry && host_limited) {
-                step.at = now;
+                step.clean_since = None;
                 continue;
             }
-            if now.saturating_duration_since(step.at) < step.confirm
+            if now.saturating_duration_since(*step.clean_since.get_or_insert(now)) < step.confirm
                 || (queued && self.rtt > step.rtt + QUEUE_MARGIN)
             {
                 continue;
@@ -190,12 +237,13 @@ impl LinkRate {
         };
         let from_kbps = self.encoder_kbps(fec, period);
         let confirm = self.confirm_window(self.current, next);
+        self.probe_from = Some(self.current);
         self.current = next;
         self.next_probe = Some(now + wait);
         if let Some(slot) = self.pending.iter_mut().find(|s| s.is_none()) {
             *slot = Some(Step {
                 rate: next,
-                at: now,
+                clean_since: Some(now),
                 confirm,
                 rtt: self.rtt,
                 verify_floor,

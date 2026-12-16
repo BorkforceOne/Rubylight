@@ -527,6 +527,31 @@ fn recurring_uncovered_invalidations_restart_the_flat_rtt_window() {
 }
 
 #[test]
+fn recurring_invalidations_during_verification_require_a_new_clean_window() {
+    let mut rig = shifted_after_loss();
+    let before = rig.kbps;
+    rig.until_probe();
+    let probe_at = rig.changes.last().unwrap().0;
+    // Inject just before the feedback tick, as the control loop does.
+    rig.clean(probe_at + 1_048 - 8 - rig.ms);
+    for incident in 1..=24 {
+        let frame = u64::from(rig.frame);
+        rig.lr
+            .on_invalidation(frame, frame, true, rig.now() + Duration::from_millis(8));
+        rig.clean(4_000);
+        assert_eq!(rig.probes(), 1, "incident {incident}: {:?}", rig.changes);
+        assert_eq!(rig.lr.state(), State::Limited);
+        assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+    }
+    assert_eq!(rig.kbps, before);
+    assert_eq!(rig.lr.learned, None);
+    rig.clean(25_000);
+    assert_eq!(rig.probes(), 1);
+    rig.clean(40_000);
+    assert_eq!(rig.lr.state(), State::Full);
+}
+
+#[test]
 fn a_small_standing_queue_that_rises_on_verification_keeps_the_old_floor() {
     let mut rig = shifted_after_loss();
     let before = rig.kbps;

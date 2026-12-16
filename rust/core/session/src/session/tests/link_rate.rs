@@ -693,29 +693,62 @@ fn an_armed_congestion_controller_applies_nothing_until_feedback_arrives() {
     assert_eq!(s.bitrate.load(Ordering::Acquire), 20_000);
 }
 
+fn cut_for_recovery() -> (Arc<Session>, Instant, u32) {
+    let s = Session::new(
+        launch("capped-probe", Role::Stream),
+        Negotiated {
+            bitrate_kbps: 100_000,
+            configured_bitrate_kbps: 100_000,
+            ..Default::default()
+        },
+    );
+    s.configure_link_rate(true, 0);
+    s.configure_congestion(true, 0, false);
+    let now = Instant::now();
+    s.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
+    for _ in 0..3 {
+        s.link_request();
+    }
+    let (_, cut) = s.tick_link_rate(now, Duration::from_millis(3)).unwrap();
+    (s, now, cut)
+}
+
+fn congestion_reports(s: &Session, now: Instant) -> impl FnMut(Instant) + '_ {
+    use butterpollo_media_policy::congestion::TransportFeedback;
+    use rubylight_protocol::transport_feedback::NOT_RECEIVED;
+
+    // Start the send ledger. First induce a loss cut, then hold the cap
+    // with feedback between the loss and growth thresholds.
+    let mut report = TransportFeedback {
+        stride: 1,
+        entries: vec![0],
+        ..Default::default()
+    };
+    assert!(s.record_transport_feedback_at(&report.encode().unwrap(), now));
+    let packets: Vec<_> = (0..100u16)
+        .map(|id| {
+            let mut packet = [0; 1200];
+            packet[2..4].copy_from_slice(&id.to_be_bytes());
+            packet
+        })
+        .collect();
+    move |at| {
+        s.transport_sent.record(&packets, 28, at);
+        report.seq += 1;
+        report.base_arrival_us = at.duration_since(now).as_micros() as u32;
+        report.entries = vec![0; 100];
+        report.entries[..if report.seq == 1 { 63 } else { 10 }].fill(NOT_RECEIVED);
+        assert!(s.record_transport_feedback_at(&report.encode().unwrap(), at));
+    }
+}
+
 #[test]
 fn a_congestion_cap_cannot_confirm_link_probes_or_release_an_untested_rate() {
-    use butterpollo_media_policy::congestion::{ChangeKind, STALE_US, TransportFeedback};
-    use rubylight_protocol::transport_feedback::NOT_RECEIVED;
+    use butterpollo_media_policy::congestion::{ChangeKind, STALE_US};
 
     // Exercise both ordinary recovery and the verification of a shifted RTT floor.
     for (rtt_ms, cap_during_probe) in [(3, false), (3, true), (12, false), (12, true)] {
-        let s = Session::new(
-            launch("capped-probe", Role::Stream),
-            Negotiated {
-                bitrate_kbps: 100_000,
-                configured_bitrate_kbps: 100_000,
-                ..Default::default()
-            },
-        );
-        s.configure_link_rate(true, 0);
-        s.configure_congestion(true, 0, false);
-        let mut now = Instant::now();
-        s.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
-        for _ in 0..3 {
-            s.link_request();
-        }
-        let (_, cut) = s.tick_link_rate(now, Duration::from_millis(3)).unwrap();
+        let (s, mut now, cut) = cut_for_recovery();
         let rtt = Duration::from_millis(rtt_ms);
         let active = |at| {
             let kbps = u64::from(s.bitrate.load(Ordering::Acquire));
@@ -735,29 +768,10 @@ fn a_congestion_cap_cannot_confirm_link_probes_or_release_an_untested_rate() {
         }
         let target = s.bitrate.load(Ordering::Acquire);
         assert_eq!(target > cut, cap_during_probe);
-        // Start the send ledger. First induce a loss cut, then hold the cap
-        // with feedback between the loss and growth thresholds.
-        let mut report = TransportFeedback {
-            stride: 1,
-            entries: vec![0],
-            ..Default::default()
-        };
-        assert!(s.record_transport_feedback_at(&report.encode().unwrap(), now));
-        let packets: Vec<_> = (0..100u16)
-            .map(|id| {
-                let mut packet = [0; 1200];
-                packet[2..4].copy_from_slice(&id.to_be_bytes());
-                packet
-            })
-            .collect();
-        for seq in 1..=700 {
+        let mut report = congestion_reports(&s, now);
+        for _ in 1..=700 {
             now += Duration::from_millis(100);
-            s.transport_sent.record(&packets, 28, now);
-            report.seq = seq;
-            report.base_arrival_us = seq * 100_000;
-            report.entries = vec![0; 100];
-            report.entries[..if seq == 1 { 63 } else { 10 }].fill(NOT_RECEIVED);
-            assert!(s.record_transport_feedback_at(&report.encode().unwrap(), now));
+            report(now);
             active(now);
             s.tick_congestion(now, rtt);
         }
@@ -779,6 +793,100 @@ fn a_congestion_cap_cannot_confirm_link_probes_or_release_an_untested_rate() {
         assert_eq!(s.link_rate_snapshot()["state"], "full");
         assert_eq!(s.bitrate.load(Ordering::Acquire), 100_000);
     }
+}
+
+// Host feedback runs every 8 ms, independently of the 60 fps sender.
+fn recovery_tick(
+    s: &Session,
+    start: Instant,
+    ms: u64,
+    rtt_ms: u64,
+    active: bool,
+) -> Option<(u32, u32)> {
+    let now = start + Duration::from_millis(ms);
+    if active && ms * 60 / 1_000 != (ms - 8) * 60 / 1_000 {
+        let kbps = u64::from(s.bitrate.load(Ordering::Acquire));
+        s.stats.frames.fetch_add(1, Ordering::Relaxed);
+        s.stats.bytes.fetch_add(kbps * 125 / 60, Ordering::Relaxed);
+    }
+    s.record_control_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
+    s.tick_link_rate(now, Duration::from_millis(rtt_ms))
+}
+
+#[test]
+fn a_cap_on_the_final_probe_cannot_release_an_unsent_rate_when_feedback_expires() {
+    use butterpollo_media_policy::congestion::ChangeKind;
+
+    let (s, start, cut) = cut_for_recovery();
+    let rtt = Duration::from_millis(3);
+    let mut highest = cut;
+    let final_ms = (8..60_000)
+        .step_by(8)
+        .find(|&ms| {
+            if let Some((_, 100_000)) = recovery_tick(&s, start, ms, 3, true) {
+                return true;
+            }
+            s.tick_congestion(start + Duration::from_millis(ms), rtt);
+            highest = highest.max(s.bitrate.load(Ordering::Acquire));
+            false
+        })
+        .expect("final probe");
+    assert_eq!(highest, 97_731);
+
+    // The host runs congestion control after link rate, before sending at the new rate.
+    let mut report = congestion_reports(&s, start + Duration::from_millis(final_ms - 8));
+    let mut stale = None;
+    for offset in (0..=71_000).step_by(8) {
+        let ms = final_ms + offset;
+        let now = start + Duration::from_millis(ms);
+        if offset > 0 {
+            recovery_tick(&s, start, ms, 3, true);
+        }
+        if offset <= 70_000 && offset % 80 == 0 {
+            report(now);
+        }
+        let (change, _) = s.tick_congestion(now, rtt);
+        if change.is_some_and(|c| c.kind == ChangeKind::Stale) {
+            stale = Some(ms);
+            break;
+        }
+        let cap = s.bitrate.load(Ordering::Acquire);
+        assert_eq!(cap, 68_217, "at {offset} ms");
+    }
+    let stale = stale.expect("congestion feedback expired");
+    assert!(stale > final_ms + 70_000);
+    assert_eq!(s.link_rate_snapshot()["state"], "limited");
+    assert_eq!(s.link_rate_snapshot()["current_kbps"], highest);
+    assert_eq!(s.bitrate.load(Ordering::Acquire), highest);
+    for ms in (stale + 8..=stale + 30_000).step_by(8) {
+        recovery_tick(&s, start, ms, 3, true);
+        s.tick_congestion(start + Duration::from_millis(ms), rtt);
+        if ms < stale + 2_000 {
+            assert_eq!(s.bitrate.load(Ordering::Acquire), highest);
+        }
+    }
+    assert_eq!(s.link_rate_snapshot()["state"], "full");
+    assert_eq!(s.bitrate.load(Ordering::Acquire), 100_000);
+}
+
+#[test]
+fn an_idle_200_ms_rtt_spike_inside_a_busy_sample_does_not_fail_verification() {
+    let (s, start, _) = cut_for_recovery();
+    let probe = (8..40_000)
+        .step_by(8)
+        .find(|&ms| recovery_tick(&s, start, ms, 12, true).is_some())
+        .expect("verification probe");
+    let target = s.bitrate.load(Ordering::Acquire);
+    for ms in (probe + 8..=probe + 200).step_by(8) {
+        recovery_tick(&s, start, ms, 15, false);
+    }
+    assert_eq!(s.bitrate.load(Ordering::Acquire), target);
+    for ms in (probe + 208..=probe + 120_200).step_by(8) {
+        recovery_tick(&s, start, ms, 12, true);
+    }
+    assert_eq!(s.link_rate_snapshot()["failed_probes"], 0);
+    assert_eq!(s.link_rate_snapshot()["state"], "full");
+    assert_eq!(s.bitrate.load(Ordering::Acquire), 100_000);
 }
 
 #[test]

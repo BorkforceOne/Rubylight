@@ -41,7 +41,13 @@ impl LinkRate {
         }
         self.rtt = rtt;
         self.static_picture = !busy;
+        // An entire capped interval can fit between two evaluations. The
+        // return at the end of this tick includes any withdrawn proposal.
+        if self.probe_capped {
+            self.cap_probe(now, fec, period);
+        }
         if self.next_eval.is_none_or(|at| now >= at) {
+            self.probe_from = None;
             self.next_eval = Some(now + EVALUATE_EVERY);
             self.observe_rtt(now, rtt);
             self.observe_flat_rtt(now);
@@ -54,13 +60,14 @@ impl LinkRate {
             let probe_load = busy
                 && !self.probe_capped
                 && (verification.is_none() || current_kbps >= self.encoder_kbps(fec, period));
-            let verification_queued = probe_load
-                && verification
-                    .is_some_and(|floor| self.ping_fresh(now) && self.rtt > floor + FLAT_MARGIN);
             if let Some(why) = self.triggered(now) {
                 self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);
-            } else if verification_queued || self.standing_queue(now, busy) {
+            } else if self.standing_queue(now, busy) {
+                self.queue_cut(now, fec, period, current_kbps);
+            } else if verification.is_some() && self.has_loss() {
+                self.abort_verification(now, fec, period);
+            } else if self.verification_queued(now, verification, probe_load) {
                 self.queue_cut(now, fec, period, current_kbps);
             } else if self.state != State::Full {
                 self.advance(now, probe_load, fec, period);
@@ -132,13 +139,34 @@ impl LinkRate {
         }
     }
 
+    /// One high sample may belong to a momentarily idle picture: the host
+    /// caches its busy verdict. Hold confirmation immediately, but only blame
+    /// the step if the rise persists across a fresh traffic sample.
+    fn verification_queued(&mut self, now: Instant, floor: Option<Duration>, loaded: bool) -> bool {
+        if loaded
+            && self.ping_fresh(now)
+            && floor.is_some_and(|floor| self.rtt > floor + FLAT_MARGIN)
+        {
+            let since = *self.verification_rise.get_or_insert(now);
+            now.saturating_duration_since(since) >= crate::link_control::BUSY_WINDOW
+        } else {
+            self.verification_rise = None;
+            false
+        }
+    }
+
+    fn has_loss(&self) -> bool {
+        !self.events.unrecoverable.is_empty()
+            || !self.events.requests.is_empty()
+            || !self.events.uncovered_requests.is_empty()
+            || !self.events.send_losses.is_empty()
+    }
+
     pub(super) fn clean_for_verification(&self, now: Instant) -> bool {
         !self.rtt.is_zero()
+            && self.verification_rise.is_none()
             && self.events.missing == 0
-            && self.events.unrecoverable.is_empty()
-            && self.events.requests.is_empty()
-            && self.events.uncovered_requests.is_empty()
-            && self.events.send_losses.is_empty()
+            && !self.has_loss()
             && self
                 .reorder_at
                 .is_none_or(|at| now.saturating_duration_since(at) >= EVIDENCE_WINDOW)
@@ -315,13 +343,7 @@ impl LinkRate {
 
     fn triggered(&self, now: Instant) -> Option<Trigger> {
         let e = &self.events;
-        let evidence = Evidence {
-            unrecoverable_frames: e.unrecoverable.len(),
-            send_losses: e.send_losses.len(),
-            keyframe_requests: e.requests.len(),
-            loss_windows: e.hot,
-            loss_share: 0.,
-        };
+        let evidence = e.evidence();
         let latch_failed = self.watching(now) && e.latch_failed;
         let (reason, share_known) = if evidence.unrecoverable_frames >= UNRECOVERABLE_FRAMES
             || (latch_failed && evidence.unrecoverable_frames > 0)

@@ -190,17 +190,27 @@ impl<P, A> Session<P, A> {
         Option<butterpollo_media_policy::congestion::Change>,
         Option<(u32, u32)>,
     ) {
-        let link = self.link_rate.lock().unwrap();
+        let mut link = self.link_rate.lock().unwrap();
         let mut congestion = self.congestion.lock().unwrap();
         if !congestion.active() {
             return (None, None);
         }
         let now_us = self.transport_sent.micros(now);
-        let pace = congestion.tick(now_us, rtt, self.fec_percent(), self.stream_mode().period());
+        let fec = self.fec_percent();
+        let period = self.stream_mode().period();
+        let pace = congestion.tick(now_us, rtt, fec, period);
         self.congestion_pacing_bps
             .store(pace.unwrap_or(0), Ordering::Release);
         let current = self.bitrate.load(Ordering::Acquire);
-        let applied = congestion.combine(current);
+        let mut applied = congestion.combine(current);
+        if congestion
+            .link_wanted
+            .is_some_and(|wanted| applied < wanted)
+            && let Some(previous) = link.rate.cap_probe(now, fec, period)
+        {
+            congestion.link_wanted = Some(previous);
+            applied = congestion.combine(current);
+        }
         self.store_limited(current, applied, link.restore.or(congestion.limited_from()));
         let change = congestion.take_change();
         let shadow = congestion.shadow();

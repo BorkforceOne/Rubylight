@@ -87,7 +87,9 @@
 //!   probe sent then proves nothing). A returned kbps is applied through the
 //!   encoder bitrate path; `None` means the requested rate. When combining
 //!   limits, call [`LinkRate::set_probe_capped`] before ticking if another
-//!   controller can hold the encoder below the last target. Log the result of
+//!   controller can hold the encoder below the last target. If a later
+//!   congestion decision lowers it, apply [`LinkRate::cap_probe`]'s replacement
+//!   target before restoring any bitrate. Log the result of
 //!   `take_change` after each call.
 //! - The wire frame counter must not restart under one controller. Use
 //!   [`LinkRate::rebuild`] when the stream is reconfigured (new bitrate, FEC,
@@ -175,6 +177,11 @@ pub struct LinkRate {
     overshoots: u8,
     /// Probe steps above `good` not yet confirmed clean, oldest first.
     pending: [Option<Step>; PENDING_CAP],
+    /// The rate before a new probe, until the following evaluation.
+    /// Congestion control can still veto it before it reaches the sender.
+    probe_from: Option<u64>,
+    /// Since when a verification probe has seen elevated RTT under load.
+    verification_rise: Option<Instant>,
     confirmed: Option<Confirmed>,
     hold: Duration,
     /// Knee wait, doubled by failures at the bad rate, reset past it.
@@ -335,6 +342,8 @@ impl LinkRate {
             encoder_floor_at: None,
             overshoots: 0,
             pending: [None; PENDING_CAP],
+            probe_from: None,
+            verification_rise: None,
             confirmed: None,
             hold: HOLD,
             knee: HOLD,

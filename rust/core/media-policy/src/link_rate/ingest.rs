@@ -356,14 +356,14 @@ impl LinkRate {
             }
             incident => {
                 *incident = Some((last, now));
-                if self.fec_status_seen
-                    && !self.probe_unconfirmed(now)
-                    && any_sent
+                // A whole-frame drop can leave no FEC report. Preserve that
+                // distinction during a probe too: an RFI accompanying a known
+                // FEC loss is already covered by the normal loss thresholds.
+                if any_sent
                     && !any_reported_loss
-                    && self.rtt_elevated()
+                    && (self.pending[0].is_some() && !self.static_picture
+                        || self.fec_status_seen && self.rtt_elevated())
                 {
-                    // Whole-frame drop (0 packets arrived) or dropped unreliable `0x5502`
-                    // under elevated RTT: record as an uncovered RFI incident.
                     if self.events.uncovered_requests.len() >= EVENT_CAP {
                         self.events.uncovered_requests.remove(0);
                     }
