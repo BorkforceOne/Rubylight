@@ -303,13 +303,17 @@ fn on_screen_steam_controls_get_a_steam_controller_in_a_steam_app_while_steam_ru
         policy.controller_profile(0, 3, 0x608, with_steam, true),
         Some(VHF_SWITCH)
     );
-    // A Steam Deck, and a real Steam Controller with its haptics, settings and clicks.
-    for caps in [0x608, 0x7e08] {
-        assert_eq!(
-            policy.controller_profile(0, CTYPE_STEAM, caps, with_steam, true),
-            Some(VHF_DUALSENSE)
-        );
-    }
+    // A Steam Deck (without SC26-only settings/attributes capabilities) keeps its DualSense
+    // fallback; a physical Steam Controller (2026) with its SC26 capabilities selects
+    // VHF_STEAM_CONTROLLER when Steam is running and the driver offers it (nightjar#395).
+    assert_eq!(
+        policy.controller_profile(0, CTYPE_STEAM, 0x608, with_steam, true),
+        Some(VHF_DUALSENSE)
+    );
+    assert_eq!(
+        policy.controller_profile(0, CTYPE_STEAM, 0x7e08, with_steam, true),
+        Some(VHF_STEAM_CONTROLLER)
+    );
     assert_eq!(
         policy.controller_profile(0, CTYPE_STEAM, 0, with_steam, true),
         Some(VHF_XBOX_SERIES)
@@ -322,6 +326,154 @@ fn on_screen_steam_controls_get_a_steam_controller_in_a_steam_app_while_steam_ru
         policy.controller_profile(0, 1, 0, with_steam, true),
         Some(VHF_XBOX_SERIES)
     );
+}
+
+#[test]
+fn physical_steam_controller_2026_selects_vhf_steam_and_avoids_steam_deck_under_automatic() {
+    use rubylight_protocol::controller_identity::{
+        STEAM_CONTROLLER_2026_BLE, STEAM_CONTROLLER_2026_PUCK, STEAM_CONTROLLER_2026_USB,
+        STEAM_DECK, VALVE,
+    };
+    use rubylight_protocol::steam_controller::{
+        LI_CCAP_STEAM_ATTRIBUTES, LI_CCAP_STEAM_HAPTIC, LI_CCAP_STEAM_SETTINGS,
+    };
+    let desktop = Policy::resolve(&Config::default()).unwrap();
+    let mut steam_app = desktop.clone();
+    steam_app.steam_app = true;
+    let vhf = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6);
+    let with_steam = vhf | (1 << (VHF_STEAM_CONTROLLER - 1));
+    let sc26_full = 0x7f7b;
+    let sc26_ble_no_motion = 0x7f4b;
+
+    // Physical SC26 over USB, BLE, wireless puck (28de:1304, nightjar#395), or pre-attach
+    // without identity: never attaches as Steam Deck under Auto, and selects VHF_STEAM_CONTROLLER
+    // on both Desktop and Steam apps whenever Steam is running and the driver supports it.
+    for (caps, identity) in [
+        (sc26_full, Some((VALVE, STEAM_CONTROLLER_2026_USB))),
+        (sc26_full, Some((VALVE, STEAM_CONTROLLER_2026_PUCK))),
+        (sc26_ble_no_motion, Some((VALVE, STEAM_CONTROLLER_2026_BLE))),
+        (0x0138, Some((VALVE, STEAM_CONTROLLER_2026_PUCK))),
+        (sc26_full, None),
+        (sc26_ble_no_motion, None),
+        (LI_CCAP_STEAM_SETTINGS, None),
+        (LI_CCAP_STEAM_ATTRIBUTES, None),
+    ] {
+        assert!(
+            is_physical_steam_controller(CTYPE_STEAM, caps, identity),
+            "caps={caps:#x}, identity={identity:?}"
+        );
+        assert!(
+            !wants_steam_deck(0, DeckPad::Auto, Some((CTYPE_STEAM, caps)), identity),
+            "Auto must not attach Steam Deck for physical SC26: caps={caps:#x}, id={identity:?}"
+        );
+        assert!(
+            wants_steam_deck(0, DeckPad::SteamDeck, Some((CTYPE_STEAM, caps)), identity),
+            "explicit steam_deck_controller=steam_deck still overrides"
+        );
+        for policy in [&desktop, &steam_app] {
+            assert_eq!(
+                policy.controller_profile_for(0, CTYPE_STEAM, caps, identity, with_steam, true),
+                Some(VHF_STEAM_CONTROLLER),
+                "caps={caps:#x}, id={identity:?}"
+            );
+            // Without Steam running or without driver support, falls back to DualSense/Xbox.
+            let expected_fallback = if caps & 0x38 != 0 {
+                VHF_DUALSENSE
+            } else {
+                VHF_XBOX_SERIES
+            };
+            assert_eq!(
+                policy.controller_profile_for(0, CTYPE_STEAM, caps, identity, with_steam, false),
+                Some(expected_fallback),
+                "Steam not running fallback: caps={caps:#x}"
+            );
+            assert_eq!(
+                policy.controller_profile_for(0, CTYPE_STEAM, caps, identity, vhf, true),
+                Some(expected_fallback),
+                "old driver fallback: caps={caps:#x}"
+            );
+            // Explicit profile choice is always respected.
+            assert_eq!(
+                policy.controller_profile_for(
+                    VHF_XBOX_SERIES,
+                    CTYPE_STEAM,
+                    caps,
+                    identity,
+                    with_steam,
+                    true
+                ),
+                Some(VHF_XBOX_SERIES)
+            );
+            assert_eq!(
+                policy.controller_profile_for(
+                    VHF_STEAM_CONTROLLER,
+                    CTYPE_STEAM,
+                    caps,
+                    identity,
+                    with_steam,
+                    false
+                ),
+                Some(VHF_STEAM_CONTROLLER)
+            );
+        }
+    }
+
+    // Client-side connect_as overrides (Xbox, PlayStation, Nintendo) must be respected even when
+    // ControllerIdentity reported the physical SC26 VID/PID, and PS 0x4000 speaker must never
+    // collide with LI_CCAP_STEAM_ATTRIBUTES.
+    let puck = Some((VALVE, STEAM_CONTROLLER_2026_PUCK));
+    assert!(!is_physical_steam_controller(1, 0x0007, puck));
+    assert!(!is_physical_steam_controller(
+        2,
+        LI_CCAP_STEAM_ATTRIBUTES,
+        puck
+    ));
+    assert!(!is_physical_steam_controller(3, 0x0030, puck));
+    assert_eq!(
+        desktop.controller_profile_for(0, 1, 0x0007, puck, with_steam, true),
+        Some(VHF_XBOX_SERIES)
+    );
+    assert_eq!(
+        desktop.controller_profile_for(0, 2, LI_CCAP_STEAM_ATTRIBUTES, puck, with_steam, true),
+        Some(VHF_DUALSENSE)
+    );
+
+    // Genuine Steam Deck (with or without identity), legacy 2015 Steam Controller, and a non-SC26
+    // controller pinned to LI_CTYPE_STEAM (which only adds LI_CCAP_STEAM_HAPTIC) are not SC26 and
+    // preserve their existing Deck/fallback paths.
+    for (caps, identity) in [
+        (0x0138, Some((VALVE, STEAM_DECK))),
+        (0x7f7b, Some((VALVE, STEAM_DECK))),
+        (0x0138, None),
+        (0x0007, None),
+        (0x0608, None),
+        (0x0008, Some((VALVE, 0x1102))),
+        (0x0008, Some((VALVE, 0x1142))),
+        (LI_CCAP_STEAM_HAPTIC, Some((0x045E, 0x0B12))),
+        (0x1e00, None),
+    ] {
+        assert!(
+            !is_physical_steam_controller(CTYPE_STEAM, caps, identity),
+            "must not classify as SC26: caps={caps:#x}, id={identity:?}"
+        );
+        assert!(
+            wants_steam_deck(0, DeckPad::Auto, Some((CTYPE_STEAM, caps)), identity),
+            "Deck Auto must still apply: caps={caps:#x}, id={identity:?}"
+        );
+        assert!(
+            !wants_steam_deck(0, DeckPad::VirtualPad, Some((CTYPE_STEAM, caps)), identity),
+            "VirtualPad disables Deck"
+        );
+        assert!(
+            !wants_steam_deck(
+                VHF_STEAM_CONTROLLER,
+                DeckPad::SteamDeck,
+                Some((CTYPE_STEAM, caps)),
+                identity
+            ),
+            "named vhf_steam disables Deck"
+        );
+    }
 }
 #[test]
 fn the_steam_controller_and_a_switch2_pro_carry_their_back_grips() {

@@ -608,3 +608,220 @@ fn attached_steam_deck_requests_motion_at_250hz_even_without_arrival_motion_caps
     assert_eq!(pads.motion_capabilities(1, 0x07), 0x07);
     assert_eq!(pads.motion_rate_hz(1), DEFAULT_MOTION_RATE_HZ);
 }
+
+/// nightjar#395: A physical Steam Controller (2026) under Automatic must never trigger
+/// Steam Deck USB/IP attachment, must select `VHF_STEAM_CONTROLLER` whenever Steam is
+/// running (on Desktop as well as Steam apps), and must report clear fallback warnings
+/// when Steam is not running or the installed driver predates profile 9.
+#[test]
+fn physical_steam_controller_2026_selects_vhf_steam_instead_of_steam_deck_on_desktop() {
+    use butterpollo_input_policy::input_policy::{
+        CTYPE_STEAM, VHF_DUALSENSE, VHF_STEAM_CONTROLLER,
+    };
+    use rubylight_protocol::controller_identity::{
+        ControllerIdentity, STEAM_CONTROLLER_2026_PUCK, VALVE,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    fn running() -> bool {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        RUNNING.load(Ordering::SeqCst)
+    }
+
+    let _stranded = stranded_slots();
+    // Desktop stream (`steam_app = false`), Automatic profile, Steam Deck Auto mode.
+    let mut pads = steam_controls_pads(false, running);
+    pads.available |= 1 << (VHF_DUALSENSE - 1);
+    pads.test_attach_hook = Some(std::sync::Arc::new(|_kind, _id| Ok(())));
+    let identity = Event::ControllerIdentity(ControllerIdentity {
+        controller: 0,
+        vendor: VALVE,
+        product: STEAM_CONTROLLER_2026_PUCK,
+    });
+    let arrival = Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: 0x7f7b,
+        buttons: 0x3fff_ffff,
+    };
+
+    // 1. Steam not running: no Steam Deck attach attempt; falls back to DualSense with warning.
+    pads.apply(&identity).unwrap();
+    pads.apply(&arrival).unwrap();
+    assert!(
+        !pads.attaching.contains_key(&(attach::AttachKind::Deck, 0)),
+        "physical SC26 must never attach as Steam Deck under Auto"
+    );
+    assert_eq!(pads.profiles[&0], VHF_DUALSENSE);
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    let warnings = pads.warnings.snapshot();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].code, "input_steam_controls");
+    assert!(
+        warnings[0]
+            .message
+            .contains("Steam was not running when the Steam Controller connected"),
+        "{}",
+        warnings[0].message
+    );
+
+    // 2. Steam starts and controller reconnects: selects VHF_STEAM_CONTROLLER, clears warning.
+    RUNNING.store(true, Ordering::SeqCst);
+    pads.apply(&identity).unwrap();
+    pads.apply(&arrival).unwrap();
+    assert!(!pads.attaching.contains_key(&(attach::AttachKind::Deck, 0)));
+    assert_eq!(pads.profiles[&0], VHF_STEAM_CONTROLLER);
+    assert_eq!(pads.steam_pads(), 1);
+    assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+    assert!(pads.warnings.snapshot().is_empty());
+
+    // 3. Disconnecting SC26 clears its stored identity so a subsequent Steam Deck arrival
+    //    without ControllerIdentity attaches as Steam Deck as expected.
+    pads.apply(&state(0, 0)).unwrap();
+    assert!(!pads.identities.contains_key(&0));
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: 0x0138,
+        buttons: 0x0f_0000,
+    })
+    .unwrap();
+    assert!(
+        pads.attaching.contains_key(&(attach::AttachKind::Deck, 0)),
+        "Steam Deck arrival after SC26 disconnect must still attach as Steam Deck"
+    );
+
+    // 4. Pre-arrival identity for slot 1 survives an active-controller state packet for slot 0.
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 1,
+        vendor: VALVE,
+        product: STEAM_CONTROLLER_2026_PUCK,
+    }))
+    .unwrap();
+    pads.apply(&state(0, 0b01)).unwrap();
+    assert_eq!(
+        pads.identities.get(&1),
+        Some(&(VALVE, STEAM_CONTROLLER_2026_PUCK))
+    );
+
+    // 5. Fallback warning helper distinguishes physical SC26 (even on Desktop) from Steam Deck.
+    let driver_no_steam = 1 << (VHF_DUALSENSE - 1);
+    let old_driver = steam_controller_fallback(
+        0,
+        CTYPE_STEAM,
+        0x7f7b,
+        Some((VALVE, STEAM_CONTROLLER_2026_PUCK)),
+        false,
+        driver_no_steam,
+        VHF_DUALSENSE,
+    )
+    .unwrap();
+    assert!(
+        old_driver.contains("so the Steam Controller plays as a DualSense"),
+        "{old_driver}"
+    );
+    assert_eq!(
+        steam_controller_fallback(
+            0,
+            CTYPE_STEAM,
+            0x0138,
+            None,
+            false,
+            driver_no_steam,
+            VHF_DUALSENSE,
+        ),
+        None
+    );
+}
+
+/// nightjar#395: Identical unchanged `Event::Controller` reports on `VHF_STEAM_CONTROLLER`
+/// must not invoke `backend.submit`, preventing stale-coordinate HID reports ~50 us before
+/// trackpad move/release events while still submitting initial, changed, recreated, and
+/// `release_all` states immediately.
+#[test]
+fn vhf_steam_controller_suppresses_unchanged_controller_submits_during_trackpad_use() {
+    use butterpollo_input_policy::input_policy::{CTYPE_STEAM, VHF_STEAM_CONTROLLER};
+
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = VHF_STEAM_CONTROLLER;
+    pads.available |= 1 << (VHF_STEAM_CONTROLLER - 1);
+
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: 0x7f7b,
+        buttons: 0x3fff_ffff,
+    })
+    .unwrap();
+    let slot = pads.active[&0];
+    script(&mut pads).calls.clear();
+
+    let submit_call = format!("submit {slot}");
+    let neutral = Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    };
+
+    // First report after arrival submits (primes driver have_last_input + keepalive).
+    pads.apply(&neutral).unwrap();
+    assert_eq!(script(&mut pads).calls, [submit_call.as_str()]);
+
+    // Touch DOWN + repeated unchanged Controller + Touch MOVE + unchanged Controller + Touch UP:
+    // touches update `pointers` while zero duplicate `submit` calls interrupt the trackpad stream.
+    pads.apply(&touch(0, 1, 1, 1)).unwrap();
+    assert_eq!(pads.pointers.len(), 1);
+    pads.apply(&neutral).unwrap();
+    pads.apply(&touch(0, 1, 3, 1)).unwrap();
+    pads.apply(&neutral).unwrap();
+    pads.apply(&touch(0, 1, 2, 1)).unwrap();
+    assert!(pads.pointers.is_empty());
+    assert_eq!(script(&mut pads).calls, [submit_call.as_str()]);
+
+    // Any real button, pad click, trigger, or stick change submits immediately.
+    script(&mut pads).calls.clear();
+    let clicked = Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x0800_0000, // RIGHT_PAD_CLICK
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    };
+    pads.apply(&clicked).unwrap();
+    pads.apply(&clicked).unwrap();
+    pads.apply(&neutral).unwrap();
+    assert_eq!(
+        script(&mut pads).calls,
+        [submit_call.as_str(), submit_call.as_str()]
+    );
+
+    // After recreate (e.g. sleep resume) or release_all, neutral state submits again explicitly.
+    script(&mut pads).calls.clear();
+    pads.recreate(0).unwrap();
+    pads.apply(&neutral).unwrap();
+    assert!(
+        script(&mut pads)
+            .calls
+            .iter()
+            .any(|call| call == &submit_call),
+        "recreate must clear last_submitted_state: {:?}",
+        script(&mut pads).calls
+    );
+
+    script(&mut pads).calls.clear();
+    pads.release_all().unwrap();
+    assert!(
+        script(&mut pads)
+            .calls
+            .iter()
+            .any(|call| call == &submit_call),
+        "release_all must always submit neutral report: {:?}",
+        script(&mut pads).calls
+    );
+}

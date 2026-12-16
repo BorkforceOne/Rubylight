@@ -20,8 +20,9 @@ pub const VHF_DS4: u16 = 5;
 pub const VHF_DUALSENSE: u16 = 6;
 pub const VHF_SWITCH: u16 = 7;
 /// The VHF driver's Steam Controller (2026): every controller's when `gamepad =
-/// vhf_steam` chooses it, and under Automatic the one on-screen Steam Controller
-/// controls get in an app started through Steam while Steam runs.
+/// vhf_steam` chooses it, and under Automatic the one physical Steam
+/// Controllers (2026) get while Steam runs (and on-screen Steam Controller
+/// controls get in an app started through Steam while Steam runs).
 /// libvirtualgamepad 0.1.0-beta.10 and later offer it.
 pub const VHF_STEAM_CONTROLLER: u16 = 9;
 /// An Xbox 360 pad on ViGEmBus, separately installed (`gamepad = vigem_x360`):
@@ -371,8 +372,9 @@ impl Policy {
     }
     /// The pad controller `kind` with `capabilities` gets from the driver's `available`
     /// profiles, `configured` naming one or 0 for Automatic. `steam_running`: whether Steam was
-    /// running when the controller connected, which only on-screen Steam Controller controls
-    /// ([`steam_controls`]) under Automatic in a Steam app ([`Policy::steam_app`]) ask.
+    /// running when the controller connected, asked under Automatic for a physical Steam
+    /// Controller (2026) ([`is_physical_steam_controller`]) or for on-screen Steam Controller
+    /// controls ([`steam_controls`]) in a Steam app ([`Policy::steam_app`]).
     pub fn controller_profile(
         &self,
         configured: u16,
@@ -381,23 +383,47 @@ impl Policy {
         available: u32,
         steam_running: bool,
     ) -> Option<u16> {
+        self.controller_profile_for(
+            configured,
+            kind,
+            capabilities,
+            None,
+            available,
+            steam_running,
+        )
+    }
+    /// Like [`Self::controller_profile`], also considering the controller's USB `identity`
+    /// (`vendor`, `product`) when the client announced it.
+    pub fn controller_profile_for(
+        &self,
+        configured: u16,
+        kind: u8,
+        capabilities: u16,
+        identity: Option<(u16, u16)>,
+        available: u32,
+        steam_running: bool,
+    ) -> Option<u16> {
         let carries_steam_controls = steam_controls(kind, capabilities);
+        let physical_steam_controller = is_physical_steam_controller(kind, capabilities, identity);
+        let wants_steam_controller =
+            physical_steam_controller || (carries_steam_controls && self.steam_app);
         let desired = if configured != 0 {
             configured
         } else if kind == 2 {
             VHF_DUALSENSE
         } else if kind == 3 {
             VHF_SWITCH
-        } else if carries_steam_controls
-            && self.steam_app
+        } else if wants_steam_controller
             && steam_running
             && available & (1 << (VHF_STEAM_CONTROLLER - 1)) != 0
         {
-            // On-screen Steam Controller controls become one when the stream's app starts
-            // through Steam and Steam ran as the controller connected. A virtual Steam
-            // Controller has no Xbox path of its own: games see it only through Steam Input,
-            // which Steam applies to the games it starts, and any other program gets Steam's
-            // desktop layout and no pad. Its motion keeps a pad's gyro too.
+            // A physical Steam Controller (2026) gets the Steam Controller profile
+            // whenever Steam is running (including on the Desktop so Steam's desktop
+            // layout and games launched from Desktop see the real controller).
+            // On-screen Steam Controller controls become one only when the stream's
+            // app starts through Steam and Steam ran as the controller connected: a
+            // virtual Steam Controller has no Xbox path of its own, so any non-Steam
+            // program would get Steam's desktop layout and no pad.
             VHF_STEAM_CONTROLLER
         } else if (self.motion_as_ds4 && capabilities & 0x30 != 0)
             || (self.touchpad_as_ds4 && capabilities & 8 != 0 && !carries_steam_controls)
@@ -424,6 +450,66 @@ impl Policy {
         fallbacks
             .into_iter()
             .find(|p| *p != 0 && available & (1 << (p - 1)) != 0)
+    }
+}
+
+/// Whether an arrival identifies a physical Steam Controller (2026), as opposed to
+/// a Steam Deck, a legacy 2015 Steam Controller, or on-screen Steam Controller
+/// controls added to another pad.
+///
+/// Requires [`CTYPE_STEAM`] so a client-side `connect_as` override (Xbox,
+/// PlayStation, Nintendo) is respected and PlayStation's shared `0x4000` speaker
+/// capability never collides with `LI_CCAP_STEAM_ATTRIBUTES`. An explicit Steam
+/// Deck identity (`28de:1205`) is never matched; an explicit SC26 identity
+/// (`28de:1302`/`1303`/`1304`) is; when identity is absent (such as launch
+/// pre-attachment or clients without `ControllerIdentity`), the SC26-only
+/// capabilities (`LI_CCAP_STEAM_SETTINGS` / `LI_CCAP_STEAM_ATTRIBUTES`) identify
+/// it without matching a Steam Deck or a non-SC26 pad pinned to `LI_CTYPE_STEAM`.
+pub fn is_physical_steam_controller(
+    kind: u8,
+    capabilities: u16,
+    identity: Option<(u16, u16)>,
+) -> bool {
+    use rubylight_protocol::controller_identity::{is_steam_controller_2026, is_steam_deck};
+    use rubylight_protocol::steam_controller::{LI_CCAP_STEAM_ATTRIBUTES, LI_CCAP_STEAM_SETTINGS};
+    if kind != CTYPE_STEAM {
+        return false;
+    }
+    if let Some((vendor, product)) = identity {
+        if is_steam_deck(vendor, product) {
+            return false;
+        }
+        if is_steam_controller_2026(vendor, product) {
+            return true;
+        }
+    }
+    capabilities & (LI_CCAP_STEAM_SETTINGS | LI_CCAP_STEAM_ATTRIBUTES) != 0
+}
+
+/// Whether a controller should attach as a real Steam Deck over usbip-win2.
+///
+/// Named non-automatic profiles keep their own backend, `DeckPad::VirtualPad`
+/// disables Deck attachment, `DeckPad::SteamDeck` attaches for any controller,
+/// and `DeckPad::Auto` attaches for `LI_CTYPE_STEAM` arrivals that are not a
+/// physical Steam Controller (2026) (nightjar#395).
+pub fn wants_steam_deck(
+    configured: u16,
+    mode: DeckPad,
+    arrival: Option<(u8, u16)>,
+    identity: Option<(u16, u16)>,
+) -> bool {
+    if matches!(
+        configured,
+        USBIP_DUALSENSE | USBIP_SWITCH2 | VIGEM_X360 | VIGEM_DS4 | VHF_STEAM_CONTROLLER
+    ) {
+        return false;
+    }
+    match mode {
+        DeckPad::VirtualPad => false,
+        DeckPad::SteamDeck => true,
+        DeckPad::Auto => arrival.is_some_and(|(kind, capabilities)| {
+            kind == CTYPE_STEAM && !is_physical_steam_controller(kind, capabilities, identity)
+        }),
     }
 }
 

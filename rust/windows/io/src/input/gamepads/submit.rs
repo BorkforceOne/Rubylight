@@ -37,10 +37,28 @@ impl Gamepads {
         {
             return Ok(());
         }
-        let buttons = profile_button_word(self.profiles.get(&id).copied(), buttons);
+        let profile = self.profiles.get(&id).copied();
+        let buttons = profile_button_word(profile, buttons);
         let buttons = self.profile_buttons(id, buttons);
+        let next = steam_pad::ControllerState {
+            buttons,
+            left_trigger: left,
+            right_trigger: right,
+            sticks: *sticks,
+        };
+        if steam_pad::suppress_unchanged_state(
+            profile,
+            self.last_submitted_state.get(&id).copied(),
+            next,
+        ) {
+            return Ok(());
+        }
         self.backend
-            .submit(self.slot(id)?, buttons, left, right, sticks)
+            .submit(self.slot(id)?, buttons, left, right, sticks)?;
+        if profile == Some(VHF_STEAM_CONTROLLER) {
+            self.last_submitted_state.insert(id, next);
+        }
+        Ok(())
     }
     /// Sends a state, creating the pad again when the driver reports its
     /// device removed, as the VHF driver does after the machine's sleep. A
@@ -86,11 +104,13 @@ impl Gamepads {
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
         self.arrivals.remove(&id);
+        self.identities.remove(&id);
         self.steam_attributes.remove(&id);
         self.pending_steam_attributes.remove(&id);
         self.steam_at_arrival.remove(&id);
         self.forget_steam_fallback(id);
         self.states.remove(&id);
+        self.last_submitted_state.remove(&id);
         self.last_feedback.remove(&id);
         self.feedback_failures.remove(&id);
         self.recreated_at.remove(&id);
@@ -125,6 +145,7 @@ impl Gamepads {
             return Ok(());
         };
         self.backend.plug(u32::from(global), profile)?;
+        self.last_submitted_state.remove(&id);
         // Whatever the retired pad had pending belongs to a device Windows
         // has already removed.
         self.last_feedback.remove(&id);

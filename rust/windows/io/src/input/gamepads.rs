@@ -14,7 +14,7 @@ mod touch;
 
 use attach::profile_name;
 #[cfg(test)]
-use attach::{steam_controls_fallback, switch_fallback};
+use attach::{steam_controller_fallback, steam_controls_fallback, switch_fallback};
 #[cfg(test)]
 use feedback::{FEEDBACK_DRAIN, poll_feedback};
 use feedback::{FeedbackFailure, SlotFeedbackCounters};
@@ -40,6 +40,9 @@ pub struct Gamepads {
     profiles: BTreeMap<u16, u16>,
     arrivals: BTreeMap<u16, (u8, u16)>,
     states: BTreeMap<u16, (Event, butterpollo_input_policy::input_policy::BackButton)>,
+    /// Last controller state successfully submitted to the VHF backend per slot,
+    /// used to suppress identical repeats on `VHF_STEAM_CONTROLLER` (nightjar#395).
+    last_submitted_state: BTreeMap<u16, steam_pad::ControllerState>,
     policy: butterpollo_input_policy::input_policy::Policy,
     started: std::time::Instant,
     pointers: BTreeMap<(u8, u32), u8>,
@@ -258,6 +261,7 @@ impl Gamepads {
             profiles: BTreeMap::new(),
             arrivals: BTreeMap::new(),
             states: BTreeMap::new(),
+            last_submitted_state: BTreeMap::new(),
             policy,
             started: std::time::Instant::now(),
             pointers: BTreeMap::new(),
@@ -310,9 +314,22 @@ impl Gamepads {
                 if *id >= 16 {
                     bail!("controller ID out of range");
                 }
+                // Only clear identities for slots that were already present and just left,
+                // preserving a pre-arrival ControllerIdentity sent before its Arrival while
+                // another controller is active.
+                let left_mask = self
+                    .arrivals
+                    .keys()
+                    .chain(self.active.keys())
+                    .chain(self.decks.keys())
+                    .chain(self.dualsenses.keys())
+                    .chain(self.switch2s.keys())
+                    .fold(0u16, |mask, i| mask | (1 << i))
+                    & !active;
                 retain_usb_pads(&mut self.decks, *active, &mut self.detaching);
                 retain_usb_pads(&mut self.dualsenses, *active, &mut self.detaching);
                 retain_usb_pads(&mut self.switch2s, *active, &mut self.detaching);
+                self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
                 self.switch2_failed.retain(|i| active & (1 << *i) != 0);
                 self.attaching.retain(|(_, i), _| active & (1 << *i) != 0);
                 self.pending_motion_requests
@@ -332,6 +349,8 @@ impl Gamepads {
                     .retain(|i, _| active & (1 << *i) != 0);
                 self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
                 self.states.retain(|i, _| active & (1 << *i) != 0);
+                self.last_submitted_state
+                    .retain(|i, _| active & (1 << *i) != 0);
                 if self
                     .guide_override
                     .is_some_and(|gid| active & (1 << gid) == 0)
@@ -478,6 +497,23 @@ impl Gamepads {
                     }
                     self.attaching.remove(&(attach::AttachKind::Switch2, id));
                 }
+                // Likewise, detach or cancel a Steam Deck attachment if the
+                // arrival or identity now identifies a physical Steam Controller (2026).
+                if (self.decks.contains_key(&id)
+                    || self.attaching.contains_key(&(attach::AttachKind::Deck, id)))
+                    && !butterpollo_input_policy::input_policy::wants_steam_deck(
+                        self.profile,
+                        self.policy.steam_deck,
+                        Some((*kind, *capabilities)),
+                        self.identities.get(&id).copied(),
+                    )
+                {
+                    if let Some(pad) = self.decks.remove(&id) {
+                        self.detach_usb_pad(id, pad);
+                    }
+                    self.attaching.remove(&(attach::AttachKind::Deck, id));
+                }
+                self.last_submitted_state.remove(&id);
                 self.pending_motion_requests
                     .retain(|(i, _)| u16::from(*i) != id);
                 let prev_arrival = self.arrivals.insert(id, (*kind, *capabilities));
@@ -666,6 +702,20 @@ impl Gamepads {
                     }
                     self.attaching.remove(&(attach::AttachKind::Switch2, id));
                 }
+                if (self.decks.contains_key(&id)
+                    || self.attaching.contains_key(&(attach::AttachKind::Deck, id)))
+                    && !butterpollo_input_policy::input_policy::wants_steam_deck(
+                        self.profile,
+                        self.policy.steam_deck,
+                        self.arrivals.get(&id).copied(),
+                        Some(new),
+                    )
+                {
+                    if let Some(pad) = self.decks.remove(&id) {
+                        self.detach_usb_pad(id, pad);
+                    }
+                    self.attaching.remove(&(attach::AttachKind::Deck, id));
+                }
             }
             _ => {}
         }
@@ -787,6 +837,7 @@ impl Gamepads {
         let ids: Vec<_> = ids.into_iter().filter(|id| !untouched(id)).collect();
         let mut failure = None;
         for id in ids {
+            self.last_submitted_state.remove(&id);
             for event in [
                 Event::Controller {
                     id,

@@ -25,6 +25,10 @@ Rubylight 7.9.5 keeps game frames in step with your display when you change refr
 - Adaptive bitrate recovers after a lasting change in latency and handles short bursts of loss more smoothly. A single repaired packet no longer keeps wired streams at a slower pace indefinitely.
 - Clients with small receive buffers get smaller recovery frames to reduce packet bursts. The host log shows the pacing limit.
 
+**Input and controllers**
+
+- **Steam Controller (2026)** under Automatic controller selection now connects as a Steam Controller while Steam is running instead of attaching as a Steam Deck, and suppresses unchanged controller reports so trackpad releases no longer fling the cursor (nightjar#395).
+
 <details><summary>Under the hood</summary>
 
 - Phase adjustments avoid overshooting by a full frame or claiming a Windows Graphics Capture frame too early.

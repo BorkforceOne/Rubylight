@@ -72,6 +72,7 @@ impl Gamepads {
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
+        self.last_submitted_state.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
         self.last_feedback.remove(&id);
@@ -272,7 +273,7 @@ impl Gamepads {
     /// whether controller `id` is one.
     pub(super) fn ensure_deck(&mut self, id: u16) -> Result<bool> {
         use butterpollo_input_policy::input_policy::{
-            CTYPE_STEAM, DeckPad, USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_X360,
+            DeckPad, USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_X360, wants_steam_deck,
         };
         // A pad chosen by name is the one every client gets.
         if matches!(
@@ -289,12 +290,12 @@ impl Gamepads {
             self.deck_failed.insert(id);
             return Ok(false);
         }
-        let steam = self
-            .arrivals
-            .get(&id)
-            .is_some_and(|(kind, _)| *kind == CTYPE_STEAM);
-        if (mode == DeckPad::Auto && !steam)
-            || self.deck_failed.contains(&id)
+        if !wants_steam_deck(
+            self.profile,
+            mode,
+            self.arrivals.get(&id).copied(),
+            self.identities.get(&id).copied(),
+        ) || self.deck_failed.contains(&id)
             || self.switch2s.contains_key(&id)
             || self.attaching.contains_key(&(AttachKind::Switch2, id))
             || self.attaching.contains_key(&(AttachKind::Deck, id))
@@ -408,14 +409,20 @@ impl Gamepads {
         Ok(forced)
     }
     /// Whether Steam was running when controller `id` connected, for the policy's choice of
-    /// pad. Asked once per connection, and only for on-screen Steam Controller controls under
-    /// Automatic, in an app started through Steam, on a driver that has the Steam Controller,
-    /// so the host's processes are not listed for every pad.
+    /// pad. Asked once per connection, and only under Automatic on a driver that has the Steam
+    /// Controller profile, for either a physical Steam Controller (2026) or on-screen Steam
+    /// Controller controls in an app started through Steam, so the host's processes are not
+    /// listed for every pad.
     fn steam_at_arrival(&mut self, id: u16, kind: u8, capabilities: u16) -> bool {
+        use butterpollo_input_policy::input_policy::{
+            is_physical_steam_controller, steam_controls,
+        };
+        let physical =
+            is_physical_steam_controller(kind, capabilities, self.identities.get(&id).copied());
+        let osc = self.policy.steam_app && steam_controls(kind, capabilities);
         if self.profile != 0
-            || !self.policy.steam_app
             || self.available & (1 << (VHF_STEAM_CONTROLLER - 1)) == 0
-            || !butterpollo_input_policy::input_policy::steam_controls(kind, capabilities)
+            || (!physical && !osc)
         {
             return false;
         }
@@ -423,9 +430,9 @@ impl Gamepads {
         *self.steam_at_arrival.entry(id).or_insert_with(running)
     }
     /// Once controller `id`'s arrival has its pad (`profile`; a USB/IP DualSense counts as the
-    /// DualSense): warns when its on-screen Steam Controller controls got another pad than the
-    /// Steam Controller in an app started through Steam, and clears the warning once no
-    /// controller is left so. Logs why, once per arrival.
+    /// DualSense): warns when a physical Steam Controller (2026), or on-screen Steam Controller
+    /// controls in an app started through Steam, got another pad than the Steam Controller, and
+    /// clears the warning once no controller is left so. Logs why, once per arrival.
     pub(super) fn note_steam_controls(
         &mut self,
         id: u16,
@@ -433,23 +440,31 @@ impl Gamepads {
         capabilities: u16,
         profile: u16,
     ) {
-        let fallback = steam_controls_fallback(
+        let identity = self.identities.get(&id).copied();
+        let fallback = steam_controller_fallback(
             self.profile,
             kind,
             capabilities,
+            identity,
             self.policy.steam_app,
             self.available,
             profile,
         );
         if let Some(warning) = fallback {
+            let physical = butterpollo_input_policy::input_policy::is_physical_steam_controller(
+                kind,
+                capabilities,
+                identity,
+            );
             tracing::info!(
                 controller = id,
+                physical_steam_controller = physical,
                 driver_has_steam_controller =
                     self.available & (1 << (VHF_STEAM_CONTROLLER - 1)) != 0,
                 // Asked only when the driver has the Steam Controller.
                 steam_running = ?self.steam_at_arrival.get(&id),
                 profile = profile_name(profile),
-                "on-screen Steam Controller controls got no Steam Controller"
+                "Steam Controller fell back to another virtual pad"
             );
             self.steam_fallbacks.insert(id);
             self.warnings.set("input_steam_controls", warning);
@@ -496,7 +511,14 @@ impl Gamepads {
         let steam = self.steam_at_arrival(id, kind, capabilities);
         let profile = self
             .policy
-            .controller_profile(self.profile, kind, capabilities, self.available, steam)
+            .controller_profile_for(
+                self.profile,
+                kind,
+                capabilities,
+                self.identities.get(&id).copied(),
+                self.available,
+                steam,
+            )
             .ok_or_else(|| anyhow::anyhow!("gamepad driver has no supported controller profile"))?;
         if let Some(global) = self.active.get(&id).copied() {
             if self.profiles.get(&id) == Some(&profile) {
@@ -507,6 +529,7 @@ impl Gamepads {
             let old_profile = self.profiles.remove(&id);
             self.log_and_reset_slot_feedback(id, global, old_profile);
             self.active.remove(&id);
+            self.last_submitted_state.remove(&id);
             self.recreated_at.remove(&id);
             self.dropped.remove(&id);
             self.last_feedback.remove(&id);
@@ -636,9 +659,14 @@ impl Gamepads {
         }
         let (kind, caps) = self.arrivals.get(&id).copied().unwrap_or_default();
         let steam = self.steam_at_arrival(id, kind, caps);
-        let selected =
-            self.policy
-                .controller_profile(self.profile, kind, caps, self.available, steam);
+        let selected = self.policy.controller_profile_for(
+            self.profile,
+            kind,
+            caps,
+            self.identities.get(&id).copied(),
+            self.available,
+            steam,
+        );
         if !forced && (!wants_usb_dualsense(kind, caps) || selected != Some(VHF_DUALSENSE)) {
             return Ok(false);
         }
@@ -730,10 +758,49 @@ pub(super) fn switch_fallback(
     ))
 }
 
-/// The session warning for a controller carrying on-screen Steam Controller controls that
-/// automatic selection gave another pad (`profile`) although the stream's app starts through
-/// Steam (`steam_app`): the driver has no Steam Controller, or Steam was not running when the
-/// controller connected. Any other app keeps its Xbox-type pad without a word.
+/// The session warning for a physical Steam Controller (2026), or a controller carrying
+/// on-screen Steam Controller controls in an app started through Steam (`steam_app`), that
+/// automatic selection gave another pad (`profile`): the driver has no Steam Controller, or
+/// Steam was not running when the controller connected.
+pub(super) fn steam_controller_fallback(
+    configured: u16,
+    kind: u8,
+    capabilities: u16,
+    identity: Option<(u16, u16)>,
+    steam_app: bool,
+    available: u32,
+    profile: u16,
+) -> Option<String> {
+    use butterpollo_input_policy::input_policy::{
+        VHF_DS4, VHF_DUALSENSE, is_physical_steam_controller, steam_controls,
+    };
+    let physical = is_physical_steam_controller(kind, capabilities, identity);
+    let osc = steam_app && steam_controls(kind, capabilities);
+    if configured != 0 || profile == VHF_STEAM_CONTROLLER || (!physical && !osc) {
+        return None;
+    }
+    let pad = match profile {
+        VHF_DUALSENSE => "a DualSense, which has a touchpad but no back buttons or grips",
+        VHF_DS4 => "a DualShock 4, which has a touchpad but no back buttons or grips",
+        _ => "an Xbox controller, on which the trackpads, back buttons and grip touch do nothing",
+    };
+    let subject = if physical {
+        "the Steam Controller"
+    } else {
+        "the controller with the on-screen Steam Controller controls"
+    };
+    Some(if available & (1 << (VHF_STEAM_CONTROLLER - 1)) == 0 {
+        format!(
+            "Steam Controller unavailable: the gamepad driver has no Steam Controller profile, so {subject} plays as {pad}. Run Rubylight setup again to update the gamepad driver, then reconnect."
+        )
+    } else {
+        format!(
+            "Steam Controller unavailable: Steam was not running when {subject} connected, so it plays as {pad}. Start Steam, then reconnect."
+        )
+    })
+}
+
+#[cfg(test)]
 pub(super) fn steam_controls_fallback(
     configured: u16,
     kind: u8,
@@ -742,26 +809,13 @@ pub(super) fn steam_controls_fallback(
     available: u32,
     profile: u16,
 ) -> Option<String> {
-    use butterpollo_input_policy::input_policy::{VHF_DS4, VHF_DUALSENSE, steam_controls};
-    if configured != 0
-        || !steam_app
-        || profile == VHF_STEAM_CONTROLLER
-        || !steam_controls(kind, capabilities)
-    {
-        return None;
-    }
-    let pad = match profile {
-        VHF_DUALSENSE => "a DualSense, which has a touchpad but no back buttons or grips",
-        VHF_DS4 => "a DualShock 4, which has a touchpad but no back buttons or grips",
-        _ => "an Xbox controller, on which the trackpads, back buttons and grip touch do nothing",
-    };
-    Some(if available & (1 << (VHF_STEAM_CONTROLLER - 1)) == 0 {
-        format!(
-            "Steam Controller unavailable: the gamepad driver has no Steam Controller profile, so the controller with the on-screen Steam Controller controls plays as {pad}. Run Rubylight setup again to update the gamepad driver, then reconnect."
-        )
-    } else {
-        format!(
-            "Steam Controller unavailable: Steam was not running when the controller with the on-screen Steam Controller controls connected, so it plays as {pad}. Start Steam, then reconnect."
-        )
-    })
+    steam_controller_fallback(
+        configured,
+        kind,
+        capabilities,
+        None,
+        steam_app,
+        available,
+        profile,
+    )
 }
