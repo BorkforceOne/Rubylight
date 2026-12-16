@@ -903,6 +903,37 @@ impl Pacer {
         self.decide_capture(now, presented, source_interval, true)
     }
 
+    /// A pointer update on an already encoded desktop can take the next
+    /// frame's slot just before a capped game presents. Give that
+    /// picture a chance to replace it, even when another cursor publication
+    /// wakes the stream after credit is available. Anchor the deadline to
+    /// the desktop, so more mouse motion cannot extend it on a still screen.
+    pub fn decide_composited_cursor(
+        &mut self,
+        now: Instant,
+        presented: Instant,
+        source_interval: Option<Duration>,
+    ) -> Pace {
+        let pace = self.decide_capture(now, presented, source_interval, false);
+        if self.prediction
+            && !self.phase_locked
+            && let Some(start) = self.picture
+            && self.claimed_picture == Some(start)
+            && start < presented
+            && let Some(interval) = source_interval
+            && interval.abs_diff(self.period) <= self.period / 8
+        {
+            let due = start + interval + Self::PREDICTED_NOTICE.min(self.period / 4);
+            if now < due {
+                return match pace {
+                    Pace::WaitUntil(later) if later > due => pace,
+                    _ => Pace::WaitUntil(due),
+                };
+            }
+        }
+        pace
+    }
+
     /// Like [`Self::decide`], with the capture's desktop update flag. A pointer-only
     /// acquisition can share the previous picture's start and still carry new motion.
     pub fn decide_capture(

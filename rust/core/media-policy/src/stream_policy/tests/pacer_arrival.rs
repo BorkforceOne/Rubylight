@@ -673,6 +673,102 @@ fn dropped_240hz_refreshes_bound_prediction_before_late_send_gap() {
 }
 
 #[test]
+fn leading_push_composition_does_not_drop_the_real_game_frame() {
+    // Without WGC phase learning (idd-push), Freshness cannot distinguish a
+    // stray desktop update 0.7 ms before a real game frame from a trailing
+    // duplicate. Never defer the second capture past the next game frame.
+    for fps in [60., 120., 144., 240.] {
+        let period = 1000. / fps;
+        let mut frames = source(period, 1.5, |_| 0.);
+        frames[40] += 0.4;
+        frames[44] += 0.4;
+        let mut captures = Vec::with_capacity(frames.len() + 1);
+        for (i, &at) in frames.iter().enumerate() {
+            if i == 45 {
+                captures.push(at - 0.7);
+            }
+            captures.push(at);
+        }
+        let claims = simulate_captures(period, &captures, |_| 0.1, |p| p);
+        assert!(
+            claims.iter().any(|&(_, at)| (at - frames[45]).abs() < 1e-6),
+            "{fps} fps dropped real game frame 45"
+        );
+    }
+}
+
+#[test]
+fn in_video_cursor_cannot_take_a_capped_games_slot_or_defer_forever() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_666);
+    let mut pacer = Pacer::new(start, period);
+    let mut cadence = crate::capture_policy::Freshness::default();
+    let delay = Duration::from_micros(100);
+    let mut observe = |pacer: &mut Pacer, at: Instant, updated| {
+        cadence.observe_capture((at - start).as_nanos() as u64, 100_000, None, updated);
+        pacer.observe_source_rate(cadence.mean_interval().map(Duration::from_nanos));
+        pacer.observe_picture(
+            cadence
+                .picture_start()
+                .map(|ns| start + Duration::from_nanos(ns)),
+            cadence.late_picture_interval().map(Duration::from_nanos),
+        );
+        cadence.picture_interval().map(Duration::from_nanos)
+    };
+    for i in 0..=120 {
+        let at = start + period * i;
+        let interval = observe(&mut pacer, at, true);
+        assert_eq!(pacer.decide(at + delay, at, interval), Pace::Claim);
+        pacer.claimed(at + delay);
+        if i < 16 {
+            continue;
+        }
+        // The pushed desktop's cached texture is published again for each
+        // pointer move, including one after credit has already refilled.
+        let mut deadline = None;
+        for offset in [1, 8, 15, 16] {
+            let cursor = at + Duration::from_millis(offset);
+            let interval = observe(&mut pacer, cursor, false);
+            let Pace::WaitUntil(due) =
+                pacer.decide_composited_cursor(cursor + delay, cursor, interval)
+            else {
+                panic!("cursor claimed before game frame {}", i + 1);
+            };
+            assert!(due > at + period + delay && due <= at + period + period / 4);
+            assert_eq!(due, *deadline.get_or_insert(due));
+            if i == 120 && offset == 16 {
+                // The game stops. The last cursor still goes out.
+                assert_eq!(
+                    pacer.decide_composited_cursor(due, cursor, interval),
+                    Pace::Claim
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cursor_prediction_leaves_unpaced_or_slow_motion_alone() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_666);
+    for (enabled, interval) in [
+        (false, Some(period)),
+        (true, None),
+        (true, Some(period * 2)),
+    ] {
+        let mut pacer = Pacer::new(start, period).with_prediction(enabled);
+        pacer.observe_picture(Some(start), interval);
+        pacer.observe_source_rate(interval);
+        pacer.claimed_at(start, start);
+        let cursor = start + Duration::from_millis(15);
+        assert_eq!(
+            pacer.decide_composited_cursor(cursor, cursor, interval),
+            Pace::Claim
+        );
+    }
+}
+
+#[test]
 fn occasional_second_wgc_compositions_do_not_take_a_120_hz_games_next_slot() {
     // At 120 fps an occasional second composition is too sparse to make the
     // source look faster. It still belongs to the picture just encoded.

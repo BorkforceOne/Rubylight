@@ -231,6 +231,7 @@ pub(super) fn encode_frame(
     first_seen: Option<(usize, Instant, Option<Duration>, Option<Instant>)>,
     raw_image: &Arc<GpuImage>,
     image: &Arc<GpuImage>,
+    desktop_updated: bool,
     last_image: &Option<std::sync::Weak<GpuImage>>,
     pacing: &capture::PacingSnapshot,
     admission_recovering: bool,
@@ -363,7 +364,7 @@ pub(super) fn encode_frame(
     if should_skip_cursor_only_encode(
         fresh,
         has_previous_frame,
-        raw_image.desktop_updated,
+        desktop_updated,
         leave_pointer_out,
         pointer_toggled,
         menu.dirty,
@@ -465,7 +466,7 @@ pub(super) fn encode_frame(
     // left out of the video is identical to the previous encoded picture.
     active.set_repeat(is_repeat_picture(
         fresh,
-        raw_image.desktop_updated,
+        desktop_updated,
         leave_pointer_out,
         pointer_toggled,
         menu.dirty,

@@ -454,8 +454,18 @@ pub(crate) fn report_selected_pacing(
 ) {
     network_pacing::report_rate(&session.launch.warnings, bps, needed, configured_kbps);
     if *reported_pacing != Some(bps) {
+        let recv_buf_cap_bps = if configured_kbps > 0 {
+            None
+        } else {
+            network_pacing::recv_buf_pace_cap_bps(
+                session.config.client_recv_buf_kib,
+                session.bitrate.load(std::sync::atomic::Ordering::Acquire),
+                needed,
+            )
+        };
         tracing::info!(
             pacing_bps = bps,
+            recv_buf_cap_bps,
             wire_budget_bps = needed,
             link_bps = route.bps,
             client_link_mbps = session.client_link_mbps(),

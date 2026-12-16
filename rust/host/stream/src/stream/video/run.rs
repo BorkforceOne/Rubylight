@@ -255,6 +255,9 @@ impl SessionThread<'_> {
         // still pins the allocation so its address can't be reused by a new
         // `GpuImage` and compare equal.
         let mut last_image: Option<std::sync::Weak<GpuImage>> = None;
+        // A cursor snapshot can supersede an unclaimed desktop. Keep the
+        // origin this encoder accepted, independently of the last Arc seen.
+        let mut submitted_origin = 0;
         // The couch menu's panel; one atomic load a frame while closed.
         let mut menu = crate::couch_menu::VideoOverlay::default();
         // Frame Warp's passes over captures, for a client that asked (0x5543).
@@ -583,6 +586,12 @@ impl SessionThread<'_> {
                 pacer.observe_picture(pacing.picture_start, pacing.late_picture_interval);
                 pacer.observe_extension(pacing.extends_picture);
             }
+            let mut desktop_updated = last_image.is_none()
+                || butterpollo_media_policy::capture_policy::desktop_changed(
+                    raw_image.desktop_updated,
+                    raw_image.origin,
+                    submitted_origin,
+                );
             let (admission_recovering, encoding, sending, encoding_limit) = match check_admission(
                 &ctx,
                 encoder,
@@ -593,6 +602,7 @@ impl SessionThread<'_> {
                 latest,
                 &capture_wake,
                 &raw_image,
+                desktop_updated,
                 &last_image,
                 &stream,
                 &rates,
@@ -645,6 +655,7 @@ impl SessionThread<'_> {
                 // Static-desktop repeats must encode the freshly toggled or
                 // retuned texture instead of reusing the previous frame.
                 last_image = None;
+                desktop_updated = true;
             }
             if m.sync_hdr_state(
                 &s,
@@ -701,6 +712,8 @@ impl SessionThread<'_> {
                         image: fresh_img,
                         pacing: fresh_pacing,
                     } => {
+                        // The rebuilt encoder has no earlier desktop to repeat.
+                        desktop_updated = true;
                         raw_image = fresh_raw;
                         image = fresh_img;
                         pacing = fresh_pacing;
@@ -772,6 +785,7 @@ impl SessionThread<'_> {
                     first_seen,
                     &raw_image,
                     &image,
+                    desktop_updated,
                     &last_image,
                     &pacing,
                     admission_recovering,
@@ -885,6 +899,7 @@ impl SessionThread<'_> {
             // A deliberately dropped picture (PyroWave's budget guard) was
             // captured and consumed but not submitted: no count, no claim.
             if submitted {
+                submitted_origin = raw_image.origin;
                 s.stats.pipeline.submitted(!fresh);
             }
             if fresh && submitted {

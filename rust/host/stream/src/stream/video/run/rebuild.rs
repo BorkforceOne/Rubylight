@@ -592,13 +592,18 @@ pub(super) fn apply_frame_cap(
             s.config.client_wireless,
         ),
     );
-    let cap = butterpollo_media_policy::network_pacing::recovery_frame_cap(
+    let cap = butterpollo_media_policy::network_pacing::recovery_frame_cap_for_receiver(
         recovery_bps,
         bitrate,
         period,
         recovery_packetizer.fec_percent,
         recovery_packetizer.packet_size,
         peer.ip().to_canonical().is_ipv6(),
+        if pacing_config.manual_pacing_kbps > 0 {
+            0
+        } else {
+            s.config.client_recv_buf_kib
+        },
     );
     let (cap, cut_limit) = if s.config.fec_gf16 {
         resolve_frame_cap(

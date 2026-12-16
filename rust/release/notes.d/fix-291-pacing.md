@@ -1,0 +1,2 @@
+- **Frame pacing in capped games.** With **On arrival**, the host gives an incoming game frame priority over an in-video cursor move, and cursor updates preserve desktop frames the encoder has yet to see.
+- **Keyframe pacing on small buffers.** Rubylight now asks for smaller recovery frames when a client's receive buffer limits packet bursts. The host log shows the buffer's pacing limit.

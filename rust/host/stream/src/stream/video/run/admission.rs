@@ -3,6 +3,7 @@
 
 use super::super::*;
 use super::inline_send::{InlineSender, SendContext};
+use butterpollo_media_policy::stream_policy::Pace;
 
 /// Result of checking arrival-pacing, repeat deferral, and encoder/sender backpressure for
 /// a captured picture.
@@ -83,6 +84,7 @@ pub(super) fn check_admission(
     latest: &Source,
     capture_wake: &capture::Consumer,
     raw_image: &Arc<GpuImage>,
+    desktop_updated: bool,
     last_image: &Option<std::sync::Weak<GpuImage>>,
     stream: &butterpollo_media_policy::rtsp::Negotiated,
     rates: &butterpollo_media_policy::reconfigure::Rates,
@@ -106,17 +108,26 @@ pub(super) fn check_admission(
     // below, or it blocks `request_invalidation` on the control
     // thread.
     let invalidation_clear = !pace_candidate || s.invalidation.lock().unwrap().is_none();
-    if pace_candidate
-        && invalidation_clear
-        && let interval = pacing.picture_interval
-        && let butterpollo_media_policy::stream_policy::Pace::WaitUntil(deadline) = pacer
-            .decide_capture(
-                Instant::now(),
-                raw_image.captured,
-                interval,
-                raw_image.desktop_updated,
-            )
+    let interval = pacing.picture_interval;
+    let pace = if !pace_candidate || !invalidation_clear {
+        Pace::Claim
+    } else if !desktop_updated
+        && !s.config.vrr_low_latency
+        && !s.client_cursor.active()
+        && !s.client_cursor.needs_frame()
     {
+        pacer.decide_composited_cursor(Instant::now(), raw_image.captured, interval)
+    } else {
+        // Keep the actual capture flag for Phase Lock's source timestamp,
+        // even when a pointer snapshot carries a desktop new to this stream.
+        pacer.decide_capture(
+            Instant::now(),
+            raw_image.captured,
+            interval,
+            raw_image.desktop_updated,
+        )
+    };
+    if let Pace::WaitUntil(deadline) = pace {
         AdmissionTrace::measure(
             admission_trace,
             AdmissionWait::FreshRate,

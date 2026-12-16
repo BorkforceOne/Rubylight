@@ -728,3 +728,47 @@ fn small_recv_buf_shapes_pacing_burst_and_keyframe_cap_while_large_buffers_stay_
         "got {high_stream_cap}"
     );
 }
+
+#[test]
+fn small_receive_buffer_bounds_the_whole_paced_keyframe_not_just_its_rate() {
+    // #291: at 60 fps the two-period target was already larger than
+    // the entire granted socket, even before the encoder overshot it.
+    let period = Duration::from_nanos(16_666_666);
+    let bitrate = 25_088;
+    let pace = apply_recv_buf_pace_cap(800_000_000, 0, 256, bitrate, 29_715_842);
+    assert_eq!(pace, 98_304_000);
+    let old = recovery_frame_cap(pace, bitrate, period, 10, 1392, false);
+    assert_eq!(old, 340_220);
+    let cap = |kib, bitrate, period| {
+        recovery_frame_cap_for_receiver(pace, bitrate, period, 10, 1392, false, kib)
+    };
+    let target = cap(256, bitrate, period);
+    assert!(target > two_frames(bitrate, period));
+    let packetizer = crate::packet::VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 30_001,
+        packet_size: 1392,
+        fec_percent: 10,
+        min_fec: 2,
+        key: None,
+    };
+    let demand = |payload| video_frame_wire_rate_bps(&packetizer, payload, period, false, false);
+    assert!(demand(old as usize) > pace);
+    assert!(demand(target as usize) <= pace);
+    // Leave room for the same relative overshoot as the reported HEVC IDR.
+    let overshoot = target * 383_108 / old;
+    assert!(demand(overshoot as usize) < 256 * 1024 * 8 * 60);
+
+    // The existing quality floor wins on a high-bitrate stream. Manual
+    // pacing, unknown and healthy buffers keep the original two periods.
+    assert_eq!(cap(256, 100_000, period), two_frames(100_000, period));
+    for kib in [0, 1024, 5632] {
+        assert_eq!(cap(kib, bitrate, period), old);
+    }
+    let fast = Duration::from_nanos(6_944_444);
+    assert_eq!(
+        cap(256, bitrate, fast),
+        recovery_frame_cap(pace, bitrate, fast, 10, 1392, false)
+    );
+}

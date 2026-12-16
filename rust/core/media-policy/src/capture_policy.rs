@@ -583,6 +583,13 @@ pub fn merge_focus(earlier: Option<bool>, later: Option<bool>) -> Option<bool> {
         _ => None,
     }
 }
+/// A cursor publication can replace a new desktop in the capture slot
+/// before this stream sees it. Only a known desktop already submitted by
+/// this consumer is safe to treat as unchanged (idd-push and duplication).
+pub fn desktop_changed(desktop_updated: bool, origin: u64, submitted_origin: u64) -> bool {
+    desktop_updated || origin == 0 || origin != submitted_origin
+}
+
 /// Whether `idd-push` may opt into `rubylight-vdisplay` hardware cursor separation based on
 /// static config (`client_cursor` enabled).
 pub fn idd_hardware_cursor(config: &butterpollo_config::config::Config) -> bool {

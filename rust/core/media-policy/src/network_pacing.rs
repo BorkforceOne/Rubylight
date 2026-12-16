@@ -118,20 +118,23 @@ pub const SMALL_RECV_BUF_THRESHOLD_KIB: u32 = 1024;
 /// wired Shield TV Pro) full route pacing applies with zero artificial cap.
 pub const RECV_BUF_DRAIN_WINDOW: Duration = Duration::from_millis(16);
 
+/// Leave a quarter of a constrained socket free for packets still in flight.
+/// Use the same wire-byte allowance for the send rate and recovery pictures.
+fn recv_buf_burst_bytes(recv_buf_kib: u32) -> Option<u64> {
+    (1..SMALL_RECV_BUF_THRESHOLD_KIB)
+        .contains(&recv_buf_kib)
+        .then(|| u64::from(recv_buf_kib) * 1024 * 3 / 4)
+}
+
 /// Maximum burst-pacing rate in bps for a client that reported a small granted
 /// UDP receive buffer (`x-rl-video[0].recvBufKiB`), or `None` when unknown (`0`)
 /// or healthy (`>= SMALL_RECV_BUF_THRESHOLD_KIB`). Never drops below the
 /// stream's own steady-state wire demand (with 12.5% headroom / 1.1x encoder
 /// bitrate floor) so ordinary P-frames never queue on the host.
 pub fn recv_buf_pace_cap_bps(recv_buf_kib: u32, stream_kbps: u32, needed_bps: u64) -> Option<u64> {
-    if recv_buf_kib == 0 || recv_buf_kib >= SMALL_RECV_BUF_THRESHOLD_KIB {
-        return None;
-    }
-    let buf_bytes = u64::from(recv_buf_kib).saturating_mul(1024);
+    let burst = recv_buf_burst_bytes(recv_buf_kib)?;
     let window_ms = RECV_BUF_DRAIN_WINDOW.as_millis().max(1) as u64;
-    // 75% of buf_bytes in bits per second over RECV_BUF_DRAIN_WINDOW:
-    // buf_bytes * 8 * (3 / 4) * 1000 / window_ms = buf_bytes * 6000 / window_ms.
-    let budget_bps = buf_bytes.saturating_mul(6_000) / window_ms;
+    let budget_bps = burst * 8_000 / window_ms;
     let floor_bps = needed_bps
         .saturating_add(needed_bps / 8)
         .max(u64::from(stream_kbps).saturating_mul(1100))
@@ -674,6 +677,30 @@ pub fn recovery_frame_cap(
     packet_size: usize,
     ipv6: bool,
 ) -> u64 {
+    recovery_frame_cap_for_receiver(
+        pace_bps,
+        bitrate_kbps,
+        period,
+        fec_percent,
+        packet_size,
+        ipv6,
+        0,
+    )
+}
+
+/// Like [`recovery_frame_cap`], but also fit a recovery picture into one
+/// receive burst when the client reports a small buffer. Two stream periods
+/// can span several socket drain windows (#291). Keep the two-frame quality
+/// floor even when that leaves a longer send. Pass zero for manual pacing.
+pub fn recovery_frame_cap_for_receiver(
+    pace_bps: u64,
+    bitrate_kbps: u32,
+    period: Duration,
+    fec_percent: usize,
+    packet_size: usize,
+    ipv6: bool,
+    recv_buf_kib: u32,
+) -> u64 {
     let average = f64::from(bitrate_kbps) * 125. * period.as_secs_f64();
     let minimum = two_frames(bitrate_kbps, period);
     let maximum = ((average * 8.).floor() as u64).max(minimum);
@@ -682,8 +709,11 @@ pub fn recovery_frame_cap(
     let payload = packet_size.saturating_sub(16).max(1) as f64;
     let wire = packet_size.saturating_add(48 + overhead(ipv6)) as f64;
     let expansion = wire / payload * (1. + fec_percent.min(100) as f64 / 100.);
-    let budget = pace_bps as f64 / 8. * period.as_secs_f64() * 2. / expansion;
-    (budget.floor() as u64).clamp(minimum, maximum)
+    let mut wire_budget = pace_bps as f64 / 8. * period.as_secs_f64() * 2.;
+    if let Some(burst) = recv_buf_burst_bytes(recv_buf_kib) {
+        wire_budget = wire_budget.min(burst as f64);
+    }
+    ((wire_budget / expansion).floor() as u64).clamp(minimum, maximum)
 }
 
 /// [`recovery_frame_cap`]'s `cap` held to `fec_whole`, the largest frame that

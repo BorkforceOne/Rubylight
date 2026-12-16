@@ -593,6 +593,17 @@ fn pointer_only_updates_on_animating_desktop_do_not_split_pictures() {
 }
 
 #[test]
+fn cursor_publications_keep_unsubmitted_desktops_fresh_per_stream() {
+    // Desktop 8 was replaced by a pointer snapshot of 8. Only the faster
+    // consumer already encoded it. A dropped submission doesn't advance 7.
+    assert!(desktop_changed(false, 8, 7));
+    assert!(!desktop_changed(false, 8, 8));
+    assert!(desktop_changed(false, 8, 0));
+    assert!(desktop_changed(false, 0, 0));
+    assert!(desktop_changed(true, 8, 8));
+}
+
+#[test]
 fn idd_hardware_cursor_respects_client_cursor_and_keeps_separation_always_on() {
     let cfg = butterpollo_config::config::Config::default();
     assert!(idd_hardware_cursor(&cfg));

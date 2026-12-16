@@ -362,29 +362,26 @@ impl ClientCursor {
     pub fn on_request(&self, payload: &[u8], offered: bool, owner: usize) -> Option<bool> {
         let request =
             CursorShapeRequest::decode(payload).filter(|request| offered || !request.enabled)?;
-        let mut state = self.state.lock().unwrap();
-        let was_active = state.session.is_some();
-        if request.enabled {
-            let id = state.next_session_id.wrapping_add(1);
-            state.next_session_id = id;
-            state.session = Some(Session::new(id, owner, &request));
-            self.pos_dirty.store(false, Ordering::Release);
-            self.toggle_gen.fetch_add(1, Ordering::Release);
-        } else if state.session.as_ref().is_some_and(|s| s.owner == owner) {
-            state.session = None;
-            self.dirty.store(false, Ordering::Release);
-            self.pos_dirty.store(false, Ordering::Release);
-            if was_active {
-                self.toggle_gen.fetch_add(1, Ordering::Release);
-            }
+        if !request.enabled {
+            self.end(owner);
+            return Some(false);
         }
-        self.active
-            .store(state.session.is_some(), Ordering::Release);
-        self.state_session.store(
-            state.session.as_ref().is_some_and(|s| s.want_state),
-            Ordering::Release,
-        );
-        Some(request.enabled)
+        let mut state = self.state.lock().unwrap();
+        let id = state.next_session_id.wrapping_add(1);
+        state.next_session_id = id;
+        state.session = Some(Session::new(id, owner, &request));
+        self.pos_dirty.store(false, Ordering::Release);
+        self.publish_toggle(state.session.as_ref());
+        Some(true)
+    }
+
+    /// Called under the session lock. A video pass that acquires this
+    /// generation must see the new mode before acknowledging the toggle.
+    fn publish_toggle(&self, session: Option<&Session>) {
+        self.active.store(session.is_some(), Ordering::Release);
+        self.state_session
+            .store(session.is_some_and(|s| s.want_state), Ordering::Release);
+        self.toggle_gen.fetch_add(1, Ordering::Release);
     }
 
     /// Control peer `owner` went: its session ends, and the pointer is drawn into the
@@ -394,11 +391,9 @@ impl ClientCursor {
         let mut state = self.state.lock().unwrap();
         if state.session.as_ref().is_some_and(|s| s.owner == owner) {
             state.session = None;
-            self.active.store(false, Ordering::Release);
-            self.state_session.store(false, Ordering::Release);
             self.dirty.store(false, Ordering::Release);
             self.pos_dirty.store(false, Ordering::Release);
-            self.toggle_gen.fetch_add(1, Ordering::Release);
+            self.publish_toggle(None);
             return true;
         }
         false

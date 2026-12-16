@@ -1543,6 +1543,39 @@ fn cursor_suppressed_does_not_report_composited_cursor() {
 }
 
 #[test]
+fn acquiring_a_cursor_generation_sees_its_mode_before_acknowledging() {
+    let cursor = ClientCursor::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    std::thread::scope(|scope| {
+        // Only the generation publishes the change to the reader. Wait for
+        // its acknowledgement before allowing a subsequent mode to race it.
+        scope.spawn(|| {
+            for generation in 1..=1024 {
+                let enabled = generation % 2 == 1;
+                cursor.on_request(&state_request(enabled), true, 1);
+                while cursor.needs_frame() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+            }
+        });
+        for expected in 1..=1024 {
+            let generation = loop {
+                let generation = cursor.toggle_gen();
+                if generation >= expected {
+                    break generation;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            };
+            assert_eq!(cursor.active(), expected % 2 == 1);
+            assert_eq!(cursor.state_session(), expected % 2 == 1);
+            cursor.observe_frame(generation);
+        }
+    });
+}
+
+#[test]
 fn cursor_session_toggle_requests_immediate_frame_pass() {
     let cursor = ClientCursor::default();
     assert!(!cursor.needs_frame());
