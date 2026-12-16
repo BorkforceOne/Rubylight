@@ -360,10 +360,10 @@ pub(super) fn advance_pacing(
     period: Duration,
     static_period: Duration,
     arrival_pacing: bool,
-    vrr: bool,
     phase_lock_enabled: bool,
     fresh: bool,
     fresh_ready: Option<Instant>,
+    claimed_capture: Option<(Instant, bool)>,
     recovering: bool,
     pacing: &capture::PacingSnapshot,
     display_hz: Option<u32>,
@@ -391,12 +391,19 @@ pub(super) fn advance_pacing(
         if butterpollo_media_policy::stream_policy::counts_toward_rate(fresh, recovering) {
             // Bank and spend credit at the period that was in force up to `begin`
             // before applying any Phase Lock period step for the next interval.
-            pacer.claimed(begin);
+            // Pass the actual claimed capture timestamp and `desktop_updated` flag so
+            // IDR/rebuild pacing bypasses and pointer-only DDX updates always anchor
+            // the next step to the underlying desktop picture.
+            let (claimed_presented, desktop_updated) = claimed_capture.unwrap_or((begin, true));
+            pacer.claimed_capture(begin, claimed_presented, desktop_updated);
             // Phase lock: holding frames here would only move the
             // wait from the client to the host, so the lock sets
-            // the rate cap to the client's refresh instead. VRR
-            // displays follow each frame and need no lock.
-            match (phase_lock_enabled && !vrr)
+            // the rate cap to the client's refresh instead. True VRR/ARR
+            // clients stop sending 0x5530 reports; a client that requested
+            // VRR at launch but fell back to a fixed-refresh latch (Desktop
+            // V-Sync fallback or Android non-ARR hostFrameTimes) still sends
+            // reports and gets full steering with 0.75 spacing and unity refill.
+            match phase_lock_enabled
                 .then(|| {
                     let display_hz = display_hz
                         .or_else(|| latest.published_refresh_hz())
@@ -412,9 +419,11 @@ pub(super) fn advance_pacing(
                 })
                 .flatten()
             {
-                Some(interval) => {
+                Some((interval, step)) => {
                     *phase_locked = true;
                     *grid_period = interval;
+                    pacer.set_phase_locked(begin, true);
+                    pacer.set_phase_step(step);
                     pacer.set_period(begin, interval);
                 }
                 None => {
@@ -423,6 +432,8 @@ pub(super) fn advance_pacing(
                     }
                     if std::mem::take(phase_locked) {
                         *grid_period = period;
+                        pacer.set_phase_locked(begin, false);
+                        pacer.set_phase_step(None);
                         pacer.set_period(begin, period);
                     }
                 }
@@ -437,7 +448,7 @@ pub(super) fn advance_pacing(
             .then(|| phase_interval(s, begin, period, None, None, None))
             .flatten()
         {
-            Some(interval) => {
+            Some((interval, _)) => {
                 cadence.submitted_after(begin, interval);
                 *phase_locked = true;
                 *grid_period = interval;

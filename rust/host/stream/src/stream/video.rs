@@ -598,7 +598,7 @@ fn phase_interval(
     picture: Option<Duration>,
     mean: Option<Duration>,
     display_hz: Option<u32>,
-) -> Option<Duration> {
+) -> Option<(Duration, Option<Duration>)> {
     let (source_picture, source_mean) = effective_phase_source(period, picture, mean, display_hz);
     let mut sync = s.phase_sync.lock().unwrap();
     sync.set_source(source_picture, source_mean, period);
@@ -625,7 +625,7 @@ fn phase_interval(
             "phase lock applied"
         );
     }
-    Some(interval)
+    Some((interval, sync.step_interval()))
 }
 
 /// A switch the session loop refused or could not make: the stream keeps `from`, codes

@@ -135,6 +135,10 @@ fn a_pacing_snapshot_reads_what_the_frame_rates_come_from() -> Result<()> {
     let (extends_other, pacing) = latest.pacing_snapshot_for(&other);
     assert_eq!(extends_other, Some(true));
     assert!(pacing.extends_picture);
+    let (atomic_image, atomic_pacing) = latest.current_with_pacing()?.expect("current image");
+    assert!(Arc::ptr_eq(&atomic_image, &other));
+    assert!(atomic_pacing.extends_picture);
+    assert_eq!(atomic_pacing.picture_start, Some(ms(640)));
     assert_eq!(latest.extends_capture(&focus), None);
     Ok(())
 }

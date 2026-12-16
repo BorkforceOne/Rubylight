@@ -462,6 +462,7 @@ impl<T> Latest<T> {
     /// Whether `image` only extends the focus window's picture
     /// (`Freshness::extends_picture`), read with the capture it belongs to:
     /// `None` once a later capture replaced it.
+    #[cfg(test)]
     pub(super) fn extends_capture(&self, image: &Arc<T>) -> Option<bool> {
         let state = self.state.lock().unwrap();
         state
@@ -472,6 +473,7 @@ impl<T> Latest<T> {
     }
     /// Reads both [`Self::extends_capture`] for `image` and the cadence
     /// [`PacingSnapshot`] under a single lock acquisition on the video loop.
+    #[cfg(test)]
     pub(super) fn pacing_snapshot_for(&self, image: &Arc<T>) -> (Option<bool>, PacingSnapshot) {
         let state = self.state.lock().unwrap();
         let extends = state
@@ -481,6 +483,18 @@ impl<T> Latest<T> {
             .then(|| state.cadence.extends_picture());
         let snapshot = Self::snapshot_locked(&state, self.origin);
         (extends, snapshot)
+    }
+    /// Reads the current capture and its matching cadence [`PacingSnapshot`]
+    /// under a single lock acquisition so a publication between reading the
+    /// image and reading its snapshot can never pair an older image with a
+    /// newer capture's metadata.
+    pub(super) fn current_with_pacing(&self) -> Result<Option<(Arc<T>, PacingSnapshot)>> {
+        let state = self.state.lock().unwrap();
+        state.check()?;
+        Ok(state
+            .image
+            .clone()
+            .map(|image| (image, Self::snapshot_locked(&state, self.origin))))
     }
     /// The pacing fields the encode thread reads each frame, in one read of
     /// the state: taking them through separate locks let a publication land

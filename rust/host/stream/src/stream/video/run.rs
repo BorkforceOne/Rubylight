@@ -495,7 +495,10 @@ impl SessionThread<'_> {
                         },
                     )
                 })?;
-            let Some(mut raw_image) = image else {
+            // Drop the waited `Arc` before reading the atomic `(image, PacingSnapshot)`
+            // pair so a recovery clearing `latest` in between can never keep a GPU
+            // image alive when `release_capture_resources` acknowledges the reset.
+            let Some((mut raw_image, mut pacing)) = pair_waited_capture(latest, image)? else {
                 release_capture_resources(
                     encoder,
                     &mut last_image,
@@ -522,10 +525,6 @@ impl SessionThread<'_> {
                         backend,
                     );
             }
-            // Whether this capture only extends the focus window's
-            // picture and the cadence snapshot, read once before an enhancement
-            // replaces the image and a later capture can take its place (`None` then).
-            let (extends_capture, pacing) = latest.pacing_snapshot_for(&raw_image);
             let checks_started = Instant::now();
             // WebRTC HDR: a transient SDR frame (mode switch, exclusive
             // fullscreen) is held back inside the fallback grace instead of
@@ -576,9 +575,8 @@ impl SessionThread<'_> {
                 // picture is no update of the source: learned as one, a
                 // window composed at 240 Hz beside a 60 Hz game could
                 // move the phase onto its compositions, and each game
-                // frame then waited for the next of them. A capture
-                // replaced before it was read is left out.
-                if extends_capture == Some(false) {
+                // frame then waited for the next of them.
+                if !pacing.extends_picture {
                     pacer.observe_source(raw_image.captured);
                 }
                 pacer.observe_source_rate(pacing.source_rate);
@@ -701,9 +699,11 @@ impl SessionThread<'_> {
                     RebuildOutcome::Ready {
                         raw_image: fresh_raw,
                         image: fresh_img,
+                        pacing: fresh_pacing,
                     } => {
                         raw_image = fresh_raw;
                         image = fresh_img;
+                        pacing = fresh_pacing;
                         metadata_due = Instant::now();
                         rebuild_encoder = false;
                     }
@@ -914,10 +914,10 @@ impl SessionThread<'_> {
                 period,
                 rates.static_period,
                 arrival_pacing,
-                vrr,
                 config::phase_lock_enabled(&runtime_config),
                 fresh,
                 (fresh && raw_image.desktop_updated).then_some(raw_image.acquired),
+                fresh.then_some((image.captured, raw_image.desktop_updated)),
                 recovering,
                 &pacing,
                 raw_image.gpu.refresh_hz(),
@@ -990,6 +990,23 @@ fn recovery_or_menu_pending(
         || s.dvr.keyframe_pending()
         || s.client_cursor.needs_frame()
         || s.invalidation.lock().unwrap().is_some()
+}
+
+/// Consumes the image returned by `wait_for_capture_or_recovery`, dropping its
+/// `Arc` before reading the atomic `(image, PacingSnapshot)` pair so a capture
+/// recovery clearing `latest` in between can never leave a GPU image reference
+/// alive when `release_capture_resources` acknowledges the generation reset.
+fn pair_waited_capture<T>(
+    latest: &capture::Latest<T>,
+    waited: Option<Arc<T>>,
+) -> Result<Option<(Arc<T>, capture::PacingSnapshot)>> {
+    match waited {
+        Some(waited) => {
+            drop(waited);
+            latest.current_with_pacing()
+        }
+        None => Ok(None),
+    }
 }
 
 /// Waits for a newer captured picture, pending encoder output, or recovery/menu
@@ -1378,6 +1395,47 @@ mod tests {
         )?;
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
         assert!(started.elapsed() < Duration::from_millis(50));
+        Ok(())
+    }
+
+    #[test]
+    fn pair_waited_capture_drops_waited_image_before_recovery_release() -> Result<()> {
+        let latest = capture::Latest::new();
+        let wake = latest.subscribe(std::sync::Weak::new())?;
+        let start = Instant::now();
+        let ms = |at: u64| start + Duration::from_millis(at);
+        let waited_image = Arc::new(1u8);
+        let old = Arc::downgrade(&waited_image);
+        latest.publish_captured(waited_image, ms(0))?;
+        let waited = latest.current()?;
+        // Capture recovery clears `latest` between the wait and the paired read.
+        latest.begin_recovery()?;
+        let paired = pair_waited_capture(&latest, waited)?;
+        assert!(paired.is_none());
+        // The waited `Arc` must already be released before acknowledging the generation.
+        assert!(
+            old.upgrade().is_none(),
+            "waited GPU image was still alive when capture recovery acknowledged release"
+        );
+        latest.release_generation(&wake);
+        assert!(latest.consumers_released());
+
+        // When a newer picture publishes between the wait and the paired read, the paired
+        // read returns the newer image with its own matching pacing snapshot.
+        for frame in 0..40u8 {
+            latest.publish_focus(Arc::new(frame + 10), ms(16 * u64::from(frame)), Some(true))?;
+        }
+        let first = Arc::new(100u8);
+        latest.publish_focus(first.clone(), ms(640), Some(true))?;
+        let waited = latest.current()?;
+        assert!(Arc::ptr_eq(waited.as_ref().unwrap(), &first));
+        let newer = Arc::new(101u8);
+        latest.publish_focus(newer.clone(), ms(648), Some(false))?;
+        let (paired_image, paired_pacing) =
+            pair_waited_capture(&latest, waited)?.expect("paired newer image");
+        assert!(Arc::ptr_eq(&paired_image, &newer));
+        assert!(paired_pacing.extends_picture);
+        assert_eq!(paired_pacing.picture_start, Some(ms(640)));
         Ok(())
     }
 }

@@ -451,6 +451,8 @@ pub enum Pace {
 /// allowed. A source at or below the stream rate is claimed on arrival.
 pub struct Pacer {
     period: Duration,
+    /// Base stream period from `Pacer::new`, preserved across temporary Phase Lock steps.
+    nominal_period: Duration,
     pub(super) credit: f64,
     pub(super) credit_at: Instant,
     pub(super) last_claim: Option<Instant>,
@@ -460,6 +462,14 @@ pub struct Pacer {
     pub(super) source_phase: Option<SourcePhase>,
     /// The least time between two claims, in periods.
     spacing: f64,
+    /// Configured base spacing (restored when client Phase Lock stops steering).
+    base_spacing: f64,
+    /// Client Phase Lock is actively steering the claim interval: use unity refill and at least
+    /// 0.75-period spacing so the pacer obeys the controller's requested interval and step model.
+    phase_locked: bool,
+    /// Established discrete source-picture step interval from `PhaseSync::step_interval`, when
+    /// Phase Lock is steering in discrete-step mode (`2x` or `3x` pictures per stream frame).
+    phase_step: Option<Duration>,
     /// The source presents faster than the stream rate.
     faster: bool,
     /// The source's mean frame interval, when the capture knows it.
@@ -485,6 +495,17 @@ pub struct Pacer {
     noticed: Option<Instant>,
     pub(super) notices: [Duration; 32],
     notice_next: usize,
+    /// `presented` timestamp and `desktop_updated` flag of the most recent capture evaluated in
+    /// `decide_capture`, plus the effective picture timestamp most recently claimed
+    /// (`claimed`/`claimed_at`/`claimed_capture`), used to verify whether an in-phase capture
+    /// belongs to the intended stepped source slot or an earlier cycle.
+    last_presented: Option<(Instant, bool)>,
+    claimed_presented: Option<Instant>,
+    /// Most recent observed faster-than-stream source picture interval, preserved across
+    /// `reset_source_phase()` so discrete multi-picture steps (e.g. 3x +2 pictures) keep their
+    /// single-picture tolerance during capture/encoder recovery even when `source_interval` is
+    /// temporarily `None`.
+    last_source_cycle: Option<Duration>,
 }
 impl Pacer {
     /// Credit above one frame absorbs arrival jitter of a source at the stream rate.
@@ -492,6 +513,7 @@ impl Pacer {
     pub fn new(now: Instant, period: Duration) -> Self {
         Self {
             period,
+            nominal_period: period,
             credit: Self::CREDIT_CAP,
             credit_at: now,
             last_claim: None,
@@ -499,10 +521,16 @@ impl Pacer {
             prediction_floor: Duration::ZERO,
             source_phase: None,
             spacing: 0.75,
+            base_spacing: 0.75,
+            phase_locked: false,
+            phase_step: None,
             notice_bound: None,
             noticed: None,
             notices: [Duration::ZERO; 32],
             notice_next: 0,
+            last_presented: None,
+            claimed_presented: None,
+            last_source_cycle: None,
             faster: false,
             source_rate: None,
             picture: None,
@@ -540,7 +568,34 @@ impl Pacer {
     }
     pub fn with_spacing(mut self, periods: f64) -> Self {
         self.spacing = periods;
+        self.base_spacing = periods;
         self
+    }
+    /// Engages or releases Phase Lock pacing authority: while locked, credit refills at unity
+    /// (without the 1% startup bonus or grace borrowing) and claim spacing is at least 0.75
+    /// periods (even on streams launched with VRR 0.5 spacing whose client fell back to a fixed
+    /// display latch), matching `PhaseSync`'s discrete-step model.
+    pub fn set_phase_locked(&mut self, now: Instant, locked: bool) {
+        if self.phase_locked == locked {
+            return;
+        }
+        self.credit = self.credit(now);
+        self.credit_at = now;
+        self.phase_locked = locked;
+        if !locked {
+            self.phase_step = None;
+        }
+        self.spacing = if locked {
+            self.base_spacing.max(0.75)
+        } else {
+            self.base_spacing
+        };
+    }
+    /// Sets the controller's established discrete source-picture interval (`PhaseSync::step_interval`)
+    /// so stepped-slot tolerance follows the controller's active 2x/3x cadence even if the capture
+    /// median is temporarily stale or absent during recovery.
+    pub fn set_phase_step(&mut self, step: Option<Duration>) {
+        self.phase_step = step.filter(|&d| d > Duration::ZERO);
     }
     /// Diagnostic comparison: keep the same rate and burst limits, but claim
     /// at the earliest allowed slot instead of waiting for a predicted frame.
@@ -578,7 +633,7 @@ impl Pacer {
     /// a change starts it from scratch, the same state keeps what was learned.
     pub fn set_source_phase(&mut self, enabled: bool) {
         if enabled != self.source_phase.is_some() {
-            self.source_phase = enabled.then(|| SourcePhase::new(self.period));
+            self.source_phase = enabled.then(|| SourcePhase::new(self.nominal_period));
         }
     }
     /// The source's mean frame interval over its recent frames. Whether it is
@@ -606,7 +661,7 @@ impl Pacer {
     /// Capture recovery or replacement invalidates the learned source phase.
     pub fn reset_source_phase(&mut self) {
         if self.source_phase.is_some() {
-            self.source_phase = Some(SourcePhase::new(self.period));
+            self.source_phase = Some(SourcePhase::new(self.nominal_period));
         }
     }
     /// Credit refills slightly faster than the stream rate. A source at exactly
@@ -618,7 +673,11 @@ impl Pacer {
     /// 120 fps was claimed 121.2 times a second.
     const REFILL: f64 = 1.01;
     fn credit(&self, now: Instant) -> f64 {
-        let refill = if self.faster { 1. } else { Self::REFILL };
+        let refill = if self.faster || self.phase_locked {
+            1.
+        } else {
+            Self::REFILL
+        };
         let earned = now.saturating_duration_since(self.credit_at).as_secs_f64() * refill
             / self.period.as_secs_f64();
         (self.credit + earned).min(Self::CREDIT_CAP)
@@ -768,6 +827,71 @@ impl Pacer {
             .max(Self::PREDICTED_NOTICE)
             .min(self.period / 4)
     }
+    /// Effective picture timestamp for stepped-slot classification: when `Freshness` marks the
+    /// capture as extending an earlier focus picture (`self.extends`), carrying no new desktop
+    /// pixels (`!desktop_updated`), or duplicating the same composition within the picture merge
+    /// window (`half_cycle.max(2 ms)`), use the validated picture start instead of the secondary
+    /// composition timestamp.
+    fn effective_presented(
+        &self,
+        presented: Instant,
+        half_cycle: Option<Duration>,
+        desktop_updated: bool,
+    ) -> Instant {
+        let duplicate_window = half_cycle
+            .unwrap_or(Duration::ZERO)
+            .max(Duration::from_millis(2));
+        self.picture
+            .filter(|start| {
+                *start <= presented
+                    && (self.extends
+                        || !desktop_updated
+                        || presented.duration_since(*start) < duplicate_window)
+            })
+            .unwrap_or(presented)
+    }
+    /// When Phase Lock requests a discrete picture step (so `self.period` exceeds the nominal
+    /// stream period by more than half a source cycle), returns the intended target source slot
+    /// (`claimed_presented + self.period`) and half a source cycle, independently of whether
+    /// `SourcePhase` currently has a learned center or multiple > 1.
+    fn stepped_target(&self, source_interval: Option<Duration>) -> Option<(Instant, Duration)> {
+        let prev = self.claimed_presented?;
+        let extra = self.period.saturating_sub(self.nominal_period);
+        let cycle = self
+            .phase_step
+            .or_else(|| {
+                self.source_phase
+                    .as_ref()
+                    .filter(|phase| phase.multiple > 1)
+                    .map(|phase| Duration::from_nanos(phase.cycle_ns()))
+            })
+            .or_else(|| {
+                let inferred = source_interval
+                    .filter(|&i| i > Duration::ZERO && i < self.nominal_period.mul_f64(0.90))
+                    .or(self.last_source_cycle)?;
+                // A discrete step exceeding 0.55 nominal periods cannot be a single 2x picture
+                // (max 0.50); it is a 2-picture step on a 3x source, so cap inferred cycle to
+                // `extra / 2` in case a stale median (e.g. 90 Hz during 180 Hz recovery) inflated it.
+                Some(if extra > self.nominal_period.mul_f64(0.55) {
+                    inferred.min(extra / 2)
+                } else {
+                    inferred
+                })
+            });
+        let (half_cycle, stepped) = match cycle {
+            Some(c) => {
+                let half = c / 2;
+                (half, self.period > self.nominal_period + half)
+            }
+            None => {
+                // Without any observed source cadence yet, keep tolerance at most half of a 3x
+                // picture so a +2 picture step cannot misclassify the preceding picture.
+                let half = (extra / 4).min(self.nominal_period / 6);
+                (half, self.phase_locked && extra > self.nominal_period / 8)
+            }
+        };
+        stepped.then_some((prev + self.period, half_cycle))
+    }
     /// Decide for the newest unclaimed frame, presented at `presented`, given
     /// the source's recent frame interval as seen by the capture worker.
     pub fn decide(
@@ -802,13 +926,38 @@ impl Pacer {
                 .as_ref()
                 .filter(|phase| phase.count >= 32)
                 .is_none_or(|phase| phase.has_surplus());
-        if self.faster {
+        if self.faster && !self.phase_locked {
             self.lend_grace(now);
         }
+        self.last_presented = Some((presented, desktop_updated));
+        if let Some(cycle) = self
+            .source_phase
+            .as_ref()
+            .filter(|phase| phase.multiple > 1)
+            .map(|phase| Duration::from_nanos(phase.cycle_ns()))
+            .or_else(|| {
+                source_interval
+                    .filter(|&i| i > Duration::ZERO && i < self.nominal_period.mul_f64(0.90))
+            })
+        {
+            self.last_source_cycle = Some(cycle);
+        }
+        let stepped_target = self.stepped_target(source_interval);
+        let picture_presented = self.effective_presented(
+            presented,
+            stepped_target.map(|(_, half)| half),
+            desktop_updated,
+        );
+        let stepped_earlier =
+            stepped_target.is_some_and(|(target, half)| picture_presented + half <= target);
         if self.noticed.is_none_or(|seen| presented > seen) {
             self.noticed = Some(presented);
-            self.notices[self.notice_next] = now.saturating_duration_since(presented);
-            self.notice_next = (self.notice_next + 1) % self.notices.len();
+            // Ignore sleep-induced ages from an earlier-cycle picture during a discrete Phase
+            // Lock step so they do not inflate the WGC notice allowance on subsequent polls.
+            if !stepped_earlier {
+                self.notices[self.notice_next] = now.saturating_duration_since(presented);
+                self.notice_next = (self.notice_next + 1) % self.notices.len();
+            }
         }
         let allowed = self.allowed_at(now);
         // Another window's update next to a focus picture already claimed
@@ -836,12 +985,30 @@ impl Pacer {
             });
             phase.limit_to(limit, now);
         }
+        // Once the intended stepped source picture arrives (`stepped_target` satisfied), never let
+        // either source-phase or ordinary arrival prediction extend the wait past `allowed` to the
+        // following picture: claim now if funded, or wait only until `allowed`.
+        if let Some((target, half)) = stepped_target
+            && picture_presented + half > target
+        {
+            return if now >= allowed {
+                Pace::Claim
+            } else {
+                Pace::WaitUntil(allowed)
+            };
+        }
         if let Some(phase) = &self.source_phase
             && let Some(center) = phase.center
             && phase.has_surplus()
+            && (phase.multiple > 1 || stepped_target.is_none())
         {
             let cycle = u128::from(phase.cycle_ns());
-            let offset = phase.offset(presented);
+            let phase_presented = if stepped_target.is_some() {
+                picture_presented
+            } else {
+                presented
+            };
+            let offset = phase.offset(phase_presented);
             let mut advance = (u128::from(center) + cycle - u128::from(offset)) % cycle;
             // A capture near the learned phase belongs to that update, even
             // when jitter puts it just before the center. Its next update is
@@ -849,7 +1016,7 @@ impl Pacer {
             if advance <= u128::from(phase.radius_ns()) {
                 advance += cycle;
             }
-            let mut next = presented + Duration::from_nanos(advance as u64);
+            let mut next = phase_presented + Duration::from_nanos(advance as u64);
             // A compositor update can arrive half a stream period late.
             // Keep the fallback anchored to this capture, not the polling time.
             // With several updates a period, half a cycle late (a missed
@@ -863,6 +1030,20 @@ impl Pacer {
             } else {
                 self.period / 2 + Duration::from_micros(500)
             };
+            // Only let this block apply stepped-slot waiting when `phase.multiple > 1`; if the
+            // learned-phase gate falls through (e.g. during a source-rate transition where the
+            // learned multiple lags `PhaseSync`), the unified stepped-target guard below still
+            // protects the intended stepped slot.
+            let (step_target, step_half) = if phase.multiple > 1 {
+                (
+                    stepped_target.map(|(target, _)| target),
+                    stepped_target.map_or(Duration::from_nanos(phase.cycle_ns() / 2), |(_, h)| h),
+                )
+            } else {
+                (None, Duration::from_nanos(phase.cycle_ns() / 2))
+            };
+            let matches_slot =
+                step_target.is_none_or(|target| picture_presented + step_half > target);
             // The update this capture waits for is the first one due once the
             // claim is allowed; an earlier one, if it comes, is decided on its
             // own. Waiting for one due before then (a 120 Hz game's frame
@@ -870,7 +1051,22 @@ impl Pacer {
             // 60 Hz) took the capture 10-14 ms old at that update's fallback,
             // just before the game's next frame was noticed. One whose late
             // window has passed was missed: the capture is claimed.
-            if phase.multiple > 1 {
+            // During a discrete Phase Lock step, an earlier-cycle capture
+            // (`!matches_slot`) waits for the intended stepped slot (`target`),
+            // never advancing past `target` just because `now` (and thus
+            // `allowed`) crosses `target` while the stepped frame is still
+            // inside its notice window.
+            if let Some(target) = step_target.filter(|_| !matches_slot) {
+                if let Some(floor) = target.checked_sub(step_half)
+                    && next <= floor
+                {
+                    let deficit = floor.duration_since(next).as_nanos();
+                    let steps = deficit / cycle + 1;
+                    next += Duration::from_nanos(
+                        steps.saturating_mul(cycle).min(u64::MAX as u128) as u64
+                    );
+                }
+            } else if phase.multiple > 1 {
                 while next < allowed && now < next + detection {
                     next += Duration::from_nanos(phase.cycle_ns());
                 }
@@ -893,9 +1089,17 @@ impl Pacer {
             // two radii after it, it waited for the next update, noticed as
             // late, and so on to the bound (a 240 Hz game at 120 fps noticed
             // 0.9-1.5 ms late: 88-105 claims a second, p95 age 4.3-5.8 ms).
-            let in_phase =
-                phase.multiple > 1 && phase.distance(offset, center) <= phase.radius_ns();
-            if next + detection > allowed && next <= allowed + slack {
+            let slot_anchor = step_target.map_or(allowed, |target| target.max(allowed));
+            let in_phase = phase.multiple > 1
+                && phase.distance(offset, center) <= phase.radius_ns()
+                && matches_slot;
+            let step_notice = self.notice().max(Self::PREDICTED_NOTICE);
+            let step_deadline = step_target
+                .filter(|_| !matches_slot)
+                .map(|target| target + step_half + step_notice);
+            let wait_until =
+                step_deadline.map_or(next + detection, |step_dl| (next + detection).max(step_dl));
+            if wait_until > allowed && next <= slot_anchor + slack {
                 // A new picture can precede the learned phase. Waiting for
                 // another composition must not stretch delivery to 1.5 periods.
                 // With several updates a period, an update due right at that
@@ -905,7 +1109,9 @@ impl Pacer {
                 // it, 12.5 ms old. At one update a period the notice only
                 // delayed stale claims: a 60 Hz game frame that misses a
                 // 120 Hz refresh comes half a period late.
-                let (notice, max_hold) = if phase.multiple == 2 && !recent_miss {
+                let (notice, max_hold) = if step_deadline.is_some() {
+                    (Duration::ZERO, self.period / 4)
+                } else if phase.multiple == 2 && !recent_miss {
                     let notice = Self::PREDICTED_NOTICE.min(self.period / 5);
                     (notice, self.period / 5 - notice)
                 } else if phase.multiple > 1 {
@@ -915,8 +1121,8 @@ impl Pacer {
                 };
                 let bound = self.last_claim.map(|last| last + self.period + max_hold);
                 let mut deadline = bound
-                    .filter(|bound| *bound + notice < next + detection)
-                    .map_or(next + detection, |bound| bound + notice);
+                    .filter(|bound| *bound + notice < wait_until)
+                    .map_or(wait_until, |bound| bound + notice);
                 // With several updates a period, the wait ends where the
                 // picture interval's would (below), given as long as recent
                 // captures took to be noticed: to the bound, a game's frame
@@ -933,10 +1139,19 @@ impl Pacer {
                     })
                 {
                     let (_, late) = self.picture_due(presented, interval);
-                    deadline = deadline.min(
+                    let notice_cap = if let Some(target) = step_target.filter(|_| !matches_slot) {
+                        // Anchor a stepped earlier-cycle wait to the intended stepped target's
+                        // bounded half-cycle + measured notice window (as well as `next`/`late`)
+                        // so neither a late anchor nor jitter on the intended picture cuts the
+                        // wait short.
+                        (target + step_half + step_notice)
+                            .max(next + self.notice())
+                            .max(late + self.notice())
+                    } else {
                         (allowed + self.period / 4 + Duration::from_micros(500))
-                            .max(late + self.notice()),
-                    );
+                            .max(late + self.notice())
+                    };
+                    deadline = deadline.min(notice_cap);
                 }
                 // A capture just early of the radius (up to half a radius
                 // more) is most likely that update come early: it waits only
@@ -945,7 +1160,7 @@ impl Pacer {
                 // 1.2-1.8 ms early waited for itself to the bound, claimed
                 // 6.6 ms old with 21.8 ms gaps. Widening `in_phase` instead
                 // took other windows' updates just before game frames.
-                if phase.multiple > 1 && now >= allowed {
+                if phase.multiple > 1 && now >= allowed && matches_slot {
                     let early = (u128::from(center) + cycle - u128::from(offset)) % cycle;
                     let radius = u128::from(phase.radius_ns());
                     if early > radius && early <= radius + radius / 2 {
@@ -964,9 +1179,29 @@ impl Pacer {
                 // wait: a fresh frame a missed refresh made late (2 to 5 ms on
                 // a 240 or 360 Hz display) was held to the deadline, then
                 // claimed anyway.
-                if !(in_phase && now >= allowed) && deadline > allowed && next < deadline {
+                if !(in_phase && now >= allowed)
+                    && now < deadline
+                    && deadline > allowed
+                    && next < deadline
+                {
                     return Pace::WaitUntil(deadline);
                 }
+            }
+        }
+        // Carry discrete Phase Lock stepped-slot protection whenever the learned phase block
+        // did not already return a wait (SourcePhase disabled, recovering after
+        // reset_source_phase, partially learned at multiple == 1, or falling through during a
+        // source-rate transition): hold an earlier-cycle picture until the intended stepped
+        // target's bounded notice deadline.
+        if let Some((target, half)) = stepped_target
+            && picture_presented + half <= target
+        {
+            let mut deadline = target + half + self.notice().max(Self::PREDICTED_NOTICE);
+            if let Some(last) = self.last_claim {
+                deadline = deadline.min(last + self.period + self.period / 4);
+            }
+            if now < deadline && deadline > allowed {
+                return Pace::WaitUntil(deadline);
             }
         }
         if now >= allowed {
@@ -1011,8 +1246,25 @@ impl Pacer {
         Pace::WaitUntil(allowed)
     }
     pub fn claimed(&mut self, now: Instant) {
+        let (presented, desktop_updated) = self.last_presented.take().unwrap_or((now, true));
+        self.claimed_capture(now, presented, desktop_updated);
+    }
+
+    /// Records a claim at `now` for a desktop-updated capture presented at `presented`.
+    pub fn claimed_at(&mut self, now: Instant, presented: Instant) {
+        self.claimed_capture(now, presented, true);
+    }
+
+    /// Records a claim at `now` for the actual capture presented at `presented` with its
+    /// `desktop_updated` flag, so both pacing bypasses (IDR/rebuild) and pointer-only DDX
+    /// updates anchor the next Phase Lock discrete step to the underlying desktop picture.
+    pub fn claimed_capture(&mut self, now: Instant, presented: Instant, desktop_updated: bool) {
         // The picture of the newest capture, which every claim encodes.
+        let half_cycle = self.phase_step.or(self.last_source_cycle).map(|c| c / 2);
         self.claimed_picture = self.picture;
+        self.last_presented = None;
+        self.claimed_presented =
+            Some(self.effective_presented(presented, half_cycle, desktop_updated));
         self.credit = (self.credit(now) - 1.).max(-1.);
         self.credit_at = now;
         // A claim that waited past the phase bound into the notice spaces the

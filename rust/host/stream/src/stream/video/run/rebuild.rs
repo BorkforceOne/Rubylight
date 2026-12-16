@@ -283,6 +283,7 @@ pub(super) enum RebuildOutcome {
     Ready {
         raw_image: Arc<GpuImage>,
         image: Arc<GpuImage>,
+        pacing: capture::PacingSnapshot,
     },
     /// Caller should `continue` to the next loop iteration (retry or wait for frame).
     Continue,
@@ -460,14 +461,13 @@ pub(super) fn rebuild_encoder_now(
             return Ok(RebuildOutcome::Continue);
         }
     }
-    // Encoder creation can outlast several source frames.
-    let Some(raw_image) = latest.current()? else {
+    // Encoder creation can outlast several source frames. Read the newest
+    // capture and its matching cadence snapshot atomically under one lock so
+    // pacer observations, repeat checks, and `advance_pacing` never pair an
+    // older image with a newer capture's metadata.
+    let Some((raw_image, pacing)) = latest.current_with_pacing()? else {
         return Ok(RebuildOutcome::Continue);
     };
-    // As in the loop above: read before the enhancement
-    // replaces the image, and a capture that only extends
-    // the focus window's picture teaches no phase.
-    let extends_capture = latest.extends_capture(&raw_image);
     let (current, enhancement) =
         enhancer.apply(s, runtime_config, runtime_revision, raw_image.clone());
     if enhancement.requires_rebuild || !encoder.as_ref().unwrap().accepts_gpu_device(&current) {
@@ -483,13 +483,19 @@ pub(super) fn rebuild_encoder_now(
         timer.until(Instant::now() + encoder_retry_delay(since.elapsed()));
         return Ok(RebuildOutcome::Continue);
     }
-    if arrival_pacing && extends_capture == Some(false) {
-        pacer.observe_source(raw_image.captured);
+    if arrival_pacing {
+        if !pacing.extends_picture {
+            pacer.observe_source(raw_image.captured);
+        }
+        pacer.observe_source_rate(pacing.source_rate);
+        pacer.observe_picture(pacing.picture_start, pacing.late_picture_interval);
+        pacer.observe_extension(pacing.extends_picture);
     }
     recovery.recreated(s);
     Ok(RebuildOutcome::Ready {
         raw_image,
         image: current,
+        pacing,
     })
 }
 

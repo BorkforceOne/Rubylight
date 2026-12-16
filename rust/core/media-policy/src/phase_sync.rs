@@ -18,7 +18,9 @@ pub struct PhaseSync {
     /// Source pictures per stream frame while frames move a picture at a time
     /// ([`Self::set_source`]).
     pictures: Option<i64>,
-    /// Frames in a row whose source disagreed with `pictures`.
+    /// Candidate value of `pictures` currently accumulating consecutive votes.
+    pictures_candidate: Option<Option<i64>>,
+    /// Frames in a row whose source agreed with `pictures_candidate`.
     votes: u32,
     /// The source presents at the stream rate or slower ([`Self::set_source`]), so a frame
     /// the lock holds can only age.
@@ -61,9 +63,27 @@ impl PhaseSync {
         }
     }
 
-    /// Applies a report payload. Returns the report, or `None` when disabled or malformed.
+    /// True when `payload` is a client's explicit release sentinel (`Report::RELEASE`), sent when
+    /// switching back to active VRR/ARR so the host restores non-phase-locked pacing immediately
+    /// instead of waiting for [`Self::TIMEOUT`].
+    pub fn is_release(payload: &[u8]) -> bool {
+        Report::is_release(payload)
+    }
+
+    /// Releases the active phase lock immediately while keeping the observed source step mode.
+    pub fn release(&mut self) {
+        self.lock.reset_filter();
+        self.last_report = None;
+        self.logged_at = None;
+    }
+
+    /// Applies a report payload. Returns the report, or `None` when disabled, released, or malformed.
     pub fn on_payload(&mut self, now: Instant, payload: &[u8]) -> Option<Report> {
         if self.disabled {
+            return None;
+        }
+        if Report::is_release(payload) {
+            self.release();
             return None;
         }
         let report = Report::decode(payload)?;
@@ -109,16 +129,25 @@ impl PhaseSync {
             _ => None,
         };
         if fits == self.pictures {
+            self.pictures_candidate = None;
             self.votes = 0;
-        } else {
+        } else if self.pictures_candidate == Some(fits) {
             self.votes += 1;
             if self.votes >= Self::SOURCE_FRAMES {
                 self.pictures = fits;
+                self.pictures_candidate = None;
                 self.votes = 0;
             }
+        } else {
+            self.pictures_candidate = Some(fits);
+            self.votes = 1;
         }
-        self.lock
-            .set_step(self.pictures.map_or(0, |pictures| nominal / pictures));
+        match self.pictures {
+            Some(pictures) => self
+                .lock
+                .set_step_with_max(nominal / pictures, pictures - 1),
+            None => self.lock.set_step(0),
+        }
         // A mean within 1/64 of a stream interval or longer: no more pictures than frames, so
         // the host has no newer picture to wait for, as with a game capped at the stream rate
         // (its mean reads the cap to a few ppm) or slower. Not the median: the capture reads a
@@ -143,6 +172,13 @@ impl PhaseSync {
                 self.at_rate_votes = 0;
             }
         }
+    }
+
+    /// Active discrete source-picture interval when Phase Lock is operating in discrete-step
+    /// mode (`2x` or `3x` source pictures per stream frame), or `None` in continuous mode.
+    pub fn step_interval(&self) -> Option<Duration> {
+        let step_ns = self.lock.step_ns();
+        (step_ns > 0).then(|| Duration::from_nanos(step_ns as u64))
     }
 
     /// True while the lock stands aside for a source at the stream rate or slower
@@ -187,7 +223,7 @@ impl PhaseSync {
         self.expire(now);
         let aside = self.standing_aside();
         if std::mem::replace(&mut self.aside, aside) && !aside {
-            self.lock.reset();
+            self.lock.reset_filter();
         }
         if aside {
             return None;
@@ -196,12 +232,20 @@ impl PhaseSync {
         let nominal_ns = i64::try_from(nominal.as_nanos()).unwrap_or(i64::MAX);
         // Client refreshes per stream frame: 2 for 60 fps on a 120 Hz phone. Keep the match
         // within 0.2% (2000 ppm) so fractional broadcast rates (59.94/60, 119.88/120,
-        // 239.76/240, 479.52/480: 0.1%) still lock with 2x margin, while an explicit
-        // 1-fps-below-refresh cap (59 on 60 up through 239 on 240, 359 on 360, 479 on 480)
-        // is not overridden back up to the panel's refresh rate.
+        // 239.76/240, 359.64/360, 479.52/480: 0.1%) still lock with 2x margin, while an explicit
+        // 1-fps-below-refresh cap (59 on 60/59.94 up through 359 on 359.64/360 and 479 on
+        // 479.52/480) is not overridden back up to the panel's refresh rate.
         let refreshes = nominal_ns.saturating_add(client_ns / 2) / client_ns;
-        if refreshes < 1 || (refreshes * client_ns - nominal_ns).abs() > nominal_ns / 500 {
+        let locked_ns = refreshes.saturating_mul(client_ns);
+        if refreshes < 1 || (locked_ns - nominal_ns).abs() > nominal_ns / 500 {
             return None;
+        }
+        let expected_fps = 1_000_000_000_i64.saturating_add(locked_ns / 2) / locked_ns;
+        if expected_fps >= 2 {
+            let cap_below_ns = 1_000_000_000_i64 / (expected_fps - 1);
+            if (nominal_ns - cap_below_ns).abs() < (nominal_ns - locked_ns).abs() {
+                return None;
+            }
         }
         let interval = self.lock.next_interval_ns(nominal_ns) + (refreshes - 1) * client_ns;
         // Never less than half or more than twice the nominal period.
@@ -216,6 +260,7 @@ impl PhaseSync {
         self.last_report = None;
         self.logged_at = None;
         self.pictures = None;
+        self.pictures_candidate = None;
         self.votes = 0;
         self.at_rate = false;
         self.at_rate_votes = 0;
@@ -244,7 +289,7 @@ impl PhaseSync {
             .last_report
             .is_some_and(|at| now.saturating_duration_since(at) >= Self::TIMEOUT)
         {
-            self.lock.reset();
+            self.lock.reset_filter();
             self.last_report = None;
             self.logged_at = None;
         }

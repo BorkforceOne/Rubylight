@@ -92,6 +92,9 @@ pub(super) fn handle_qos_packet(
             let mut sync = s.phase_sync.lock().unwrap();
             if !sync.enabled() {
                 tracing::trace!("phase lock report ignored while disabled");
+            } else if butterpollo_media_policy::phase_sync::PhaseSync::is_release(payload) {
+                sync.release();
+                tracing::debug!("phase lock released by client");
             } else {
                 match sync.on_payload(Instant::now(), payload) {
                     Some(report) => tracing::debug!(
