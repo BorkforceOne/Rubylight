@@ -636,6 +636,7 @@ impl Media {
                                 tracing::info!(
                                     channels = capture_channels,
                                     source_channels = value.source().0,
+                                    source_mask = %format_args!("{:#x}", value.source().1),
                                     event_driven = value.event_driven(),
                                     "WASAPI audio capture started"
                                 );

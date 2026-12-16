@@ -463,7 +463,7 @@ class NightjarPlayWorkflow(unittest.TestCase):
 
 class MirrorAndReleaseWorkflows(unittest.TestCase):
     def test_retry_only_unassigned_apple_jobs_before_publication(self):
-        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/retry-apple-runner.yml').read_text())
+        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/retry-apple-runner.yml').read_text(encoding='utf-8'))
         step, = workflow['jobs']['retry']['steps']
         self.assertEqual(step['shell'], 'python')
         self.assertEqual(workflow['permissions'], {'actions': 'write', 'checks': 'read'})
@@ -511,7 +511,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(replay(dict(mac, labels=['ubuntu-latest'])), [])
 
     def test_stable_dry_run_requires_both_apple_packages_even_with_override(self):
-        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text())
+        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         steps = workflow['jobs']['release']['steps']
         audit = next(s['run'] for s in steps if s.get('name') == 'Check the release packages')
         script = audit.split("python3 - <<'PY'\n")[1].split('\nPY\n')[0]
