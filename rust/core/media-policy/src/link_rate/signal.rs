@@ -15,6 +15,12 @@ pub(super) struct FlatRtt {
 }
 
 impl LinkRate {
+    /// Report whether another controller capped the last target. Traffic
+    /// can still be busy at the lower rate and reveal a standing queue.
+    pub fn set_probe_capped(&mut self, capped: bool) {
+        self.probe_capped = capped;
+    }
+
     /// Call every feedback tick (8 ms is fine; it evaluates every 100 ms). Returns
     /// the encoder bitrate to use while limited, `None` while `Full` or off.
     /// `fec` is the FEC percentage now in use, `current_kbps` the bitrate the
@@ -42,13 +48,22 @@ impl LinkRate {
             self.events.roll(now);
             self.events.prune(now);
             self.expire_encoder_floor(now);
+            // A verification step also needs to have reached the encoder.
+            // Keep the ordinary standing-queue watch live at any busy rate.
+            let verification = self.pending[0].and_then(|step| step.verify_floor);
+            let probe_load = busy
+                && !self.probe_capped
+                && (verification.is_none() || current_kbps >= self.encoder_kbps(fec, period));
+            let verification_queued = probe_load
+                && verification
+                    .is_some_and(|floor| self.ping_fresh(now) && self.rtt > floor + FLAT_MARGIN);
             if let Some(why) = self.triggered(now) {
                 self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);
-            } else if self.verification_queued(now) || self.standing_queue(now, busy) {
+            } else if verification_queued || self.standing_queue(now, busy) {
                 self.queue_cut(now, fec, period, current_kbps);
             } else if self.state != State::Full {
-                self.advance(now, busy, fec, period);
+                self.advance(now, probe_load, fec, period);
             }
         }
         (self.state != State::Full).then(|| self.encoder_kbps(fec, period))
@@ -89,6 +104,7 @@ impl LinkRate {
             || self.loss_cut_at.is_none()
             || self.learned.is_some()
             || self.static_picture
+            || self.probe_capped
             || !self.ping_fresh(now)
             || !self.rtt_elevated()
             || self.minimum_rtt.is_none_or(|min| rtt >= min + QUEUE_MARGIN)
@@ -121,6 +137,7 @@ impl LinkRate {
             && self.events.missing == 0
             && self.events.unrecoverable.is_empty()
             && self.events.requests.is_empty()
+            && self.events.uncovered_requests.is_empty()
             && self.events.send_losses.is_empty()
             && self
                 .reorder_at
@@ -132,14 +149,6 @@ impl LinkRate {
             .as_ref()
             .filter(|flat| now.saturating_duration_since(flat.since) >= QUEUE_FLOOR_WINDOW)
             .map(|flat| flat.low)
-    }
-
-    /// The small test step filled a queue. Reject it before the ordinary
-    /// standing-queue threshold and keep the original minimum.
-    fn verification_queued(&self, now: Instant) -> bool {
-        self.pending[0]
-            .and_then(|step| step.verify_floor)
-            .is_some_and(|floor| self.ping_fresh(now) && self.rtt > floor + FLAT_MARGIN)
     }
 
     pub(super) fn rtt_floor(&self) -> Option<Duration> {

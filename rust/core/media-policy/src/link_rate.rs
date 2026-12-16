@@ -85,7 +85,9 @@
 //!   in use, the frame period, the encoder bitrate now in effect and whether
 //!   the picture is moving (`busy`: a static desktop sends almost nothing, so a
 //!   probe sent then proves nothing). A returned kbps is applied through the
-//!   encoder bitrate path; `None` means the requested rate. Log the result of
+//!   encoder bitrate path; `None` means the requested rate. When combining
+//!   limits, call [`LinkRate::set_probe_capped`] before ticking if another
+//!   controller can hold the encoder below the last target. Log the result of
 //!   `take_change` after each call.
 //! - The wire frame counter must not restart under one controller. Use
 //!   [`LinkRate::rebuild`] when the stream is reconfigured (new bitrate, FEC,
@@ -202,6 +204,8 @@ pub struct LinkRate {
     rebuilt_data_missing: u64,
     /// The last tick saw a static picture: next to nothing was sent.
     static_picture: bool,
+    /// The session applied a lower rate than this controller requested.
+    probe_capped: bool,
     /// Running share of a rebuilt block's data packets reported missing while
     /// the RTT is flat (what reordering looks like on this path), and the
     /// excess over it seen while the RTT is up, in packets (see
@@ -347,6 +351,7 @@ impl LinkRate {
             rebuilt_packets: 0,
             rebuilt_data_missing: 0,
             static_picture: false,
+            probe_capped: false,
             reorder_share: 0.,
             reorder_at: None,
             excess_credit: 0,

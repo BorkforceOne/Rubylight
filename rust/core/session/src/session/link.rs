@@ -236,10 +236,14 @@ impl<P, A> Session<P, A> {
                 butterpollo_media_policy::link_control::BYTE_SHARE
             },
         );
+        let mut congestion = self.congestion.lock().unwrap();
+        // The last congestion tick may have lowered the applied rate after
+        // the link tick. Compare against the target for the interval just sent.
+        link.rate
+            .set_probe_capped(congestion.link_wanted.is_some_and(|kbps| current < kbps));
         let target = link
             .rate
             .tick(now, rtt, self.fec_percent(), period, current, busy);
-        let mut congestion = self.congestion.lock().unwrap();
         let applied = if congestion.active() {
             // Congestion control writes the bitrate: the lower of both limits.
             congestion.link_wanted = target;

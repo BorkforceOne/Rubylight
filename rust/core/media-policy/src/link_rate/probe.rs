@@ -21,7 +21,17 @@ impl LinkRate {
 
     /// No evidence this round: confirm earlier probe steps, then probe or
     /// return to `Full`.
-    pub(super) fn advance(&mut self, now: Instant, busy: bool, fec: usize, period: Duration) {
+    pub(super) fn advance(&mut self, now: Instant, probe_load: bool, fec: usize, period: Duration) {
+        // A still picture or a lower applied bitrate cannot test a step.
+        // Do not bank confirmation time or stack more probes behind a cap.
+        if !probe_load {
+            for step in self.pending.iter_mut().flatten() {
+                step.at = now;
+            }
+            self.at_ceiling = None;
+            self.near_bad = None;
+            return;
+        }
         let host_limited = self.host_limited(now);
         let ping_fresh = self.ping_fresh(now);
         // On a path that has shown a queue, a step whose RTT has risen is
@@ -31,10 +41,7 @@ impl LinkRate {
         let verification_clean = !verifying || self.clean_for_verification(now);
         for slot in &mut self.pending {
             let Some(step) = slot else { continue };
-            // A static picture or stale feedback proves nothing: a step sent just
-            // before it needs its seconds of motion with fresh pings. Nor does a
-            // step past the learned ceiling while the host's own socket refuses frames.
-            if !busy || !ping_fresh || !verification_clean || (step.retry && host_limited) {
+            if !ping_fresh || !verification_clean || (step.retry && host_limited) {
                 step.at = now;
                 continue;
             }
@@ -86,16 +93,12 @@ impl LinkRate {
             *slot = None;
         }
         self.pending.sort_by_key(|s| s.is_none());
-        // Quiet video, stale pings or a queue in the path prove nothing.
+        // A verification step goes alone.
         if verifying && self.pending[0].is_some() {
             return;
         }
         let verify_floor = self.verify_floor(now);
-        if !busy
-            || !ping_fresh
-            || self.rtt.is_zero()
-            || (self.rtt_elevated() && verify_floor.is_none())
-        {
+        if !ping_fresh || self.rtt.is_zero() || (self.rtt_elevated() && verify_floor.is_none()) {
             return;
         }
         // A PC that cannot send is the limit: no probe goes up until its

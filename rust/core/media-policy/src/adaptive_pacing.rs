@@ -94,6 +94,9 @@ pub struct AdaptivePacing {
     last_logged_reason: Option<PacingReason>,
     /// A rate increase is tentative until its feedback interval has elapsed.
     probe: Option<Probe>,
+    /// Stable wired rate and host send-loss count before a budget change
+    /// retracted the probe. Only the control thread sees the next count.
+    retracted_wired_probe: Option<(u64, u64)>,
     /// A changed wire budget invalidates feedback for the old rate. The
     /// control loop supplies the new sent-frame fence before sampling again.
     awaiting_fence: bool,
@@ -141,6 +144,7 @@ impl AdaptivePacing {
             queue_watch: None,
             last_logged_reason: None,
             probe: None,
+            retracted_wired_probe: None,
             awaiting_fence: false,
             recovery_hold: Duration::from_secs(8),
             recover_to: 0,
@@ -300,16 +304,17 @@ impl AdaptivePacing {
             // evidence instead of confirming across a changed wire budget.
             let retracted_probe = if let Some(probe) = self.probe.take() {
                 self.limit = Some(probe.stable);
+                if self.post_loss.is_some() {
+                    self.retracted_wired_probe = self
+                        .last_sample
+                        .map(|(_, before)| (probe.stable, before.send_losses));
+                }
                 if self.any_loss {
                     // The same report may raise FEC before the control loop
                     // samples it. A changed wire floor must not erase this
                     // failed probe or restart fast startup probing.
-                    let single_repair =
-                        !self.startup && self.failed_frames == 0 && self.lost_packets == 1;
-                    self.startup = false;
-                    self.recovery_hold = (self.recovery_hold * 2).min(Duration::from_secs(60));
-                    if let Some(post_loss) = &mut self.post_loss {
-                        post_loss.on_probe_loss(probe.stable, single_repair);
+                    self.reject_probe(probe.stable, self.single_repair());
+                    if self.post_loss.is_some() {
                         self.refresh_bounds(needed, encoder_kbps);
                     }
                 }
@@ -402,6 +407,19 @@ impl AdaptivePacing {
 
     fn current(&self) -> u64 {
         self.limit.unwrap_or(self.ceiling)
+    }
+
+    fn single_repair(&self) -> bool {
+        !self.startup && self.failed_frames == 0 && self.lost_packets == 1
+    }
+
+    fn reject_probe(&mut self, stable: u64, single_repair: bool) {
+        self.startup = false;
+        self.recovery_hold = (self.recovery_hold * 2).min(Duration::from_secs(60));
+        if let Some(post_loss) = &mut self.post_loss {
+            post_loss.on_probe_loss(stable, single_repair);
+            self.ceiling = post_loss.cap_ceiling(self.ceiling, self.floor);
+        }
     }
 
     pub fn on_ping(&mut self, now: Instant, payload: &[u8]) {
@@ -501,6 +519,20 @@ impl AdaptivePacing {
             return None;
         }
         if self.awaiting_fence {
+            // A retraction can precede either the repair report or the
+            // counter sample. Charge a simultaneous refusal to the old
+            // probe before fencing it, without backing off twice.
+            if let Some((stable, before)) = self.retracted_wired_probe.take()
+                && traffic.send_losses > before
+            {
+                if self.any_loss {
+                    if let Some(post_loss) = &mut self.post_loss {
+                        post_loss.on_probe_loss(stable, false);
+                    }
+                } else {
+                    self.reject_probe(stable, false);
+                }
+            }
             self.awaiting_fence = false;
             self.after_frame = last_sent;
             self.lost_frames = 0;
@@ -530,10 +562,7 @@ impl AdaptivePacing {
             .post_loss
             .as_mut()
             .is_some_and(PostLoss::take_keyframe_failed);
-        let single_repair = !self.startup
-            && self.failed_frames == 0
-            && self.lost_packets == 1
-            && traffic.send_losses == before.send_losses;
+        let single_repair = self.single_repair() && traffic.send_losses == before.send_losses;
         let substantial = keyframe_failed
             || self.failed_frames >= 2
             || (self.lost_frames >= 2 && packets > 0 && self.lost_packets >= packets.div_ceil(50));
@@ -562,14 +591,8 @@ impl AdaptivePacing {
                 self.recover_to = old;
             }
             let next = if let Some(probe) = self.probe.take() {
-                // A failed probe restores the last working rate, and increases
-                // the quiet period before another attempt (up to a minute).
-                self.recovery_hold = (self.recovery_hold * 2).min(Duration::from_secs(60));
+                self.reject_probe(probe.stable, single_repair);
                 reason = Some(PacingReason::ProbeLoss);
-                if let Some(post_loss) = &mut self.post_loss {
-                    post_loss.on_probe_loss(probe.stable, single_repair);
-                    self.ceiling = post_loss.cap_ceiling(self.ceiling, self.floor);
-                }
                 probe.stable
             } else {
                 reason = Some(PacingReason::PacketLoss);
