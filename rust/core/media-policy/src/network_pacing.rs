@@ -877,6 +877,49 @@ pub fn enobufs_frame_wait(frame: u32, period: Duration) -> Duration {
     }
 }
 
+/// One picture's cumulative wait for socket space. Only a refusal starts the
+/// clock. Pacing between sends costs nothing, and alternating refusal types
+/// cannot spend the same picture period twice.
+#[derive(Debug)]
+pub struct FrameRetryBudget {
+    wait: Duration,
+    enobufs_wait: Duration,
+    blocked: Duration,
+    started: Option<Instant>,
+}
+
+impl FrameRetryBudget {
+    pub fn new(wait: Duration, enobufs_wait: Duration) -> Self {
+        Self {
+            wait,
+            enobufs_wait,
+            blocked: Duration::ZERO,
+            started: None,
+        }
+    }
+
+    /// Backoff and readiness polling for this refusal share one deadline.
+    pub fn deadline(&mut self, now: Instant, enobufs: bool) -> Instant {
+        let limit = if enobufs {
+            self.enobufs_wait
+        } else {
+            self.wait
+        };
+        *self.started.get_or_insert(now) + limit.saturating_sub(self.blocked)
+    }
+
+    /// Charge the wait even when it led to a successful retry.
+    pub fn finish_wait(&mut self, now: Instant) {
+        if let Some(started) = self.started.take() {
+            self.blocked += now.saturating_duration_since(started);
+        }
+    }
+
+    pub fn spent(&self) -> bool {
+        self.blocked >= self.wait.max(self.enobufs_wait)
+    }
+}
+
 /// Whether the software pacer can defer to the host NIC's hardware TX line-rate
 /// clock without introducing 500 µs Windows timer overshoot jitter: only on a
 /// confirmed wired route with no manual cap when the active pace is already at

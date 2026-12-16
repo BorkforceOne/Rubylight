@@ -9,6 +9,7 @@ use super::datagram::{
 };
 use super::*;
 use anyhow::Result;
+use butterpollo_media_policy::network_pacing::FrameRetryBudget;
 use std::{net::UdpSocket, os::windows::io::AsRawSocket};
 use windows::Win32::Networking::WinSock::*;
 
@@ -70,46 +71,54 @@ fn persistent_pressure_and_an_expired_budget_do_not_loop_or_hide_errors() {
     }
 }
 
+fn video_budget(wait: std::time::Duration, enobufs: std::time::Duration) -> WaitBudget<'static> {
+    WaitBudget {
+        frame: Some(FrameRetryBudget::new(wait, enobufs)),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn one_frame_shares_a_single_wait_for_room_in_the_socket() {
     let ms = std::time::Duration::from_millis;
     let start = std::time::Instant::now();
-    // The frame's deadline, not a fresh WRITABLE_WAIT per batch: a busy CPU
-    // may keep the socket full for a whole picture period.
-    let mut budget = WaitBudget::for_frame(Some(start + ms(20)), None);
+    let mut budget = video_budget(ms(20), ms(20));
     assert_eq!(budget.take(start), 20);
     assert_eq!(budget.take(start + ms(12)), 8);
-    assert_eq!(budget.take(start + ms(20)), 0);
-    assert!(budget.backoff_at(start + ms(20)).is_none());
-    // A frame paced out over most of its period meets its first full socket
-    // late: it still gets the usual wait from then, not what is left.
-    let mut late = WaitBudget::for_frame(Some(start + ms(20)), None);
-    assert_eq!(late.take(start + ms(18)), WRITABLE_WAIT.as_millis() as i32);
-    // A later batch of the same frame shares the deadline the first one set.
-    let mut next = WaitBudget::for_frame(Some(start + ms(20)), late.deadline);
-    assert_eq!(next.take(start + ms(21)), 1);
-    assert_eq!(next.take(start + ms(22)), 0);
+    budget.frame.as_mut().unwrap().finish_wait(start + ms(12));
+    // A long pacing pause between batches consumes none of the remaining 8 ms.
+    let mut next = WaitBudget {
+        frame: budget.frame.take(),
+        ..Default::default()
+    };
+    assert_eq!(next.take(start + ms(40)), 8);
+    assert_eq!(next.take(start + ms(48)), 0);
+    assert!(next.backoff_at(start + ms(48)).is_none());
     // Outside a frame one batch gets the old short wait.
     let mut batch = WaitBudget::default();
     assert_eq!(batch.take(start), WRITABLE_WAIT.as_millis() as i32);
 }
 
-/// Review 2026-11-17: one brief refusal spent the frame's whole wait, so a
-/// later full socket in the same frame was dropped at once. A batch that
-/// drops nothing ends the full-socket spell.
+/// A successful send can still proceed at the ceiling. It must not restore
+/// the budget for later batches of either layout.
 #[test]
-fn a_batch_sent_whole_ends_the_frames_full_socket_spell() -> Result<()> {
+fn a_batch_sent_whole_does_not_restore_the_frames_retry_budget() -> Result<()> {
     let sender = ReplySocket::bind("127.0.0.1:0")?;
     let receiver = UdpSocket::bind("127.0.0.1:0")?;
     let mut batch = Batch::default();
     batch.begin_frame(std::time::Duration::from_millis(20));
-    let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
-    batch.frame.as_mut().unwrap().deadline = Some(past);
+    let start = std::time::Instant::now();
+    let frame = batch.frame.as_mut().unwrap();
+    let deadline = frame.deadline(start, false);
+    frame.finish_wait(deadline);
     assert!(batch.frame_wait_spent());
     batch.send(&sender, &[vec![7; 64]], receiver.local_addr()?)?;
     assert_eq!(batch.dropped, 0);
+    assert!(batch.frame_wait_spent());
+    batch.send_slab(&sender, &[7; 64], 64, 1, receiver.local_addr()?)?;
+    assert!(batch.frame_wait_spent());
+    batch.begin_frame(std::time::Duration::from_millis(8));
     assert!(!batch.frame_wait_spent());
-    assert!(batch.frame.unwrap().deadline.is_none());
     batch.end_frame();
     assert!(batch.frame.is_none());
     Ok(())
@@ -122,9 +131,9 @@ fn a_batch_sent_whole_ends_the_frames_full_socket_spell() -> Result<()> {
 #[test]
 fn a_socket_that_polls_writable_but_refuses_is_not_spun_on() {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut budget = WaitBudget::for_frame(
-        Some(std::time::Instant::now() + std::time::Duration::from_millis(20)),
-        None,
+    let mut budget = video_budget(
+        std::time::Duration::from_millis(20),
+        std::time::Duration::from_millis(20),
     );
     let mut sends = 0;
     let started = std::time::Instant::now();
@@ -275,9 +284,9 @@ fn a_sub_millisecond_writable_budget_probes_without_rounding_up() -> Result<()> 
     assert_eq!(waits.count, 1);
     // The first WSAEWOULDBLOCK refusal probes readiness at once without
     // spending the repeated-refusal 1 ms pause.
-    let mut first = WaitBudget::for_frame(
-        Some(std::time::Instant::now() + std::time::Duration::from_millis(20)),
-        None,
+    let mut first = video_budget(
+        std::time::Duration::from_millis(20),
+        std::time::Duration::from_millis(20),
     );
     let mut first_waits = WritableWaits::default();
     assert!(buffer_available(
@@ -624,14 +633,7 @@ fn enobufs_budget_gives_wider_recovery_window_without_changing_wouldblock_or_def
         start + WRITABLE_WAIT
     );
 
-    // Frame budget with separate enobufs_until widens WSAENOBUFS without moving WSAEWOULDBLOCK.
-    let mut frame_budget = WaitBudget::for_frame_with_enobufs(
-        Some(start + ms(7)),
-        None,
-        Some(start + ms(30)),
-        None,
-        None,
-    );
+    let mut frame_budget = video_budget(ms(7), ms(30));
     assert_eq!(frame_budget.deadline_for(start, false), start + ms(7));
     assert_eq!(frame_budget.deadline_for(start, true), start + ms(30));
     assert!(frame_budget.backoff_for(start + ms(7), false).is_none());
@@ -658,8 +660,7 @@ fn datagram_pass_shares_enobufs_deadline_across_packets() -> Result<()> {
     // Once a pass exhausts its shared ENOBUFS deadline, subsequent packets retry
     // non-blockingly without sleeping again.
     let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
-    let mut expired =
-        WaitBudget::for_frame_with_enobufs(Some(past), Some(past), Some(past), Some(past), None);
+    let mut expired = WaitBudget::for_pass(Some(past), Some(past), Some(past), Some(past), None);
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     let mut waits = WritableWaits::default();
     assert!(!buffer_available(
@@ -693,14 +694,14 @@ fn batch_tracks_sent_mask_and_wait_budget_reuses_caller_backoff_timer() -> Resul
     assert_eq!(batch.sent_packets(), 0);
     assert_eq!(batch.last_sent_mask(), 0);
 
-    // A borrowed timer slot on Batch or DatagramPass is populated once on congestion
+    // A borrowed timer slot on DatagramPass is populated once on congestion
     // and reused across subsequent WaitBudgets without recreating the kernel timer.
     let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
     assert!(pass.backoff_timer.is_none());
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     {
         let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
-        let mut budget = WaitBudget::for_frame_with_enobufs(
+        let mut budget = WaitBudget::for_pass(
             Some(future),
             None,
             Some(future),
@@ -715,7 +716,7 @@ fn batch_tracks_sent_mask_and_wait_budget_reuses_caller_backoff_timer() -> Resul
         .expect("congested pause populates reusable timer") as *const _;
     {
         let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
-        let mut budget = WaitBudget::for_frame_with_enobufs(
+        let mut budget = WaitBudget::for_pass(
             Some(future),
             None,
             Some(future),
@@ -737,7 +738,7 @@ fn datagram_pass_reset_clears_deadlines_and_preserves_backoff_timer() -> Result<
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     {
         let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
-        let mut budget = WaitBudget::for_frame_with_enobufs(
+        let mut budget = WaitBudget::for_pass(
             Some(future),
             None,
             Some(future),

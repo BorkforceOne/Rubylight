@@ -14,6 +14,46 @@ fn one_frame_waits_about_its_own_period_for_a_full_socket() {
 }
 
 #[test]
+fn successful_batches_share_one_socket_wait_excluding_pacing() {
+    let us = Duration::from_micros;
+    let period = us(8333);
+    let mut budget = FrameRetryBudget::new(period, period);
+    let mut now = Instant::now();
+    for batch in 0..4 {
+        now += us(5000); // intentional pacing
+        let deadline = budget.deadline(now, batch % 2 == 0);
+        assert_eq!(deadline - now, us(8333 - batch * 2000));
+        assert_eq!(budget.deadline(now + us(1000), false), deadline);
+        now += us(2000);
+        budget.finish_wait(now);
+    }
+    assert!(!budget.spent());
+    assert_eq!(budget.deadline(now, true), now + us(333));
+    budget.finish_wait(now + us(333));
+    assert!(budget.spent());
+    now += us(10000);
+    assert_eq!(budget.deadline(now, false), now);
+    assert_eq!(budget.deadline(now, true), now);
+}
+
+#[test]
+fn only_startup_enobufs_can_use_the_wider_socket_wait() {
+    let period = Duration::from_micros(8333);
+    let mut budget = FrameRetryBudget::new(period, enobufs_frame_wait(1, period));
+    let start = Instant::now();
+    assert_eq!(budget.deadline(start, true), start + STARTUP_ENOBUFS_WAIT);
+    budget.finish_wait(start + period);
+    let later = start + Duration::from_secs(1);
+    assert_eq!(budget.deadline(later, false), later);
+    assert_eq!(
+        budget.deadline(later, true),
+        later + (STARTUP_ENOBUFS_WAIT - period)
+    );
+    budget.finish_wait(later + STARTUP_ENOBUFS_WAIT);
+    assert!(budget.spent());
+}
+
+#[test]
 fn two_frames_is_the_recovery_cap_floor() {
     // 64 FPS, a period f64 holds exactly: 857,421.875 B rounds up.
     let period = Duration::from_micros(15_625);
