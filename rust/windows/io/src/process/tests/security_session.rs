@@ -3,7 +3,7 @@ use super::super::security::{
     ADMINISTRATORS_ONLY, CHILD_MOVE, USERS_READ, WRITE, dacl_allowed, open_file_allowed,
 };
 use super::super::session::{
-    UserLookup, disconnected_desktops, ensure_streaming_session_with,
+    UserLookup, classify_user_token_error, disconnected_desktops, ensure_streaming_session_with,
     is_console_session_for_virtual_hid_with, reattach_blocker, same_disconnected_owner,
     should_use_virtual_hid_for_session, user_lookup_change, validate_streaming_session,
     verify_disconnected_console_owner,
@@ -779,4 +779,40 @@ fn virtual_hid_session_check_logs_rdp_session_details_and_stays_quiet_on_console
         true,
     );
     assert!(allowed);
+}
+
+#[test]
+fn is_no_signed_in_user_matches_classified_wts_token_errors_only() {
+    use anyhow::Context;
+    use windows::core::HRESULT;
+
+    let no_token = classify_user_token_error(windows::core::Error::from_hresult(
+        HRESULT::from_win32(ERROR_NO_TOKEN.0),
+    ))
+    .context("start RTSS at C:\\RTSS\\RTSS.exe");
+    assert!(is_no_signed_in_user(&no_token));
+
+    let missing_session = classify_user_token_error(windows::core::Error::from_hresult(
+        HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0),
+    ))
+    .context("start RTSS at C:\\RTSS\\RTSS.exe");
+    assert!(is_no_signed_in_user(&missing_session));
+
+    // Real WTS permission errors are never classified as waiting for sign-in.
+    let denied = classify_user_token_error(windows::core::Error::from_hresult(
+        HRESULT::from_win32(ERROR_ACCESS_DENIED.0),
+    ))
+    .context("start RTSS at C:\\RTSS\\RTSS.exe");
+    assert!(!is_no_signed_in_user(&denied));
+
+    // Unrelated ERROR_FILE_NOT_FOUND (such as a missing RTSS executable) is never deferred.
+    let missing_exe: anyhow::Result<()> = Err(windows::core::Error::from_hresult(
+        HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0),
+    ))
+    .context("start RTSS at C:\\RTSS\\RTSS.exe");
+    assert!(!is_no_signed_in_user(&missing_exe.unwrap_err()));
+
+    assert!(!is_no_signed_in_user(&anyhow::anyhow!(
+        "no signed-in user in the host session"
+    )));
 }

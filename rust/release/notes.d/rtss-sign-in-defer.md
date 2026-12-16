@@ -1,0 +1,2 @@
+# RTSS startup after Windows sign-in
+- **RTSS frame limiter waits for Windows sign-in (#294).** Streams launched from the Windows sign-in screen before a user session is active no longer fail RTSS initialization with `0x800703F0` or leave the session uncapped with a stale error in Maintenance → Frame limiter. Rubylight now defers starting RTSS until the user signs in, automatically attaches to RTSS once it starts (or launches it after a short settle window), applies the stream's frame limit, and clears any stale frame-limiter status without restarting the service.

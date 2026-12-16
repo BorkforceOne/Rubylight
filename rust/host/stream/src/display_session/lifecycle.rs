@@ -62,11 +62,13 @@ impl StreamPreparation {
         let explicit = butterpollo_media_policy::framegen::limiter_mode(config)
             == butterpollo_media_policy::framegen::LimiterMode::Always;
         let framegen = self.display.framegen.lock().unwrap().clone();
-        if let Some(message) = self._limiter.warning(&framegen, explicit) {
-            warnings.set("display_limiter", message);
-        } else {
-            warnings.clear("display_limiter");
-        }
+        crate::runtime::with_limiter_warning_lock(|| {
+            if let Some(message) = self._limiter.warning(&framegen, explicit) {
+                warnings.set("display_limiter", message);
+            } else {
+                warnings.clear("display_limiter");
+            }
+        });
     }
 }
 
@@ -725,6 +727,10 @@ impl Ready {
 
     pub fn capture(&self) -> String {
         self.framegen.lock().unwrap().capture.clone()
+    }
+
+    pub fn framegen(&self) -> Policy {
+        self.framegen.lock().unwrap().clone()
     }
 
     pub fn next_live_retime_gen(&self) -> u64 {

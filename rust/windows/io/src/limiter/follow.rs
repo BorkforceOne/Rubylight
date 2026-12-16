@@ -12,6 +12,7 @@ use std::{
 
 static FOLLOWING: AtomicBool = AtomicBool::new(false);
 static QUEUE_CLAMPING: AtomicBool = AtomicBool::new(false);
+static PENDING_SIGN_IN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn sync_flags(state: &State) {
     let tracked = tracked_single_stream(state);
@@ -23,6 +24,10 @@ pub(super) fn sync_flags(state: &State) {
             .is_some_and(|follow| follow.queue_clamp && !follow.standing_down);
     FOLLOWING.store(is_following, Ordering::Release);
     QUEUE_CLAMPING.store(is_clamping, Ordering::Release);
+    PENDING_SIGN_IN.store(
+        state.users > 0 && state.pending_sign_in.is_some(),
+        Ordering::Release,
+    );
 }
 
 /// A single stream's dynamic RTSS cap state (`follow_display` and/or `frame_limiter_queue_clamp`).
@@ -116,9 +121,15 @@ pub fn queue_clamping() -> bool {
     QUEUE_CLAMPING.load(Ordering::Acquire)
 }
 
+/// Whether an active stream's RTSS frame limit is deferred waiting for a Windows user to sign in.
+pub fn pending_sign_in() -> bool {
+    PENDING_SIGN_IN.load(Ordering::Acquire)
+}
+
 fn tracked_single_stream(state: &State) -> bool {
     state.users == 1
         && state.active == "rtss"
+        && !state.shared
         && state
             .follow
             .as_ref()

@@ -716,3 +716,188 @@ fn prechecked_adopted_throttles_to_one_hz_and_exited_prechecked_skips_syscalls_u
         "throttled adopted check waits 1s after adoption"
     );
 }
+
+#[test]
+fn deferred_limiter_polls_once_per_second_only_when_pending_and_not_running() {
+    let mut watcher = DeferredLimiter::default();
+    let t0 = Instant::now();
+    let mut spawns = 0usize;
+
+    // Idle when nothing is pending.
+    watcher.poll_with(t0, false, |_| spawns += 1);
+    assert_eq!(spawns, 0);
+
+    // First pending poll runs immediately, then throttles for CHECK_INTERVAL.
+    watcher.poll_with(t0, true, |_| spawns += 1);
+    assert_eq!(spawns, 1);
+    watcher.poll_with(
+        t0 + DeferredLimiter::CHECK_INTERVAL - Duration::from_millis(1),
+        true,
+        |_| spawns += 1,
+    );
+    assert_eq!(spawns, 1);
+
+    // While an attempt is already in flight, skip even past CHECK_INTERVAL.
+    watcher.active.store(true, Ordering::Release);
+    watcher.poll_with(t0 + DeferredLimiter::CHECK_INTERVAL, true, |_| spawns += 1);
+    assert_eq!(spawns, 1);
+    watcher.active.store(false, Ordering::Release);
+
+    // Once free and interval elapsed, poll again.
+    watcher.poll_with(t0 + DeferredLimiter::CHECK_INTERVAL, true, |_| spawns += 1);
+    assert_eq!(spawns, 2);
+
+    // Clearing pending resets the cadence so a later deferral runs immediately.
+    watcher.poll_with(t0 + DeferredLimiter::CHECK_INTERVAL, false, |_| spawns += 1);
+    watcher.poll_with(t0 + DeferredLimiter::CHECK_INTERVAL, true, |_| spawns += 1);
+    assert_eq!(spawns, 3);
+}
+
+#[test]
+fn refresh_limiter_warnings_evaluates_each_session_policy_including_remote_monitors_and_pending() {
+    use butterpollo_media_policy::framegen::{Policy, Rate};
+
+    let f = Fixture::new();
+    let owner = f.session(f.client(u32::MAX), Role::Stream);
+    let monitor = f.session(f.client(u32::MAX), Role::RemoteMonitor);
+    let input = f.session(f.client(u32::MAX), Role::InputOnly);
+    let pending = f.launch(f.client(u32::MAX), Role::Stream);
+
+    let cfg = butterpollo_config::config::Config::default();
+    let policy_120 = Policy::resolve(&cfg, Rate(120_000), true, "none", false).unwrap();
+    let policy_60 = Policy::resolve(&cfg, Rate(60_000), true, "none", false).unwrap();
+
+    *owner.launch.limiter_policy.lock().unwrap() = Some(policy_120.clone());
+    *monitor.launch.limiter_policy.lock().unwrap() = Some(policy_60.clone());
+    *pending.limiter_policy.lock().unwrap() = Some(policy_60.clone());
+
+    let pending_for_start = pending.clone();
+    let pending_id = pending.id.clone();
+    let pending_warnings = pending.warnings.clone();
+    owner.launch.warnings.set("display_limiter", "stale owner");
+    monitor
+        .launch
+        .warnings
+        .set("display_limiter", "stale monitor");
+    input
+        .launch
+        .warnings
+        .set("display_limiter", "untouched input");
+    pending_warnings.set("display_limiter", "stale pending");
+    {
+        let mut sessions = f.host.sessions.lock().unwrap();
+        sessions.active.insert("owner".into(), owner.clone());
+        sessions.active.insert("monitor".into(), monitor.clone());
+        sessions.active.insert("input".into(), input.clone());
+        sessions.pending.insert(pending_id, pending);
+    }
+
+    // Owner applied a 120 fps cap: owner clears its warning, while a 60 fps remote monitor
+    // and 60 fps pending launch each receive their own cap-mismatch warning.
+    refresh_limiter_warnings_with(&f.host, |policy, _| {
+        (policy.rate != Rate(120_000)).then(|| {
+            "Another stream owns the frame limiter at 120 fps; this session did not apply its requested cap."
+                .to_owned()
+        })
+    });
+    assert!(
+        owner
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .all(|w| w.code != "display_limiter")
+    );
+    assert!(
+        monitor
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == "display_limiter" && w.message.contains("120 fps"))
+    );
+    assert!(
+        pending_warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == "display_limiter" && w.message.contains("120 fps"))
+    );
+    assert!(
+        input
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == "display_limiter" && w.message == "untouched input")
+    );
+
+    // Warning recorded on the pending launch survives activation into an active session.
+    let active = f
+        .host
+        .sessions
+        .lock()
+        .unwrap()
+        .start(pending_for_start, Default::default())
+        .unwrap();
+    assert!(
+        active
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == "display_limiter" && w.message.contains("120 fps"))
+    );
+}
+
+#[test]
+fn refresh_limiter_warnings_clears_transient_mismatch_after_retarget_completes() {
+    use butterpollo_media_policy::framegen::{Policy, Rate};
+
+    let f = Fixture::new();
+    let owner = f.session(f.client(u32::MAX), Role::Stream);
+    let cfg = butterpollo_config::config::Config::default();
+    let policy_60 = Policy::resolve(&cfg, Rate(60_000), true, "none", false).unwrap();
+
+    // Live 120 -> 60 fps reconfigure updated `limiter_policy` while deferred sign-in was
+    // finishing 120 fps.
+    *owner.launch.limiter_policy.lock().unwrap() = Some(policy_60);
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .insert("owner".into(), owner.clone());
+
+    // 1. Deferred sign-in completes at 120 fps and refreshes against the new 60 fps policy,
+    //    temporarily recording a mismatch warning.
+    refresh_limiter_warnings_with(&f.host, |policy, _| {
+        (policy.rate != Rate(120_000)).then(|| {
+            "Another stream owns the frame limiter at 120 fps; this session did not apply its requested cap."
+                .to_owned()
+        })
+    });
+    assert!(
+        owner
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == "display_limiter" && w.message.contains("120 fps"))
+    );
+
+    // 2. Queued retarget applies 60 fps and refreshes warnings via `on_done`, clearing it.
+    refresh_limiter_warnings_with(&f.host, |policy, _| {
+        (policy.rate != Rate(60_000)).then(|| {
+            "Another stream owns the frame limiter at 60 fps; this session did not apply its requested cap."
+                .to_owned()
+        })
+    });
+    assert!(
+        owner
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .all(|w| w.code != "display_limiter")
+    );
+}

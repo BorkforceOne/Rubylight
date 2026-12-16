@@ -650,6 +650,7 @@ pub async fn maintain(
     let covers_fetching = Arc::new(AtomicBool::new(false));
     let updating = Arc::new(AtomicBool::new(false));
     let mut display_recovery = DisplayRecoveryRetry::default();
+    let mut deferred_limiter = DeferredLimiter::default();
     let mut library_tick_watch = LibraryTickWatch::default();
     let mut hotkey = RestoreHotkey::default();
     let mut tray = butterpollo_session::tray::Tracker::default();
@@ -711,6 +712,7 @@ pub async fn maintain(
             // an unchanged journal.
             spawn_session_tick(&h, &ticking);
             start_deferred(&h);
+            deferred_limiter.poll(&h, Instant::now());
         }
         hotkey.poll(&h);
         if Instant::now() >= look_at && !resting {
@@ -956,6 +958,123 @@ impl DisplayRecoveryRetry {
     fn due(&self, pending: bool) -> Option<Instant> {
         pending.then_some(self.next_at).flatten()
     }
+}
+
+/// Polls a deferred pre-sign-in RTSS frame limiter once per second off the async
+/// thread and refreshes active stream warnings once it finishes.
+#[derive(Default)]
+struct DeferredLimiter {
+    next_check: Option<Instant>,
+    active: Arc<AtomicBool>,
+}
+
+impl DeferredLimiter {
+    const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+    fn poll(&mut self, h: &Shared, now: Instant) {
+        self.poll_with(
+            now,
+            butterpollo_win_io::limiter::pending_sign_in(),
+            |active| {
+                let h = h.clone();
+                spawn_exclusive(active, move || {
+                    if butterpollo_win_io::limiter::try_apply_pending_sign_in()
+                        == butterpollo_win_io::limiter::SignInApply::Finished
+                    {
+                        refresh_limiter_warnings(&h);
+                    }
+                });
+            },
+        );
+    }
+
+    fn poll_with(&mut self, now: Instant, pending: bool, spawn: impl FnOnce(&Arc<AtomicBool>)) {
+        if !pending {
+            self.next_check = None;
+            return;
+        }
+        if self.active.load(Ordering::Acquire) {
+            return;
+        }
+        if self.next_check.is_some_and(|at| now < at) {
+            return;
+        }
+        self.next_check = Some(now + Self::CHECK_INTERVAL);
+        spawn(&self.active);
+    }
+}
+
+/// Serializes all `"display_limiter"` warning updates across stream setup, deferred
+/// sign-in completion, and live retarget completion so an older read of limiter state
+/// cannot overwrite a newer refresh. Lock order is strictly this lock -> session,
+/// display, or limiter read locks.
+pub(crate) fn with_limiter_warning_lock<R>(f: impl FnOnce() -> R) -> R {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap();
+    f()
+}
+
+pub(crate) fn refresh_limiter_warnings(h: &Shared) {
+    refresh_limiter_warnings_with(h, butterpollo_win_io::limiter::current_warning);
+}
+
+fn refresh_limiter_warnings_with(
+    h: &Shared,
+    warning_for: impl Fn(&butterpollo_media_policy::framegen::Policy, bool) -> Option<String>,
+) {
+    with_limiter_warning_lock(|| {
+        let launches: Vec<crate::state::Launch> = {
+            let sessions = h.sessions.lock().unwrap();
+            sessions
+                .active
+                .values()
+                .filter(|session| {
+                    session.launch.role != Role::InputOnly
+                        && session.launch.nucleus.is_none()
+                        && !session.stopping()
+                })
+                .map(|session| session.launch.clone())
+                .chain(
+                    sessions
+                        .pending
+                        .values()
+                        .filter(|launch| launch.role != Role::InputOnly && launch.nucleus.is_none())
+                        .cloned(),
+                )
+                .collect()
+        };
+        for launch in launches {
+            let framegen = launch
+                .preparation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|prep| prep.prepared().display.framegen())
+                .or_else(|| launch.limiter_policy.lock().unwrap().clone())
+                .or_else(|| {
+                    (launch.role == Role::Stream)
+                        .then(|| {
+                            h.app_display
+                                .lock()
+                                .unwrap()
+                                .get(&launch.client.uuid)
+                                .map(|(lease, _)| lease.framegen())
+                        })
+                        .flatten()
+                });
+            let Some(policy) = framegen else {
+                continue;
+            };
+            let explicit = crate::stream::effective_config(h, &launch).is_ok_and(|c| {
+                butterpollo_media_policy::framegen::limiter_mode(&c)
+                    == butterpollo_media_policy::framegen::LimiterMode::Always
+            });
+            match warning_for(&policy, explicit) {
+                Some(message) => launch.warnings.set("display_limiter", message),
+                None => launch.warnings.clear("display_limiter"),
+            }
+        }
+    });
 }
 
 #[cfg(test)]

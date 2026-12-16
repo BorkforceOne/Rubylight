@@ -223,7 +223,11 @@ fn follow_rate_change(
         framegen = framegen.for_gpu(nvidia);
     }
 
-    butterpollo_win_io::limiter::retarget_rate(runtime_config, &framegen);
+    *s.launch.limiter_policy.lock().unwrap() = Some(framegen.clone());
+    let h = thread.h.clone();
+    butterpollo_win_io::limiter::retarget_rate(runtime_config, &framegen, move || {
+        crate::runtime::refresh_limiter_warnings(&h);
+    });
 
     if is_virtual && !prepared.has_monitor_override() && prepared.active_streams() <= 1 {
         let (width, height) = stream.display_size();

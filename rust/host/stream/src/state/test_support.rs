@@ -91,6 +91,7 @@ impl Fixture {
             rtsp_counter: Default::default(),
             rtsp_received: Default::default(),
             preparation: Default::default(),
+            limiter_policy: Default::default(),
             vrr_requested: false,
             host_audio: false,
             requested_rate: 60_000,

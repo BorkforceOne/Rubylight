@@ -302,6 +302,7 @@ pub fn build_launch(
         rtsp_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1)),
         rtsp_received: Default::default(),
         preparation: Default::default(),
+        limiter_policy: Default::default(),
         vrr_requested: args.get("vrr").is_some_and(|s| s == "1")
             || args.get("client_vrr").is_some_and(|s| s == "1")
             || args.get("clientVrrRequested").is_some_and(|s| s == "1"),

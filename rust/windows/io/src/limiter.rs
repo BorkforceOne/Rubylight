@@ -13,13 +13,19 @@ use std::{
 
 mod follow;
 pub mod hooks;
+mod sign_in;
 
 use follow::{
     Follow, change_clamped, change_followed, next_follow, queue_clamp_enabled, sync_flags,
 };
-pub use follow::{display_read_due, follow_display, follow_queue_clamp, following, queue_clamping};
+pub use follow::{
+    display_read_due, follow_display, follow_queue_clamp, following, pending_sign_in,
+    queue_clamping,
+};
 #[cfg(test)]
 use follow::{follows, no_limit, wanted_change};
+use sign_in::{PendingSignIn, defer_retarget_sign_in, retarget_pending, status_message};
+pub use sign_in::{SignInApply, try_apply_pending_sign_in};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct RtssChange {
@@ -126,8 +132,17 @@ struct State {
     message: String,
     /// The automatic cap [`follow_display`] takes off and puts back.
     follow: Option<Follow>,
+    /// Set once more than one stream overlaps the active lease and held until the
+    /// last stream drops, even for explicit caps that have no [`Follow`] state.
+    shared: bool,
+    /// Monotonic token incremented when a lease opens or closes.
+    lease_gen: u64,
     /// Monotonic token for single-stream live retargeting (`retarget_rate`).
     retarget_gen: u64,
+    /// `true` while a `retarget_rate` worker is executing RTSS I/O outside [`state()`].
+    retarget_busy: bool,
+    /// RTSS cap deferred because the stream started before a Windows user signed in.
+    pending_sign_in: Option<PendingSignIn>,
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -504,26 +519,40 @@ fn limiter_warning(
     }
 }
 
+/// Warning describing the active frame limiter state for a stream with `policy`.
+/// Returns `None` while the limiter is cleanly deferred waiting for a Windows user to sign in.
+pub fn current_warning(policy: &Policy, explicit: bool) -> Option<String> {
+    let state = state().lock().unwrap();
+    warning_for_state(&state, policy, explicit)
+}
+
+fn warning_for_state(state: &State, policy: &Policy, explicit: bool) -> Option<String> {
+    if state.pending_sign_in.is_some() && state.message.is_empty() {
+        return None;
+    }
+    limiter_warning(
+        policy.enabled,
+        policy.provider != Provider::None
+            && (explicit || !policy.follows_display || policy.provider == Provider::Rtss),
+        &state.active,
+        &state.message,
+        (policy.enabled.then_some(policy.rate), state.rate),
+    )
+}
+
 pub struct Lease;
 impl Lease {
     pub fn warning(&self, policy: &Policy, explicit: bool) -> Option<String> {
-        let state = state().lock().unwrap();
-        limiter_warning(
-            policy.enabled,
-            policy.provider != Provider::None
-                && (explicit || !policy.follows_display || policy.provider == Provider::Rtss),
-            &state.active,
-            &state.message,
-            (policy.enabled.then_some(policy.rate), state.rate),
-        )
+        current_warning(policy, explicit)
     }
     pub fn acquire(directory: &Path, config: &Config, policy: &Policy) -> Result<Self> {
         let _op = rtss_op().lock().unwrap();
-        let (pending_stand_down, pending_clamp, external_state, process) = {
+        let (pending_stand_down, pending_clamp, external_state, process, lease_gen) = {
             let mut guard = state().lock().unwrap();
             let state = &mut *guard;
             if state.users != 0 {
                 state.users += 1;
+                state.shared = true;
                 let undo_stand_down = state.follow.as_ref().is_some_and(|f| f.standing_down);
                 let undo_clamp = !undo_stand_down
                     && state
@@ -549,19 +578,33 @@ impl Lease {
                     process: None,
                     message: state.message.clone(),
                     follow: state.follow.as_ref().map(clone_follow),
+                    shared: state.shared,
+                    lease_gen: state.lease_gen,
                     retarget_gen: state.retarget_gen,
+                    retarget_busy: false,
+                    pending_sign_in: None,
                 };
-                (undo_stand_down, undo_clamp, Some(external), None)
+                (
+                    undo_stand_down,
+                    undo_clamp,
+                    Some(external),
+                    None,
+                    state.lease_gen,
+                )
             } else {
                 state.directory = directory.into();
                 state.active = "none".into();
                 state.rate = None;
                 state.message.clear();
                 state.follow = None;
+                state.shared = false;
+                state.pending_sign_in = None;
+                state.lease_gen = state.lease_gen.wrapping_add(1);
                 state.retarget_gen = state.retarget_gen.wrapping_add(1);
+                state.retarget_busy = false;
                 sync_flags(state);
                 let process = state.process.take();
-                (false, false, None, process)
+                (false, false, None, process, state.lease_gen)
             }
         };
         if let Some(mut external) = external_state {
@@ -583,7 +626,34 @@ impl Lease {
         }
 
         let mut process = process;
+        let root = rtss::root(config);
+        let use_rtss = policy.enabled
+            && matches!(policy.provider, Provider::Auto | Provider::Rtss)
+            && rtss::available(&root);
+        let clamp_on = queue_clamp_enabled(config);
+        let explicit = butterpollo_media_policy::framegen::limiter_mode(config)
+            == butterpollo_media_policy::framegen::LimiterMode::Always
+            || !policy.follows_display;
         if let Err(error) = recover(directory) {
+            if use_rtss && crate::process::is_no_signed_in_user(&error) {
+                let pending =
+                    PendingSignIn::new(root.clone(), policy.clone(), clamp_on, explicit, lease_gen);
+                tracing::info!(
+                    root = %root.display(),
+                    rate = ?policy.rate.rational(),
+                    "no signed-in user yet; RTSS frame limiter recovery and cap wait for sign-in"
+                );
+                let mut guard = state().lock().unwrap();
+                guard.process = process;
+                guard.active = "none".into();
+                guard.rate = None;
+                guard.message.clear();
+                guard.follow = None;
+                guard.pending_sign_in = Some(pending);
+                guard.users = 1;
+                sync_flags(&guard);
+                return Ok(Self);
+            }
             let mut guard = state().lock().unwrap();
             guard.process = process;
             guard.active = "rtss".into();
@@ -595,10 +665,6 @@ impl Lease {
             return Ok(Self);
         }
         let mut journal = load(directory)?;
-        let root = rtss::root(config);
-        let use_rtss = policy.enabled
-            && matches!(policy.provider, Provider::Auto | Provider::Rtss)
-            && rtss::available(&root);
         if !use_rtss
             || process
                 .as_ref()
@@ -606,8 +672,8 @@ impl Lease {
         {
             process.take();
         }
-        let (mut active, mut rate, mut message, mut follow) =
-            (String::from("none"), None, String::new(), None);
+        let (mut active, mut rate, mut message, mut follow, mut pending_sign_in) =
+            (String::from("none"), None, String::new(), None, None);
         if use_rtss {
             let applied = apply_cap(
                 directory,
@@ -620,7 +686,6 @@ impl Lease {
                 Ok(unsupported) => {
                     active = "rtss".into();
                     rate = Some(policy.rate);
-                    let clamp_on = queue_clamp_enabled(config);
                     follow = follow_for(&root, policy.rate, policy.follows_display, clamp_on);
                     let version = rtss::version(&root);
                     if unsupported.is_empty() {
@@ -631,25 +696,39 @@ impl Lease {
                     }
                 }
                 Err(error) => {
-                    message = format!("{error:#}");
-                    tracing::warn!(root = %root.display(), error = %message, "RTSS frame limiter could not be applied");
-                    if journal.rtss.is_some()
-                        && let Err(error) = restore(directory, &mut process, true)
-                    {
-                        tracing::warn!(error = %format!("{error:#}"), "RTSS frame limiter could not be restored after the failure");
-                        active = "rtss".into();
+                    let restore_failed = journal.rtss.is_some()
+                        && match restore(directory, &mut process, true) {
+                            Ok(()) => false,
+                            Err(restore_error) => {
+                                tracing::warn!(error = %format!("{restore_error:#}"), "RTSS frame limiter could not be restored after the failure");
+                                true
+                            }
+                        };
+                    if !restore_failed && crate::process::is_no_signed_in_user(&error) {
+                        pending_sign_in = Some(PendingSignIn::new(
+                            root.clone(),
+                            policy.clone(),
+                            clamp_on,
+                            explicit,
+                            lease_gen,
+                        ));
+                        tracing::info!(
+                            root = %root.display(),
+                            rate = ?policy.rate.rational(),
+                            "no signed-in user yet; RTSS frame limiter waits for sign-in"
+                        );
+                    } else {
+                        message = format!("{error:#}");
+                        tracing::warn!(root = %root.display(), error = %message, "RTSS frame limiter could not be applied");
+                        if restore_failed {
+                            active = "rtss".into();
+                        }
                     }
                 }
             }
         }
-        if active == "none" && policy.enabled {
-            if missing_provider_is_a_fault(
-                butterpollo_media_policy::framegen::limiter_mode(config)
-                    == butterpollo_media_policy::framegen::LimiterMode::Always
-                    || !policy.follows_display,
-                policy.provider,
-                &message,
-            ) {
+        if active == "none" && policy.enabled && pending_sign_in.is_none() {
+            if missing_provider_is_a_fault(explicit, policy.provider, &message) {
                 // A user's cap that no provider can apply is a fault, but it is the same fault
                 // on every launch: say it once per host run, and keep the rest at DEBUG.
                 static WARNED: std::sync::atomic::AtomicBool =
@@ -669,6 +748,7 @@ impl Lease {
         guard.message = message;
         guard.follow = follow;
         guard.process = process;
+        guard.pending_sign_in = pending_sign_in;
         guard.users = 1;
         sync_flags(&guard);
         Ok(Self)
@@ -686,7 +766,11 @@ impl Drop for Lease {
                 return;
             }
             state.follow = None;
+            state.shared = false;
+            state.pending_sign_in = None;
+            state.lease_gen = state.lease_gen.wrapping_add(1);
             state.retarget_gen = state.retarget_gen.wrapping_add(1);
+            state.retarget_busy = false;
             sync_flags(state);
             (state.directory.clone(), state.process.take())
         };
@@ -710,170 +794,330 @@ impl Drop for Lease {
         }
     }
 }
-/// Retarget an active single-stream RTSS frame limit after a live stream FPS or mode change.
-/// Runs asynchronously on a worker thread so the encode loop never stalls on RTSS IPC.
-pub fn retarget_rate(config: &Config, policy: &Policy) {
-    let clamp_on = queue_clamp_enabled(config);
-    let root = rtss::root(config);
+type ManagedProcess = Option<(PathBuf, crate::process::Process)>;
+
+struct FromNoneOutcome {
+    applied: Result<Vec<String>>,
+    restore_failed: bool,
+}
+
+struct RetargetRequest {
+    generation: u64,
+    root: PathBuf,
+    policy: Policy,
+    clamp_on: bool,
+    explicit: bool,
+}
+
+enum RetargetWork {
+    NotifyOnly,
+    ActiveRtss {
+        directory: PathBuf,
+    },
+    FromNone {
+        directory: PathBuf,
+        process: ManagedProcess,
+        lease_gen: u64,
+    },
+}
+
+struct RetargetOps<Avail, StandDown, RetargetCap, ApplyFromNone> {
+    rtss_available: Avail,
+    stand_down: StandDown,
+    retarget_cap: RetargetCap,
+    apply_from_none: ApplyFromNone,
+}
+
+fn begin_retarget(
+    state: &mut State,
+    root: &Path,
+    policy: &Policy,
+    clamp_on: bool,
+    explicit: bool,
+) -> Option<u64> {
+    if state.users != 1
+        || state.shared
+        || state.follow.as_ref().is_some_and(|follow| follow.shared)
+        || (state.active != "rtss" && state.active != "none")
+    {
+        return None;
+    }
+    if retarget_pending(state, root.to_path_buf(), policy, clamp_on, explicit, None) {
+        return None;
+    }
+    if !state.retarget_busy
+        && state.active == "rtss"
+        && policy.enabled
+        && matches!(policy.provider, Provider::Auto | Provider::Rtss)
+        && state.rate == Some(policy.rate)
+        && state.follow.as_ref().is_none_or(|follow| {
+            !follow.standing_down
+                && !follow.changing
+                && follow.clamped_rate.is_none()
+                && follow.follows_display == policy.follows_display
+        })
+    {
+        // Cancel any older queued retarget worker before taking the no-op shortcut.
+        state.retarget_gen = state.retarget_gen.wrapping_add(1);
+        return None;
+    }
+    state.retarget_gen = state.retarget_gen.wrapping_add(1);
+    Some(state.retarget_gen)
+}
+
+fn run_retarget_worker<Avail, StandDown, RetargetCap, ApplyFromNone>(
+    state_lock: &Mutex<State>,
+    op_lock: &Mutex<()>,
+    request: RetargetRequest,
+    ops: RetargetOps<Avail, StandDown, RetargetCap, ApplyFromNone>,
+    on_done: impl FnOnce(),
+) where
+    Avail: FnOnce(&Path) -> bool,
+    StandDown: FnOnce(&Path, &Path) -> Result<()>,
+    RetargetCap: FnOnce(&Path, &Path, (Rate, u32)) -> Result<Vec<String>>,
+    ApplyFromNone:
+        FnOnce(&Path, &Path, (Rate, u32), &mut ManagedProcess) -> Option<FromNoneOutcome>,
+{
+    let RetargetRequest {
+        generation,
+        root,
+        policy,
+        clamp_on,
+        explicit,
+    } = request;
     let enabled = policy.enabled;
     let provider = policy.provider;
     let rate = policy.rate;
     let sync_limiter = policy.sync_limiter;
     let follows_display = policy.follows_display;
+    let should_notify = {
+        let _op = op_lock.lock().unwrap();
+        let rtss_available = (ops.rtss_available)(&root);
+        let use_rtss =
+            enabled && matches!(provider, Provider::Auto | Provider::Rtss) && rtss_available;
+        let action = {
+            let mut guard = state_lock.lock().unwrap();
+            let state = &mut *guard;
+            if state.users == 0 || state.retarget_gen != generation {
+                None
+            } else if state.users != 1
+                || state.shared
+                || state.follow.as_ref().is_some_and(|follow| follow.shared)
+                || retarget_pending(
+                    state,
+                    root.clone(),
+                    &policy,
+                    clamp_on,
+                    explicit,
+                    Some(rtss_available),
+                )
+            {
+                Some(RetargetWork::NotifyOnly)
+            } else if state.active == "rtss" {
+                state.retarget_busy = true;
+                if let Some(follow) = state.follow.as_mut() {
+                    follow.id = next_follow();
+                    follow.changing = true;
+                }
+                Some(RetargetWork::ActiveRtss {
+                    directory: state.directory.clone(),
+                })
+            } else if state.active == "none" && use_rtss {
+                state.retarget_busy = true;
+                Some(RetargetWork::FromNone {
+                    directory: state.directory.clone(),
+                    process: state.process.take(),
+                    lease_gen: state.lease_gen,
+                })
+            } else {
+                Some(RetargetWork::NotifyOnly)
+            }
+        };
+        match action {
+            None => false,
+            Some(RetargetWork::NotifyOnly) => true,
+            Some(RetargetWork::ActiveRtss { directory }) => {
+                if !use_rtss {
+                    let result = (ops.stand_down)(&directory, &root);
+                    let mut guard = state_lock.lock().unwrap();
+                    let state = &mut *guard;
+                    state.retarget_busy = false;
+                    match result {
+                        Ok(()) => {
+                            state.rate = None;
+                            if let Some(follow) = state.follow.as_mut() {
+                                follow.standing_down = true;
+                                follow.clamped_rate = None;
+                                follow.changing = false;
+                            }
+                            sync_flags(state);
+                            tracing::info!("RTSS frame limiter stood down after live mode change");
+                        }
+                        Err(error) => {
+                            if let Some(follow) = state.follow.as_mut() {
+                                follow.changing = false;
+                            }
+                            tracing::warn!(
+                                error = %format!("{error:#}"),
+                                "RTSS frame limiter could not stand down after live mode change"
+                            );
+                        }
+                    }
+                } else {
+                    let result = (ops.retarget_cap)(&directory, &root, (rate, sync_limiter));
+                    let mut guard = state_lock.lock().unwrap();
+                    let state = &mut *guard;
+                    state.retarget_busy = false;
+                    match result {
+                        Ok(unsupported) => {
+                            state.rate = Some(rate);
+                            state.message = if unsupported.is_empty() {
+                                String::new()
+                            } else {
+                                unconfirmed_message(&unsupported)
+                            };
+                            state.follow = follow_for(&root, rate, follows_display, clamp_on);
+                            sync_flags(state);
+                            tracing::info!(
+                                rate = ?rate.rational(),
+                                sync_limiter,
+                                "RTSS frame limit retargeted after live FPS change"
+                            );
+                        }
+                        Err(error) => {
+                            if let Some(follow) = state.follow.as_mut() {
+                                follow.changing = false;
+                            }
+                            tracing::warn!(
+                                rate = ?rate.rational(),
+                                error = %format!("{error:#}"),
+                                "RTSS frame limiter could not retarget after live FPS change"
+                            );
+                        }
+                    }
+                }
+                true
+            }
+            Some(RetargetWork::FromNone {
+                directory,
+                mut process,
+                lease_gen,
+            }) => {
+                let applied =
+                    (ops.apply_from_none)(&directory, &root, (rate, sync_limiter), &mut process);
+                let mut guard = state_lock.lock().unwrap();
+                let state = &mut *guard;
+                state.retarget_busy = false;
+                state.process = process;
+                if let Some(FromNoneOutcome {
+                    applied,
+                    restore_failed,
+                }) = applied
+                {
+                    match applied {
+                        Ok(unsupported) => {
+                            state.active = "rtss".into();
+                            state.rate = Some(rate);
+                            state.message = if unsupported.is_empty() {
+                                String::new()
+                            } else {
+                                unconfirmed_message(&unsupported)
+                            };
+                            state.follow = follow_for(&root, rate, follows_display, clamp_on);
+                            state.pending_sign_in = None;
+                            sync_flags(state);
+                            tracing::info!(
+                                rate = ?rate.rational(),
+                                sync_limiter,
+                                "RTSS frame limit applied after live FPS change"
+                            );
+                        }
+                        Err(error)
+                            if !restore_failed && crate::process::is_no_signed_in_user(&error) =>
+                        {
+                            defer_retarget_sign_in(
+                                state, lease_gen, root, policy, clamp_on, explicit,
+                            );
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                rate = ?rate.rational(),
+                                error = %format!("{error:#}"),
+                                "RTSS frame limiter could not be applied after live FPS change"
+                            );
+                        }
+                    }
+                }
+                true
+            }
+        }
+    };
+    if should_notify {
+        on_done();
+    }
+}
+
+fn apply_cap_from_none(
+    directory: &Path,
+    root: &Path,
+    cap: (Rate, u32),
+    process: &mut ManagedProcess,
+) -> Option<FromNoneOutcome> {
+    let Ok(mut journal) = load(directory) else {
+        return None;
+    };
+    if journal.rtss.is_some() {
+        return None;
+    }
+    let applied = apply_cap(directory, &mut journal, root, cap, process);
+    let restore_failed =
+        applied.is_err() && journal.rtss.is_some() && restore(directory, process, true).is_err();
+    Some(FromNoneOutcome {
+        applied,
+        restore_failed,
+    })
+}
+
+/// Retarget an active single-stream RTSS frame limit after a live stream FPS or mode change.
+/// Runs asynchronously on a worker thread so the encode loop never stalls on RTSS IPC, then
+/// invokes `on_done` after releasing all limiter locks so callers can refresh warnings.
+pub fn retarget_rate(config: &Config, policy: &Policy, on_done: impl FnOnce() + Send + 'static) {
+    let clamp_on = queue_clamp_enabled(config);
+    let root = rtss::root(config);
+    let policy = policy.clone();
+    let explicit = butterpollo_media_policy::framegen::limiter_mode(config)
+        == butterpollo_media_policy::framegen::LimiterMode::Always
+        || !policy.follows_display;
     let generation = {
         let mut state = state().lock().unwrap();
-        if state.users != 1
-            || state.follow.as_ref().is_some_and(|follow| follow.shared)
-            || (state.active != "rtss" && state.active != "none")
-        {
-            return;
-        }
-        if state.active == "rtss"
-            && enabled
-            && matches!(provider, Provider::Auto | Provider::Rtss)
-            && state.rate == Some(rate)
-            && state.follow.as_ref().is_none_or(|follow| {
-                !follow.standing_down
-                    && follow.clamped_rate.is_none()
-                    && follow.follows_display == follows_display
-            })
-        {
-            return;
-        }
-        state.retarget_gen = state.retarget_gen.wrapping_add(1);
-        state.retarget_gen
+        begin_retarget(&mut state, &root, &policy, clamp_on, explicit)
+    };
+    let Some(generation) = generation else {
+        on_done();
+        return;
+    };
+    let request = RetargetRequest {
+        generation,
+        root,
+        policy,
+        clamp_on,
+        explicit,
     };
     let spawned = std::thread::Builder::new()
         .name("limiter-retarget".into())
         .spawn(move || {
-            let _op = rtss_op().lock().unwrap();
-            let use_rtss = enabled
-                && matches!(provider, Provider::Auto | Provider::Rtss)
-                && rtss::available(&root);
-            let (active, directory, mut process) = {
-                let mut guard = state().lock().unwrap();
-                let state = &mut *guard;
-                if state.users != 1
-                    || state.retarget_gen != generation
-                    || state.follow.as_ref().is_some_and(|follow| follow.shared)
-                {
-                    return;
-                }
-                let active = state.active.clone();
-                if active == "rtss" {
-                    if let Some(follow) = state.follow.as_mut() {
-                        follow.id = next_follow();
-                        follow.changing = true;
-                    }
-                    (active, state.directory.clone(), None)
-                } else if active == "none" && use_rtss {
-                    (active, state.directory.clone(), state.process.take())
-                } else {
-                    return;
-                }
-            };
-            if active == "rtss" {
-                if !use_rtss {
-                    let result = stand_down_for_retarget(&directory, &root);
-                    let mut guard = state().lock().unwrap();
-                    let state = &mut *guard;
-                    if let Err(error) = result {
-                        if let Some(follow) = state.follow.as_mut() {
-                            follow.changing = false;
-                        }
-                        tracing::warn!(error = %format!("{error:#}"), "RTSS frame limiter could not stand down after live mode change");
-                        return;
-                    }
-                    state.rate = None;
-                    if let Some(follow) = state.follow.as_mut() {
-                        follow.standing_down = true;
-                        follow.clamped_rate = None;
-                        follow.changing = false;
-                    }
-                    sync_flags(state);
-                    tracing::info!("RTSS frame limiter stood down after live mode change");
-                    return;
-                }
-                let result = apply_retarget_cap(&directory, &root, (rate, sync_limiter));
-                let mut guard = state().lock().unwrap();
-                let state = &mut *guard;
-                match result {
-                    Ok(unsupported) => {
-                        state.rate = Some(rate);
-                        state.message = if unsupported.is_empty() {
-                            String::new()
-                        } else {
-                            unconfirmed_message(&unsupported)
-                        };
-                        state.follow = follow_for(&root, rate, follows_display, clamp_on);
-                        sync_flags(state);
-                        tracing::info!(
-                            rate = ?rate.rational(),
-                            sync_limiter,
-                            "RTSS frame limit retargeted after live FPS change"
-                        );
-                    }
-                    Err(error) => {
-                        if let Some(follow) = state.follow.as_mut() {
-                            follow.changing = false;
-                        }
-                        tracing::warn!(
-                            rate = ?rate.rational(),
-                            error = %format!("{error:#}"),
-                            "RTSS frame limiter could not retarget after live FPS change"
-                        );
-                    }
-                }
-            } else if use_rtss {
-                let Ok(mut journal) = load(&directory) else {
-                    let mut guard = state().lock().unwrap();
-                    guard.process = process;
-                    return;
-                };
-                if journal.rtss.is_some() {
-                    let mut guard = state().lock().unwrap();
-                    guard.process = process;
-                    return;
-                }
-                let applied = apply_cap(
-                    &directory,
-                    &mut journal,
-                    &root,
-                    (rate, sync_limiter),
-                    &mut process,
-                );
-                if applied.is_err() && journal.rtss.is_some() {
-                    let _ = restore(&directory, &mut process, true);
-                }
-                let mut guard = state().lock().unwrap();
-                let state = &mut *guard;
-                state.process = process;
-                match applied {
-                    Ok(unsupported) => {
-                        state.active = "rtss".into();
-                        state.rate = Some(rate);
-                        state.message = if unsupported.is_empty() {
-                            String::new()
-                        } else {
-                            unconfirmed_message(&unsupported)
-                        };
-                        state.follow = follow_for(&root, rate, follows_display, clamp_on);
-                        sync_flags(state);
-                        tracing::info!(
-                            rate = ?rate.rational(),
-                            sync_limiter,
-                            "RTSS frame limit applied after live FPS change"
-                        );
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            rate = ?rate.rational(),
-                            error = %format!("{error:#}"),
-                            "RTSS frame limiter could not be applied after live FPS change"
-                        );
-                    }
-                }
-            }
+            run_retarget_worker(
+                state(),
+                rtss_op(),
+                request,
+                RetargetOps {
+                    rtss_available: rtss::available,
+                    stand_down: stand_down_for_retarget,
+                    retarget_cap: apply_retarget_cap,
+                    apply_from_none: apply_cap_from_none,
+                },
+                on_done,
+            );
         });
     if let Err(error) = spawned {
         tracing::warn!(%error, "the frame limiter could not retarget: no thread");
@@ -1027,9 +1271,13 @@ pub fn active_rate() -> Option<Rate> {
 pub fn status(config: &Config) -> Json {
     let root = rtss::root(config);
     let configured = config.get("rtss_install_path", "");
-    let (active, message) = {
+    let (active, message, waiting_for_sign_in) = {
         let state = state().lock().unwrap();
-        (state.active.clone(), state.message.clone())
+        (
+            state.active.clone(),
+            state.message.clone(),
+            state.pending_sign_in.is_some(),
+        )
     };
     let available = rtss::available(&root);
     let mode = butterpollo_media_policy::framegen::limiter_mode(config);
@@ -1045,7 +1293,7 @@ pub fn status(config: &Config) -> Json {
         "resolved_path":root,"path_exists":root.is_dir(),"hooks_found":available,
         "rtss_version":rtss::version(&root).map(|v| v.map(|part| part.to_string()).join(".")),"profile_found":root.join("Profiles/Global").is_file(),
         "can_bootstrap_profile":available,"process_running":rtss::running(&root),
-        "message":if message.is_empty(){"Limiter settings apply during streaming and restore after the last stream."}else{&message}})
+        "message":status_message(&message, waiting_for_sign_in)})
 }
 
 #[cfg(test)]

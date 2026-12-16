@@ -213,7 +213,6 @@ impl SessionThread<'_> {
                 }
             }
         });
-        stream_preparation.report_limiter(&s.launch.warnings, &c);
         let prepared = stream_preparation.display.clone();
         if s.launch.nucleus.is_none() {
             crate::display_session::record_game_display(&h, &s.launch, &prepared);
@@ -231,6 +230,8 @@ impl SessionThread<'_> {
             };
             drop(previous);
         }
+        *s.launch.limiter_policy.lock().unwrap() = Some(prepared.framegen());
+        stream_preparation.report_limiter(&s.launch.warnings, &c);
         if let Some(scope) = Media::switch_scope(&h, &s, c, &prepared) {
             *s.switch_scope.write().unwrap() = Some(scope.clone());
             let shared = {
