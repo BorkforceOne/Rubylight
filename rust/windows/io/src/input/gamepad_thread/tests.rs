@@ -617,7 +617,7 @@ fn guide_override_opens_driver_on_demand_and_releases_cleanly() {
 #[test]
 fn unmapped_back_grip_warning_skips_redundant_warning_locks_within_cooldown() {
     let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let (pads, _gate, _log) = fake();
+    let (pads, gate, _log) = fake();
     pads.set_warnings(warnings.clone());
     // Force an unmapped grip mask without requiring policy resolution.
     let paddle_bit = 1u32 << 20;
@@ -641,6 +641,7 @@ fn unmapped_back_grip_warning_skips_redundant_warning_locks_within_cooldown() {
     assert!(pads.back_grip_warning_due());
     pads.send(state(0, 1, paddle_bit, 0));
     assert_eq!(next_warnings.snapshot().len(), 1);
+    gate.open();
     pads.stop_within(Duration::from_secs(5)).unwrap();
 }
 
