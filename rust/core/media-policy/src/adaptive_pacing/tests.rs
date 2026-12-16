@@ -15,7 +15,7 @@ fn live_confirmation_preserves_a_tighter_probe_ceiling_and_fences_old_feedback()
         .post_loss
         .as_mut()
         .unwrap()
-        .on_probe_loss(150_000_000);
+        .on_probe_loss(150_000_000, false);
     assert!(pacing.confirm_remembered_loss(Some(6114), Some(FAST)));
     assert_eq!(pacing.rate(FAST, DEMAND, 40_000), SEED);
     assert_eq!(pacing.ceiling, 150_000_000);
