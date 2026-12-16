@@ -83,6 +83,55 @@ fn a_client_link_below_the_bitrate_does_not_pace_the_stream_under_it() {
 }
 
 #[test]
+fn automatic_client_floor_includes_headers_and_parity_only_when_the_path_fits() {
+    let packetizer = crate::packet::VideoPacketizer {
+        packet_size: 1392,
+        fec_percent: 10,
+        min_fec: 2,
+        key: Some([0; 16]),
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+    };
+    let period = Duration::from_secs_f64(1.0 / 60.0);
+    let needed = video_wire_rate_bps(&packetizer, 75_000, period, false);
+    assert!((82_500_001..100_000_000).contains(&needed));
+    let rate = |manual, demand| {
+        rate_bps_for_client(manual, 75_000, 1_000_000_000, false, demand, 100_000_000)
+    };
+    assert_eq!(rate(0, needed), needed);
+    assert_eq!(rate(0, 105_000_000), 82_500_000);
+    assert_eq!(rate(84_000, needed), 82_500_000);
+    let fast = rate_bps_for_client(0, 75_000, 1_000_000_000, false, needed, 500_000_000);
+    assert_eq!(
+        apply_recv_buf_pace_cap(fast, 0, 256, 75_000, needed),
+        recv_buf_pace_cap_bps(256, 75_000, needed).unwrap()
+    );
+    // At small frame sizes the negotiated minimum can dominate the share.
+    let small = video_wire_rate_bps(&packetizer, 2_000, HIGH_HZ_PERIOD, true);
+    assert_eq!(
+        rate_bps_for_client(0, 2_000, 1_000_000_000, false, small, small + 1),
+        small
+    );
+}
+
+#[test]
+fn recovery_obeys_the_same_wan_and_parity_budget_as_wireless() {
+    let rate = |remote, manual, needed| {
+        let safe = rate_bps(0, 40_000, 1_000_000_000, true, needed);
+        recovery_pace_bps(160_000_000, safe, manual, false, false, remote)
+    };
+    assert_eq!(rate(true, 0, 50_000_000), 120_000_000);
+    assert_eq!(rate(true, 0, 104_000_000), 130_000_000);
+    assert_eq!(rate(false, 0, 50_000_000), 160_000_000);
+    assert_eq!(rate(true, 160_000, 50_000_000), 160_000_000);
+    assert_eq!(
+        recovery_pace_bps(160_000_000, 120_000_000, 0, false, true, false),
+        120_000_000
+    );
+}
+
+#[test]
 fn a_client_that_reports_wifi_gets_wifi_pacing_from_the_first_frame() {
     const M: u64 = 1_000_000;
     const GBPS: u64 = 1_000_000_000;
@@ -134,13 +183,22 @@ fn a_client_that_reports_wifi_gets_wifi_pacing_from_the_first_frame() {
     // keyframes stay bounded to the 3x wireless safe rate unless manually overridden.
     let safe_wifi = rate_bps(0, kbps, GBPS, true, needed);
     assert_eq!(safe_wifi, 189 * M);
-    assert_eq!(recovery_pace_bps(252 * M, safe_wifi, 0, true), 189 * M);
-    assert_eq!(recovery_pace_bps(90 * M, safe_wifi, 0, true), 90 * M);
     assert_eq!(
-        recovery_pace_bps(252 * M, safe_wifi, 200_000, true),
+        recovery_pace_bps(252 * M, safe_wifi, 0, true, false, false),
+        189 * M
+    );
+    assert_eq!(
+        recovery_pace_bps(90 * M, safe_wifi, 0, true, false, false),
+        90 * M
+    );
+    assert_eq!(
+        recovery_pace_bps(252 * M, safe_wifi, 200_000, true, false, false),
         252 * M
     );
-    assert_eq!(recovery_pace_bps(800 * M, safe_wifi, 0, false), 800 * M);
+    assert_eq!(
+        recovery_pace_bps(800 * M, safe_wifi, 0, false, false, false),
+        800 * M
+    );
 }
 
 #[test]

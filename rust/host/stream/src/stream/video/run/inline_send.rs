@@ -259,7 +259,18 @@ impl InlineSender {
                 }
             }
         };
-        let crate::video_send::recovery::Pace { bps, needed, safe } = pace;
+        let crate::video_send::recovery::Pace { bps, needed, safe } = if recovery_frame {
+            crate::video_send::recovery::recovery_pace_with(
+                ctx.s,
+                self.pacing_config,
+                &self.packetizer,
+                ctx.stream_period,
+                peer,
+                route,
+            )
+        } else {
+            pace
+        };
         self.link = Some(route);
         if first_link {
             crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
@@ -277,14 +288,6 @@ impl InlineSender {
                 &mut self.reported_pacing,
             );
         }
-        let bps = crate::video_send::recovery::apply_recovery_pace(
-            ctx.s,
-            route,
-            bps,
-            safe,
-            configured_kbps,
-            recovery_frame,
-        );
         self.inline_paced |= butterpollo_media_policy::network_pacing::paced(bps, needed);
         (bps, link_time)
     }

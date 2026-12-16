@@ -620,8 +620,56 @@ fn remembered_route_hands_over_to_adaptive_pacing_and_roam_resets_loss_handoff()
 }
 
 #[test]
+fn live_loss_on_a_remembered_wired_route_restarts_at_the_seed_and_caps_the_failed_rate() {
+    for sent in [FAST, 600_000_000] {
+        let s = Session::new(
+            launch("remembered-live-loss", Role::Stream),
+            Negotiated {
+                codec: 1,
+                bitrate_kbps: 127_000,
+                fps: 60,
+                rate_millihz: 60_000,
+                moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+                ..Default::default()
+            },
+        );
+        s.configure_adaptive_pacing_on_loss(true);
+        s.configure_remembered_keyframe_loss(true, true);
+        s.configure_fec(20);
+        let start = Instant::now();
+        s.video_pacing_bps(FAST, 150_000_000);
+        s.tick_automatic_pacing_step(start, Duration::from_millis(2));
+        for step in 1..=100 {
+            let at = start + Duration::from_millis(500 * step);
+            pacing_traffic(&s, 30 * step);
+            s.stats.bytes.store(265_000 * 30 * step, Ordering::Relaxed);
+            s.record_control_ping(at, &[4, 0, 0, 0, 0, 0, 0, 0]);
+            s.tick_automatic_pacing_step(at, Duration::from_millis(2));
+        }
+        assert_eq!(s.video_pacing_bps(FAST, 150_000_000), FAST);
+        assert_eq!(s.keyframe_loss_bps(sent, 381_000_000, 6114, false), sent);
+        pacing_traffic(&s, 6114);
+        for frame in [5998, 6082, 6109] {
+            s.record_fec_status(&fec_report(frame, 7, 1));
+        }
+        assert!(s.keyframe_loss_sustained_at().is_some());
+        assert_eq!(s.video_pacing_bps(FAST, 150_000_000), 254_000_000);
+        assert_eq!(
+            s.automatic_pacing.lock().unwrap().snapshot()["ceiling_kbps"],
+            sent / 2000
+        );
+        assert!(
+            s.info()["warnings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("restarted")
+        );
+    }
+}
+
+#[test]
 fn post_loss_caps_by_failed_rate_cuts_on_single_keyframe_and_skips_probes_at_low_fec() {
-    // 1) Provisional Startup latch keeps `last_fast_bps` at FAST (800 Mbps), so
+    // 1) Provisional Startup latch keeps `last_pace_bps` at FAST (800 Mbps), so
     // confirming to Sustained caps post-loss ceiling at 400 Mbps (FAST / 2).
     let s = Session::new(
         launch("failed-bps-cap", Role::Stream),
@@ -721,7 +769,7 @@ fn post_loss_preserves_non_fast_routes_ignores_stale_roam_and_keeps_adaptive_on_
     };
 
     // 1) Non-fast route (host Wi-Fi / 100 Mbps NIC: base == safe == 80 Mbps) does not store
-    // `last_fast_bps`, so sustained loss keeps 80 Mbps (2x bitrate) instead of clamping to 62.5 Mbps.
+    // `last_pace_bps`, so sustained loss keeps 80 Mbps (2x bitrate) instead of clamping to 62.5 Mbps.
     let s = Session::new(launch("non-fast-route", Role::Stream), wired_fec());
     s.configure_adaptive_pacing_on_loss(true);
     s.configure_keyframe_loss(true);

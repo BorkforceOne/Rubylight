@@ -319,48 +319,48 @@ fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back()
 
     // A single isolated unrecoverable frame does not boost.
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(31), 2_100),
+        fec.on_unrecoverable(1, start + Duration::from_secs(31), 2_100),
         None
     );
     assert_eq!(fec.percent(), 20);
 
     // Second unrecoverable frame within 5 s boosts 20 -> 30%.
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(32), 2_200),
+        fec.on_unrecoverable(2, start + Duration::from_secs(32), 2_200),
         Some((20, 30))
     );
     assert!(fec.boosted());
 
     // Cooldown (3 s) suppresses immediate double-boost.
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(33), 2_300),
+        fec.on_unrecoverable(3, start + Duration::from_secs(33), 2_300),
         None
     );
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(34), 2_400),
+        fec.on_unrecoverable(4, start + Duration::from_secs(34), 2_400),
         None
     );
     assert_eq!(fec.percent(), 30);
 
     // After cooldown, another pair boosts 30 -> 40 -> 50 (capped at 50).
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(36), 2_500),
+        fec.on_unrecoverable(5, start + Duration::from_secs(36), 2_500),
         Some((30, 40))
     );
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(40), 2_600),
+        fec.on_unrecoverable(6, start + Duration::from_secs(40), 2_600),
         None
     );
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(41), 2_700),
+        fec.on_unrecoverable(7, start + Duration::from_secs(41), 2_700),
         Some((40, 50))
     );
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(45), 2_800),
+        fec.on_unrecoverable(8, start + Duration::from_secs(45), 2_800),
         None
     );
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_secs(46), 2_900),
+        fec.on_unrecoverable(9, start + Duration::from_secs(46), 2_900),
         None
     );
     assert_eq!(fec.percent(), 50);
@@ -388,9 +388,9 @@ fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back()
     let mut high_base = HostAdaptiveFec::new(60, 50);
     assert_eq!(high_base.percent(), 60);
     assert!(!high_base.boosted());
-    assert_eq!(high_base.on_unrecoverable(start, 100), None);
+    assert_eq!(high_base.on_unrecoverable(10, start, 100), None);
     assert_eq!(
-        high_base.on_unrecoverable(start + Duration::from_secs(1), 200),
+        high_base.on_unrecoverable(11, start + Duration::from_secs(1), 200),
         None
     );
     assert_eq!(high_base.percent(), 60);
@@ -401,9 +401,9 @@ fn host_adaptive_fec_decays_on_low_packet_rate_stream_below_20_pps() {
     let start = Instant::now();
     let mut fec = HostAdaptiveFec::new(20, 50);
     // Boost 20 -> 30% on a brief burst.
-    assert_eq!(fec.on_unrecoverable(start, 100), None);
+    assert_eq!(fec.on_unrecoverable(12, start, 100), None);
     assert_eq!(
-        fec.on_unrecoverable(start + Duration::from_millis(500), 110),
+        fec.on_unrecoverable(13, start + Duration::from_millis(500), 110),
         Some((20, 30))
     );
     assert_eq!(fec.percent(), 30);

@@ -923,3 +923,159 @@ fn tick_fec_refreshes_split_on_feedback_timeout_without_holding_client_fec_durin
     assert_eq!(s.fec_percent(), 20);
     assert_eq!(s.encoder_bitrate(false), 10_000);
 }
+
+#[test]
+fn abandoned_frames_and_repeated_failed_blocks_do_not_amplify_network_loss() {
+    let s = Session::new(
+        launch("abandoned-fec", Role::Stream),
+        Negotiated {
+            bitrate_kbps: 40_000,
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            ..Default::default()
+        },
+    );
+    s.configure_automatic_pacing(true);
+    s.configure_fec(20);
+    s.configure_host_adaptive_fec(true);
+    let start = Instant::now();
+    s.video_pacing_bps(FAST, 50_000_000);
+    s.tick_automatic_pacing_step(start, Duration::from_millis(2));
+    pacing_traffic(&s, 30);
+    for frame in [27, 28] {
+        s.keyframe_abandoned(frame);
+        s.record_fec_status(&fec_report(frame, 7, 1));
+    }
+    for block in 0..3 {
+        s.record_fec_status(&fec_block(29, block, 3, 10, 7));
+    }
+    assert_eq!(s.fec_percent(), 20);
+    assert_eq!(
+        s.tick_automatic_pacing_step(start + Duration::from_millis(500), Duration::from_millis(2)),
+        None
+    );
+    assert_eq!(s.video_pacing_bps(FAST, 50_000_000), 80_000_000);
+    s.record_fec_status(&fec_report(30, 7, 1));
+    assert_eq!(s.fec_percent(), 30);
+}
+
+#[test]
+fn a_roam_rejects_delayed_blocks_before_any_network_consumer_including_at_wrap() {
+    for old in [60, u32::MAX] {
+        let s = Session::new(
+            launch("roamed-fec", Role::Stream),
+            Negotiated {
+                bitrate_kbps: 40_000,
+                configured_bitrate_kbps: 40_000,
+                client_wireless: true,
+                moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+                ..Default::default()
+            },
+        );
+        s.configure_automatic_pacing(true);
+        s.configure_keyframe_loss(true);
+        s.stats
+            .video_frame
+            .store(u64::from(old) + 1, Ordering::Release);
+        s.roamed("127.0.0.2".parse().unwrap(), Instant::now());
+        s.new_network_path();
+        assert!(!s.client_wireless());
+        s.configure_fec(20);
+        s.configure_host_adaptive_fec(true);
+        s.configure_link_rate(true, 0);
+        let start = Instant::now();
+        let rtt = Duration::from_millis(2);
+        s.video_pacing_bps(FAST, 50_000_000);
+        s.tick_automatic_pacing_step(start, rtt);
+        s.tick_link_rate(start, rtt);
+        pacing_traffic(&s, u64::from(old) + 30);
+        lose_frames(&s, old - 4..=old);
+        assert_eq!(s.fec_percent(), 20);
+        assert!(!s.keyframe_loss_active());
+        assert_eq!(s.info()["performance"]["fec_unrecoverable_frames"], 0);
+        assert_eq!(
+            s.tick_automatic_pacing_step(start + Duration::from_millis(500), rtt),
+            None
+        );
+        assert_eq!(
+            s.tick_link_rate(start + Duration::from_millis(500), rtt),
+            None
+        );
+        assert_eq!(s.bitrate.load(Ordering::Acquire), 40_000);
+        assert_eq!(s.video_pacing_bps(FAST, 50_000_000), 80_000_000);
+        for i in 1..=3 {
+            s.record_fec_status(&fec_report(old.wrapping_add(i), 7, 1));
+        }
+        assert!(s.keyframe_loss_active());
+        assert_eq!(s.fec_percent(), 30);
+    }
+}
+
+#[test]
+fn statistical_reports_cannot_replay_or_span_the_old_path() {
+    use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
+    let s = Session::new(
+        launch("roamed-statistical", Role::Stream),
+        Negotiated::default(),
+    );
+    let report = |seq| {
+        FecReport {
+            seq,
+            data_shards: 100,
+            missing_shards: 50,
+            interval_ms: 1000,
+            ..Default::default()
+        }
+        .encode()
+    };
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    s.record_fec_report(&report(8)).unwrap();
+    s.new_network_path();
+    s.configure_fec_choice(FecChoice::Auto, 20, 50);
+    assert!(!s.record_fec_report(&report(9)).unwrap().1);
+    let later = Instant::now() + Duration::from_secs(2);
+    assert!(s.record_fec_report_at(&report(8), later).is_err());
+    assert_eq!(s.fec_percent(), 20);
+    assert!(s.record_fec_report_at(&report(10), later).unwrap().1);
+    assert!(s.fec_percent() > 20);
+}
+
+#[test]
+fn statistical_fec_immediately_tracks_applied_including_fractional_frame_rates() {
+    use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
+    let s = Session::new(
+        launch("live-fec", Role::Stream),
+        Negotiated {
+            packet_size: 1024,
+            fps: 60,
+            rate_millihz: 60_000,
+            bitrate_kbps: 48_000,
+            ..Default::default()
+        },
+    );
+    s.configure_fec_choice(FecChoice::Auto, 10, 50);
+    s.record_fec_report(
+        &FecReport {
+            data_shards: 10_000,
+            missing_shards: 300,
+            interval_ms: 1000,
+            ..Default::default()
+        }
+        .encode(),
+    )
+    .unwrap();
+    assert_eq!(s.typical_frame_bytes(), 100_000);
+    let first = s.fec_percent();
+    for (fps_millihz, bytes) in [(120_000, 50_000), (240_000, 25_000), (59_940, 100_101)] {
+        let mode = butterpollo_media_policy::reconfigure::Mode {
+            fps_millihz,
+            ..s.stream_mode()
+        };
+        s.set_applied_mode(mode);
+        assert_eq!(s.typical_frame_bytes(), bytes);
+        assert_eq!(s.fec_percent(), s.video_fec_percent(false, bytes));
+        assert_eq!(s.recovery_fec_percent(), s.video_fec_percent(true, bytes));
+        if fps_millihz == 240_000 {
+            assert_ne!(s.fec_percent(), first);
+        }
+    }
+}

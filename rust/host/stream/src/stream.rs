@@ -550,9 +550,10 @@ impl ControlSeqMemory {
 /// just left, so it lapses back to the configured share on the new path.
 fn restart_on_new_path(s: &Session, c: &Config) {
     s.new_network_path();
-    let remote_unknown = !crate::network::local_network(s.client_ip()) && s.client_link_mbps() == 0;
+    let scope = crate::video_send::link_watch::RouteScope::of(s.client_ip());
+    let remote_unknown = scope.is_wan() && s.client_link_mbps() == 0;
     s.set_remote_unknown_link(remote_unknown);
-    let wireless = s.config.client_wireless || remote_unknown;
+    let wireless = s.client_wireless() || remote_unknown || scope.tunnelled();
     s.configure_automatic_pacing(c.adaptive_packet_pacing(s.config.codec, wireless));
     s.configure_adaptive_pacing_on_loss(c.adaptive_pacing_after_loss(s.config.codec, wireless));
     s.configure_keyframe_loss(c.keyframe_loss_pacing(s.config.codec, wireless));
@@ -657,7 +658,7 @@ fn configure_video_fec_on_route(
     let wired_lan_default = wired_lan_fec_default(
         s.config.codec,
         s.client_link_mbps(),
-        s.config.client_wireless,
+        s.client_wireless(),
         config::setting_explicit(c, "fec_percentage")
             || matches!(
                 choice,

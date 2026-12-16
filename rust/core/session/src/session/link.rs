@@ -188,44 +188,24 @@ impl<P, A> Session<P, A> {
         link.drain(&self.link_sent);
         count(&mut link.rate, network, now);
     }
-    /// One validated, deduplicated FEC block (E1 and E2).
+    /// One validated, deduplicated FEC block (E1 and E2). The caller
+    /// already excluded host-abandoned frames and classified the loss once
+    /// for all controllers while holding the keyframe-loss lock.
     pub(super) fn link_status_parsed(
         &self,
         status: &rubylight_wire::fec_status::Status,
-        frame: u32,
-        block: butterpollo_media_policy::performance::Block,
+        network_loss: bool,
+        keyframe: bool,
+        now: Instant,
     ) {
         if !self.link_sent.live() {
             return;
         }
-        let now = Instant::now();
-        let (network, abandoned, keyframe) = {
-            let loss = self.keyframe_loss.lock().unwrap();
-            (
-                matches!(
-                    block,
-                    butterpollo_media_policy::performance::Block::Unrecoverable
-                ) && loss.network_loss(frame, now),
-                loss.is_abandoned(frame),
-                loss.is_keyframe(frame),
-            )
-        };
         let mut link = self.link_rate.lock().unwrap();
         link.drain(&self.link_sent);
-        // Packets of a frame the host stopped sending are its own loss,
-        // counted once on send (E3), not as the network's (E2).
-        if !abandoned {
-            link.rate.on_status(status, now);
-        }
-        if network
-            && (link.rate.frame_lost(status)
-                || (self.config.fec_gf16
-                    && matches!(
-                        block,
-                        butterpollo_media_policy::performance::Block::Unrecoverable
-                    )))
-        {
-            link.rate.on_unrecoverable(frame, keyframe, now);
+        link.rate.on_status(status, now);
+        if network_loss && (self.config.fec_gf16 || link.rate.frame_lost(status)) {
+            link.rate.on_unrecoverable(status.frame, keyframe, now);
         }
     }
     /// The link-rate state for the session API and the `stream timings` line.

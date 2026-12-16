@@ -152,6 +152,34 @@ impl AdaptivePacing {
         Self::new_after_loss_with(after_frame, failed_bps, PostLossConfig::DEFAULT)
     }
 
+    /// A remembered route starts probing without a failure on this path yet.
+    pub fn remembered(after_frame: Option<u32>) -> Self {
+        let mut pacing = Self::new_after_loss(after_frame, None);
+        pacing.post_loss.as_mut().unwrap().inherited = true;
+        pacing
+    }
+
+    /// The first live failure supersedes inherited evidence. Restart the
+    /// sampling window and fence, keeping any tighter ceiling learned here.
+    pub fn confirm_remembered_loss(
+        &mut self,
+        after_frame: Option<u32>,
+        sent_bps: Option<u64>,
+    ) -> bool {
+        let Some(mut loss) = self.post_loss.filter(|loss| loss.inherited) else {
+            return false;
+        };
+        loss.inherited = false;
+        loss.failed_bps = sent_bps.or_else(|| self.initialized.then(|| self.current()));
+        loss.clear_keyframe_failed();
+        *self = Self {
+            post_loss: Some(loss),
+            after_frame,
+            ..Self::new(true)
+        };
+        true
+    }
+
     /// Start post-loss adaptive pacing with an explicit [`PostLossConfig`].
     pub(self) fn new_after_loss_with(
         after_frame: Option<u32>,

@@ -455,10 +455,11 @@ fn the_wireless_hint_sets_the_route_pace_only_when_no_controller_owns_the_stream
         800_000
     );
     known.roamed(peer.ip(), std::time::Instant::now());
+    assert!(!known.client_wireless());
     pace(&known, &owned_config, &packetizer, period, peer, route);
     assert_eq!(
         known.automatic_pacing.lock().unwrap().snapshot()["ceiling_kbps"],
-        160_000
+        800_000
     );
     // PyroWave is not owned by the controller unless it is opted in.
     let (pyrowave, _, _) = wireless_hint_stream(&fixture, "", 3, true);
@@ -552,6 +553,25 @@ fn per_frame_packetizer_fec_swings_do_not_churn_adaptive_pacing_floor() {
         let next = pace(&session, &config, &packetizer, period, peer, route);
         assert_eq!(next.needed, baseline.needed, "fec={per_frame_fec}");
         assert_eq!(next.bps, baseline.bps, "fec={per_frame_fec}");
+        let recovery = recovery_pace_with(
+            &session,
+            PacingConfig::from_config(&config, false),
+            &packetizer,
+            period,
+            peer,
+            route,
+        );
+        assert_eq!(
+            recovery.needed,
+            network_pacing::video_wire_rate_bps_for(
+                &packetizer,
+                40_000,
+                period,
+                false,
+                session.config.fec_gf16,
+            ),
+            "recovery must use actual parity, fec={per_frame_fec}"
+        );
     }
 }
 
@@ -908,7 +928,15 @@ fn a_tunnelled_stream_keeps_the_wan_pace_over_a_fast_client_link() {
         );
         // An IDR or repair frame stays under the same WAN ceiling.
         assert_eq!(
-            apply_recovery_pace(&session, route, pace.bps, pace.safe, 0, true),
+            recovery_pace_with(
+                &session,
+                PacingConfig::from_config(&config, false),
+                &packetizer,
+                period,
+                peer,
+                route
+            )
+            .bps,
             80_000_000,
             "hint {hint}"
         );

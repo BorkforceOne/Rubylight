@@ -576,21 +576,13 @@ pub(super) fn apply_frame_cap(
         peer,
         encode_route,
     );
-    let safe = butterpollo_media_policy::network_pacing::rate_bps(
-        0,
-        bitrate,
-        encode_route.bps,
-        true,
-        pace.needed,
-    );
     let recovery_bps = butterpollo_media_policy::network_pacing::recovery_pace_bps(
         pace.bps,
-        safe,
+        pace.safe,
         pacing_config.manual_pacing_kbps,
-        butterpollo_media_policy::network_pacing::route_is_wireless(
-            encode_route.wireless,
-            s.config.client_wireless,
-        ),
+        encode_route.wireless,
+        s.client_wireless(),
+        s.remote_unknown_link(),
     );
     let cap = butterpollo_media_policy::network_pacing::recovery_frame_cap_for_receiver(
         recovery_bps,

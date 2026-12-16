@@ -224,9 +224,9 @@ pub struct Session<P = (), A = ()> {
     /// The route policy paced the last frame faster than the Wi-Fi rate, so
     /// a latch that slows it may be the whole fix (see `LinkRate::on_latch`).
     pace_was_fast: AtomicBool,
-    /// Latest pre-latch fast pacing rate (bps, strictly above `safe`) seen on
-    /// this path, 0 before any fast frame, on non-fast routes, or after a roam.
-    last_fast_bps: AtomicU64,
+    /// Last fast rate before a provisional latch, or the actual adaptive rate
+    /// on a remembered route. Zero until sent and after a roam.
+    last_pace_bps: AtomicU64,
     pub automatic_pacing:
         std::sync::Mutex<butterpollo_media_policy::adaptive_pacing::AdaptivePacing>,
     /// Whether `automatic_pacing` is enabled, set with it at stream start or on loss handoff.
@@ -252,8 +252,8 @@ pub struct Session<P = (), A = ()> {
     /// Dedicated mirror of `client_fec` for whole-payload sizing so searches never block `client_fec`.
     whole_payload_fec:
         std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::StatisticalFec>>,
-    /// Serializes FEC report application / reconfiguration across `client_fec` and `whole_payload_fec`.
-    fec_report_sync: std::sync::Mutex<()>,
+    /// Serializes feedback with FEC reconfiguration and the path boundary.
+    fec_report_sync: std::sync::Mutex<fec::FeedbackPath>,
     /// Whether `client_fec` is set: frames skip its lock otherwise.
     client_fec_on: AtomicBool,
     /// Host-driven loss-adaptive video FEC for stock Moonlight clients (`FecChoice::Host`
@@ -456,7 +456,7 @@ impl<P, A> Session<P, A> {
             transport_sent: butterpollo_media_policy::congestion::SendLedger::new(started),
             congestion_pacing_bps: AtomicU64::new(0),
             pace_was_fast: AtomicBool::new(false),
-            last_fast_bps: AtomicU64::new(0),
+            last_pace_bps: AtomicU64::new(0),
             automatic_pacing: Default::default(),
             automatic_pacing_on: AtomicBool::new(false),
             automatic_pacing_seeded: AtomicBool::new(false),
@@ -599,6 +599,10 @@ impl<P, A> Session<P, A> {
             0
         }
     }
+    /// The wireless hint, like the link speed, describes only the ANNOUNCE path.
+    pub fn client_wireless(&self) -> bool {
+        self.roams() == 0 && self.config.client_wireless
+    }
     /// The client's pace hint (`pyrowavePaceMbps`), 0 once it roamed, as
     /// [`Self::client_link_mbps`].
     pub fn client_pace_mbps(&self) -> u32 {
@@ -616,6 +620,20 @@ impl<P, A> Session<P, A> {
     /// the old path no longer holds. The automatic pacing estimate starts over and
     /// the keyframe-loss guard starts over without the old path's latch.
     pub fn new_network_path(&self) {
+        let mut feedback = self.fec_report_sync.lock().unwrap();
+        let now = Instant::now();
+        feedback.since = Some(now);
+        feedback.previous_frame = self
+            .stats
+            .video_frame
+            .load(Ordering::Acquire)
+            .checked_sub(1)
+            .map(|v| v as u32);
+        {
+            let _congestion = self.congestion.lock().unwrap();
+            self.transport_sent.new_path(now);
+            self.congestion_pacing_bps.store(0, Ordering::Release);
+        }
         // Advance `path_epoch` while holding `keyframe_loss` and reset it first,
         // then reset `automatic_pacing` and clear the warning under the pacing
         // lock so a concurrent `report_keyframe_loss` from the old path cannot
@@ -638,7 +656,8 @@ impl<P, A> Session<P, A> {
             self.automatic_pacing_seeded.store(false, Ordering::Release);
             self.automatic_pacing_on
                 .store(keep_adaptive, Ordering::Release);
-            self.last_fast_bps.store(0, Ordering::Release);
+            self.last_pace_bps.store(0, Ordering::Release);
+            self.pace_was_fast.store(false, Ordering::Release);
             self.launch.warnings.clear("network_keyframe_loss");
         }
     }
@@ -669,6 +688,8 @@ impl<P, A> Session<P, A> {
         reconfigure.applied_now(applied);
         self.applied_mode
             .store(pack_stream_mode(applied), Ordering::Release);
+        drop(reconfigure);
+        self.refresh_typical_fec();
     }
     /// Roll back a refused mode switch and refresh the lock-free `stream_mode()` mirror.
     pub fn refuse_reconfigure(
@@ -681,6 +702,8 @@ impl<P, A> Session<P, A> {
         reconfigure.refused(from, applied);
         self.applied_mode
             .store(pack_stream_mode(applied), Ordering::Release);
+        drop(reconfigure);
+        self.refresh_typical_fec();
         self.rate_changes.switched(from, Some(reason));
     }
     /// The size and rate the client asked for, which its display keeps; the

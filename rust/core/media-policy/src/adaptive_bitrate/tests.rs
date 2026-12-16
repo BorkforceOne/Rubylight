@@ -107,6 +107,36 @@ fn wire_budget_encoder_kbps_crosses_the_four_block_fec_off_cliff() {
 }
 
 #[test]
+fn gf8_round_trips_every_parity_step_to_the_highest_affordable_rate() {
+    // At 8 Hz one kbps adds 15.625 bytes. Sweep every rate once to build
+    // an independent maximum for each distinct wire cost, including dips.
+    for (packet_size, fec) in [(1024, 50), (768, 50), (1392, 20)] {
+        let budget = WireBudget::of(&Negotiated {
+            packet_size,
+            min_fec: 2,
+            encryption: 2,
+            ..Default::default()
+        });
+        let period = Duration::from_millis(125);
+        let top = 100_000;
+        let mut costs = std::collections::BTreeMap::new();
+        for kbps in 1..=top {
+            costs.insert(budget.total_bps(kbps, fec, period), kbps);
+        }
+        let mut best = 0;
+        for (total, kbps) in costs {
+            best = best.max(kbps);
+            let chosen = budget.encoder_kbps(total, top, fec, period);
+            assert_eq!(
+                chosen, best,
+                "packet={packet_size}, fec={fec}, total={total}"
+            );
+            assert!(budget.total_bps(chosen, fec, period) <= total);
+        }
+    }
+}
+
+#[test]
 fn wire_budget_with_gf16_stays_monotonic_past_four_block_threshold() {
     let stream = Negotiated {
         codec: 1,

@@ -927,3 +927,62 @@ fn gf16_and_pyrowave_gf16_unrecoverable_fec_status_cuts_link_rate() {
         assert_eq!(notice.state, LinkState::Limited, "{name}");
     }
 }
+
+#[test]
+fn roaming_invalidates_old_sends_and_keeps_transport_sequence_order() {
+    use butterpollo_media_policy::congestion::TransportFeedback;
+    let (s, _) = link_session(30, true);
+    s.configure_congestion(true, 0, false);
+    let report = |seq, base| {
+        TransportFeedback {
+            seq,
+            base,
+            stride: 1,
+            entries: vec![rubylight_protocol::transport_feedback::NOT_RECEIVED; 100],
+            ..Default::default()
+        }
+        .encode()
+        .unwrap()
+    };
+    let packets = |base: u16| {
+        (0..100u16)
+            .map(|id| {
+                let mut p = [0; 100];
+                p[2..4].copy_from_slice(&(base + id).to_be_bytes());
+                p
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(s.record_transport_feedback(&report(7, 0)));
+    let old = Instant::now();
+    s.transport_sent.record(&packets(100), 28, old);
+    assert!(
+        s.transport_sent
+            .lookup(100, s.transport_sent.micros(old))
+            .is_some()
+    );
+    s.roamed("127.0.0.2".parse().unwrap(), Instant::now());
+    s.new_network_path();
+    s.rebuild_congestion(&s.config, true, 0, false);
+    let now = Instant::now() + Duration::from_millis(5);
+    assert!(
+        s.transport_sent
+            .lookup(100, s.transport_sent.micros(now))
+            .is_none()
+    );
+    // An old batch that finished publishing after the reset is fenced too.
+    s.transport_sent.record(&packets(100), 28, old);
+    assert!(!s.record_transport_feedback_at(&report(8, 100), now));
+    s.transport_sent.record(&packets(200), 28, now);
+    assert!(!s.record_transport_feedback_at(&report(7, 200), now));
+    assert!(!s.record_transport_feedback_at(&report(6, 200), now));
+    assert_eq!(s.congestion_snapshot()["feedback_seen"], false);
+    assert_eq!(
+        s.tick_congestion(now, Duration::from_millis(5)),
+        (None, None)
+    );
+    assert_eq!(s.adaptive_pacing_bps(FAST), FAST);
+    assert_eq!(s.bitrate.load(Ordering::Acquire), 20_000);
+    assert!(s.record_transport_feedback_at(&report(9, 200), now));
+    assert_eq!(s.congestion_snapshot()["feedback_seen"], true);
+}

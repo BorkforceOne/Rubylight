@@ -276,7 +276,7 @@ impl Transport<'_> {
         if first {
             recovery::warn_if_client_link_below_stream(s, route);
         }
-        let recovery::Pace { bps, needed, safe } = recovery::pace_with(
+        let steady = recovery::pace_with(
             s,
             self.pacing_config,
             &frame.packetizer,
@@ -284,6 +284,18 @@ impl Transport<'_> {
             peer,
             route,
         );
+        let recovery::Pace { bps, needed, safe } = if frame.idr || frame.after_invalidation {
+            recovery::recovery_pace_with(
+                s,
+                self.pacing_config,
+                &frame.packetizer,
+                period,
+                peer,
+                route,
+            )
+        } else {
+            steady
+        };
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
         let bps = s.keyframe_loss_bps(bps, safe, frame.wire_frame, frame.idr);
         if Instant::now() >= self.link_due {
@@ -297,14 +309,6 @@ impl Transport<'_> {
                 &mut self.reported_pacing,
             );
         }
-        let bps = recovery::apply_recovery_pace(
-            s,
-            route,
-            bps,
-            safe,
-            configured_kbps,
-            frame.idr || frame.after_invalidation,
-        );
         self.send_buffer.fit(&self.socket, bps);
         s.stats
             .video_frame

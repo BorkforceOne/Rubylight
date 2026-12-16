@@ -1,0 +1,3 @@
+- Wired streams that lost frames in a previous session now slow packet bursts again when fresh losses confirm the problem.
+- Switching networks clears old link hints and prevents delayed loss reports from cutting the new connection’s bitrate.
+- Error correction now counts distinct lost frames, excludes frames the host stopped sending, and follows frame rate changes. Pacing and recovery frame budgets account for packet headers and parity.

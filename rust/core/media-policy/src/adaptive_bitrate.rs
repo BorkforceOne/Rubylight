@@ -59,6 +59,18 @@ impl WireBudget {
         }
     }
 
+    fn packetizer(&self, fec: usize) -> VideoPacketizer {
+        VideoPacketizer {
+            sequence: 0,
+            frame: 1,
+            iv_counter: 0,
+            packet_size: self.packet_size,
+            fec_percent: fec,
+            min_fec: self.min_fec,
+            key: self.encrypted.then_some([0; 16]),
+        }
+    }
+
     pub fn video_bps(&self, kbps: u32, fec: usize, period: Duration) -> u64 {
         if let Some(records) = self.pyrowave_records {
             return crate::network_pacing::pyrowave_wire_rate_bps(
@@ -68,15 +80,7 @@ impl WireBudget {
                 period,
             );
         }
-        let packetizer = VideoPacketizer {
-            sequence: 0,
-            frame: 1,
-            iv_counter: 0,
-            packet_size: self.packet_size,
-            fec_percent: fec,
-            min_fec: self.min_fec,
-            key: self.encrypted.then_some([0; 16]),
-        };
+        let packetizer = self.packetizer(fec);
         // IPv6 overhead is a conservative bound for both address families.
         crate::network_pacing::video_wire_rate_bps_for(
             &packetizer,
@@ -93,53 +97,56 @@ impl WireBudget {
         let video = total_bps.saturating_sub(self.audio_bps) * 9 / 10;
         let top = ceiling.max(1);
         let fits = |kbps: u32| self.video_bps(kbps, fec, period) <= video;
-        let highest = |mut lo: u32, mut hi: u32| -> Option<u32> {
-            if lo > hi || !fits(lo) {
-                return None;
-            }
+        if fits(top) {
+            return top;
+        }
+        let highest = |mut hi: u32, accept: &dyn Fn(u32) -> bool| {
+            let mut lo = 0;
             while lo < hi {
                 let mid = lo + (hi - lo).div_ceil(2);
-                if fits(mid) {
+                if accept(mid) {
                     lo = mid;
                 } else {
                     hi = mid - 1;
                 }
             }
-            Some(lo)
+            lo
         };
         if self.pyrowave_records.is_some() || self.fec_gf16 || fec == 0 {
-            return highest(1, top).unwrap_or(1);
+            return highest(top, &fits).max(1);
         }
-        // Conventional Moonlight video drops parity to 0 once a frame outgrows four
-        // 255-shard blocks (`conventional_fec` room < minimum), causing wire demand to dip
-        // at that threshold. Search above the cliff first, then below it.
-        let fec_off = |kbps: u32| {
-            let frame_bytes = ((u64::from(kbps) * 1000 / 8) as f64 * period.as_secs_f64())
-                .ceil()
-                .max(1.0) as usize;
-            let payload = self.packet_size.saturating_sub(16).max(1);
-            let shards = (frame_bytes + 8).div_ceil(payload);
-            crate::packet::conventional_fec(shards, fec, self.min_fec).1 == 0
+
+        // GF8 can lose parity at *each* four-block percentage step. Search
+        // the monotone data-only cost first. Above 1020 data shards parity
+        // is always off, so only a bounded set of layouts can remain.
+        let mut upper = highest(top, &|kbps| self.video_bps(kbps, 0, period) <= video);
+        let slice = self.packet_size.saturating_sub(16).max(1);
+        let header = crate::pyrowave::BASE_FRAME_HEADER_BYTES;
+        let shards = |kbps: u32| {
+            let payload = (f64::from(kbps) * 125. * period.as_secs_f64()).ceil() as usize;
+            (payload + header).div_ceil(slice)
         };
-        let (mut lo, mut hi) = (1u64, u64::from(top) + 1);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if fec_off(mid.min(u64::from(u32::MAX)) as u32) {
-                hi = mid;
-            } else {
-                lo = mid + 1;
+        let packetizer = self.packetizer(fec);
+        while upper > 0 {
+            let data = shards(upper);
+            if data > 4 * 255 || fits(upper) {
+                return upper;
             }
-        }
-        let first_off = lo;
-        if first_off <= u64::from(top)
-            && let Some(kbps) = highest(first_off as u32, top)
-        {
-            return kbps;
-        }
-        if first_off > 1
-            && let Some(kbps) = highest(1, (first_off - 1).min(u64::from(top)) as u32)
-        {
-            return kbps;
+            // All kbps in one shard bucket have the exact same wire cost.
+            // Find the highest affordable bucket, then invert only the
+            // monotone payload size. Recheck in case one kbps skips a bucket.
+            let Some(limit) = (1..data).rev().find(|&n| {
+                crate::network_pacing::video_frame_wire_rate_bps(
+                    &packetizer,
+                    n * slice - header,
+                    period,
+                    true,
+                    false,
+                ) <= video
+            }) else {
+                break;
+            };
+            upper = highest(upper - 1, &|kbps| shards(kbps) <= limit);
         }
         1
     }

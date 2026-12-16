@@ -97,7 +97,13 @@ pub fn rate_bps_following_client(
     };
     if link_bps > 0 {
         let cap = link_bps.saturating_mul(4) / 5;
-        let floor = client_floor_bps(stream_kbps, host_link_bps, client_link_bps);
+        let mut floor = client_floor_bps(stream_kbps, host_link_bps, client_link_bps);
+        // Only relax the client's 4/5 margin for automatic pacing when
+        // packet headers and parity still fit the measured path. A slower
+        // host port, an infeasible stream and a manual limit keep their caps.
+        if configured_kbps <= 0 && floor > 0 && needed_bps <= link_bps {
+            floor = floor.max(needed_bps);
+        }
         requested.min(cap.max(floor)).max(1)
     } else {
         requested
@@ -643,7 +649,8 @@ pub fn video_frame_wire_rate_bps_with_extra(
 }
 
 /// Pace used to size and send a recovery picture (an IDR keyframe or
-/// reference-invalidation repair). Confirmed wireless routes cap recovery
+/// reference-invalidation repair). Both the encoder and sender supply the
+/// safe rate for the recovery parity. Wireless and unmeasured WAN routes cap recovery
 /// bursts to their 3x wireless `safe_bps` allowance unless an explicit
 /// `configured_kbps` override is set, keeping clean-link P-frame headroom
 /// (up to 4x on unknown-link Wi-Fi) from inflating keyframes and flooding
@@ -652,9 +659,12 @@ pub fn recovery_pace_bps(
     pace_bps: u64,
     safe_bps: u64,
     configured_kbps: i64,
-    wireless: bool,
+    host_wireless: bool,
+    client_wireless: bool,
+    remote_unknown: bool,
 ) -> u64 {
-    if configured_kbps <= 0 && wireless {
+    if configured_kbps <= 0 && (route_is_wireless(host_wireless, client_wireless) || remote_unknown)
+    {
         pace_bps.min(safe_bps)
     } else {
         pace_bps

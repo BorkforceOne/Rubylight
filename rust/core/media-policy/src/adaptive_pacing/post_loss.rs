@@ -122,7 +122,8 @@ impl PostLossConfig {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PostLoss {
     pub(super) config: PostLossConfig,
-    failed_bps: Option<u64>,
+    pub(super) inherited: bool,
+    pub(super) failed_bps: Option<u64>,
     learned_ceiling: Option<u64>,
     fec_percent: usize,
     keyframe_failed: bool,
@@ -132,6 +133,7 @@ impl PostLoss {
     pub(super) fn new(failed_bps: Option<u64>, config: PostLossConfig) -> Self {
         Self {
             config,
+            inherited: false,
             failed_bps: failed_bps.filter(|&bps| bps > 0),
             learned_ceiling: None,
             fec_percent: 20,

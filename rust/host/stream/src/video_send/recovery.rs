@@ -236,7 +236,7 @@ pub(crate) fn configure(session: &Session, config: &Config) -> bool {
         gfni = butterpollo_media_policy::packet::gfni_active(),
         "FEC parity path"
     );
-    let (codec, client_wireless) = (session.config.codec, session.config.client_wireless);
+    let (codec, client_wireless) = (session.config.codec, session.client_wireless());
     // A stock Moonlight client on a WAN/remote path sends no `clientWireless` or link
     // speed hint; treat unmeasured WAN links as unknown-link adaptive paths under `auto`
     // pacing so they do not burst unpaced at 800 Mbps inline until frames drop.
@@ -469,7 +469,7 @@ pub(crate) fn report_selected_pacing(
             wire_budget_bps = needed,
             link_bps = route.bps,
             client_link_mbps = session.client_link_mbps(),
-            client_wireless = session.config.client_wireless,
+            client_wireless = session.client_wireless(),
             client_recv_buf_kib = session.config.client_recv_buf_kib,
             configured_kbps,
             "network pacing selected"
@@ -478,26 +478,27 @@ pub(crate) fn report_selected_pacing(
     }
 }
 
-/// Apply conservative wireless recovery pacing when sending an IDR or invalidation repair frame.
-pub(crate) fn apply_recovery_pace(
+/// Size and send recovery pictures with the same route classification and
+/// packetized demand. Previewing the recovery packetizer leaves the sender's
+/// steady-state adaptation window intact.
+pub(crate) fn recovery_pace_with(
     session: &Session,
+    pacing: PacingConfig,
+    packetizer: &VideoPacketizer,
+    period: Duration,
+    peer: SocketAddr,
     route: Link,
-    bps: u64,
-    safe: u64,
-    configured_kbps: i64,
-    recovery_frame: bool,
-) -> u64 {
-    if recovery_frame {
-        network_pacing::recovery_pace_bps(
-            bps,
-            safe,
-            configured_kbps,
-            network_pacing::route_is_wireless(route.wireless, session.config.client_wireless)
-                || session.remote_unknown_link(),
-        )
-    } else {
-        bps
-    }
+) -> Pace {
+    let mut pace = preview_pace_with(session, pacing, packetizer, period, peer, route);
+    pace.bps = network_pacing::recovery_pace_bps(
+        pace.bps,
+        pace.safe,
+        pacing.manual_pacing_kbps,
+        route.wireless,
+        session.client_wireless(),
+        session.remote_unknown_link(),
+    );
+    pace
 }
 
 /// Whether the route cached for `routed` must be routed again to send to `peer`: none
@@ -524,7 +525,7 @@ pub(crate) fn warn_if_client_link_below_stream(session: &Session, route: Link) {
             stream_id = %session.launch.id,
             client_link_mbps,
             encoder_bitrate_kbps = bitrate,
-            "the client reports a link slower than the encoder bitrate; pacing at 1.1 times the bitrate, not at the link"
+            "the client link margin is below the stream pacing floor"
         );
     }
 }
@@ -558,7 +559,7 @@ pub(crate) fn pacing_reason(session: &Session, config: &Config) -> &'static str 
                 "configured pacing limit"
             } else if config.adaptive_packet_pacing(
                 session.config.codec,
-                session.config.client_wireless || session.remote_unknown_link(),
+                session.client_wireless() || session.remote_unknown_link(),
             ) {
                 "adaptive packet pacing"
             } else {

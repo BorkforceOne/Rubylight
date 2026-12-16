@@ -426,7 +426,7 @@ pub struct HostAdaptiveFec {
     base: usize,
     max: usize,
     current: usize,
-    unrecoverable: std::collections::VecDeque<Instant>,
+    unrecoverable: std::collections::VecDeque<(u32, Instant)>,
     last_step_up: Option<Instant>,
     clean_since: Option<Instant>,
     sent_at_clean: u64,
@@ -468,42 +468,52 @@ impl HostAdaptiveFec {
     }
 
     /// Records a validated `0x5502` unrecoverable frame; returns `Some((old, new))` if FEC stepped up.
-    pub fn on_unrecoverable(&mut self, now: Instant, sent_packets: u64) -> Option<(usize, usize)> {
-        self.clean_since = Some(now);
-        self.sent_at_clean = sent_packets;
-        while self
-            .unrecoverable
-            .front()
-            .is_some_and(|at| now.saturating_duration_since(*at) > Self::WINDOW)
-        {
-            self.unrecoverable.pop_front();
-        }
-        self.unrecoverable.push_back(now);
-        if self.current >= self.max || self.unrecoverable.len() < Self::UNRECOVERABLE_TRIGGER {
+    pub fn on_unrecoverable(
+        &mut self,
+        frame: u32,
+        now: Instant,
+        sent_packets: u64,
+    ) -> Option<(usize, usize)> {
+        self.expire_losses(now);
+        // Reports are per block. Keep frame IDs through a boost so another
+        // block of the frame that triggered it cannot start the next burst.
+        if self.unrecoverable.iter().any(|&(id, _)| id == frame) {
             return None;
         }
-        if self
-            .last_step_up
-            .is_some_and(|at| now.saturating_duration_since(at) < Self::STEP_UP_COOLDOWN)
+        self.clean_since = Some(now);
+        self.sent_at_clean = sent_packets;
+        self.unrecoverable.push_back((frame, now));
+        let &(_, first) = self
+            .unrecoverable
+            .iter()
+            .rev()
+            .nth(Self::UNRECOVERABLE_TRIGGER - 1)?;
+        if self.current >= self.max
+            || self.last_step_up.is_some_and(|at| {
+                first <= at || now.saturating_duration_since(at) < Self::STEP_UP_COOLDOWN
+            })
         {
             return None;
         }
         let old = self.current;
         self.current = (self.current + Self::STEP_UP).min(self.max);
         self.last_step_up = Some(now);
-        self.unrecoverable.clear();
         (self.current != old).then_some((old, self.current))
+    }
+
+    fn expire_losses(&mut self, now: Instant) {
+        while self
+            .unrecoverable
+            .front()
+            .is_some_and(|&(_, at)| now.saturating_duration_since(at) > Self::WINDOW)
+        {
+            self.unrecoverable.pop_front();
+        }
     }
 
     /// Periodic tick: steps boosted FEC back down toward `base` after sustained clean delivery.
     pub fn tick(&mut self, now: Instant, sent_packets: u64) -> Option<(usize, usize)> {
-        while self
-            .unrecoverable
-            .front()
-            .is_some_and(|at| now.saturating_duration_since(*at) > Self::WINDOW)
-        {
-            self.unrecoverable.pop_front();
-        }
+        self.expire_losses(now);
         if self.current <= self.base {
             self.clean_since = None;
             return None;

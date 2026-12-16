@@ -16,6 +16,8 @@ pub struct SendLedger {
     started: Instant,
     live: AtomicBool,
     encrypted: AtomicBool,
+    /// First usable send timestamp on the current path, zero until a roam.
+    path_start_us: AtomicU64,
     /// Per id: `(sent µs since started + 1, wrapping) << 32 | wire bytes`; 0 for none.
     slots: OnceLock<Box<[AtomicU64]>>,
 }
@@ -26,6 +28,7 @@ impl SendLedger {
             started,
             live: AtomicBool::new(false),
             encrypted: AtomicBool::new(false),
+            path_start_us: AtomicU64::new(0),
             slots: OnceLock::new(),
         }
     }
@@ -37,6 +40,18 @@ impl SendLedger {
             .get_or_init(|| (0..=u16::MAX).map(|_| AtomicU64::new(0)).collect());
         self.encrypted.store(encrypted, Ordering::Relaxed);
         self.live.store(true, Ordering::Release);
+    }
+
+    /// Invalidate old packet IDs without turning recording off. The time
+    /// fence also rejects a concurrent sender finishing an earlier batch.
+    pub fn new_path(&self, now: Instant) {
+        self.path_start_us
+            .store(self.micros(now).saturating_add(1), Ordering::Release);
+        if let Some(slots) = self.slots.get() {
+            for slot in slots {
+                slot.store(0, Ordering::Relaxed);
+            }
+        }
     }
 
     pub fn disable(&self) {
@@ -168,7 +183,8 @@ impl SendLedger {
         if u64::from(age) > STALE_US {
             return None;
         }
-        Some((now_us.saturating_sub(u64::from(age)), word as u32))
+        let sent_us = now_us.saturating_sub(u64::from(age));
+        (sent_us >= self.path_start_us.load(Ordering::Acquire)).then_some((sent_us, word as u32))
     }
 }
 
@@ -339,7 +355,12 @@ impl Control {
                 ..Self::default()
             };
         }
-        Self::new(stream, enabled, maximum_kbps, shadow)
+        // The client numbers reports for the entire session, even across a
+        // mode change or a roam. Only the path measurements start over.
+        Self {
+            last_seq: self.last_seq,
+            ..Self::new(stream, enabled, maximum_kbps, shadow)
+        }
     }
 
     /// The client set the bitrate itself: it owns it from now on.
@@ -417,10 +438,8 @@ impl Control {
         let Some(cc) = self.cc.as_mut() else {
             return false;
         };
-        self.last_seq = Some(report.seq);
-        self.feedback_seen = true;
-        let base = self.clock.unwrap(report.base_arrival_us);
-        let skipped = self.continuity.skipped(report);
+        let mut clock = self.clock;
+        let base = clock.unwrap(report.base_arrival_us);
         self.buffer.clear();
         let mut unmatched = 0;
         for (id, offset) in report.packets() {
@@ -433,14 +452,27 @@ impl Control {
                 None => unmatched += 1,
             }
         }
+        // After roaming an unmatched train may be entirely from the
+        // previous route. It cannot arm the controller or advance its clock.
+        let roamed = ledger.path_start_us.load(Ordering::Acquire) != 0;
+        if roamed && self.buffer.is_empty() {
+            return false;
+        }
+        // The first joined report can straddle the handover. Only its
+        // matched packets are evidence about this path.
+        let mixed = roamed && !self.feedback_seen && unmatched > 0;
+        self.last_seq = Some(report.seq);
+        self.feedback_seen = true;
+        self.clock = clock;
+        let skipped = self.continuity.skipped(report);
         cc.on_unmatched(unmatched * u64::from(report.stride));
         cc.on_feedback(
             now_us,
             Feedback {
                 packets: &self.buffer,
                 stride: report.stride,
-                late: report.late,
-                skipped,
+                late: if mixed { 0 } else { report.late },
+                skipped: if mixed { 0 } else { skipped },
             },
             payload_len,
         );

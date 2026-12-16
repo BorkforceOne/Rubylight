@@ -6,6 +6,13 @@ use super::*;
 /// keeps. Recovery frames still floor at the configured share.
 pub(super) const WIRED_LAN_DEFAULT_PERCENT: usize = 10;
 
+#[derive(Default)]
+pub(super) struct FeedbackPath {
+    pub(super) previous_frame: Option<u32>,
+    pub(super) since: Option<Instant>,
+    last_report: Option<u32>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct WholePayloadCache {
     revision: u64,
@@ -196,6 +203,15 @@ impl<P, A> Session<P, A> {
                 .record_fec_status(payload, last_sent);
             return;
         };
+        // The performance window deliberately accepts recent out-of-order
+        // blocks. Fence the old path before any controller sees such a block.
+        let path = self.fec_report_sync.lock().unwrap();
+        if path
+            .previous_frame
+            .is_some_and(|last| (status.frame.wrapping_sub(last) as i32) <= 0)
+        {
+            return;
+        }
         let perf_payload = surrogate.as_ref().map_or(payload, |s| s.as_slice());
         let perf_block = self
             .stats
@@ -209,52 +225,55 @@ impl<P, A> Session<P, A> {
             } else {
                 perf_block
             };
-            // Parsing and sent-frame/block validation above succeeded. The
-            // additional controller fence rejects feedback from an older rate.
+            // Preserve block telemetry but never count a host-abandoned frame
+            // as network evidence (including repaired blocks and audio loss).
+            let frame = status.frame;
+            let now = Instant::now();
+            let period = self.stream_mode().period();
+            let path_epoch = self.path_epoch.load(Ordering::Acquire);
+            let failed = matches!(
+                block,
+                butterpollo_media_policy::performance::Block::Unrecoverable
+            );
+            let (keyframe, network_loss, outcome) = {
+                let mut loss = self.keyframe_loss.lock().unwrap();
+                if loss.is_abandoned(frame) {
+                    return;
+                }
+                let keyframe = loss.is_keyframe(frame);
+                let network_loss = failed && loss.network_loss(frame, now);
+                let outcome = failed.then(|| {
+                    let latched = loss.unrecoverable(frame, last_sent.unwrap(), period, now);
+                    (latched, loss.take_ignored())
+                });
+                (keyframe, network_loss, outcome)
+            };
             let status_received =
                 u32::from(status.received_data) + u32::from(status.received_parity);
             let lost = u32::from(status.missing_before_highest);
             let sent_since = self.take_audio_redundancy_sent_packets();
             let received = sent_since.saturating_sub(lost).max(status_received);
-            let active = {
+            {
                 let mut redundancy = self.audio_redundancy.lock().unwrap();
-                let active = redundancy.report(Instant::now(), received, lost);
+                let active = redundancy.report(now, received, lost);
                 self.audio_redundancy_active
                     .store(active, Ordering::Release);
-                active
-            };
-            let _ = active;
-            let frame = status.frame;
-            let period = self.stream_mode().period();
-            self.link_status_parsed(&status, frame, block);
-            let (route_abandoned, keyframe, path_epoch) = {
-                let mut loss = self.keyframe_loss.lock().unwrap();
-                let path_epoch = self.path_epoch.load(Ordering::Acquire);
-                let route_abandoned = loss.is_route_abandoned(frame);
-                let keyframe = loss.is_keyframe(frame);
-                if matches!(
-                    block,
-                    butterpollo_media_policy::performance::Block::Unrecoverable
-                ) {
-                    let now = Instant::now();
-                    let latched = loss.unrecoverable(frame, last_sent.unwrap(), period, now);
-                    let ignored = loss.take_ignored();
-                    drop(loss);
-                    self.report_keyframe_loss_for_epoch(latched, ignored, path_epoch);
-                    if !route_abandoned && self.host_fec_on.load(Ordering::Acquire) {
-                        let sent = self.stats.packets.load(Ordering::Relaxed);
-                        let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
-                            let step = fec.on_unrecoverable(now, sent)?;
-                            Some((step, fec.boosted()))
-                        });
-                        if let Some(((old, new), boosted)) = step {
-                            self.apply_host_fec_step(old, new, boosted);
-                        }
+            }
+            self.link_status_parsed(&status, network_loss, keyframe, now);
+            if let Some((latched, ignored)) = outcome {
+                self.report_keyframe_loss_for_epoch(latched, ignored, path_epoch);
+                if self.host_fec_on.load(Ordering::Acquire) {
+                    let sent = self.stats.packets.load(Ordering::Relaxed);
+                    let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
+                        let step = fec.on_unrecoverable(frame, now, sent)?;
+                        Some((step, fec.boosted()))
+                    });
+                    if let Some(((old, new), boosted)) = step {
+                        self.apply_host_fec_step(old, new, boosted);
                     }
                 }
-                (route_abandoned, keyframe, path_epoch)
-            };
-            if !route_abandoned && self.path_epoch.load(Ordering::Acquire) == path_epoch {
+            }
+            {
                 let mut pacing = self.automatic_pacing.lock().unwrap();
                 if self.path_epoch.load(Ordering::Acquire) == path_epoch {
                     pacing.on_block_kind(frame, last_sent.unwrap(), period, block, keyframe);
@@ -426,7 +445,23 @@ impl<P, A> Session<P, A> {
     {
         let report = butterpollo_media_policy::statistical_fec::FecReport::decode(payload)
             .ok_or_else(|| format!("malformed ({} bytes)", payload.len()))?;
-        let _sync = self.fec_report_sync.lock().unwrap();
+        let mut path = self.fec_report_sync.lock().unwrap();
+        // 0x5539 carries an interval, not frame numbers. Keep sequence
+        // ordering through a rebuild and discard intervals spanning the roam.
+        if let Some(since) = path.since {
+            if path
+                .last_report
+                .is_some_and(|seq| (report.seq.wrapping_sub(seq) as i32) <= 0)
+            {
+                return Err("stale FEC report".into());
+            }
+            if now.saturating_duration_since(since)
+                < Duration::from_millis(u64::from(report.interval_ms))
+            {
+                path.last_report = Some(report.seq);
+                return Ok((report, false));
+            }
+        }
         let (first, pending) = {
             let mut client = self.client_fec.lock().unwrap();
             let Some(fec) = client.as_mut() else {
@@ -461,7 +496,7 @@ impl<P, A> Session<P, A> {
         }
         *self.last_fec_report_at.lock().unwrap() = Some(now);
         self.fec_revision.fetch_add(1, Ordering::Release);
-        drop(_sync);
+        path.last_report = Some(report.seq);
         self.follow_fec_report(first);
         Ok((report, true))
     }
@@ -471,10 +506,23 @@ impl<P, A> Session<P, A> {
         self.fec_shards(self.typical_frame_bytes())
     }
     /// Bytes of an average frame at the current bitrate.
-    fn typical_frame_bytes(&self) -> usize {
-        (u64::from(self.bitrate.load(Ordering::Relaxed)) * 1000
-            / 8
-            / u64::from(self.config.fps.max(1))) as usize
+    pub(super) fn typical_frame_bytes(&self) -> usize {
+        let period = self.stream_mode().period();
+        (u128::from(self.bitrate.load(Ordering::Relaxed)) * 125 * period.as_nanos())
+            .div_ceil(1_000_000_000) as usize
+    }
+
+    /// Re-evaluate the installed estimate immediately at a mode boundary.
+    pub(super) fn refresh_typical_fec(&self) {
+        if !self.statistical_fec() {
+            return;
+        }
+        let client = self.client_fec.lock().unwrap();
+        if let Some(fec) = client.as_ref() {
+            let percent = fec.percent(Instant::now(), self.typical_fec_shards());
+            self.fec_percent.store(percent as u32, Ordering::Release);
+            self.follow_fec_report(true);
+        }
     }
     /// Data shards of a video frame of `payload_bytes`, as the packetizer splits it.
     fn fec_shards(&self, payload_bytes: usize) -> usize {
