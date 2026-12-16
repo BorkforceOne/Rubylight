@@ -313,6 +313,13 @@ battery temperature limits in client/app/src/main/java/com/limelight/binding/vid
 DecoderCpuWarmup.java follow derflacco's app/src/main/java/com/limelight/perf/
 CpuWarmUp.java, branch Artemide_Experimental_Async, commit bfdadbb8 (GPL-3.0).
 
+Moonlight iOS/tvOS (Apple TV controller selection)
+
+Nightjar's Apple TV controller filter (client/protocol/desktop-media/src/gamepad.rs)
+follows the extended-gamepad rule in Limelight/Input/ControllerSupport.m by Cameron
+Gutman, Copyright (c) 2014 Moonlight Stream (https://github.com/moonlight-stream/moonlight-ios,
+GPL-3.0). Nightjar implements the check using SDL's controller mappings.
+
 jvanderv42's Nightjar fork (gyroscope mapping)
 
 Nightjar's per-controller gyroscope mapping, the Flydigi Apex 4 and Vader 4 Pro preset

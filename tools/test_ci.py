@@ -607,6 +607,32 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertIn("refs/tags/v", sign_win['environment'])
         self.assertIn("refs/heads/main", sign_win['env']['SIGN'])
 
+    def test_apple_tv_artifacts_are_verified_in_both_read_only_workflows(self):
+        for path, root in (('.github/workflows/nightjar-ios.yml', 'client/protocol'),
+                           ('client/.github/workflows/ios.yml', 'protocol')):
+            workflow = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))
+            self.assertEqual(workflow['permissions'], {'contents': 'read'})
+            jobs = workflow['jobs']
+            self.assertTrue({'ios-device', 'ios-simulator', 'tvos'} <= jobs.keys())
+            tv = jobs['tvos']
+            self.assertNotIn('environment', tv)
+            self.assertNotIn('secrets.', str(tv))
+            self.assertEqual(tv['defaults']['run']['working-directory'], root)
+            self.assertRegex(tv['env']['NIGHTJAR_TVOS_TOOLCHAIN'], r'^nightly-\d{4}-\d{2}-\d{2}$')
+            steps = tv['steps']
+            self.assertFalse(steps[0]['with']['persist-credentials'])
+            upload = next(i for i, step in enumerate(steps) if step.get('uses', '').startswith('actions/upload-artifact@'))
+            runs = '\n'.join(step.get('run', '') for step in steps[:upload])
+            self.assertIn('--component rust-src', runs)
+            self.assertLess(runs.index('package-ios.py --tvos --ipa'), runs.index('verify_ios_bundle.py --platform tvos'))
+            self.assertEqual(steps[upload]['with']['path'], f'{root}/target/aarch64-apple-tvos/release/Nightjar-*-tvos-arm64.ipa')
+            self.assertEqual(steps[upload]['with']['if-no-files-found'], 'error')
+            for step in steps:
+                if step.get('uses', '').startswith('actions/cache/'):
+                    self.assertIn('ios-native/appletvos-*/prefix', step['with']['path'])
+                if step.get('uses', '').startswith('actions/cache/save@'):
+                    self.assertIn("github.ref == 'refs/heads/main'", step['if'])
+
     def test_release_workflow_builds_verifies_and_publishes_ios_ipa(self):
         release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
         release = yaml.safe_load(release_text)

@@ -167,6 +167,8 @@ Nightjar's client connectivity test (`client/protocol/client/src/connectivity.rs
 
 ## Nightjar gyroscope mapping from jvanderv42's fork
 
+Nightjar's Apple TV controller filter (`client/protocol/desktop-media/src/gamepad.rs`) follows the extended-gamepad rule in [Moonlight iOS/tvOS](https://github.com/moonlight-stream/moonlight-ios/blob/master/Limelight/Input/ControllerSupport.m) by Cameron Gutman and contributors (GPL-3.0). Nightjar checks the SDL controller mapping for a shoulder button.
+
 Nightjar's per-controller gyroscope mapping (axis choice, inversion and sensitivity, the Flydigi Apex 4 and Vader 4 Pro preset) and its in-stream motion readings are ported from [jvanderv42's Nightjar fork](https://github.com/jvanderv42/nightjar) at commit d0e14cf25 (GPL-3.0): `client/app/src/main/java/com/limelight/binding/input/GyroAxisTransformer.java`, `GyroMappingPreferences.java`, `GyroDiagnosticOverlay.java` and `client/app/src/main/java/com/limelight/preferences/GyroProfileEditor.java`. The desktop client's gyroscope axes and sensitivity (`client/protocol/desktop-media/src/gamepad.rs`) follow the same design. It remains under GPL-3.0.
 
 ## Nightjar's automatic mouse mode from Nonary's moonlight-qt fork
