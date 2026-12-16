@@ -733,6 +733,26 @@ fn physical_steam_controller_2026_selects_vhf_steam_instead_of_steam_deck_on_des
         ),
         None
     );
+
+    // 6. Late SC26 identity arriving after a sparse Steam arrival cancels the pending Deck
+    //    attach and immediately re-evaluates the profile and Steam-unavailable warning.
+    RUNNING.store(false, Ordering::SeqCst);
+    let mut late = steam_controls_pads(false, running);
+    late.available |= 1 << (VHF_DUALSENSE - 1);
+    late.test_attach_hook = Some(std::sync::Arc::new(|_kind, _id| Ok(())));
+    late.apply(&Event::Arrival {
+        id: 0,
+        kind: CTYPE_STEAM,
+        capabilities: 0x0138,
+        buttons: 0x0f_0000,
+    })
+    .unwrap();
+    assert!(late.attaching.contains_key(&(attach::AttachKind::Deck, 0)));
+    late.apply(&identity).unwrap();
+    assert!(!late.attaching.contains_key(&(attach::AttachKind::Deck, 0)));
+    assert_eq!(late.profiles.get(&0), Some(&VHF_DUALSENSE));
+    assert_eq!(late.warnings.snapshot().len(), 1);
+    assert_eq!(late.warnings.snapshot()[0].code, "input_steam_controls");
 }
 
 /// nightjar#395: Identical unchanged `Event::Controller` reports on `VHF_STEAM_CONTROLLER`

@@ -702,6 +702,7 @@ impl Gamepads {
                     }
                     self.attaching.remove(&(attach::AttachKind::Switch2, id));
                 }
+                let mut cancelled_deck = false;
                 if (self.decks.contains_key(&id)
                     || self.attaching.contains_key(&(attach::AttachKind::Deck, id)))
                     && !butterpollo_input_policy::input_policy::wants_steam_deck(
@@ -715,6 +716,23 @@ impl Gamepads {
                         self.detach_usb_pad(id, pad);
                     }
                     self.attaching.remove(&(attach::AttachKind::Deck, id));
+                    cancelled_deck = true;
+                }
+                if cancelled_deck
+                    && let Some((kind, capabilities)) = self.arrivals.get(&id).copied()
+                {
+                    self.steam_at_arrival.remove(&id);
+                    self.last_submitted_state.remove(&id);
+                    self.ensure(id)?;
+                    let pad = if self.dualsenses.contains_key(&id) {
+                        Some(butterpollo_input_policy::input_policy::VHF_DUALSENSE)
+                    } else {
+                        self.profiles.get(&id).copied()
+                    };
+                    match pad {
+                        Some(profile) => self.note_steam_controls(id, kind, capabilities, profile),
+                        None => self.forget_steam_fallback(id),
+                    }
                 }
             }
             _ => {}

@@ -30,9 +30,9 @@ mod worker;
 #[allow(unused_imports)]
 use losses::{Losses, count_refusal, forget_lost, lost_warning, open_driver, reopen_at};
 use state::{AudioQueue, Polling, Queue, Stats, enqueue};
-#[cfg(test)]
-use worker::keep_setup;
 use worker::run;
+#[cfg(test)]
+use worker::{keep_setup, prune_recovery_memory};
 
 /// How often feedback is polled and the back button emulated while a pad is
 /// plugged in (4 ms halves worst-case VHF rumble/trigger-rumble feedback delay).

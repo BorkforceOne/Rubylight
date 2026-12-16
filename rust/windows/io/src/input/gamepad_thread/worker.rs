@@ -45,11 +45,19 @@ fn setup_id(event: &Event) -> Option<u8> {
 /// before any other event, so every pad comes back as the type it was.
 pub(super) fn keep_setup(setup: &mut Vec<Event>, event: &Event) {
     if let Event::Controller { active, .. } = event {
-        // Identities stay, as the pads keep them: one comes just before its
-        // controller's arrival, which another's state may precede.
-        setup.retain(|kept| {
-            matches!(kept, Event::ControllerIdentity(_))
-                || setup_id(kept).is_some_and(|id| id < 16 && active & (1 << id) != 0)
+        // Drop a controller's stored identity once its previously arrived slot
+        // leaves (`active` bit cleared), while still keeping a genuinely pending
+        // pre-arrival ControllerIdentity sent before its Arrival while another
+        // controller is active (nightjar#395).
+        let left_mask = setup.iter().fold(0u16, |mask, kept| match kept {
+            Event::Arrival { id, .. } if *id < 16 => mask | (1 << *id),
+            _ => mask,
+        }) & !active;
+        setup.retain(|kept| match kept {
+            Event::ControllerIdentity(identity) => {
+                identity.controller < 16 && left_mask & (1 << identity.controller) == 0
+            }
+            _ => setup_id(kept).is_some_and(|id| id < 16 && active & (1 << id) != 0),
         });
         return;
     }
@@ -63,6 +71,27 @@ pub(super) fn keep_setup(setup: &mut Vec<Event>, event: &Event) {
     }) {
         Some(kept) => *kept = event.clone(),
         None => setup.push(event.clone()),
+    }
+}
+
+/// Drops obsolete carried Steam answers from `losses.memory` when a controller
+/// leaves or freshly reconnects while the driver handle is closed during #138
+/// recovery. `steam_fallbacks` stays carried so the reopened pads clear any
+/// active warning on the next controller state.
+pub(super) fn prune_recovery_memory(losses: &mut Losses, event: &Event) {
+    let Some(memory) = losses.memory.as_mut() else {
+        return;
+    };
+    match event {
+        Event::Controller { active, .. } => {
+            memory
+                .steam_at_arrival
+                .retain(|i, _| active & (1 << *i) != 0);
+        }
+        Event::Arrival { id, .. } if *id < 16 => {
+            memory.steam_at_arrival.remove(&u16::from(*id));
+        }
+        _ => {}
     }
 }
 
@@ -324,6 +353,7 @@ pub(super) fn run<P: Pads>(
                 break;
             }
             if pads.is_none() {
+                prune_recovery_memory(&mut losses, &event);
                 // Stopped, the driver waits `poll.slow_retry()` for input.
                 if retry.is_some_and(|at| Instant::now() < at) {
                     keep_setup(&mut setup, &event);
@@ -474,6 +504,9 @@ pub(super) fn run<P: Pads>(
         // Preserve unapplied controller setup (Arrival, Identity, SteamAttributes) when
         // release_all interrupts delivery, discarding only controller state/haptic traffic.
         for event in events.drain(..) {
+            if pads.is_none() {
+                prune_recovery_memory(&mut losses, &event);
+            }
             keep_setup(&mut setup, &event);
         }
         let now = Instant::now();

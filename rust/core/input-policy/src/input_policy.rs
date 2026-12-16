@@ -488,9 +488,10 @@ pub fn is_physical_steam_controller(
 
 /// Whether a controller should attach as a real Steam Deck over usbip-win2.
 ///
-/// Named non-automatic profiles keep their own backend, `DeckPad::VirtualPad`
-/// disables Deck attachment, `DeckPad::SteamDeck` attaches for any controller,
-/// and `DeckPad::Auto` attaches for `LI_CTYPE_STEAM` arrivals that are not a
+/// The `usbip_ds5`, `usbip_switch2`, `vigem_x360`, `vigem_ds4`, and `vhf_steam`
+/// profiles keep their own backend, `DeckPad::VirtualPad` disables Deck
+/// attachment, `DeckPad::SteamDeck` attaches for any controller, and
+/// `DeckPad::Auto` attaches for `LI_CTYPE_STEAM` arrivals that are not a
 /// physical Steam Controller (2026) (nightjar#395).
 pub fn wants_steam_deck(
     configured: u16,

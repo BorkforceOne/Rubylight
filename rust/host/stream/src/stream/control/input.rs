@@ -526,6 +526,7 @@ pub(in crate::stream) fn queue_input(inputs: &mut Vec<input::Input>, event: inpu
                 input::Batch::Stop => {
                     if incoming_gamepad {
                         if is_gamepad_barrier(prior)
+                            || input::Input::blocks_controller_reorder(prior, &event)
                             || std::mem::discriminant(&*prior) == std::mem::discriminant(&event)
                         {
                             break;
