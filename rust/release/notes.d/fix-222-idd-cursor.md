@@ -1,0 +1,1 @@
+- **Direct Driver Push mouse cursor reliability (#222).** Client-drawn cursor toggles and peer disconnects now wake a parked static-desktop video loop immediately so cursor state and host-composited fallback stay in sync, and initial virtual-display hardware cursor shape reads retry cleanly across concurrent driver updates.

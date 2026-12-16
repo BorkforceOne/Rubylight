@@ -93,8 +93,10 @@ impl Drop for ControlPeer {
             injector.detach_gamepads();
         }
         // The cursor goes back into the video when its device leaves.
-        if let Some(s) = &self.session {
-            s.client_cursor.end(self.cursor_owner);
+        if let Some(s) = &self.session
+            && s.client_cursor.end(self.cursor_owner)
+        {
+            s.wake_recovery();
         }
     }
 }

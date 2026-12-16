@@ -388,8 +388,9 @@ impl ClientCursor {
     }
 
     /// Control peer `owner` went: its session ends, and the pointer is drawn into the
-    /// video again. Another peer's session stays.
-    pub fn end(&self, owner: usize) {
+    /// video again. Another peer's session stays. Returns `true` when `owner`'s active
+    /// session ended so callers can wake a static-desktop video loop immediately.
+    pub fn end(&self, owner: usize) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.session.as_ref().is_some_and(|s| s.owner == owner) {
             state.session = None;
@@ -398,7 +399,9 @@ impl ClientCursor {
             self.dirty.store(false, Ordering::Release);
             self.pos_dirty.store(false, Ordering::Release);
             self.toggle_gen.fetch_add(1, Ordering::Release);
+            return true;
         }
+        false
     }
 
     /// Whether the stream leaves the pointer out of the video.

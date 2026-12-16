@@ -1674,3 +1674,26 @@ fn is_shape_blank_matches_straight_for_opaque_transparent_logic_and_invalid_inpu
         );
     }
 }
+
+#[test]
+fn end_reports_whether_an_active_session_ended_for_video_wake() {
+    let cursor = ClientCursor::default();
+    assert!(!cursor.end(1));
+
+    assert_eq!(cursor.on_request(&request(true, 96), true, 1), Some(true));
+    assert!(cursor.needs_frame());
+    cursor.observe_frame(cursor.toggle_gen());
+    assert!(!cursor.needs_frame());
+
+    // Another peer leaving does not end peer 1's session or need a video wake.
+    assert!(!cursor.end(2));
+    assert!(cursor.active());
+    assert!(!cursor.needs_frame());
+
+    // Owner leaving ends the session, marks a frame needed, and returns true so the
+    // host wakes a static-desktop video loop immediately (#222).
+    assert!(cursor.end(1));
+    assert!(!cursor.active());
+    assert!(cursor.needs_frame());
+    assert!(!cursor.end(1));
+}

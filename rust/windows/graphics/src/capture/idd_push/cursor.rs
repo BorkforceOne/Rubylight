@@ -163,14 +163,18 @@ impl CursorSection {
     }
 
     /// Copy the newest committed shape (`header.shape_seq()`) into `dst`, retrying across
-    /// concurrent rapid updates by re-reading `header.shape_seq()` on each attempt.
+    /// concurrent rapid updates by re-reading `header.shape_seq()` on each attempt. When
+    /// `already_seen == 0` (the session's initial shape load), yields briefly after spin
+    /// retries so a concurrent driver memcpy into the 256 KiB slot finishes cleanly rather
+    /// than publishing an active separated frame with no cursor shape (`#222`).
     pub(crate) fn read_latest_shape_into(
         &self,
         already_seen: u64,
         dst: &mut Vec<u8>,
     ) -> Option<(u64, ShapeMeta)> {
         let header = self.header();
-        for _ in 0..4 {
+        let attempts = if already_seen == 0 { 16 } else { 4 };
+        for attempt in 0..attempts {
             let seq = header.shape_seq();
             if seq == 0 || seq == already_seen {
                 return None;
@@ -178,7 +182,11 @@ impl CursorSection {
             if let Some(meta) = self.read_shape_into(seq, dst) {
                 return Some((seq, meta));
             }
-            std::hint::spin_loop();
+            if attempt < 4 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
         }
         None
     }

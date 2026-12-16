@@ -579,6 +579,7 @@ impl Core {
                 want_position,
                 "WebRTC client-drawn cursor"
             );
+            self.session.wake_recovery();
             if !active {
                 self.cursor_images.clear();
                 self.last_cursor_shape = None;
@@ -944,7 +945,9 @@ impl Core {
 
     /// Release everything and report. Safe to call twice.
     fn finish(&mut self, now: Instant) {
-        self.session.client_cursor.end(WEBRTC_CURSOR_OWNER);
+        if self.session.client_cursor.end(WEBRTC_CURSOR_OWNER) {
+            self.session.wake_recovery();
+        }
         let actions = self.pads.close();
         self.actions(actions, now);
         let guests: Vec<u64> = self.guests.keys().copied().collect();

@@ -441,6 +441,23 @@ fn send_loss_recovery_forces_a_keyframe_without_counting_a_client_request() {
         assert_eq!(session.info()["send_loss_recoveries"], 1);
     }
 }
+
+#[test]
+fn wake_recovery_notifies_registered_video_waker_for_cursor_toggles() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering as AtomicOrdering},
+    };
+
+    let session = Session::new(launch("cursor-wake", Role::Stream), Negotiated::default());
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let seen = wakes.clone();
+    *session.recovery_wake.lock().unwrap() = Some(Box::new(move || {
+        seen.fetch_add(1, AtomicOrdering::SeqCst);
+    }));
+    session.wake_recovery();
+    assert_eq!(wakes.load(AtomicOrdering::SeqCst), 1);
+}
 #[test]
 fn inter_frame_recovery_keeps_invalidation_ranges_and_idr_fallback() {
     for codec in 0..=2 {

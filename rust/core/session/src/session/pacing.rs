@@ -130,7 +130,10 @@ impl<P, A> Session<P, A> {
             tracing::trace!(bytes = payload.len(), "long-term reference ack ignored");
         }
     }
-    fn wake_recovery(&self) {
+    /// Wakes a video loop parked on a static desktop so pending keyframe, invalidation,
+    /// or client-cursor transitions take effect immediately instead of waiting for the
+    /// next capture or static repeat.
+    pub fn wake_recovery(&self) {
         if let Some(wake) = self.recovery_wake.lock().unwrap().as_ref() {
             wake();
         }
