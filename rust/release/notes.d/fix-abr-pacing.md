@@ -1,4 +1,0 @@
-- Wired streams that lost frames in a previous session now slow packet bursts again when fresh losses confirm the problem, and an isolated repaired packet during a recovery probe no longer pins wired pacing permanently.
-- Switching networks clears old link hints and prevents delayed loss reports from cutting the new connection’s bitrate.
-- Adaptive bitrate recovers after a stable path latency shift, softens brief concentrated packet-loss bursts, and recovers wireless pacing faster once delivery stays clean.
-- Error correction now counts distinct lost frames, excludes frames the host stopped sending, and follows frame rate changes. Pacing and recovery frame budgets account for packet headers and parity.
