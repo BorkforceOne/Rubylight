@@ -5,7 +5,7 @@
 
 Rubylight is a free, open-source **host** for streaming games and the Windows desktop. Install it on your gaming PC. Use [Nightjar](#nightjar-the-client-built-alongside-it), [Moonlight](https://moonlight-stream.org) or a [compatible client](#works-with-the-client-you-already-have) on your phone, handheld, TV or computer.
 
-You need Windows 10 or 11 x64 and a Radeon AMF or NVIDIA NVENC encoder. Intel Quick Sync is experimental in development builds. [Check your hardware](#requirements)
+You need Windows 10 or 11 x64 and a Radeon AMF or NVIDIA NVENC encoder; [Intel Quick Sync](docs/quick-sync.md) codec detection is also included for Intel GPUs. [Check your hardware](#requirements)
 
 ## Get started in three steps
 
@@ -31,18 +31,20 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 | --- | --- |
 | **Home** | Check readiness, see who's streaming and open [Stream details](#a-console-that-explains-itself) to investigate slow frames. |
 | **Games** | [Import a library](#every-launcher-one-library), add an app or [override settings for one game](#set-up-for-each-game-and-each-device). |
-| **Workstations** | Review [isolation checks and separate device permissions](#workstations). Work streaming is unavailable in this build. |
+| **Workstations** | Check readiness, view activity and manage per-device access for [Workstation Mode](#workstations) and isolated `/work/` browser sessions. |
 | **Devices** | Pair another client and choose which [controls](#every-controller), files and PC commands it may use. |
-| **Settings** | Choose [a display](#a-display-for-every-device), change [picture and sound](#the-picture-and-sound-your-setup-can-play) or adjust the [stream preset](#engineered-for-latency-and-smoothness). |
+| **Settings** | Open **Blanket defaults** for everyday host settings, with overrides and advanced tuning tucked behind disclosures and search. |
 | **Advanced** | Open **Sessions** to review past streams or **Clips** to [save a replay or record a clip](#pause-replay-and-record). |
 
 **Ctrl+K** finds pages, settings, games and actions. [Console tour](docs/media/readme/console-tour.mp4) · [Play together](#play-together) · [Connect away from home](#play-anywhere--run-the-pc-from-the-couch) · [All features](docs/features.md)
 
 ### Workstations
 
-**Work streaming is unavailable in this build.** Open [**Workstations**](docs/everyday-use.md#workstations) in the main navigation to review Windows isolation checks, set resource preferences and save access for individual devices. Every device starts without Work access, including devices allowed to play or manage games. Saving permissions cannot start a session.
+On **Windows Pro and Enterprise**, **Workstation Mode** streams isolated Windows desktop applications over dedicated mutual TLS 1.3 (`rubylight-work/1`) while someone else uses or plays at the PC. Provision it locally with `workstation-windows.json` in the host config directory and your list of approved applications. Sessions support pinned keyboard and pointer input, bidirectional clipboard, detach/resume across generations and immediate emergency disconnect.
 
-**Desktop** streams the PC's current Windows session. If someone needs to keep using that desktop, read the [background game limits](docs/nucleus-coop.md#background-streams) first. The default **Workstation** mode leaves the game closed while isolation is unverified. For supported games you can explicitly select **Co-op helper** and save. This requires a separate installation and a controller.
+Open **Workstations** in the main navigation to check readiness, inspect activity, manage per-device grants and share scoped view/control through the isolated browser **`/work/`** page with immediate revocation cutoff. Every existing or newly paired device starts without Work access, including devices allowed to play or manage games. Session-isolated security key (WebAuthn) forwarding stays off on the host until physical-key isolation is verified. [Workstation Mode guide](docs/workstation-mode.md) · [Console walkthrough](docs/everyday-use.md#workstations)
+
+**Desktop** shares the PC's current Windows session. For background games, **Workstation** is the default mode and leaves the game closed if isolation checks fail. For supported games you can explicitly select **Co-op helper** and save; see [background game limits](docs/nucleus-coop.md#background-streams).
 
 ## A closer look
 
@@ -52,7 +54,7 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 *Development preview with a sample game and simulated readings. The illustration uses library artwork.*
 
-**Home** shows the game, the connected device and how the stream is doing. Select the health row to open **Stream details** for frame rate, bitrate and a breakdown of the time the PC spends on each frame. If a stream stutters, choose **Copy diagnostics** while it happens. **Sessions** keeps a history and **Help** can prepare a support bundle. [Everyday use](docs/everyday-use.md) · [Repair a missing driver](docs/troubleshooting.md#a-driver-is-missing-or-out-of-date)
+**Home** shows the game, the connected device and how the stream is doing, using unified opaque studio surfaces and reduced-motion-aware transitions across Home, Games, Workstations, Devices and Settings. Select the health row to open **Stream details** for frame rate, bitrate and a breakdown of the time the PC spends on each frame. If a stream stutters, choose **Copy diagnostics** while it happens. **Sessions** keeps a history and **Help** can prepare a support bundle. [Everyday use](docs/everyday-use.md) · [Repair a missing driver](docs/troubleshooting.md#a-driver-is-missing-or-out-of-date)
 
 ### Every launcher, one library
 
@@ -64,7 +66,7 @@ Stream a physical monitor, a game window or a virtual display that matches the c
 
 ### Set up for each game and each device
 
-Give a TV and a handheld different settings for the same game. Open the game's page or the paired device to see which setting takes precedence. Choose **Reset to inherited** to use the parent value again. Rubylight can apply a frame limit, game configuration or graphics driver profile at launch and restore the PC's settings on exit. [Settings and overrides](docs/configuration.md#settings-for-one-app-or-device)
+**Settings** opens directly on **Blanket defaults** — eight everyday host settings that apply everywhere unless overridden — with per-game, per-device and ROM overrides plus advanced encoder tuning neatly separated behind disclosures and instant search. Give a TV and a handheld different settings for the same game, open the game's page or the paired device to see which setting takes precedence, and choose **Reset to inherited** to use the parent value again. Rubylight can apply a frame limit, game configuration or graphics driver profile at launch and restore the PC's settings on exit. [Settings and overrides](docs/configuration.md#settings-for-one-app-or-device)
 
 ### The picture and sound your setup can play
 
@@ -108,7 +110,7 @@ Rubylight speaks the Moonlight protocol and preserves its protocol version, so u
 | --- | --- | --- |
 | [Moonlight](https://moonlight-stream.org) | Windows, macOS, Linux, Android, iOS, Apple TV, and community ports such as Xbox | H.264, HEVC and AV1 in SDR or HDR where the device supports them |
 | [Artemis](https://github.com/ClassicOldSong/moonlight-android) | Android | Virtual displays matched to the device |
-| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, macOS, iOS, iPadOS, Apple TV and webOS | Features vary by platform and include Frame Warp 2, Real VRR, locally drawn cursor, Host Hub Sync, Couch Party Audio, PyroWave and packed 4:4:4, QR pairing, full game library, Quick Suspend and Instant replay, Radeon &amp; NVIDIA driver toggles, device-chosen error correction and pacing |
+| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, macOS, iOS, iPadOS, Apple TV and webOS | Features vary by platform and include Workstation Mode, Blanket defaults, Frame Warp 2, Real VRR, locally drawn cursor, Host Hub Sync, Couch Party Audio, PyroWave and packed 4:4:4, QR pairing, full game library, Quick Suspend and Instant replay, Radeon &amp; NVIDIA driver toggles, device-chosen error correction and pacing |
 | [Nonary's Moonlight](https://github.com/Nonary/moonlight-qt) | Desktop (a Moonlight-Qt fork) | PyroWave |
 | Browsers and Samsung Tizen TVs | WebRTC | H.264, HEVC and AV1 with HDR, surround sound, gamepads, locally drawn cursor and adaptive bitrate, paired with a PIN ([WebRTC](docs/webrtc.md)) |
 
@@ -116,9 +118,9 @@ Rubylight speaks the Moonlight protocol and preserves its protocol version, so u
 
 | | Requirement |
 | --- | --- |
-| **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. |
+| **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
-| **Intel** | Experimental [Quick Sync](docs/quick-sync.md) requires an Intel GPU with hardware video encoding and the Intel graphics driver. See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
+| **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
 | **Network** | Use a local network, a private VPN or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have). |
 
@@ -129,6 +131,7 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 | Topic | Document |
 | --- | --- |
 | Installing, pairing and the first stream | [Getting started](docs/getting-started.md) |
+| Streaming isolated Windows apps | [Workstation Mode](docs/workstation-mode.md) |
 | Displays, HDR, codecs, audio, controllers, per-game settings and every configuration key | [Configuration](docs/configuration.md) |
 | Pairing, picture, colour, smoothness and update problems | [Troubleshooting](docs/troubleshooting.md) |
 | The complete feature set | [Features](docs/features.md) |
@@ -185,7 +188,7 @@ Report problems in [GitHub issues](https://github.com/RamazanKara/Rubylight/issu
 
 ## Project status
 
-- Rubylight is developed on `main` for AMD Radeon GPUs with AMF, NVIDIA GPUs with NVENC and experimental Intel Quick Sync in development builds. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
+- Rubylight is developed on `main` for AMD Radeon GPUs with AMF, NVIDIA GPUs with NVENC and Intel GPUs with Quick Sync codec detection. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
 - Rubylight was called **Butterpollo** until October 2026. The executable (`butterpollo.exe`), the profile folder (`%ProgramData%\Butterpollo`) and the `BUTTERPOLLO_*` environment variables keep that name, so existing installations and scripts continue to work.
 
 ## Credits and license

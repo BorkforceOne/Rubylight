@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Hardware matrix](hardware-matrix.md)
 
-**Experimental in development builds.** The host probes each codec on the selected Intel GPU. See the [hardware matrix](hardware-matrix.md) for validation status.
+The host probes each codec on the selected Intel GPU. See the [hardware matrix](hardware-matrix.md) for validation status.
 
 ## Choose a GPU
 

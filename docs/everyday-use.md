@@ -12,9 +12,9 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 | --- | --- |
 | **Home** | See what is running, the active device and stream health. Open **Stream details** for graphs and timing. Check warnings, paused games, co-op seats and guest requests here. |
 | **Games** | Add games from launchers or folders, manage covers and set options for individual games. |
-| **Workstations** | Review [isolation checks and separate Work permissions](#workstations). Work streaming is unavailable in this build. |
+| **Workstations** | Configure [Workstation Mode](workstation-mode.md) readiness, per-device permissions, active sessions, profiles, and emergency disconnect. |
 | **Devices** | Pair a device and choose its gaming permissions and stream settings. |
-| **Settings** | The few settings most people change: **This PC**, **Picture**, **Sound & controls** and **Games**. |
+| **Settings** | Opens on **Blanket host defaults** — eight everyday controls across five groups, with overrides and advanced tuning tucked behind disclosures. |
 | **Advanced → All settings** | Every setting, in six tabs with search; non-essential and automatic-by-default groups start folded in place while customized groups stay expanded. **Show config keys** shows the key each guide names. |
 | **Advanced → Sessions** | What streams now and the streams that ended, with why each ended. |
 | **Advanced → Clips** | Instant replays and recordings saved on this PC, with the live replay and recording controls while a device streams ([Stream DVR and clips](configuration.md#stream-dvr-and-clips)). |
@@ -78,7 +78,7 @@ Each device can also have its own stream preset, display layout, controller type
 
 ## Workstations
 
-**Work streaming is unavailable in this build.** Rubylight cannot yet verify that the display, audio and input stay separate from the local desktop. The ordinary **Desktop** stream shares the current Windows session.
+On Windows Pro and Enterprise, **Workstation Mode** streams locally approved desktop apps inside an isolated background Windows child session over dedicated mutual TLS 1.3 while someone else uses or plays at the PC. See the [Workstation Mode guide](workstation-mode.md) for `workstation-windows.json` setup and prerequisites. Until enabled locally and verified, Work streaming stays off and the ordinary **Desktop** stream shares the current Windows session.
 
 Open **Workstations** in the main navigation to review the PC and prepare access. Pairing a device gives it no Work permissions. This also applies to the first device, **Everything** and **Host control**.
 
