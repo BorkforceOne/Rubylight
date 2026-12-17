@@ -18,10 +18,10 @@ You need Windows 10 or 11 x64 and a Radeon AMF or NVIDIA NVENC encoder. Intel Qu
 <details>
 <summary>Installer and portable package names</summary>
 
-Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v7.9.6) page becomes available on publication.
+Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.0.0) page becomes available on publication.
 
-- `rubylight-setup-7.9.6.exe` installs the Windows service and drivers.
-- `rubylight-7.9.6-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
+- `rubylight-setup-8.0.0.exe` installs the Windows service and drivers.
+- `rubylight-8.0.0-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
 
 </details>
 

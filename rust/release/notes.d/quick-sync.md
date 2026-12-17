@@ -1,1 +1,0 @@
-- **Intel Quick Sync.** Rubylight now checks which codecs your Intel graphics driver can encode. On a PC with multiple GPUs, choose the Intel graphics card to use it. Automatic selection keeps the existing AMD or NVIDIA preference.

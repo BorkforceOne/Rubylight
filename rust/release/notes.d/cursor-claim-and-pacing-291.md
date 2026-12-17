@@ -1,1 +1,0 @@
-- **Cursor updates in capped games (#291).** On displays running at least twice the stream rate, On arrival pacing now gives a game frame one extra refresh to arrive before sending the cursor on its own. This prevents a cursor update from delaying the next several frames when the game misses a refresh.
