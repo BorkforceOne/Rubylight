@@ -480,7 +480,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                    conclusion='failure', html_url='https://example.org/run')
         mac = dict(id=7, name='desktop-macos-universal', conclusion='cancelled',
                    runner_name='', steps=[], labels=['macos-26'])
-        ios = dict(mac, id=8, name='ios', labels=['macos-15'])
+        ios = dict(mac, id=8, name='ios', labels=['xcode-27'])
         message = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 
         def replay(*jobs, annotation=message, release='skipped', stale=False, latest=42, **changes):
@@ -655,6 +655,20 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                     self.assertIn('ios-native/appletvos-*/prefix', step['with']['path'])
                 if step.get('uses', '').startswith('actions/cache/save@'):
                     self.assertIn("github.ref == 'refs/heads/main'", step['if'])
+
+    def test_ios_jobs_use_xcode_27_and_keep_ios_16_deployment_target(self):
+        for path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml'):
+            workflow = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))
+            for name in ('ios-device', 'ios-simulator', 'tvos'):
+                job = workflow['jobs'][name]
+                self.assertEqual(job['runs-on'], 'xcode-27', f'{path}: {name}')
+                if name != 'tvos':
+                    self.assertEqual(job['env']['IPHONEOS_DEPLOYMENT_TARGET'], '16.0', f'{path}: {name}')
+                    self.assertIn('xcode-27', job['name'], f'{path}: {name}')
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        ios_job = release['jobs']['ios']
+        self.assertEqual(ios_job['runs-on'], 'xcode-27')
+        self.assertEqual(ios_job['env']['IPHONEOS_DEPLOYMENT_TARGET'], '16.0')
 
     def test_release_workflow_builds_verifies_and_publishes_ios_ipa(self):
         release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
