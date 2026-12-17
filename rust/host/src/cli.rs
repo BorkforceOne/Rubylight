@@ -116,6 +116,15 @@ pub struct Args {
 
 pub fn run() -> Result<()> {
     butterpollo_win_graphics::capture::enable_dpi_awareness();
+    butterpollo_win_io::workstation::webauthn::set_companion(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/workstation_dvc.dll"
+    )));
+    if let Some(result) = butterpollo_win_io::workstation::supervisor::run_helper(
+        butterpollo_stream::workstation::WindowOffers::default(),
+    ) {
+        return result;
+    }
     let args = Args::parse();
     if args.crash_reporter {
         return butterpollo_win_io::crash::reporter();

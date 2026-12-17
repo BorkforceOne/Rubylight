@@ -1,4 +1,4 @@
-//! Fake-driver tests for NVENC VBR, spatial AQ, frame budget guard, split encoding,
+//! Fake-driver tests for NVENC CBR, spatial AQ, frame budget guard, split encoding,
 //! codec listing, HLG/PQ transfer signaling, packed/native 4:4:4, and throughput caps.
 
 use super::*;
@@ -10,8 +10,11 @@ fn cbr_keeps_target_and_max_bitrate_matched_on_bitrate_changes() -> Result<()> {
         codec: 2,
         ..Default::default()
     };
-    let mut encoder = session_with(&stream, ApiVersion(13, 0), "")?;
-    assert_eq!(encoder.rate_control, RateControl::Cbr);
+    let mut encoder = session_with(
+        &stream,
+        ApiVersion(13, 0),
+        "nvenc_rate_control = vbr\nnvenc_target_quality = 22\nnvenc_peak_bitrate_ratio = 2\n",
+    )?;
     let (_, config) = initialized();
     assert_eq!(
         config.rcParams.rateControlMode,
@@ -22,6 +25,10 @@ fn cbr_keeps_target_and_max_bitrate_matched_on_bitrate_changes() -> Result<()> {
     encoder.bitrate(40000)?;
     state(|d| {
         let (_, config) = d.reconfigured.as_ref().unwrap();
+        assert_eq!(
+            config.rcParams.rateControlMode,
+            _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_CBR
+        );
         assert_eq!(config.rcParams.averageBitRate, 40_000_000);
         assert_eq!(config.rcParams.maxBitRate, 40_000_000);
     });

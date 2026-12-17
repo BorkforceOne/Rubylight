@@ -17,9 +17,7 @@
 
 use super::{MIN_VBV_BITS, Session};
 use anyhow::{Result, bail};
-use butterpollo_media_policy::nvenc::{
-    Budget, RateControl, Tuning, effective_multipass, temporal_aq_allowed,
-};
+use butterpollo_media_policy::nvenc::{Budget, Tuning, effective_multipass, temporal_aq_allowed};
 use butterpollo_win_abi::nvenc::*;
 
 /// Ultra-low-latency tuning info (`nvEncodeAPI.h:2210`).
@@ -54,7 +52,6 @@ pub(super) fn clamp_vbv_bits(bytes: u64, ceiling: u32) -> u32 {
 /// Summary of the rate-control decisions written into `NV_ENC_CONFIG`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AppliedRateControl {
-    pub(super) rate_control: RateControl,
     pub(super) multipass: u32,
     pub(super) temporal_aq: bool,
     pub(super) vbv_ceiling: u32,
@@ -82,20 +79,6 @@ pub(super) fn configure_rate_control(
             "NVENC custom VBV unavailable; the driver controls buffering and may increase latency. Update the NVIDIA driver"
         );
     }
-    let vbr_supported = session
-        .cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORTED_RATECONTROL_MODES)
-        .unwrap_or(0)
-        & _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_VBR as i32
-        != 0;
-    session.rate_control = match tuning.rate_control {
-        RateControl::Vbr { .. } if !vbr_supported => {
-            tracing::warn!(
-                "NVENC VBR rate control unavailable on this GPU; encoding at a constant bitrate. Update the NVIDIA driver or set nvenc_rate_control to cbr"
-            );
-            RateControl::Cbr
-        }
-        chosen => chosen,
-    };
 
     let multipass = effective_multipass(tuning.multipass, tuning.frame_budget_guard, budget);
     if multipass != tuning.multipass {
@@ -108,19 +91,12 @@ pub(super) fn configure_rate_control(
         );
     }
 
-    let rate_control = session.rate_control;
     let frame_interval_p = session.config.frameIntervalP;
     let rc = &mut session.config.rcParams;
     rc.version = session.api.structure(1, false);
     rc.averageBitRate = session.stream.bitrate_kbps * 1000;
-    rc.maxBitRate = rate_control.max_bitrate(rc.averageBitRate);
-    match rate_control {
-        RateControl::Cbr => rc.rateControlMode = _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_CBR,
-        RateControl::Vbr { target_quality, .. } => {
-            rc.rateControlMode = _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_VBR;
-            rc.targetQuality = target_quality;
-        }
-    }
+    rc.maxBitRate = rc.averageBitRate;
+    rc.rateControlMode = _NV_ENC_PARAMS_RC_MODE_NV_ENC_PARAMS_RC_CBR;
     rc.set_zeroReorderDelay(1);
     rc.set_enableLookahead(0);
     rc.lookaheadDepth = 0;
@@ -163,7 +139,6 @@ pub(super) fn configure_rate_control(
     }
 
     AppliedRateControl {
-        rate_control,
         multipass,
         temporal_aq,
         vbv_ceiling: session.vbv_ceiling,
@@ -173,15 +148,10 @@ pub(super) fn configure_rate_control(
 /// Update rate-control fields in `config` for a bitrate/VBV reconfigure while
 /// preserving single-frame low-latency invariants (`vbvInitialDelay ==
 /// vbvBufferSize`, `lowDelayKeyFrameScale == 1`, zero lookahead, zero reorder).
-pub(super) fn apply_rc_reconfigure(
-    config: &mut NV_ENC_CONFIG,
-    rate_control: RateControl,
-    bitrate: u32,
-    vbv: u32,
-) {
+pub(super) fn apply_rc_reconfigure(config: &mut NV_ENC_CONFIG, bitrate: u32, vbv: u32) {
     let rc = &mut config.rcParams;
     rc.averageBitRate = bitrate;
-    rc.maxBitRate = rate_control.max_bitrate(bitrate);
+    rc.maxBitRate = bitrate;
     rc.vbvBufferSize = vbv;
     if vbv > 0 {
         rc.vbvInitialDelay = vbv;

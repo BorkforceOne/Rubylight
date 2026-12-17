@@ -629,6 +629,7 @@ impl Host {
         let session = crate::session_control::Control::new(&directory);
         let session_history = crate::session_history::History::load(&directory);
         let hub = crate::hub_store::HubStore::load(&directory, &warnings);
+        let work_access = butterpollo_session::workstation::access::AccessStore::new(&directory);
         if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
             tracing::warn!(%error, "party-audio startup speaker recovery failed");
         }
@@ -759,6 +760,10 @@ impl Host {
             session: Mutex::new(session),
             session_history,
             hub,
+            work_access,
+            workspaces: Default::default(),
+            work_runtime: Default::default(),
+            background_games: Default::default(),
             party_audio: Arc::new(crate::stream::party_audio::PartyHub::new()),
             confirmations: Mutex::new(Default::default()),
             app_audio: Mutex::new(None),

@@ -85,6 +85,11 @@ name = "webrtc_tone"
 path = "src/webrtc_tone.rs"
 test = false
 
+[[bin]]
+name = "workstation_probe"
+path = "src/workstation.rs"
+test = true
+
 [dependencies]
 anyhow.workspace = true
 butterpollo-crypto = { path = "../core/crypto" }
@@ -99,9 +104,11 @@ socket2 = "0.6"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [target.'cfg(windows)'.dependencies]
+butterpollo-session = { path = "../core/session" }
 butterpollo-win-display = { path = "../windows/display" }
 butterpollo-win-graphics = { path = "../windows/graphics" }
 butterpollo-win-io = { path = "../windows/io" }
+windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
     "Foundation",
     "Graphics_Capture",
@@ -118,7 +125,10 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Media_Multimedia",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
@@ -126,9 +136,16 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
     "Win32_System_Performance",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WindowsProgramming",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
@@ -139,6 +156,15 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Input_Pointer",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rubylight-wire = { path = "../../client/protocol/wire" }
+tempfile = "3.23"
+butterpollo-session = { path = "../core/session" }
+nightjar-core = { path = "../../client/protocol/client" }
+nightjar-policy = { path = "../../client/protocol/policy" }
 
 [build-dependencies]
 embed-resource = "3.0.12"

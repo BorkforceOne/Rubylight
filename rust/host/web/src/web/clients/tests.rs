@@ -674,6 +674,7 @@ fn the_console_pin_carries_the_chosen_access_to_moonlight_requests_only() {
         f.host.pins.lock().unwrap().insert(
             id.into(),
             butterpollo_stream::state::PendingPin {
+                request_id: uuid::Uuid::new_v4(),
                 name: id.into(),
                 certificate: certificate.into(),
                 address: [192, 168, 4, 20].into(),

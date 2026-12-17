@@ -80,3 +80,4 @@ pub mod web_sessions;
 pub mod webhooks;
 pub mod webrtc_bridge;
 pub mod win_bridge;
+pub mod workstation;

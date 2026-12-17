@@ -982,6 +982,8 @@ class Signing(unittest.TestCase):
         # A default build number lost to an installed development build: the
         # packaged driver carries the release version.
         self.assertIn("'build-package.ps1') -Version $driverVersion", build)
+        for folder, driver in (('displayDriver', 'vdisplay'), ('gamepadDriver', 'vgamepad')):
+            self.assertIn(fr'Assert-DriverVersion "${folder}\rubylight_{driver}.inf" $driverVersion', build)
         script = r'drivers\\rubylight-display\\install-local.ps1'
         self.assertIn(f'"{script}"', install)
         # The service sets the driver up again only when it is missing
@@ -1070,6 +1072,55 @@ class Signing(unittest.TestCase):
         self.assertNotIn('$UMDFCOINSTALLERVERSION$', inx)
         get_device = re.search(r'(?s)function Get-Device \{(.*?)\n\}', installer)[1]
         self.assertNotIn('-Class System', get_device)
+
+
+@unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7')
+class DriverPackageVersion(unittest.TestCase):
+    def test_driver_version_survives_a_cold_or_warm_header_cache(self):
+        # Exercise the actual environment handoff, without downloading a kit,
+        # loading a driver or entering a Visual Studio developer shell.
+        env = (ROOT / 'rust/drivers/rubylight-vdisplay/driver-env.ps1').read_text(encoding='utf-8')
+        handoff = env[env.index('Remove-Item Env:CARGO_TARGET_DIR'):]
+        build = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        start = build.index('function Assert-DriverVersion')
+        guard = build[start:build.index('\n}\n', start) + 3]
+        with tempfile.TemporaryDirectory() as work:
+            path = pathlib.Path(work)
+            (path / 'driver-env.ps1').write_text(handoff, encoding='utf-8')
+            (path / 'fetch-iddcx.ps1').write_text(r"""
+                $iddcxRoot = Join-Path $PSScriptRoot 'headers'
+                if (!(Test-Path $iddcxRoot)) {
+                    $version = '10.0.28000.2526'
+                    $package = 'kit'
+                    New-Item -ItemType Directory -Path $iddcxRoot | Out-Null
+                }
+            """, encoding='utf-8')
+            (path / 'verify.ps1').write_text(guard + r"""
+                $ErrorActionPreference = 'Stop'
+                foreach ($phase in 'cold', 'warm') {
+                    $Version = '7.9.5.8405'
+                    $package = 'display'
+                    . ./driver-env.ps1
+                    if ($Version -ne '7.9.5.8405' -or $package -ne 'display' -or
+                        $env:RLVD_IDDCX_ROOT -ne (Join-Path $PSScriptRoot 'headers')) {
+                        throw "driver version changed during $phase fetch"
+                    }
+                }
+                $good = "DriverVer = 12/17/2026,$Version"
+                $good | Set-Content driver.inf -Encoding Unicode
+                Assert-DriverVersion ./driver.inf $Version
+                foreach ($bad in 'DriverVer=12/17/2026,10.0.28000.2526', "$good.1", "$good`n$good", 'DriverVer=', '[Version]') {
+                    $bad | Set-Content driver.inf
+                    try { Assert-DriverVersion ./driver.inf $Version }
+                    catch {
+                        if ($_.Exception.Message -like 'Expected DriverVer *') { continue }
+                        throw
+                    }
+                    throw 'wrong or ambiguous version accepted'
+                }
+            """, encoding='utf-8')
+            subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', 'verify.ps1'],
+                           cwd=work, check=True, timeout=30)
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
@@ -2088,7 +2139,10 @@ try { throw 'synthetic check failure' } finally { Lock-Release $CheckRunLock $wr
                 'virtual_display': codec == 'pyrowave-hdr-444',
             }), encoding='utf-8')
         (work / 'protocol').mkdir()
-        (work / 'protocol' / 'result.json').write_text(json.dumps({'passed': True, 'checks': []}), encoding='utf-8')
+        (work / 'protocol' / 'result.json').write_text(json.dumps({'passed': True, 'checks': {
+            'pairing after an abandoned attempt': True, 're-pairing keeps one renamed entry': True,
+            'odd size launch accepted': True, '/launch on the Resume tile replies gamesession': True,
+        }}), encoding='utf-8')
         (work / 'elevated').mkdir()
         (work / 'elevated' / 'installed.json').write_text(json.dumps({
             'setup': 'rubylight-rc-setup-6.4.1-rc.5.exe --quiet over the running host',

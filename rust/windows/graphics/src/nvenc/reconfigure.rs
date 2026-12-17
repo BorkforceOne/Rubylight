@@ -328,7 +328,7 @@ impl Session {
         }
         let _guard = self.guard()?;
         let mut config = Box::new(*self.config);
-        rate_control::apply_rc_reconfigure(&mut config, self.rate_control, bitrate, vbv);
+        rate_control::apply_rc_reconfigure(&mut config, bitrate, vbv);
         self.apply(config, reset, false, operation)
     }
     /// Hand the driver `config` in place of the session's. `reset` resets

@@ -1,6 +1,44 @@
 import json, pathlib, subprocess, sys, tempfile, unittest
 from unittest.mock import patch
 from e2e_result import active_clients, completed_motion_log, evaluate, host_frames, not_in_front, strip_behind
+from e2e_result import LAUNCH_CHECKS, PAIRING_CHECKS, WORKSTATION_CHECKS, protocol_passed, release_protocol_passed
+
+
+class ProtocolResults(unittest.TestCase):
+    def test_partial_or_aborted_checks_cannot_pass(self):
+        complete = dict.fromkeys(PAIRING_CHECKS | LAUNCH_CHECKS | WORKSTATION_CHECKS, True)
+        self.assertTrue(protocol_passed(complete, completed=True, workstations=True))
+        self.assertFalse(protocol_passed(complete, completed=False, workstations=True))
+        for case in complete:
+            missing = complete.copy()
+            del missing[case]
+            self.assertFalse(protocol_passed(missing, completed=True, workstations=True), case)
+            for value in (False, 1, 'true', None):
+                missing[case] = value
+                self.assertFalse(protocol_passed(missing, completed=True, workstations=True), case)
+
+    def test_pairing_only_is_useful_on_its_own_and_never_qualifies_as_release_evidence(self):
+        checks = dict.fromkeys(PAIRING_CHECKS | WORKSTATION_CHECKS, True)
+        self.assertFalse(protocol_passed(checks, completed=True, workstations=True, pairing_only=True))
+        checks['paired client can read the app list'] = True
+        self.assertTrue(protocol_passed(checks, completed=True, workstations=True, pairing_only=True))
+        record = dict(passed=True, checks=checks, host_sha256='abc', pairing_only=True)
+        self.assertFalse(release_protocol_passed(record, '8.0.0', 'abc'))
+        checks.update(dict.fromkeys(LAUNCH_CHECKS, True))
+        self.assertFalse(release_protocol_passed(record, '8.0.0', 'abc'))
+
+    def test_checks_follow_the_release_version_and_exact_host(self):
+        legacy = dict(passed=True, checks=dict.fromkeys(PAIRING_CHECKS | LAUNCH_CHECKS, True))
+        self.assertTrue(release_protocol_passed(legacy, '7.9.5', 'abc'))
+        self.assertFalse(release_protocol_passed(legacy, '8.0.0', 'abc'))
+        current = dict(legacy, checks=legacy['checks'].copy(), pairing_only=False, host_sha256='abc')
+        self.assertFalse(release_protocol_passed(current, '8.0.0', 'abc'))
+        current['checks'].update(dict.fromkeys(WORKSTATION_CHECKS, True))
+        self.assertTrue(release_protocol_passed(current, '8.0.0-rc.1', 'abc'))
+        self.assertFalse(release_protocol_passed(current, '8.0.0', 'different'))
+        self.assertFalse(release_protocol_passed(dict(current, passed=False), '8.0.0', 'abc'))
+        del current['host_sha256']
+        self.assertFalse(release_protocol_passed(current, '8.0.0', 'abc'))
 
 
 GOOD = '''RESULT frames=1800 decoded_frames=1800 audio_packets=6000 failures=0
@@ -130,7 +168,8 @@ class ReleaseMeasurements(unittest.TestCase):
             (package / 'butterpollo.exe').write_bytes(b'host')
             protocol = work / 'protocol'
             protocol.mkdir(parents=True)
-            (protocol / 'result.json').write_text(json.dumps(dict(passed=True, checks=[])))
+            checks = dict.fromkeys(PAIRING_CHECKS | LAUNCH_CHECKS, True)
+            (protocol / 'result.json').write_text(json.dumps(dict(passed=True, checks=checks)))
             cases = [('h264', False, 0), ('hevc', False, 0), ('av1', False, 0), ('hevc', True, 0),
                      ('hevc', False, 16), ('pyrowave', False, 0), ('pyrowave-hdr-444', False, 0)]
             for codec, vrr, recovery in cases:
@@ -152,7 +191,7 @@ class ReleaseMeasurements(unittest.TestCase):
                     case=name, codec='hevc', mode='2560x1440x120', vrr=False, passed=True,
                     skipped='the display refreshes at 60 Hz, below the requested 120 FPS')))
             fast = work / 'e2e-hevc-120'
-            command = [sys.executable, str(pathlib.Path(__file__).with_name('validation.py')), '--version', 'test',
+            command = [sys.executable, str(pathlib.Path(__file__).with_name('validation.py')), '--version', '7.9.5',
                        '--package', str(package), '--work', str(work), '--out', str(root / 'VALIDATION.json')]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)

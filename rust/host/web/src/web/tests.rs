@@ -769,7 +769,8 @@ async fn api_tokens_cannot_enroll_devices() {
     }
     // The catalogue still lists the scopes, flagged session-only for the console.
     assert!(tokens::SESSION_ONLY.contains(&"/api/pin"));
-    assert_eq!(tokens::SESSION_ONLY.len(), 3);
+    assert!(tokens::SESSION_ONLY.contains(&"/api/clients/pending/deny"));
+    assert_eq!(tokens::SESSION_ONLY.len(), 4);
 }
 
 mod regressions;

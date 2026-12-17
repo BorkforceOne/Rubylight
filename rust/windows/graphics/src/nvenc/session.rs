@@ -137,7 +137,6 @@ impl Session {
             retained: 1,
             invalidation: false,
             dynamic_bitrate: false,
-            rate_control: RateControl::Cbr,
             budget: None,
             vbv_ceiling: 0,
             vbv_increase: 0,

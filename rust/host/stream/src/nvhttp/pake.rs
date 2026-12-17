@@ -251,81 +251,14 @@ pub(super) async fn pake_start(
             }
         }
     } else {
-        let waiting = h.pins.lock().unwrap().get(&pid).map(|p| {
-            (
-                p.certificate.clone(),
-                p.created.elapsed() < SESSION_TTL && !p.sender.is_closed(),
-            )
-        });
-        if pairing::another_device_pairing(
-            waiting.as_ref().map(|(c, a)| (c.as_str(), *a)),
-            &cert_pem,
-        ) {
-            return json_error(
-                StatusCode::CONFLICT,
-                "another device is pairing with this PC; finish or cancel that first",
-            );
-        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        let created = Instant::now();
-        {
-            let mut pins = h.pins.lock().unwrap();
-            pins.retain(|_, p| p.created.elapsed() < SESSION_TTL);
-            pins.remove(&pid);
-            if pins.len() >= MAX_SESSIONS {
-                return json_error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "pairing request limit reached",
-                );
-            }
-            if pins
-                .values()
-                .filter(|pending| pairing::is_same_peer(pending.address, peer))
-                .count()
-                >= 2
-            {
-                return json_error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "pairing request limit reached for this address",
-                );
-            }
-            pins.insert(
-                pid.clone(),
-                PendingPin {
-                    name: name.clone(),
-                    certificate: cert_pem.clone(),
-                    address: peer,
-                    created,
-                    sender,
-                },
-            );
-        }
-        struct PinGuard {
-            h: Shared,
-            id: String,
-            created: Instant,
-        }
-        impl Drop for PinGuard {
-            fn drop(&mut self) {
-                let mut pins = self.h.pins.lock().unwrap_or_else(|e| e.into_inner());
-                if pins.get(&self.id).is_none_or(|p| p.created == self.created) {
-                    pins.remove(&self.id);
-                    butterpollo_win_io::tray::pairing_request_ended(&self.id);
-                    crate::state::dismiss_pairing_popup(Some(&self.id));
-                }
-            }
-        }
-        let guard = PinGuard {
-            h: h.clone(),
-            id: pid.clone(),
-            created,
+        let pending = PendingPin::new(name.clone(), cert_pem.clone(), peer, sender);
+        let guard = match pairing::PinGuard::install(&h, &pid, pending) {
+            Ok(guard) => guard,
+            Err((status, message)) => return json_error(status, message),
         };
         tracing::info!(client = %name, %peer, "SPAKE2 pairing PIN required");
-        if pairing::may_notify_peer(peer, Instant::now()) {
-            let (title, text) = crate::state::pairing_notice(&name, peer);
-            butterpollo_win_io::tray::notify_pairing(&pid, &title, &text);
-        }
-        crate::state::maybe_show_pairing_popup(&h, &pid, &name, connection.peer);
+        guard.notify(&name, connection.peer);
         let response = tokio::time::timeout(SESSION_TTL, receiver).await;
         drop(guard);
         let Ok(Ok((pin, approved_name, permission, approver))) = response else {
@@ -767,6 +700,7 @@ mod tests {
             f.host.pins.lock().unwrap().insert(
                 format!("existing-{idx}"),
                 PendingPin {
+                    request_id: uuid::Uuid::new_v4(),
                     name: format!("Device {idx}"),
                     certificate: "cert".into(),
                     address: peer.ip(),

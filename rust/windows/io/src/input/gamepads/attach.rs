@@ -698,11 +698,10 @@ impl Gamepads {
             }
             return Ok(false);
         };
-        let gain = self.policy.dualsense_haptics_gain;
         let audio_wake = self.wake.clone();
         if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move || {
             AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
-                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, gain, audio_wake)
+                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, audio_wake)
             }))
         }) {
             self.dualsense_failed.insert(id);

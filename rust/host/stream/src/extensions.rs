@@ -202,10 +202,11 @@ const ENCODER_WRITES_HLG: bool = true;
 /// `hdr::PYROWAVE_HLG`; its conversion takes the same HLG curve from
 /// `gpu_color::constants`.
 fn hdr_formats(h: &Shared, _config: &Config) -> u8 {
+    let backend = *h.probed_encoder.lock().unwrap();
     butterpollo_media_policy::extensions::hdr_offer(
         h.codecs.load(std::sync::atomic::Ordering::Acquire),
         ENCODER_WRITES_HLG,
-        true,
+        butterpollo_media_policy::encoder_policy::writes_dolby_vision(backend),
     )
 }
 

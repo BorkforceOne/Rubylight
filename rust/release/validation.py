@@ -5,6 +5,7 @@ usage: validation.py --version V --package DIR --work DIR --out FILE [--scope TE
                      [--real-client FILE] [--installed] [--skipped CASE ...]
 """
 import argparse, datetime, hashlib, json, pathlib, re
+from e2e_result import release_protocol_passed
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--version', required=True)
@@ -52,9 +53,9 @@ for failed in (json.loads(p.read_text()) for p in results if p.parent.name.endsw
     if match is not None:
         match['first_attempt_failed'] = failed
 protocol = json.loads((work / 'protocol' / 'result.json').read_text())
-assert protocol['passed'], 'a protocol check failed'
-
 host_sha256 = sha(args.package / 'butterpollo.exe')
+if not release_protocol_passed(protocol, version, host_sha256):
+    raise SystemExit('Missing, failed or mismatched pairing and launch checks for the packaged host')
 virtual_cases = [s.get('case') or s['codec'] for s in streams if s.get('virtual_display')]
 capture = ('WGC captured a virtual display for ' + ', '.join(virtual_cases) + ' and the physical desktop for the other cases.'
            if virtual_cases else 'WGC captured the physical desktop without display mode or HDR changes.')

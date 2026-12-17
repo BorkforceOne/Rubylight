@@ -471,7 +471,20 @@ pub fn check_background_mode(h: &Shared, client: &Client, app_id: u32) -> Result
         [0; 16],
         0,
     );
-    validate_background_launch(h, &launch).map(|_| ())
+    if validate_background_launch(h, &launch)? {
+        use butterpollo_session::nucleus::mode::Mode;
+        if background_provider(h)? == Mode::Workstation {
+            crate::workstation::games::checked(h, &launch)
+                .map_err(|why| LaunchFailure(503, why))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn background_provider(h: &Shared) -> Result<butterpollo_session::nucleus::mode::Mode> {
+    use butterpollo_session::nucleus::mode;
+    let config = h.config.read().unwrap();
+    mode::parse(config.get(mode::KEY, "")).map_err(|_| LaunchFailure(400, mode::INVALID).into())
 }
 pub fn validate_background_launch(h: &Shared, launch: &Launch) -> Result<bool> {
     if launch.role != Role::Stream {

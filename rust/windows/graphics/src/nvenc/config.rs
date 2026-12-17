@@ -1,7 +1,7 @@
 //! NVENC session configuration: codec profiles, native 4:4:4 capability checks,
 //! rate control and VBV sizing, split-frame encoding, subframe readback, and CUDA IO streams.
 //!
-//! Frame budget guard, VBR rate control, fixed split-encode strips, codec check and spatial AQ
+//! Frame budget guard, fixed split-encode strips, codec check and spatial AQ
 //! follow Foundation Sunshine (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/).
 //! Native YUV 4:4:4 capability checks follow LizardByte Sunshine (LizardByte/Sunshine, GPL-3.0,
 //! commit ec2676b60bb8220a1807fc761bc2157e5e6dba63, src/nvenc/nvenc_base.cpp).
@@ -372,7 +372,7 @@ impl Session {
             api_major = self.api.0,
             api_minor = self.api.1,
             preset = budget.effective,
-            rate_control = ?applied_rc.rate_control,
+            rate_control = "Cbr",
             multipass = applied_rc.multipass,
             temporal_aq = applied_rc.temporal_aq,
             vbv_ceiling = applied_rc.vbv_ceiling,

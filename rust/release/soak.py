@@ -6,18 +6,41 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 import requests, urllib3
 from e2e_host import INSTALLED_LOG, installed_idle, prepare, receiver_environment, stage_fault_host
-from e2e_result import evaluate
+from e2e_result import capture_integrity, evaluate
 from gpu_hang import EXIT_GPU_HANG, Guard
-from soak_result import audio_windows, fault_outcome, load_limit, resource_growth, video_windows
+from soak_result import (CHURN_WARMUP, audio_timeline, churn_audio, churn_receiver, churn_video_failures,
+                         fault_outcome, load_limit, measurement_rows, normalize_gpu, resource_growth, video_windows)
 
 ROOT = pathlib.Path(__file__).resolve().parent
 PORT = 48723
 GPU_LOAD_FPS = 60
+RECONNECT_LIMIT_MS = 2000
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 def gpu_load_command(executable, seconds):
     return [executable, seconds + 30, 1000, GPU_LOAD_FPS, 200]
+
+
+def first_motion_ms(log, video_path, spawned_ms, end_ms, exited_ms):
+    """Match the first decoded motion stamp to the local receiver and CSV."""
+    events = re.findall(r'^FIRST_MOTION decoded_ms=([\d.]+) wire_frame=(\d+) render_frame=(\d+)\r?$', log, re.M)
+    if len(events) != 1 or end_ms is None:
+        raise ValueError('missing or ambiguous first decoded motion stamp')
+    decoded, wire, picture = events[0]
+    decoded = float(decoded)
+    # QPC is shared by the Windows receiver and this loopback driver. A stale
+    # log, a different epoch or a late teardown frame must never shorten the gap.
+    if not 0 <= spawned_ms <= decoded <= end_ms <= exited_ms:
+        raise ValueError('first motion outside the local receiver interval')
+    fields = ('wire_frame', 'render_frame', 'picture_age_ms', 'arrival_ms', 'decode_ms')
+    first = next((row for row in measurement_rows(video_path, fields)
+                  if row['render_frame'] > 0 and row['picture_age_ms'] >= 0), None)
+    if (not first or first['wire_frame'] != int(wire) or first['render_frame'] != int(picture)
+            or not spawned_ms <= first['arrival_ms'] <= decoded or not 0 <= first['picture_age_ms'] <= 3000
+            or not 0 <= first['decode_ms'] <= decoded - first['arrival_ms'] + .001):
+        raise ValueError('first decoded motion does not match the video timeline')
+    return decoded
 
 
 def hdr_skip_reason(case, display):
@@ -68,16 +91,20 @@ def wait_idle(host_pid=None, overlap_log=None):
             time.sleep(5)
 
 
-def snapshot(pid, processes_only=False):
+def snapshot(pid, processes_only=False, *, gpu_indices=None):
     command = ['pwsh', '-NoProfile', '-File', str(ROOT / 'soak_sample.ps1'), '-HostId', str(pid)]
     if processes_only:
         command.append('-ProcessesOnly')
+    elif gpu_indices is not None:
+        command.append('-GpuAdapters')
     result = subprocess.run(command,
                             capture_output=True, text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
         raise RuntimeError(result.stderr)
     state = json.loads(result.stdout)
     if not processes_only:
+        if gpu_indices is not None:
+            normalize_gpu(state, pid, gpu_indices)
         xinput = ctypes.WinDLL('xinput1_4').XInputGetState
         state['xinput_slots'] = [slot for slot in range(4) if xinput(slot, ctypes.create_string_buffer(32)) == 0]
     return state
@@ -124,6 +151,8 @@ def cases(mode, only=None):
     for index in range(52):
         rows.append(dict(name=f'churn-{index + 1:02}', codec='hevc', mode='1920x1080x60', seconds=3,
                          churn=True, resume=index % 2 == 1))
+        if rows[-1]['resume']:
+            rows[-1]['requires_launch'] = rows[-2]['name']
     for fault in ('wgc-helper', 'DXGI_ERROR_ACCESS_LOST', 'encoder failure', 'encoder failure.persistent'):
         rows.append(dict(name='fault-' + fault.replace(' ', '-'), codec='hevc', mode='1920x1080x60',
                          seconds=40 if fault.endswith('.persistent') else 20, fault=fault))
@@ -133,6 +162,26 @@ def cases(mode, only=None):
             raise ValueError('unknown soak cases: ' + ', '.join(sorted(unknown)))
         rows = [row for row in rows if row['name'] in only]
     return rows
+
+
+def session_request(client, https, endpoint, timeout, params=None):
+    # Neither a request URL with stream keys nor the server's XML belongs
+    # in the failure summary.
+    try:
+        response = client.get(https + endpoint, params=params, timeout=timeout)
+    except requests.RequestException as error:
+        raise RuntimeError(f'{endpoint} request failed ({type(error).__name__})') from None
+    if response.status_code != 200:
+        raise RuntimeError(f'{endpoint} returned HTTP {response.status_code}')
+    try:
+        reply = ET.fromstring(response.text)
+    except ET.ParseError:
+        raise RuntimeError(f'{endpoint} returned invalid XML') from None
+    code = reply.get('status_code', '')
+    if code != '200':
+        status = code if re.fullmatch(r'[0-9]{3}', code) else 'missing or invalid'
+        raise RuntimeError(f'{endpoint} failed (status {status})')
+    return reply
 
 
 def login_host(admin, web):
@@ -222,6 +271,7 @@ def main():
     host_log = run / 'config/logs/butterpollo.log'
     paired = None
     resources = []
+    gpu_indices = {}
     skipped_cases = 0
     try:
         def start_host(binary, environment, name):
@@ -270,11 +320,44 @@ def main():
             stop(pairing); stop(motion); stop(tone)
         client.cert = (str(prime / 'client.pem'), str(prime / 'client-key.pem'))
         common = dict(appid=paired['appid'], rikey=bytes(range(16)).hex(), rikeyid='123', corever='1')
-        last_disconnect = None
+
+        def record(result):
+            write(run / result['name'] / 'result.json', result)
+            report['results'].append(result)
+            write(run / 'result.json', report)
+            status = 'PASS ' if result['passed'] else 'LIMITED ' if result.get('limited') else 'FAIL '
+            print(status + result['name'] + ': ' + (result.get('limited') or '; '.join(result['failures'])), flush=True)
+
+        def cancel(result):
+            try:
+                session_request(client, https, '/cancel', timeout=10)
+            except Exception as error:
+                result['passed'] = False; result['failures'].append(f'cancel: {error}')
+
+        # A resume can only consume its own launch, even in an --only subset.
+        # Publish the disconnect time only after the launch clears teardown.
+        disconnects = {case['requires_launch']: None for case in selected if case.get('resume')}
         settled_baseline = snapshot(host.pid)
+        # The motion strip lives on the selected physical monitor. A receiver's
+        # requested size (especially after a downscale) is not its source size.
+        # Pin the initial capture request once, before the per-case config writes.
+        config = dict(line.split('=', 1) for line in (run / 'config/sunshine.conf').read_text().splitlines() if '=' in line)
+        capture = {key.strip(): value.strip() for key, value in config.items()}['capture']
+        if not capture:
+            raise ValueError('missing capture backend setting')
+        source = dict(width=display['width'], height=display['height'], refresh_hz=display['refresh_hz'],
+                      pixel='RgbaF16' if display['hdr'] else 'Bgra8')
         fault_dir = run / 'faults'
         for case in selected:
             if case.get('resume'):
+                prerequisite = case['requires_launch']
+                last_disconnect = disconnects.pop(prerequisite)
+                if last_disconnect is None:
+                    reason = 'failed' if any(r['name'] == prerequisite for r in report['results']) else 'did not run'
+                    (run / case['name']).mkdir()
+                    record(dict(case, passed=False, attempted=False,
+                                failures=[f'/resume not attempted because prerequisite {prerequisite} {reason}']))
+                    continue
                 installed_idle()
             else:
                 wait_idle(host.pid, run / 'overlap.jsonl')
@@ -309,6 +392,8 @@ def main():
                 skipped_cases += 1
                 continue
             result = dict(case, passed=False, failures=[])
+            if case.get('churn'):
+                result['attempted'] = True
             receiver = tone = motion = load = None
             samples = []
             injected_at = None
@@ -324,26 +409,26 @@ def main():
                                   BUTTERPOLLO_TEST_AUDIO_CSV=str(folder / 'audio.csv'),
                                   BUTTERPOLLO_TEST_EXPECT_HDR_CONTROL='auto')
                 if case.get('churn'):
-                    client_env['BUTTERPOLLO_TEST_WARMUP_SECONDS'] = '.5'
+                    client_env['BUTTERPOLLO_TEST_WARMUP_SECONDS'] = str(CHURN_WARMUP)
+                    client_env['BUTTERPOLLO_TEST_CHURN_AUDIO'] = '1'
                     client_env.pop('BUTTERPOLLO_TEST_AUDIO_TONE', None)
                 if case.get('churn') or case.get('load'):
                     # The evaluator keeps rate failures separate from receiver
                     # errors when the local load starves the decoding fixture.
                     client_env.pop('BUTTERPOLLO_TEST_MIN_FPS', None)
                 endpoint = '/resume' if case.get('resume') else '/launch'
-                launched = time.monotonic()
-                launch = ET.fromstring(client.get(https + endpoint, params={**common, 'mode': case['mode'],
-                    'hdrMode': '1' if '-hdr' in codec else '0', 'clientVrrRequested': '1' if case.get('vrr') else '0'}, timeout=15).text)
-                if launch.attrib.get('status_code') != '200':
-                    raise RuntimeError(f'{endpoint} failed: {ET.tostring(launch, encoding="unicode")}')
-                if case.get('resume') and last_disconnect is not None:
-                    result['reconnect_seconds'] = launched - last_disconnect
+                launched_ms = time.perf_counter() * 1000
+                launch = session_request(client, https, endpoint, timeout=15, params={**common, 'mode': case['mode'],
+                    'hdrMode': '1' if '-hdr' in codec else '0', 'clientVrrRequested': '1' if case.get('vrr') else '0'})
+                if case.get('resume'):
+                    result['resume_dispatch_seconds'] = (launched_ms - last_disconnect) / 1000
                 url = launch.findtext('sessionUrl0')
                 if not url:
                     raise RuntimeError(f'{endpoint} returned no session URL')
                 if case.get('load'):
                     load = spawn(gpu_load_command(args.gpu_load, case['seconds']), folder / 'gpu-load.log')
                 started = time.monotonic()
+                spawned_ms = time.perf_counter() * 1000
                 receiver = spawn([executable, url, codec, width, height, fps, case['seconds'],
                                   400000 if codec.startswith('pyrowave') else 20000, 4], folder / 'client.log', client_env)
                 next_sample = next_idle = 0
@@ -391,12 +476,41 @@ def main():
                         time.sleep(.25)
                     if pending is not None:
                         samples.append(dict(elapsed_seconds=time.monotonic() - started, resources=pending.result()))
-                last_disconnect = time.monotonic()
+                exited_ms = time.perf_counter() * 1000
                 text = (folder / 'client.log').read_text(errors='replace')
                 host_text = host_log.read_bytes()[log_start:].decode(errors='replace')
                 result['host_messages'] = [line for line in host_text.splitlines() if re.search(r'\b(WARN|ERROR)\b', line)]
-                result['video_windows'] = video_windows(folder / 'video.csv', fps, .5 if case.get('churn') else 3)
-                result['audio_windows'] = audio_windows(folder / 'audio.csv')
+                if not case.get('fault'):
+                    measured = evaluate(text + ('\nINTEROPERABILITY PASS\n' if receiver.returncode == 0 else ''),
+                                        receiver.returncode, codec, case['mode'], case.get('vrr', False),
+                                        tone_log=(folder / 'tone.log').read_text(errors='replace'),
+                                        host_log=host_text, requested_capture=capture, requested_source=source)
+                    if case.get('churn'):
+                        measured = churn_receiver(measured, text, fps, case['seconds'])
+                    result['receiver'] = measured
+                    result['passed'] = measured['passed']
+                    result['failures'].extend(measured['failures'])
+                    if any('ERROR' in line for line in result['host_messages']):
+                        result['passed'] = False; result['failures'].append('host logged an error')
+                if case.get('churn'):
+                    # Measure every resume from the previous receiver starting
+                    # disconnect through HTTP, RTSP and the first decoded picture.
+                    result['audio_windows'], disconnected, audio_failures = churn_audio(
+                        folder / 'audio.csv', measured, text, case['seconds'], folder / 'video.csv')
+                    result['failures'].extend(audio_failures)
+                    first = first_motion_ms(text, folder / 'video.csv', spawned_ms, disconnected, exited_ms)
+                    result['first_picture_seconds'] = (first - launched_ms) / 1000
+                    if case.get('resume'):
+                        if not last_disconnect <= launched_ms <= spawned_ms:
+                            raise ValueError('out-of-order reconnect clocks')
+                        result['reconnect_seconds'] = (first - last_disconnect) / 1000
+                        if first - last_disconnect > RECONNECT_LIMIT_MS:
+                            result['failures'].append('first motion after disconnect took longer than two seconds')
+                    result['passed'] = not result['failures']
+                else:
+                    result['audio_windows'], _ = audio_timeline(folder / 'audio.csv')
+                result['video_windows'] = video_windows(folder / 'video.csv', fps, CHURN_WARMUP if case.get('churn') else 3,
+                                                       observed_end_ms=disconnected if case.get('churn') else None)
                 if case.get('fault'):
                     if injected_at is None:
                         raise RuntimeError('receiver ended before fault injection')
@@ -404,33 +518,27 @@ def main():
                                                 result['video_windows'], fps))
                     if not result['passed']:
                         result['failures'].append(result['outcome'])
+                    # Check all opens, including recovery after an injected fault.
+                    result['capture'], capture_errors = capture_integrity(host_text, capture, source)
+                    if capture_errors:
+                        result['passed'] = False
+                        result['failures'].extend(capture_errors)
                     if case['fault'] == 'encoder failure' and not any(w['code'] == 'encoder_compute_recovery'
                             for sample in samples for s in sample.get('sessions', []) for w in s.get('warnings', [])):
                         result['passed'] = False; result['failures'].append('repeated encoder fallback was not surfaced to the console')
-                else:
-                    measured = evaluate(text + ('\nINTEROPERABILITY PASS\n' if receiver.returncode == 0 else ''),
-                                        receiver.returncode, codec, case['mode'], case.get('vrr', False),
-                                        tone_log=(folder / 'tone.log').read_text(errors='replace'))
-                    result['receiver'] = measured
-                    if case.get('churn'):
-                        result['passed'] = (receiver.returncode == 0 and (measured['decoded'] or 0) > 30
-                                            and measured['decoded'] == measured['frames'] and measured['decode_failures'] == 0
-                                            and (measured['audio_packets'] or 0) > 0 and (measured['audio_peak'] or 0) > .001)
-                        if not result['passed']:
-                            result['failures'].append('churn session did not decode moving video and audible audio')
-                    else:
-                        result['passed'] = measured['passed']
-                        result['failures'].extend(measured['failures'])
-                    if any('ERROR' in line for line in result['host_messages']):
-                        result['passed'] = False; result['failures'].append('host logged an error')
                 for channel in ('video', 'audio'):
                     if not result[channel + '_windows']:
                         result['passed'] = False
                         result['failures'].append(f'no decoded {channel} samples; check receiver and host logs')
-                for window in result['video_windows']:
-                    if not case.get('fault') and window['seconds'] >= 5 and (window['fresh_fps'] < fps * .9 or window['picture_coverage'] < .95):
-                        result['passed'] = False; result['failures'].append('a video window lost fresh pictures')
-                        break
+                if case.get('churn'):
+                    if result['video_windows'] and result['audio_windows']:
+                        result['failures'].extend(churn_video_failures(result['video_windows'], result['receiver'], fps))
+                        result['passed'] = not result['failures']
+                elif not case.get('fault'):
+                    for window in result['video_windows']:
+                        if window['seconds'] >= 5 and (window['fresh_fps'] < fps * .9 or window['picture_coverage'] < .95):
+                            result['passed'] = False; result['failures'].append('a video window lost fresh pictures')
+                            break
             except Exception as error:
                 result['passed'] = False; result['failures'].append(f'{type(error).__name__}: {error}')
                 if isinstance(error, GpuHang):
@@ -444,13 +552,9 @@ def main():
                 # After a hang the host's session thread is blocked in the
                 # driver: skip the teardown checks, the soak stops below.
                 hung = result.get('gpu_hang')
-                if not hung and (not case.get('churn') or case.get('resume') or not result['passed']):
-                    try:
-                        response = client.get(https + '/cancel', timeout=10)
-                        if ET.fromstring(response.text).attrib.get('status_code') != '200':
-                            raise RuntimeError(response.text)
-                    except Exception as error:
-                        result['passed'] = False; result['failures'].append(f'cancel: {error}')
+                keep_running = result['passed'] and case['name'] in disconnects
+                if not hung and not keep_running:
+                    cancel(result)
                 try:
                     deadline = time.monotonic() + 10
                     while not hung and admin.get(web + '/api/rtsp/sessions', timeout=3).json().get('sessions'):
@@ -460,7 +564,7 @@ def main():
                     # Do not put inventory queries between disconnect and the
                     # immediate resume; those queries can take several seconds.
                     if not hung and (not case.get('churn') or case.get('resume')):
-                        state = snapshot(host.pid)
+                        state = snapshot(host.pid, gpu_indices=gpu_indices if case.get('churn') else None)
                         result['settled'] = state
                         if case.get('churn'):
                             resources.append(state)
@@ -474,24 +578,28 @@ def main():
                             result['orphaned_slots'] = orphaned_slots
                 except Exception as error:
                     result['passed'] = False; result['failures'].append(f'teardown: {error}')
+                if keep_running:
+                    if result['passed']:
+                        disconnects[case['name']] = disconnected
+                    else:
+                        cancel(result)
                 limitation = load_limit(result)
                 if limitation:
                     result.update(limited=limitation, failures=[])
-                write(folder / 'result.json', result)
-                report['results'].append(result)
-                write(run / 'result.json', report)
-                status = 'PASS ' if result['passed'] else 'LIMITED ' if result.get('limited') else 'FAIL '
-                print(status + case['name'] + ': ' + (result.get('limited') or '; '.join(result['failures'])), flush=True)
+                record(result)
             if result.get('gpu_hang'):
                 report['gpu_hang'] = result['gpu_hang']
                 raise GpuHang(f"{case['name']}: {result['gpu_hang']}. The remaining cases did not run; reboot if "
                               'Device Manager shows the Radeon with Code 31')
-        report['resource_growth'] = (resource_growth(resources) if any(case.get('churn') for case in selected)
+        report['resource_growth'] = (resource_growth(resources, require_gpu=True) if any(case.get('churn') for case in selected)
                                      else dict(passed=True, skipped='no churn cases selected'))
         reconnects = [r['reconnect_seconds'] for r in report['results'] if 'reconnect_seconds' in r]
-        # A subset without resume cases has no reconnect to time.
-        report['quick_reconnect'] = dict(passed=(min(reconnects) <= 2 if reconnects
-                                                 else not any(case.get('resume') for case in selected)), seconds=reconnects)
+        expected = sum(1 for case in selected if case.get('resume'))
+        report['quick_reconnect'] = dict(passed=(len(reconnects) == expected
+                                                 and all(0 <= gap <= RECONNECT_LIMIT_MS / 1000 for gap in reconnects)),
+                                         seconds=reconnects, expected=expected,
+                                         measurement='receiver disconnect to first decoded motion on resume',
+                                         first_picture_measured=bool(reconnects) and len(reconnects) == expected)
     except BaseException as error:
         report['fatal'] = f'{type(error).__name__}: {error}'
         print(report['fatal'], flush=True)

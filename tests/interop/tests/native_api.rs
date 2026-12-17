@@ -4,11 +4,12 @@ mod common;
 use butterpollo_crypto::crypto;
 use butterpollo_session::native::{self, SessionSnapshot};
 use butterpollo_session::state::{App, Client};
-use common::{client_identity, host_identity};
-use nightjar_core::http::HostClient;
+use butterpollo_stream::stream::reconnect_harness::Harness;
+use common::{client_identity, device, host_identity};
 use nightjar_core::http::native_api::library::Library;
 use nightjar_core::http::native_api::radeon::SettingsWrite;
 use nightjar_core::http::native_api::session::{ActionId, Owner, State};
+use nightjar_core::http::{Error, HostClient};
 use rubylight_native_api as host_api;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -24,6 +25,61 @@ const FIXTURES: &str = concat!(
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!("{FIXTURES}/{name}.json")).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unregistered_workstation_is_hidden_and_refuses_a_paired_device() -> anyhow::Result<()> {
+    use host_api::workstation::{SESSION_PATH, STATUS_PATH, SessionAction, SessionRequest};
+
+    let h = Harness::configured_with(10_000, 1, "", Some(butterpollo_web::native_api::router()))
+        .await?;
+    let client = device(&h, u32::MAX, &[])?;
+    let features = client.native_capabilities()?.features;
+    for key in ["workstation.control.v1", "workstation.workspaces.v1"] {
+        assert!(!features.iter().any(|feature| feature == key), "{key}");
+    }
+
+    let start = SessionRequest {
+        request_id: 1,
+        attachment: String::new(),
+        generation: 1,
+        expected_generation: 0,
+        expected_revision: 0,
+        action: SessionAction::Start {},
+    };
+    for error in [
+        client.workstation_status().unwrap_err(),
+        client.workstation_session(&start).unwrap_err(),
+    ] {
+        let Error::Api { status, error } = error else {
+            panic!("expected a structured refusal, got {error:?}");
+        };
+        assert_eq!(status, 403);
+        assert_eq!(error.code, host_api::error::ErrorCode::PermissionRequired);
+    }
+
+    // HostClient returns the decoded error only. Check both responses on the
+    // same HTTPS listener with the harness's other fully paired device.
+    let url = |path: &str| {
+        format!(
+            "https://127.0.0.1:{}{}{path}",
+            h.ports.https,
+            host_api::PREFIX
+        )
+    };
+    for request in [
+        h.clients[0].get(url(STATUS_PATH)),
+        h.clients[0].post(url(SESSION_PATH)).json(&start),
+    ] {
+        let reply = request.send().await?;
+        assert_eq!(reply.status(), 403);
+        assert_eq!(reply.headers()["cache-control"], "no-store");
+        assert_eq!(
+            reply.json::<Value>().await?["error"]["code"],
+            "permission_required"
+        );
+    }
+    Ok(())
 }
 
 fn client(extra: Value) -> Client {

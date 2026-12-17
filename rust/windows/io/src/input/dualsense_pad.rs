@@ -26,12 +26,10 @@ impl DualSensePad {
         slot: Slot,
         client: u16,
         caps: u16,
-        haptics_gain: u16,
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Self> {
         let mut device = DualSense::new(slot.id() as u8, client);
         device.capabilities(caps);
-        device.set_haptics_gain(haptics_gain);
         if let Some(wake) = wake {
             device.set_audio_wake(wake);
         }

@@ -226,6 +226,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("SleepSupported", Reading::Read),
     ("SleepAllowed", Reading::Read),
     ("ControllerPreparation", Reading::Read),
+    ("PairingGuide", Reading::Read),
     ("VirtualDisplayCapable", Reading::Read),
     ("VirtualDisplayDriverReady", Reading::Read),
     ("VirtualDisplayHDRCapable", Reading::Read),
@@ -368,6 +369,7 @@ fn expected(feature: Feature) -> Availability {
         | Feature::NetworkPath
         | Feature::FrameLimiterStatus
         | Feature::ControllerPreparation
+        | Feature::PairingGuide
         | Feature::RemoteSessionTiles
         | Feature::HostConfirmsReplacement
         | Feature::HostTiming
@@ -429,6 +431,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::MicOnly => Supported,
         // Always listed; the device has every permission, View and Launch among them.
         Feature::ContinueHere => Supported,
+        // Gaming permissions do not establish a live, separately granted Work controller.
+        Feature::WorkstationControl | Feature::WorkstationWorkspaces => Unsupported(None),
         // Listed always; reading needs View streams, which every permission includes.
         Feature::NeuralFrameGeneration => Supported,
         // Restart/shutdown and pairing approval are offered, but this client has no grant.
@@ -489,6 +493,11 @@ async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
     assert_eq!(unpaired.capabilities.family(), Family::Rubylight);
     assert_eq!(info.capabilities.family(), Family::Rubylight);
     assert_eq!(info.capabilities.host_version(), Some(HOST_VERSION));
+    assert!(
+        unpaired.capabilities.has(Feature::PairingGuide),
+        "unpaired serverinfo offers the host's pre-pairing guidance copy"
+    );
+    assert!(info.capabilities.has(Feature::PairingGuide));
 
     let mut sent = fields(&unpaired.raw)?;
     sent.extend(fields(&info.raw)?);
@@ -520,9 +529,14 @@ async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
         );
     }
 
-    // Of the native API's features Nightjar reads the file transfer ones and the
-    // 3.0 extensions, which `expected` and the file transfer tests check.
+    // XML alone cannot tell Nightjar whether this device can manage a workspace.
+    assert_eq!(
+        info.capabilities
+            .availability(Feature::WorkstationWorkspaces),
+        Availability::Unknown
+    );
     let native = client.native_capabilities_with_files()?;
+    assert!(!native.offers_workstation_workspaces());
     let capabilities = info.capabilities.with_native(&native);
     let offered: Vec<_> = Feature::ALL
         .into_iter()
@@ -531,5 +545,61 @@ async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
     let wanted: Vec<_> = Feature::ALL.into_iter().map(|f| (f, expected(f))).collect();
     assert_eq!(offered, wanted);
     assert_eq!(suspends.0.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+/// The host's pre-pairing guidance copy is available even unpaired, solely from the exact
+/// `PairingGuide` 1 field; absent, malformed or unknown versions stay generic.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_guide_is_available_unpaired_only_from_the_hosts_known_version() -> Result<()> {
+    let h = Harness::configured_with(10_000, 1, "", Some(butterpollo_web::native_api::router()))
+        .await?;
+    let client = HostClient::new(
+        "127.0.0.1",
+        h.ports.http,
+        Arc::new(ClientIdentity::generate()?),
+    )?;
+    let unpaired = client.server_info(true)?;
+    assert!(!unpaired.paired);
+    assert!(
+        unpaired.raw.contains("<PairingGuide>1</PairingGuide>"),
+        "the host must send the exact field: {}",
+        unpaired.raw
+    );
+    assert_eq!(
+        unpaired.capabilities.availability(Feature::PairingGuide),
+        Availability::Supported
+    );
+
+    let without = unpaired.raw.replace("<PairingGuide>1</PairingGuide>", "");
+    assert_eq!(
+        ServerInfo::parse(&without, h.ports.http)?
+            .capabilities
+            .availability(Feature::PairingGuide),
+        Availability::Unsupported(None)
+    );
+    for bad in ["0", "-1", "x", "", "65536"] {
+        let reply = unpaired.raw.replace(
+            "<PairingGuide>1</PairingGuide>",
+            &format!("<PairingGuide>{bad}</PairingGuide>"),
+        );
+        assert_eq!(
+            ServerInfo::parse(&reply, h.ports.http)?
+                .capabilities
+                .availability(Feature::PairingGuide),
+            Availability::Unsupported(None),
+            "{bad}"
+        );
+    }
+    let newer = unpaired.raw.replace(
+        "<PairingGuide>1</PairingGuide>",
+        "<PairingGuide>2</PairingGuide>",
+    );
+    assert_eq!(
+        ServerInfo::parse(&newer, h.ports.http)?
+            .capabilities
+            .availability(Feature::PairingGuide),
+        Availability::Unsupported(None)
+    );
     Ok(())
 }

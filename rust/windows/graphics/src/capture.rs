@@ -53,11 +53,11 @@ pub use adapters::{
     enable_dpi_awareness, gpu_adapters, gpus, panel_driver, primary_display, select_gpu,
     stream_adapter, stream_gpu, stream_gpu_vendor,
 };
+pub(crate) use adapters::{adapter_pnp_id, display_rect, window_client, window_cursor};
 use adapters::{
-    adapter_pnp_id, hardware_adapter, headless_candidate, preference_orders, probe_skips_display,
-    require_encoding_duplication, select_display,
+    hardware_adapter, headless_candidate, preference_orders, require_encoding_duplication,
+    select_display,
 };
-pub(crate) use adapters::{display_rect, window_client, window_cursor};
 #[cfg(test)]
 use adapters::{headless_gpu, next_switch, orders_by_luid, pinned_choice};
 pub use amd_direct::Presented;
@@ -448,8 +448,8 @@ impl Capture {
         }
         // WGC captures a display on any GPU, so it opens on the encoding one;
         // Desktop Duplication needs the GPU that drives the display and is
-        // refused when that is neither AMD nor NVIDIA.
-        let (adapter_name, pnp_id) = if matches!(kind, "ddx" | "dxgi" | "dda") {
+        // refused when its vendor has no supported hardware encoder.
+        let (adapter_name, pnp_id) = if butterpollo_media_policy::encoder_gpu::display_bound(kind) {
             (
                 config.get("adapter_name", "").to_string(),
                 config.get("adapter_pnp_id", "").to_string(),

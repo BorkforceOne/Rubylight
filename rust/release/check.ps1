@@ -191,7 +191,10 @@ foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behi
     }
 }
 Step 'protocol checks'
-& $python "$tools\protocol.py" --package $package --work $run
+$protocolChecks = @('--package', $package, '--work', $run)
+# The 7.x and earlier releases do not have the Workstation setup API.
+if ($Version -match '^(\d+)\.' -and [int]$Matches[1] -ge 8) { $protocolChecks += '--workstations' }
+& $python "$tools\protocol.py" @protocolChecks
 
 if (-not $NoInstall) {
     Remove-Item -Recurse -Force "$run\elevated" -ErrorAction SilentlyContinue

@@ -27,8 +27,9 @@ mod losses;
 mod state;
 mod worker;
 
-#[allow(unused_imports)]
-use losses::{Losses, count_refusal, forget_lost, lost_warning, open_driver, reopen_at};
+#[cfg(test)]
+use losses::lost_warning;
+use losses::{Losses, forget_lost, open_driver, reopen_at};
 use state::{AudioQueue, Polling, Queue, Stats, enqueue};
 use worker::run;
 #[cfg(test)]

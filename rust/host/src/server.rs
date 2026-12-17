@@ -24,9 +24,11 @@ fn log_encoder_gpu_check() {
         Ok(()) => {}
         // No driver may only mean the GPU is not up yet, as at boot.
         Err(refusal @ Refusal::NoGpu) => {
-            tracing::warn!(%refusal, "no graphics adapter yet; streams wait for an AMD or NVIDIA GPU");
+            tracing::warn!(%refusal, "no graphics adapter yet; streams wait for an AMD, NVIDIA or Intel GPU");
         }
-        Err(refusal) => tracing::error!(%refusal, "this PC cannot stream; no AMD or NVIDIA GPU"),
+        Err(refusal) => {
+            tracing::error!(%refusal, "this PC cannot stream; no AMD, NVIDIA or Intel GPU");
+        }
     }
 }
 
@@ -611,6 +613,11 @@ async fn run_logged(
     };
     // None when the setting is off or the port is taken; the console says which.
     let webrtc = butterpollo_webrtc::server::start(h.clone(), bind, Some(media.clone()));
+    butterpollo_stream::workstation::services::start(
+        &h,
+        bind,
+        Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
+    );
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         web_port = ports.web,
@@ -735,6 +742,9 @@ async fn run_logged(
         port_forward.stop();
     }
     // Nothing waits on a monitor's wake on the way out; the next start puts back what is left.
+    if let Some(work) = h.work_runtime.get() {
+        work.interrupt();
+    }
     butterpollo_win_display::display_arrangement::close_wake_watch();
     let canceled = h.sessions.lock().unwrap().request_stop(None);
     drop(canceled);

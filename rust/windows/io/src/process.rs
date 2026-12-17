@@ -1,8 +1,6 @@
 //! User-session process creation with ownership of the complete Windows job.
 
-#[allow(unused_imports)]
 use anyhow::{Context, Result, bail};
-#[allow(unused_imports)]
 use std::{
     mem::size_of,
     os::windows::{
@@ -11,7 +9,6 @@ use std::{
     },
     path::Path,
 };
-#[allow(unused_imports)]
 use windows::{
     Win32::{
         Foundation::*,
@@ -41,6 +38,7 @@ pub use inspect::{
 };
 pub use security::*;
 pub use session::*;
+pub(crate) use spawn::ApplicationJob;
 pub use spawn::{PipedChild, user_environment};
 
 /// Whether `path` is an existing directory from the signed-in user's namespace when the host
@@ -71,7 +69,6 @@ pub fn create_dir_all_for_user(path: &Path, elevated: bool) -> std::io::Result<(
     }
     std::fs::create_dir_all(path)
 }
-#[allow(unused_imports)]
 use tokens::token;
 #[cfg(test)]
 pub(crate) use tokens::token_elevated;

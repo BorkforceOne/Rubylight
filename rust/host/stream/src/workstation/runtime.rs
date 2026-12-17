@@ -1,0 +1,1202 @@
+//! One verified workstation per host. Only explicit local registration
+//! publishes the catalog, controller endpoint and dedicated TLS port.
+use super::{
+    approval, games, listener,
+    recovery::RecoveryJournalV2,
+    worker::{Action, Inventory, Resources, Services, Worker},
+};
+use crate::{network, state::Shared};
+use ErrorCode::{
+    InvalidRequest as Invalid, NotSessionOwner as Stale, PermissionRequired as Denied,
+    RevisionConflict as Conflict, TemporarilyUnavailable as Unavailable,
+};
+use anyhow::{Result as AnyResult, ensure};
+use butterpollo_session::{
+    state::Client,
+    workstation::{
+        AccessPath, Attachment, AttachmentId, IsolationEvidence, LockPolicy, Phase, PresentationId,
+        Role,
+        access::{ControllerAccess, ViewerAccess},
+        catalog::Endpoint,
+        child::{ChildDesktop, ChildProvider},
+        native::{self, CallerGrant, Facts, MemberFacts, OpVerdict, SessionVerdict},
+        provider::{
+            Coordinator, CoordinatorError, CoordinatorPhase, DeviceSession, EndConfirmation,
+            ProviderError,
+        },
+    },
+};
+use butterpollo_win_io::workstation::{
+    desktop::SignIn,
+    supervisor::{ApprovedApplication, provisioned_desktop},
+};
+use rubylight_native_api::{error::ErrorCode, workstation as wire};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    collections::VecDeque,
+    net::{SocketAddr, TcpListener},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::Poll,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+mod browser;
+mod console;
+pub use browser::BrowserCommand;
+pub use console::Management;
+
+pub(super) type Live<D> = Coordinator<ChildProvider<D, Worker>>;
+type Reply = Result<Value, ErrorCode>;
+type Serve<D> =
+    fn(&Engine<D>, &Shared, Attachment, rubylight_wire::work_bind::transport::ServerTransport);
+type StartBrowser<D> = fn(
+    &Engine<D>,
+    &mut Live<D>,
+    &Attachment,
+    Option<butterpollo_media_policy::workstation::UserChoices>,
+) -> Result<(), ErrorCode>;
+type LaunchApp<D> =
+    fn(&mut Live<D>, &Attachment, u64, &dyn Fn() -> bool) -> Result<(), CoordinatorError>;
+
+pub enum Request {
+    Status,
+    Session(wire::SessionRequest),
+    Viewers(wire::ViewersRequest),
+    Displays(wire::DisplaysRequest),
+    Apps(wire::AppsRequest),
+    Manage(wire::ManageRequest),
+    Browser(wire::BrowserRequest),
+}
+
+pub struct WorkstationRuntime {
+    engine: Box<dyn Plane>,
+    pub(super) resources: Arc<Resources>,
+    pub(super) port: u16,
+    pub(super) changed: tokio::sync::watch::Sender<u64>,
+    pub(super) management: Mutex<()>,
+    pub(super) admission: Mutex<()>,
+}
+pub(super) struct Engine<D: ChildDesktop> {
+    pub live: Arc<Mutex<Live<D>>>,
+    pub resources: Arc<Resources>,
+    book: Mutex<Book>,
+    pub(super) publisher: Mutex<Option<listener::Publisher>>,
+    serve: Serve<D>,
+    start_browser: StartBrowser<D>,
+    launch_app: LaunchApp<D>,
+}
+trait Plane: Send + Sync {
+    fn game_available(&self) -> bool;
+    fn request(
+        &self,
+        h: &Shared,
+        client: &Client,
+        path: AccessPath,
+        r: Request,
+        cancel: &AtomicBool,
+    ) -> Reply;
+    fn management(&self, h: &Shared, op: Management) -> Reply;
+    fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply;
+    fn accept(&self, h: &Shared, client: Client, path: AccessPath, stream: listener::Stream);
+    fn tick(&self, h: &Shared);
+}
+pub fn access_path(peer: SocketAddr) -> AccessPath {
+    match network::peer_reach(peer) {
+        network::Reach::Wan => AccessPath::Wan,
+        _ => AccessPath::Lan,
+    }
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn token() -> String {
+    hex::encode(butterpollo_crypto::crypto::random::<32>())
+}
+fn device(c: &Client) -> DeviceSession {
+    DeviceSession::new(&c.uuid, true, true)
+}
+fn control(h: &Shared, c: &Client, path: AccessPath) -> Option<ControllerAccess> {
+    h.work_access
+        .control_evidence(&h.paired.read().ok()?.clients, c, path)
+}
+fn viewer(h: &Shared, c: &Client, path: AccessPath) -> Option<ViewerAccess> {
+    h.work_access
+        .viewer_evidence(&h.paired.read().ok()?.clients, c, path)
+}
+fn grant(h: &Shared, c: &Client, path: AccessPath) -> Option<CallerGrant> {
+    control(h, c, path)
+        .map(|a| CallerGrant::control(&a))
+        .or_else(|| viewer(h, c, path).map(|a| CallerGrant::viewer(&a)))
+}
+fn error(e: CoordinatorError) -> ErrorCode {
+    match e {
+        CoordinatorError::Busy => ErrorCode::SessionBusy,
+        CoordinatorError::StaleGeneration | CoordinatorError::StaleAttempt => Conflict,
+        CoordinatorError::NotAuthenticated
+        | CoordinatorError::ConfirmationRequired
+        | CoordinatorError::NotSignedIn
+        | CoordinatorError::Policy(_) => Denied,
+        _ => Unavailable,
+    }
+}
+pub(super) fn runtime(h: &Shared) -> &WorkstationRuntime {
+    h.work_runtime.get().expect("registered engine")
+}
+impl WorkstationRuntime {
+    /// No default or discovery-based entry point. The caller owns binding
+    /// the dedicated socket, provisioned images and independently measured
+    /// evidence. The installed host calls this only after a successful live measurement.
+    pub fn register(
+        h: &Shared,
+        evidence: &IsolationEvidence,
+        services: Arc<super::services::WindowsServices>,
+        socket: TcpListener,
+        sign_in: SignIn,
+        apps: Vec<ApprovedApplication>,
+    ) -> AnyResult<()> {
+        let desktop =
+            provisioned_desktop(sign_in, apps, services.worker.clone(), services.playback)?;
+        Self::install(
+            h,
+            evidence,
+            services,
+            socket,
+            desktop,
+            listener::supervised,
+            listener::start_browser,
+            |live, owner, app, allowed| live.launch_approved_application(owner, app, allowed),
+        )
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_test<D: ChildDesktop + Send + 'static>(
+        h: &Shared,
+        evidence: &IsolationEvidence,
+        services: Arc<dyn Services>,
+        socket: TcpListener,
+        desktop: D,
+    ) -> AnyResult<()> {
+        ensure!(socket.local_addr()?.ip().is_loopback());
+        Self::install(
+            h,
+            evidence,
+            services,
+            socket,
+            desktop,
+            listener::test_connection,
+            |_, _, _, _| Ok(()),
+            |_, _, _, _| Err(CoordinatorError::NotAuthenticated),
+        )
+    }
+    fn install<D: ChildDesktop + Send + 'static>(
+        h: &Shared,
+        evidence: &IsolationEvidence,
+        services: Arc<dyn Services>,
+        socket: TcpListener,
+        desktop: D,
+        serve: Serve<D>,
+        start_browser: StartBrowser<D>,
+        launch_app: LaunchApp<D>,
+    ) -> AnyResult<()> {
+        static INSTALL: Mutex<()> = Mutex::new(());
+        let _guard = INSTALL
+            .lock()
+            .map_err(|_| anyhow::anyhow!("registration unavailable"))?;
+        ensure!(
+            h.work_runtime.get().is_none()
+                && h.workspaces.get().is_none()
+                && h.background_games.get().is_none(),
+            "Work already registered"
+        );
+        let verified = evidence
+            .verify()
+            .map_err(|_| anyhow::anyhow!("incomplete Work isolation evidence"))?;
+        let port = socket.local_addr()?.port();
+        let resources = Arc::new(Resources {
+            services: services.clone(),
+            journal: Mutex::new(RecoveryJournalV2::open(&h.directory)?),
+        });
+        resources
+            .recover()
+            .map_err(|_| anyhow::anyhow!("Work recovery needs local repair"))?;
+        let live = Arc::new(Mutex::new(Coordinator::new(ChildProvider::new(
+            desktop,
+            Worker::new(resources.clone(), verified),
+        ))));
+        let games = services.games().is_some();
+        let endpoint =
+            Endpoint::for_provider(&h.directory, live.clone(), move || services.approved());
+        let engine = Engine {
+            live,
+            resources: resources.clone(),
+            book: Mutex::new(Book::load(h)?),
+            publisher: Mutex::default(),
+            serve,
+            start_browser,
+            launch_app,
+        };
+        let instance = Arc::new(Self {
+            engine: Box::new(engine),
+            resources,
+            port,
+            changed: tokio::sync::watch::channel(0).0,
+            management: Mutex::new(()),
+            admission: Mutex::new(()),
+        });
+        let start = listener::prepare(h, socket)?;
+        h.workspaces
+            .set(endpoint)
+            .map_err(|_| anyhow::anyhow!("Work catalog busy"))?;
+        if games {
+            h.background_games
+                .set(Box::new(games::Registered(Arc::downgrade(h))))
+                .map_err(|_| anyhow::anyhow!("Work games busy"))?;
+        }
+        h.work_runtime
+            .set(instance)
+            .map_err(|_| anyhow::anyhow!("Work runtime busy"))?;
+        start
+            .send(())
+            .map_err(|_| anyhow::anyhow!("Work listener unavailable"))?;
+        h.maintain_wake().notify_one();
+        Ok(())
+    }
+    pub fn request(
+        &self,
+        h: &Shared,
+        client: &Client,
+        path: AccessPath,
+        request: Request,
+        cancel: &AtomicBool,
+    ) -> Reply {
+        self.engine.request(h, client, path, request, cancel)
+    }
+    pub fn management(&self, h: &Shared, op: Management) -> Reply {
+        self.engine.management(h, op)
+    }
+    pub fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply {
+        self.engine.browser(h, cmd)
+    }
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+    pub(super) fn game_available(&self) -> bool {
+        self.engine.game_available()
+    }
+    pub fn interrupt(&self) {
+        self.resources.services.interrupt()
+    }
+    pub fn notify(&self) {
+        self.changed.send_modify(|v| *v = v.wrapping_add(1))
+    }
+    pub(super) fn accept(
+        &self,
+        h: &Shared,
+        client: Client,
+        path: AccessPath,
+        stream: listener::Stream,
+    ) {
+        let Ok(connection) = stream.sock.try_clone().map(Arc::new) else {
+            return;
+        };
+        if !self
+            .resources
+            .services
+            .track_socket(Arc::downgrade(&connection))
+        {
+            return;
+        }
+        self.engine.accept(h, client, path, stream);
+        drop(connection);
+    }
+    pub(super) fn tick(&self, h: &Shared) {
+        self.engine.tick(h)
+    }
+}
+
+struct Visit {
+    member: Attachment,
+    client: Client,
+    key: String,
+    visit: u64,
+    since: u64,
+    deadline: Instant,
+    connected: bool,
+    last_active: Instant,
+}
+struct Receipt {
+    device: String,
+    path: AccessPath,
+    id: u64,
+    fingerprint: [u8; 32],
+    reply: Value,
+    attachment: AttachmentId,
+}
+#[derive(Default)]
+struct Book {
+    revision: u64,
+    visits: Vec<Visit>,
+    next_visit: u64,
+    invitations: Vec<(AttachmentId, String, Instant)>,
+    grants: Vec<browser::Grant>,
+    receipts: VecDeque<Receipt>,
+    preferences: console::Preferences,
+}
+impl Book {
+    fn number(&mut self) -> u64 {
+        self.next_visit += 1;
+        self.next_visit
+    }
+    fn update(&mut self, h: &Shared) {
+        self.revision += 1;
+        runtime(h).notify()
+    }
+    fn prune<D: ChildDesktop>(&mut self, h: &Shared, live: &Live<D>) {
+        let before = self.visits.len();
+        self.visits.retain(|v| {
+            live.workstation()
+                .is_some_and(|s| s.validate_attachment(&v.member).is_ok())
+        });
+        self.invitations.retain(|(id, _, until)| {
+            *until > Instant::now() && self.visits.iter().any(|v| v.member.id == *id)
+        });
+        self.receipts
+            .retain(|r| self.visits.iter().any(|v| v.member.id == r.attachment));
+        self.expire_grants(h);
+        if self.visits.len() != before {
+            self.update(h)
+        }
+    }
+    fn facts<D: ChildDesktop>(
+        &self,
+        live: &Live<D>,
+        c: &Client,
+        path: AccessPath,
+        i: &Inventory,
+    ) -> Facts {
+        let visit = self
+            .visits
+            .iter()
+            .find(|v| v.member.device == c.uuid && v.member.path == path);
+        Facts {
+            phase: live.workstation().map_or(Phase::Ended, |s| s.phase()),
+            generation: live.workstation().map_or(0, |s| s.generation()),
+            revision: self.revision,
+            attached: visit.is_some(),
+            caller_is_controller: visit.is_some_and(|v| v.member.role == Role::Control),
+            displays: i.displays.len() as u32,
+            apps: i.apps.len() as u32,
+            peripherals_attached: i.peripherals.iter().filter(|p| p.attached).count() as u32,
+            telemetry: i.telemetry,
+        }
+    }
+    fn verify(
+        &mut self,
+        c: &Client,
+        path: AccessPath,
+        token: &str,
+        generation: u64,
+    ) -> Result<Attachment, ErrorCode> {
+        let v = self
+            .visits
+            .iter_mut()
+            .find(|v| {
+                v.member.device == c.uuid
+                    && v.member.path == path
+                    && v.member.generation == generation
+                    && v.client.cert == c.cert
+                    && butterpollo_crypto::crypto::equal(
+                        v.member.workspace_token().as_bytes(),
+                        token.as_bytes(),
+                    )
+            })
+            .ok_or(Stale)?;
+        if !v.connected && v.deadline <= Instant::now() {
+            return Err(Stale);
+        }
+        v.last_active = Instant::now();
+        Ok(v.member.clone())
+    }
+}
+fn role(m: &Attachment) -> wire::WorkRole {
+    if m.role == Role::Control {
+        wire::WorkRole::Control
+    } else {
+        wire::WorkRole::Viewer
+    }
+}
+fn ticket(h: &Shared, m: &Attachment, id: u64, scope: &str) -> Value {
+    json!(wire::SessionReply::Ticket {
+        request_id: id,
+        ticket: native::ticket(
+            m.workspace_token(),
+            m.generation,
+            role(m),
+            scope.into(),
+            runtime(h).port
+        )
+    })
+}
+fn refused(id: u64, reason: wire::RefusalReason, message: &str) -> Value {
+    json!(wire::SessionReply::Refused {
+        request_id: id,
+        reason,
+        message: message.into()
+    })
+}
+impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
+    fn game_available(&self) -> bool {
+        self.live.try_lock().is_ok_and(|live| {
+            matches!(
+                live.phase(),
+                CoordinatorPhase::Idle | CoordinatorPhase::Ended
+            ) && !live.has_pending_cleanup()
+        })
+    }
+    fn request(
+        &self,
+        h: &Shared,
+        c: &Client,
+        path: AccessPath,
+        r: Request,
+        cancel: &AtomicBool,
+    ) -> Reply {
+        let mut live = self.live.lock().map_err(|_| Unavailable)?;
+        let mut grant = grant(h, c, path).ok_or(Denied)?;
+        if matches!(
+            live.phase(),
+            CoordinatorPhase::Active | CoordinatorPhase::Detached
+        ) {
+            let _ = live.recheck_isolation();
+        }
+        let mut book = self.book.lock().map_err(|_| Unavailable)?;
+        book.prune(h, &live);
+        let inventory = self.inventory(&live)?;
+        let facts = book.facts(&live, c, path, &inventory);
+        if facts.attached && !facts.caller_is_controller {
+            grant = CallerGrant::viewer(&viewer(h, c, path).ok_or(Denied)?);
+        }
+        if matches!(r, Request::Status) {
+            let members = book
+                .visits
+                .iter()
+                .map(|v| MemberFacts {
+                    role: role(&v.member),
+                    device: v.client.name.clone(),
+                    since_unix_ms: v.since,
+                })
+                .collect::<Vec<_>>();
+            let mut status = native::status(&grant, &facts, &members);
+            // A listener alone cannot establish that a connected physical
+            // key is isolated. Keep discovery off pending that hardware gate.
+            status.capabilities.security_key = false;
+            return Ok(json!(status));
+        }
+        if facts.caller_is_controller
+            && book.browser_controls()
+            && !matches!(
+                &r,
+                Request::Browser(wire::BrowserRequest {
+                    operation: wire::BrowserOperation::Revoke { .. },
+                    ..
+                })
+            )
+        {
+            return Err(ErrorCode::SessionBusy);
+        }
+        let (id, fp) = r.identity();
+        if let Some(old) = book
+            .receipts
+            .iter()
+            .find(|r| r.id == id && r.device == c.uuid && r.path == path)
+        {
+            return if old.fingerprint == fp {
+                Ok(old.reply.clone())
+            } else {
+                Err(Conflict)
+            };
+        }
+        let reply = match r {
+            Request::Session(req) => {
+                match native::decide_session(&req, &grant, &facts) {
+                    SessionVerdict::Refused(e) => {
+                        return match e.reason {
+                            wire::RefusalReason::InvalidRequest => Err(Invalid),
+                            wire::RefusalReason::NotPermitted if !grant.can_control() => {
+                                Err(Denied)
+                            }
+                            _ => Ok(refused(id, e.reason, &e.message)),
+                        };
+                    }
+                    SessionVerdict::Approved { .. } => {}
+                }
+                use wire::SessionAction::*;
+                match req.action {
+                    Start {} | Resume {} | Watch {} => {
+                        if !req.attachment.is_empty() {
+                            return Err(Invalid);
+                        }
+                        let watch = matches!(req.action, Watch {});
+                        let fresh = matches!(
+                            live.phase(),
+                            CoordinatorPhase::Idle | CoordinatorPhase::Ended
+                        );
+                        // Serialize reservation with game launch, but never hold
+                        // the admission gate while waiting for local approval.
+                        let admission = runtime(h)
+                            .admission
+                            .try_lock()
+                            .map_err(|_| ErrorCode::SessionBusy)?;
+                        if self
+                            .resources
+                            .services
+                            .games()
+                            .is_some_and(|games| games.busy())
+                        {
+                            return Err(ErrorCode::SessionBusy);
+                        }
+                        let (attempt, key) = if watch {
+                            let a = viewer(h, c, path).ok_or(Denied)?;
+                            let key = a.device_key().to_string();
+                            let owner = book
+                                .visits
+                                .iter()
+                                .find(|v| v.member.role == Role::Control)
+                                .ok_or(Stale)?
+                                .member
+                                .clone();
+                            let index = book
+                                .invitations
+                                .iter()
+                                .position(|(id, k, _)| *id == owner.id && k == &key)
+                                .ok_or(Denied)?;
+                            book.invitations.remove(index);
+                            (live.begin_paired_viewer(&owner, device(c), a), key)
+                        } else {
+                            let a = control(h, c, path).ok_or(Denied)?;
+                            let key = a.device_key().to_string();
+                            let p = PresentationId::new();
+                            let attempt = if fresh {
+                                live.begin_paired_start(
+                                    device(c),
+                                    a,
+                                    p,
+                                    book.preferences.lock_policy(),
+                                )
+                            } else {
+                                live.begin_paired_resume(device(c), a, p)
+                            };
+                            (attempt, key)
+                        };
+                        let attempt = attempt.map_err(error)?;
+                        drop(admission);
+                        let prompt = approval::prompt(h, &mut live, attempt).map_err(error)?;
+                        drop(book);
+                        drop(live);
+                        let answer = if let Some(mut pending) = prompt {
+                            loop {
+                                let mut locked = self.live.lock().map_err(|_| Unavailable)?;
+                                if cancel.load(Ordering::Acquire) || h.stop.load(Ordering::Acquire)
+                                {
+                                    let _ = locked.cancel_start(attempt);
+                                    return Err(Denied);
+                                }
+                                if let Poll::Ready(result) = pending.poll(&mut locked) {
+                                    break Some(result.map_err(error)?);
+                                }
+                                drop(locked);
+                                std::thread::sleep(Duration::from_millis(40));
+                            }
+                        } else {
+                            None
+                        };
+                        live = self.live.lock().map_err(|_| Unavailable)?;
+                        book = self.book.lock().map_err(|_| Unavailable)?;
+                        let current = || {
+                            !cancel.load(Ordering::Acquire)
+                                && !h.stop.load(Ordering::Acquire)
+                                && !h.work_access.disconnect_pending()
+                        };
+                        if !current() {
+                            let _ = live.cancel_start(attempt);
+                            return Err(Denied);
+                        }
+                        if fresh {
+                            let prepare = || {
+                                let changes = self
+                                    .resources
+                                    .services
+                                    .plan(attempt.generation(), &Action::Start)
+                                    .map_err(|_| Unavailable)?;
+                                let mut j =
+                                    self.resources.journal.lock().map_err(|_| Unavailable)?;
+                                if j.checkpoint() != 0 {
+                                    return Err(Unavailable);
+                                }
+                                j.prepare(attempt.generation(), changes)
+                                    .map_err(|_| Unavailable)
+                            };
+                            if let Err(e) = prepare() {
+                                let _ = live.cancel_start(attempt);
+                                return Err(e);
+                            }
+                        }
+                        if fresh && !watch {
+                            let host = Arc::downgrade(h);
+                            let client = c.clone();
+                            let original = control(h, c, path);
+                            self.resources
+                                .services
+                                .authorize_start(Some(Arc::new(move || {
+                                    original.is_some()
+                                        && host
+                                            .upgrade()
+                                            .is_some_and(|h| control(&h, &client, path) == original)
+                                })));
+                        }
+                        let result = if watch {
+                            live.complete_paired_viewer(attempt, answer, || {
+                                Some((device(c), viewer(h, c, path).filter(|_| current())?))
+                            })
+                        } else {
+                            live.complete_paired_start(attempt, answer, || {
+                                Some((device(c), control(h, c, path).filter(|_| current())?))
+                            })
+                            .map(|s| s.attachment)
+                        };
+                        if fresh && !watch {
+                            self.resources.services.authorize_start(None);
+                        }
+                        let member = match result {
+                            Ok(m) => m,
+                            Err(e) => {
+                                if fresh && !live.has_pending_cleanup() {
+                                    self.resources.recover().map_err(|_| Unavailable)?
+                                }
+                                return Err(error(e));
+                            }
+                        };
+                        if member.role == Role::Control
+                            && let Some(session) = live.owned_session()
+                        {
+                            self.resources
+                                .services
+                                .controller_admitted(session, &member);
+                        }
+                        let visit = book.number();
+                        let result = ticket(h, &member, id, "apps");
+                        book.visits.push(Visit {
+                            member,
+                            client: c.clone(),
+                            key,
+                            visit,
+                            since: now(),
+                            deadline: Instant::now() + Duration::from_secs(30),
+                            connected: false,
+                            last_active: Instant::now(),
+                        });
+                        book.update(h);
+                        result
+                    }
+                    action => {
+                        let m = book.verify(c, path, &req.attachment, req.generation)?;
+                        match action {
+                            End { .. } => {
+                                live.end(&device(c), m.generation, EndConfirmation::EndConfirmed)
+                                    .map_err(error)?;
+                            }
+                            Restart { .. } => {
+                                self.run(&mut live, Action::RestartApps, || {
+                                    control(h, c, path).is_some()
+                                })?;
+                                live.detach().map_err(error)?;
+                            }
+                            Disconnect {} | Handoff {} => {
+                                live.disconnect(&m.device).map_err(error)?;
+                            }
+                            _ => unreachable!(),
+                        }
+                        book.prune(h, &live);
+                        // v1 only has Ticket/Refused replies. Echo the retired
+                        // visit as the acknowledgement. It can never bind again.
+                        ticket(h, &m, id, "released")
+                    }
+                }
+            }
+            other => self.operation(
+                h, c, path, &grant, &facts, &mut live, &mut book, inventory, other,
+            )?,
+        };
+        if let Some(attachment) = book
+            .visits
+            .iter()
+            .find(|v| v.member.device == c.uuid && v.member.path == path)
+            .map(|v| v.member.id)
+        {
+            if book
+                .receipts
+                .iter()
+                .filter(|r| r.attachment == attachment)
+                .count()
+                >= native::MAX_LEDGER_ENTRIES
+                && let Some(index) = book
+                    .receipts
+                    .iter()
+                    .position(|r| r.attachment == attachment)
+            {
+                book.receipts.remove(index);
+            }
+            let mut cached = reply.clone();
+            if let Some(fields) = cached.as_object_mut() {
+                // A retry can recover the summary, never the one-time browser code.
+                fields.remove("issued");
+            }
+            book.receipts.push_back(Receipt {
+                device: c.uuid.clone(),
+                path,
+                id,
+                fingerprint: fp,
+                reply: cached,
+                attachment,
+            });
+        }
+        Ok(reply)
+    }
+    fn management(&self, h: &Shared, op: Management) -> Reply {
+        self.console(h, op)
+    }
+    fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply {
+        self.signal(h, cmd)
+    }
+    fn tick(&self, h: &Shared) {
+        let Ok(mut live) = self.live.try_lock() else {
+            return;
+        };
+        live.expire_start();
+        if matches!(
+            live.phase(),
+            CoordinatorPhase::Active | CoordinatorPhase::Detached
+        ) {
+            let _ = live.recheck_isolation();
+        }
+        let Ok(mut book) = self.book.try_lock() else {
+            return;
+        };
+        book.prune(h, &live);
+        for v in &book.visits {
+            if !v.connected
+                && !(v.member.role == Role::Control && book.browser_controls())
+                && Instant::now() >= v.deadline
+                && live
+                    .workstation()
+                    .is_some_and(|s| s.validate_attachment(&v.member).is_ok())
+            {
+                let _ = live.disconnect(&v.member.device);
+            }
+        }
+        book.idle(&mut live);
+        book.prune(h, &live);
+    }
+    fn accept(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
+        self.connect(h, c, path, stream)
+    }
+}
+
+impl Request {
+    fn identity(&self) -> (u64, [u8; 32]) {
+        use sha2::{Digest, Sha256};
+        fn digest(label: u8, id: u64, v: &impl Serialize) -> (u64, [u8; 32]) {
+            let mut hash = Sha256::new();
+            hash.update([label]);
+            hash.update(serde_json::to_vec(v).expect("bounded request"));
+            (id, hash.finalize().into())
+        }
+        match self {
+            Self::Status => unreachable!(),
+            Self::Session(r) => digest(1, r.request_id, r),
+            Self::Viewers(r) => digest(2, r.request_id, r),
+            Self::Displays(r) => digest(3, r.request_id, r),
+            Self::Apps(r) => digest(4, r.request_id, r),
+            Self::Manage(r) => digest(5, r.request_id, r),
+            Self::Browser(r) => digest(6, r.request_id, r),
+        }
+    }
+}
+
+impl<D: ChildDesktop> Engine<D> {
+    fn inventory(&self, live: &Live<D>) -> Result<Inventory, ErrorCode> {
+        if matches!(
+            live.phase(),
+            CoordinatorPhase::Active | CoordinatorPhase::Detached
+        ) {
+            self.resources
+                .services
+                .inventory(live.owned_session().ok_or(Unavailable)?)
+                .map_err(|_| Unavailable)
+        } else {
+            Ok(Inventory::default())
+        }
+    }
+    fn run(
+        &self,
+        live: &mut Live<D>,
+        action: Action,
+        allowed: impl Fn() -> bool,
+    ) -> Result<Inventory, ErrorCode> {
+        live.recheck_isolation().map_err(error)?;
+        let s = live.owned_session().ok_or(Stale)?;
+        if !allowed() {
+            return Err(Denied);
+        }
+        let result = self.resources.apply(s.generation, &action, || {
+            // Planning and the journal flush can outlive a permission. Treat
+            // a revoked command as a failed mutation while rollback is armed.
+            if !allowed() {
+                return Err(ProviderError::Unavailable);
+            }
+            self.resources.services.execute(s, &action, &allowed)?;
+            allowed().then_some(()).ok_or(ProviderError::Unavailable)
+        });
+        live.recheck_isolation().map_err(error)?;
+        if !allowed() {
+            return Err(Denied);
+        }
+        result.map_err(|_| Unavailable)?;
+        self.inventory(live)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn operation(
+        &self,
+        h: &Shared,
+        c: &Client,
+        path: AccessPath,
+        grant: &CallerGrant,
+        facts: &Facts,
+        live: &mut Live<D>,
+        book: &mut Book,
+        mut inv: Inventory,
+        r: Request,
+    ) -> Reply {
+        macro_rules! checked {
+            ($req:expr,$decide:ident) => {{
+                if let OpVerdict::Refused(e) = native::$decide(&$req, grant, facts) {
+                    use wire::RefusalReason::*;
+                    return Err(match e.reason {
+                        InvalidRequest => Invalid,
+                        RevisionConflict => Conflict,
+                        StaleAttachment => Stale,
+                        NotActive | AlreadyAttached => ErrorCode::NoSession,
+                        _ => Denied,
+                    });
+                }
+                book.verify(c, path, &$req.attachment, $req.generation)?
+            }};
+        }
+        let authority = control(h, c, path);
+        let allowed = || authority.is_some() && control(h, c, path) == authority;
+        match r {
+            Request::Viewers(req) => {
+                let owner = checked!(req, decide_viewers);
+                match req.operation {
+                    wire::ViewersOperation::Invite { device } => {
+                        if owner.role != Role::Control || !allowed() {
+                            return Err(Denied);
+                        }
+                        let paired = h.paired.read().map_err(|_| Unavailable)?;
+                        if !paired.clients.iter().any(|target| {
+                            target.uuid != c.uuid
+                                && h.work_access
+                                    .viewer_evidence(&paired.clients, target, AccessPath::Lan)
+                                    .is_some_and(|a| a.device_key() == device)
+                        }) {
+                            return Err(Denied);
+                        }
+                        book.invitations.retain(|(_, key, _)| *key != device);
+                        book.invitations.push((
+                            owner.id,
+                            device,
+                            Instant::now() + Duration::from_secs(60),
+                        ));
+                        book.update(h);
+                    }
+                    wire::ViewersOperation::Remove { viewer } => {
+                        let target = book
+                            .visits
+                            .iter()
+                            .find(|v| v.visit == viewer && v.member.role == Role::Viewer)
+                            .ok_or(Stale)?;
+                        live.stop_sharing_with(&owner, target.member.id)
+                            .map_err(error)?;
+                        book.prune(h, live);
+                    }
+                    wire::ViewersOperation::List {} => {}
+                }
+                Ok(json!(wire::Viewers {
+                    generation: facts.generation,
+                    revision: book.revision,
+                    request_id: req.request_id,
+                    viewers: book
+                        .visits
+                        .iter()
+                        .filter(|v| v.member.role == Role::Viewer
+                            && v.member.presentation == owner.presentation)
+                        .map(|v| wire::ViewerEntry {
+                            visit: v.visit,
+                            role: wire::WorkRole::Viewer,
+                            device: v.client.name.clone(),
+                            since_unix_ms: v.since
+                        })
+                        .collect()
+                }))
+            }
+            Request::Displays(req) => {
+                let m = checked!(req, decide_displays);
+                if !matches!(req.operation, wire::DisplaysOperation::Get {}) {
+                    inv = self.run(live, Action::Displays(req.operation), allowed)?;
+                    book.update(h);
+                }
+                Ok(json!(wire::Displays {
+                    generation: m.generation,
+                    revision: book.revision,
+                    request_id: req.request_id,
+                    displays: inv.displays
+                }))
+            }
+            Request::Apps(req) => {
+                let m = checked!(req, decide_apps);
+                match req.operation {
+                    wire::AppsOperation::List {} => {}
+                    wire::AppsOperation::Launch { app_id } => {
+                        let authorized = || {
+                            allowed()
+                                && self
+                                    .resources
+                                    .services
+                                    .approved()
+                                    .is_some_and(|apps| apps.contains_key(&app_id))
+                        };
+                        if !authorized() {
+                            return Err(Denied);
+                        }
+                        // The supervisor owns the suspended job and its rollback.
+                        // A running application belongs to the user on disconnect.
+                        (self.launch_app)(live, &m, app_id, &authorized).map_err(error)?;
+                        book.update(h);
+                        inv = self.inventory(live)?;
+                    }
+                    wire::AppsOperation::Transfer { app_id, .. }
+                    | wire::AppsOperation::CloseWindow { app_id } => {
+                        if !self
+                            .resources
+                            .services
+                            .approved()
+                            .is_some_and(|apps| apps.contains_key(&app_id))
+                        {
+                            return Err(Denied);
+                        }
+                        inv = self.run(live, Action::Apps(req.operation), allowed)?;
+                        book.update(h);
+                    }
+                }
+                if m.role == Role::Viewer {
+                    let selected = self.publisher_windows(book, &m)?;
+                    inv.apps
+                        .retain(|a| selected.iter().any(|s| s.id == a.app_id));
+                }
+                Ok(json!(wire::Apps {
+                    generation: m.generation,
+                    revision: book.revision,
+                    request_id: req.request_id,
+                    apps: inv.apps
+                }))
+            }
+            Request::Manage(req) => {
+                let m = checked!(req, decide_manage);
+                use wire::ManageOperation::*;
+                match req.operation {
+                    ListPeripherals {} | ListProcesses {} => {}
+                    _ => {
+                        match req.operation {
+                            TerminateProcess {
+                                pid,
+                                created_unix_ms,
+                            } => verify_process(live, &inv, pid, created_unix_ms)?,
+                            AttachPeripheral { peripheral } | DetachPeripheral { peripheral } => {
+                                let p = inv
+                                    .peripherals
+                                    .iter()
+                                    .find(|p| p.id == peripheral)
+                                    .ok_or(Stale)?;
+                                if !grant.as_status().peripherals.contains(&p.class) {
+                                    return Err(Denied);
+                                }
+                            }
+                            _ => {}
+                        }
+                        inv = self.run(live, Action::Manage(req.operation), allowed)?;
+                        book.update(h);
+                    }
+                }
+                if m.role != Role::Control {
+                    inv.processes.clear();
+                    inv.terminal = None
+                }
+                if !grant.can_use_terminal() {
+                    inv.terminal = None
+                }
+                inv.peripherals
+                    .retain(|p| grant.as_status().peripherals.contains(&p.class));
+                Ok(json!(wire::Manage {
+                    generation: m.generation,
+                    revision: book.revision,
+                    request_id: req.request_id,
+                    processes: inv.processes,
+                    peripherals: inv.peripherals,
+                    terminal: inv.terminal
+                }))
+            }
+            Request::Browser(req) => {
+                let m = checked!(req, decide_browser);
+                if m.role != Role::Control || !allowed() {
+                    return Err(Denied);
+                }
+                book.browser_grant(h, m, req)
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn publisher_windows(
+        &self,
+        book: &Book,
+        m: &Attachment,
+    ) -> Result<Vec<butterpollo_session::workstation::supervisor::Application>, ErrorCode> {
+        let publisher = &book
+            .visits
+            .iter()
+            .find(|v| v.member.role == Role::Control && v.member.presentation == m.presentation)
+            .ok_or(Stale)?
+            .member;
+        self.resources
+            .services
+            .windows(publisher, m)
+            .map_err(|_| Unavailable)
+    }
+    pub(super) fn windows(
+        &self,
+        m: &Attachment,
+    ) -> Option<(
+        Attachment,
+        Vec<butterpollo_session::workstation::supervisor::Application>,
+    )> {
+        let book = self.book.lock().ok()?;
+        let publisher = book
+            .visits
+            .iter()
+            .find(|v| v.member.role == Role::Control && v.member.presentation == m.presentation)?
+            .member
+            .clone();
+        let windows = self.publisher_windows(&book, m).ok()?;
+        let approved = self.resources.services.approved()?;
+        windows
+            .iter()
+            .all(|w| {
+                approved
+                    .get(&w.id)
+                    .is_some_and(|refs| w.reopen.is_none_or(|r| refs.contains(&r)))
+            })
+            .then_some((publisher, windows))
+    }
+    fn connect(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
+        let Some((member, socket)) = (|| {
+            let mut live = self.live.lock().ok()?;
+            live.recheck_isolation().ok()?;
+            let mut book = self.book.lock().ok()?;
+            book.prune(h, &live);
+            let browser_controls = book.browser_controls();
+            let v = book.visits.iter_mut().find(|v| {
+                v.member.device == c.uuid
+                    && !(v.member.role == Role::Control
+                        && (browser_controls || self.resources.services.browser_pending(&v.member)))
+                    && v.member.path == path
+                    && v.client.cert == c.cert
+                    && !v.connected
+                    && v.deadline > Instant::now()
+            })?;
+            if !authorized(h, v) {
+                return None;
+            }
+            let cert = c.der().ok()?;
+            let member = v.member.clone();
+            let socket = rubylight_wire::work_bind::transport::ServerTransport::new(
+                stream,
+                &cert,
+                &member.workspace_token(),
+                member.generation,
+                Duration::from_secs(5),
+            )
+            .ok()?;
+            v.connected = true;
+            Some((member, socket))
+        })() else {
+            return;
+        };
+        let id = socket.connection_id();
+        (self.serve)(self, h, member.clone(), socket);
+        if let Ok(mut live) = self.live.lock() {
+            let _ = live.member_lost(&id);
+            // An unbound viewer can close before the first video request.
+            if live
+                .workstation()
+                .is_some_and(|s| s.validate_attachment(&member).is_ok())
+            {
+                let _ = live.disconnect(&member.device);
+            }
+            if let Ok(mut book) = self.book.lock() {
+                book.prune(h, &live)
+            }
+        }
+    }
+    pub(super) fn activity(&self, m: &Attachment) {
+        if let Ok(mut book) = self.book.lock()
+            && let Some(v) = book.visits.iter_mut().find(|v| v.member.id == m.id)
+        {
+            v.last_active = Instant::now()
+        }
+    }
+}
+fn authorized(h: &Shared, v: &Visit) -> bool {
+    match v.member.role {
+        Role::Control => {
+            control(h, &v.client, v.member.path).is_some_and(|a| a.device_key() == v.key)
+        }
+        Role::Viewer => {
+            viewer(h, &v.client, v.member.path).is_some_and(|a| a.device_key() == v.key)
+        }
+    }
+}
+fn verify_process<D: ChildDesktop>(
+    live: &Live<D>,
+    inv: &Inventory,
+    pid: u32,
+    start: u64,
+) -> Result<(), ErrorCode> {
+    if pid == 0
+        || start == 0
+        || live
+            .owned_session()
+            .is_none_or(|s| s.identity.worker_pid == pid)
+        || !inv
+            .processes
+            .iter()
+            .any(|p| p.kind == wire::ProcessKind::App && p.pid == pid && p.created_unix_ms == start)
+    {
+        return Err(Stale);
+    }
+    Ok(())
+}

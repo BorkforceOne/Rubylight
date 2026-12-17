@@ -18,6 +18,7 @@ butterpollo-input-policy = { path = "../../core/input-policy" }
 butterpollo-session = { path = "../../core/session" }
 rubylight-native-api = { path = "../../../client/protocol/native-api" }
 rubylight-protocol = { path = "../../../client/protocol/core" }
+rubylight-wire = { path = "../../../client/protocol/wire" }
 rubylight-traverse = { path = "../../../client/protocol/traverse" }
 butterpollo-win-display = { path = "../../windows/display" }
 butterpollo-win-graphics = { path = "../../windows/graphics" }

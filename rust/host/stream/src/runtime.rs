@@ -220,6 +220,7 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 tracing::warn!(%error, page, "could not open the administration console");
             }
         }
+        Action::DisconnectWork => crate::workstation::local::disconnect(h),
         Action::StopSessions => {
             let h = h.clone();
             tokio::task::spawn_blocking(move || {
@@ -527,10 +528,20 @@ fn idle_until(now: Instant, timers: impl IntoIterator<Item = Instant>) -> Instan
 }
 /// Hands each tray action on, and wakes the idle loop for it, from a thread that ends with the
 /// tray.
-fn forward_actions(actions: Receiver<Action>, wake: Arc<Notify>) -> Receiver<Action> {
+fn forward_actions(
+    actions: Receiver<Action>,
+    wake: Arc<Notify>,
+    host: &Shared,
+) -> Receiver<Action> {
+    let weak = Arc::downgrade(host);
     let (forward, forwarded) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for action in actions {
+            if matches!(action, Action::DisconnectWork) {
+                let Some(host) = weak.upgrade() else { return };
+                crate::workstation::local::disconnect(&host);
+                continue;
+            }
             if forward.send(action).is_err() {
                 return;
             }
@@ -653,6 +664,7 @@ pub async fn maintain(
     let mut deferred_limiter = DeferredLimiter::default();
     let mut library_tick_watch = LibraryTickWatch::default();
     let mut hotkey = RestoreHotkey::default();
+    let mut work_owner = crate::workstation::local::Owner::default();
     let mut tray = butterpollo_session::tray::Tracker::default();
     let mut auto_lock = crate::auto_lock::Watch::default();
     let mut housekeeping: Option<tokio::task::JoinHandle<()>> = None;
@@ -669,7 +681,7 @@ pub async fn maintain(
     // was powered off at stream end (issue #200). Idle when nothing is pending.
     let _audio_restore_watch =
         butterpollo_win_io::audio_route::PendingRestoreWatch::start(h.directory.clone());
-    let actions = actions.map(|actions| forward_actions(actions, wake.clone()));
+    let actions = actions.map(|actions| forward_actions(actions, wake.clone(), &h));
     while !h.stop.load(Ordering::Acquire) {
         if stop_signal.requested() {
             tracing::info!("service requested host shutdown");
@@ -715,6 +727,7 @@ pub async fn maintain(
             deferred_limiter.poll(&h, Instant::now());
         }
         hotkey.poll(&h);
+        work_owner.poll(&h);
         if Instant::now() >= look_at && !resting {
             look_at = crate::launch_curtain::next_look(&h, crate::launch_focus::EVERY);
             let h = h.clone();
@@ -839,6 +852,7 @@ pub async fn maintain(
             Some(steam_at),
             notices,
             auto_lock.due(),
+            work_owner.due(),
             display_recovery.due(butterpollo_win_display::display_recovery::has_pending()),
         ];
         let at = idle_until(Instant::now(), timers.into_iter().flatten());

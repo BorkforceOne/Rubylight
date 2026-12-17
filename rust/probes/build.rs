@@ -34,6 +34,7 @@ fn main() {
             "udp_pacing_probe",
             "udp_shaper",
             "webrtc_tone",
+            "workstation_probe",
         ],
         embed_resource::NONE,
     )

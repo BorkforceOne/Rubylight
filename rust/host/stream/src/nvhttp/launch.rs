@@ -294,8 +294,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         butterpollo_media_policy::rate_change::launch_choice(&launch.options)?;
         // And a display scale Windows does not offer (`rlDisplayScale`).
         butterpollo_media_policy::display_policy::client_display_scale(&launch.options)?;
-        // A co-op launch is no background stream; a background stream runs
-        // in a Nucleus Co-op session of its own ([`launch_back_half`]).
+        // Co-op entries keep their dedicated path regardless of background settings.
         launch.background = Some(coop.is_none() && validate_background_launch(&h, &launch)?);
         // Beside another device's game a Moonlight stream never ends what that device streams,
         // whether it joins by `/resume` or by a `/launch` of the Resume or Running Game tile.
@@ -379,9 +378,7 @@ pub fn keep_background_sound_off_the_pc(launch: &mut Launch) {
 /// Moonlight and a WebRTC launch: end the sessions it replaces, wait for their resources, begin
 /// the session state, queue the launch, prepare the display, controllers and app, and keep the
 /// app. The caller holds `launch_transition`. The launch stays queued until its transport starts it.
-/// A co-op launch (`coop`) takes a slot of Nucleus Co-op's session instead, and a background
-/// launch (`Launch::background`) a private session of its app: the game it streams is
-/// Nucleus's, so the host's own app is neither replaced, started nor kept.
+/// Co-op and private background games leave the host's own app running.
 #[allow(
     clippy::too_many_arguments,
     reason = "the launch's parts, as both transports parse them"
@@ -407,6 +404,34 @@ fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
+    // Select before supersede, display preparation, controller parking
+    // or any co-op probing. A refusal must leave existing streams alone.
+    if coop.is_none()
+        && launch.background == Some(true)
+        && background_provider(h)? == butterpollo_session::nucleus::mode::Mode::Workstation
+    {
+        let (provider, game) = crate::workstation::games::checked(h, &launch)
+            .map_err(|why| LaunchFailure(503, why))?;
+        if app
+            .as_ref()
+            .is_none_or(|app| app.id() != game.id() || app.cmd.trim().is_empty())
+        {
+            return Err(LaunchFailure(
+                400,
+                "Choose an approved game executable for background streaming.",
+            )
+            .into());
+        }
+        let size = launch_size(args, &crate::stream::effective_config(h, &launch)?)?;
+        keep_background_sound_off_the_pc(&mut launch);
+        let permission = required_permission.ok_or(LaunchFailure(403, CLIENT_NOT_PERMITTED))?;
+        recheck_launch_client(
+            &h.paired.read().unwrap().clients,
+            &launch.client,
+            permission,
+        )?;
+        return provider.start(h, launch, game, size, resume);
+    }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams
     // nor takes the host's session from whoever owns it.
@@ -481,8 +506,7 @@ fn launch_back_half(
     });
     let game = match (&coop, launch.background == Some(true)) {
         (Some(coop), _) => Some(crate::nucleus::Game::Coop(coop)),
-        // A background stream runs only in Nucleus Co-op: an app it can't
-        // run is refused, never streamed from the PC's displays.
+        // Only an explicit helper selection reaches this path.
         (None, true) => Some(crate::nucleus::Game::Background(app.as_ref().ok_or_else(
             || anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)),
         )?)),
@@ -542,27 +566,7 @@ fn launch_back_half(
         let paired = required_permission.map(|_| h.paired.read().unwrap());
         let mut sessions = h.sessions.lock().unwrap();
         if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
-            let uuid = butterpollo_session::state::device_uuid(&launch.client.uuid);
-            // Not paired, paired but disabled, and paired without the permission are three
-            // different fixes on the PC, so each refuses with its own status and words.
-            let mut refusal = client_launch_refusal(None);
-            for c in paired.clients.iter().filter(|c| {
-                c.uuid == uuid && crypto::equal(c.cert.as_bytes(), launch.client.cert.as_bytes())
-            }) {
-                let permitted = if permission == 1 << 25 {
-                    c.perm & VIEW != 0
-                } else {
-                    c.allows(permission)
-                };
-                if c.enabled && permitted {
-                    refusal = None;
-                    break;
-                }
-                refusal = client_launch_refusal(Some((c.enabled, permitted)));
-            }
-            if let Some(refusal) = refusal {
-                return Err(refusal.into());
-            }
+            recheck_launch_client(&paired.clients, &launch.client, permission)?;
         }
         sessions.queue(launch.clone())?
     };
@@ -946,6 +950,11 @@ pub fn launch_webrtc(
         Some(LaunchFailure(404, _)) => WebRtcLaunchError::InvalidApplication,
         Some(LaunchFailure(409, message)) => WebRtcLaunchError::SessionActive((*message).into()),
         Some(LaunchFailure(503, message))
+            if *message == butterpollo_session::nucleus::mode::UNAVAILABLE =>
+        {
+            WebRtcLaunchError::Failed((*message).into())
+        }
+        Some(LaunchFailure(503, message))
             if *message != butterpollo_media_policy::encoder_gpu::NO_ENCODER_LAUNCH =>
         {
             WebRtcLaunchError::HostBusy
@@ -1034,6 +1043,31 @@ fn effective_resume(
         || matches!(control, Some(Control::Resume | Control::RunningGame))
         || (control == Some(Control::Monitor) && owner == remote::Owner::Monitor)
         || has_guest
+}
+
+/// Check the live roster at the last hand-off to either launch path. The
+/// provider must also check again when it publishes a prepared game.
+fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -> Result<()> {
+    let uuid = device_uuid(&device.uuid);
+    let mut current = None;
+    for c in clients
+        .iter()
+        .filter(|c| c.uuid == uuid && crypto::equal(c.cert.as_bytes(), device.cert.as_bytes()))
+    {
+        let permitted = if permission == butterpollo_session::state::VIEW_STREAMS {
+            c.perm & VIEW != 0
+        } else {
+            c.allows(permission)
+        };
+        current = Some((c.enabled, permitted));
+        if c.enabled && permitted {
+            break;
+        }
+    }
+    if let Some(refusal) = client_launch_refusal(current) {
+        return Err(refusal.into());
+    }
+    Ok(())
 }
 
 /// This device has no pairing record (or presents another device's certificate).

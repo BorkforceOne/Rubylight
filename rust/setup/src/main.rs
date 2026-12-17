@@ -171,7 +171,7 @@ A quiet setup refuses to install while Rubylight is streaming; --end-streams end
 --usbip-driver installs the bundled Steam Deck and DualSense USB audio and haptics driver. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
 --wake-on-lan turns on the wake settings of the wired network adapters, so a client can wake this PC from sleep. It is optional, off by default, and its choice is kept for updates. --no-wake-on-lan leaves the adapters as they are.\n\n\
 By default setup uninstalls Vibepollo, Apollo and Sunshine and imports their settings. --side-by-side keeps them instead: Rubylight installs alongside with its own service (RubylightService), its own ports and new settings, and clients add this PC with the port setup reports. Updates, repairs and uninstalling keep to that. Without another host on this PC it installs the same way, so another host can follow. An installed Rubylight that runs as ApolloService is refused: uninstall it first. Setup does not turn a side-by-side installation into a replacing one; uninstall it and delete its settings first.\n\n\
-Rubylight needs an AMD Radeon GPU with its AMF video encoder or an NVIDIA GPU with its NVENC video encoder; setup explains and stops on any other PC. Intel graphics stay on Rubylight 2.6.x.\n\n\
+Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with its NVENC video encoder or an Intel GPU with its Quick Sync video encoder; setup explains and stops on any other PC.\n\n\
 Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed.";
 
 fn main() {
@@ -224,7 +224,7 @@ fn main() {
     // so even a refusal before elevation is logged and can name the log.
     log::open();
     // Read-only refusals first, before the UAC prompt: Rubylight streams
-    // only through AMD AMF or NVIDIA NVENC, and an install or update needs
+    // only through AMD AMF, NVIDIA NVENC or Intel Quick Sync, and an install or update needs
     // this setup.exe to carry its package. Neither needs administrator
     // rights to decide, so a PC that cannot run Rubylight (or a package-less
     // setup) is refused without ever asking to elevate.

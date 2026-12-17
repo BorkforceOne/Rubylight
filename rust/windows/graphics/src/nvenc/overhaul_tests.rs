@@ -150,7 +150,6 @@ unsafe extern "C" fn caps(
     let v = with_state(|d| match p.capsToQuery {
         _NV_ENC_CAPS_NV_ENC_CAPS_WIDTH_MAX | _NV_ENC_CAPS_NV_ENC_CAPS_HEIGHT_MAX => 8192,
         _NV_ENC_CAPS_NV_ENC_CAPS_NUM_ENCODER_ENGINES => d.engines.max(1),
-        _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORTED_RATECONTROL_MODES => 0x3f,
         _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ => i32::from(!d.no_temporal_aq),
         _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE => i32::from(!d.no_dynamic_bitrate),
         _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_INTRA_REFRESH

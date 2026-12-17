@@ -506,15 +506,23 @@ mod tests {
 
     #[test]
     fn release_drops_watch_lock_before_waiting_and_kills_stuck_child() {
-        use std::os::windows::process::CommandExt;
-        let child = Command::new("cmd")
-            .args(["/C", "ping -n 30 127.0.0.1 >nul"])
-            .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
-            .spawn()
-            .unwrap();
-        let done = done_event(u32::MAX - 19).unwrap();
+        use std::os::windows::{io::AsHandle, process::CommandExt};
+        use std::process::Stdio;
+
+        let done = done_event(std::process::id()).unwrap();
         // SAFETY: `done` is an owned manual-reset event handle.
         unsafe { ResetEvent(raw(&done)).unwrap() };
+        let notified = done.try_clone().unwrap();
+        // Let release() own the timer directly so killing it cannot orphan a grandchild.
+        let child = Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .unwrap();
+        let process = child.as_handle().try_clone_to_owned().unwrap();
         {
             let mut slot = WATCH
                 .lock()
@@ -522,10 +530,27 @@ mod tests {
             *slot = Some((child, done));
         }
         let releaser = std::thread::spawn(release);
-        // `release()` waits ~500 ms before killing the non-cooperating child; `WATCH` must remain
-        // unlocked during that wait.
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        assert!(WATCH.try_lock().is_ok());
-        releaser.join().unwrap();
+        // release() signals the event just before waiting 500 ms for the child.
+        // SAFETY: our copy keeps the event open for the wait.
+        let signalled = unsafe { WaitForSingleObject(raw(&notified), 5_000) };
+        let unlocked = WATCH.try_lock().is_ok_and(|slot| slot.is_none());
+        // SAFETY: the process handle is still owned here.
+        let waiting = unsafe { WaitForSingleObject(raw(&process), 0) };
+        let result = releaser.join();
+        // SAFETY: our copy stays open after release() drops the child.
+        let exited = unsafe { WaitForSingleObject(raw(&process), 0) };
+        if exited == WAIT_TIMEOUT {
+            // Clean up even if release() regresses. Assert its original result below.
+            // SAFETY: the duplicated child handle retains termination and wait rights.
+            unsafe {
+                let _ = TerminateProcess(raw(&process), 1);
+                WaitForSingleObject(raw(&process), 2_000);
+            }
+        }
+        result.unwrap();
+        assert_eq!(signalled, WAIT_OBJECT_0);
+        assert!(unlocked);
+        assert_eq!(waiting, WAIT_TIMEOUT);
+        assert_eq!(exited, WAIT_OBJECT_0);
     }
 }

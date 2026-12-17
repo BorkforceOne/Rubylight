@@ -48,3 +48,4 @@ pub mod wifi_scan;
 pub mod window_list;
 pub mod window_placement;
 pub mod wmi;
+pub mod workstation;

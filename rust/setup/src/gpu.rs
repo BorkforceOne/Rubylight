@@ -1,7 +1,9 @@
-//! Rubylight streams only with an AMD GPU and its AMF encoder or an NVIDIA
-//! GPU and its NVENC encoder, so setup checks for one of them before it
-//! installs or updates anything. The decision and its wording are
-//! `butterpollo-core`'s `encoder_gpu`; this reads the PC.
+//! Rubylight streams with an AMD GPU and its AMF encoder, an NVIDIA GPU and
+//! its NVENC encoder or an Intel GPU and its Quick Sync encoder, so setup checks
+//! for one of them before it installs or updates anything. The decision and its
+//! wording are `butterpollo-core`'s `encoder_gpu`; this reads the PC. Intel's
+//! Quick Sync dispatcher can live in the driver store, so setup requires no
+//! System32 DLL for Intel and leaves it to the host's live encode probe.
 //!
 //! Adapter discovery tries DXGI first (`CreateDXGIFactory1` -> `EnumAdapters1`,
 //! skipping software and Microsoft Basic Render adapters), falls back to
@@ -445,7 +447,8 @@ fn installed_adapters() -> Vec<Adapter> {
 }
 
 /// AMD's driver installs the AMF runtime and NVIDIA's the NVENC runtime in
-/// System32, where the host loads them.
+/// System32, where the host loads them. Intel needs no System32 runtime: its
+/// Quick Sync dispatcher can live in the driver store and the host probes it live.
 fn runtimes() -> Runtimes {
     let present = |name| std::path::Path::new(&system32(name)).is_file();
     Runtimes {
@@ -459,7 +462,7 @@ pub fn refusal() -> Option<Refusal> {
     let adapters = installed_adapters();
     let rt = runtimes();
     line(format!(
-        "gpu: runtimes present: amfrt64.dll={}, nvEncodeAPI64.dll={}",
+        "gpu: runtimes present: amfrt64.dll={}, nvEncodeAPI64.dll={} (Intel Quick Sync needs no System32 runtime)",
         rt.amf, rt.nvenc
     ));
     match encoder_gpu::check(&adapters, rt) {
@@ -738,15 +741,11 @@ mod tests {
     };
 
     #[test]
-    fn setup_refuses_intel_and_a_pc_with_no_driver_in_words() {
-        let intel = pc(
-            &[("Intel(R) Arc(TM) A770", "PCI\\VEN_8086&DEV_56A0")],
-            Runtimes::ALL,
-        )
-        .unwrap();
-        assert!(intel.contains("only Intel(R) Arc(TM) A770"), "{intel}");
-        assert!(intel.contains("stay on Rubylight 2.6.x"), "{intel}");
-        assert!(intel.contains("/releases/tag/v2.6.0"), "{intel}");
+    fn setup_accepts_intel_and_explains_missing_gpu_or_unsupported_gpu() {
+        // Intel-only qualifies, even without any System32 runtime DLL.
+        let intel_gpu = [("Intel(R) Arc(TM) A770", "PCI\\VEN_8086&DEV_56A0")];
+        assert_eq!(pc(&intel_gpu, Runtimes::ALL), None);
+        assert_eq!(pc(&intel_gpu, NO_RUNTIME), None);
         let none = pc(
             &[("Microsoft Basic Display Adapter", "PCI\\CC_0300")],
             Runtimes::ALL,
@@ -757,13 +756,26 @@ mod tests {
             "{none}"
         );
         assert!(
-            none.contains("install its graphics driver from amd.com/support or nvidia.com/drivers"),
+            none.contains(
+                "install its graphics driver from amd.com/support, nvidia.com/drivers or intel.com/content/www/us/en/download-center/home.html"
+            ),
             "{none}"
         );
+        assert!(!none.contains("2.6"), "{none}");
+        let unsupported = pc(
+            &[("VMware SVGA 3D", "PCI\\VEN_15AD&DEV_0405")],
+            Runtimes::ALL,
+        )
+        .unwrap();
+        assert!(
+            unsupported.contains("only VMware SVGA 3D."),
+            "{unsupported}"
+        );
+        assert!(!unsupported.contains("2.6"), "{unsupported}");
     }
 
     #[test]
-    fn setup_accepts_any_amd_or_nvidia_gpu_with_its_runtime_and_explains_one_without() {
+    fn setup_accepts_any_supported_gpu_with_its_runtime_and_explains_one_without() {
         let hybrid = [
             (
                 "NVIDIA GeForce RTX 4060 Laptop GPU",
@@ -791,6 +803,18 @@ mod tests {
             no_amf.contains("Install the latest AMD Radeon graphics driver"),
             "{no_amf}"
         );
+        let intel = [("Intel(R) UHD Graphics 770", "PCI\\VEN_8086&DEV_4680")];
+        assert_eq!(pc(&intel, Runtimes::ALL), None);
+        assert_eq!(pc(&intel, NO_RUNTIME), None);
+        let hybrid = [
+            ("Intel(R) Iris(R) Xe Graphics", "PCI\\VEN_8086&DEV_9A49"),
+            (
+                "NVIDIA GeForce RTX 3050 Laptop GPU",
+                "PCI\\VEN_10DE&DEV_25AC",
+            ),
+        ];
+        assert_eq!(pc(&hybrid, Runtimes::ALL), None);
+        assert_eq!(pc(&hybrid, NO_RUNTIME), None);
     }
 
     #[test]

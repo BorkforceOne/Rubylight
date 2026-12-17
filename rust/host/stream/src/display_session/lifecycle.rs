@@ -662,10 +662,6 @@ impl Ready {
         attached.set_if_owned(display)
     }
 
-    pub fn clear_monitor_override(&self) -> bool {
-        self.target.set_monitor_override(None)
-    }
-
     pub fn clear_monitor_override_if(&self, expected: &str) -> bool {
         self.target.clear_monitor_override_if(expected)
     }

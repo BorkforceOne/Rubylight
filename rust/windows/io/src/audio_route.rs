@@ -22,6 +22,7 @@ mod steam_driver;
 #[cfg(test)]
 mod tests;
 mod watch;
+pub mod workstation;
 
 use format::{
     FormatPolicy, apply_virtual_format, apply_virtual_format_with, sample_layout, valid_bits,

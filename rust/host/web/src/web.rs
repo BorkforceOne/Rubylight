@@ -23,6 +23,9 @@ mod session_guests;
 mod tokens;
 mod webhooks;
 mod webrtc_routes;
+#[path = "work_browser.rs"]
+mod work_browser;
+mod workstations;
 
 #[cfg(test)]
 use auth::{BASIC_CACHE, BasicCache, SignIns};
@@ -118,6 +121,8 @@ pub fn guest_router_with(h: Shared, webrtc: Option<Arc<dyn WebRtcWebService>>) -
         .route("/guest/{*path}", get(guest_page))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(h.clone(), guest_gate))
+        // Work has independent admission. A gaming invite cannot open it.
+        .merge(work_browser::routes())
         .layer(middleware::from_fn(guest_headers))
         .layer(Extension(webrtc))
         .with_state(h)
@@ -157,6 +162,9 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let path = path.as_str();
+    if path == "/work" || path.starts_with("/work/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let public = matches!(
         path,
         "/api/auth/login"
@@ -171,6 +179,14 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     }
     let fresh_password = path == "/api/password" && h.credentials.read().unwrap().is_none();
     let api_token = token_authenticated(&h, request.headers(), path, method.as_str());
+    // Work grants are private console state. Automation scopes must never
+    // confer workstation administration, even through a future wildcard.
+    if api_token && path == "/api/workstations" {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Workstations requires a signed-in console.",
+        );
+    }
     // A scoped token may download the redacted support bundle, but never the crash memory
     // dump (which holds whatever the host had in memory): token scopes match path+method
     // only, so the query must be judged here.
@@ -198,13 +214,11 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
             "checking an arbitrary path needs a signed-in console session",
         );
     }
-    // Enrolling a device needs the signed-in console session, never a scoped
-    // token: a leaked automation token must not mint a paired device by asking
-    // for a PIN, a one-time PIN or a pairing QR.
+    // Both enrollment and declining an incoming request belong to the signed-in operator.
     if api_token && method == Method::POST && tokens::SESSION_ONLY.contains(&path) {
         return error(
             StatusCode::FORBIDDEN,
-            "enrolling a device needs a signed-in console session",
+            "pairing decisions need a signed-in console session",
         );
     }
     // The first password is set from a browser on this PC. A reverse proxy or tunnel on this PC
@@ -321,6 +335,9 @@ pub(crate) async fn api(
     body: Bytes,
 ) -> Response {
     let path = uri.path();
+    if path == "/api/workstations" {
+        return workstations::handle(h, method, body).await;
+    }
     // Settings backup: `inspect` takes the archive itself as the body.
     if path.starts_with("/api/backup/") {
         return backup::handle(&h, &method, path, &body).await;
@@ -583,6 +600,7 @@ pub(crate) async fn api(
             | ("POST", "/api/clients/disconnect")
             | ("POST", "/api/clients/reset-network-history")
             | ("POST", "/api/clients/update")
+            | ("POST", "/api/clients/pending/deny")
             | ("GET", "/api/clients/pending") => clients::handle(&h, method.as_str(), path, &data)?,
             ("GET", "/api/rtsp/sessions") | ("GET", "/api/session/status") => {
                 session::handle(&h, method.as_str(), path)?

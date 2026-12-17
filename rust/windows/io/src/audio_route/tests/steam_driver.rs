@@ -1,6 +1,30 @@
 //! Unit tests for Steam Streaming Speakers INF installation, warm-up, and default restoration.
 
 use super::*;
+use std::sync::{MutexGuard, PoisonError};
+
+// Each install releases STEAM_INSTALL while running callbacks. Keep the
+// entire setup, exercise and assertions of each shared-state test together
+// without holding that production lock across a callback.
+struct InstallFixture {
+    _serial: MutexGuard<'static, ()>,
+    previous: Option<SteamInstall>,
+}
+
+fn install_fixture() -> InstallFixture {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    InstallFixture {
+        _serial: serial,
+        previous: STEAM_INSTALL.lock().unwrap().take(),
+    }
+}
+
+impl Drop for InstallFixture {
+    fn drop(&mut self) {
+        *STEAM_INSTALL.lock().unwrap_or_else(PoisonError::into_inner) = self.previous.take();
+    }
+}
 
 #[test]
 fn a_futile_install_is_not_repeated_for_the_same_driver_only() {
@@ -39,7 +63,7 @@ fn a_futile_install_is_not_repeated_for_the_same_driver_only() {
 #[test]
 fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
     let directory = tempfile::tempdir()?;
-    *STEAM_INSTALL.lock().unwrap() = None;
+    let _fixture = install_fixture();
     let before = [None, None, None];
     let driver = SteamInf {
         len: 1,
@@ -111,6 +135,7 @@ fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
 #[test]
 fn a_newer_steam_driver_is_installed_again() -> Result<()> {
     let directory = tempfile::tempdir()?;
+    let _fixture = install_fixture();
     let driver = SteamInf {
         len: 1,
         modified: None,
@@ -144,6 +169,7 @@ fn a_newer_steam_driver_is_installed_again() -> Result<()> {
 #[test]
 fn a_launch_does_not_wait_for_a_running_install() -> Result<()> {
     let directory = tempfile::tempdir()?;
+    let _fixture = install_fixture();
     *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Installing {
         directory: directory.path().into(),
         before: [Some("speakers".into()), Some("speakers".into()), None],
@@ -176,7 +202,7 @@ fn a_launch_does_not_wait_for_a_running_install() -> Result<()> {
 #[test]
 fn an_install_that_could_not_put_the_defaults_back_is_retried_by_the_next_route() -> Result<()> {
     let directory = tempfile::tempdir()?;
-    *STEAM_INSTALL.lock().unwrap() = None;
+    let _fixture = install_fixture();
     let users = [
         Some("{physical}".to_owned()),
         Some("{physical}".to_owned()),
@@ -365,6 +391,7 @@ fn a_snapshot_taken_during_an_install_keeps_the_users_defaults() {
 #[test]
 fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Result<()> {
     let directory = tempfile::tempdir()?;
+    let _fixture = install_fixture();
     let users = [
         Some("{physical}".to_owned()),
         Some("{physical}".to_owned()),
@@ -376,7 +403,6 @@ fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Re
     };
 
     // Case 1: restore fails after refresh() errors -> `before` is preserved in `Unrestored`.
-    *STEAM_INSTALL.lock().unwrap() = None;
     let mut restored_calls = 0;
     let err = steam_speakers_with(
         directory.path(),
@@ -432,6 +458,7 @@ fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Re
 #[test]
 fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Result<()> {
     let directory = tempfile::tempdir()?;
+    let _fixture = install_fixture();
     let users = [Some("{physical}".to_owned()), None, None];
     let driver = SteamInf {
         len: 4,
@@ -470,7 +497,6 @@ fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Res
         Some(concurrent_expected),
         "retried Unrestored must not overwrite a concurrent Installing state"
     );
-    *STEAM_INSTALL.lock().unwrap() = None;
     Ok(())
 }
 

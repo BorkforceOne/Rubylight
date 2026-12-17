@@ -424,6 +424,9 @@ pub fn serverinfo_response(
                     != 0)
                 .to_string(),
         ),
+        // The web console ships the Devices page and global pending banner, so Nightjar may use
+        // this host's pre-pairing guidance copy. Informational only, and sent unpaired too.
+        ("PairingGuide", "1".into()),
     ];
     // Sleep PC (`/power-actions/v1`), for paired HTTPS clients only, as in
     // Vibepollo. Stock Moonlight ignores these.
@@ -559,6 +562,25 @@ mod tests {
             plain_body.contains(&gamepad_override_tag),
             "paired serverinfo must advertise {gamepad_override_tag}: {plain_body}"
         );
+    }
+
+    #[tokio::test]
+    async fn serverinfo_advertises_exact_pairing_guide_for_unpaired_and_paired_devices() {
+        let f = crate::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        for (label, client) in [("unpaired", None), ("paired", Some(&plain))] {
+            let body = serverinfo_xml(&f.host, client).await;
+            assert_eq!(
+                body.matches("<PairingGuide>1</PairingGuide>").count(),
+                1,
+                "{label} serverinfo must advertise the exact PairingGuide 1: {body}"
+            );
+            assert_eq!(
+                body.matches("<PairingGuide").count(),
+                1,
+                "{label} serverinfo must advertise PairingGuide once: {body}"
+            );
+        }
     }
 
     #[tokio::test]

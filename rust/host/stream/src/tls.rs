@@ -232,6 +232,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Delivery<S> {
 /// require one exact enabled pairing record; a self-signed certificate is not authorization.
 #[derive(Debug)]
 struct ClientProof {
+    work: Option<std::sync::Weak<crate::state::Host>>,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 /// rustls's own signature checks parse the certificate with webpki, which
@@ -247,7 +248,7 @@ fn client_key<'a>(
 }
 impl ClientCertVerifier for ClientProof {
     fn client_auth_mandatory(&self) -> bool {
-        false
+        self.work.is_some()
     }
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
@@ -260,6 +261,16 @@ impl ClientCertVerifier for ClientProof {
     ) -> std::result::Result<ClientCertVerified, Error> {
         if end.is_empty() || end.len() > 16384 {
             return Err(Error::General("invalid client certificate size".into()));
+        }
+        if let Some(host) = &self.work {
+            let paired = host.upgrade().is_some_and(|host| {
+                host.paired
+                    .read()
+                    .is_ok_and(|pairs| pairs.client_by_certificate(end).is_some())
+            });
+            if !paired {
+                return Err(CertificateError::ApplicationVerificationFailure.into());
+            }
         }
         Ok(ClientCertVerified::assertion())
     }
@@ -316,7 +327,10 @@ pub fn acceptor(
     let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?;
     let builder = if client_auth {
-        builder.with_client_cert_verifier(Arc::new(ClientProof { provider }))
+        builder.with_client_cert_verifier(Arc::new(ClientProof {
+            provider,
+            work: None,
+        }))
     } else {
         builder.with_no_client_auth()
     };
@@ -326,6 +340,27 @@ pub fn acceptor(
     let config = builder.with_single_cert(vec![CertificateDer::from(identity.der.clone())], key)?;
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
+/// Independent paired Work listener. Never share HTTP session tickets,
+/// a client-auth-optional verifier, or an ALPN fallback with this endpoint.
+pub(crate) fn work_config(host: &crate::state::Shared) -> Result<Arc<rustls::ServerConfig>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = ClientProof {
+        provider: provider.clone(),
+        work: Some(Arc::downgrade(host)),
+    };
+    let key = rustls_pemfile::private_key(&mut host.identity.private_pem.as_bytes())?
+        .ok_or_else(|| anyhow::anyhow!("empty server private key"))?;
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_client_cert_verifier(Arc::new(verifier))
+        .with_single_cert(vec![CertificateDer::from(host.identity.der.clone())], key)?;
+    config.alpn_protocols = vec![rubylight_wire::work_bind::ALPN.to_vec()];
+    config.send_tls13_tickets = 0;
+    config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    config.max_early_data_size = 0;
+    Ok(Arc::new(config))
+}
+
 /// The console's listener presents its own certificate, which browsers trust
 /// once setup has trusted its root, instead of the self-signed pairing one.
 pub fn console_acceptor(

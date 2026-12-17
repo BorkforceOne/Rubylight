@@ -263,37 +263,73 @@ async fn direct_input_and_stream_fences_order_live_motion_and_reliable_0x0206() 
     let h = Harness::configured(10_000, 1, "").await?;
     h.fixture.record_inputs.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
-    let (launch, _session, stream, _recorder) = stream(&h, &client).await?;
+    let (launch, session, stream, _recorder) = stream(&h, &client).await?;
 
     assert!(
         stream.outcome().host_direct_input,
         "host must advertise a=x-rl-direct-input in DESCRIBE"
     );
 
-    stream.input(|q| {
-        q.send_mouse_move(14, -9)?;
-        q.send_keyboard(0x41, true, 0, 0)?;
-        q.send_keyboard(0x41, false, 0, 0)
-    })?;
+    let key = |key, down| Input::Keyboard {
+        key,
+        down,
+        modifiers: 0,
+        flags: 0,
+    };
+    let deadline = Instant::now() + LOADED;
+    let wait_for_release = async |vk: u16| {
+        until(
+            std::fmt::from_fn(|f| {
+                write!(
+                    f,
+                    "release of {vk:#x}, stopping={}, forwarded={:?}",
+                    session.stopping(),
+                    h.fixture.forwarded_inputs.lock().unwrap()
+                )
+            }),
+            deadline.saturating_duration_since(Instant::now()),
+            || {
+                h.fixture
+                    .forwarded_inputs
+                    .lock()
+                    .unwrap()
+                    .contains(&key(vk, false))
+            },
+        )
+        .await;
+    };
 
-    until(
-        "live direct-UDP motion and reliable keyboard transitions reach host injector",
-        LOADED,
-        || {
-            let inputs = h.fixture.forwarded_inputs.lock().unwrap();
-            let saw_move = inputs
-                .iter()
-                .any(|i| matches!(i, Input::Relative { x: 14, y: -9 }));
-            let saw_down = inputs
-                .iter()
-                .any(|i| matches!(i, Input::Keyboard { down: true, .. }));
-            let saw_up = inputs
-                .iter()
-                .any(|i| matches!(i, Input::Keyboard { down: false, .. }));
-            saw_move && saw_down && saw_up
-        },
-    )
-    .await;
+    // Video readiness does not drain Nightjar's display-wake moves. A reliable B tap
+    // separates them from our delta even when the host coalesces a whole input batch.
+    stream.input(|q| {
+        q.send_keyboard(0x42, true, 0, 0)?;
+        q.send_keyboard(0x42, false, 0, 0)
+    })?;
+    wait_for_release(0x42).await;
+    let start = h.fixture.forwarded_inputs.lock().unwrap().len();
+
+    stream.input(|q| -> Result<()> {
+        // The control worker cannot drain the queue while this closure holds its lock.
+        // A fallback to ENet would leave the move queued alongside the two key events.
+        assert!(q.is_empty());
+        q.send_mouse_move(14, -9)?;
+        assert!(q.is_empty(), "relative motion did not take direct UDP");
+        q.send_keyboard(0x41, true, 0, 0)?;
+        q.send_keyboard(0x41, false, 0, 0)?;
+        assert_eq!(q.len(), 2, "both keys must use the control queue");
+        Ok(())
+    })?;
+    wait_for_release(0x41).await;
+    let inputs = h.fixture.forwarded_inputs.lock().unwrap().clone();
+    assert_eq!(
+        &inputs[start..],
+        &[
+            Input::Relative { x: 14, y: -9 },
+            key(0x41, true),
+            key(0x41, false)
+        ],
+        "expected the direct move and both reliable transitions, forwarded={inputs:?}"
+    );
 
     // Verify DirectInputTable + StreamFences drops stale delayed direct-UDP stick deflection
     // inside RELIABLE_FENCE after a reliable ENet neutral transition, while letting neutral pass.

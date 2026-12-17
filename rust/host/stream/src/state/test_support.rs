@@ -40,7 +40,8 @@ impl Fixture {
     /// The host from the profile in `directory`.
     pub fn load(directory: std::path::PathBuf) -> Self {
         let host = Host::load(directory.clone(), directory.join("assets"), None).unwrap();
-        // Supply capabilities without starting the GPU probe or host runtime.
+        // Model the AMF capabilities in the default serverinfo snapshots.
+        *host.probed_encoder.lock().unwrap() = "amf";
         host.codecs.store(0x1 | 0x100 | 0x200, Ordering::Release);
         host.probing_codecs.store(false, Ordering::Release);
         host.startup_codecs.send_replace(true);

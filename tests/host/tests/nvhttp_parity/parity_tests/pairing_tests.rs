@@ -433,6 +433,7 @@ async fn pairing_ids_are_scoped_to_the_peer_and_pending_requests_are_bounded() {
     f.host.pins.lock().unwrap().insert(
         id,
         PendingPin {
+            request_id: uuid::Uuid::new_v4(),
             name: "Existing".into(),
             certificate: "different certificate".into(),
             address: peer,
@@ -452,6 +453,7 @@ async fn pairing_ids_are_scoped_to_the_peer_and_pending_requests_are_bounded() {
     f.host.pins.lock().unwrap().insert(
         pairing_id("second", peer),
         PendingPin {
+            request_id: uuid::Uuid::new_v4(),
             name: "Second".into(),
             certificate: "different certificate".into(),
             address: peer,
@@ -480,6 +482,7 @@ async fn a_device_asking_again_replaces_its_own_waiting_pin_request() {
     f.host.pins.lock().unwrap().insert(
         id.clone(),
         PendingPin {
+            request_id: uuid::Uuid::new_v4(),
             name: "Earlier".into(),
             certificate: f.host.identity.certificate.clone(),
             address: peer,

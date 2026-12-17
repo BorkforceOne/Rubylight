@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod exact;
+pub use exact::ExactWindow;
+
 pub(super) const WGC_FRAME_POOL_CAPACITY: usize = 2;
 
 /// Select only within the current pool's capacity so a busy producer cannot
@@ -404,6 +407,43 @@ impl Wgc {
         cursor: bool,
         window_client: bool,
     ) -> Result<Self> {
+        let mut capture = Self::prepare_device(gpu, hdr, high_rate, window, cursor, window_client)?;
+        capture.start()?;
+        tracing::info!(
+            output = %capture.gpu.display.display_name,
+            window = window.is_some(),
+            width = capture.size.0,
+            height = capture.size.1,
+            format = capture.format.0,
+            pixel = ?Pixel::try_from_dxgi_raw(capture.format.0),
+            color_space = capture.gpu.color_space().map(|space| space.0),
+            in_hdr = capture.gpu.display_in_hdr(),
+            sdr_white_nits = capture.gpu.sdr_white_nits(),
+            "Windows Graphics Capture opened"
+        );
+        Ok(capture)
+    }
+
+    fn start(&mut self) -> Result<()> {
+        // Own the pool/session before starting so failure closes them
+        // just like normal capture teardown.
+        self.session
+            .StartCapture()
+            .context("Windows Graphics Capture did not start")?;
+        if let Err(error) = self.enable_notifications() {
+            tracing::debug!(%error, "WGC idle notifications unavailable; retaining capture polling");
+        }
+        Ok(())
+    }
+
+    fn prepare_device(
+        gpu: Device,
+        hdr: bool,
+        high_rate: bool,
+        window: Option<usize>,
+        cursor: bool,
+        window_client: bool,
+    ) -> Result<Self> {
         // SAFETY: `output` and `gpu.device` are live, `d.Monitor` is that output's monitor, and
         // every call returns owned COM or WinRT objects.
         unsafe {
@@ -478,6 +518,11 @@ impl Wgc {
                     (item, Source::Monitor(monitor.0 as usize))
                 }
             };
+            let size = item.Size()?;
+            ensure!(
+                size.Width > 0 && size.Height > 0,
+                "WGC returned an empty capture area"
+            );
             let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let flag = closed.clone();
             let closed_token = item
@@ -487,7 +532,6 @@ impl Wgc {
                 }))
                 .inspect_err(|error| tracing::warn!(%error, "WGC cannot report the display or window leaving; a capture that stops is found by its monitor or window check"))
                 .ok();
-            let size = item.Size()?;
             let format = if native_hdr {
                 DirectXPixelFormat::R16G16B16A16Float
             } else {
@@ -502,7 +546,7 @@ impl Wgc {
                 cursor,
                 high_rate,
             )?;
-            let mut capture = Self {
+            Ok(Self {
                 gpu,
                 pool,
                 session,
@@ -537,29 +581,7 @@ impl Wgc {
                 })),
                 source_keys: Vec::new(),
                 future_stamps: FutureStampFilter::default(),
-            };
-            // Own the pool/session before starting so failure closes them
-            // just like normal capture teardown.
-            capture
-                .session
-                .StartCapture()
-                .context("Windows Graphics Capture did not start")?;
-            if let Err(error) = capture.enable_notifications() {
-                tracing::debug!(%error, "WGC idle notifications unavailable; retaining capture polling");
-            }
-            tracing::info!(
-                output = %capture.gpu.display.display_name,
-                window = window.is_some(),
-                width = size.Width,
-                height = size.Height,
-                format = format.0,
-                pixel = ?Pixel::try_from_dxgi_raw(format.0),
-                color_space = capture.gpu.color_space().map(|space| space.0),
-                in_hdr = capture.gpu.display_in_hdr(),
-                sdr_white_nits = capture.gpu.sdr_white_nits(),
-                "Windows Graphics Capture opened"
-            );
-            Ok(capture)
+            })
         }
     }
     pub(super) fn frame_signal(&self) -> Option<&crate::timing::Signal> {

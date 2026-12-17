@@ -26,6 +26,8 @@ mod quick_suspend;
 pub mod radeon;
 pub mod wake;
 mod wake_relay;
+mod workstation;
+mod workstation_workspaces;
 
 use axum::{
     Extension, Router,
@@ -304,6 +306,38 @@ pub fn router() -> Router<Shared> {
         )
         .route(&path("/coop"), get(coop::list).fallback(unknown))
         .route(&path("/coop/join"), post(coop::join).fallback(unknown))
+        .route(
+            &path(native_api::workstation_workspaces::PATH),
+            post(workstation_workspaces::write).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::STATUS_PATH),
+            get(workstation::status).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::SESSION_PATH),
+            post(workstation::session).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::VIEWERS_PATH),
+            post(workstation::viewers).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::DISPLAYS_PATH),
+            post(workstation::displays).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::APPS_PATH),
+            post(workstation::apps).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::MANAGE_PATH),
+            post(workstation::manage).fallback(unknown),
+        )
+        .route(
+            &path(native_api::workstation::BROWSER_PATH),
+            post(workstation::browser).fallback(unknown),
+        )
         .route(&path("/hub/snapshot"), get(hub::snapshot).fallback(unknown))
         .route(
             &path("/hub/profiles/{id}"),
@@ -447,7 +481,24 @@ pub(super) async fn expect_empty_body(request: Request) -> Result<(), Failure> {
 
 async fn capabilities(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
-    let caps = build_capabilities(&h, &client).await;
+    let mut caps = build_capabilities(&h, &client).await;
+    if h.workspaces.get().is_some() && client.allows(VIEW) && !c.second_screen {
+        let (catalog, control) = tokio::task::spawn_blocking(move || {
+            (
+                workstation_workspaces::offered(&h, &c),
+                workstation::offered(&h, &c),
+            )
+        })
+        .await
+        .unwrap_or_default();
+        if catalog {
+            caps.features
+                .push(feature::WORKSTATION_WORKSPACES.to_owned());
+        }
+        if control {
+            caps.features.push(feature::WORKSTATION_CONTROL.to_owned());
+        }
+    }
     Ok(json(StatusCode::OK, &caps))
 }
 

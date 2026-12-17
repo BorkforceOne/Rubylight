@@ -150,20 +150,15 @@ impl Media {
                         let peer_id = peer.id();
                         if handle_connect(
                             &h,
-                            &socket,
+                            &mut host,
                             ping_timeout,
                             &m.control_seqs,
                             &mut peers,
-                            peer,
+                            peer_id,
                             data,
                         ) {
                             peers_came = true;
                         }
-                        // Defensively evict any stale direct-UDP entry or queued datagrams
-                        // if rusty_enet reused `peer_id` within the same service pass.
-                        let sock = host.socket_mut();
-                        sock.direct_input.remove(peer_id);
-                        sock.direct_inputs.retain(|(id, _, _)| *id != peer_id);
                     }
                     Event::Disconnect { peer, .. } => {
                         let peer_id = peer.id();
@@ -467,13 +462,20 @@ impl Media {
 
 fn handle_connect(
     h: &Shared,
-    socket: &ReplySocket,
+    host: &mut Host<ControlSocket>,
     ping_timeout: Duration,
     control_seqs: &super::super::ControlSeqMemory,
     peers: &mut HashMap<PeerID, ControlPeer>,
-    peer: &mut rusty_enet::Peer<ControlSocket>,
+    peer_id: PeerID,
     data: u32,
 ) -> bool {
+    // ENet can reuse a slot in the same service pass. Discard its old credentials and
+    // queued plaintext even if the new connection will be refused.
+    let sock = host.socket_mut();
+    sock.direct_input.remove(peer_id);
+    sock.direct_inputs.retain(|(id, _, _)| *id != peer_id);
+    let socket = sock.socket.clone();
+    let peer = host.peer_mut(peer_id);
     let Some(address) = peer.address() else {
         peer.disconnect_now(0);
         return false;
@@ -539,10 +541,11 @@ fn handle_connect(
         // map is locked so its termination reason
         // survives the worker moving to teardown.
         let active = sessions.active.get(&l.id).cloned();
-        peers.insert(
-            peer.id(),
-            ControlPeer::new(h, l, peer.id(), active, control_seqs),
-        );
+        let mut connected = ControlPeer::new(h, l, peer_id, active, control_seqs);
+        // The client's first direct move can follow the ENet verify ACK in this very
+        // pass. Install the active session before service() reads the next datagram.
+        register_direct_input(host, peer_id, &mut connected);
+        peers.insert(peer_id, connected);
         accepted = true;
     } else {
         tracing::warn!(
@@ -556,13 +559,27 @@ fn handle_connect(
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = &h.reconnect_fixture
-        && let Some(connected) = peers.get(&peer.id())
+        && let Some(connected) = peers.get(&peer_id)
     {
         let id = connected.id.clone();
         drop(sessions);
         fixture.control_connected(h, &id);
     }
     accepted
+}
+
+/// A pending launch gets no direct route until its control peer has a live session.
+fn register_direct_input(host: &mut Host<ControlSocket>, peer_id: PeerID, p: &mut ControlPeer) {
+    if !p.direct_input
+        && let Some(s) = &p.session
+        && !s.stopping()
+        && let Some(address) = host.peer(peer_id).address()
+    {
+        host.socket_mut()
+            .direct_input
+            .insert(peer_id, &s.launch.key, address);
+        p.direct_input = true;
+    }
 }
 
 fn handle_disconnect(
@@ -635,6 +652,7 @@ fn handle_receive(
         None => {
             if let Some(s) = h.sessions.lock().unwrap().active.get(&p.id).cloned() {
                 p.session = Some(s.clone());
+                register_direct_input(host, peer_id, p);
                 s
             } else {
                 if (2..=65536).contains(&data.len()) {
@@ -725,6 +743,7 @@ fn poll_peer(
     };
     if p.session.is_none() {
         p.session = Some(s.clone());
+        register_direct_input(host, peer_id, p);
         while let Some(buffered) = p.pre_active_packets.pop_front() {
             if s.stopping() {
                 p.pre_active_packets.clear();
@@ -771,15 +790,6 @@ fn poll_peer(
             .roaming
             .insert(&p.id, &s.launch.key, address);
         p.roaming = true;
-    }
-    // Register direct-UDP input credentials once the ENet peer and session are live.
-    if !p.direct_input
-        && let Some(address) = host.peer(peer_id).address()
-    {
-        host.socket_mut()
-            .direct_input
-            .insert(peer_id, &s.launch.key, address);
-        p.direct_input = true;
     }
     if !p.input_released && p.seen.elapsed() >= Duration::from_secs(1) {
         #[cfg(any(test, feature = "test-support"))]
@@ -1031,5 +1041,84 @@ mod idle_park_tests {
         assert!(!can_idle_park(true, false, true, false, true, false, true));
         assert!(!can_idle_park(true, false, true, true, false, false, true));
         assert!(!can_idle_park(true, false, true, true, true, false, false));
+    }
+}
+
+#[cfg(test)]
+mod direct_input_tests {
+    use super::*;
+    use butterpollo_session::direct_input::{DirectInputKeys, seal_into};
+    use rubylight_protocol::direct_input::{FLAG_ADDITIVE, Header, MAX_DATAGRAM_BYTES};
+
+    #[test]
+    fn first_direct_move_after_enet_connect_reaches_input_before_peer_poll() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+        let address = socket.local_addr().unwrap();
+        let settings = || HostSettings {
+            peer_limit: 1,
+            channel_limit: 1,
+            ..Default::default()
+        };
+        let mut host = Host::new(ControlSocket::new(socket), settings()).unwrap();
+        let mut client = Host::new(UdpSocket::bind("127.0.0.1:0").unwrap(), settings()).unwrap();
+        client
+            .connect(address, 1, session.launch.connect_data)
+            .unwrap();
+        let mut peers = HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let peer_id = loop {
+            assert!(Instant::now() < deadline, "ENet connect timed out");
+            client.service().unwrap();
+            client.flush();
+            if let Some(Event::Connect { peer, data }) = host.service().unwrap() {
+                let id = peer.id();
+                assert!(handle_connect(
+                    &fixture.host,
+                    &mut host,
+                    Duration::from_secs(10),
+                    &ControlSeqMemory::default(),
+                    &mut peers,
+                    id,
+                    data,
+                ));
+                break id;
+            }
+            thread::yield_now();
+        };
+
+        // Service the same socket again without a poll_peer pass in between, just as
+        // when the first move is already waiting behind the verify acknowledgement.
+        let keys = DirectInputKeys::derive(&session.launch.key);
+        let mut wire = [0; MAX_DATAGRAM_BYTES];
+        let len = seal_into(
+            &keys.key,
+            Header {
+                flags: FLAG_ADDITIVE,
+                session_tag: keys.session_tag,
+                seq: 1,
+            },
+            &[0, 0, 0, 8, 7, 0, 0, 0, 0, 14, 0xff, 0xf7],
+            &mut wire,
+        )
+        .unwrap();
+        client.socket().send_to(&wire[..len], address).unwrap();
+        while host.socket().direct_inputs.is_empty() {
+            assert!(Instant::now() < deadline, "first direct move was dropped");
+            host.service().unwrap();
+            thread::yield_now();
+        }
+        drain_direct_inputs(
+            &fixture.host,
+            &mut host,
+            &mut peers,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            peers[&peer_id].inputs,
+            [input::Input::Relative { x: 14, y: -9 }]
+        );
     }
 }

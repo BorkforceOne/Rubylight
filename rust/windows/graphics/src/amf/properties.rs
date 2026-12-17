@@ -712,7 +712,10 @@ impl Encoder {
             }
             Err(error) => {
                 let _ = self.property_raw(maximum, int(0));
-                tracing::warn!(%error,"AMF LTR unavailable; using larger IDR recovery frames. Disable amd_ltr_frames or update the AMD driver; reduce bitrate if recovery stutters");
+                tracing::warn!(
+                    %error,
+                    "AMF LTR unavailable. Using larger IDR recovery frames. Update the AMD driver or reduce the bitrate if recovery stutters"
+                );
             }
         }
     }

@@ -241,7 +241,7 @@ pub struct Host {
     /// Why each paired device's latest stream failed, by device UUID, for its
     /// `/serverinfo` (`RustHostLastFailure`). Its next launch clears it. Not saved.
     pub last_failures: Mutex<BTreeMap<String, LastFailure>>,
-    /// The encoder family the capability probe selected for H.264.
+    /// The encoder family selected by the current probe's first 4:2:0 mode.
     pub probed_encoder: Mutex<&'static str>,
     /// Why each codec the last probe pass did not advertise is missing.
     pub codec_missing: Mutex<Vec<butterpollo_media_policy::codec_support::Unavailable>>,
@@ -265,6 +265,15 @@ pub struct Host {
     pub assets: PathBuf,
     /// Persistent Host Hub Sync store (`hub-sync.json`) and lazy SHA-256 cover cache.
     pub hub: Arc<crate::hub_store::HubStore>,
+    /// Separate, explicitly configured Work permissions. Pairing alone grants none.
+    pub work_access: butterpollo_session::workstation::access::AccessStore,
+    /// Installed only by an isolated provider. Normal game sessions never set this.
+    pub workspaces: std::sync::OnceLock<butterpollo_session::workstation::catalog::Endpoint>,
+    /// Published last, after verified isolation, recovery and listener setup.
+    pub work_runtime: std::sync::OnceLock<Arc<crate::workstation::WorkstationRuntime>>,
+    /// Separate from workspace sync. A background game needs verified
+    /// game-only media and controller routes on the isolated provider.
+    pub background_games: std::sync::OnceLock<Box<dyn crate::workstation::games::BackgroundGames>>,
     /// Couch Party Audio coordinator: per-stream voice slots, mix controls, and PC speaker mirror.
     pub party_audio: Arc<crate::stream::party_audio::PartyHub>,
 }
