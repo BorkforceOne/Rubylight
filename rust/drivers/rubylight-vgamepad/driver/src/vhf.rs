@@ -7,6 +7,7 @@
 //! Safe-boundary VHF (Virtual HID Framework) bindings and pinned per-slot report buffers.
 
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use rubylight_vgamepad_proto::guid_fields;
@@ -57,6 +58,32 @@ pub enum VhfTarget {
 pub struct VhfSlotContext {
     pub target: VhfTarget,
     pub device: Weak<DeviceContext>,
+    /// Tracks whether the single raw `Arc` reference handed to VHF has already been released.
+    released: AtomicBool,
+}
+
+impl VhfSlotContext {
+    fn new(target: VhfTarget, device: Weak<DeviceContext>) -> Arc<Self> {
+        Arc::new(Self {
+            target,
+            device,
+            released: AtomicBool::new(false),
+        })
+    }
+
+    /// Reclaims VHF's raw `Arc` reference at most once.
+    ///
+    /// # Safety
+    /// `raw` must originate from `Arc::into_raw` and remain readable until the winning caller
+    /// executes `Arc::from_raw`.
+    unsafe fn release_raw(raw: *const Self) {
+        // SAFETY: Caller guarantees `raw` is live until the single winning `Arc::from_raw` drops it.
+        let already_released = unsafe { (*raw).released.swap(true, Ordering::AcqRel) };
+        if !already_released {
+            // SAFETY: Winning the `released` swap transfers exclusive ownership of the raw `Arc`.
+            unsafe { drop(Arc::from_raw(raw)) };
+        }
+    }
 }
 
 fn to_wdk_guid(raw: u128) -> GUID {
@@ -79,14 +106,15 @@ pub fn create_and_start(
     dev_ctx: &Arc<DeviceContext>,
     plan: &CreatePlan,
 ) -> Result<(VHFHANDLE, NTSTATUS), NTSTATUS> {
-    let slot_ctx = Box::into_raw(Box::new(VhfSlotContext {
-        target: VhfTarget::Gamepad(plan.controller_id),
-        device: Arc::downgrade(dev_ctx),
-    }));
+    let slot_ctx = VhfSlotContext::new(
+        VhfTarget::Gamepad(plan.controller_id),
+        Arc::downgrade(dev_ctx),
+    );
+    let slot_ctx_raw = Arc::into_raw(Arc::clone(&slot_ctx));
 
     let mut cfg = VHF_CONFIG {
         Size: core::mem::size_of::<VHF_CONFIG>() as ULONG,
-        VhfClientContext: slot_ctx.cast(),
+        VhfClientContext: slot_ctx_raw.cast_mut().cast(),
         OperationContextSize: 0,
         FileHandle: file_handle,
         VendorID: plan.profile.vendor_id,
@@ -115,9 +143,10 @@ pub fn create_and_start(
     // SAFETY: `cfg` points to static profile descriptors/IDs and `slot_ctx`; `vhf` receives the created handle.
     let create_st = unsafe { hid::VhfCreate(&mut cfg, &mut vhf) };
     if !nt_success(create_st) || vhf.is_null() {
-        // `VhfCreate` failed before VHF adopted `slot_ctx`; free it now.
-        // SAFETY: `slot_ctx` was allocated above with `Box::into_raw` and VHF did not accept it.
-        unsafe { drop(Box::from_raw(slot_ctx)) };
+        // `VhfCreate` may already have invoked `EvtVhfCleanup` if it failed after creating the
+        // kernel VHF handle, so reclaim VHF's raw `Arc` at most once while `slot_ctx` stays live.
+        // SAFETY: `slot_ctx` holds a strong `Arc` reference keeping `slot_ctx_raw` valid to read.
+        unsafe { VhfSlotContext::release_raw(slot_ctx_raw) };
         return Err(if nt_success(create_st) {
             STATUS_UNSUCCESSFUL
         } else {
@@ -140,14 +169,12 @@ pub fn create_and_start_vhid(
     plan: &VhidCreatePlan,
     descriptor: &[u8],
 ) -> Result<(VHFHANDLE, NTSTATUS), NTSTATUS> {
-    let slot_ctx = Box::into_raw(Box::new(VhfSlotContext {
-        target: VhfTarget::Vhid(plan.kind),
-        device: Arc::downgrade(dev_ctx),
-    }));
+    let slot_ctx = VhfSlotContext::new(VhfTarget::Vhid(plan.kind), Arc::downgrade(dev_ctx));
+    let slot_ctx_raw = Arc::into_raw(Arc::clone(&slot_ctx));
 
     let mut cfg = VHF_CONFIG {
         Size: core::mem::size_of::<VHF_CONFIG>() as ULONG,
-        VhfClientContext: slot_ctx.cast(),
+        VhfClientContext: slot_ctx_raw.cast_mut().cast(),
         OperationContextSize: 0,
         FileHandle: file_handle,
         VendorID: plan.vendor_id,
@@ -178,8 +205,10 @@ pub fn create_and_start_vhid(
     // SAFETY: `cfg` points to live descriptor bytes copied by `VhfCreate`, static IDs, and `slot_ctx`.
     let create_st = unsafe { hid::VhfCreate(&mut cfg, &mut vhf) };
     if !nt_success(create_st) || vhf.is_null() {
-        // SAFETY: `slot_ctx` was allocated above with `Box::into_raw` and VHF did not adopt it.
-        unsafe { drop(Box::from_raw(slot_ctx)) };
+        // `VhfCreate` may already have invoked `EvtVhfCleanup` if it failed after creating the
+        // kernel VHF handle, so reclaim VHF's raw `Arc` at most once while `slot_ctx` stays live.
+        // SAFETY: `slot_ctx` holds a strong `Arc` reference keeping `slot_ctx_raw` valid to read.
+        unsafe { VhfSlotContext::release_raw(slot_ctx_raw) };
         return Err(if nt_success(create_st) {
             STATUS_UNSUCCESSFUL
         } else {
@@ -221,8 +250,8 @@ fn borrow_slot_ctx<'a>(ctx: *mut c_void) -> Option<&'a VhfSlotContext> {
     if ctx.is_null() {
         return None;
     }
-    // SAFETY: `ctx` is a live `Box<VhfSlotContext>` owned by VHF until `evt_vhf_cleanup`.
-    Some(unsafe { &*ctx.cast::<VhfSlotContext>() })
+    // SAFETY: `ctx` is a live `Arc<VhfSlotContext>` owned by VHF until `evt_vhf_cleanup`.
+    Some(unsafe { &*ctx.cast_const().cast::<VhfSlotContext>() })
 }
 
 unsafe extern "C" fn evt_vhf_ready_for_next_read_report(vhf_client_context: *mut c_void) {
@@ -389,8 +418,11 @@ unsafe extern "C" fn evt_vhf_cleanup(vhf_client_context: *mut c_void) {
     if vhf_client_context.is_null() {
         return;
     }
-    // SAFETY: `vhf_client_context` was allocated with `Box::into_raw` in `create_and_start` and VHF invokes `EvtVhfCleanup` once.
-    unsafe { drop(Box::from_raw(vhf_client_context.cast::<VhfSlotContext>())) };
+    // SAFETY: `vhf_client_context` was created with `Arc::into_raw` in `create_and_start*` and
+    // VHF invokes `EvtVhfCleanup` once while its raw `Arc` reference is live.
+    unsafe {
+        VhfSlotContext::release_raw(vhf_client_context.cast_const().cast::<VhfSlotContext>())
+    };
 }
 
 use crate::STATUS_INVALID_DEVICE_REQUEST;

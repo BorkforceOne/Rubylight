@@ -1,0 +1,2 @@
+# Virtual gamepad UMDF isolation and recovery
+- **Virtual gamepad stability and faster crash recovery.** Rubylight Virtual Gamepad now runs in its own isolated `WUDFHost.exe` process instead of sharing a host process with unrelated UMDF drivers, closes a double-free on late `VhfCreate` failures, and drops stale sibling keyboard/mouse/touchpad handles and classifies `ERROR_DRIVER_PROCESS_TERMINATED` (`0x8007050B`) as a lost driver so Windows PnP restarts and controller reconnects recover within seconds instead of stalling (#310).
