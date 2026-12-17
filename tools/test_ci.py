@@ -462,22 +462,34 @@ class NightjarPlayWorkflow(unittest.TestCase):
 
 
 class MirrorAndReleaseWorkflows(unittest.TestCase):
-    def test_retry_only_unassigned_apple_jobs_before_publication(self):
-        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/retry-apple-runner.yml').read_text(encoding='utf-8'))
+    def _apple_retry(self, workflow_path, *, release_build):
+        workflow = yaml.safe_load((ci.ROOT / workflow_path).read_text(encoding='utf-8'))
         step, = workflow['jobs']['retry']['steps']
         self.assertEqual(step['shell'], 'python')
         self.assertEqual(workflow['permissions'], {'actions': 'write', 'checks': 'read'})
-        run = dict(id=42, event='workflow_dispatch', head_branch='main', run_attempt=1,
+        if not release_build:
+            trigger = (workflow.get('on') or workflow[True])['workflow_run']
+            self.assertEqual(trigger, dict(workflows=['Nightjar macOS', 'Nightjar iOS'],
+                                           branches=['main'], types=['completed']))
+            gate = workflow['jobs']['retry']['if']
+            self.assertIn("github.event.workflow_run.event == 'push'", gate)
+            self.assertIn("github.event.workflow_run.conclusion == 'failure'", gate)
+            self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", gate)
+        run = dict(id=42, workflow_id=99, event='workflow_dispatch' if release_build else 'push',
+                   head_branch='main', run_attempt=1,
                    conclusion='failure', html_url='https://example.org/run')
         mac = dict(id=7, name='desktop-macos-universal', conclusion='cancelled',
                    runner_name='', steps=[], labels=['macos-26'])
         ios = dict(mac, id=8, name='ios', labels=['macos-15'])
         message = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 
-        def replay(*jobs, annotation=message, release='skipped', stale=False, **changes):
+        def replay(*jobs, annotation=message, release='skipped', stale=False, latest=42, **changes):
             event = dict(run, **changes)
-            jobs = [*jobs, dict(name='release', conclusion=release), dict(name='android', conclusion='success')]
+            jobs = [*jobs, dict(name='desktop', conclusion='success')]
+            if release_build:
+                jobs.append(dict(name='release', conclusion=release))
             responses = {
+                'actions/workflows/99/runs?branch=main&event=push&per_page=1': dict(workflow_runs=[dict(id=latest)]),
                 'actions/runs/42/jobs?per_page=100': dict(total_count=len(jobs), jobs=jobs),
                 'check-runs/7/annotations': [dict(message=annotation)],
                 'check-runs/8/annotations': [dict(message=annotation)],
@@ -500,15 +512,26 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
 
         retry = [['repos/test/nightjar/actions/runs/42/rerun-failed-jobs', '--method', 'POST']]
         self.assertEqual(replay(mac, ios), retry)
-        self.assertEqual(replay(mac, event='push', head_branch='v7.9.1', run_attempt=3), retry)
-        self.assertEqual(replay(mac, head_branch='v7.9.1-rc.1'), [])
+        self.assertEqual(replay(), [])
         self.assertEqual(replay(mac, run_attempt=4), [])
         self.assertEqual(replay(mac, stale=True), [])
-        self.assertEqual(replay(mac, release='success'), [])
         self.assertEqual(replay(mac, annotation='Cancelled by user'), [])
         self.assertEqual(replay(mac, dict(ios, conclusion='failure')), [])
-        self.assertEqual(replay(dict(mac, runner_name='Mac', steps=[{}])), [])
+        self.assertEqual(replay(dict(mac, runner_name='Mac')), [])
+        self.assertEqual(replay(dict(mac, steps=[{}])), [])
         self.assertEqual(replay(dict(mac, labels=['ubuntu-latest'])), [])
+        return replay, mac, retry
+
+    def test_retry_only_unassigned_apple_jobs_before_publication(self):
+        replay, mac, retry = self._apple_retry('client/.github/workflows/retry-apple-runner.yml', release_build=True)
+        self.assertEqual(replay(mac, event='push', head_branch='v7.9.1', run_attempt=3), retry)
+        self.assertEqual(replay(mac, head_branch='v7.9.1-rc.1'), [])
+        self.assertEqual(replay(mac, release='success'), [])
+
+    def test_retry_unassigned_apple_jobs_on_latest_main_push(self):
+        replay, mac, retry = self._apple_retry('.github/workflows/retry-apple-runner.yml', release_build=False)
+        self.assertEqual(replay(dict(mac, name='KosmicKrisp on macos-26'), run_attempt=3), retry)
+        self.assertEqual(replay(mac, latest=43), [])
 
     def test_stable_dry_run_requires_both_apple_packages_even_with_override(self):
         workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
