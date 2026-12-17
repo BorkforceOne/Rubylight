@@ -12,7 +12,7 @@
 //! (`active = false`, `cursor = None`) so the host keeps the OS cursor visible in video.
 
 use super::{Delivery, Remote, VddControl};
-use crate::capture::Device;
+use crate::capture::{Device, Pixel};
 use crate::cursor::{self as host_cursor, RawShapeKind};
 use anyhow::{Context, Result};
 use rubylight_vdisplay_proto::control::{CAP_HARDWARE_CURSOR, SetHardwareCursorRequest};
@@ -319,7 +319,7 @@ impl CursorChannel {
     }
 
     /// Synchronize local GPU cursor state with the driver's shared memory.
-    pub(super) fn sync(&mut self, gpu: &Device) -> Result<CursorSync> {
+    pub(super) fn sync(&mut self, gpu: &Device, pixel: Option<Pixel>) -> Result<CursorSync> {
         let header = self.section.header();
         let before = header.state();
         if !header.valid(self.generation) || before != DriverState::Active {
@@ -379,7 +379,13 @@ impl CursorChannel {
                     self.scratch.as_slice(),
                 )
             }),
-            sdr_white_nits(pos.sdr_white_level),
+            // The SDR compositor ignores this metadata. Compare the same effective
+            // white level we pass on to the renderer, even across a mode change.
+            if pixel == Some(Pixel::Bgra8) {
+                None
+            } else {
+                sdr_white_nits(pos.sdr_white_level)
+            },
         )?;
         // A concurrent shape write may have prevented a consistent read. Leave its
         // sequence behind in that case, so the next sync retries.
@@ -622,7 +628,7 @@ mod tests {
                 .header()
                 .publish_position(visible, true, x, 20, id, 3, nits);
             assert!(channel.pending());
-            let sync = channel.sync(&gpu)?;
+            let sync = channel.sync(&gpu, Some(Pixel::RgbaF16))?;
             assert!(sync.active);
             assert_eq!(sync.cursor.is_some(), visible);
             assert!(!channel.pending());
@@ -640,8 +646,39 @@ mod tests {
         assert!(update(&mut channel, false, 11, 7, 240)?);
         assert!(update(&mut channel, true, 11, 8, 240)?);
         channel.section.header().set_state(DriverState::Inactive);
-        let inactive = channel.sync(&gpu)?;
+        let inactive = channel.sync(&gpu, Some(Pixel::RgbaF16))?;
         assert!(inactive.changed && !inactive.active && inactive.cursor.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn cursor_white_level_only_refreshes_hdr_and_reactivation_always_refreshes() -> Result<()> {
+        let gpu = Device::warp_for_test()?;
+        let mut channel = test_channel()?;
+        channel.section.header().set_state(DriverState::Active);
+        publish_shape(&channel.section, 10, 1);
+        let publish = |channel: &CursorChannel, id, nits| {
+            channel
+                .section
+                .header()
+                .publish_position(true, true, 10, 20, id, 3, nits);
+        };
+        publish(&channel, 1, 200);
+        assert!(channel.sync(&gpu, Some(Pixel::Bgra8))?.changed);
+        publish(&channel, 2, 240);
+        let sdr = channel.sync(&gpu, Some(Pixel::Bgra8))?;
+        assert!(!sdr.changed && !channel.pending());
+        assert_eq!(sdr.cursor.unwrap().sdr_white_nits, None);
+        let hdr = channel.sync(&gpu, Some(Pixel::RgbaF16))?;
+        assert!(hdr.changed);
+        assert_eq!(hdr.cursor.unwrap().sdr_white_nits, Some(240.0));
+        publish(&channel, 3, 300);
+        assert!(channel.sync(&gpu, Some(Pixel::Rgba10Pq))?.changed);
+        channel.section.header().set_state(DriverState::Inactive);
+        assert!(channel.sync(&gpu, Some(Pixel::Rgba10Pq))?.changed);
+        channel.section.header().set_state(DriverState::Active);
+        let active = channel.sync(&gpu, Some(Pixel::Rgba10Pq))?;
+        assert!(active.active && active.changed && active.cursor.is_some());
         Ok(())
     }
 
