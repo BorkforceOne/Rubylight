@@ -15,6 +15,7 @@ pub(super) struct TimingsWindow {
     display_refresh_mhz: Option<u32>,
     stutter_totals: butterpollo_media_policy::stutter_report::Totals,
     claim_ages: Vec<(u64, u64)>,
+    cursor_only_claims: usize,
     wgc_stamp_ages: Vec<f64>,
     sort_scratch: Vec<u64>,
     timings_logged: bool,
@@ -48,6 +49,7 @@ impl TimingsWindow {
             warned_virtual_display: false,
             display_refresh_mhz: None,
             stutter_totals: butterpollo_media_policy::stutter_report::Totals::default(),
+            cursor_only_claims: 0,
             claim_ages: if timings_logged {
                 Vec::with_capacity(512)
             } else {
@@ -260,6 +262,7 @@ impl TimingsWindow {
             );
         }
         self.claim_ages.clear();
+        self.cursor_only_claims = 0;
         self.wgc_stamp_ages.clear();
         self.timings_logged = tracing::enabled!(tracing::Level::INFO);
     }
@@ -378,6 +381,10 @@ impl TimingsWindow {
             detect_p95_ms,
             claim_wait_mean_ms,
             claim_wait_p95_ms,
+            // Compare like samples. Stage timings cover sent frames and a missing
+            // capture timestamp alone does not identify a cursor-only update.
+            fresh_claims = self.claim_ages.len(),
+            cursor_only_claims = self.cursor_only_claims,
             wgc_stamp_to_host_mean_ms,
             wgc_stamp_to_host_p95_ms,
             wgc_stamp_frames,
@@ -467,9 +474,16 @@ impl TimingsWindow {
         }
     }
 
-    pub(super) fn record_claim_age(&mut self, fresh: bool, image: &GpuImage, begin: Instant) {
+    pub(super) fn record_claim_age(
+        &mut self,
+        fresh: bool,
+        desktop_updated: bool,
+        image: &GpuImage,
+        begin: Instant,
+    ) {
         if self.timings_logged && fresh && self.claim_ages.len() < 4096 {
             let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
+            self.cursor_only_claims += usize::from(!desktop_updated);
             self.claim_ages.push((
                 micros(image.acquired.saturating_duration_since(image.captured)),
                 micros(begin.saturating_duration_since(image.acquired)),

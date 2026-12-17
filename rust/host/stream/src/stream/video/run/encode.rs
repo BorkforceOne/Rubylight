@@ -427,7 +427,7 @@ pub(super) fn encode_frame(
             rebuilt,
         );
     }
-    timings.record_claim_age(fresh, image, begin);
+    timings.record_claim_age(fresh, desktop_updated, image, begin);
     if rebuilt || Instant::now() >= *metadata_due {
         let checks_started = Instant::now();
         let mut display_metadata = image.gpu.hdr_metadata();

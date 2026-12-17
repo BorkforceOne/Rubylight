@@ -357,48 +357,34 @@ impl CursorChannel {
             });
         };
 
-        let mut shape_changed = false;
-        let white_nits = sdr_white_nits(pos.sdr_white_level);
-        if pos.shape_seq != 0 && pos.shape_seq != self.last_shape_seq {
-            if let Some((loaded_seq, meta)) = self
-                .section
+        let shape = if pos.shape_seq != 0 && pos.shape_seq != self.last_shape_seq {
+            self.section
                 .read_latest_shape_into(self.last_shape_seq, &mut self.scratch)
-            {
-                self.state.update_raw(
-                    gpu,
-                    pos.visible,
-                    pos.position_valid.then_some([pos.x, pos.y]),
-                    Some((
-                        map_shape_kind(meta.shape_type),
-                        meta.width,
-                        meta.height,
-                        meta.pitch,
-                        [meta.hotspot_x, meta.hotspot_y],
-                        &self.scratch,
-                    )),
-                    white_nits,
-                )?;
-                self.last_shape_seq = loaded_seq;
-                shape_changed = true;
-            } else {
-                // Could not read a consistent shape on this pass; update position/visibility
-                // only and leave `last_shape_seq` behind so the next pass retries.
-                self.state.update_raw(
-                    gpu,
-                    pos.visible,
-                    pos.position_valid.then_some([pos.x, pos.y]),
-                    None,
-                    white_nits,
-                )?;
-            }
         } else {
-            self.state.update_raw(
-                gpu,
-                pos.visible,
-                pos.position_valid.then_some([pos.x, pos.y]),
-                None,
-                white_nits,
-            )?;
+            None
+        };
+        // A position publication can repeat the visible pointer unchanged (#291). Always
+        // consume its sequence, but do not publish the same desktop again for a new id.
+        let pointer_changed = self.state.update_raw(
+            gpu,
+            pos.visible,
+            pos.position_valid.then_some([pos.x, pos.y]),
+            shape.map(|(_, meta)| {
+                (
+                    map_shape_kind(meta.shape_type),
+                    meta.width,
+                    meta.height,
+                    meta.pitch,
+                    [meta.hotspot_x, meta.hotspot_y],
+                    self.scratch.as_slice(),
+                )
+            }),
+            sdr_white_nits(pos.sdr_white_level),
+        )?;
+        // A concurrent shape write may have prevented a consistent read. Leave its
+        // sequence behind in that case, so the next sync retries.
+        if let Some((loaded_seq, _)) = shape {
+            self.last_shape_seq = loaded_seq;
         }
 
         // Re-check Active after reading position/shape so a concurrent mode commit or
@@ -414,9 +400,7 @@ impl CursorChannel {
             });
         }
 
-        let changed = self.last_state != DriverState::Active
-            || pos.pos_seq != self.last_pos_seq
-            || shape_changed;
+        let changed = self.last_state != DriverState::Active || pointer_changed;
         self.last_state = DriverState::Active;
         self.last_pos_seq = pos.pos_seq;
         Ok(CursorSync {
@@ -473,12 +457,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wait_initial_arm_returns_immediately_when_active_or_signaled() -> Result<()> {
+    fn test_channel() -> Result<CursorChannel> {
         let section = CursorSection::new()?;
         let header = section.header();
         header.init_host(23);
-        let channel = CursorChannel {
+        Ok(CursorChannel {
             section,
             generation: 23,
             last_state: DriverState::Inactive,
@@ -487,7 +470,12 @@ mod tests {
             warned_failed: false,
             scratch: Vec::new(),
             state: host_cursor::State::default(),
-        };
+        })
+    }
+
+    #[test]
+    fn wait_initial_arm_returns_immediately_when_active_or_signaled() -> Result<()> {
+        let channel = test_channel()?;
         let signal = crate::timing::Signal::new()?;
         signal.set()?;
         let started = std::time::Instant::now();
@@ -590,38 +578,80 @@ mod tests {
         assert!(should_cache_last_desktop(true, true));
     }
 
+    fn publish_shape(
+        section: &CursorSection,
+        pixel: u8,
+        shape_id: u32,
+    ) -> (u64, ShapeMeta, [u8; 4]) {
+        let header = section.header();
+        let seq = header.next_shape_seq();
+        let slot = header.begin_shape_write(seq);
+        let pixels = [pixel, pixel.wrapping_add(1), pixel.wrapping_add(2), 255];
+        // SAFETY: test owns the single `CursorSection` mapping; offset + len fits `SECTION_BYTES`.
+        unsafe {
+            let dst = section
+                .base
+                .cast::<u8>()
+                .add(cursor::slot_pixel_offset(slot));
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), dst, pixels.len());
+        }
+        let meta = ShapeMeta {
+            seq,
+            shape_id,
+            shape_type: ShapeType::Alpha,
+            width: 1,
+            height: 1,
+            pitch: 4,
+            data_bytes: 4,
+            hotspot_x: 0,
+            hotspot_y: 0,
+        };
+        header.commit_shape_write(slot, meta);
+        (seq, meta, pixels)
+    }
+
+    #[test]
+    fn cursor_publications_only_refresh_the_desktop_when_the_pointer_changes() -> Result<()> {
+        let gpu = Device::warp_for_test()?;
+        let mut channel = test_channel()?;
+        channel.section.header().set_state(DriverState::Active);
+        publish_shape(&channel.section, 10, 1);
+        let update = |channel: &mut CursorChannel, visible, x, id, nits| -> Result<bool> {
+            channel
+                .section
+                .header()
+                .publish_position(visible, true, x, 20, id, 3, nits);
+            assert!(channel.pending());
+            let sync = channel.sync(&gpu)?;
+            assert!(sync.active);
+            assert_eq!(sync.cursor.is_some(), visible);
+            assert!(!channel.pending());
+            Ok(sync.changed)
+        };
+        assert!(update(&mut channel, true, 10, 1, 200)?);
+        // New position ids and seqlock writes can repeat exactly the same cursor.
+        assert!(!update(&mut channel, true, 10, 2, 200)?);
+        publish_shape(&channel.section, 10, 2);
+        assert!(!update(&mut channel, true, 10, 3, 200)?);
+        assert!(update(&mut channel, true, 11, 4, 200)?);
+        assert!(update(&mut channel, true, 11, 5, 240)?);
+        publish_shape(&channel.section, 30, 3);
+        assert!(update(&mut channel, true, 11, 6, 240)?);
+        assert!(update(&mut channel, false, 11, 7, 240)?);
+        assert!(update(&mut channel, true, 11, 8, 240)?);
+        channel.section.header().set_state(DriverState::Inactive);
+        let inactive = channel.sync(&gpu)?;
+        assert!(inactive.changed && !inactive.active && inactive.cursor.is_none());
+        Ok(())
+    }
+
     #[test]
     fn read_latest_shape_recovers_after_rapid_slot_overwrite() -> Result<()> {
         let section = CursorSection::new()?;
         let header = section.header();
         header.init_host(19);
 
-        let write_shape = |pixel: u8, shape_id: u32| -> (u64, ShapeMeta, [u8; 4]) {
-            let seq = header.next_shape_seq();
-            let slot = header.begin_shape_write(seq);
-            let pixels = [pixel, pixel.wrapping_add(1), pixel.wrapping_add(2), 255];
-            // SAFETY: test owns the single `CursorSection` mapping; offset + len fits `SECTION_BYTES`.
-            unsafe {
-                let dst = section
-                    .base
-                    .cast::<u8>()
-                    .add(cursor::slot_pixel_offset(slot));
-                std::ptr::copy_nonoverlapping(pixels.as_ptr(), dst, pixels.len());
-            }
-            let meta = ShapeMeta {
-                seq,
-                shape_id,
-                shape_type: ShapeType::Alpha,
-                width: 1,
-                height: 1,
-                pitch: 4,
-                data_bytes: 4,
-                hotspot_x: 0,
-                hotspot_y: 0,
-            };
-            header.commit_shape_write(slot, meta);
-            (seq, meta, pixels)
-        };
+        let write_shape = |pixel, shape_id| publish_shape(&section, pixel, shape_id);
 
         // Write three shapes back-to-back so seq 1's ping-pong slot is overwritten by seq 3.
         let (seq1, _, _) = write_shape(10, 1);
