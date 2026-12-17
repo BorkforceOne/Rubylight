@@ -105,8 +105,22 @@ impl Sender {
         let mut sender =
             Self::packetizer_with(s.clone(), start, handoff, mmcss_only, early_blocks)?;
         let shared = sender.slot.clone();
+        let weak_slot = Arc::downgrade(&shared);
+        s.set_keepawake_wake(Some(Arc::new(move || {
+            if let Some(slot) = weak_slot.upgrade() {
+                slot.wake_transport();
+            }
+        })));
+        let clear_session = s.clone();
         sender.transport = Some(thread::Builder::new().name("video-send".into()).spawn(
             move || {
+                struct ClearWake(Arc<Session>);
+                impl Drop for ClearWake {
+                    fn drop(&mut self) {
+                        self.0.set_keepawake_wake(None);
+                    }
+                }
+                let _clear_wake = ClearWake(clear_session);
                 let _priority = send_priority(mmcss_only);
                 let mut guard = slot::FinishOnDrop::new(&shared, "video-send");
                 let result = transport::run(
@@ -490,11 +504,13 @@ impl Sender {
                 next_wire_frame,
                 skipped: 0,
                 dvr_discontinuity: false,
+                wake_idle: false,
                 error: None,
             }),
             slabs: SlabPool::default(),
             changed: Condvar::new(),
             ready_changed: Condvar::new(),
+            ready_signal: Signal::new()?,
             stop: AtomicBool::new(false),
             stop_signal: Signal::new()?,
             stream_id,

@@ -180,6 +180,7 @@ pub(super) struct State {
     pub(super) next_wire_frame: u32,
     pub(super) skipped: u32,
     pub(super) dvr_discontinuity: bool,
+    pub(super) wake_idle: bool,
     pub(super) error: Option<String>,
 }
 
@@ -319,6 +320,8 @@ pub(super) struct Slot {
     /// The prepared slot: the paced sender waits here for a frame, the
     /// packetizer for room.
     pub(super) ready_changed: Condvar,
+    /// Wakes a timed idle keep-awake wait the instant a new frame or toggle arrives.
+    pub(super) ready_signal: Signal,
     pub(super) stop: AtomicBool,
     /// Set with `stop`, so the paced sender's timer wait ends at once instead
     /// of sleeping out its pace after a stop (the PyroWave sender's signal).
@@ -384,6 +387,7 @@ impl Slot {
             }
             self.stop.store(true, Ordering::Release);
             let _ = self.stop_signal.set();
+            let _ = self.ready_signal.set();
             let pending = state.pending.take();
             let ready = state.ready.take();
             state.sending = false;
@@ -420,6 +424,7 @@ impl Slot {
         if !self.stop.load(Ordering::Acquire) {
             // The backlog does not shrink: the frame was counted as being sent.
             state.ready = Some(frame);
+            let _ = self.ready_signal.set();
             self.ready_changed.notify_one();
         }
         Ok(())
@@ -470,6 +475,16 @@ impl Slot {
         self.changed.notify_all();
     }
 
+    pub(super) fn wake_transport(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.wake_idle = true;
+        let _ = self.ready_signal.set();
+        self.ready_changed.notify_one();
+    }
+
     pub(super) fn stop(&self) {
         let _state = self
             .state
@@ -477,6 +492,7 @@ impl Slot {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.stop.store(true, Ordering::Release);
         let _ = self.stop_signal.set();
+        let _ = self.ready_signal.set();
         self.changed.notify_all();
         self.ready_changed.notify_all();
     }

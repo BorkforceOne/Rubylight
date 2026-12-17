@@ -118,6 +118,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <LtrAckVersion>1</LtrAckVersion>\
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
+             <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
              </root>"
         ),
         "{paired}"
@@ -193,6 +194,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <LtrAckVersion>1</LtrAckVersion>\
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
+             <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
              </root>"
         ),
         "{unpaired}"

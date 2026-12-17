@@ -172,6 +172,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         ltr_ack: true,
         hdr_calibration: true,
         gamepad_override: true,
+        wifi_keepawake: true,
     }
 }
 

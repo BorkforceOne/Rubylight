@@ -99,6 +99,8 @@ struct Ready {
     /// A block of the frame in hand failed: the sender sends no more of it
     /// and does not count it as sent.
     abandoned: bool,
+    /// Set by `wake_transport` when keep-awake toggles mid-stream.
+    wake_idle: bool,
 }
 impl Ready {
     /// Nothing is queued or sending: a frame's first block would leave at once.
@@ -181,6 +183,7 @@ struct Slot {
     changed: Condvar,
     ready: Mutex<Ready>,
     ready_changed: Condvar,
+    ready_signal: Signal,
     /// Sent slabs, for the packetizer to fill again without per-packet allocation.
     pool: SlabPool,
     error: Mutex<Option<String>>,
@@ -230,14 +233,26 @@ impl Slot {
                 },
             }
             drop(ready);
+            let _ = self.ready_signal.set();
             self.ready_changed.notify_one();
             if !complete {
                 return false;
             }
         }
         self.ready.lock().unwrap().open = false;
+        let _ = self.ready_signal.set();
         self.ready_changed.notify_one();
         true
+    }
+
+    fn wake_transport(&self) {
+        let mut ready = self
+            .ready
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ready.wake_idle = true;
+        let _ = self.ready_signal.set();
+        self.ready_changed.notify_one();
     }
 }
 pub struct Sender {
@@ -263,14 +278,29 @@ impl Sender {
             stamper,
         )?;
         let shared = sender.slot.clone();
+        let weak_slot = Arc::downgrade(&shared);
+        session.set_keepawake_wake(Some(Arc::new(move || {
+            if let Some(slot) = weak_slot.upgrade() {
+                slot.wake_transport();
+            }
+        })));
+        let clear_session = session.clone();
         sender.transport = Some(thread::Builder::new().name("pyrowave-send".into()).spawn(
             move || {
+                struct ClearWake(Arc<Session>);
+                impl Drop for ClearWake {
+                    fn drop(&mut self) {
+                        self.0.set_keepawake_wake(None);
+                    }
+                }
+                let _clear_wake = ClearWake(clear_session);
                 let result = transport::run(&shared, socket, session, config, host, start);
                 if let Err(error) = result {
                     *shared.error.lock().unwrap() = Some(format!("{error:#}"));
                 }
                 shared.stop.store(true, Ordering::Release);
                 let _ = shared.stop_signal.set();
+                let _ = shared.ready_signal.set();
                 {
                     let _pending = shared.pending.lock().unwrap();
                     shared.changed.notify_all();
@@ -292,6 +322,7 @@ impl Sender {
             changed: Condvar::new(),
             ready: Mutex::new(Ready::default()),
             ready_changed: Condvar::new(),
+            ready_signal: Signal::new()?,
             pool: SlabPool::default(),
             error: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -432,6 +463,7 @@ impl Sender {
                     if shared.ready.lock().unwrap().replace(details(ready, false), &shared.pool) {
                         current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                     }
+                    let _ = shared.ready_signal.set();
                     shared.ready_changed.notify_one();
                     continue;
                 }
@@ -473,10 +505,12 @@ impl Sender {
                 if shared.ready.lock().unwrap().replace(details(ready, false), &shared.pool) {
                     current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                 }
+                let _ = shared.ready_signal.set();
                 shared.ready_changed.notify_one();
             }
             shared.stop.store(true, Ordering::Release);
             let _ = shared.stop_signal.set();
+            let _ = shared.ready_signal.set();
             {
                 let _pending = shared.pending.lock().unwrap();
                 shared.changed.notify_all();

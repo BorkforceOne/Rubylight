@@ -237,3 +237,16 @@ Added in lockstep to `client/protocol/policy/src/http/capabilities/types.rs` (`F
 ### 10.8 Items Requiring Zero Wire Changes
 
 Deterministic bitrate simulator (W1), direct encoding in the virtual display driver and its fallback (landed in 7.1.0), 24H2 wide colour gamut, AMF colour range probe, NVIDIA Instant Replay pause and the HDR Vulkan layer (W2), UMDF2 virtual peripherals, Linux pro audio and voice chat routing (W3), native decoders, the recovery gate's local decisions, present-mode and present-timing choices, the foldable split and companion panel and WebGPU HDR (W4), the three-mode controller mouse, tiered Hold-Select, and the user CLI and shortcuts (W5) change no wire format. The AMF range probe changes only what the stream's own bitstream signals (VUI `video_full_range_flag`), which every client already reads.
+
+## 11. Wi-Fi Radio Keep-Awake (Post-7.9.5)
+
+Opt-in gap-filling downlink keep-awake datagrams on the existing video UDP socket so aggressive Wi-Fi power savers (such as Scheduled PM) do not batch quiet or bursty low-bitrate streams into 40+ ms sleep cycles. Preserves `PROTOCOL_VERSION`, `API_VERSION = 1`, and zero default-path overhead or latency. Allocates **no control message ID**.
+
+| Surface | Reservation | Notes |
+| --- | --- | --- |
+| `/serverinfo` | `WifiKeepAwakeVersion` = `1` (`wifi_keepawake::SERVERINFO_FIELD`) | Advertises host support for RTSP opt-in and Stream Doctor live toggling. |
+| RTSP `DESCRIBE` | `a=x-rl-video.wifiKeepAwake:1` (`wifi_keepawake::DESCRIBE_ATTRIBUTE`) | Stock clients ignore unknown `x-rl-*` lines; `Offered::NONE` emits nothing. |
+| RTSP `ANNOUNCE` | `a=x-rl-video[0].wifiKeepAwake:<ms>` (`wifi_keepawake::ANNOUNCE_ATTRIBUTE`) | Sent only when offered and enabled on a wireless client; `0` = off, nonzero clamped to `2..=10` ms (default `2` ms). Refused when not offered. |
+| Video UDP datagram | 4-byte fixed sentinel `RLKA` (`wifi_keepawake::DATAGRAM`) | Emitted by the host only during idle gaps `>= interval_ms` after the first real video frame. Shorter than RTP's 12-byte header, ignored before decrypt/stats/feedback on Nightjar, and never touches the video pacer or ABR ledger. |
+| Native API `RemedyId` | `wifi_keep_awake` (`RemedyId::WifiKeepAwake`) | Additive v1 remedy on existing `GET /stream/doctor` and `POST /stream/doctor/apply` (apply sets `2` ms live; undo restores `0`). |
+| `HostCapabilities::Feature` | `WifiKeepAwake` / Java `WIFI_KEEP_AWAKE` | Proven by `WifiKeepAwakeVersion >= 1`. |

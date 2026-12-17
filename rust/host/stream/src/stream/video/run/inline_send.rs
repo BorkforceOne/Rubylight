@@ -437,6 +437,7 @@ impl InlineSender {
             || large_frame
             || automatic_pacing
             || self.send_jitter_set
+            || ctx.s.wifi_keepawake_ms() > 0
             || butterpollo_media_policy::network_pacing::paced(bps, needed)
         {
             self.link = Some(route);
