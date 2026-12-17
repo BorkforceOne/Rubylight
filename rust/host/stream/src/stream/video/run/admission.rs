@@ -116,7 +116,12 @@ pub(super) fn check_admission(
         && !s.client_cursor.active()
         && !s.client_cursor.needs_frame()
     {
-        pacer.decide_composited_cursor(Instant::now(), raw_image.captured, interval)
+        pacer.decide_composited_cursor(
+            Instant::now(),
+            raw_image.captured,
+            interval,
+            raw_image.gpu.refresh_hz(),
+        )
     } else {
         // Keep the actual capture flag for Phase Lock's source timestamp,
         // even when a pointer snapshot carries a desktop new to this stream.
