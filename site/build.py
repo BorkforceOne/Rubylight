@@ -13,8 +13,10 @@ heading (by GitHub's rules) or id in its target.
 
     python3 -m pip install -r site/requirements.txt
     python3 site/build.py          # writes _site/
+    python3 site/build.py --out <new-directory>
 """
 
+import argparse
 import html
 import posixpath
 import re
@@ -62,7 +64,7 @@ PAGES = sorted(
 )
 # Files copied as they are when a page or the landing page links them.
 MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp4"}
-STATIC = ["tokens.css", "style.css", "favicon.svg", "redline.webp", "og.png", "poster.jpg"]
+STATIC = ["tokens.css", "style.css", "favicon.svg", "redline.webp", "og.png", "gallery.js"]
 # Share Nightjar's local typefaces and ship their license with the files.
 FONTS = ["Figtree-400.ttf", "Figtree-600.ttf", "Figtree-700.ttf", "Figtree-OFL.txt"]
 # The documentation pages' topic navigation.
@@ -393,6 +395,14 @@ def release(readme=None):
 
 
 def main():
+    global OUT
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--out', type=Path, help='Build in a new or empty directory instead of _site/')
+    destination = cli.parse_args().out
+    if destination:
+        OUT = destination.resolve()
+        if OUT.exists() and (not OUT.is_dir() or any(OUT.iterdir())):
+            cli.error('--out requires a new or empty directory')
     self_test()
     sys.path.insert(0, str(ROOT / "tools"))
     import sync_site_tokens
@@ -403,9 +413,9 @@ def main():
         if banned in landing_html:
             sys.exit(f"site/index.html contains banned marketing copy: {banned!r}")
     values = release()
-    if OUT.exists():
+    if not destination and OUT.exists():
         shutil.rmtree(OUT)
-    OUT.mkdir()
+    OUT.mkdir(parents=True, exist_ok=True)
     for name in STATIC:
         shutil.copy2(SITE / name, OUT / name)
     for name in FONTS:
@@ -452,7 +462,7 @@ def main():
     if broken:
         print("Broken links:\n  " + "\n  ".join(broken), file=sys.stderr)
         sys.exit(1)
-    print(f"Built {len(PAGES)} pages and the landing page into {OUT.relative_to(ROOT)}/")
+    print(f"Built {len(PAGES)} pages and the landing page into {OUT}/")
 
 
 if __name__ == "__main__":

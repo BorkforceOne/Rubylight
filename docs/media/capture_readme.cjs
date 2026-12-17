@@ -23,8 +23,9 @@ const now = Math.floor(Date.now() / 1000);
 // The library with the launcher each game came from, so Games shows its store filters.
 const sources = ['steam', 'epic', 'steam', 'gog', 'ubisoft', 'steam', 'battlenet', 'ea', 'steam', 'microsoft', 'gog', 'steam', 'epic', 'battlenet'];
 const library = film.library.map((game, i) => ({
-  ...game, 'launcher-source': sources[i], 'launcher-id': game.uuid, 'synced-by': 'launcher',
+  ...game, ...(game.uuid === 'redline-avenue' ? { name: 'Redline' } : {}), 'launcher-source': sources[i], 'launcher-id': game.uuid, 'synced-by': 'launcher',
   'last-played': now - (i + 1) * 43_200,
+  ...(i === 0 ? { 'config-overrides': { max_bitrate: 60000, frame_limiter_fps_limit: 120 } } : {}),
 }));
 
 // Streams that ended, newest first.
@@ -51,7 +52,7 @@ const sessionHistory = [
 
 // The running stream, with the stutter report the stream card reads.
 const stream = {
-  ...film.streamOf('deck', 'Steam Deck'),
+  ...film.streamOf('deck', 'Handheld'),
   stutter: { windows: 507, pictures: 304_200, late_pictures: 212, lost_ms: 498, dominant: 'encode',
     stages: [{ id: 'encode', lost_ms: 334, percent: 67 }, { id: 'send', lost_ms: 110, percent: 22 }, { id: 'capture', lost_ms: 54, percent: 11 }],
     not_measured: ['game', 'network', 'decode', 'present'] },
@@ -101,11 +102,48 @@ const displays = [
     primary: false, x: 2560, y: 0, width: 1280, height: 800, refresh: 90, scale: 100, virtual: true, notes: [] },
 ];
 
+// Work access is independent of permission to play. All IDs, readings and sessions are fixtures.
+function workstations(active) {
+  const none = {
+    view: false, control: false, wan: false, terminal: false, clipboard_read: false, clipboard_write: false,
+    files_read: false, files_write: false, playback: false, microphone: false, webcam: false, printer: false,
+    usb: false, tablet: false, notifications: false, require_approval: false, security_key: false,
+  };
+  const grant = { ...none, view: true, control: true, clipboard_read: true, clipboard_write: true,
+    files_read: true, files_write: true, playback: true };
+  return {
+    enabled: true, background_mode: 'workstation',
+    checks: [
+      { id: 'os', state: 'pass', title: 'Windows edition', detail: 'Windows 11 Pro' },
+      { id: 'audio', state: 'pass', title: 'Audio isolation', detail: 'Separate audio for each desktop.' },
+      { id: 'input', state: 'pass', title: 'Input isolation', detail: 'Keyboard and pointer stay in the Work session.' },
+    ],
+    access: { revision: 1, profile: 'balanced', activity: [], devices: [
+      { id: 'a'.repeat(64), name: 'Laptop', enabled: true, grant },
+      { id: 'b'.repeat(64), name: 'Studio tablet', enabled: true, grant: { ...none, view: true } },
+      { id: 'c'.repeat(64), name: 'Handheld', enabled: true, grant: none },
+    ] },
+    session: active ? {
+      generation: 1, phase: 'active', started_at_ms: (now - 820) * 1000,
+      presentation: 'apps', presentation_label: 'Editor and Terminal',
+      controller: { id: 'laptop', name: 'Laptop', role: 'controller', path: 'lan', connected_at_ms: (now - 800) * 1000 },
+      viewers: [{ id: 'tablet', name: 'Studio tablet', role: 'viewer', path: 'lan', presentation: 'single_app',
+        presentation_label: 'Editor', connected_at_ms: (now - 315) * 1000 }],
+      affected_apps: ['Editor', 'Terminal'],
+      telemetry: { cpu: { value: 12, unit: '%', scope: 'Work session' },
+        gpu: { value: 8, unit: '%', scope: 'Work encoder' },
+        ram: { value: 2048, unit: 'MiB', scope: 'Work apps' },
+        bandwidth: { value: 18, unit: 'Mbps', scope: 'Work stream' } },
+    } : null,
+  };
+}
+
 /** `film.answer` plus the replies the README's pages read. `state` is read on every request, so a tour can change it. */
 function answer(state) {
   return (url) => {
     const scene = state.scene;
     const streaming = !!(scene.streams && scene.streams.length);
+    if (url.pathname === '/api/workstations') return workstations(scene.activeWork);
     if (url.pathname === '/api/dvr') return dvr(streaming);
     if (url.pathname === '/api/dvr/clips') {
       return { clips, next_cursor: null, quota_used_bytes: clipBytes, quota_limit_bytes: 20 * GB };
@@ -128,8 +166,17 @@ function answer(state) {
       return { accepted: true, available: true, gpu: 'AMD Radeon GPU', reason: null, found: true, enabled: false, exe: null,
         release: null, mode: null, game: null, earlier_upscaling: null, job: null };
     }
+    if (url.pathname === '/api/config') return { sunshine_name: 'Studio PC' };
+    if (url.pathname === '/api/clients/list') {
+      return { status: true, clients: [
+        { ...film.clients[0], name: 'Handheld' }, { ...film.clients[1], name: 'Studio tablet' }, film.clients[2],
+      ] };
+    }
     if (url.pathname === '/api/metadata') {
-      return { ...film.metadata, pc_address: '', pc_addresses: [],
+      return { ...film.metadata, host_name: 'Studio PC',
+        workstation: { enabled: true, readiness: 'ready', phase: streaming ? 'active' : 'idle',
+          ...(streaming ? { controller: 'Laptop', viewers: ['Studio tablet'], viewer_count: 1 } : {}) },
+        pc_address: '', pc_addresses: [],
         audio_sinks: [{ id: 'speakers', name: 'Speakers', description: '', adapter: '', default: true, virtual_sink: false }] };
     }
     if (url.pathname === '/api/power') return power;
@@ -142,7 +189,7 @@ function answer(state) {
 
 const coopEntry = { ...library.find((game) => game.name === film.coopGame), uuid: 'turbo-critters-coop', name: `${film.coopGame} (Co-op)` };
 const idle = { apps: library };
-const streaming = { apps: library, streams: [stream], app: film.playing };
+const streaming = { apps: library, streams: [stream], app: 'Redline' };
 // A second paired device joined the running game as a guest, and a third asks to.
 const guests = { ...streaming, guests: {
   guests: [{ id: 1, name: 'Laptop', permission: 'controller', streaming: true, since: now - 1_260, expires: null }],
@@ -156,11 +203,13 @@ const stills = {
   home: { path: '/', scene: idle },
   // Home while a device streams: the live stage.
   stream: { path: '/', scene: streaming },
+  details: { path: '/', scene: streaming,
+    act: (page) => page.getByRole('button', { name: /Stream details/ }).first().click() },
   games: { path: '/library', scene: idle },
   game: {
     path: '/library/ashen-crown', scene: idle,
     act: async (page) => {
-      await openPanel('Graphics driver')(page);
+      await openPanel('Stream overrides')(page);
       await page.evaluate(() => window.scrollTo(0, 0));
     },
   },
@@ -173,10 +222,15 @@ const stills = {
       await page.evaluate(() => window.scrollTo(0, 0));
     },
   },
+  workstations: { path: '/workstations', scene: idle,
+    act: (page) => page.locator('.checks summary').click() },
+  access: { path: '/workstations', scene: idle, top: '#device-access', margin: 86,
+    act: (page) => page.getByRole('button', { name: 'Edit access for Laptop' }).click() },
+  active: { path: '/workstations', scene: { ...idle, activeWork: true }, top: '.session-panel', margin: 86 },
   settings: { path: '/settings', scene: idle },
-  devices: { path: '/devices', scene: idle },
+  devices: { path: '/devices', scene: { ...idle, pending: [{ uniqueid: 'phone', name: 'Phone', age_seconds: 6 }] } },
   sessions: { path: '/sessions', scene: idle },
-  guests: { path: '/', scene: guests, top: 'section.panel:has(:text-is("Guests"))' },
+  guests: { path: '/', scene: guests },
   clips: { path: '/clips', scene: streaming },
   displays: { path: '/troubleshoot', scene: idle },
   coop: { path: '/', scene: { apps: [...library, coopEntry], streams: film.coopStreams, app: coopEntry.name, coop: film.coop },
@@ -205,13 +259,15 @@ async function open(browser, base, { width, height, scale, theme }, state) {
     if (route.request().method() !== 'GET') {
       // Devices asks for a pairing code as it opens: the film's pattern, which encodes nothing and has no address.
       if (url.pathname === '/api/pairing/qr') {
-        return route.fulfill({ json: { ...film.pairingCodes, codes: film.pairingCodes.codes.map((code) => ({ ...code, address: '' })) } });
+        return route.fulfill({ json: { ...film.pairingCodes, name: 'Studio PC', codes: film.pairingCodes.codes.map((code) => ({ ...code, address: '' })) } });
       }
       return route.fulfill({ json: { status: true } });
     }
     const cover = /^\/api\/apps\/([a-z0-9-]+)\/cover$/.exec(url.pathname);
     if (cover) {
-      const file = path.join(film.covers, `${cover[1].replace(/-coop$/, '')}.webp`);
+      const file = cover[1] === 'redline-avenue'
+        ? path.join(film.repo, 'client/site/assets/redline.webp')
+        : path.join(film.covers, `${cover[1].replace(/-coop$/, '')}.webp`);
       if (!fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
       return route.fulfill({ contentType: 'image/webp', body: fs.readFileSync(file) });
     }
@@ -223,10 +279,13 @@ async function open(browser, base, { width, height, scale, theme }, state) {
 async function shootStills(browser, base) {
   const dir = path.join(out, 'stills');
   fs.mkdirSync(dir, { recursive: true });
+  const pages = process.env.README_STILLS?.split(',') ?? [
+    'home', 'stream', 'details', 'games', 'game', 'workstations', 'access', 'active', 'devices', 'settings',
+  ];
   for (const theme of ['dark', 'light']) {
     for (const [name, still] of Object.entries(stills)) {
       // README_STILLS=home,games takes only those again.
-      if (process.env.README_STILLS && !process.env.README_STILLS.split(',').includes(name)) continue;
+      if (!pages.includes(name)) continue;
       const state = { scene: still.scene };
       const { context, page, errors } = await open(browser, base, { width: 1440, height: 900, scale: 2, theme }, state);
       await page.goto(base + still.path);
@@ -323,31 +382,21 @@ async function shootTour(browser, base) {
     await scroll(Math.max(0, top), ms);
   };
   const nav = (name) => page.locator('aside').getByRole('link', { name, exact: true });
-  const driver = 'details:has(> summary .title:text-is("Graphics driver"))';
-
-  // Home, the library, one game's driver settings, Settings, the command palette, the session history, then the
-  // clips and Home with a stream running and its live stage. Devices is left out: it opens on a pairing code.
-  await pause(1600);
-  await click(nav('Games'), 1900);
-  await click(page.getByRole('link', { name: /Ashen Crown/ }), 1700);
-  await scrollToNode(driver, 260, 1000);
-  await click(page.locator(`${driver} > summary`), 500);
-  await scrollToNode(driver, 40, 900);
-  await pause(1700);
-  await click(nav('Settings'), 900);
-  await scrollToNode('h2:text-is("Picture")', 28, 900);
-  await pause(1300);
-  await page.keyboard.press('Control+k');
-  await pause(700);
-  await page.keyboard.type('hdr', { delay: 170 });
-  await pause(1700);
-  await page.keyboard.press('Escape');
-  await pause(500);
-  await click(page.locator('aside').getByText('Advanced', { exact: true }), 700);
-  await click(nav('Sessions'), 2100);
-  state.scene = streaming;
-  await click(nav('Clips'), 2300);
-  await click(nav('Home'), 3600);
+  // Follow the same settings cascade and separate Work permissions shown in the stills.
+  await pause(1500);
+  await click(nav('Games'), 1300);
+  await click(page.getByRole('link', { name: /Ashen Crown/ }), 1100);
+  await click(page.locator('#game-overrides > summary'), 2100);
+  await click(nav('Settings'), 2100);
+  await click(nav('Devices'), 1900);
+  await click(nav('Workstations'), 1500);
+  await click(page.getByRole('button', { name: 'Edit access for Laptop' }), 500);
+  await scrollToNode('#device-access', 76, 2300);
+  state.scene = { ...streaming, activeWork: true };
+  await click(nav('Home'), 2000);
+  await click(page.getByRole('button', { name: /Stream details/ }), 2100);
+  await click(nav('Workstations'), 900);
+  await scrollToNode('.session-panel', 78, 2600);
 
   await cdp.send('Page.stopScreencast');
   await pause(200);

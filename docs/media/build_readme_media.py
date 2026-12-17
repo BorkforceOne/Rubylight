@@ -7,11 +7,15 @@
 
     console/stills/<page>-<dark|light>.png   node docs/media/capture_readme.cjs <captures>/console stills
     console/tour/frame-*.jpg, frames.txt     node docs/media/capture_readme.cjs <captures>/console tour
-    android/raw/<state>.png, clips/*.mp4     client/scripts/demo/readme-capture.sh <captures>/android
-                                             (stills and clips on a handheld, tv on an Android TV, phone on an
-                                             upright phone; emulators do)
-    desktop/<name>.png                       the desktop app's own screenshot tests: NIGHTJAR_SHOTS=<captures>/desktop
-                                             cargo test -p nightjar-desktop-ui --lib screenshots -- --ignored
+    android/                                 Android JVM previews with NIGHTJAR_PREVIEW_OUTPUT=<captures>/android
+    desktop/                                 NIGHTJAR_SHOTS=<captures>/desktop, desktop-ui screenshot tests
+                                             home_destination_screenshots, everyday_screenshots,
+                                             flagship_desktop_screenshots, polish_screenshots and settings_screenshots
+
+Use the original client/site/assets/redline.webp for NIGHTJAR_PREVIEW_FEATURE_ART and
+its PNG conversion for NIGHTJAR_SHOTS_GAME_ART. The Android preview inputs below are
+from HomeHeroStageTest (also at tablet and TV sizes), WorkDestinationPreviewTest,
+ObsidianShowcaseScreenshotTest with demo artwork, and GameStreamMenuTest over a sample frame.
 
 Everything shown is a demo: the console runs against made-up answers (no host, no token, no address), Nightjar
 plays its bundled sample scene with a made-up library. Nothing here is a measurement.
@@ -22,7 +26,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parents[2]
 HOST_OUT = REPO / 'docs/media/readme'
@@ -30,38 +34,36 @@ NIGHTJAR_OUT = REPO / 'client/docs/assets/readme'
 
 # Console pages the README shows, each in the dark and the light theme.
 CONSOLE_STILLS = [
-    'home', 'games', 'game', 'add-games', 'settings', 'devices', 'displays', 'stream', 'sessions', 'clips', 'coop',
+    'home', 'stream', 'details', 'games', 'game', 'workstations', 'access', 'active', 'devices', 'settings',
 ]
+CONSOLE_BORDERS = {'dark': '#2b3140', 'light': '#d8dce4'}
 
-# Nightjar stills: output name -> (source, crop box or None, output width). The capture empties Android's status
-# bar, so the handheld, TV and stream shots stay whole; a 1080x2400 phone loses the empty strip above the app and
-# the gesture bar below it.
-PHONE = (0, 96, 1080, 2340)
 NIGHTJAR_STILLS = {
-    'tv-home': ('android/raw/tv-home.png', None, 1600),
-    'tv-game': ('android/raw/tv-detail.png', None, 1600),
-    'handheld-home': ('android/raw/home.png', None, 1600),
-    'handheld-light': ('android/raw/home-day.png', None, 1600),
-    'control-center': ('android/raw/control-center.png', None, 1600),
-    'stream-controls': ('android/raw/stream-modern.png', None, 1600),
-    'stream-keyboard': ('android/raw/stream-keyboard.png', None, 1600),
-    'stream-stats': ('android/raw/stream-stats.png', None, 1600),
-    'phone-home': ('android/raw/phone-home.png', PHONE, 720),
-    'phone-game': ('android/raw/phone-game.png', PHONE, 720),
-    'desktop-home': ('desktop/home-1280x800.png', None, 1600),
-    'desktop-game': ('desktop/game-1280x800.png', None, 1600),
-    'desktop-settings': ('desktop/settings-1280x800.png', None, 1600),
-    'desktop-controls': ('desktop/controls-1280x800.png', None, 1600),
-    'desktop-all-games': ('desktop/all-games-1280x800.png', None, 1600),
+    'desktop-home': 'desktop/games.png',
+    'desktop-work': 'desktop/work-attached.png',
+    'desktop-game': 'desktop/game-1280x800.png',
+    'desktop-pcs': 'desktop/pcs.png',
+    'desktop-settings': 'desktop/settings-1280x800.png',
+    'desktop-controls': 'desktop/settings-section-3-1280x800.png',
+    'desktop-center': 'desktop/control_center.png',
+    'tv-home': 'android/hero/tv.png',
+    'tablet-home': 'android/hero/tablet.png',
+    'handheld-home': 'android/hero/handheld.png',
+    'handheld-light': 'android/hero/day.png',
+    'phone-home': 'android/hero/home-phone-running.png',
+    'phone-game': 'android/game_detail.png',
+    'phone-settings': 'android/settings.png',
+    'phone-work': 'android/work/phone-fixture-workspace.png',
+    'control-center': 'android/hero/control-center.png',
 }
 
-# The Nightjar film: (clip, first second, last second or None for the end, seconds the last picture is held).
+# Use captures of the actual pages throughout. Keep their aspect ratios when switching devices.
 NIGHTJAR_FILM = [
-    ('android/clips/tv-home.mp4', 0.6, None, 1.6),
-    ('android/clips/control-center.mp4', 3.8, 12.6, 0.0),
-    ('android/clips/controls.mp4', 2.2, 9.2, 0.4),
+    'desktop-home', 'desktop-work', 'desktop-pcs', 'desktop-settings', 'desktop-controls',
+    'desktop-center', 'tablet-home', 'tv-home', 'handheld-home', 'control-center',
 ]
-CROSSFADE = 0.4
+HOLD = 2.65
+CROSSFADE = 0.32
 
 
 def ffmpeg(*args):
@@ -74,14 +76,15 @@ def duration(path):
     return float(out.strip())
 
 
-def still(source, target, crop, width, quality=88):
+def still(source, target, width=1800, quality=91, *, border=None):
     image = Image.open(source).convert('RGB')
-    if crop:
-        image = image.crop(crop)
     if image.width > width:
         image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
+    if border:
+        ImageDraw.Draw(image).rectangle((0, 0, image.width - 1, image.height - 1), outline=border, width=1)
     target.parent.mkdir(parents=True, exist_ok=True)
-    image.save(target, 'WEBP', quality=quality, method=6)
+    # Lossy WebP blends a one-pixel outline with the adjacent sidebar.
+    image.save(target, 'WEBP', quality=quality, method=6, lossless=border is not None)
     print(f'{target.relative_to(REPO)}  {image.width}x{image.height}  {target.stat().st_size // 1024} KB')
 
 
@@ -105,43 +108,36 @@ def animated(source, target, width, fps, quality):
 
 def console(captures):
     for name in CONSOLE_STILLS:
-        for theme in ('dark', 'light'):
-            still(captures / f'console/stills/{name}-{theme}.png', HOST_OUT / f'console-{name}-{theme}.webp', None, 1600)
+        for theme, border in CONSOLE_BORDERS.items():
+            still(captures / f'console/stills/{name}-{theme}.png', HOST_OUT / f'console-{name}-{theme}.webp',
+                  border=border)
     film = HOST_OUT / 'console-tour.mp4'
     # frames.txt lists each captured picture with the time it stayed on screen.
     ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'console/tour/frames.txt', '-vf', 'fps=30,format=yuv420p',
-           '-c:v', 'libx264', '-preset', 'veryslow', '-crf', 21, '-movflags', '+faststart', '-an', film)
+           '-c:v', 'libx264', '-preset', 'slow', '-crf', 18, '-movflags', '+faststart', '-an', film)
     print(f'{film.relative_to(REPO)}  {film.stat().st_size // 1024} KB  {duration(film):.1f} s')
-    animated(film, HOST_OUT / 'console-tour.webp', 1280, 12, 70)
+    animated(film, HOST_OUT / 'console-tour.webp', 1000, 10, 64)
 
 
 def nightjar(captures):
-    for name, (source, crop, width) in NIGHTJAR_STILLS.items():
-        if name == 'desktop-controls' and not (captures / source).is_file():
-            continue
-        still(captures / source, NIGHTJAR_OUT / f'{name}.webp', crop, width)
-    inputs, filters, lengths = [], [], []
-    for index, (clip, first, last, hold) in enumerate(NIGHTJAR_FILM):
-        path = captures / clip
-        end = last if last is not None else duration(path)
-        inputs += ['-i', path]
-        length = end - first + hold
-        # screenrecord writes a picture only when the screen changes, so a clip's last picture can come well before
-        # its end: hold it, then cut to the exact length the crossfade offsets count on.
-        filters.append(f'[{index}:v]fps=30,trim={first}:{end},setpts=PTS-STARTPTS,scale=1280:720:flags=lanczos,'
-                       f'format=yuv420p,tpad=stop_mode=clone:stop_duration=30,trim=0:{length:.3f}[v{index}]')
-        lengths.append(length)
-    previous, offset = 'v0', 0.0
-    for index in range(1, len(NIGHTJAR_FILM)):
-        offset += lengths[index - 1] - CROSSFADE
-        filters.append(f'[{previous}][v{index}]xfade=transition=fade:duration={CROSSFADE}:offset={offset:.3f}[x{index}]')
-        previous = f'x{index}'
+    for name, source in NIGHTJAR_STILLS.items():
+        still(captures / source, NIGHTJAR_OUT / f'{name}.webp')
+
+    inputs, filters = [], []
+    previous = 'v0'
+    for i, name in enumerate(NIGHTJAR_FILM):
+        inputs += ['-loop', '1', '-framerate', '24', '-t', str(HOLD), '-i', captures / NIGHTJAR_STILLS[name]]
+        filters.append(f'[{i}:v]scale=1440:900:force_original_aspect_ratio=decrease:flags=lanczos,'
+                       f'pad=1440:900:(ow-iw)/2:(oh-ih)/2:color=0x090a0d,setsar=1,format=yuv420p[v{i}]')
+        if i:
+            offset = i * (HOLD - CROSSFADE)
+            filters.append(f'[{previous}][v{i}]xfade=transition=fade:duration={CROSSFADE}:offset={offset:.3f}[x{i}]')
+            previous = f'x{i}'
     film = NIGHTJAR_OUT / 'nightjar-tour.mp4'
-    film.parent.mkdir(parents=True, exist_ok=True)
-    ffmpeg(*inputs, '-filter_complex', ';'.join(filters), '-map', f'[{previous}]', '-c:v', 'libx264', '-preset',
-           'veryslow', '-crf', 23, '-movflags', '+faststart', '-an', film)
+    ffmpeg(*inputs, '-filter_complex_threads', 3, '-filter_complex', ';'.join(filters), '-map', f'[{previous}]',
+           '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 17, '-movflags', '+faststart', '-an', film)
     print(f'{film.relative_to(REPO)}  {film.stat().st_size // 1024} KB  {duration(film):.1f} s')
-    animated(film, NIGHTJAR_OUT / 'nightjar-tour.webp', 960, 15, 60)
+    animated(film, NIGHTJAR_OUT / 'nightjar-tour.webp', 1000, 10, 68)
 
 
 def main():
