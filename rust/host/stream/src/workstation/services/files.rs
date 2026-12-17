@@ -57,7 +57,7 @@ impl Uploads {
         let version = FileVersion::new(1).ok()?;
         let staging = PrivateSlot::new(f, share, destination, version).ok()?;
         self.proposed = Some(name);
-        Some(FileRequest::Begin(
+        Some(FileRequest::Begin(Box::new((
             offer,
             service::Target::Upload {
                 staging,
@@ -65,7 +65,7 @@ impl Uploads {
                 destination,
                 version,
             },
-        ))
+        ))))
     }
     pub fn bound(&mut self, m: &Attachment, link: service::Link) {
         if let Some(name) = self.proposed.take() {

@@ -488,9 +488,8 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                         let selected = engine.resources.services.file(&m, offer, bytes[5] == 8);
                         let link = socket
                             .respond(|tls, r, send| match selected {
-                                Some(FileRequest::Begin(offer, target))
-                                    if Some(offer.link) == clip =>
-                                {
+                                Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
+                                    let (offer, target) = *begin;
                                     live.begin_file_tls(&m, offer, target, tls, r, |reply| {
                                         send(reply)
                                     })

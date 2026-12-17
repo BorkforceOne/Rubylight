@@ -458,17 +458,17 @@ fn verify_no_enabled_popup(target: HWND, thread: u32) -> Result<HWND> {
         target,
         seen: false,
     };
+    ensure!(thread != 0, "workstation target popup enumeration refused");
     // SAFETY: visit keeps no references after this synchronous enumeration.
+    let enumerated = unsafe {
+        EnumThreadWindows(
+            thread,
+            Some(visit),
+            LPARAM((&mut scan as *mut Scan) as isize),
+        )
+    };
     ensure!(
-        thread != 0
-            && unsafe {
-                EnumThreadWindows(
-                    thread,
-                    Some(visit),
-                    LPARAM((&mut scan as *mut Scan) as isize),
-                )
-            }
-            .as_bool(),
+        enumerated.as_bool(),
         "workstation target popup enumeration refused"
     );
     ensure!(scan.seen, "workstation target missing from desktop");

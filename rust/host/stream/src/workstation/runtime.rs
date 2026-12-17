@@ -62,6 +62,12 @@ type StartBrowser<D> = fn(
 type LaunchApp<D> =
     fn(&mut Live<D>, &Attachment, u64, &dyn Fn() -> bool) -> Result<(), CoordinatorError>;
 
+struct Hooks<D: ChildDesktop> {
+    serve: Serve<D>,
+    start_browser: StartBrowser<D>,
+    launch_app: LaunchApp<D>,
+}
+
 pub enum Request {
     Status,
     Session(wire::SessionRequest),
@@ -169,9 +175,13 @@ impl WorkstationRuntime {
             services,
             socket,
             desktop,
-            listener::supervised,
-            listener::start_browser,
-            |live, owner, app, allowed| live.launch_approved_application(owner, app, allowed),
+            Hooks {
+                serve: listener::supervised,
+                start_browser: listener::start_browser,
+                launch_app: |live, owner, app, allowed| {
+                    live.launch_approved_application(owner, app, allowed)
+                },
+            },
         )
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -189,9 +199,11 @@ impl WorkstationRuntime {
             services,
             socket,
             desktop,
-            listener::test_connection,
-            |_, _, _, _| Ok(()),
-            |_, _, _, _| Err(CoordinatorError::NotAuthenticated),
+            Hooks {
+                serve: listener::test_connection,
+                start_browser: |_, _, _, _| Ok(()),
+                launch_app: |_, _, _, _| Err(CoordinatorError::NotAuthenticated),
+            },
         )
     }
     fn install<D: ChildDesktop + Send + 'static>(
@@ -200,10 +212,13 @@ impl WorkstationRuntime {
         services: Arc<dyn Services>,
         socket: TcpListener,
         desktop: D,
-        serve: Serve<D>,
-        start_browser: StartBrowser<D>,
-        launch_app: LaunchApp<D>,
+        hooks: Hooks<D>,
     ) -> AnyResult<()> {
+        let Hooks {
+            serve,
+            start_browser,
+            launch_app,
+        } = hooks;
         static INSTALL: Mutex<()> = Mutex::new(());
         let _guard = INSTALL
             .lock()

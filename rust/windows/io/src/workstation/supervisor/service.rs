@@ -251,10 +251,10 @@ impl WorkerLink {
         }
         drop(owner);
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.as_ref().is_some_and(|c| c.stamp.pid == pid) {
-            if let Some(c) = slot.take() {
-                c.lost.store(true, Ordering::Release);
-            }
+        if slot.as_ref().is_some_and(|c| c.stamp.pid == pid)
+            && let Some(c) = slot.take()
+        {
+            c.lost.store(true, Ordering::Release);
         }
     }
     /// A separate nonblocking message can overtake a blocked request or

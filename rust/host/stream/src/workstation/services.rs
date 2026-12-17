@@ -55,12 +55,14 @@ pub trait BrowserPeers: Send + Sync {
     fn close(&self, visit: u64);
     fn interrupt(&self);
 }
+pub type BrowserInputHandler = Arc<dyn Fn(Event, Option<(i16, bool)>) -> bool + Send + Sync>;
+
 #[derive(Clone)]
 pub struct BrowserSession {
     pub member: Attachment,
     pub control: bool,
     pub current: Arc<dyn Fn() -> bool + Send + Sync>,
-    pub input: Arc<dyn Fn(Event, Option<(i16, bool)>) -> bool + Send + Sync>,
+    pub input: BrowserInputHandler,
     pub size: (u32, u32),
     pub connected: Arc<AtomicBool>,
     pub release: Arc<dyn Fn() + Send + Sync>,

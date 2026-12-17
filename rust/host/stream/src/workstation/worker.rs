@@ -33,7 +33,7 @@ pub enum Action {
 }
 
 pub enum FileRequest {
-    Begin(service::Offer, service::Target),
+    Begin(Box<(service::Offer, service::Target)>),
     Resume(service::Link),
 }
 
