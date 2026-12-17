@@ -4080,4 +4080,537 @@ mod tests {
             TransferError::SizeExceeded
         );
     }
+
+    #[test]
+    fn direct_shared_folder_download_upload_resume_and_commit() {
+        use rubylight_wire::work_files::{
+            Direction as WireDirection, File as WireFile, MAX_CHUNK, Record as WireRecord,
+            Request as WireRequest,
+        };
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "rubylight-direct-transfer-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let pres = presentation();
+        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
+
+        let share = ShareId::new(10).unwrap();
+        let ul_share = ShareId::new(11).unwrap();
+        let ro_share = ShareId::new(12).unwrap();
+        let provisioning = crate::workstation::setup::WorkstationProvisioning {
+            enabled: true,
+            port: crate::workstation::setup::DEFAULT_WORK_PORT,
+            shared_folders: vec![
+                crate::workstation::setup::SharedFolderConfig {
+                    id: share.get(),
+                    name: "Downloads".into(),
+                    path: std::path::PathBuf::from(r"C:\Work\Downloads"),
+                    read_only: true,
+                },
+                crate::workstation::setup::SharedFolderConfig {
+                    id: ul_share.get(),
+                    name: "Uploads".into(),
+                    path: std::path::PathBuf::from(r"C:\Work\Uploads"),
+                    read_only: false,
+                },
+                crate::workstation::setup::SharedFolderConfig {
+                    id: ro_share.get(),
+                    name: "ReadOnlyArchive".into(),
+                    path: std::path::PathBuf::from(r"C:\Work\Archive"),
+                    read_only: true,
+                },
+            ],
+            ..Default::default()
+        };
+        coord.set_share_policy(1, provisioning.clone()).unwrap();
+
+        // 1. Direct shared-folder download (host -> client) across 2 chunks with detach + resume.
+        let dl_bytes: Vec<u8> = (0..(MAX_CHUNK + 137)).map(|i| (i % 251) as u8).collect();
+        let dl_path = dir.join("shared-source.bin");
+        std::fs::write(&dl_path, &dl_bytes).unwrap();
+        let dl_handle = std::fs::File::open(&dl_path).unwrap();
+        let source_id = SourceId::new(20).unwrap();
+        let version = FileVersion::new(30).unwrap();
+        let dest_id = DestinationId::new(40).unwrap();
+        let pinned = storage::PinnedSource::new(dl_handle, share, source_id, version).unwrap();
+        assert_eq!(pinned.share(), share);
+        assert_eq!(pinned.source(), source_id);
+        assert_eq!(pinned.version(), version);
+        assert_eq!(pinned.size(), dl_bytes.len() as u64);
+
+        let direct_dl = service::DirectFile::from_pinned(&pinned);
+        // Debug on DirectFile and ShareApproval never exposes raw digests or IDs.
+        let dl_dbg = format!("{direct_dl:?}");
+        assert!(!dl_dbg.contains("share"));
+        assert!(!dl_dbg.contains("sha256"));
+        let dl_approval = coord
+            .approve_share_transfer(share, dest_id, WireDirection::Download)
+            .unwrap();
+        assert!(!format!("{dl_approval:?}").contains("destination"));
+        let dl_wire = WireFile {
+            direction: WireDirection::Download,
+            share: share.get(),
+            source: source_id.get(),
+            version: version.get(),
+            destination: dest_id.get(),
+            size: dl_bytes.len() as u64,
+            sha256: *direct_dl.sha256.as_bytes(),
+        };
+        let dl_req = WireRequest {
+            challenge: [7u8; 16],
+            file: dl_wire,
+            offset: 0,
+        };
+        let (dl_link, dl_invite) = coord
+            .begin_direct_file(
+                &att,
+                direct_dl,
+                dl_approval,
+                service::Target::Download {
+                    source: pinned,
+                    destination: dest_id,
+                },
+                dl_req,
+            )
+            .unwrap();
+        assert_eq!(
+            coord.file_transfer_direction(&att, dl_link),
+            Some(WireDirection::Download)
+        );
+        // Viewers / stale attachments cannot inspect transfer direction or paused links.
+        coord
+            .grant(
+                "viewer-b",
+                Permissions {
+                    viewer: Some(pres),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewer_att = coord
+            .admit(AttachRequest {
+                device: DeviceSession::new("viewer-b", true, true),
+                role: Role::Viewer,
+                path: AccessPath::Lan,
+                presentation: pres,
+            })
+            .unwrap();
+        assert_eq!(coord.file_transfer_direction(&viewer_att, dl_link), None);
+        assert!(coord.paused_file_links(&viewer_att).is_empty());
+
+        let mut client_dl = dl_invite
+            .accept(&att.workspace_token(), att.generation, dl_req)
+            .unwrap();
+
+        // First chunk
+        let chunk1 = coord.download_file_chunk(&att, dl_link).unwrap();
+        let WireRecord::Data { offset, bytes } = client_dl.open(&chunk1).unwrap() else {
+            panic!("expected Data record");
+        };
+        assert_eq!(offset, 0);
+        assert_eq!(bytes.len(), MAX_CHUNK);
+        let mut received = bytes.to_vec();
+        let ack1 = client_dl
+            .seal(&WireRecord::Ack {
+                offset: MAX_CHUNK as u64,
+            })
+            .unwrap();
+        assert!(matches!(
+            coord.receive_file(&att, dl_link, &ack1).unwrap(),
+            service::Reply::Acknowledged
+        ));
+
+        // Clean detach + resume on a fresh attachment with a new challenge.
+        coord.detach().unwrap();
+        // While detached, stale `att` cannot enumerate paused links or inspect direction.
+        assert!(coord.paused_file_links(&att).is_empty());
+        assert_eq!(coord.file_transfer_direction(&att, dl_link), None);
+        let att2 = coord
+            .resume(AttachRequest {
+                device: DeviceSession::new("dev-a", true, true),
+                role: Role::Control,
+                path: AccessPath::Lan,
+                presentation: pres,
+            })
+            .unwrap()
+            .attachment;
+        assert!(coord.paused_file_links(&att).is_empty());
+        let paused = coord.paused_file_links(&att2);
+        assert!(paused == vec![dl_link]);
+        assert_eq!(
+            coord.file_transfer_direction(&att2, dl_link),
+            Some(WireDirection::Download)
+        );
+
+        let resume_req = WireRequest {
+            challenge: [8u8; 16],
+            file: dl_wire,
+            offset: MAX_CHUNK as u64,
+        };
+        let (dl_link2, dl_invite2) = coord.resume_file(&att2, dl_link, resume_req).unwrap();
+        let mut client_dl2 = dl_invite2
+            .accept(&att2.workspace_token(), att2.generation, resume_req)
+            .unwrap();
+
+        // Second (final) chunk + Ack + Finish + Commit
+        let chunk2 = coord.download_file_chunk(&att2, dl_link2).unwrap();
+        let WireRecord::Data { offset, bytes } = client_dl2.open(&chunk2).unwrap() else {
+            panic!("expected second Data record");
+        };
+        assert_eq!(offset, MAX_CHUNK as u64);
+        received.extend_from_slice(&bytes);
+        assert_eq!(received, dl_bytes);
+        let ack2 = client_dl2
+            .seal(&WireRecord::Ack {
+                offset: dl_bytes.len() as u64,
+            })
+            .unwrap();
+        assert!(matches!(
+            coord.receive_file(&att2, dl_link2, &ack2).unwrap(),
+            service::Reply::Acknowledged
+        ));
+        let finish_dl = client_dl2
+            .seal(&WireRecord::Finish {
+                sha256: *direct_dl.sha256.as_bytes(),
+            })
+            .unwrap();
+        let service::Reply::Committed { confirmation, file } =
+            coord.receive_file(&att2, dl_link2, &finish_dl).unwrap()
+        else {
+            panic!("expected download commit");
+        };
+        assert!(file.is_none());
+        let WireRecord::Commit { sha256 } = client_dl2.open(&confirmation).unwrap() else {
+            panic!("expected Commit record");
+        };
+        assert_eq!(sha256, *direct_dl.sha256.as_bytes());
+        assert_eq!(coord.file_transfer_count(), 0);
+
+        // 2. Direct shared-folder upload (client -> host) with private staging commit.
+        let ul_bytes = b"workstation-8-direct-upload-payload";
+        let ul_digest = Sha256Digest::of_slice(ul_bytes);
+        let stage_path = dir.join("private-stage.tmp");
+        let stage_file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&stage_path)
+            .unwrap();
+        let ul_dest = DestinationId::new(41).unwrap();
+        let ul_ver = FileVersion::new(51).unwrap();
+        let slot = storage::PrivateSlot::new(stage_file, ul_share, ul_dest, ul_ver).unwrap();
+
+        let direct_ul = service::DirectFile {
+            share: ul_share,
+            source: SourceId::new(88).unwrap(),
+            version: ul_ver,
+            size: ul_bytes.len() as u64,
+            sha256: ul_digest,
+        };
+        let ul_approval = coord
+            .approve_share_transfer(ul_share, ul_dest, WireDirection::Upload)
+            .unwrap();
+        let ul_wire = WireFile {
+            direction: WireDirection::Upload,
+            share: ul_share.get(),
+            source: direct_ul.source.get(),
+            version: ul_ver.get(),
+            destination: ul_dest.get(),
+            size: ul_bytes.len() as u64,
+            sha256: *ul_digest.as_bytes(),
+        };
+        let ul_req = WireRequest {
+            challenge: [9u8; 16],
+            file: ul_wire,
+            offset: 0,
+        };
+        // Mismatched destination share or version across shares is refused with Conflict.
+        let mismatch_stage = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.join("mismatch-stage.tmp"))
+            .unwrap();
+        let mismatch_slot =
+            storage::PrivateSlot::new(mismatch_stage, ul_share, ul_dest, ul_ver).unwrap();
+        assert_eq!(
+            coord
+                .begin_direct_file(
+                    &att2,
+                    service::DirectFile {
+                        share: ro_share,
+                        ..direct_ul
+                    },
+                    ul_approval,
+                    service::Target::Upload {
+                        staging: mismatch_slot,
+                        share: ul_share,
+                        destination: ul_dest,
+                        version: ul_ver,
+                    },
+                    ul_req,
+                )
+                .err(),
+            Some(service::Error::Conflict)
+        );
+        let mismatch_ver_stage = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.join("mismatch-ver-stage.tmp"))
+            .unwrap();
+        let mismatch_ver_slot =
+            storage::PrivateSlot::new(mismatch_ver_stage, ul_share, ul_dest, ul_ver).unwrap();
+        assert_eq!(
+            coord
+                .begin_direct_file(
+                    &att2,
+                    service::DirectFile {
+                        version: FileVersion::new(77).unwrap(),
+                        ..direct_ul
+                    },
+                    ul_approval,
+                    service::Target::Upload {
+                        staging: mismatch_ver_slot,
+                        share: ul_share,
+                        destination: ul_dest,
+                        version: ul_ver,
+                    },
+                    ul_req,
+                )
+                .err(),
+            Some(service::Error::Conflict)
+        );
+        let (ul_link, ul_invite) = coord
+            .begin_direct_file(
+                &att2,
+                direct_ul,
+                ul_approval,
+                service::Target::Upload {
+                    staging: slot,
+                    share: ul_share,
+                    destination: ul_dest,
+                    version: ul_ver,
+                },
+                ul_req,
+            )
+            .unwrap();
+        let mut client_ul = ul_invite
+            .accept(&att2.workspace_token(), att2.generation, ul_req)
+            .unwrap();
+        let data_rec = client_ul
+            .seal(&WireRecord::Data {
+                offset: 0,
+                bytes: zeroize::Zeroizing::new(ul_bytes.to_vec()),
+            })
+            .unwrap();
+        let service::Reply::Ack(ack_rec) = coord.receive_file(&att2, ul_link, &data_rec).unwrap()
+        else {
+            panic!("expected upload Ack");
+        };
+        assert!(matches!(
+            client_ul.open(&ack_rec).unwrap(),
+            WireRecord::Ack { offset } if offset == ul_bytes.len() as u64
+        ));
+        let finish_ul = client_ul
+            .seal(&WireRecord::Finish {
+                sha256: *ul_digest.as_bytes(),
+            })
+            .unwrap();
+        let service::Reply::Committed { confirmation, file } =
+            coord.receive_file(&att2, ul_link, &finish_ul).unwrap()
+        else {
+            panic!("expected upload Commit");
+        };
+        let mut committed = file.expect("committed upload handle");
+        let mut read_back = Vec::new();
+        committed.read_to_end(&mut read_back).unwrap();
+        assert_eq!(read_back, ul_bytes);
+        assert!(matches!(
+            client_ul.open(&confirmation).unwrap(),
+            WireRecord::Commit { sha256 } if sha256 == *ul_digest.as_bytes()
+        ));
+
+        // 3. Uploads into read-only shares are rejected by ShareApproval & begin_direct_file.
+        assert_eq!(
+            coord.approve_share_transfer(ro_share, ul_dest, WireDirection::Upload),
+            Err(service::Error::Denied)
+        );
+        let ro_stage = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.join("ro-stage.tmp"))
+            .unwrap();
+        let ro_slot = storage::PrivateSlot::new(ro_stage, ro_share, ul_dest, ul_ver).unwrap();
+        let forged_ro_approval = service::ShareApproval {
+            share: ro_share,
+            destination: ul_dest,
+            direction: WireDirection::Upload,
+            policy_revision: 1,
+        };
+        assert_eq!(
+            coord
+                .begin_direct_file(
+                    &att2,
+                    direct_ul,
+                    forged_ro_approval,
+                    service::Target::Upload {
+                        staging: ro_slot,
+                        share: ro_share,
+                        destination: ul_dest,
+                        version: ul_ver,
+                    },
+                    ul_req,
+                )
+                .err(),
+            Some(service::Error::Denied)
+        );
+
+        // 4. Policy revision change while paused/active invalidates and refuses resume & publication.
+        let mut f_rev = std::fs::File::create(dir.join("rev-check.bin")).unwrap();
+        f_rev.write_all(&dl_bytes).unwrap();
+        drop(f_rev);
+        let pinned_rev = storage::PinnedSource::new(
+            std::fs::File::open(dir.join("rev-check.bin")).unwrap(),
+            share,
+            source_id,
+            version,
+        )
+        .unwrap();
+        let direct_rev = service::DirectFile::from_pinned(&pinned_rev);
+        let rev_approval = coord
+            .approve_share_transfer(share, dest_id, WireDirection::Download)
+            .unwrap();
+        let rev_req = WireRequest {
+            challenge: [11u8; 16],
+            file: dl_wire,
+            offset: 0,
+        };
+        let (rev_link, _rev_invite) = coord
+            .begin_direct_file(
+                &att2,
+                direct_rev,
+                rev_approval,
+                service::Target::Download {
+                    source: pinned_rev,
+                    destination: dest_id,
+                },
+                rev_req,
+            )
+            .unwrap();
+        coord.detach().unwrap();
+        // Bump share policy revision -> paused transfer is immediately invalidated.
+        coord.set_share_policy(2, provisioning.clone()).unwrap();
+        let att3 = coord
+            .resume(AttachRequest {
+                device: DeviceSession::new("dev-a", true, true),
+                role: Role::Control,
+                path: AccessPath::Lan,
+                presentation: pres,
+            })
+            .unwrap()
+            .attachment;
+        assert!(coord.paused_file_links(&att3).is_empty());
+        assert_eq!(
+            coord
+                .resume_file(
+                    &att3,
+                    rev_link,
+                    WireRequest {
+                        challenge: [12u8; 16],
+                        file: dl_wire,
+                        offset: 0,
+                    },
+                )
+                .err(),
+            Some(service::Error::Stale)
+        );
+
+        // Stale policy_revision approval (1 != 2) is rejected at start.
+        let pinned_stale = storage::PinnedSource::new(
+            std::fs::File::open(dir.join("rev-check.bin")).unwrap(),
+            share,
+            source_id,
+            version,
+        )
+        .unwrap();
+        assert_eq!(
+            coord
+                .begin_direct_file(
+                    &att3,
+                    direct_rev,
+                    rev_approval,
+                    service::Target::Download {
+                        source: pinned_stale,
+                        destination: dest_id,
+                    },
+                    rev_req,
+                )
+                .err(),
+            Some(service::Error::Stale)
+        );
+
+        // 4b. Clearing share policy preserves the monotonic revision floor so reinstalling
+        // the same revision can never resurrect an outstanding approval.
+        coord.clear_share_policy();
+        assert_eq!(
+            coord.set_share_policy(2, provisioning.clone()),
+            Err(crate::workstation::setup::SetupError::InvalidPolicyRevision)
+        );
+        coord.set_share_policy(3, provisioning.clone()).unwrap();
+
+        // 5. Grant revocation blocks direct downloads without files_read.
+        let mut no_read = full_file_grant(pres);
+        no_read.files_read = false;
+        coord.grant("dev-a", no_read).unwrap();
+        let mut f2 = std::fs::File::create(dir.join("denied.bin")).unwrap();
+        f2.write_all(b"denied").unwrap();
+        drop(f2);
+        let pinned2 = storage::PinnedSource::new(
+            std::fs::File::open(dir.join("denied.bin")).unwrap(),
+            share,
+            source_id,
+            version,
+        )
+        .unwrap();
+        let direct_denied = service::DirectFile::from_pinned(&pinned2);
+        let denied_approval = coord
+            .approve_share_transfer(share, dest_id, WireDirection::Download)
+            .unwrap();
+        let denied_req = WireRequest {
+            challenge: [10u8; 16],
+            file: WireFile {
+                direction: WireDirection::Download,
+                share: share.get(),
+                source: source_id.get(),
+                version: version.get(),
+                destination: dest_id.get(),
+                size: direct_denied.size,
+                sha256: *direct_denied.sha256.as_bytes(),
+            },
+            offset: 0,
+        };
+        assert_eq!(
+            coord
+                .begin_direct_file(
+                    &att3,
+                    direct_denied,
+                    denied_approval,
+                    service::Target::Download {
+                        source: pinned2,
+                        destination: dest_id,
+                    },
+                    denied_req,
+                )
+                .err(),
+            Some(service::Error::Denied)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

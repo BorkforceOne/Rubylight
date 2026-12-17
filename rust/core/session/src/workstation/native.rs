@@ -476,6 +476,19 @@ pub fn decide_manage(
     }
 }
 
+/// Check whether the caller's live Work grant allows attaching or using `class`.
+/// Control is always required; [`PeripheralClass::SecurityKey`] additionally
+/// demands the controller-only security-key grant.
+pub fn decide_peripheral_class(caller: &CallerGrant, class: PeripheralClass) -> OpVerdict {
+    if !caller.can_control() || !caller.has_peripheral(class) {
+        return OpVerdict::Refused(Refusal::new(
+            wire::RefusalReason::NotPermitted,
+            "This device's Work grant does not allow that peripheral class.",
+        ));
+    }
+    OpVerdict::Approved
+}
+
 /// `POST /workstation/browser`: issue and revoke of the expiring browser
 /// attach grants need control.
 pub fn decide_browser(
@@ -492,6 +505,60 @@ pub fn decide_browser(
     }
 }
 
+/// `POST /workstation/files`: authenticated shared-folder enumeration, bounded
+/// directory browsing, metadata lookup, and upload preparation.
+///
+/// Controller-only on an active, attached matching generation; enforces
+/// directional grants (`files_read` for browsing/stat, `files_write` for upload
+/// preparation, and either for `list_shares`).
+pub fn decide_files(
+    request: &wire::FilesRequest,
+    caller: &CallerGrant,
+    facts: &Facts,
+) -> OpVerdict {
+    if let Err(message) = request.validate() {
+        return OpVerdict::Refused(Refusal::new(wire::RefusalReason::InvalidRequest, message));
+    }
+    if facts.phase != Phase::Active {
+        return OpVerdict::Refused(Refusal::new(
+            wire::RefusalReason::NotActive,
+            "No active workstation is running on this PC.",
+        ));
+    }
+    if !facts.attached {
+        return OpVerdict::Refused(Refusal::new(
+            wire::RefusalReason::NotActive,
+            "This device holds no workstation attachment.",
+        ));
+    }
+    if !facts.caller_is_controller || !caller.can_control() {
+        return OpVerdict::Refused(Refusal::new(
+            wire::RefusalReason::NotPermitted,
+            "Only the active controller can access workstation files.",
+        ));
+    }
+    if request.generation != facts.generation {
+        return OpVerdict::Refused(Refusal::new(
+            wire::RefusalReason::StaleAttachment,
+            "The workstation generation no longer matches this attachment.",
+        ));
+    }
+    let allowed = match &request.operation {
+        wire::FilesOperation::ListShares {} => caller.files_read || caller.files_write,
+        wire::FilesOperation::ListDirectory { .. } | wire::FilesOperation::Stat { .. } => {
+            caller.files_read
+        }
+        wire::FilesOperation::PrepareUpload { .. } => caller.files_write,
+    };
+    if !allowed {
+        return OpVerdict::Refused(Refusal::new(
+            wire::RefusalReason::NotPermitted,
+            "This device's Work file transfer grant does not allow that operation.",
+        ));
+    }
+    OpVerdict::Approved
+}
+
 /// One attached member, for the status projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberFacts {
@@ -504,6 +571,24 @@ pub struct MemberFacts {
 /// caller's own grants are reported truthfully; members carry only the paired
 /// device name and role.
 pub fn status(caller: &CallerGrant, facts: &Facts, members: &[MemberFacts]) -> wire::Status {
+    status_with_capabilities(
+        caller,
+        facts,
+        members,
+        wire::WorkstationCapabilities::default(),
+    )
+}
+
+/// `GET /workstation/status`, projected from the facts, members, and verified
+/// host workstation capabilities. Keep `capabilities.security_key == false`
+/// until the child-session `[MS-RDPEWA]` bridge passes live connected-key
+/// isolation verification.
+pub fn status_with_capabilities(
+    caller: &CallerGrant,
+    facts: &Facts,
+    members: &[MemberFacts],
+    capabilities: wire::WorkstationCapabilities,
+) -> wire::Status {
     let controller = members
         .iter()
         .find(|member| member.role == wire::WorkRole::Control)
@@ -538,9 +623,7 @@ pub fn status(caller: &CallerGrant, facts: &Facts, members: &[MemberFacts]) -> w
         apps: facts.apps,
         peripherals_attached: facts.peripherals_attached,
         telemetry: facts.telemetry,
-        // Stays `false` until Slice 2's child-session `[MS-RDPEWA]` bridge passes
-        // live connected-key isolation verification.
-        capabilities: wire::WorkstationCapabilities::default(),
+        capabilities,
     }
 }
 
@@ -1096,5 +1179,222 @@ mod tests {
         assert!(granted.can_control());
         let ledger = RequestLedger::new();
         assert_eq!(ledger.seen.len(), 0);
+    }
+
+    #[test]
+    fn status_with_capabilities_and_peripheral_class_decisions() {
+        let mut controller = control_caller();
+        controller.peripherals.insert(PeripheralClass::Microphone);
+        controller.peripherals.insert(PeripheralClass::Tablet);
+        controller.peripherals.insert(PeripheralClass::SecurityKey);
+        let viewer = viewer_caller();
+
+        let caps = wire::WorkstationCapabilities {
+            security_key: false,
+            wheel_input: true,
+            pen_input: true,
+            clipboard_image: true,
+            files_download: true,
+            multi_app: true,
+            microphone: true,
+            desktop_presentation: true,
+        };
+        let projected = status_with_capabilities(&controller, &active(), &[], caps);
+        assert_eq!(projected.capabilities, caps);
+        assert!(!projected.capabilities.security_key);
+
+        // Default status() keeps all capabilities empty/false.
+        let default_projected = status(&controller, &active(), &[]);
+        assert!(default_projected.capabilities.is_empty());
+
+        // Peripheral class authorization requires both control and explicit class grant.
+        assert_eq!(
+            decide_peripheral_class(&controller, PeripheralClass::Playback),
+            OpVerdict::Approved
+        );
+        assert_eq!(
+            decide_peripheral_class(&controller, PeripheralClass::Microphone),
+            OpVerdict::Approved
+        );
+        assert_eq!(
+            decide_peripheral_class(&controller, PeripheralClass::Tablet),
+            OpVerdict::Approved
+        );
+        assert_eq!(
+            decide_peripheral_class(&controller, PeripheralClass::SecurityKey),
+            OpVerdict::Approved
+        );
+        assert!(matches!(
+            decide_peripheral_class(&controller, PeripheralClass::Printer),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decide_peripheral_class(&viewer, PeripheralClass::Playback),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decide_peripheral_class(&viewer, PeripheralClass::SecurityKey),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn decide_files_enforces_controller_role_and_directional_file_grants() {
+        let sha = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        let live_facts = active();
+        let make_req = |generation, operation| wire::FilesRequest {
+            attachment: "live-att".into(),
+            generation,
+            request_id: 1,
+            operation,
+        };
+        let list_shares = make_req(live_facts.generation, wire::FilesOperation::ListShares {});
+        let list_dir = make_req(
+            live_facts.generation,
+            wire::FilesOperation::ListDirectory {
+                share: 10,
+                parent_entry: None,
+                cursor: None,
+            },
+        );
+        let stat = make_req(
+            live_facts.generation,
+            wire::FilesOperation::Stat {
+                share: 10,
+                entry: 20,
+            },
+        );
+        let prep_upload = make_req(
+            live_facts.generation,
+            wire::FilesOperation::PrepareUpload {
+                share: 10,
+                parent_entry: None,
+                name: "draft.txt".into(),
+                size: 128,
+                sha256: sha.into(),
+            },
+        );
+
+        let viewer = viewer_caller();
+        assert!(matches!(
+            decide_files(&list_shares, &viewer, &live_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+
+        let mut read_only = control_caller();
+        read_only.files_read = true;
+        read_only.files_write = false;
+        assert_eq!(
+            decide_files(&list_shares, &read_only, &live_facts),
+            OpVerdict::Approved
+        );
+        assert_eq!(
+            decide_files(&list_dir, &read_only, &live_facts),
+            OpVerdict::Approved
+        );
+        assert_eq!(
+            decide_files(&stat, &read_only, &live_facts),
+            OpVerdict::Approved
+        );
+        assert!(matches!(
+            decide_files(&prep_upload, &read_only, &live_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+
+        // Detached, unattached, non-controller attached, and stale-generation
+        // callers are always refused even with full file grants.
+        let mut detached_facts = live_facts;
+        detached_facts.phase = Phase::Detached;
+        assert!(matches!(
+            decide_files(&list_shares, &read_only, &detached_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotActive,
+                ..
+            })
+        ));
+
+        let mut unattached_facts = live_facts;
+        unattached_facts.attached = false;
+        assert!(matches!(
+            decide_files(&list_shares, &read_only, &unattached_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotActive,
+                ..
+            })
+        ));
+
+        let mut non_controller_facts = live_facts;
+        non_controller_facts.caller_is_controller = false;
+        assert!(matches!(
+            decide_files(&list_shares, &read_only, &non_controller_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+
+        let stale_gen_req = make_req(
+            live_facts.generation.saturating_sub(1),
+            wire::FilesOperation::ListShares {},
+        );
+        assert!(matches!(
+            decide_files(&stale_gen_req, &read_only, &live_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::StaleAttachment,
+                ..
+            })
+        ));
+
+        let mut write_only = control_caller();
+        write_only.files_read = false;
+        write_only.files_write = true;
+        assert_eq!(
+            decide_files(&list_shares, &write_only, &live_facts),
+            OpVerdict::Approved
+        );
+        assert_eq!(
+            decide_files(&prep_upload, &write_only, &live_facts),
+            OpVerdict::Approved
+        );
+        assert!(matches!(
+            decide_files(&list_dir, &write_only, &live_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decide_files(&stat, &write_only, &live_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+
+        let mut no_files = control_caller();
+        no_files.files_read = false;
+        no_files.files_write = false;
+        assert!(matches!(
+            decide_files(&list_shares, &no_files, &live_facts),
+            OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
     }
 }

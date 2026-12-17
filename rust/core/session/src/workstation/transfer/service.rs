@@ -29,6 +29,86 @@ pub struct Offer {
     pub index: usize,
 }
 
+/// Locally approved file metadata for starting a direct shared-folder transfer
+/// without a prior clipboard offer. Both endpoints still authenticate the exact
+/// transfer identity, size, SHA-256, and `policy_revision` through `RWBN` kind
+/// `11` (`DirectFile`) and `RWFT`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DirectFile {
+    pub share: ShareId,
+    pub source: SourceId,
+    pub version: FileVersion,
+    pub size: u64,
+    pub sha256: Sha256Digest,
+}
+
+impl std::fmt::Debug for DirectFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectFile")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DirectFile {
+    /// Build directly from an already-pinned source handle for a download.
+    pub fn from_pinned(source: &PinnedSource) -> Self {
+        Self {
+            share: source.share(),
+            source: source.source(),
+            version: source.version(),
+            size: source.size(),
+            sha256: source.digest(),
+        }
+    }
+}
+
+/// Host-issued shared-folder authorization required for direct shared-folder
+/// transfers (`begin_direct_file` / `begin_direct_file_tls`). Validated against
+/// [`crate::workstation::setup::WorkstationProvisioning::shared_folder`] and
+/// [`crate::workstation::setup::WorkstationProvisioning::can_write_share`] and
+/// revalidated on every chunk, resume, and final publication.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ShareApproval {
+    pub share: ShareId,
+    pub destination: DestinationId,
+    pub direction: Direction,
+    pub policy_revision: u64,
+}
+
+impl std::fmt::Debug for ShareApproval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShareApproval")
+            .field("direction", &self.direction)
+            .field("policy_revision", &self.policy_revision)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ShareApproval {
+    /// Enforce shared-folder existence, read-only upload refusal, and exact
+    /// provisioning `policy_revision` continuity.
+    pub fn validate(
+        &self,
+        provisioning: &crate::workstation::setup::WorkstationProvisioning,
+        current_revision: u64,
+    ) -> Result<(), Error> {
+        if self.policy_revision == 0 || current_revision == 0 {
+            return Err(Error::Invalid);
+        }
+        if self.policy_revision != current_revision {
+            return Err(Error::Stale);
+        }
+        if provisioning.shared_folder(self.share).is_none() {
+            return Err(Error::Denied);
+        }
+        if self.direction == Direction::Upload && !provisioning.can_write_share(self.share) {
+            return Err(Error::Denied);
+        }
+        Ok(())
+    }
+}
+
 /// Only pre-opened approved objects may back a transfer. For uploads the
 /// receiver supplies its own destination share and current local version.
 pub enum Target {
@@ -80,6 +160,7 @@ struct Job {
     challenge: [u8; 16],
     channel: Option<Channel>,
     paired: bool,
+    share_approval: Option<ShareApproval>,
     // At most one chunk may be in flight. Its digest suffices to verify
     // a retransmission without keeping plaintext between requests.
     last: Option<Uncertain>,
@@ -110,6 +191,17 @@ impl Routes {
                 job.channel = None;
             }
             true
+        });
+    }
+
+    pub(in crate::workstation) fn reconcile_share_policy(
+        &mut self,
+        share_policy: Option<&(u64, crate::workstation::setup::WorkstationProvisioning)>,
+    ) {
+        self.0.retain(|_, job| {
+            job.share_approval.is_none_or(|approval| {
+                share_policy.is_some_and(|(rev, prov)| approval.validate(prov, *rev).is_ok())
+            })
         });
     }
 
@@ -190,6 +282,21 @@ fn paired(
 ) -> Result<Prepared<work_bind::Response>, work_bind::Error> {
     let stream = stream_id()?;
     let (request, channel, reply) = binding.file(stream, file, resume)?;
+    Ok(Prepared {
+        stream,
+        request,
+        channel,
+        reply,
+    })
+}
+
+fn paired_direct(
+    binding: work_bind::Verified<'_>,
+    file: File,
+    policy_revision: u64,
+) -> Result<Prepared<work_bind::Response>, work_bind::Error> {
+    let stream = stream_id()?;
+    let (request, channel, reply) = binding.direct_file(stream, file, policy_revision)?;
     Ok(Prepared {
         stream,
         request,
@@ -283,15 +390,7 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
         {
             return Err(Error::Conflict);
         }
-        let (
-            spec,
-            Prepared {
-                stream,
-                request,
-                channel,
-                reply,
-            },
-        ) = self
+        let (spec, prepared) = self
             .redeem_file(
                 owner,
                 offer.link,
@@ -312,6 +411,197 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
                 clipboard::Error::Invalid => Error::Invalid,
                 clipboard::Error::Stale => Error::Stale,
             })?;
+        self.start_file_job(owner, spec, target, prepared, via_tls, None)
+    }
+}
+
+impl<P: WorkstationProvider> Coordinator<P> {
+    /// Mint and validate a host-issued [`ShareApproval`] against this
+    /// coordinator's live shared-folder policy for `(share, destination, direction)`.
+    pub fn approve_share_transfer(
+        &self,
+        share: ShareId,
+        destination: DestinationId,
+        direction: Direction,
+    ) -> Result<ShareApproval, Error> {
+        let Some((policy_revision, provisioning)) = self.share_policy.as_ref() else {
+            return Err(Error::Denied);
+        };
+        let approval = ShareApproval {
+            share,
+            destination,
+            direction,
+            policy_revision: *policy_revision,
+        };
+        approval.validate(provisioning, *policy_revision)?;
+        Ok(approval)
+    }
+
+    /// Start a direct shared-folder file transfer (download or upload) without
+    /// requiring a clipboard offer, using locally approved storage handles, an
+    /// independently validated [`DirectFile`], and a host-issued [`ShareApproval`]
+    /// verified against the live [`crate::workstation::setup::WorkstationProvisioning`].
+    pub fn begin_direct_file(
+        &mut self,
+        owner: &Attachment,
+        file: DirectFile,
+        approval: ShareApproval,
+        target: Target,
+        request: Request,
+    ) -> Result<(Link, Invitation), Error> {
+        request.validate()?;
+        if request.offset != 0 {
+            return Err(Error::Invalid);
+        }
+        self.begin_direct_file_with(owner, file, approval, target, false, |wire| {
+            local(owner, wire, request)
+        })
+    }
+
+    /// Start a direct shared-folder file transfer (download or upload) over the
+    /// paired `rubylight-work/1` TLS connection using **only** `RWBN` kind `11`
+    /// (`DIRECT_FILE_KIND`; never clipboard-offer kind `7` or resume kind `8`).
+    /// Both ends independently verify the selection tag over `(share, source,
+    /// version, destination, size, sha256, policy_revision)` before transferring bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_direct_file_tls(
+        &mut self,
+        owner: &Attachment,
+        file: DirectFile,
+        approval: ShareApproval,
+        target: Target,
+        tls: &mut work_bind::Server,
+        record: &[u8],
+        send: impl FnOnce(&work_bind::Response) -> bool,
+    ) -> Result<Link, Error> {
+        let binding = self.direct_file_binding(owner, tls, record)?;
+        let (link, reply) =
+            self.begin_direct_file_with(owner, file, approval, target, true, |wire| {
+                paired_direct(binding, wire, approval.policy_revision)
+            })?;
+        self.send_file_reply(link, reply, send)
+    }
+
+    fn begin_direct_file_with<T>(
+        &mut self,
+        owner: &Attachment,
+        file: DirectFile,
+        approval: ShareApproval,
+        target: Target,
+        via_tls: bool,
+        bind: impl FnOnce(File) -> Result<Prepared<T>, work_bind::Error>,
+    ) -> Result<(Link, T), Error> {
+        if file.size > DEFAULT_MAX_TRANSFER_BYTES {
+            return Err(Error::Invalid);
+        }
+        self.verify_share_approval(approval)?;
+        let (direction, wire_file, spec, workspace_share) = match &target {
+            Target::Download {
+                source,
+                destination,
+            } => {
+                if approval.direction != Direction::Download {
+                    return Err(Error::Denied);
+                }
+                if approval.share != source.share() || approval.destination != *destination {
+                    return Err(Error::Conflict);
+                }
+                if source.share() != file.share
+                    || source.source() != file.source
+                    || source.version() != file.version
+                    || source.size() != file.size
+                {
+                    return Err(Error::Conflict);
+                }
+                if source.digest() != file.sha256 {
+                    return Err(Error::Integrity);
+                }
+                let wire_file = File {
+                    direction: Direction::Download,
+                    share: file.share.get(),
+                    source: file.source.get(),
+                    version: file.version.get(),
+                    destination: destination.get(),
+                    size: file.size,
+                    sha256: *file.sha256.as_bytes(),
+                };
+                let spec = TransferSpec {
+                    direction: TransferDirection::ReadFromWorkspace,
+                    share: file.share,
+                    source: file.source,
+                    destination: *destination,
+                    file_version: file.version,
+                    total_size: file.size,
+                    expected_sha256: file.sha256,
+                };
+                (Direction::Download, wire_file, spec, None)
+            }
+            Target::Upload {
+                share,
+                destination,
+                version,
+                ..
+            } => {
+                if approval.direction != Direction::Upload {
+                    return Err(Error::Denied);
+                }
+                if approval.share != *share
+                    || approval.destination != *destination
+                    || file.share != *share
+                    || file.version != *version
+                {
+                    return Err(Error::Conflict);
+                }
+                let wire_file = File {
+                    direction: Direction::Upload,
+                    share: share.get(),
+                    source: file.source.get(),
+                    version: version.get(),
+                    destination: destination.get(),
+                    size: file.size,
+                    sha256: *file.sha256.as_bytes(),
+                };
+                let spec = TransferSpec {
+                    direction: TransferDirection::WriteToWorkspace,
+                    share: *share,
+                    source: file.source,
+                    destination: *destination,
+                    file_version: *version,
+                    total_size: file.size,
+                    expected_sha256: file.sha256,
+                };
+                (Direction::Upload, wire_file, spec, Some(*share))
+            }
+        };
+        authorize_fresh(self, owner, spec.direction.action_kind()).map_err(failure)?;
+        if self.files.0.len() >= DEFAULT_MAX_ACTIVE_TRANSFERS
+            || self.files.0.values().any(|j| {
+                j.file.direction == direction
+                    && j.spec.destination == spec.destination
+                    && workspace_share.is_none_or(|share| share == j.spec.share)
+            })
+        {
+            return Err(Error::Conflict);
+        }
+        let prepared = bind(wire_file).map_err(Error::from)?;
+        self.start_file_job(owner, spec, target, prepared, via_tls, Some(approval))
+    }
+
+    fn start_file_job<T>(
+        &mut self,
+        owner: &Attachment,
+        spec: TransferSpec,
+        target: Target,
+        prepared: Prepared<T>,
+        via_tls: bool,
+        share_approval: Option<ShareApproval>,
+    ) -> Result<(Link, T), Error> {
+        let Prepared {
+            stream,
+            request,
+            channel,
+            reply,
+        } = prepared;
         let file = request.file;
         let mut engine = TransferEngine::with_default_limits();
         let (object, handle) = match target {
@@ -333,6 +623,9 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
             }
         };
         let auth = authorize_fresh(self, owner, spec.direction.action_kind()).map_err(failure)?;
+        if let Some(approval) = share_approval {
+            self.verify_share_approval(approval)?;
+        }
         let link = Link {
             id: handle.id,
             stream,
@@ -351,15 +644,14 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
                 challenge: request.challenge,
                 channel: Some(channel),
                 paired: via_tls,
+                share_approval,
                 last: None,
                 retry: false,
             },
         );
         Ok((link, reply))
     }
-}
 
-impl<P: WorkstationProvider> Coordinator<P> {
     fn file_binding<'a>(
         &mut self,
         owner: &Attachment,
@@ -374,6 +666,24 @@ impl<P: WorkstationProvider> Coordinator<P> {
         };
         if claim.resume() != resume {
             return Err(Error::Denied);
+        }
+        self.pin_controller(owner, id)?;
+        Ok(binding)
+    }
+
+    fn direct_file_binding<'a>(
+        &mut self,
+        owner: &Attachment,
+        tls: &'a mut work_bind::Server,
+        record: &[u8],
+    ) -> Result<work_bind::Verified<'a>, Error> {
+        let id = tls.connection_id();
+        let binding = tls.receive(&owner.workspace_token(), owner.generation, record)?;
+        let work_bind::Request::DirectFile(claim) = binding.request() else {
+            return Err(Error::Invalid);
+        };
+        if claim.offset() != 0 {
+            return Err(Error::Invalid);
         }
         self.pin_controller(owner, id)?;
         Ok(binding)
@@ -396,6 +706,70 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     pub fn file_transfer_count(&self) -> usize {
         self.files.0.len()
+    }
+
+    /// Direction of an active or paused transfer handle, exposed only when
+    /// `owner` is the currently live, authorized controller with intact
+    /// directional continuity (and intact share approval for direct transfers).
+    pub fn file_transfer_direction(&self, owner: &Attachment, link: Link) -> Option<Direction> {
+        if owner.role != Role::Control || !self.is_live_controller_read() {
+            return None;
+        }
+        let ws = self.workstation()?;
+        ws.validate_attachment(owner).ok()?;
+        let job = self.files.0.get(&link.id).filter(|job| job.link == link)?;
+        if job.owner.device != owner.device
+            || job.owner.presentation != owner.presentation
+            || (job.channel.is_some() && job.owner != *owner)
+        {
+            return None;
+        }
+        if ws
+            .action_continuity(owner, job.spec.direction.action_kind())
+            .ok()
+            != Some(job.continuity)
+        {
+            return None;
+        }
+        if let Some(approval) = job.share_approval
+            && self.verify_share_approval(approval).is_err()
+        {
+            return None;
+        }
+        Some(job.file.direction)
+    }
+
+    /// Links of paused transfers eligible to resume under `owner` after a clean
+    /// disconnect on the same device and presentation. Verifies that `owner` is
+    /// currently authorized and live before exposing any link.
+    pub fn paused_file_links(&self, owner: &Attachment) -> Vec<Link> {
+        if owner.role != Role::Control || !self.is_live_controller_read() {
+            return Vec::new();
+        }
+        let Some(ws) = self.workstation() else {
+            return Vec::new();
+        };
+        if ws.validate_attachment(owner).is_err() {
+            return Vec::new();
+        }
+        self.files
+            .0
+            .values()
+            .filter(|job| {
+                job.channel.is_none()
+                    && job.owner.device == owner.device
+                    && job.owner.presentation == owner.presentation
+                    && job.owner.id != owner.id
+                    && ws
+                        .action_continuity(owner, job.spec.direction.action_kind())
+                        .ok()
+                        == Some(job.continuity)
+                    && job
+                        .share_approval
+                        .is_none_or(|approval| self.verify_share_approval(approval).is_ok())
+            })
+            .map(|job| job.link)
+            .collect()
     }
 
     /// Retire active or paused storage. A delayed cancel with the old link
@@ -478,6 +852,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
         }) != Some(job.continuity)
         {
             return Err(Error::Denied);
+        }
+        if let Some(approval) = job.share_approval {
+            self.verify_share_approval(approval)?;
         }
         let mut job = self.files.0.remove(&prior.id).ok_or(Error::Stale)?;
         let req = ResumeRequest {
@@ -576,6 +953,9 @@ impl Job {
             .map_err(failure)?;
         if auth.continuity != self.continuity {
             return Err(Error::Denied);
+        }
+        if let Some(approval) = self.share_approval {
+            host.verify_share_approval(approval)?;
         }
         Ok(())
     }
@@ -706,6 +1086,7 @@ impl Job {
         if proof != self.spec.expected_sha256 {
             return Err(Error::Integrity);
         }
+        self.verify(host)?;
         let finish = CommitRequest {
             id: self.handle.id,
             token: self.handle.token,

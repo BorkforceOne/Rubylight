@@ -217,6 +217,26 @@ impl PinnedSource {
         self.digest
     }
 
+    /// Opaque share identifier bound to this pinned source.
+    pub fn share(&self) -> ShareId {
+        self.share
+    }
+
+    /// Opaque source object identifier bound to this pinned source.
+    pub fn source(&self) -> SourceId {
+        self.source
+    }
+
+    /// Opaque file version bound to this pinned source.
+    pub fn version(&self) -> FileVersion {
+        self.version
+    }
+
+    /// Baseline byte length verified when this source was pinned.
+    pub fn size(&self) -> u64 {
+        self.baseline.len
+    }
+
     fn verify_baseline(&self) -> Result<(), StorageError> {
         if self.invalidated {
             return Err(StorageError::VersionMismatch);

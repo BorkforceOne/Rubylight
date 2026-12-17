@@ -251,6 +251,22 @@ impl WindowInput {
                     button(code, false, point, held & !mask(code))?,
                 )
             }
+            Event::Wheel { x, y, dx, dy } => {
+                if dy != 0 {
+                    self.wheel(x, y, dy, false)?;
+                }
+                if dx != 0 {
+                    self.wheel(x, y, dx, true)?;
+                }
+                Ok(())
+            }
+            Event::Pen { .. } => {
+                // Wave 19A will provide a verified child-session `PT_PEN` / native pen
+                // endpoint that preserves pressure, tilt, proximity, and eraser without
+                // colliding with mouse button state; `WorkstationCapabilities::pen_input`
+                // stays `false` until verified.
+                anyhow::bail!("native pen input is unavailable on the Win32 message endpoint")
+            }
             Event::Release => self.release(),
         }
     }
@@ -298,6 +314,13 @@ impl Endpoint for WindowInput {
         Ok(self.check().is_ok() && self.current())
     }
     fn deliver(&mut self, event: Event) -> Result<bool, ProviderError> {
+        if matches!(event, Event::Pen { .. }) {
+            // Wave 19A will provide a verified child-session `PT_PEN` / native pen
+            // endpoint that preserves pressure, tilt, proximity, and eraser without
+            // colliding with mouse button state; `WorkstationCapabilities::pen_input`
+            // stays `false` until verified.
+            return Err(ProviderError::Unavailable);
+        }
         if self.send(event).is_ok() {
             return Ok(true);
         }

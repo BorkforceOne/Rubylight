@@ -8,7 +8,11 @@ use super::{
 use rand::{RngCore as _, rngs::OsRng};
 use rubylight_wire::work_bind;
 use rubylight_wire::work_input::Channel;
-pub use rubylight_wire::work_input::{Error, Event, Invitation, Request};
+pub use rubylight_wire::work_input::{
+    Error, Event, Invitation, PEN_BUTTON_BARREL, PEN_BUTTON_ERASER, PEN_BUTTON_MASK,
+    PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE, PEN_FLAG_INVERTED, PEN_FLAG_MASK, PEN_MAX_PRESSURE,
+    PEN_MAX_TILT, Request,
+};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -30,6 +34,16 @@ pub trait Endpoint: Send {
     /// and permanently retires the route. No operation may be retried.
     fn deliver(&mut self, event: Event) -> Result<bool, ProviderError>;
 
+    /// Synchronously release any held stylus/pen contact without disrupting
+    /// unrelated keyboard or mouse state. Returns `Ok(true)` when pen state was
+    /// cleared independently so the route may remain open for keyboard/mouse
+    /// input, `Ok(false)` when this endpoint cannot release pen independently
+    /// (causing the caller to retire the full input lease), or `Err` on an
+    /// uncertain worker outcome.
+    fn release_pen(&mut self) -> Result<bool, ProviderError> {
+        Ok(false)
+    }
+
     /// Confirm an explicit release. A remote endpoint must wait for its
     /// worker's acknowledgement or abandon the connection on error. Local
     /// endpoints clear their held state synchronously when dropped.
@@ -43,6 +57,13 @@ pub trait Endpoint: Send {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Link([u8; 16]);
 
+#[cfg(test)]
+impl Link {
+    pub(in crate::workstation) fn stream_id(self) -> [u8; 16] {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Delivered,
@@ -54,6 +75,7 @@ struct Binding {
     channel: Channel,
     endpoint: Box<dyn Endpoint>,
     application: Option<u64>,
+    pen_held: bool,
 }
 
 // Exactly three handles per binding. None may outlive the authority of the
@@ -95,6 +117,58 @@ impl Lease {
             .is_ok_and(|slot| slot.as_ref().is_some_and(|b| b.link == link))
     }
 
+    pub(in crate::workstation) fn pen_held(&self) -> bool {
+        self.0
+            .binding
+            .lock()
+            .is_ok_and(|slot| slot.as_ref().is_some_and(|b| b.pen_held))
+    }
+
+    /// Synchronously release held stylus/pen state without disturbing unrelated
+    /// keyboard or mouse controls when the endpoint supports pen-only release.
+    /// Returns `Ok(false)` when the caller must retire the entire lease instead.
+    pub(in crate::workstation) fn release_pen(
+        &self,
+        expected: Option<Link>,
+    ) -> Result<bool, ProviderError> {
+        Self::release_pen_slot(&self.0, expected)
+    }
+
+    fn release_pen_slot(
+        slot_arc: &Arc<Slot>,
+        expected: Option<Link>,
+    ) -> Result<bool, ProviderError> {
+        let mut slot = slot_arc
+            .binding
+            .lock()
+            .map_err(|_| ProviderError::Unavailable)?;
+        if slot_arc.release_failed.load(Ordering::Acquire) {
+            return Err(ProviderError::Unavailable);
+        }
+        let Some(binding) = slot.as_mut() else {
+            return Ok(true);
+        };
+        if let Some(link) = expected
+            && binding.link != link
+        {
+            return Ok(true);
+        }
+        if !binding.pen_held {
+            return Ok(true);
+        }
+        match binding.endpoint.release_pen() {
+            Ok(true) => {
+                binding.pen_held = false;
+                Ok(true)
+            }
+            Ok(false) => Ok(false),
+            Err(error) => {
+                slot_arc.release_failed.store(true, Ordering::Release);
+                Err(error)
+            }
+        }
+    }
+
     // Serialize the one worker close with every other holder. Removing the
     // binding alone is insufficient until the worker replies. No holder
     // retries a failed or possibly applied close.
@@ -129,7 +203,7 @@ impl Lease {
         })
     }
 
-    fn active(&self) -> bool {
+    pub(in crate::workstation) fn active(&self) -> bool {
         self.0
             .binding
             .lock()
@@ -201,6 +275,34 @@ impl<S: WindowSource> Feed<S> {
         self.check_approval(host).map_err(|_| Error::Denied)
     }
 
+    fn authorize_pen<P: WorkstationProvider>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        receiver: &Receiver,
+    ) -> Result<(), Error> {
+        let action = host
+            .queue(
+                &receiver.attachment,
+                ActionKind::Peripheral(crate::workstation::PeripheralClass::Tablet),
+            )
+            .map_err(|_| Error::Denied)?;
+        if host.dispatch(action).map_err(|_| Error::Unavailable)?
+            != ActionKind::Peripheral(crate::workstation::PeripheralClass::Tablet)
+        {
+            return Err(Error::Denied);
+        }
+        self.check_approval(host).map_err(|_| Error::Denied)
+    }
+
+    fn has_tablet_grant<P: WorkstationProvider>(
+        host: &Coordinator<P>,
+        receiver: &Receiver,
+    ) -> bool {
+        host.workstation()
+            .and_then(|ws| ws.permissions(&receiver.attachment.device))
+            .is_some_and(|p| p.allows_peripheral(crate::workstation::PeripheralClass::Tablet))
+    }
+
     fn after_input<P: WorkstationProvider>(
         &mut self,
         host: &mut Coordinator<P>,
@@ -250,10 +352,21 @@ impl<S: WindowSource> Feed<S> {
             receiver.attachment.generation,
             record,
         )?;
+        self.bind_input_verified(host, receiver, id, binding, send)
+    }
+
+    pub(in crate::workstation) fn bind_input_verified<P: WorkstationProvider>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        receiver: &mut Receiver,
+        connection_id: Weak<()>,
+        binding: work_bind::Verified<'_>,
+        send: impl FnOnce(&work_bind::Response) -> bool,
+    ) -> Result<Link, Error> {
         let work_bind::Request::Input(request) = binding.request() else {
             return Err(Error::Invalid);
         };
-        host.pin_controller(&receiver.attachment, id)?;
+        host.pin_controller(&receiver.attachment, connection_id)?;
         let (link, response) = self.bind_input_with(host, receiver, request, |id| {
             binding.input(id).map_err(Into::into)
         })?;
@@ -310,6 +423,7 @@ impl<S: WindowSource> Feed<S> {
                 channel,
                 endpoint: endpoint.ok_or(Error::Unavailable)?,
                 application,
+                pen_held: false,
             })),
             release_failed: AtomicBool::new(false),
         });
@@ -358,12 +472,31 @@ impl<S: WindowSource> Feed<S> {
                 .ok_or(Error::Stale)?;
             bound.channel.open(packet)
         };
+        let mut keep_lease_on_error = false;
         let result = decoded.and_then(|(picture, event)| {
             if event == Event::Release {
                 self.disconnect_input(link)?;
                 return Ok(Outcome::Released);
             }
             self.authorize_input(host, receiver, picture)?;
+            let is_pen = matches!(event, Event::Pen { .. });
+            if is_pen {
+                match self.authorize_pen(host, receiver) {
+                    Ok(()) => {}
+                    Err(Error::Denied) => match Lease::release_pen_slot(&slot, Some(link)) {
+                        Ok(true) => {
+                            keep_lease_on_error = true;
+                            return Err(Error::Denied);
+                        }
+                        Ok(false) => return Err(Error::Denied),
+                        Err(_) => {
+                            self.retire_live(host);
+                            return Err(Error::Unavailable);
+                        }
+                    },
+                    Err(error) => return Err(error),
+                }
+            }
             let source = self.source.as_mut().ok_or(Error::Stale)?;
             let delivered = slot
                 .binding
@@ -371,7 +504,11 @@ impl<S: WindowSource> Feed<S> {
                 .map_err(|_| ProviderError::Unavailable)
                 .and_then(|mut guard| {
                     let bound = guard.as_mut().ok_or(ProviderError::Unavailable)?;
-                    bound.endpoint.deliver(event)
+                    let sent = bound.endpoint.deliver(event)?;
+                    if sent && let Event::Pen { buttons, .. } = event {
+                        bound.pen_held = buttons != 0;
+                    }
+                    Ok(sent)
                 })
                 .and_then(|sent| {
                     source.recheck()?;
@@ -382,6 +519,19 @@ impl<S: WindowSource> Feed<S> {
                 return Err(Error::Unavailable);
             };
             self.after_input(host, receiver)?;
+            if is_pen && !Self::has_tablet_grant(host, receiver) {
+                match Lease::release_pen_slot(&slot, Some(link)) {
+                    Ok(true) => {
+                        keep_lease_on_error = true;
+                        return Err(Error::Denied);
+                    }
+                    Ok(false) => return Err(Error::Denied),
+                    Err(_) => {
+                        self.retire_live(host);
+                        return Err(Error::Unavailable);
+                    }
+                }
+            }
             if !delivered {
                 return Err(Error::Denied);
             }
@@ -394,8 +544,11 @@ impl<S: WindowSource> Feed<S> {
         }
         // Even a record rejected locally may follow a held key or button.
         // Drop cannot report a lost release acknowledgement. Close the exact
-        // route explicitly and give uncertain cleanup precedence over refusal.
+        // route explicitly and give uncertain cleanup precedence over refusal,
+        // except when a Tablet-denied Event::Pen was refused cleanly without
+        // leaving held pen state behind.
         if result.is_err()
+            && !keep_lease_on_error
             && let Some(lease) = self.input.take()
             && lease.close(link) == Err(Error::Unavailable)
         {
@@ -403,5 +556,371 @@ impl<S: WindowSource> Feed<S> {
             return Err(Error::Unavailable);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workstation::{
+        AccessPath, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, IsolationEvidence,
+        LockPolicy, MediaBoundary, PeripheralClass, Permissions, PresentationId, SessionEvidence,
+        SessionIdentity,
+        presentation::{
+            Surface,
+            feed::{InputTarget, Output, TargetObservation},
+        },
+        provider::{DeviceSession, ProviderFrame, ProviderSession, ProviderStart, StartRequest},
+    };
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Instant;
+
+    struct FakeProvider {
+        sample: u64,
+        seq: u64,
+    }
+
+    impl FakeProvider {
+        fn identity() -> SessionIdentity {
+            SessionIdentity {
+                provider: "test".into(),
+                session_id: 2,
+                account: "S-1-5-21-1000".into(),
+                logon_id: 55,
+                desktop: r"WinSta0\Default".into(),
+                worker_pid: 9001,
+                worker_created: 77,
+            }
+        }
+    }
+
+    impl WorkstationProvider for FakeProvider {
+        fn initialize(&mut self, req: &ProviderStart) -> Result<ProviderSession, ProviderError> {
+            Ok(ProviderSession {
+                generation: req.generation,
+                identity: Self::identity(),
+            })
+        }
+        fn observe(&mut self, _: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
+            self.sample += 1;
+            Ok(IsolationEvidence {
+                sample: self.sample,
+                session: SessionEvidence {
+                    target: Self::identity(),
+                    target_active: true,
+                    console_session_id: 1,
+                    console_account: "S-1-5-21-1000".into(),
+                    console_active: true,
+                },
+                media: MediaBoundary {
+                    display_lease: 1,
+                    audio_lease: 2,
+                    display_bound: true,
+                    audio_bound: true,
+                },
+                input: InputBoundary {
+                    desktop_lease: 3,
+                    targets_worker: true,
+                    console_isolated: true,
+                    supported: true,
+                },
+                clipboard: ClipboardBoundary {
+                    clipboard_lease: 4,
+                    isolated: true,
+                },
+                device: DeviceBoundary {
+                    device_lease: 5,
+                    isolated: true,
+                },
+            })
+        }
+        fn first_frame(
+            &mut self,
+            session: &ProviderSession,
+            presentation: PresentationId,
+        ) -> Result<ProviderFrame, ProviderError> {
+            self.seq += 1;
+            Ok(ProviderFrame {
+                identity: session.identity.clone(),
+                presentation,
+                sequence: self.seq,
+            })
+        }
+        fn apply_effects(&mut self, _: u64, _: Effects) -> Result<(), ProviderError> {
+            Ok(())
+        }
+        fn shutdown(&mut self, _: u64) -> Result<(), ProviderError> {
+            Ok(())
+        }
+    }
+
+    struct PenState {
+        delivered: Vec<Event>,
+        pen_releases: usize,
+        closes: usize,
+        pen_down: bool,
+        support_pen_release: bool,
+    }
+
+    struct TestEndpoint(Arc<Mutex<PenState>>);
+
+    impl Endpoint for TestEndpoint {
+        fn recheck_input(&mut self) -> Result<bool, ProviderError> {
+            Ok(true)
+        }
+        fn deliver(&mut self, event: Event) -> Result<bool, ProviderError> {
+            let mut st = self.0.lock().unwrap();
+            if let Event::Pen { buttons, .. } = event {
+                st.pen_down = buttons != 0;
+            }
+            st.delivered.push(event);
+            Ok(true)
+        }
+        fn release_pen(&mut self) -> Result<bool, ProviderError> {
+            let mut st = self.0.lock().unwrap();
+            if !st.support_pen_release {
+                return Ok(false);
+            }
+            st.pen_down = false;
+            st.pen_releases += 1;
+            Ok(true)
+        }
+        fn close(self: Box<Self>) -> Result<(), ProviderError> {
+            let mut st = self.0.lock().unwrap();
+            st.pen_down = false;
+            st.closes += 1;
+            Ok(())
+        }
+    }
+
+    struct TestSource {
+        state: Arc<Mutex<PenState>>,
+        frames: AtomicUsize,
+    }
+
+    impl WindowSource for TestSource {
+        type Image = u64;
+        type Encoded = u64;
+
+        fn recheck(&mut self) -> Result<(), ProviderError> {
+            Ok(())
+        }
+        fn observe_target(&mut self, _: InputTarget) -> Result<TargetObservation, ProviderError> {
+            Ok(TargetObservation::Matched)
+        }
+        fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>, ProviderError> {
+            Ok(Some(Box::new(TestEndpoint(self.state.clone()))))
+        }
+        fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
+            let n = self.frames.fetch_add(1, Ordering::SeqCst) as u64 + 1;
+            Ok(Some((Instant::now(), n)))
+        }
+        fn encode(
+            &mut self,
+            img: Self::Image,
+            _: bool,
+            _: u32,
+        ) -> Result<Output<Self::Encoded>, ProviderError> {
+            Ok(Output::Whole {
+                data: img,
+                independent: true,
+            })
+        }
+        fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
+            Ok(Output::Pending)
+        }
+    }
+
+    struct PenRig {
+        coord: Coordinator<FakeProvider>,
+        pres: PresentationId,
+        feed: Feed<TestSource>,
+        receiver: Receiver,
+        link: Link,
+        client: Channel,
+        state: Arc<Mutex<PenState>>,
+    }
+
+    fn setup_feed(with_tablet: bool, support_pen_release: bool) -> PenRig {
+        let pres = PresentationId::new();
+        let mut perms = Permissions {
+            viewer: Some(pres),
+            control: true,
+            ..Default::default()
+        };
+        if with_tablet {
+            perms.allow_peripheral(PeripheralClass::Tablet);
+        }
+        let mut coord = Coordinator::new(FakeProvider { sample: 0, seq: 0 });
+        let att = coord
+            .start(StartRequest {
+                device: DeviceSession::new("dev-a", true, true),
+                role: Role::Control,
+                path: AccessPath::Lan,
+                presentation: pres,
+                grant: perms,
+                lock_policy: LockPolicy::DisconnectOnLock,
+            })
+            .unwrap()
+            .attachment;
+        let state = Arc::new(Mutex::new(PenState {
+            delivered: Vec::new(),
+            pen_releases: 0,
+            closes: 0,
+            pen_down: false,
+            support_pen_release,
+        }));
+        let surface = Surface::open(&mut coord, &att, pres).unwrap();
+        let mut feed = Feed::new(
+            surface,
+            TestSource {
+                state: state.clone(),
+                frames: AtomicUsize::new(0),
+            },
+        );
+        let mut receiver = feed.subscribe(&mut coord, &att).unwrap();
+        feed.step(&mut coord, 5000).unwrap();
+        assert!(
+            feed.deliver(&mut coord, &mut receiver, |_, _, _| true)
+                .unwrap()
+        );
+        let (window, incarnation) = receiver.window_key();
+        let req = Request {
+            window,
+            incarnation,
+            challenge: [0x33; 16],
+            first_picture: 1,
+        };
+        let (link, invite) = feed.bind_input(&mut coord, &mut receiver, req).unwrap();
+        let client = invite
+            .accept(&att.workspace_token(), att.generation, req)
+            .unwrap();
+        PenRig {
+            coord,
+            pres,
+            feed,
+            receiver,
+            link,
+            client,
+            state,
+        }
+    }
+
+    #[test]
+    fn pen_input_requires_tablet_grant_and_mid_stroke_revocation_releases_pen_immediately() {
+        let pen_down = Event::Pen {
+            x: 100,
+            y: 120,
+            pressure: 640,
+            tilt_x: 15,
+            tilt_y: -10,
+            buttons: PEN_BUTTON_TIP,
+            flags: PEN_FLAG_IN_RANGE,
+        };
+        let key_down = Event::Key {
+            code: 0x04,
+            down: true,
+        };
+
+        // 1. Controller WITHOUT PeripheralClass::Tablet is refused Event::Pen cleanly,
+        // while normal keyboard input on the same route continues working.
+        {
+            let mut rig = setup_feed(false, true);
+            let pen_pkt = rig.client.seal(1, pen_down).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &pen_pkt),
+                Err(Error::Denied)
+            );
+            assert!(rig.state.lock().unwrap().delivered.is_empty());
+            assert_eq!(rig.state.lock().unwrap().closes, 0);
+
+            let key_pkt = rig.client.seal(1, key_down).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &key_pkt),
+                Ok(Outcome::Delivered)
+            );
+            assert_eq!(rig.state.lock().unwrap().delivered.len(), 1);
+        }
+
+        // 2. Controller WITH PeripheralClass::Tablet accepts Event::Pen; mid-stroke revocation
+        // releases held pen state synchronously without disrupting keyboard input when the
+        // endpoint supports pen-only release.
+        {
+            let mut rig = setup_feed(true, true);
+            let key_pkt = rig.client.seal(1, key_down).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &key_pkt),
+                Ok(Outcome::Delivered)
+            );
+            let pen_pkt = rig.client.seal(1, pen_down).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &pen_pkt),
+                Ok(Outcome::Delivered)
+            );
+            assert!(rig.state.lock().unwrap().pen_down);
+            assert!(rig.coord.window_input.as_ref().unwrap().pen_held());
+
+            // Revoke Tablet mid-stroke -> held pen state is released synchronously right now!
+            let no_tablet = Permissions {
+                viewer: Some(rig.pres),
+                control: true,
+                ..Default::default()
+            };
+            rig.coord.grant("dev-a", no_tablet).unwrap();
+            assert!(!rig.state.lock().unwrap().pen_down);
+            assert_eq!(rig.state.lock().unwrap().pen_releases, 1);
+            assert_eq!(rig.state.lock().unwrap().closes, 0);
+            assert!(!rig.coord.window_input.as_ref().unwrap().pen_held());
+
+            // Subsequent pen event is refused, while keyboard release still delivers cleanly.
+            let pen_drag = rig.client.seal(1, pen_down).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &pen_drag),
+                Err(Error::Denied)
+            );
+            let key_up = rig
+                .client
+                .seal(
+                    1,
+                    Event::Key {
+                        code: 0x04,
+                        down: false,
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &key_up),
+                Ok(Outcome::Delivered)
+            );
+        }
+
+        // 3. When the endpoint does NOT support isolated pen-only release, mid-stroke Tablet
+        // revocation retires the entire input lease synchronously so pen never sticks.
+        {
+            let mut rig = setup_feed(true, false);
+            let pen_pkt = rig.client.seal(1, pen_down).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &pen_pkt),
+                Ok(Outcome::Delivered)
+            );
+            assert!(rig.state.lock().unwrap().pen_down);
+
+            let no_tablet = Permissions {
+                viewer: Some(rig.pres),
+                control: true,
+                ..Default::default()
+            };
+            rig.coord.grant("dev-a", no_tablet).unwrap();
+            assert!(!rig.state.lock().unwrap().pen_down);
+            assert_eq!(rig.state.lock().unwrap().closes, 1);
+            assert!(rig.coord.window_input.is_none());
+        }
     }
 }

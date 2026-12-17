@@ -120,6 +120,7 @@ pub(super) struct Route {
     checked: Instant,
     keys: [bool; 256],
     buttons: [bool; 6],
+    pen_buttons: u8,
 }
 
 impl Route {
@@ -139,6 +140,7 @@ impl Route {
             checked: Instant::now(),
             keys: [false; 256],
             buttons: [false; 6],
+            pen_buttons: 0,
         }
     }
 
@@ -163,10 +165,39 @@ impl Route {
         self.pointer = None;
         self.keys.fill(false);
         self.buttons.fill(false);
+        self.pen_buttons = 0;
         if let Some(endpoint) = self.endpoint.take() {
             endpoint.close()?;
         }
         Ok(())
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn release_pen(&mut self) -> Result<bool> {
+        if self.pen_buttons == 0 {
+            return Ok(true);
+        }
+        let Some(endpoint) = self.endpoint.as_mut() else {
+            self.pen_buttons = 0;
+            return Ok(true);
+        };
+        match endpoint.release_pen() {
+            Ok(true) => {
+                self.pen_buttons = 0;
+                if !self.buttons.contains(&true) {
+                    self.pointer = None;
+                }
+                Ok(true)
+            }
+            Ok(false) => {
+                self.release_held()?;
+                Ok(false)
+            }
+            Err(err) => {
+                let _ = self.release_held();
+                Err(err)
+            }
+        }
     }
 
     /// A check is never permission to acquire another focus target. Check
@@ -241,7 +272,14 @@ impl Route {
                 *held = down;
                 InputTarget::Pointer { x, y }
             }
-            Event::Move { x, y } => InputTarget::Pointer { x, y },
+            Event::Move { x, y } | Event::Wheel { x, y, .. } => InputTarget::Pointer { x, y },
+            Event::Pen { x, y, buttons, .. } => {
+                // Stylus streams emit continuous updates while tip/barrel/eraser
+                // remain pressed. Track the active bitmask so the pointer pin
+                // stays armed and releases cleanly on focus loss or Release.
+                self.pen_buttons = buttons;
+                InputTarget::Pointer { x, y }
+            }
             Event::Release => return Err(ProviderError::Unavailable),
         };
         // This is the worker that owns the actual image. A prior host-side
@@ -284,7 +322,7 @@ impl Route {
         if !self.keys.contains(&true) {
             self.keyboard = None;
         }
-        if !self.buttons.contains(&true) {
+        if !self.buttons.contains(&true) && self.pen_buttons == 0 {
             self.pointer = None;
         }
         Ok(true)
@@ -479,5 +517,250 @@ mod tests {
             route.close(7).unwrap();
             assert_eq!(dropped.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[test]
+    fn wheel_and_pen_track_pointer_pin_and_release_cleanly_on_focus_loss() {
+        use crate::workstation::presentation::feed::{
+            Output,
+            input::{PEN_BUTTON_BARREL, PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE},
+        };
+
+        struct RecordingEndpoint {
+            delivered: Arc<Mutex<Vec<Event>>>,
+            closes: Arc<AtomicUsize>,
+        }
+
+        impl Endpoint for RecordingEndpoint {
+            fn recheck_input(&mut self) -> Result<bool> {
+                Ok(true)
+            }
+            fn deliver(&mut self, event: Event) -> Result<bool> {
+                self.delivered.lock().unwrap().push(event);
+                Ok(true)
+            }
+            fn close(self: Box<Self>) -> Result<()> {
+                self.closes.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        struct FakeSource {
+            focus_ok: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl WindowSource for FakeSource {
+            type Image = ();
+            type Encoded = crate::workstation::presentation::bridge::AccessUnit;
+
+            fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>> {
+                Ok(None)
+            }
+            fn encode(&mut self, _: Self::Image, _: bool, _: u32) -> Result<Output<Self::Encoded>> {
+                unreachable!()
+            }
+            fn poll(&mut self) -> Result<Output<Self::Encoded>> {
+                unreachable!()
+            }
+            fn recheck(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn observe_target(&mut self, _: InputTarget) -> Result<TargetObservation> {
+                Ok(if self.focus_ok.load(Ordering::SeqCst) {
+                    TargetObservation::Matched
+                } else {
+                    TargetObservation::Unconfirmed
+                })
+            }
+            fn pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
+                let focus_ok = self.focus_ok.clone();
+                Ok(Some(Box::new(move |_| focus_ok.load(Ordering::SeqCst))))
+            }
+        }
+
+        let delivered = Arc::new(Mutex::new(Vec::new()));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let focus_ok = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut source = FakeSource {
+            focus_ok: focus_ok.clone(),
+        };
+        let mut route = Route::new(
+            11,
+            Box::new(RecordingEndpoint {
+                delivered: delivered.clone(),
+                closes: closes.clone(),
+            }),
+        );
+
+        // Wheel event delivers without leaving a held pointer pin.
+        let wheel = Event::Wheel {
+            x: 120,
+            y: 240,
+            dx: 0,
+            dy: -120,
+        };
+        assert!(
+            route
+                .deliver(11, &mut source, wheel.encode().unwrap())
+                .unwrap()
+        );
+        assert!(route.pointer.is_none());
+        assert_eq!(route.pen_buttons, 0);
+
+        // Pen hover delivers without leaving a held pointer pin.
+        let hover = Event::Pen {
+            x: 130,
+            y: 250,
+            pressure: 0,
+            tilt_x: 5,
+            tilt_y: -5,
+            buttons: 0,
+            flags: PEN_FLAG_IN_RANGE,
+        };
+        assert!(
+            route
+                .deliver(11, &mut source, hover.encode().unwrap())
+                .unwrap()
+        );
+        assert!(route.pointer.is_none());
+        assert_eq!(route.pen_buttons, 0);
+
+        // Pen tip-down pins the pointer and allows repeated drag updates.
+        let down = Event::Pen {
+            x: 135,
+            y: 255,
+            pressure: 400,
+            tilt_x: 10,
+            tilt_y: -10,
+            buttons: PEN_BUTTON_TIP,
+            flags: PEN_FLAG_IN_RANGE,
+        };
+        let drag = Event::Pen {
+            x: 145,
+            y: 265,
+            pressure: 700,
+            tilt_x: 12,
+            tilt_y: -8,
+            buttons: PEN_BUTTON_TIP | PEN_BUTTON_BARREL,
+            flags: PEN_FLAG_IN_RANGE,
+        };
+        assert!(
+            route
+                .deliver(11, &mut source, down.encode().unwrap())
+                .unwrap()
+        );
+        assert!(route.pointer.is_some());
+        assert_eq!(route.pen_buttons, PEN_BUTTON_TIP);
+        assert!(
+            route
+                .deliver(11, &mut source, drag.encode().unwrap())
+                .unwrap()
+        );
+        assert!(route.pointer.is_some());
+        assert_eq!(route.pen_buttons, PEN_BUTTON_TIP | PEN_BUTTON_BARREL);
+
+        // Pen lift releases the pointer pin cleanly.
+        let lift = Event::Pen {
+            x: 145,
+            y: 265,
+            pressure: 0,
+            tilt_x: 12,
+            tilt_y: -8,
+            buttons: 0,
+            flags: PEN_FLAG_IN_RANGE,
+        };
+        assert!(
+            route
+                .deliver(11, &mut source, lift.encode().unwrap())
+                .unwrap()
+        );
+        assert!(route.pointer.is_none());
+        assert_eq!(route.pen_buttons, 0);
+
+        // Focus loss while pen tip is down releases the entire route on check_held.
+        assert!(
+            route
+                .deliver(11, &mut source, down.encode().unwrap())
+                .unwrap()
+        );
+        assert!(route.pointer.is_some());
+        focus_ok.store(false, Ordering::SeqCst);
+        let now = route.checked + Duration::from_millis(60);
+        route.check_held(now).unwrap();
+        assert!(route.pointer.is_none());
+        assert_eq!(route.pen_buttons, 0);
+        assert!(route.endpoint.is_none());
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
+        assert_eq!(delivered.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn route_release_pen_clears_pen_state_or_falls_back_to_full_release() {
+        use crate::workstation::presentation::feed::input::PEN_BUTTON_TIP;
+        struct PenEndpoint {
+            support_pen_only: bool,
+            pen_releases: Arc<AtomicUsize>,
+            closes: Arc<AtomicUsize>,
+        }
+        impl Endpoint for PenEndpoint {
+            fn recheck_input(&mut self) -> Result<bool> {
+                Ok(true)
+            }
+            fn deliver(&mut self, _: Event) -> Result<bool> {
+                Ok(true)
+            }
+            fn release_pen(&mut self) -> Result<bool> {
+                if !self.support_pen_only {
+                    return Ok(false);
+                }
+                self.pen_releases.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            }
+            fn close(self: Box<Self>) -> Result<()> {
+                self.closes.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        // 1. Endpoint supports isolated pen-only release: pen_buttons & pointer clear,
+        // while held keyboard state and endpoint remain intact.
+        let pen_releases = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let mut route = Route::new(
+            31,
+            Box::new(PenEndpoint {
+                support_pen_only: true,
+                pen_releases: pen_releases.clone(),
+                closes: closes.clone(),
+            }),
+        );
+        route.keys[0x04] = true;
+        route.pen_buttons = PEN_BUTTON_TIP;
+        route.pointer = Some(Box::new(|_| true));
+        assert!(route.release_pen().unwrap());
+        assert_eq!(route.pen_buttons, 0);
+        assert!(route.pointer.is_none());
+        assert!(route.keys[0x04]);
+        assert!(route.endpoint.is_some());
+        assert_eq!(pen_releases.load(Ordering::SeqCst), 1);
+        assert_eq!(closes.load(Ordering::SeqCst), 0);
+
+        // 2. Endpoint does NOT support pen-only release: full release_held() closes route.
+        let closes2 = Arc::new(AtomicUsize::new(0));
+        let mut route2 = Route::new(
+            32,
+            Box::new(PenEndpoint {
+                support_pen_only: false,
+                pen_releases: Arc::new(AtomicUsize::new(0)),
+                closes: closes2.clone(),
+            }),
+        );
+        route2.keys[0x04] = true;
+        route2.pen_buttons = PEN_BUTTON_TIP;
+        assert!(!route2.release_pen().unwrap());
+        assert_eq!(route2.pen_buttons, 0);
+        assert!(!route2.keys[0x04]);
+        assert!(route2.endpoint.is_none());
+        assert_eq!(closes2.load(Ordering::SeqCst), 1);
     }
 }

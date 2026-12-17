@@ -281,6 +281,22 @@ impl Sender {
         feed.bind_input_tls(host, &mut self.receiver, tls, record, send)
     }
 
+    pub(in crate::workstation) fn bind_input_verified<P, S>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        feed: &mut Feed<S>,
+        connection_id: Weak<()>,
+        binding: work_bind::Verified<'_>,
+        send: impl FnOnce(&work_bind::Response) -> bool,
+    ) -> Result<input::Link, input::Error>
+    where
+        P: WorkstationProvider,
+        S: WindowSource<Encoded = AccessUnit>,
+    {
+        self.stream(host).map_err(|_| input::Error::Stale)?;
+        feed.bind_input_verified(host, &mut self.receiver, connection_id, binding, send)
+    }
+
     pub fn dispatch_input<P, S>(
         &self,
         host: &mut Coordinator<P>,

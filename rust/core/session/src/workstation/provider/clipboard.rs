@@ -69,12 +69,24 @@ struct Offer {
     files: Vec<Option<FileMetadata>>,
 }
 
-struct FileMetadata {
-    share: ShareId,
-    source: SourceId,
-    version: FileVersion,
-    size: u64,
-    sha256: Sha256Digest,
+/// Opaque metadata retained for one unredeemed clipboard file offer entry.
+/// Carries only the identifiers, byte size, and SHA-256 digest needed to open
+/// or validate approved local storage — never filenames or OS paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FileMetadata {
+    pub share: ShareId,
+    pub source: SourceId,
+    pub version: FileVersion,
+    pub size: u64,
+    pub sha256: Sha256Digest,
+}
+
+impl std::fmt::Debug for FileMetadata {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileMetadata")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Offer {
@@ -369,17 +381,74 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
         Ok(applied)
     }
 
-    /// The server resolves the authenticated, current upload offer locally.
-    pub fn pending_upload(&mut self, owner: &Attachment, link: Link) -> Option<(OfferId, usize)> {
+    fn check_pending_offer(
+        &mut self,
+        owner: &Attachment,
+        link: Link,
+        outbound: bool,
+    ) -> Option<OfferId> {
+        // Require the exact same live ownership, directional grants, isolation
+        // recheck, and clipboard revision continuity as `redeem_file`.
+        self.authorize_clipboard(owner, link, outbound, true).ok()?;
+        let offer_id = {
+            let bound = self.bound(owner, link).ok()?;
+            let offer_id = bound.channel.file_offer()?;
+            if !bound.offer.as_ref().is_some_and(|o| o.outbound == outbound) {
+                return None;
+            }
+            offer_id
+        };
+        let current = self
+            .with_clipboard(owner, |worker, session, _| worker.revision(session).map(Ok))
+            .ok()?;
+        self.authorize_clipboard(owner, link, outbound, true).ok()?;
         let bound = self.bound(owner, link).ok()?;
-        let offer = bound.offer.as_ref()?;
-        if offer.outbound {
+        if current != bound.local {
+            bound.offer = None;
             return None;
         }
-        Some((
-            bound.channel.file_offer()?,
-            offer.files.iter().position(Option::is_some)?,
-        ))
+        if bound.channel.file_offer() != Some(offer_id)
+            || !bound.offer.as_ref().is_some_and(|o| o.outbound == outbound)
+        {
+            return None;
+        }
+        Some(offer_id)
+    }
+
+    /// The server resolves the authenticated, current upload offer locally
+    /// after verifying live ownership, grants, isolation, and revision continuity.
+    pub fn pending_upload(&mut self, owner: &Attachment, link: Link) -> Option<(OfferId, usize)> {
+        let offer_id = self.check_pending_offer(owner, link, false)?;
+        let bound = self.bound(owner, link).ok()?;
+        let offer = bound.offer.as_ref()?;
+        Some((offer_id, offer.files.iter().position(Option::is_some)?))
+    }
+
+    /// The server resolves the authenticated, current outbound download offer locally
+    /// after verifying live ownership, grants, isolation, and revision continuity.
+    pub fn pending_download(&mut self, owner: &Attachment, link: Link) -> Option<(OfferId, usize)> {
+        let offer_id = self.check_pending_offer(owner, link, true)?;
+        let bound = self.bound(owner, link).ok()?;
+        let offer = bound.offer.as_ref()?;
+        Some((offer_id, offer.files.iter().position(Option::is_some)?))
+    }
+
+    /// Inspect one unredeemed entry from the current offer (`outbound == true`
+    /// for host-to-client downloads, `false` for client-to-host uploads) after
+    /// verifying live ownership, directional grants, isolation, and clipboard
+    /// revision continuity.
+    pub fn pending_file_entry(
+        &mut self,
+        owner: &Attachment,
+        link: Link,
+        outbound: bool,
+        index: usize,
+    ) -> Option<(OfferId, FileMetadata)> {
+        let offer_id = self.check_pending_offer(owner, link, outbound)?;
+        let bound = self.bound(owner, link).ok()?;
+        let offer = bound.offer.as_ref()?;
+        let entry = (*offer.files.get(index)?).as_ref().copied()?;
+        Some((offer_id, entry))
     }
 
     /// Redeem one entry at most once while the same offer is still current.
@@ -484,5 +553,333 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
             },
             approved,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workstation::{
+        AccessPath, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, IsolationEvidence,
+        LockPolicy, MediaBoundary, Permissions, PresentationId, SessionEvidence, SessionIdentity,
+        child::ChildSessions,
+        provider::{DeviceSession, ProviderFrame, ProviderStart, StartRequest},
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct DummyDesktop;
+    impl ChildDesktop for DummyDesktop {
+        fn connect(&mut self, _: u64) -> Result<ChildSessions, ProviderError> {
+            Ok(ChildSessions {
+                parent: 1,
+                child: 2,
+            })
+        }
+        fn recheck(&mut self, _: u64) -> Result<ChildSessions, ProviderError> {
+            Ok(ChildSessions {
+                parent: 1,
+                child: 2,
+            })
+        }
+        fn pinned_worker(&self, _: u64) -> Result<Option<SessionEvidence>, ProviderError> {
+            Ok(Some(SessionEvidence {
+                target: DummyWorker::identity(),
+                target_active: true,
+                console_session_id: 1,
+                console_account: "S-1-5-21-1000".into(),
+                console_active: true,
+            }))
+        }
+        fn end(&mut self, _: u64) -> Result<(), ProviderError> {
+            Ok(())
+        }
+    }
+
+    struct WorkerState {
+        sample: u64,
+        rev: u64,
+        next_copy: Option<Item>,
+        last_paste: Option<Item>,
+    }
+
+    struct DummyWorker(Rc<RefCell<WorkerState>>);
+
+    impl DummyWorker {
+        fn identity() -> SessionIdentity {
+            SessionIdentity {
+                provider: "test-child".into(),
+                session_id: 2,
+                account: "S-1-5-21-1000".into(),
+                logon_id: 77,
+                desktop: "WinSta0\\Default".into(),
+                worker_pid: 4242,
+                worker_created: 99,
+            }
+        }
+    }
+
+    impl ChildWorker for DummyWorker {
+        fn bind(
+            &mut self,
+            _: &ProviderStart,
+            _: ChildSessions,
+            _: Option<&SessionEvidence>,
+        ) -> Result<SessionEvidence, ProviderError> {
+            Ok(SessionEvidence {
+                target: Self::identity(),
+                target_active: true,
+                console_session_id: 1,
+                console_account: "S-1-5-21-1000".into(),
+                console_active: true,
+            })
+        }
+        fn observe(&mut self, _: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
+            let mut st = self.0.borrow_mut();
+            st.sample += 1;
+            Ok(IsolationEvidence {
+                sample: st.sample,
+                session: SessionEvidence {
+                    target: Self::identity(),
+                    target_active: true,
+                    console_session_id: 1,
+                    console_account: "S-1-5-21-1000".into(),
+                    console_active: true,
+                },
+                media: MediaBoundary {
+                    display_lease: 13,
+                    audio_lease: 11,
+                    display_bound: true,
+                    audio_bound: true,
+                },
+                input: InputBoundary {
+                    desktop_lease: 12,
+                    targets_worker: true,
+                    console_isolated: true,
+                    supported: true,
+                },
+                clipboard: ClipboardBoundary {
+                    clipboard_lease: 14,
+                    isolated: true,
+                },
+                device: DeviceBoundary {
+                    device_lease: 15,
+                    isolated: true,
+                },
+            })
+        }
+        fn first_frame(
+            &mut self,
+            session: &ProviderSession,
+            presentation: PresentationId,
+        ) -> Result<ProviderFrame, ProviderError> {
+            Ok(ProviderFrame {
+                identity: session.identity.clone(),
+                presentation,
+                sequence: 1,
+            })
+        }
+        fn apply_effects(&mut self, _: u64, _: Effects) -> Result<(), ProviderError> {
+            Ok(())
+        }
+        fn shutdown(&mut self, _: u64) -> Result<(), ProviderError> {
+            Ok(())
+        }
+    }
+
+    impl ClipboardWorker for DummyWorker {
+        fn revision(&mut self, _: &ProviderSession) -> Result<Revision, ProviderError> {
+            Ok(Revision::new(self.0.borrow().rev).unwrap())
+        }
+        fn copy(
+            &mut self,
+            _: &ProviderSession,
+            _: Revision,
+            _: Format,
+            authorized: &dyn Fn() -> bool,
+        ) -> Result<Result<Item, Error>, ProviderError> {
+            if !authorized() {
+                return Ok(Err(Error::Denied));
+            }
+            Ok(self
+                .0
+                .borrow_mut()
+                .next_copy
+                .take()
+                .ok_or(Error::Unavailable))
+        }
+        fn paste(
+            &mut self,
+            _: &ProviderSession,
+            expected: Revision,
+            item: Item,
+            authorized: &dyn Fn() -> bool,
+        ) -> Result<Result<Revision, Error>, ProviderError> {
+            if !authorized() {
+                return Ok(Err(Error::Denied));
+            }
+            let mut st = self.0.borrow_mut();
+            st.last_paste = Some(item);
+            st.rev = expected.get() + 1;
+            Ok(Ok(Revision::new(st.rev).unwrap()))
+        }
+    }
+
+    #[test]
+    fn clipboard_supports_large_text_rgba_images_and_bidirectional_file_offers() {
+        let pres = PresentationId::new();
+        let state = Rc::new(RefCell::new(WorkerState {
+            sample: 0,
+            rev: 1,
+            next_copy: None,
+            last_paste: None,
+        }));
+        let mut coord =
+            Coordinator::new(ChildProvider::new(DummyDesktop, DummyWorker(state.clone())));
+        let perms = Permissions {
+            viewer: Some(pres),
+            control: true,
+            clipboard_read: true,
+            clipboard_write: true,
+            files_read: true,
+            files_write: true,
+            ..Permissions::default()
+        };
+        let att = coord
+            .start(StartRequest {
+                device: DeviceSession::new("dev-a", true, true),
+                role: Role::Control,
+                path: AccessPath::Lan,
+                presentation: pres,
+                grant: perms.clone(),
+                lock_policy: LockPolicy::DisconnectOnLock,
+            })
+            .unwrap()
+            .attachment;
+
+        let req = Request {
+            challenge: [3u8; 16],
+            directions: Access {
+                read: true,
+                write: true,
+                files_read: true,
+                files_write: true,
+            },
+        };
+        let (link, invite) = coord.bind_clipboard(&att, req).unwrap();
+        let mut client = invite
+            .accept(&att.workspace_token(), att.generation, req)
+            .unwrap();
+
+        // 1. Large UTF-8 text (64 KiB > old 8 KiB cap) works in both directions.
+        let big_text = "A".repeat(64 * 1024);
+        {
+            let mut st = state.borrow_mut();
+            st.next_copy = Some(Item::Text(big_text.clone()));
+            st.rev = 2;
+        }
+        let rec = coord
+            .copy_clipboard(&att, link, Revision::new(2).unwrap(), Format::Text)
+            .unwrap();
+        assert!(client.open(&rec).unwrap() == Item::Text(big_text.clone()));
+
+        let paste_rec = client.seal(&Item::Text(big_text.clone())).unwrap();
+        let next_rev = coord
+            .paste_clipboard(&att, link, Revision::new(2).unwrap(), &paste_rec)
+            .unwrap();
+        assert_eq!(next_rev.get(), 3);
+        assert!(state.borrow().last_paste.as_ref() == Some(&Item::Text(big_text)));
+
+        // 2. RGBA image works in both directions.
+        let make_img = || Item::Image {
+            width: 64,
+            height: 32,
+            rgba: vec![0x7f; 64 * 32 * 4],
+        };
+        {
+            let mut st = state.borrow_mut();
+            st.next_copy = Some(make_img());
+            st.rev = 4;
+        }
+        let rec = coord
+            .copy_clipboard(&att, link, Revision::new(4).unwrap(), Format::Image)
+            .unwrap();
+        assert!(client.open(&rec).unwrap() == make_img());
+
+        let paste_img = client.seal(&make_img()).unwrap();
+        let next_rev = coord
+            .paste_clipboard(&att, link, Revision::new(4).unwrap(), &paste_img)
+            .unwrap();
+        assert_eq!(next_rev.get(), 5);
+        assert!(state.borrow().last_paste.as_ref() == Some(&make_img()));
+
+        // 3. Outbound file offer (download) populates pending_download and pending_file_entry.
+        let digest = [0x42u8; 32];
+        let make_entry = || FileEntry {
+            share: 7,
+            source: 8,
+            version: 9,
+            size: 1234,
+            sha256: digest,
+            name: "notes.txt".into(),
+        };
+        {
+            let mut st = state.borrow_mut();
+            st.next_copy = Some(Item::Files(vec![make_entry()]));
+            st.rev = 6;
+        }
+        let rec = coord
+            .copy_clipboard(&att, link, Revision::new(6).unwrap(), Format::Files)
+            .unwrap();
+        assert!(client.open(&rec).unwrap() == Item::Files(vec![make_entry()]));
+        assert!(coord.pending_upload(&att, link).is_none());
+        let (dl_offer, dl_idx) = coord.pending_download(&att, link).unwrap();
+        assert_eq!(dl_idx, 0);
+        let (dl_offer2, meta) = coord.pending_file_entry(&att, link, true, 0).unwrap();
+        assert!(dl_offer == dl_offer2);
+        assert_eq!(meta.share.get(), 7);
+        assert_eq!(meta.source.get(), 8);
+        assert_eq!(meta.version.get(), 9);
+        assert_eq!(meta.size, 1234);
+        assert_eq!(*meta.sha256.as_bytes(), digest);
+        // Debug redacts IDs and digests.
+        let meta_dbg = format!("{meta:?}");
+        assert!(!meta_dbg.contains("42424242"));
+        assert!(!meta_dbg.contains("share"));
+        assert!(!meta_dbg.contains("source"));
+
+        // 4. Inbound file offer (upload) populates pending_upload and pending_file_entry.
+        let ul_rec = client.seal(&Item::Files(vec![make_entry()])).unwrap();
+        let next_rev = coord
+            .paste_clipboard(&att, link, Revision::new(6).unwrap(), &ul_rec)
+            .unwrap();
+        assert_eq!(next_rev.get(), 7);
+        assert!(coord.pending_download(&att, link).is_none());
+        let (ul_offer, ul_idx) = coord.pending_upload(&att, link).unwrap();
+        assert_eq!(ul_idx, 0);
+        let (ul_offer2, ul_meta) = coord.pending_file_entry(&att, link, false, 0).unwrap();
+        assert!(ul_offer == ul_offer2);
+        assert_eq!(ul_meta.share.get(), 7);
+
+        // 5. Clipboard revision drift invalidates pending metadata immediately.
+        state.borrow_mut().rev = 8;
+        assert!(coord.pending_upload(&att, link).is_none());
+        assert!(coord.pending_file_entry(&att, link, false, 0).is_none());
+
+        // 6. Revoking directional file grant denies pending download/upload metadata immediately.
+        {
+            let mut st = state.borrow_mut();
+            st.next_copy = Some(Item::Files(vec![make_entry()]));
+            st.rev = 9;
+        }
+        let _ = coord
+            .copy_clipboard(&att, link, Revision::new(9).unwrap(), Format::Files)
+            .unwrap();
+        assert!(coord.pending_download(&att, link).is_some());
+        let mut no_files_read = perms.clone();
+        no_files_read.files_read = false;
+        coord.grant("dev-a", no_files_read).unwrap();
+        assert!(coord.pending_download(&att, link).is_none());
+        assert!(coord.pending_file_entry(&att, link, true, 0).is_none());
     }
 }

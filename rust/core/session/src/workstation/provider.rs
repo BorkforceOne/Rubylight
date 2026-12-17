@@ -276,6 +276,9 @@ pub struct Coordinator<P: WorkstationProvider> {
     audio: audio::Routes,
     clipboard: Option<clipboard::Bound>,
     pub(in crate::workstation) files: super::transfer::service::Routes,
+    pub(in crate::workstation) share_policy: Option<(u64, super::setup::WorkstationProvisioning)>,
+    share_policy_floor: u64,
+    desktop_presentation_verified: bool,
     provider: P,
     local_locked: bool,
     phase: CoordinatorPhase,
@@ -432,6 +435,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
             audio: audio::Routes::default(),
             clipboard: None,
             files: Default::default(),
+            share_policy: None,
+            share_policy_floor: 0,
+            desktop_presentation_verified: false,
             provider,
             local_locked: false,
             phase: CoordinatorPhase::Idle,
@@ -450,6 +456,114 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     pub fn phase(&self) -> CoordinatorPhase {
         self.phase
+    }
+
+    /// Install or update the live host shared-folder policy and its strictly
+    /// increasing nonzero `policy_revision`. Any active or paused direct
+    /// shared-folder transfer whose [`super::transfer::service::ShareApproval`]
+    /// is invalidated by the new revision or policy is retired immediately.
+    pub fn set_share_policy(
+        &mut self,
+        policy_revision: u64,
+        provisioning: super::setup::WorkstationProvisioning,
+    ) -> Result<(), super::setup::SetupError> {
+        if policy_revision == 0 || policy_revision <= self.share_policy_floor {
+            return Err(super::setup::SetupError::InvalidPolicyRevision);
+        }
+        provisioning.validate()?;
+        self.share_policy_floor = policy_revision;
+        self.share_policy = Some((policy_revision, provisioning));
+        self.files
+            .reconcile_share_policy(self.share_policy.as_ref());
+        Ok(())
+    }
+
+    /// Remove the live shared-folder policy and retire all direct shared-folder transfers.
+    /// Preserves the monotonic revision floor so reinstalling a previously retired
+    /// revision can never resurrect an outstanding approval.
+    pub fn clear_share_policy(&mut self) {
+        self.share_policy = None;
+        self.files.reconcile_share_policy(None);
+    }
+
+    /// Current live `(policy_revision, provisioning)` installed for direct shared-folder transfers.
+    pub fn share_policy(&self) -> Option<(u64, &super::setup::WorkstationProvisioning)> {
+        self.share_policy.as_ref().map(|(rev, prov)| (*rev, prov))
+    }
+
+    pub(in crate::workstation) fn verify_share_approval(
+        &self,
+        approval: super::transfer::service::ShareApproval,
+    ) -> Result<(), super::transfer::service::Error> {
+        let Some((current_revision, provisioning)) = self.share_policy.as_ref() else {
+            return Err(super::transfer::service::Error::Denied);
+        };
+        approval.validate(provisioning, *current_revision)
+    }
+
+    /// Record whether this host has verified isolated full-desktop capture.
+    /// Defaults to `false`; switching to [`super::PresentationTarget::Desktop`]
+    /// is refused while `false`.
+    pub fn set_desktop_presentation_verified(&mut self, verified: bool) {
+        self.desktop_presentation_verified = verified;
+    }
+
+    pub fn desktop_presentation_verified(&self) -> bool {
+        self.desktop_presentation_verified
+    }
+
+    /// Current presentation scope (`Apps` vs `Desktop`) of the live workstation, if started.
+    pub fn presentation_target(&self) -> Option<super::PresentationTarget> {
+        self.policy.as_ref().map(Workstation::presentation_target)
+    }
+
+    /// Switch the active workstation between individual application windows and
+    /// the full isolated desktop without ending the session or dropping open apps.
+    ///
+    /// Switching to [`super::PresentationTarget::Desktop`] is refused with
+    /// [`ProviderError::Unavailable`] until [`Self::set_desktop_presentation_verified`]
+    /// confirms isolated desktop capture is verified, and requires an explicit
+    /// [`super::ViewerSharingDecision`] whenever viewers are attached.
+    pub fn switch_presentation(
+        &mut self,
+        controller: &Attachment,
+        target: super::PresentationTarget,
+        viewer_decision: Option<super::ViewerSharingDecision>,
+    ) -> Result<super::PresentationSwitch, CoordinatorError> {
+        self.ensure_clean()?;
+        self.check_live_grant()?;
+        self.reap_connections()?;
+        if target == super::PresentationTarget::Desktop && !self.desktop_presentation_verified {
+            return Err(CoordinatorError::Provider(ProviderError::Unavailable));
+        }
+        self.recheck_isolation()?;
+        let switched = self
+            .require_policy_mut()?
+            .switch_presentation(controller, target, viewer_decision)
+            .map_err(CoordinatorError::Policy)?;
+        self.sync_phase_from_policy();
+        for viewer_id in &switched.disconnected_viewers {
+            self.forward_live_effects(
+                Effects {
+                    disconnect: Some(*viewer_id),
+                    clear_frames: true,
+                    ..Effects::default()
+                },
+                CleanupTarget::Blocked,
+            )?;
+        }
+        if !switched.effects.is_empty() {
+            self.forward_live_effects(switched.effects, CleanupTarget::Blocked)?;
+        }
+        Ok(switched)
+    }
+
+    pub(in crate::workstation) fn is_live_controller_read(&self) -> bool {
+        self.phase == CoordinatorPhase::Active
+            && self.pending_cleanup.is_none()
+            && self.retired_owner().is_none()
+            && !self.controller_dropped()
+            && !self.input_release_failed()
     }
 
     /// The current policy, if one was started. Read-only so effect-producing mutations stay in
@@ -1958,6 +2072,27 @@ impl<P: WorkstationProvider> Coordinator<P> {
         };
         let released = if effects.release_input || effects.stop_media {
             InputLease::retire(&mut self.window_input)
+        } else if effects.detach_peripherals
+            && self.window_input.as_ref().is_some_and(InputLease::pen_held)
+            && self.policy.as_ref().is_none_or(|ws| {
+                ws.owner()
+                    .and_then(|dev| ws.permissions(dev))
+                    .is_none_or(|p| !p.allows_peripheral(super::PeripheralClass::Tablet))
+            })
+        {
+            match self
+                .window_input
+                .as_ref()
+                .expect("checked pen_held")
+                .release_pen(None)
+            {
+                Ok(true) => Ok(()),
+                Ok(false) => InputLease::retire(&mut self.window_input),
+                Err(error) => {
+                    let _ = InputLease::retire(&mut self.window_input);
+                    Err(error)
+                }
+            }
         } else {
             Ok(())
         };
@@ -3745,5 +3880,93 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.provider.shutdown_successes, vec![1]);
+    }
+
+    #[test]
+    fn switch_presentation_requires_verified_desktop_capture_and_viewer_decision() {
+        let mut c = Coordinator::new(FakeProvider::new());
+        let owner = c
+            .start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap()
+            .attachment;
+        assert_eq!(
+            c.presentation_target(),
+            Some(super::super::PresentationTarget::Apps)
+        );
+        assert!(!c.desktop_presentation_verified());
+
+        // Refused until isolated desktop capture is verified.
+        assert_eq!(
+            c.switch_presentation(&owner, super::super::PresentationTarget::Desktop, None),
+            Err(CoordinatorError::Provider(ProviderError::Unavailable))
+        );
+        assert_eq!(
+            c.presentation_target(),
+            Some(super::super::PresentationTarget::Apps)
+        );
+
+        // Admit a viewer, then verify desktop capture.
+        c.grant("guest", viewer_grant(presentation())).unwrap();
+        let guest = c.admit(attach_request(Role::Viewer, "guest")).unwrap();
+        c.set_desktop_presentation_verified(true);
+
+        // Viewer cannot switch, and controller without decision is refused.
+        assert_eq!(
+            c.switch_presentation(&guest, super::super::PresentationTarget::Desktop, None),
+            Err(CoordinatorError::Policy(Refusal::NotPermitted))
+        );
+        assert_eq!(
+            c.switch_presentation(&owner, super::super::PresentationTarget::Desktop, None),
+            Err(CoordinatorError::Policy(Refusal::SharingDecisionRequired))
+        );
+
+        // Reauthorizing guest succeeds and forwards release_input + clear_frames.
+        let before = c.provider.applied.len();
+        let switched = c
+            .switch_presentation(
+                &owner,
+                super::super::PresentationTarget::Desktop,
+                Some(super::super::ViewerSharingDecision::ReauthorizeViewers(
+                    std::collections::BTreeSet::from(["guest".to_owned()]),
+                )),
+            )
+            .unwrap();
+        assert_eq!(switched.target, super::super::PresentationTarget::Desktop);
+        assert!(switched.disconnected_viewers.is_empty());
+        assert_eq!(
+            c.presentation_target(),
+            Some(super::super::PresentationTarget::Desktop)
+        );
+        assert!(
+            c.provider.applied[before..]
+                .iter()
+                .any(|(_, e)| e.release_input && e.clear_frames && !e.stop_media)
+        );
+        assert!(c.workstation().unwrap().validate_attachment(&guest).is_ok());
+
+        // Switch back to Apps, then to Desktop with DisconnectViewers.
+        c.switch_presentation(&owner, super::super::PresentationTarget::Apps, None)
+            .unwrap();
+        let before_disconnect = c.provider.applied.len();
+        let switched = c
+            .switch_presentation(
+                &owner,
+                super::super::PresentationTarget::Desktop,
+                Some(super::super::ViewerSharingDecision::DisconnectViewers),
+            )
+            .unwrap();
+        assert_eq!(switched.disconnected_viewers, vec![guest.id]);
+        assert!(
+            c.provider.applied[before_disconnect..]
+                .iter()
+                .any(|(_, e)| e.disconnect == Some(guest.id) && e.clear_frames)
+        );
+        assert!(
+            c.workstation()
+                .unwrap()
+                .validate_attachment(&guest)
+                .is_err()
+        );
+        assert!(c.workstation().unwrap().validate_attachment(&owner).is_ok());
     }
 }

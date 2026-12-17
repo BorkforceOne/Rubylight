@@ -26,6 +26,7 @@ pub mod native;
 pub mod presentation;
 pub mod provider;
 pub mod retained;
+pub mod setup;
 pub mod supervisor;
 pub mod transfer;
 pub mod webauthn;
@@ -633,6 +634,41 @@ pub struct Handoff {
     pub effects: Effects,
 }
 
+/// Which output scope the active workstation is presenting.
+/// Switching between individual applications and the full desktop preserves
+/// the workstation generation, controller ownership, and open apps, while
+/// clearing cached frames and releasing held input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentationTarget {
+    #[default]
+    Apps,
+    Desktop,
+}
+
+/// Explicit audience sharing decision required when expanding presentation
+/// from [`PresentationTarget::Apps`] to [`PresentationTarget::Desktop`] while
+/// viewers are attached (`docs/designs/32-workstation-mode.md §3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewerSharingDecision {
+    /// Disconnect every currently attached viewer before exposing the full desktop.
+    DisconnectViewers,
+    /// Explicitly reauthorize every currently attached viewer by device ID to
+    /// see the full desktop. If any live viewer is missing from this set (for
+    /// example one that joined concurrently), the switch is refused cleanly.
+    ReauthorizeViewers(BTreeSet<String>),
+}
+
+/// Completed presentation switch outcome returned by
+/// [`Workstation::switch_presentation`] and
+/// [`provider::Coordinator::switch_presentation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresentationSwitch {
+    pub target: PresentationTarget,
+    pub presentation: PresentationId,
+    pub disconnected_viewers: Vec<AttachmentId>,
+    pub effects: Effects,
+}
+
 /// Why an admission, handoff, queued action or transition was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -650,6 +686,7 @@ pub enum Refusal {
     PresentationMismatch,
     SecurePromptHidden,
     QueueFull,
+    SharingDecisionRequired,
 }
 
 /// The portable workstation session policy and its live grants, ownership and attachments.
@@ -662,6 +699,7 @@ pub struct Workstation {
     grants: BTreeMap<String, Permissions>,
     transfers: TransferHistory,
     owner: Option<Owner>,
+    presentation_target: PresentationTarget,
     // Existing viewers retain their own grant to this presentation while
     // there is no controller. This never permits a new subscription or input.
     shared_after_disconnect: Option<(AttachmentId, PresentationId)>,
@@ -684,6 +722,7 @@ impl Workstation {
             grants: BTreeMap::new(),
             transfers: TransferHistory::default(),
             owner: None,
+            presentation_target: PresentationTarget::Apps,
             shared_after_disconnect: None,
             input_generation: 1,
             attachments: BTreeMap::new(),
@@ -700,6 +739,10 @@ impl Workstation {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub fn presentation_target(&self) -> PresentationTarget {
+        self.presentation_target
     }
 
     pub fn isolation(&self) -> Option<&VerifiedIsolation> {
@@ -970,6 +1013,83 @@ impl Workstation {
             return Effects::default();
         };
         self.remove_device(&owner.device)
+    }
+
+    /// Switch between individual applications and the full workstation desktop
+    /// while preserving the workstation session, generation, controller ownership,
+    /// and active transfer continuity.
+    ///
+    /// Per `docs/designs/32-workstation-mode.md §3`, expanding to
+    /// [`PresentationTarget::Desktop`] never expands an existing audience's view
+    /// automatically: when any viewer is attached, the controller must supply an
+    /// explicit [`ViewerSharingDecision`] that either disconnects all viewers or
+    /// explicitly reauthorizes every currently attached viewer.
+    pub fn switch_presentation(
+        &mut self,
+        controller: &Attachment,
+        target: PresentationTarget,
+        viewer_decision: Option<ViewerSharingDecision>,
+    ) -> Result<PresentationSwitch, Refusal> {
+        self.validate_attachment(controller)?;
+        if controller.role != Role::Control {
+            return Err(Refusal::NotPermitted);
+        }
+        if target == self.presentation_target {
+            return Ok(PresentationSwitch {
+                target,
+                presentation: controller.presentation,
+                disconnected_viewers: Vec::new(),
+                effects: Effects::default(),
+            });
+        }
+
+        let live_viewers: Vec<(AttachmentId, String)> = self
+            .attachments
+            .values()
+            .filter(|a| a.role == Role::Viewer)
+            .map(|a| (a.id, a.device.clone()))
+            .collect();
+
+        let mut disconnected_viewers = Vec::new();
+        if target == PresentationTarget::Desktop && !live_viewers.is_empty() {
+            match viewer_decision {
+                None => return Err(Refusal::SharingDecisionRequired),
+                Some(ViewerSharingDecision::DisconnectViewers) => {
+                    for (id, device) in &live_viewers {
+                        let removed = self.remove_device(device);
+                        if let Some(disconnected) = removed.disconnect {
+                            debug_assert_eq!(disconnected, *id);
+                            disconnected_viewers.push(disconnected);
+                        }
+                    }
+                }
+                Some(ViewerSharingDecision::ReauthorizeViewers(approved)) => {
+                    for (id, device) in &live_viewers {
+                        if !approved.contains(device) {
+                            return Err(Refusal::SharingDecisionRequired);
+                        }
+                        let viewer = self
+                            .attachments
+                            .get(id)
+                            .ok_or(Refusal::SharingDecisionRequired)?;
+                        self.validate_attachment(viewer)?;
+                    }
+                }
+            }
+        }
+
+        self.presentation_target = target;
+        self.queued.clear();
+        Ok(PresentationSwitch {
+            target,
+            presentation: controller.presentation,
+            disconnected_viewers,
+            effects: Effects {
+                release_input: true,
+                clear_frames: true,
+                ..Effects::default()
+            },
+        })
     }
 
     /// Re-check an attachment before media or input I/O. Stale tokens and lost permissions fail.
@@ -2772,5 +2892,127 @@ mod tests {
             ws.queue(&owner, ActionKind::Input).unwrap();
         }
         assert_eq!(ws.queue(&owner, ActionKind::Input), Err(Refusal::QueueFull));
+    }
+
+    #[test]
+    fn switching_to_desktop_requires_explicit_viewer_sharing_decision_and_preserves_session() {
+        let mut ws = started(LockPolicy::DisconnectOnLock);
+        let scope = presentation();
+        ws.grant(
+            "owner",
+            Permissions {
+                files_read: true,
+                ..control_grant()
+            },
+        );
+        let owner = ws
+            .admit("owner", Role::Control, AccessPath::Lan, scope)
+            .unwrap();
+        let initial_gen = ws.generation();
+        let initial_continuity = ws.action_continuity(&owner, ActionKind::FilesRead).unwrap();
+        assert_eq!(ws.presentation_target(), PresentationTarget::Apps);
+
+        // No viewers attached: switching Apps -> Desktop -> Apps succeeds and clears input/frames.
+        let queued = ws.queue(&owner, ActionKind::Input).unwrap();
+        let to_desktop = ws
+            .switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert_eq!(to_desktop.target, PresentationTarget::Desktop);
+        assert!(to_desktop.disconnected_viewers.is_empty());
+        assert!(to_desktop.effects.release_input && to_desktop.effects.clear_frames);
+        assert!(!to_desktop.effects.stop_media && !to_desktop.effects.close_channels);
+        assert_eq!(ws.presentation_target(), PresentationTarget::Desktop);
+        assert_eq!(ws.generation(), initial_gen);
+        assert_eq!(
+            ws.action_continuity(&owner, ActionKind::FilesRead).unwrap(),
+            initial_continuity
+        );
+        assert_eq!(
+            ws.dispatch(queued, None),
+            Err((Refusal::StaleAction, Effects::default()))
+        );
+        // No-op switch to same target produces empty effects.
+        let noop = ws
+            .switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(noop.effects.is_empty());
+
+        // Switch back to Apps before attaching viewers.
+        let back_apps = ws
+            .switch_presentation(&owner, PresentationTarget::Apps, None)
+            .unwrap();
+        assert_eq!(back_apps.target, PresentationTarget::Apps);
+        assert_eq!(ws.presentation_target(), PresentationTarget::Apps);
+
+        // Admit two viewers; viewers cannot switch presentation.
+        ws.grant("viewer-a", viewer_grant());
+        ws.grant("viewer-b", viewer_grant());
+        let viewer_a = ws
+            .admit("viewer-a", Role::Viewer, AccessPath::Lan, scope)
+            .unwrap();
+        let viewer_b = ws
+            .admit("viewer-b", Role::Viewer, AccessPath::Lan, scope)
+            .unwrap();
+        assert_eq!(
+            ws.switch_presentation(&viewer_a, PresentationTarget::Desktop, None),
+            Err(Refusal::NotPermitted)
+        );
+
+        // Expanding to Desktop without a sharing decision is refused cleanly.
+        assert_eq!(
+            ws.switch_presentation(&owner, PresentationTarget::Desktop, None),
+            Err(Refusal::SharingDecisionRequired)
+        );
+        assert_eq!(ws.presentation_target(), PresentationTarget::Apps);
+        assert!(ws.validate_attachment(&viewer_a).is_ok());
+        assert!(ws.validate_attachment(&viewer_b).is_ok());
+
+        // Partial viewer reauthorization (missing viewer-b) is refused cleanly.
+        let partial = BTreeSet::from(["viewer-a".to_owned()]);
+        assert_eq!(
+            ws.switch_presentation(
+                &owner,
+                PresentationTarget::Desktop,
+                Some(ViewerSharingDecision::ReauthorizeViewers(partial)),
+            ),
+            Err(Refusal::SharingDecisionRequired)
+        );
+        assert_eq!(ws.presentation_target(), PresentationTarget::Apps);
+
+        // Explicit reauthorization of ALL live viewers succeeds and keeps them attached.
+        let all = BTreeSet::from(["viewer-a".to_owned(), "viewer-b".to_owned()]);
+        let reauth = ws
+            .switch_presentation(
+                &owner,
+                PresentationTarget::Desktop,
+                Some(ViewerSharingDecision::ReauthorizeViewers(all)),
+            )
+            .unwrap();
+        assert_eq!(reauth.target, PresentationTarget::Desktop);
+        assert!(reauth.disconnected_viewers.is_empty());
+        assert!(ws.validate_attachment(&viewer_a).is_ok());
+        assert!(ws.validate_attachment(&viewer_b).is_ok());
+
+        // Switch Desktop -> Apps preserves both viewers, then switch Apps -> Desktop with DisconnectViewers.
+        ws.switch_presentation(&owner, PresentationTarget::Apps, None)
+            .unwrap();
+        assert!(ws.validate_attachment(&viewer_a).is_ok());
+        assert!(ws.validate_attachment(&viewer_b).is_ok());
+
+        let disconnected = ws
+            .switch_presentation(
+                &owner,
+                PresentationTarget::Desktop,
+                Some(ViewerSharingDecision::DisconnectViewers),
+            )
+            .unwrap();
+        assert_eq!(disconnected.disconnected_viewers.len(), 2);
+        assert!(disconnected.disconnected_viewers.contains(&viewer_a.id));
+        assert!(disconnected.disconnected_viewers.contains(&viewer_b.id));
+        assert!(ws.validate_attachment(&viewer_a).is_err());
+        assert!(ws.validate_attachment(&viewer_b).is_err());
+        assert!(ws.validate_attachment(&owner).is_ok());
+        assert_eq!(ws.owner(), Some("owner"));
+        assert_eq!(ws.presentation_target(), PresentationTarget::Desktop);
     }
 }
