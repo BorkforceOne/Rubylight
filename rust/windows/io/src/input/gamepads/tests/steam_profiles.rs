@@ -736,10 +736,32 @@ fn physical_steam_controller_2026_selects_vhf_steam_instead_of_steam_deck_on_des
 
     // 6. Late SC26 identity arriving after a sparse Steam arrival cancels the pending Deck
     //    attach and immediately re-evaluates the profile and Steam-unavailable warning.
+    //    Gate the async attach hook so finish_attaches cannot race ahead of identity handling.
+    let gate = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    struct OpenOnDrop(std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+    impl Drop for OpenOnDrop {
+        fn drop(&mut self) {
+            let (lock, cvar) = &*self.0;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cvar.notify_all();
+        }
+    }
+    let _open_gate = OpenOnDrop(std::sync::Arc::clone(&gate));
+    let gated_hook: TestAttachHook = {
+        let gate = std::sync::Arc::clone(&gate);
+        std::sync::Arc::new(move |_kind, _id| {
+            let (lock, cvar) = &*gate;
+            let mut open = lock.lock().unwrap();
+            while !*open {
+                open = cvar.wait(open).unwrap();
+            }
+            Ok(())
+        })
+    };
     RUNNING.store(false, Ordering::SeqCst);
     let mut late = steam_controls_pads(false, running);
     late.available |= 1 << (VHF_DUALSENSE - 1);
-    late.test_attach_hook = Some(std::sync::Arc::new(|_kind, _id| Ok(())));
+    late.test_attach_hook = Some(std::sync::Arc::clone(&gated_hook));
     late.apply(&Event::Arrival {
         id: 0,
         kind: CTYPE_STEAM,
@@ -753,6 +775,45 @@ fn physical_steam_controller_2026_selects_vhf_steam_instead_of_steam_deck_on_des
     assert_eq!(late.profiles.get(&0), Some(&VHF_DUALSENSE));
     assert_eq!(late.warnings.snapshot().len(), 1);
     assert_eq!(late.warnings.snapshot()[0].code, "input_steam_controls");
+
+    // 7. Replayed sparse Arrival -> late SC26 identity after #138 recovery preserves the
+    //    carried Steam answer even if Steam started meanwhile.
+    RUNNING.store(true, Ordering::SeqCst);
+    let mut replay = steam_controls_pads(false, running);
+    replay.available |= 1 << (VHF_DUALSENSE - 1);
+    replay.test_attach_hook = Some(gated_hook);
+    replay.remember(PadMemory {
+        steam_at_arrival: [(0, false)].into(),
+        ..Default::default()
+    });
+    let asked_before = ASKED.load(Ordering::SeqCst);
+    replay
+        .apply(&Event::Arrival {
+            id: 0,
+            kind: CTYPE_STEAM,
+            capabilities: 0x0138,
+            buttons: 0x0f_0000,
+        })
+        .unwrap();
+    assert!(
+        replay
+            .attaching
+            .contains_key(&(attach::AttachKind::Deck, 0))
+    );
+    replay.apply(&identity).unwrap();
+    assert!(
+        !replay
+            .attaching
+            .contains_key(&(attach::AttachKind::Deck, 0))
+    );
+    assert_eq!(
+        replay.profiles.get(&0),
+        Some(&VHF_DUALSENSE),
+        "carried Steam=false must prevent mid-stream profile swap"
+    );
+    assert_eq!(ASKED.load(Ordering::SeqCst), asked_before);
+
+    drop(_open_gate);
 }
 
 /// nightjar#395: Identical unchanged `Event::Controller` reports on `VHF_STEAM_CONTROLLER`

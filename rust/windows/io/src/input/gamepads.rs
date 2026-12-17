@@ -721,7 +721,12 @@ impl Gamepads {
                 if cancelled_deck
                     && let Some((kind, capabilities)) = self.arrivals.get(&id).copied()
                 {
-                    self.steam_at_arrival.remove(&id);
+                    // Preserve any #138 carried Steam answer already loaded by the replayed
+                    // Arrival (or still waiting in carried_steam) so Steam starting during
+                    // recovery never swaps the pad mid-stream.
+                    if let Some(running) = self.carried_steam.remove(&id) {
+                        self.steam_at_arrival.insert(id, running);
+                    }
                     self.last_submitted_state.remove(&id);
                     self.ensure(id)?;
                     let pad = if self.dualsenses.contains_key(&id) {
