@@ -1,2 +1,0 @@
-# Wi-Fi radio keep-awake
-- **Keep Wi-Fi awake for clients on aggressive power-saving radios.** Hosts now advertise `WifiKeepAwakeVersion=1` and `a=x-rl-video.wifiKeepAwake:1` and, when a Wi-Fi client opts in (at stream start or live through Stream Doctor's `wifi_keep_awake` remedy), send tiny 4-byte `RLKA` keep-awake datagrams only during quiet gaps longer than 2 ms on the video socket. Off by default, with zero change to wired streams or stock Moonlight clients.

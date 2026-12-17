@@ -1,1 +1,0 @@
-- On a Rubylight virtual display, repeated notifications for an unchanged pointer no longer send duplicate desktop pictures that can displace a game frame.
