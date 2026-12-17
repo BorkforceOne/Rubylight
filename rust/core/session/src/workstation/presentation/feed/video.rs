@@ -1,0 +1,753 @@
+//! One private video subscription per attachment. The coordinator holds the
+//! sender keys so replacing a layout or revoking a member retires every track,
+//! including windows no longer present in the new layout.
+
+use super::super::bridge::AccessUnit;
+use super::{
+    Attachment, Coordinator, Feed, ProviderError, Receiver, Role, StreamFormat, WindowSource,
+    WorkstationProvider, input,
+};
+use crate::workstation::{AttachmentId, Workstation};
+use butterpollo_media_policy::{packet::VideoPacketizer, rtsp::Negotiated};
+use rand::{RngCore as _, rngs::OsRng};
+pub use rubylight_native_api::workspace::{Display, Orientation, Topology};
+pub use rubylight_wire::work_video::{Error, Invitation, Request, Track};
+use rubylight_wire::{
+    work_bind,
+    work_video::{Application, MAX_TRACKS, PACKET_SIZE, Stream},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+use zeroize::{Zeroize, Zeroizing};
+
+/// Geometry and encoder parameters observed on the pinned worker. These
+/// travel in the single Describe reply, never in an application selection.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowFormat {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_pct: u16,
+    pub video_width: u32,
+    pub video_height: u32,
+    pub format: u32,
+    pub colorspace: u8,
+    pub hdr: bool,
+    pub packing: u8,
+    pub full_range: bool,
+}
+
+impl WindowFormat {
+    pub fn from_negotiated(
+        n: &Negotiated,
+        (x, y): (i32, i32),
+        (width, height): (u32, u32),
+        dpi: u32,
+    ) -> Result<Self, ProviderError> {
+        n.validate().map_err(|_| ProviderError::Unavailable)?;
+        // This receiver describes stock SDR and HDR10. Do not silently drop
+        // dynamic metadata, alternate transfer functions or codec modes.
+        if !n.whole_frames
+            || !matches!(n.hdr_format, 0 | rubylight_protocol::hdr::PQ)
+            || (!n.hdr && n.hdr_format != 0)
+            || (n.hdr && n.sdr_10bit)
+            || (n.yuv444 && n.chroma_packing != 0)
+        {
+            return Err(ProviderError::Unavailable);
+        }
+        let format = match (n.codec, n.ten_bit(), n.yuv444) {
+            (0, false, false) => 1,
+            (0, false, true) => 4,
+            (1, false, false) => 0x100,
+            (1, true, false) => 0x200,
+            (1, false, true) => 0x400,
+            (1, true, true) => 0x800,
+            (2, false, false) => 0x1000,
+            (2, true, false) => 0x2000,
+            _ => return Err(ProviderError::Unavailable),
+        };
+        let desc = Self {
+            x,
+            y,
+            width,
+            height,
+            scale_pct: u16::try_from((u64::from(dpi) * 100 + 48) / 96)
+                .map_err(|_| ProviderError::Unavailable)?,
+            video_width: n.width,
+            video_height: n.height,
+            format,
+            colorspace: n.color_matrix(),
+            hdr: n.hdr,
+            packing: n.chroma_packing,
+            full_range: n.full_range(),
+        };
+        desc.validate()?;
+        Ok(desc)
+    }
+    fn track(self, (window, incarnation): (u64, u64), base: u64) -> Track {
+        Track {
+            window,
+            incarnation,
+            base,
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+            scale_pct: self.scale_pct,
+            video_width: self.video_width,
+            video_height: self.video_height,
+            format: self.format,
+            colorspace: self.colorspace,
+            hdr: self.hdr,
+            packing: self.packing,
+            full_range: self.full_range,
+        }
+    }
+    fn validate(self) -> Result<(), ProviderError> {
+        self.track((1, 1), 0)
+            .validate()
+            .map_err(|_| ProviderError::Unavailable)
+    }
+}
+
+impl StreamFormat {
+    pub fn with_window(mut self, window: WindowFormat) -> Result<Self, ProviderError> {
+        window.validate()?;
+        if self.window.is_some()
+            || self.full_chroma()
+                != (window.packing != 0 || matches!(window.format, 4 | 0x400 | 0x800))
+        {
+            return Err(ProviderError::Unavailable);
+        }
+        self.window = Some(window);
+        Ok(self)
+    }
+    pub fn window(self) -> Option<WindowFormat> {
+        self.window
+    }
+}
+
+struct Route {
+    member: Attachment,
+    connection: Option<Weak<()>>,
+    revision: u64,
+    streams: Vec<Stream>,
+    // Empty for ordinary subscriptions, which allow independent windows.
+    workspace_sources: Vec<(u64, Weak<AtomicBool>)>,
+}
+
+impl Route {
+    fn invalidate_layout(&mut self) {
+        self.streams.clear();
+        self.workspace_sources.clear();
+    }
+}
+
+/// Saved placements describe a single arrangement. A retired worker makes
+/// every key in the group stale, even if a sibling already encoded a picture.
+/// Preserve the revision floor until a newer subscription replaces it.
+pub(super) fn retire_incomplete<P: WorkstationProvider>(
+    host: &mut Coordinator<P>,
+    member: AttachmentId,
+) {
+    if let Some(route) = host.video.0.get_mut(&member)
+        && route.workspace_sources.iter().any(|(_, source)| {
+            source
+                .upgrade()
+                .is_none_or(|active| !active.load(Ordering::Acquire))
+        })
+    {
+        route.invalidate_layout();
+        // This path already rejects the frame. An unconfirmed release
+        // additionally blocks the provider and all of its remaining routes.
+        let _ = host.release_window_input();
+    }
+}
+
+#[derive(Default)]
+pub(in crate::workstation) struct Routes(BTreeMap<AttachmentId, Route>);
+
+impl Routes {
+    pub(in crate::workstation) fn viewer_on(&self, id: &Weak<()>) -> Option<&Attachment> {
+        self.0
+            .values()
+            .find(|route| {
+                route.member.role == Role::Viewer
+                    && route
+                        .connection
+                        .as_ref()
+                        .is_some_and(|active| active.ptr_eq(id))
+            })
+            .map(|route| &route.member)
+    }
+
+    pub(in crate::workstation) fn lost_viewer(&self) -> Option<Weak<()>> {
+        self.0.values().find_map(|route| {
+            route
+                .connection
+                .as_ref()
+                .filter(|id| route.member.role == Role::Viewer && id.strong_count() == 0)
+                .cloned()
+        })
+    }
+
+    /// Only the owner can have a saved layout. Retire its complete set of
+    /// keys synchronously, even if nobody polls the withdrawn feed again.
+    pub(in crate::workstation) fn withdraw_application(&mut self, application: u64) -> bool {
+        let mut retired = false;
+        for route in self.0.values_mut() {
+            if route
+                .workspace_sources
+                .iter()
+                .any(|(id, _)| *id == application)
+            {
+                route.invalidate_layout();
+                retired = true;
+            }
+        }
+        retired
+    }
+
+    pub(in crate::workstation) fn reconcile(&mut self, live: Option<&Workstation>) {
+        self.0
+            .retain(|_, r| live.is_some_and(|ws| ws.validate_attachment(&r.member).is_ok()));
+    }
+}
+
+/// A packet cursor without independent key material. Resolving a track
+/// requires both the original feed and the current coordinator subscription.
+pub struct Sender {
+    receiver: Receiver,
+    index: usize,
+    packetizer: VideoPacketizer,
+}
+
+impl Sender {
+    pub fn window_key(&self) -> (u64, u64) {
+        self.receiver.window_key()
+    }
+
+    fn stream<'a, P: WorkstationProvider>(
+        &self,
+        host: &'a mut Coordinator<P>,
+    ) -> Result<&'a Stream, Error> {
+        host.reap_connections().map_err(|_| Error::Stale)?;
+        retire_incomplete(host, self.receiver.attachment.id);
+        let route = host
+            .video
+            .0
+            .get(&self.receiver.attachment.id)
+            .ok_or(Error::Stale)?;
+        route
+            .streams
+            .get(self.index)
+            .filter(|s| (s.track.window, s.track.incarnation) == self.window_key())
+            .ok_or(Error::Stale)
+    }
+
+    pub fn bind_input<P, S>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        feed: &mut Feed<S>,
+        request: input::Request,
+    ) -> Result<(input::Link, input::Invitation), input::Error>
+    where
+        P: WorkstationProvider,
+        S: WindowSource<Encoded = AccessUnit>,
+    {
+        self.stream(host).map_err(|_| input::Error::Stale)?;
+        feed.bind_input(host, &mut self.receiver, request)
+    }
+
+    /// The caller resolves the track from the authenticated stream. A wire
+    /// request cannot choose a different receiver even in the same workspace.
+    pub fn bind_input_tls<P, S>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        feed: &mut Feed<S>,
+        tls: &mut work_bind::Server,
+        record: &[u8],
+        send: impl FnOnce(&work_bind::Response) -> bool,
+    ) -> Result<input::Link, input::Error>
+    where
+        P: WorkstationProvider,
+        S: WindowSource<Encoded = AccessUnit>,
+    {
+        self.stream(host).map_err(|_| input::Error::Stale)?;
+        feed.bind_input_tls(host, &mut self.receiver, tls, record, send)
+    }
+
+    pub fn dispatch_input<P, S>(
+        &self,
+        host: &mut Coordinator<P>,
+        feed: &mut Feed<S>,
+        link: input::Link,
+        packet: &[u8],
+    ) -> Result<input::Outcome, input::Error>
+    where
+        P: WorkstationProvider,
+        S: WindowSource<Encoded = AccessUnit>,
+    {
+        self.stream(host).map_err(|_| input::Error::Stale)?;
+        feed.dispatch_input(host, &self.receiver, link, packet)
+    }
+}
+
+/// The host supplies the exact approved feeds in layout order. A caller
+/// cannot request a window handle, pick a codec or supply a stream key.
+pub fn subscribe<P, S>(
+    host: &mut Coordinator<P>,
+    member: &Attachment,
+    request: Request,
+    feeds: &mut [&mut Feed<S>],
+) -> Result<(Vec<Sender>, Invitation), Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+{
+    subscribe_local(host, member, request, feeds, false)
+}
+
+/// Request the saved application identities together with the window tracks.
+/// Only the controller that opened these feeds may receive the references.
+/// Regular subscriptions, including all viewers, never carry them.
+pub fn subscribe_workspace<P, S>(
+    host: &mut Coordinator<P>,
+    member: &Attachment,
+    request: Request,
+    feeds: &mut [&mut Feed<S>],
+) -> Result<(Vec<Sender>, Invitation), Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+{
+    subscribe_local(host, member, request, feeds, true)
+}
+
+fn subscribe_local<P, S>(
+    host: &mut Coordinator<P>,
+    member: &Attachment,
+    request: Request,
+    feeds: &mut [&mut Feed<S>],
+    workspace: bool,
+) -> Result<(Vec<Sender>, Invitation), Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+{
+    subscribe_inner(
+        host,
+        member,
+        request,
+        feeds,
+        workspace,
+        None,
+        |id, tracks, apps, topology| {
+            let mut secret = Zeroizing::new([0; 32]);
+            OsRng
+                .try_fill_bytes(secret.as_mut())
+                .map_err(|_| Error::Unavailable)?;
+            let token = member.workspace_token();
+            match topology {
+                Some(displays) => Invitation::issue_with_topology(
+                    &mut secret,
+                    id,
+                    &token,
+                    member.generation,
+                    request,
+                    tracks,
+                    apps,
+                    displays,
+                ),
+                None => {
+                    Invitation::issue(&mut secret, id, &token, member.generation, request, tracks)
+                }
+            }
+        },
+    )
+}
+
+/// Accept a video request on a paired attachment. Only host-selected feeds
+/// are eligible. On a failed reply retire every key without rolling back
+/// the revision floor or reviving the predecessor’s input path.
+pub fn subscribe_tls<P, S>(
+    host: &mut Coordinator<P>,
+    member: &Attachment,
+    tls: &mut work_bind::Server,
+    record: &[u8],
+    feeds: &mut [&mut Feed<S>],
+    send: impl FnOnce(&[u8]) -> bool,
+) -> Result<Vec<Sender>, Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+{
+    let id = tls.connection_id();
+    let binding = tls.receive(&member.workspace_token(), member.generation, record)?;
+    let work_bind::Request::Video { request, workspace } = binding.request() else {
+        return Err(Error::Invalid);
+    };
+    if request.viewer != (member.role == Role::Viewer) {
+        return Err(Error::Denied);
+    }
+    if member.role == Role::Control {
+        host.pin_controller(member, id.clone())?;
+    }
+    let (senders, reply) = subscribe_inner(
+        host,
+        member,
+        request,
+        feeds,
+        workspace,
+        Some(id),
+        |stream, tracks, apps, displays| {
+            binding
+                .video(stream, tracks, apps, displays)
+                .map_err(Into::into)
+        },
+    )?;
+    if !send(&reply) {
+        if let Some(route) = host.video.0.get_mut(&member.id) {
+            route.invalidate_layout();
+        }
+        return Err(Error::Unavailable);
+    }
+    Ok(senders)
+}
+
+fn subscribe_inner<P, S, T>(
+    host: &mut Coordinator<P>,
+    member: &Attachment,
+    request: Request,
+    feeds: &mut [&mut Feed<S>],
+    workspace: bool,
+    connection: Option<Weak<()>>,
+    issue: impl FnOnce(
+        [u8; 16],
+        &[Track],
+        &[Application],
+        Option<&Topology>,
+    ) -> Result<(Vec<Stream>, T), Error>,
+) -> Result<(Vec<Sender>, T), Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+{
+    request.validate()?;
+    if request.viewer != (member.role == Role::Viewer) || (workspace && request.viewer) {
+        return Err(Error::Denied);
+    }
+    if feeds.is_empty() || feeds.len() > MAX_TRACKS {
+        return Err(Error::Invalid);
+    }
+    if let Some(current) = host.video.0.get(&member.id) {
+        if current.revision >= request.revision {
+            return Err(Error::Stale);
+        }
+        if let Some(active) = &current.connection
+            && !connection.as_ref().is_some_and(|id| id.ptr_eq(active))
+        {
+            return Err(Error::Conflict);
+        }
+    }
+    let mut apps = Vec::new();
+    for (i, feed) in feeds.iter().enumerate() {
+        if workspace {
+            let app = feed.saved_application.ok_or(Error::Denied)?;
+            if &feed.surface.publisher != member {
+                return Err(Error::Denied);
+            }
+            if feeds[..i]
+                .iter()
+                .any(|other| other.saved_application.is_some_and(|a| a.id == app.id))
+            {
+                return Err(Error::Conflict);
+            }
+            apps.push(rubylight_wire::work_video::Application {
+                id: app.id,
+                reopen: app.reopen,
+            });
+        }
+        if feeds[..i]
+            .iter()
+            .any(|other| Arc::ptr_eq(&feed.surface.active, &other.surface.active))
+        {
+            return Err(Error::Conflict);
+        }
+    }
+    let mut topology: Option<Topology> = None;
+    let mut tracks = Vec::with_capacity(feeds.len());
+    let mut senders = Vec::with_capacity(feeds.len());
+    for (index, feed) in feeds.iter_mut().enumerate() {
+        let format = feed
+            .pacing
+            .as_ref()
+            .and_then(|p| p.format.window())
+            .ok_or(Error::Unavailable)?;
+        let receiver = feed.subscribe(host, member).map_err(|_| Error::Denied)?;
+        if workspace {
+            let Ok(observed) = feed
+                .source
+                .as_mut()
+                .ok_or(Error::Stale)?
+                .workspace_displays()
+            else {
+                feed.retire_live(host);
+                return Err(Error::Unavailable);
+            };
+            if topology.as_ref().is_some_and(|first| first != &observed) {
+                return Err(Error::Conflict);
+            }
+            observed
+                .placement_display(
+                    format.x,
+                    format.y,
+                    format.width,
+                    format.height,
+                    format.scale_pct,
+                )
+                .ok_or(Error::Unavailable)?;
+            topology.get_or_insert(observed);
+        }
+        tracks.push(format.track(receiver.window_key(), receiver.floor));
+        senders.push(Sender {
+            receiver,
+            index,
+            packetizer: VideoPacketizer {
+                sequence: 0,
+                iv_counter: 0,
+                frame: 1,
+                packet_size: PACKET_SIZE,
+                fec_percent: 0,
+                min_fec: 0,
+                key: None,
+            },
+        });
+    }
+    let mut id = [0; 16];
+    OsRng
+        .try_fill_bytes(&mut id)
+        .map_err(|_| Error::Unavailable)?;
+    let (streams, invitation) = issue(id, &tracks, &apps, topology.as_ref())?;
+    for feed in feeds.iter_mut() {
+        if feed.source.as_mut().ok_or(Error::Stale)?.recheck().is_err() {
+            feed.retire_live(host);
+            return Err(Error::Unavailable);
+        }
+        feed.check_approval(host).map_err(|_| Error::Denied)?;
+    }
+    host.recheck_isolation().map_err(|_| Error::Unavailable)?;
+    host.check_live_grant().map_err(|_| Error::Denied)?;
+    host.workstation()
+        .ok_or(Error::Stale)?
+        .validate_attachment(member)
+        .map_err(|_| Error::Denied)?;
+    if member.role == Role::Control && host.window_input.is_some() {
+        host.release_window_input()
+            .map_err(|_| Error::Unavailable)?;
+        // The worker call may have waited while the owner was revoked.
+        host.recheck_isolation().map_err(|_| Error::Unavailable)?;
+    }
+    host.video.0.insert(
+        member.id,
+        Route {
+            member: member.clone(),
+            connection,
+            revision: request.revision,
+            streams,
+            workspace_sources: feeds
+                .iter()
+                .zip(&apps)
+                .map(|(feed, app)| (app.id, Arc::downgrade(&feed.surface.active)))
+                .collect(),
+        },
+    );
+    Ok((senders, invitation))
+}
+
+impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
+    /// The app window supplies its own bounds and display scale. The encoder
+    /// output must agree with the session announced to the gaming client.
+    pub(in crate::workstation) fn check_game_format(
+        &self,
+        n: &Negotiated,
+    ) -> Result<(), ProviderError> {
+        let format = self
+            .pacing
+            .as_ref()
+            .ok_or(ProviderError::Unavailable)?
+            .format;
+        let window = format.window().ok_or(ProviderError::Unavailable)?;
+        let mut expected = WindowFormat::from_negotiated(
+            n,
+            (window.x, window.y),
+            (window.width, window.height),
+            96,
+        )?;
+        expected.scale_pct = window.scale_pct;
+        if window != expected
+            || format.rate_millihz() != n.fps_millihz()
+            || format.bitrate_kbps() != n.bitrate_kbps
+        {
+            return Err(ProviderError::Unavailable);
+        }
+        Ok(())
+    }
+
+    /// Keep the encoded bytes inside the feed until the final delivery check.
+    pub(in crate::workstation) fn game_picture(
+        &self,
+    ) -> Result<(&AccessUnit, std::time::Instant), ProviderError> {
+        let picture = self.ready.as_ref().ok_or(ProviderError::Unavailable)?;
+        if picture.payload.idr != picture.independent || picture.payload.bytes.is_empty() {
+            return Err(ProviderError::Unavailable);
+        }
+        Ok((&picture.payload, self.after))
+    }
+
+    /// Seal before the last grant, worker, presentation and approval checks.
+    /// Only enqueue the batch through this member's revocable transport. A
+    /// rejected batch breaks the input run and requires a fresh keyframe.
+    pub fn deliver_video<P: WorkstationProvider>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        sender: &mut Sender,
+        timestamp: u32,
+        emit: impl FnOnce(&Attachment, (u64, u64), &[Vec<u8>]) -> bool,
+    ) -> Result<bool, Error> {
+        let picture = self.ready.as_ref().ok_or(Error::Stale)?;
+        let seq = picture.capture.sequence;
+        if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source)
+            || seq <= sender.receiver.floor
+        {
+            return Err(Error::Stale);
+        }
+        let stream = sender.stream(host)?;
+        let number = seq
+            .checked_sub(stream.track.base)
+            .filter(|n| (1..=0x7fff_ffff).contains(n))
+            .ok_or(Error::Stale)?;
+        let unit = &picture.payload;
+        let size = unit.bytes.len();
+        if unit.idr != picture.independent
+            || size == 0
+            || size > sender.packetizer.fec_whole_payload_limit()
+        {
+            sender.receiver.input = None;
+            sender.receiver.needs_keyframe = true;
+            self.request_keyframe();
+            return Err(Error::Invalid);
+        }
+        let key = sender.window_key();
+        sender.packetizer.frame = number as u32;
+        sender.packetizer.key = Some(*stream.key);
+        let sealed = sender
+            .packetizer
+            .encode(&unit.bytes, unit.idr, timestamp, 0);
+        sender.packetizer.key.zeroize();
+        let packets = sealed.map_err(|_| Error::Unavailable)?;
+        self.deliver(host, &mut sender.receiver, |member, _, _| {
+            emit(member, key, &packets)
+        })
+        .map_err(|_| Error::Denied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn window(n: &Negotiated) -> Result<WindowFormat, ProviderError> {
+        WindowFormat::from_negotiated(n, (-1920, 44), (1250, 730), 144)
+    }
+    #[test]
+    fn only_valid_negotiated_formats_are_forwarded_to_nightjar() {
+        for (codec, ten, native, expected) in [
+            (0, false, false, 1),
+            (0, false, true, 4),
+            (1, false, false, 0x100),
+            (1, true, false, 0x200),
+            (1, false, true, 0x400),
+            (1, true, true, 0x800),
+            (2, false, false, 0x1000),
+            (2, true, false, 0x2000),
+        ] {
+            let n = Negotiated {
+                whole_frames: true,
+                codec,
+                sdr_10bit: ten,
+                yuv444: native,
+                ..Default::default()
+            };
+            let w = window(&n).unwrap();
+            assert_eq!(w.format, expected);
+            assert_eq!(
+                (w.x, w.y, w.width, w.height, w.scale_pct),
+                (-1920, 44, 1250, 730, 150)
+            );
+            assert_eq!((w.video_width, w.video_height), (n.width, n.height));
+            let stream = StreamFormat::new(60_000, 6000, native)
+                .unwrap()
+                .with_window(w)
+                .unwrap();
+            assert!(stream.window() == Some(w));
+            assert!(stream.with_window(w).is_err());
+            assert!(
+                StreamFormat::new(60_000, 6000, !native)
+                    .unwrap()
+                    .with_window(w)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn inconsistent_worker_formats_and_unsupported_transfers_are_refused() {
+        let n = Negotiated {
+            whole_frames: true,
+            codec: 1,
+            hdr: true,
+            chroma_packing: 1,
+            ..Default::default()
+        };
+        let w = window(&n).unwrap();
+        assert_eq!(
+            (w.format, w.packing, w.colorspace, w.hdr),
+            (0x200, 1, 2, true)
+        );
+        let format = StreamFormat::new(60_000, 6000, true).unwrap();
+        assert!(format.with_window(w).is_ok());
+        for malformed in [
+            WindowFormat { width: 0, ..w },
+            WindowFormat { x: i32::MAX, ..w },
+            WindowFormat { colorspace: 0, ..w },
+            WindowFormat { format: 0x800, ..w },
+        ] {
+            assert!(format.with_window(malformed).is_err());
+        }
+        for bad in [
+            Negotiated {
+                codec: 0,
+                ..n.clone()
+            },
+            Negotiated {
+                hdr_format: 2,
+                ..n.clone()
+            },
+            Negotiated {
+                whole_frames: false,
+                ..n.clone()
+            },
+            Negotiated {
+                sdr_10bit: true,
+                ..n.clone()
+            },
+        ] {
+            assert!(window(&bad).is_err());
+        }
+        assert!(WindowFormat::from_negotiated(&n, (0, 0), (20, 20), u32::MAX).is_err());
+    }
+}

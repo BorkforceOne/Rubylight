@@ -526,6 +526,7 @@ dependencies = [
  "butterpollo-config",
  "butterpollo-crypto",
  "butterpollo-media-policy",
+ "butterpollo-session",
  "butterpollo-win-display",
  "butterpollo-win-graphics",
  "butterpollo-win-io",
@@ -533,11 +534,18 @@ dependencies = [
  "half",
  "hex",
  "libloading",
+ "nightjar-core",
+ "nightjar-policy",
+ "rcgen",
  "rubylight-protocol",
+ "rubylight-wire",
+ "rustls",
  "serde_json",
  "socket2",
+ "tempfile",
  "tracing-subscriber",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -568,6 +576,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+ "zeroize",
  "zip",
 ]
 
@@ -616,6 +625,7 @@ dependencies = [
  "rubylight-native-api",
  "rubylight-protocol",
  "rubylight-traverse",
+ "rubylight-wire",
  "rustls",
  "rustls-pemfile",
  "rustls-webpki",
@@ -777,6 +787,7 @@ dependencies = [
  "rubylight-vgamepad-proto",
  "serde",
  "serde_json",
+ "sha2",
  "socket2",
  "tempfile",
  "tracing",
@@ -2205,6 +2216,7 @@ dependencies = [
  "webpki-roots",
  "windows-sys 0.61.2",
  "zbus",
+ "zeroize",
 ]
 
 [[package]]
@@ -2977,6 +2989,7 @@ dependencies = [
  "butterpollo-web",
  "butterpollo-win-display",
  "nightjar-core",
+ "nightjar-policy",
  "rubylight-native-api",
  "rubylight-protocol",
  "rustls",
@@ -3023,7 +3036,9 @@ dependencies = [
  "cbc",
  "chacha20poly1305",
  "hmac",
+ "rubylight-native-api",
  "rubylight-protocol",
+ "rustls",
  "sha2",
  "spake2",
  "subtle",

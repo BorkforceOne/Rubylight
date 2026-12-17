@@ -178,6 +178,8 @@ fn a_bad_value_already_in_the_file_does_not_block_other_saves() {
     let mut config = Config::parse("port = 70000\nframe_limiter_fps_limit = -1\n").unwrap();
     change(&mut config, "encoder", "amf").unwrap();
     assert_eq!(config.get("encoder", ""), "amf");
+    change(&mut config, "encoder", "qsv").unwrap();
+    assert_eq!(config.get("encoder", ""), "qsv");
     assert!(change(&mut config, "port", "70000").is_err());
     change(&mut config, "port", "48000").unwrap();
 }

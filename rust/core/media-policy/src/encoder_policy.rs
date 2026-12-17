@@ -4,15 +4,18 @@ use crate::rtsp::Negotiated;
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
 
-/// Apollo's and Vibepollo's names for AMD's encoder are AMF, and for
-/// NVIDIA's NVENC. Automatic encodes with the stream GPU's own encoder
-/// ([`backend`]). Names this host cannot use select automatically; reading
-/// the configuration already replaced them (see [`retired`]).
+/// Apollo's and Vibepollo's names for AMD's encoder are AMF, for NVIDIA's
+/// NVENC and for Intel's Quick Sync QSV (with `quicksync` as an alias).
+/// Automatic encodes with the stream GPU's own encoder ([`backend`]). Names
+/// this host cannot use select automatically; reading the configuration
+/// already replaced them (see [`retired`]).
 pub fn canonical_name(name: &str) -> &str {
+    let name = butterpollo_config::config::unquote(name.trim()).trim();
     match name {
         "amdvce" | "amdvce_experimental" | "amdvce_ffmpeg" | "amdvce_legacy" => "amf",
         "nvenc_experimental" | "nvenc_legacy" => "nvenc",
-        "" | "auto" | "amf" | "nvenc" => name,
+        "quicksync" => "qsv",
+        "" | "auto" | "amf" | "nvenc" | "qsv" => name,
         // Chooses PyroWave's own encoder; other codecs select automatically.
         "pyrowave" => "auto",
         other => {
@@ -21,26 +24,29 @@ pub fn canonical_name(name: &str) -> &str {
         }
     }
 }
-/// An `encoder` value naming an encoder this host does not have: Quick
-/// Sync, software, Media Foundation or anything else. The configuration
-/// replaces it with automatic selection.
+/// An `encoder` value naming an encoder this host does not have: software,
+/// Media Foundation or anything else. The configuration replaces it with
+/// automatic selection.
 pub use butterpollo_config::config::retired_encoder as retired;
 
 /// The encoder for H.264, HEVC and AV1 on the stream's GPU: AMF on an AMD
-/// GPU, NVENC on an NVIDIA one. An `encoder` setting that names the other
-/// vendor's encoder is refused in words, never swapped for the right one.
+/// GPU, NVENC on an NVIDIA one and QSV (Intel Quick Sync) on an Intel one.
+/// An `encoder` setting that names another vendor's encoder is refused in
+/// words, never swapped for the right one.
 pub fn backend(setting: &str, vendor: u32, adapter: &str) -> Result<&'static str> {
     let own = if crate::encoder_gpu::is_nvidia(vendor) {
         "nvenc"
     } else if crate::encoder_gpu::is_amd(vendor) {
         "amf"
+    } else if crate::encoder_gpu::is_intel(vendor) {
+        "qsv"
     } else {
         bail!(
-            "{adapter} is neither an AMD nor an NVIDIA graphics card, and Rubylight encodes only on those"
+            "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those"
         )
     };
     match canonical_name(setting) {
-        named @ ("amf" | "nvenc") if named != own => bail!(
+        named @ ("amf" | "nvenc" | "qsv") if named != own => bail!(
             "the encoder setting asks for {}, but {adapter} encodes with {}. Set the encoder to Automatic, or pick the GPU for {} in the adapter setting",
             display_name(named),
             display_name(own),
@@ -49,11 +55,29 @@ pub fn backend(setting: &str, vendor: u32, adapter: &str) -> Result<&'static str
         _ => Ok(own),
     }
 }
+/// The GPU can change between the codec probe and the first captured frame.
+/// Check the actual encoder again before accepting a dynamic HDR stream.
+pub fn writes_dolby_vision(backend: &str) -> bool {
+    matches!(backend, "amf" | "nvenc")
+}
+
+pub fn check_hdr(backend: &str, stream: &Negotiated) -> Result<()> {
+    if stream.hdr_format & rubylight_protocol::hdr::DOLBY_VISION != 0
+        && !writes_dolby_vision(backend)
+    {
+        bail!(
+            "{} cannot send Dolby Vision metadata. Select HDR10 or HLG.",
+            display_name(backend)
+        );
+    }
+    Ok(())
+}
+
 fn display_name(backend: &str) -> &'static str {
-    if backend == "nvenc" {
-        "NVIDIA NVENC"
-    } else {
-        "AMD AMF"
+    match backend {
+        "nvenc" => "NVIDIA NVENC",
+        "qsv" => "Intel Quick Sync",
+        _ => "AMD AMF",
     }
 }
 
@@ -61,8 +85,10 @@ fn display_name(backend: &str) -> &'static str {
 /// `--encoder amf`; `auto` encodes with the GPU's own encoder.
 pub fn probe_option(value: &str) -> Result<()> {
     match value {
-        "amf" | "nvenc" | "auto" => Ok(()),
-        other => bail!("--encoder {other} is not available: Rubylight encodes with AMF or NVENC"),
+        "amf" | "nvenc" | "qsv" | "auto" => Ok(()),
+        other => {
+            bail!("--encoder {other} is not available: Rubylight encodes with AMF, NVENC or QSV")
+        }
     }
 }
 
@@ -213,7 +239,7 @@ pub fn amf_frame_cap_automatic(config: &Config) -> bool {
     crate::stream_preset::selected(config).id == "balanced"
 }
 
-/// How much under the pace-based frame cap the host writes to AMF or NVENC's
+/// How much under the pace-based frame cap the host writes to AMF, NVENC or QSV's
 /// VBV, learned from keyframes. #59's rc.4 logs had an AV1 recovery keyframe
 /// of 1,908,217 B against a 1,166,893 B cap (1.64 times): encoders that do not
 /// hold complex keyframes to the cap send them without full FEC. A keyframe
@@ -300,7 +326,7 @@ impl KeyframeCapScale {
     }
 }
 
-/// The cap AMF or NVENC gets for the pace-based `target`: scaled by `scale`
+/// The cap AMF, NVENC or QSV gets for the pace-based `target`: scaled by `scale`
 /// for an automatic cap in whole-frame mode only. An explicit
 /// `amd_max_frame_size` is the user's, and slice delivery plans its blocks
 /// from the cap itself.

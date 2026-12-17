@@ -832,14 +832,30 @@ for every stream of that device (`background_stream`), or **Games → (app) → 
 background** for one app (`background-stream`). Either one is enough; it applies
 from the next launch.
 
-Nucleus Co-op runs every background stream: the game runs as a
-[Nucleus Co-op](nucleus-coop.md) instance whose window is captured on its own,
-away from the PC's monitors. There is no mode to choose; a `background_mode`
-line an earlier build wrote reads as Nucleus Co-op. A background launch
-Nucleus Co-op cannot run, such as a game with anti-cheat, is refused with the
-reason and never streams the PC's monitors instead.
+Choose **All settings → Games → Play together → Background game mode**
+(`background_mode`) on the PC. This host-wide choice applies at the next
+background game launch. It has no effect on regular games or the separate
+co-op library entries.
 
-A background stream:
+- **Workstation** (`workstation`, default) requires a verified isolated Windows
+  session with independent display, sound and controller routing. If the
+  provider is unavailable, the launch stops before replacing a stream or
+  opening the helper. Check **Workstations** on the PC. This build cannot
+  yet verify the complete game route. Enabling background games gives the
+  device no access to the Work desktop, clipboard or files.
+- **Co-op helper** (`coop_helper`) uses the [helper](nucleus-coop.md) for supported
+  games. On the **Workstations** page, follow **Background game mode**,
+  select **Co-op helper** and click **Save changes**. Opening the page or
+  selecting a mode without saving leaves the current choice in place.
+
+Earlier versions could save `nucleus` automatically. On upgrade, Rubylight
+reports the change and replaces `nucleus`, `auto`, `child_session` and
+`virtual_display` with Workstation. If you used the helper, select it once
+after upgrading. Empty or missing settings also select Workstation.
+
+### Background games with the co-op helper
+
+The following behavior and limits apply when you select **Co-op helper**.
 
 - **Leaves the PC's displays alone.** The PC's monitors, layout and primary
   display stay as they are, and the PC user keeps the keyboard and mouse
@@ -1228,7 +1244,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Frame limiter: Frame limiter | `frame_limiter_enable` | `auto` (Automatic (virtual displays)) | Automatic caps virtual displays with RTSS while leaving physical monitors uncapped. Always caps both; Off never touches RTSS even on high-refresh virtual displays. |
 | Frame limiter: Custom FPS cap | `frame_limiter_fps_limit` | `0` fps | Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94). |
 | Frame limiter: Virtual display refresh rate | `virtual_display_refresh` | `legacy` (2× stream rate) | Virtual display refresh mode: `legacy` (2× stream rate, default), `enabled` (4×), `480hz` (fixed 480 Hz), `vrr` (fixed 1000 Hz), or `disabled` (match stream rate and turn off automatic FPS capping). Arbitrary Hz values such as `120hz` are unsupported; use `disabled` to match the stream rate or `legacy` for 2×. |
-| Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF or NVIDIA NVENC). |
+| Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync). |
 | Encoder: Graphics card | `adapter_name` | empty | GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display. |
 | Encoder: Static area sharpening | `encoder_focus` | `off` (Off) | Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus). |
 | Stream DVR and clips: Instant replay & clips | `dvr_enabled` | `false` | Buffer recent gameplay in RAM so you can save clips or record without re-encoding. |
@@ -1360,7 +1376,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
-| Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and background streaming. |
+| Play together: Background game mode | `background_mode` | `workstation` (Workstation) | Workstation blocks the game if Windows isolation checks fail. Choose Co-op helper to use the helper for supported background games. |
+| Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
 | Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers. |
 | Play together: Guest join behavior | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
 | Play together: Default guest permissions | `guest_permission` | `controller` (Controller only) | Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows. |

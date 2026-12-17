@@ -208,10 +208,6 @@ pub struct Policy {
     pub always_send_scancodes: bool,
     pub high_resolution_scrolling: bool,
     pub forward_rumble: bool,
-    /// `dualsense_haptics_gain`: how strongly a game's own waveform haptics
-    /// drive a USB/IP DualSense's actuators, in percent of what it sent
-    /// (default 100). Ordinary rumble and triggers are never scaled.
-    pub dualsense_haptics_gain: u16,
     pub motion_as_ds4: bool,
     pub touchpad_as_ds4: bool,
     /// `ds4_back_as_touchpad_click`: Back also clicks the touchpad of a
@@ -294,7 +290,6 @@ impl Policy {
             always_send_scancodes: config.boolean("always_send_scancodes", true),
             high_resolution_scrolling: config.boolean("high_resolution_scrolling", true),
             forward_rumble: config.boolean("forward_rumble", true),
-            dualsense_haptics_gain: crate::dualsense::HAPTICS_GAIN_DEFAULT,
             motion_as_ds4: config.boolean("motion_as_ds4", true),
             touchpad_as_ds4: config.boolean("touchpad_as_ds4", true),
             ds4_back_as_touchpad_click: config.boolean("ds4_back_as_touchpad_click", true),
@@ -365,10 +360,7 @@ impl Policy {
     /// Whether retained virtual gamepads opened under `self` can update to `other`
     /// in place without tearing down USB/IP or VHF device handles.
     pub fn same_pad_hardware(&self, other: &Self) -> bool {
-        self.controller
-            && other.controller
-            && self.steam_deck == other.steam_deck
-            && self.dualsense_haptics_gain == other.dualsense_haptics_gain
+        self.controller && other.controller && self.steam_deck == other.steam_deck
     }
     /// The pad controller `kind` with `capabilities` gets from the driver's `available`
     /// profiles, `configured` naming one or 0 for Automatic. `steam_running`: whether Steam was

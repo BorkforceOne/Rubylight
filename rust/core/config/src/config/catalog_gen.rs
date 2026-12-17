@@ -185,6 +185,7 @@ pub const SETTINGS_30: &[(&str, &str)] = &[
     ("webhooks", "[]"),
     ("dd_rotation_option", "disabled"),
     ("dd_manual_rotation", "0"),
+    ("background_mode", "workstation"),
     ("nucleus_path", ""),
     ("nucleus_coop_players", "4"),
 ];

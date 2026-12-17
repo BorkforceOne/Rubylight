@@ -91,7 +91,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 248);
+    assert_eq!(toml_keys.len(), 249);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -114,7 +114,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     assert_eq!(generated_restarts.len(), 30);
 
     assert_eq!(HARDWARE_METRICS.len(), 15);
-    assert_eq!(SETTINGS_30.len(), 10);
+    assert_eq!(SETTINGS_30.len(), 11);
     assert_eq!(RETIRED_VALUES.len(), 3);
     assert_eq!(RENAMED_KEYS.len(), 3);
     assert_eq!(REMOVED_KEYS.len(), 107);

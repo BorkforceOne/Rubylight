@@ -16,17 +16,17 @@ Start with the stream card on **Home**, **Help → Log analysis** and the host l
 
 ## Setup or the host says this PC cannot run Rubylight
 
-Rubylight encodes on an AMD Radeon GPU through the AMF video encoder in AMD's driver, or on an NVIDIA GPU through NVENC in NVIDIA's driver, on Windows 10 or 11. Setup checks before it installs or updates anything, and the host checks at startup and for every stream.
+Rubylight uses AMD AMF, NVIDIA NVENC or Intel Quick Sync on Windows 10 and 11. Setup checks before it installs or updates anything, and the host checks at startup and for every stream.
 
 | Message | What it means and what to do |
 | --- | --- |
-| "...this PC has only Intel ..." | There is no AMD or NVIDIA GPU. Use [Rubylight 2.6.x](https://github.com/RamazanKara/Rubylight/releases/tag/v2.6.0), which supports Intel graphics. |
-| "...Windows lists no graphics card with a working driver..." | Windows shows no graphics driver, only the basic display adapter. If the PC has a Radeon or an NVIDIA GPU, install its graphics driver from amd.com/support or nvidia.com/drivers, then run setup again. On Intel graphics, use 2.6.x. |
+| Quick Sync cannot start or a codec is unavailable | Check that the selected adapter is the Intel GPU, install the current Intel graphics driver, then try H.264 in SDR. Look in the host log for the result of the codec probe. A GPU can decode a format without supporting hardware encoding for it. |
+| "...Windows lists no graphics card with a working driver..." | Windows shows no graphics driver, only the basic display adapter. Install the graphics driver from AMD, NVIDIA or Intel, then run setup again. |
 | "...its driver has no AMF video encoder (amfrt64.dll is missing...)" | The AMD GPU is there, but its driver lacks the encoder. Install the latest AMD Radeon graphics driver (the full Adrenalin package, not only Windows Update's basic driver), restart Windows if it asks, then run setup again. |
 | "...its driver has no NVENC video encoder (nvEncodeAPI64.dll is missing...)" | The NVIDIA GPU is there, but its driver lacks the encoder. Install the latest NVIDIA graphics driver from nvidia.com/drivers, restart Windows if it asks, then run setup again. |
 | "AMF could not start on ..." in the console | The AMD driver is present but AMF did not start. Update the Radeon driver. At the sign-in screen, or after a disconnected Remote Desktop session, sign in at the PC first. |
 | "NVENC could not start on ..." in the console | The NVIDIA driver is present but NVENC did not start. Update the NVIDIA driver. At the sign-in screen, or after a disconnected Remote Desktop session, sign in at the PC first. |
-| "... is neither an AMD nor an NVIDIA graphics card ... This PC also has ..." | A monitor or the **Graphics card** setting points at the Intel GPU of a PC that also has an AMD or NVIDIA GPU. Connect the monitor to that GPU, choose it under **All settings → Picture → Encoder → Graphics card**, or switch to WGC capture (Desktop Duplication captures on the GPU that drives the monitor), and reconnect. |
+| "... is not an AMD, NVIDIA or Intel graphics card ..." | Choose a supported GPU under **All settings → Picture → Encoder → Graphics card**. Desktop Duplication captures on the GPU driving the monitor. Try Windows Graphics Capture if the monitor is on another GPU. |
 
 A Moonlight client that cannot start a stream on such a PC shows "No video encoder is ready" with the same advice. The console's warnings and `butterpollo.log` hold the specific reason.
 

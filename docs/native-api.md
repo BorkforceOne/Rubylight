@@ -68,6 +68,8 @@ GET /api/native/v1/capabilities
 | `folders` | while the host shares at least one folder | [Shared folders](#shared-folders) |
 | `stream.dvr` | always on a host with Stream DVR (whether the replay buffer runs is in `GET /dvr`) | [Stream DVR](#stream-dvr-streamdvr) |
 | `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Away wake relay](#away-wake-relay-wakerelay) |
+| `workstation.workspaces.v1` | only for the verified controller with View streams and an explicit Work control grant | [Workstation workspaces](#workstation-workspaces) |
+| `workstation.control.v1` | only while a real, verified Work provider is registered, for the paired device with a live Work grant (view or control) on its access path; never from a gaming grant or a second screen | [Workstation control](#workstation-control) |
 | `stream.doctor_v2` | for a device with View or Launch | [Stream Doctor](#stream-doctor-streamdoctor_v2) |
 
 - `permissions` belongs to the calling device. `list`, `view` and `launch` are the List apps, View streams and Launch apps bits. `host_control` is the device's **Host control** grant (see [The host control permission](#the-host-control-permission)), and `usb` and `shared_folders` are described with their features. `file_upload` and `file_download` (bits `1 << 18` and `1 << 19`) are missing from hosts before file transfer and decode as `false`. `coop_join` is whether the device may join co-op games (Launch apps and its **Can join co-op games** setting, which follows Launch apps until set), never a permission bit; hosts before 3.0 leave it out, which decodes as `false`. `restart_shutdown` is the device's **Restart and shut down PC** grant (see Power and update); older hosts leave it out. `pairing_approve` is the device's **Approve new devices** grant (see Approve a device), which is not implied by Host control and is reported apart from it; older hosts leave it out. With a feature listed but its permission off, the client shows the control disabled, with the sentence from the matching error (for example "Turn on Host control for this device in the Rubylight console").
@@ -82,6 +84,14 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | GET | `/capabilities` | paired | Capabilities |
 | GET | `/library` | List apps | Library |
 | GET | `/appasset?appid=N&AssetType=2&AssetIdx=0` (existing) | List apps | Cover image |
+| POST | `/workstation/workspaces` | View streams and the active Work control attachment | Shared definitions and this device’s layouts |
+| GET | `/workstation/status` | a live Work grant (view or control) | Workstation Status: phase, members, effective caller grants, counts and scoped telemetry |
+| POST | `/workstation/session` | a live Work grant; control for `start`, `resume`, `handoff`, `restart`, `end` | `AttachmentTicket` or a structured refusal |
+| POST | `/workstation/viewers` | a live Work grant; control for `invite` and `remove` | Viewers (the exact visit id `remove` named) |
+| POST | `/workstation/displays` | a live Work grant; control for `apply` and `match_client` | Displays |
+| POST | `/workstation/apps` | a live Work grant; control for `launch`, `transfer`, `close_window` | Apps |
+| POST | `/workstation/manage` | a live Work grant; control, and `terminal` for `open_terminal` | Manage (processes, peripherals, terminal) |
+| POST | `/workstation/browser` | a live Work control grant | Browser attach grants; the issued token is answered once |
 | GET | `/session` | paired | Session. Details need View or Launch |
 | POST | `/session/disconnect` | View or Launch, owner | Session (now `suspended`) |
 | POST | `/session/end` | Launch, owner | Session |
@@ -313,6 +323,87 @@ GuestInvites is `{"links": [{"id", "permission", "created", "expires"}], "friend
 SessionGuests is `{"policy", "default_permission", "manage", "you", "owner", "max_guests", "version", "keyboard_mouse", "guests": [{"id", "name", "permission", "streaming", "since", "expires"}], "waiting": [{"id", "name", "seconds_left"}]}`. A permission is `view`, `controller` or `controller-keyboard-mouse`; any other is 422 `invalid_value`. `you` is the caller's own guest id, `keyboard_mouse` the guest holding them (null: the owner), `version` changes with every change, and `since` and `expires` are Unix seconds. An id no longer there is 404 `not_found`. Clients poll it about every 2 s while streaming, only while the feature is listed. When the host ends a guest's stream (kick, block, expiry, the game ending), the device's `/serverinfo` `RustHostLastFailure` says why, for example "The player removed you from the game".
 
 **Couch menu (`session.couch_menu`).** `POST /session/couch-menu` with `{"open": true}` opens the menu the host draws into the caller's own live stream, and `{"open": false}` closes it ([Couch menu](configuration.md#couch-menu)). It is idempotent and answers `{"open"}`, whether the menu is open now. The body takes no other field. Without a live stream of its own the caller gets 409 `no_session`; a stream that can't show the menu (the menu off for it, a stream too small, or its control stream not connected yet) gets 503 `temporarily_unavailable` with the reason. The feature is listed only to a device with View or Launch whose `couch_menu` setting, the host's or its own, is on.
+
+## Workstation workspaces
+
+**Development only.** The default host has no registered Work provider. The feature stays absent and ordinary gaming grants cannot authorize a request. See the [release criteria](designs/32-workstation-mode.md) and [shared types](../client/protocol/native-api/src/workstation_workspaces.rs).
+
+Use paired HTTPS and a fresh `workstation.workspaces.v1` listing. Send `POST /api/native/v1/workstation/workspaces` with at most 16 KiB of JSON. The device comes from the TLS certificate. The control attachment, current generation, certificate, live View permission, explicit Work control grant and provider evidence must still match. WAN use also needs the Work internet grant. A device requiring local approval needs the exact confirmed attachment. Neither a saved preference nor an earlier approval can satisfy that check. The host checks authority again before committing a change and returning private layouts. Second screens and spectators have no catalog access. Keep attachment tokens out of URLs, logs and durable client storage.
+
+A list request and the corresponding empty reply look like this.
+
+```json
+{"attachment":"opaque-attachment","generation":2,"request_id":3,"operation":{"op":"list"}}
+```
+
+```json
+{"generation":2,"request_id":3,"revision":0,"entries":[]}
+```
+
+| Operation | Fields in `operation` | Effect |
+|---|---|---|
+| `list` | `op` | Read the current revision and approved entries. |
+| `save` | `op`, `expected_revision`, `workspace`, optional `id` and `layout` | Omit the ID to create. The creation revision becomes the ID. An absent layout preserves this device’s saved placements for apps still in the workspace. |
+| `delete` | `op`, `expected_revision`, `id` | Remove the shared entry and all its device layouts. Running apps remain open. |
+
+Use one in-flight request per attachment and increasing nonzero request IDs. Retry a lost mutation reply with the same request. The host recognizes the latest matching mutation. On `revision_conflict`, list again before editing. A stale attachment returns `not_session_owner`. Lost access returns `permission_required`. Discard pending writes and private cached entries when the attachment or its grant ends.
+
+Nightjar can automatically save layout changes for one workspace on this device until disconnect. Consent stays local to the current control attachment. After 750 ms without a change, Nightjar rechecks the listing and sends a normal `save` with the existing ID, application list and latest acknowledged revision. It skips unchanged layouts, incomplete placements and mismatched reopen references. A conflict or uncertain reply stops autosave and requires a refresh and fresh consent.
+
+A profile holds up to 32 entries per account and 32 device layouts per entry. A [workspace](../client/protocol/native-api/src/workspace.rs) has a name of up to 128 UTF-8 bytes, a template and up to 32 approved application IDs with optional opaque reopen references. A layout holds up to 16 displays and 32 placements. A reply exposes only the requesting device’s layout. Sync never executes a command. After a monitor change, Nightjar computes a placement plan using the remaining displays, scale and orientation. Explicit restore can request missing apps separately.
+
+## Workstation control
+
+**Development only.** The default host has no registered Work provider. The feature stays absent, and every `/workstation/*` route answers 403 `permission_required` with `Cache-Control: no-store`; ordinary gaming grants and second screens cannot authorize a request. See the [release criteria](designs/32-workstation-mode.md) and [shared types](../client/protocol/native-api/src/workstation.rs).
+
+The seven routes drive the workstation's lifetime. All are served on the paired HTTPS port with the caller's certificate; the device's Work grant is read live on every request. `status` and the session action `watch` need only a view grant. `start`, `resume`, `handoff`, `restart` and `end` need control; `disconnect` ends the caller's own visit for either role. `open_terminal` needs the separate `terminal` grant, and peripheral classes are re-checked against the grant at execution. `restart` never reboots the PC.
+
+```http
+GET /api/native/v1/workstation/status
+```
+
+```json
+{
+  "revision": 7, "generation": 2, "phase": "active", "ready": true,
+  "controller": {"role": "control", "device": "Laptop", "since_unix_ms": 1792303200000},
+  "viewers": [{"role": "viewer", "device": "Tablet", "since_unix_ms": 1792303212000}],
+  "caller": {"role": "control", "wan": false, "control": true, "terminal": true,
+             "clipboard_read": true, "clipboard_write": false, "files_read": true,
+             "files_write": false, "notifications": true, "approval_required": false,
+             "peripherals": ["playback", "microphone"]},
+  "displays": 2, "apps": 3, "peripherals_attached": 2,
+  "telemetry": {"video_rate_millihz": 60000, "bitrate_kbps": 45000, "sample_age_ms": 120}
+}
+```
+
+`phase` is `active`, `detached`, `blocked` or `ended`; `ready` means a verified workstation can admit. Members carry the paired device name and role, never account or session details. `caller` is this device's effective grant; `telemetry` is present only while a workstation runs. Every answer is `application/json; charset=utf-8` with `Cache-Control: no-store`.
+
+**Session.** Every POST is at most 16 KiB of strict JSON: unknown fields fail with 400 `invalid_request`, and oversize bodies with 413 `too_large`.
+
+```http
+POST /api/native/v1/workstation/session
+{ "attachment": "", "generation": 1, "request_id": 1,
+  "expected_generation": 0, "expected_revision": 0,
+  "action": {"action": "start"} }
+```
+
+The action is `start`, `resume`, `watch`, `handoff`, `disconnect`, `restart` or `end`. `start`, `resume` and `watch` create the attachment and send none; the other actions must name the live attachment token they act on. `restart` and `end` demand explicit `confirm_restart`/`confirm_end` flags: without one the answer is a refusal, never the action. Every action carries the `expected_generation` and `expected_revision` the caller last read from `status`; a mismatch is refused with `revision_conflict` so a stale screen can never sign out a workstation. `request_id` is increasing and nonzero, one in flight per attachment; a verbatim retry of a lost reply replays the same answer, and the same id with a different request is 400 `invalid_request`.
+
+The reply is a ticket or a structured refusal, never a bare error:
+
+```json
+{"result": "ticket", "request_id": 1,
+ "ticket": {"attachment_token": "opaque", "generation": 2, "role": "control",
+            "scope": "e3f9c2a1b6d548e0", "work_alpn": "rubylight-work/1", "work_port": 47991}}
+{"result": "refused", "request_id": 1, "reason": "confirm_required",
+ "message": "Confirm that you want to end the workstation. Unsaved work may be lost."}
+```
+
+Refusal reasons: `not_active`, `already_attached`, `stale_attachment`, `not_permitted`, `wan_not_granted`, `revision_conflict`, `confirm_required`, `approval_required`, `invalid_request`; an unknown one reads as unknown. The attachment token is opaque, answered once and never logged or cached.
+
+**Viewers, displays, apps, manage, browser.** Each takes an `operation` object tagged `op` and answers the full state of that section (with the echoed `generation` and `request_id`), or a structured `ErrorBody` on refusal (403 `permission_required` without the grant, 409 `no_session` without a running workstation, 409 `revision_conflict` on a stale display apply). `viewers` is `list`, `invite` (a paired device, by the host's opaque Work key) and `remove` of exactly one visit id. `displays` is `get`, `apply` of the whole canonical display list (validated for bounds, scale, orientation, overlap and exactly one primary) and `match_client` with the client panel's size, refresh and HDR preference. `apps` is `list`, `launch`, `transfer` between presentations and `close_window`, all by the opaque catalog app ids the workspaces sync exposes; no titles or paths travel. `manage` is `list_processes`, `terminate_process` (PID plus its start time, so a recycled PID is never terminated by mistake), `list_peripherals`, `attach_peripheral`, `detach_peripheral` and `open_terminal`; process summaries carry no names. `browser` is `issue` of an expiring browser attach grant (60 seconds to one week; the token is answered exactly once, like a guest invite) and `revoke` by token; these grants are distinct from `/play` and `/guest` and never launch a game or take a guest seat.
+
+The host checks the caller's grant again at execution, even after authorizing a request. Lost access, a handoff or an isolation failure answers `permission_required` or `not_session_owner` on the next call, and Nightjar discards pending writes and cached state when the attachment or its grant ends.
 
 ## Radeon state and writes
 

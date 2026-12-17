@@ -154,7 +154,7 @@ pub const REMOVED_KEYS: &[&str] = &[
     "dd_mode_remapping",
 ];
 
-/// Prefixes of removed Quick Sync and software encoders.
+/// Prefixes of retired FFmpeg-only Quick Sync and software encoder knobs.
 pub const REMOVED_PREFIXES: &[&str] = &["qsv_", "sw_"];
 
 /// Settings folded into another setting.

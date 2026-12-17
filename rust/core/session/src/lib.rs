@@ -67,3 +67,4 @@ pub mod version;
 pub mod wake;
 pub mod webhook;
 pub mod webrtc;
+pub mod workstation;

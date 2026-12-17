@@ -293,7 +293,7 @@ fn the_presets_reach_the_nvenc_tuning() {
         );
         assert_eq!(reference.preset, 1);
         assert_eq!(reference.split, 0);
-        assert_eq!(reference.rate_control, tuning("").rate_control);
+        assert_eq!(reference.multipass, tuning("").multipass);
         // An explicit preset still wins.
         let explicit = tuning("stream_preset = reference\nnvenc_preset = 4");
         assert_eq!(explicit.vbv(stream.bitrate_kbps, 60_000), one_frame * 5 + 3);

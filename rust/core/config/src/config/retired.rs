@@ -38,18 +38,21 @@ pub struct RetiredSetting {
 pub const DEVICE_OVERRIDES_SETTING: &str = "device-overrides";
 /// The app's general overrides, in the app and in a device override block.
 pub const DEVICE_OVERRIDES_CONFIG: &str = "config-overrides";
-/// The setting earlier builds chose the background mode with.
+/// Host-wide selection of the background game provider.
 pub const BACKGROUND_MODE_KEY: &str = "background_mode";
 
-/// An `encoder` value naming an encoder this host does not have: Quick
-/// Sync, software, Media Foundation or anything else. The configuration
-/// replaces it with automatic selection.
+/// An `encoder` value naming an encoder this host does not have: software,
+/// Media Foundation or anything else. The configuration replaces it with
+/// automatic selection. Quick Sync is a native encoder again, under its
+/// canonical `qsv` name or the earlier `quicksync` spelling.
 pub fn retired_encoder(name: &str) -> bool {
     !matches!(
         name,
         "" | "auto"
             | "amf"
             | "nvenc"
+            | "qsv"
+            | "quicksync"
             | "pyrowave"
             | "amdvce"
             | "amdvce_experimental"
@@ -79,7 +82,9 @@ pub fn retired_frame_generation(value: &str) -> bool {
 /// Whether `value` is a background mode an earlier build wrote (trimmed,
 /// any case).
 pub fn retired_background_mode(value: &str) -> bool {
-    ["auto", "child_session", "virtual_display"]
+    // Older versions automatically saved "nucleus" when migrating the
+    // other three values. Only "coop_helper" records an explicit choice.
+    ["auto", "child_session", "virtual_display", "nucleus"]
         .contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
@@ -88,7 +93,7 @@ pub const RETIRED_SETTINGS: &[RetiredSetting] = &[
         key: "encoder",
         retired: retired_encoder,
         current: "auto",
-        reason: "this host encodes H.264, HEVC and AV1 with AMF or NVENC only",
+        reason: "this host encodes with AMD AMF, NVIDIA NVENC or Intel Quick Sync only",
     },
     RetiredSetting {
         key: "frame-generation-mode",
@@ -105,8 +110,8 @@ pub const RETIRED_SETTINGS: &[RetiredSetting] = &[
     RetiredSetting {
         key: BACKGROUND_MODE_KEY,
         retired: retired_background_mode,
-        current: "nucleus",
-        reason: "Windows child sessions were removed: Windows signs a Microsoft account that uses only Windows Hello into one only with a password; the co-op helper is the background mode",
+        current: "workstation",
+        reason: "background games now use an isolated Windows session by default. Choose Co-op helper in Background game mode to use the helper",
     },
 ];
 

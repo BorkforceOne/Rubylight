@@ -135,9 +135,11 @@ python3 tools/dev.py check --local --paths rust/core/session/src/library client/
 
 `--paths` replaces change detection. A directory includes tracked files and new files that Git does not ignore. You can also name a deleted file. Add `--dry-run` to see which crates get tests and which dependants get a compile check. Local host formatting covers the crates selected for testing. The full pre-push check still checks workspace formatting.
 
+On Linux, edits to Workstation policy, workspace contracts or the probe select a separate `workstation` check. Run it directly with `python3 tools/dev.py check --local --paths rust/probes/src/workstation.rs`. It runs the portable report and loopback tests in `workstation_probe` with simulated Windows sessions. The full `butterpollo-probes` package still appears under `host-windows` because other binaries require Windows.
+
 For Android, name a production class to select its tests or name a test file to run that class directly. For example, `python3 tools/dev.py check --local --paths client/app/src/main/java/com/limelight/AppView.java` selects AppView tests. Planning a folder reads each candidate test source at most once.
 
-Local Android checks keep generated classes, test results and lint reports under the locked Gradle target. Look for `-PrubylightAppBuildDir` in the app log to find the directory (normally `gradle-rust/app` in the target pool). Android Studio, CI and standalone Gradle builds still use `client/app/build`.
+Local Android checks keep generated classes, test results and lint reports in a separate directory for each checkout under the locked Gradle target. This keeps tests from another worktree out of the run. Look for `-PrubylightAppBuildDir` in the app log to find the directory (normally `gradle-rust/app-<checkout hash>` in the target pool). Android Studio, CI and standalone Gradle builds still use `client/app/build`.
 
 To measure library changes, run the two release benchmarks separately on an idle machine. Each reports the median of 11 runs and checks the result. The host imports 1,500 ROMs using one emulator. Nightjar merges 5,000 games and hides 500 of them. Both use synthetic, in-memory libraries, so the timings exclude disk scans, network requests and rendering.
 

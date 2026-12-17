@@ -1,4 +1,6 @@
 //! Reviewed NVENC driver versions and bounded reference recovery.
+//! The retired VBR policy followed Foundation Sunshine
+//! (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/nvenc_base.cpp).
 use crate::rtsp::Negotiated;
 use anyhow::Result;
 use butterpollo_config::config::Config;
@@ -238,41 +240,6 @@ pub fn focus_deltas(
     Ok(())
 }
 
-/// How NVENC spends bits: a constant bitrate, or a variable one up to
-/// `peak_percent` of the stream's rate (150 unless `nvenc_peak_bitrate_ratio`
-/// says otherwise) that aims at `target_quality` (0: the driver picks). The VBR
-/// choice and its 1.5 times default follow Foundation Sunshine
-/// (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/nvenc_base.cpp).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RateControl {
-    Cbr,
-    Vbr {
-        target_quality: u8,
-        peak_percent: u16,
-    },
-}
-/// The VBR peak over the stream's bitrate when `nvenc_peak_bitrate_ratio` is unset.
-pub const VBR_PEAK_PERCENT: u16 = 150;
-/// The peaks `nvenc_peak_bitrate_ratio` offers, as multiples of the stream's bitrate.
-pub const VBR_PEAKS: [(&str, u16); 5] = [
-    ("1", 100),
-    ("1.25", 125),
-    ("1.5", 150),
-    ("2", 200),
-    ("3", 300),
-];
-impl RateControl {
-    /// The peak a VBR stream may reach over its average, in bits per second.
-    pub fn max_bitrate(self, average: u32) -> u32 {
-        match self {
-            Self::Cbr => average,
-            Self::Vbr { peak_percent, .. } => {
-                (u64::from(average) * u64::from(peak_percent) / 100).min(u64::from(u32::MAX)) as u32
-            }
-        }
-    }
-}
-
 /// Whether NVENC AV1 can accept 8-bit `NV12` input and perform hardware 8->10-bit
 /// upconversion internally (`nvEncodeAPI.h:2116-2119`: "HW will do the bitdepth
 /// conversion internally from inputBitDepth -> outputBitDepth if bit depths differ.
@@ -388,7 +355,6 @@ pub struct Tuning {
     /// `nvenc_split_encode = driver_decides`: pure implicit split, without the
     /// budget forcing `auto` applies.
     pub split_driver_decides: bool,
-    pub rate_control: RateControl,
     /// Lower `preset` when its estimated encode time misses the frame budget
     /// ([`frame_budget`]).
     pub frame_budget_guard: bool,
@@ -433,7 +399,6 @@ impl Tuning {
             filler: false,
             split,
             split_driver_decides: false,
-            rate_control: RateControl::Cbr,
             frame_budget_guard: true,
             slice_blocks: crate::encoder_policy::slice_delivery(stream),
             qp_map: false,

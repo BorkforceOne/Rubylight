@@ -2,15 +2,15 @@
 
 [Rubylight](../README.md) · [Download](https://github.com/RamazanKara/Rubylight/releases/latest) · [Release notes](../rust/RELEASE_NOTES.md) · [Nightjar docs](../client/docs/index.md)
 
-Rubylight streams games from a Windows 10 or 11 PC to Moonlight-compatible devices: phones, tablets, TVs, handhelds, other PCs and browsers. It is built for AMD Radeon GPUs with a working AMF encoder and NVIDIA GPUs with NVENC. PCs with only Intel graphics use [Rubylight 2.6.x](https://github.com/RamazanKara/Rubylight/releases/tag/v2.6.0).
+Install Rubylight on the Windows PC that runs your games. Use [Nightjar](../client/docs/index.md), Moonlight or a browser on the device you play from. The host supports AMD AMF and NVIDIA NVENC. Intel Quick Sync is experimental in development builds. Check the [hardware matrix](hardware-matrix.md) for platform coverage.
 
-Find your task below. Each guide starts with what to do and links to the [configuration reference](configuration.md) for every setting it names.
+Use the task lists below to find a guide or search the [configuration reference](configuration.md) for an individual setting.
 
 <a id="start-here"></a>
 
 ## Get started
 
-**First stream:** [install the host](getting-started.md#install-or-run-portable), [open the console](getting-started.md#open-the-console), [pair a device](getting-started.md#pair-a-device-and-start-desktop), then start **Desktop** at 1080p60 in SDR. Already running another host? Read [Coming from another host](getting-started.md#coming-from-another-host) first.
+For a first stream, [install the host](getting-started.md#install-or-run-portable), [open the console](getting-started.md#open-the-console) and [pair a device](getting-started.md#pair-a-device-and-start-desktop). Start **Desktop** at 1080p60 in SDR. Already running another host? Read [Coming from another host](getting-started.md#coming-from-another-host) first.
 
 | I want to | Read |
 | --- | --- |
@@ -22,11 +22,12 @@ Find your task below. Each guide starts with what to do and links to the [config
 
 ## Everyday use
 
-The console, the game library, your devices and the PC's power. Start with the [everyday use guide](everyday-use.md).
+Start with the [everyday use guide](everyday-use.md). **Home** shows live stream health. Open **Stream details** for graphs and timing.
 
 | I want to | Read |
 | --- | --- |
 | Find my way around the console | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
+| Review Work availability and separate device permissions | [Workstations](everyday-use.md#workstations) · Work streaming is unavailable in this build. |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
 | Sync per-game profiles, library metadata and covers across Nightjar devices | [Games and apps](everyday-use.md#games-and-apps) · [Host Hub Sync](native-api.md#host-hub-sync-hubsync) |
 | Leave a game running, end a stream or close the game | [Start, leave and end a game](everyday-use.md#start-leave-and-end-a-game) · [Session actions](configuration.md#session-actions) |
@@ -63,7 +64,7 @@ Friends on their own devices or in a browser, split-screen co-op, and playing wh
 | Let a friend's paired device join the game I am playing | [Guests from other devices](multiclient.md) |
 | Invite a friend who has no app, through a link | [Guests in the browser](browser-guests.md) |
 | Give every player their own picture in a split-screen game | [Co-op with Nucleus Co-op](nucleus-coop.md) |
-| Play while someone else uses the PC | [Background streams](nucleus-coop.md#background-streams) · [Background streaming](configuration.md#background-streaming) |
+| Choose the co-op helper for a supported background game | [Background streams](nucleus-coop.md#background-streams) · [Background streaming](configuration.md#background-streaming) |
 | Stream to a browser or a Samsung TV, or play from a TV browser | [WebRTC server](webrtc.md) · [Play in a TV browser](webrtc.md#play-in-a-tv-browser) |
 | Mix game and party voice volume, duck game sound or mirror sound to PC speakers | [Couch Party Audio](play-together.md#couch-party-audio) · [Couch Party Audio API](native-api.md#couch-party-audio-audioparty) |
 | Move my game to another of my devices, or stream a second screen | [Your own devices](play-together.md#your-own-devices) · [Displays](features.md#displays) |
@@ -125,6 +126,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | --- | --- |
 | [Configuration](configuration.md) | Every feature's settings by topic, then every setting in the console with its configuration key and default. |
 | [Features](features.md) | Everything Rubylight does, by area, with a link to where each is set up. |
+| [Intel Quick Sync](quick-sync.md) | GPU selection, codec probing and Windows verification. |
 | [NVENC](nvenc.md) | The NVIDIA encoder, feature by feature next to AMF. |
 | [Privacy](privacy.md) | Every connection the host makes, what it sends, and how to turn it off. |
 | [Performance](performance.md) | Measured results with their conditions, what each metric means, and how to measure your own setup. |

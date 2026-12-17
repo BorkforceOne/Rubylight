@@ -367,12 +367,24 @@ fn stream_preset_saves_only_a_preset_name_and_clears_with_null() {
 }
 
 #[test]
-fn background_mode_saves_only_nucleus_and_earlier_modes_become_it() {
+fn background_mode_saves_explicit_helper_and_migrates_retired_modes_to_workstation() {
     let mut config = Config::default();
-    // A client or an old console sending an earlier mode saves nucleus.
-    for value in ["auto", "child_session", "virtual_display", "nucleus", ""] {
+    // A retired selection never opts the owner into the helper.
+    for value in [
+        "auto",
+        "child_session",
+        "virtual_display",
+        "workstation",
+        "nucleus",
+        "coop_helper",
+        "",
+    ] {
         change(&mut config, "background_mode", value).unwrap();
-        let saved = if value.is_empty() { "" } else { "nucleus" };
+        let saved = if matches!(value, "" | "coop_helper") {
+            value
+        } else {
+            "workstation"
+        };
         assert_eq!(config.get("background_mode", ""), saved, "{value}");
     }
     let error = format!(
@@ -380,9 +392,7 @@ fn background_mode_saves_only_nucleus_and_earlier_modes_become_it() {
         change(&mut config, "background_mode", "rdp").unwrap_err()
     );
     assert!(
-        error.contains(
-            "background_mode = rdp is not a mode: the co-op helper is the only background mode (nucleus)"
-        ),
+        error.contains("background_mode = rdp is not a mode"),
         "{error}"
     );
     assert_eq!(config.get("background_mode", ""), "");

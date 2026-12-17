@@ -186,6 +186,8 @@ pub struct Session<P = (), A = ()> {
     pub launch: Launch<P, A>,
     pub config: Negotiated,
     pub stop: AtomicBool,
+    /// Reopening a window must never reset the encrypted game packet counter.
+    pub(crate) game_video_claimed: AtomicBool,
     /// Set before `stop` when the stream ends on an error, so the client is
     /// told it failed rather than that the host closed it.
     pub failed: AtomicBool,
@@ -450,6 +452,7 @@ impl<P, A> Session<P, A> {
             launch,
             config,
             stop: AtomicBool::new(false),
+            game_video_claimed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             encoder_failed: AtomicBool::new(false),
             failure: std::sync::Mutex::new(None),

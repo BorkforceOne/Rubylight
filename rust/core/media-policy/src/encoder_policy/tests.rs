@@ -154,13 +154,47 @@ fn only_an_automatic_cap_in_frame_mode_is_scaled() {
 }
 
 #[test]
-fn the_probe_accepts_amf_nvenc_and_auto_and_rejects_any_other_encoder() {
+fn the_probe_accepts_amf_nvenc_qsv_and_auto_and_rejects_any_other_encoder() {
     assert!(super::probe_option("amf").is_ok());
     assert!(super::probe_option("nvenc").is_ok());
+    assert!(super::probe_option("qsv").is_ok());
     assert!(super::probe_option("auto").is_ok());
-    for other in ["qsv", "software", "amdvce", ""] {
+    for other in ["software", "amdvce", "quicksync", ""] {
         let error = super::probe_option(other).unwrap_err().to_string();
-        assert!(error.contains("AMF or NVENC"), "{other}: {error}");
+        assert!(error.contains("AMF, NVENC or QSV"), "{other}: {error}");
+    }
+}
+
+#[test]
+fn quick_sync_offers_only_hdr_formats_it_can_write() {
+    use rubylight_protocol::hdr;
+    for backend in ["qsv", "", "amf", "nvenc"] {
+        let dv = writes_dolby_vision(backend);
+        assert_eq!(dv, matches!(backend, "nvenc" | "amf"));
+        let offer = crate::extensions::hdr_offer(0x200 | 0x2_0000, true, dv);
+        assert_eq!(offer & hdr::DOLBY_VISION != 0, dv);
+        for hdr_format in [hdr::PQ, hdr::HLG, hdr::DV_81, hdr::DV_84, hdr::DV_101] {
+            let stream = Negotiated {
+                hdr_format,
+                ..Default::default()
+            };
+            assert_eq!(check_hdr(backend, &stream).is_ok(), offer & hdr_format != 0);
+        }
+    }
+}
+
+#[test]
+fn quoted_settings_preserve_the_requested_vendor_after_config_parsing() {
+    for (name, vendor, backend, other) in [
+        ("qsv", 0x8086, "qsv", 0x1002),
+        ("quicksync", 0x8086, "qsv", 0x10de),
+        ("nvenc", 0x10de, "nvenc", 0x8086),
+        ("amf", 0x1002, "amf", 0x8086),
+    ] {
+        let config = Config::parse(&format!("encoder = \"{name}\"\n")).unwrap();
+        let raw = config.get("encoder", "auto");
+        assert_eq!(super::backend(raw, vendor, "selected").unwrap(), backend);
+        assert!(super::backend(raw, other, "mismatched").is_err());
     }
 }
 
@@ -172,6 +206,9 @@ fn automatic_encodes_with_the_gpus_own_encoder_and_a_mismatch_is_refused() {
     for setting in ["", "auto", "nvenc", "nvenc_legacy"] {
         assert_eq!(super::backend(setting, 0x10de, "GeForce").unwrap(), "nvenc");
     }
+    for setting in ["", "auto", "qsv", "quicksync"] {
+        assert_eq!(super::backend(setting, 0x8086, "Intel Arc").unwrap(), "qsv");
+    }
     let amd = super::backend("nvenc", 0x1002, "AMD Radeon RX 7900 XT")
         .unwrap_err()
         .to_string();
@@ -181,6 +218,13 @@ fn automatic_encodes_with_the_gpus_own_encoder_and_a_mismatch_is_refused() {
         "{amd}"
     );
     assert!(amd.contains("Set the encoder to Automatic"), "{amd}");
+    let amd_qsv = super::backend("qsv", 0x1002, "AMD Radeon RX 7900 XT")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        amd_qsv.contains("asks for Intel Quick Sync") && amd_qsv.contains("encodes with AMD AMF"),
+        "{amd_qsv}"
+    );
     let nvidia = super::backend("amf", 0x10de, "NVIDIA GeForce RTX 4070")
         .unwrap_err()
         .to_string();
@@ -188,10 +232,37 @@ fn automatic_encodes_with_the_gpus_own_encoder_and_a_mismatch_is_refused() {
         nvidia.contains("NVIDIA GeForce RTX 4070 encodes with NVIDIA NVENC"),
         "{nvidia}"
     );
-    let intel = super::backend("auto", 0x8086, "Intel Arc A770")
+    let nvidia_qsv = super::backend("qsv", 0x10de, "NVIDIA GeForce RTX 4070")
         .unwrap_err()
         .to_string();
-    assert!(intel.contains("neither an AMD nor an NVIDIA"), "{intel}");
+    assert!(
+        nvidia_qsv.contains("asks for Intel Quick Sync")
+            && nvidia_qsv.contains("NVIDIA GeForce RTX 4070 encodes with NVIDIA NVENC"),
+        "{nvidia_qsv}"
+    );
+    let intel = super::backend("nvenc", 0x8086, "Intel Arc A770")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        intel.contains("asks for NVIDIA NVENC")
+            && intel.contains("Intel Arc A770 encodes with Intel Quick Sync"),
+        "{intel}"
+    );
+    let intel_amf = super::backend("amf", 0x8086, "Intel Arc A770")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        intel_amf.contains("asks for AMD AMF")
+            && intel_amf.contains("encodes with Intel Quick Sync"),
+        "{intel_amf}"
+    );
+    let unsupported = super::backend("auto", 0x15ad, "VMware SVGA 3D")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        unsupported.contains("not an AMD, NVIDIA or Intel"),
+        "{unsupported}"
+    );
 }
 #[test]
 fn amf_default_policy_disables_preanalysis_without_setting_lookahead() {
@@ -350,7 +421,7 @@ fn amf_split_frame_hint_follows_the_engine_count() {
     }
 }
 #[test]
-fn imported_amd_and_nvidia_encoder_names_select_their_encoder_and_others_automatically() {
+fn imported_amd_nvidia_and_intel_encoder_names_select_their_encoder_and_others_automatically() {
     for name in [
         "amdvce",
         "amdvce_experimental",
@@ -367,17 +438,13 @@ fn imported_amd_and_nvidia_encoder_names_select_their_encoder_and_others_automat
         assert_eq!(canonical_name(config.get("encoder", "auto")), "nvenc");
         assert_eq!(config.get("encoder", "auto"), name);
     }
-    for name in ["", "auto"] {
+    for name in ["quicksync", "qsv"] {
+        assert_eq!(canonical_name(name), "qsv");
+    }
+    for name in ["", "auto", "qsv"] {
         assert_eq!(canonical_name(name), name);
     }
-    for unusable in [
-        "mediafoundation",
-        "unknown",
-        "pyrowave",
-        "quicksync",
-        "qsv",
-        "software",
-    ] {
+    for unusable in ["mediafoundation", "unknown", "pyrowave", "software"] {
         assert_eq!(canonical_name(unusable), "auto");
     }
 }

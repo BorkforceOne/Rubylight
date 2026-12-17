@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Everyday use](README.md#everyday-use) · [Configuration](configuration.md) · [Troubleshooting](troubleshooting.md)
 
-What you do with Rubylight once the first stream works: find your way around the console, add games, look after your devices and the PC's power, and keep the host up to date. Every setting named here is in the [configuration reference](configuration.md) with its key and default.
+Once you can stream [Desktop](getting-started.md#pair-a-device-and-start-desktop), use this guide to add games, manage devices and check a stream. The [configuration reference](configuration.md) lists each setting, key and default.
 
 ## The console
 
@@ -10,9 +10,10 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 
 | Page | What it is for |
 | --- | --- |
-| **Home** | While a device streams, the live stage at the top: what plays on which device, the stream's health in one sentence, frame rate, bitrate and host frame time over the last two minutes, and where a new picture's time goes on this PC. Below it running co-op games, guests asking to join, a paused game, the host's own warnings, and your games. |
-| **Games** | The game library: launchers, folders, your own apps, covers, and each game's own settings. |
-| **Devices** | Pairing, and each paired device's permissions and settings. |
+| **Home** | See what is running, the active device and stream health. Open **Stream details** for graphs and timing. Check warnings, paused games, co-op seats and guest requests here. |
+| **Games** | Add games from launchers or folders, manage covers and set options for individual games. |
+| **Workstations** | Review [isolation checks and separate Work permissions](#workstations). Work streaming is unavailable in this build. |
+| **Devices** | Pair a device and choose its gaming permissions and stream settings. |
 | **Settings** | The few settings most people change: **This PC**, **Picture**, **Sound & controls** and **Games**. |
 | **Advanced → All settings** | Every setting, in six tabs with search; non-essential and automatic-by-default groups start folded in place while customized groups stay expanded. **Show config keys** shows the key each guide names. |
 | **Advanced → Sessions** | What streams now and the streams that ended, with why each ended. |
@@ -21,6 +22,12 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 | **Help** | Connection help for devices, **Log analysis** of the host log, and the support bundle. |
 
 The console follows Windows' light or dark theme, or the one you choose. **Ctrl+K** (⌘K on a Mac) finds any page, game, device, setting or action, such as **Pair a device**, **Sync games now** or **Restart Rubylight**, from anywhere in the console. A setting takes effect when you select **Save changes**; a stream that is already running keeps its settings until it starts again, and a few settings say **Applies after a restart** ([Save, reconnect and restart](configuration.md#save-reconnect-and-restart)).
+
+### Check a live stream
+
+1. On **Home**, check the game and connected device. The health row shows recent readings. If it says **Waiting for PC**, wait for the next update.
+2. Select the health row to open **Stream details**. Compare frame rate, bitrate and host frame time over the last two minutes. The timing breakdown shows where the PC spent time capturing, converting, encoding and sending frames.
+3. Choose **Copy diagnostics** while the problem is happening. After the stream ends, check **Advanced → Sessions** for the device and end reason. For ongoing issues, open **Help** to review the log and create a support bundle.
 
 ## Games and apps
 
@@ -68,6 +75,18 @@ Pair a device from **Devices**, or **Pair a device** on Home or in the tray menu
 Some permissions are never part of pairing and are granted under **Devices → device → Custom permissions**: **Host control** (close games, change graphics driver settings, install a Rubylight update and manage guests), **Sleep PC**, **Restart and shut down PC**, file transfer, shared folders and USB devices. Grant them to devices you hold yourself ([Host control for a device](configuration.md#host-control-for-a-device)).
 
 Each device can also have its own stream preset, display layout, controller type and encoder overrides, and commands that run when it connects and leaves ([Settings for one app or device](configuration.md#settings-for-one-app-or-device), [Device connect and disconnect commands](configuration.md#device-connect-and-disconnect-commands)). Once your devices are paired, you can turn **Allow pairing** off so no new device can pair.
+
+## Workstations
+
+**Work streaming is unavailable in this build.** Rubylight cannot yet verify that the display, audio and input stay separate from the local desktop. The ordinary **Desktop** stream shares the current Windows session.
+
+Open **Workstations** in the main navigation to review the PC and prepare access. Pairing a device gives it no Work permissions. This also applies to the first device, **Everything** and **Host control**.
+
+1. Review **Isolation and readiness checks**. **Refresh** checks again without changing Windows settings.
+2. Under **Device access**, select **Edit access** for a paired device. Work uses your signed-in Windows account. Choose only the permissions you trust that device to use. Review internet access, local approval, input, clipboard, files and peripherals separately.
+3. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes Work permissions for all devices.
+
+A saved **Resource profile preference** does not start a session or change resource limits while Work is unavailable. For a controller-only game while someone uses the PC, see [background games with the co-op helper](nucleus-coop.md#background-streams).
 
 ## Sleep and wake
 

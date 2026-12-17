@@ -156,11 +156,6 @@ impl PartyVoiceSlot {
         Some(self.set_mic_idle())
     }
 
-    pub fn set_mic_inactive(&self) {
-        self.mic_active.store(false, Ordering::Release);
-        let _ = self.set_mic_idle();
-    }
-
     /// Appends decoded mono 48 kHz PCM samples from the microphone thread without locking.
     /// Returns `true` if `(mic_active, speaking)` transitioned so callers can broadcast an edge
     /// update off any stream audio thread.

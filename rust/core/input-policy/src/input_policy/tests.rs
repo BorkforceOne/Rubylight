@@ -604,13 +604,11 @@ fn the_steam_deck_controller_setting_falls_back_to_auto() {
     assert_eq!(policy.steam_deck, DeckPad::Auto);
 }
 #[test]
-fn the_dualsense_gain_stays_at_the_games_own_strength() {
-    assert_eq!(
-        Policy::resolve(&Config::default())
-            .unwrap()
-            .dualsense_haptics_gain,
-        100
-    );
+fn retired_dualsense_gain_does_not_change_pad_hardware() {
+    let saved = Config::parse("dualsense_haptics_gain = 2.5\n").unwrap();
+    assert!(!saved.values.contains_key("dualsense_haptics_gain"));
+    let default = Policy::resolve(&Config::default()).unwrap();
+    assert!(default.same_pad_hardware(&Policy::resolve(&saved).unwrap()));
 }
 #[test]
 fn key_repeat_delay_follows_vibepollo() {

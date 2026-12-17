@@ -99,7 +99,6 @@ fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
     assert_eq!(default.multipass, 1);
     assert_eq!(default.split, 0);
     assert!(!default.split_driver_decides);
-    assert_eq!(default.rate_control, RateControl::Cbr);
     assert!(default.spatial_aq);
     assert!(default.frame_budget_guard);
     assert!(!default.temporal_aq && !default.cavlc && !default.filler);
@@ -166,14 +165,20 @@ fn presets_and_nvenc_preset_clamp_cleanly() {
     assert!(!reference.lowest_latency);
     assert_eq!(tuning("nvenc_preset = 9\n", 1).preset, 7);
     assert_eq!(tuning("nvenc_preset = 0\n", 1).preset, 1);
-    assert_eq!(RateControl::Cbr.max_bitrate(20_000_000), 20_000_000);
-    let vbr_at = |target_quality, peak_percent| RateControl::Vbr {
-        target_quality,
-        peak_percent,
-    };
-    assert_eq!(vbr_at(0, 200).max_bitrate(20_000_000), 40_000_000);
-    assert_eq!(vbr_at(0, 150).max_bitrate(20_000_000), 30_000_000);
-    assert_eq!(vbr_at(0, 150).max_bitrate(u32::MAX), u32::MAX);
+}
+#[test]
+fn retired_rate_control_settings_are_discarded() {
+    let saved = Config::parse(
+        "nvenc_rate_control = vbr\nnvenc_target_quality = 22\nnvenc_peak_bitrate_ratio = 2\n",
+    )
+    .unwrap();
+    for key in [
+        "nvenc_rate_control",
+        "nvenc_target_quality",
+        "nvenc_peak_bitrate_ratio",
+    ] {
+        assert!(!saved.values.contains_key(key), "{key}");
+    }
 }
 #[test]
 fn slice_delivery_follows_the_amf_setting_with_a_slice_per_block() {
