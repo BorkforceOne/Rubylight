@@ -53,6 +53,15 @@ $toolchain = '+1.98.1-x86_64-pc-windows-gnu'
 function Assert-NativeExit([string]$Operation) {
     if ($LASTEXITCODE -ne 0) { throw "$Operation failed with exit code $LASTEXITCODE" }
 }
+function Assert-DriverVersion([string]$Inf, [string]$Expected) {
+    # Check the final INF before setup or signing consumes it. A kit version
+    # here can outrank the release driver on the next upgrade.
+    $versions = @(Select-String -LiteralPath $Inf -Pattern '^\s*DriverVer\s*=')
+    if ($versions.Count -ne 1 -or
+        $versions[0].Line -notmatch ('^\s*DriverVer\s*=\s*[^,]+,\s*' + [regex]::Escape($Expected) + '\s*$')) {
+        throw "Expected DriverVer $Expected in $(Split-Path -Leaf $Inf)"
+    }
+}
 function Get-PinnedArchive([string]$Url, [string]$Destination, [string]$Hash) {
     if (!(Test-Path -LiteralPath $Destination)) { Invoke-WebRequest -Uri $Url -OutFile $Destination -TimeoutSec 180 }
     if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Hash) {
@@ -414,6 +423,7 @@ try {
         $displayDriver = Join-Path $distribution 'drivers\rubylight-display'
         New-Item -ItemType Directory -Path $displayDriver -Force | Out-Null
         Copy-Item -Path (Join-Path $vdisplay 'target\package\*') -Destination $displayDriver
+        Assert-DriverVersion "$displayDriver\rubylight_vdisplay.inf" $driverVersion
         Copy-Item -LiteralPath (Join-Path $vdisplay 'install-local.ps1') -Destination $displayDriver
         Copy-Item -LiteralPath (Join-Path $DriverRoot 'sunshine\nefconc.exe') -Destination $displayDriver
         Copy-Item -LiteralPath (Join-Path $vdisplay 'LICENSE-MIT') -Destination "$distribution\licenses\rubylight-display-MIT.txt"
@@ -423,6 +433,7 @@ try {
         $gamepadDriver = Join-Path $distribution 'drivers\rubylight-gamepad'
         New-Item -ItemType Directory -Path $gamepadDriver -Force | Out-Null
         Copy-Item -Path (Join-Path $vgamepad 'target\package\*') -Destination $gamepadDriver
+        Assert-DriverVersion "$gamepadDriver\rubylight_vgamepad.inf" $driverVersion
         Copy-Item -LiteralPath (Join-Path $vgamepad 'install-local.ps1') -Destination $gamepadDriver
         Copy-Item -LiteralPath (Join-Path $DriverRoot 'sunshine\nefconc.exe') -Destination $gamepadDriver
         Copy-Item -LiteralPath (Join-Path $vgamepad 'LICENSE-MIT') -Destination "$distribution\licenses\rubylight-gamepad-MIT.txt"

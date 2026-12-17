@@ -83,6 +83,38 @@ SETUP_PATH_INPUTS = (
     'rust/windows/io/src/net_adapter.rs',
     'rust/windows/io/src/wmi.rs',
 )
+# The probes package also contains Windows-only binaries. Select just the
+# portable workstation target when its fixtures or either contract changes.
+WORKSTATION_INPUTS = (
+    'rust/probes/Cargo.toml', 'rust/probes/src/workstation.rs', 'rust/probes/src/workstation/',
+    'rust/core/session/src/session/registry.rs',
+    'rust/core/session/src/workstation.rs', 'rust/core/session/src/workstation/',
+    'rust/core/media-policy/src/workstation.rs', 'rust/core/media-policy/src/workstation/',
+    'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
+    'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
+    'rust/core/session/src/nucleus/mode.rs',
+    'rust/windows/io/src/tray.rs', 'rust/windows/io/src/tray/status.rs',
+    'rust/windows/graphics/src/capture/wgc/exact.rs',
+    'rust/windows/io/src/workstation.rs', 'rust/windows/io/src/workstation/',
+    'rust/windows/io/src/ipc/workstation.rs',
+    'rust/windows/io/src/audio_route/workstation.rs', 'rust/windows/io/src/audio_route/workstation/',
+    'rust/windows/io/src/process/spawn/workstation.rs', 'rust/windows/io/src/process/spawn/workstation/',
+    'client/protocol/client/src/work_audio.rs',
+    'client/protocol/client/src/work_input.rs',
+    'client/protocol/client/src/work_video.rs',
+    'client/protocol/client/src/work_files.rs',
+    'client/protocol/client/src/work_clipboard.rs',
+    'client/protocol/client/src/work_connection.rs',
+    'client/protocol/wire/src/work_bind.rs', 'client/protocol/wire/src/work_bind/',
+    'client/protocol/wire/src/work_audio.rs',
+    'client/protocol/wire/src/work_input.rs',
+    'client/protocol/wire/src/work_video.rs',
+    'client/protocol/wire/src/work_files.rs',
+    'client/protocol/wire/src/work_clipboard.rs', 'client/protocol/wire/src/work_clipboard/',
+    'client/protocol/native-api/src/workspace.rs', 'client/protocol/native-api/src/workstation_workspaces.rs',
+    'client/protocol/policy/src/workstation.rs', 'client/protocol/policy/src/workstation/',
+    'client/protocol/client/src/workspaces.rs', 'client/protocol/client/src/http/native_workstation_workspaces.rs',
+)
 WINDOWS_ONLY_DRIVER_DIRS = (
     'rust/drivers/rubylight-vdisplay',
     'rust/drivers/rubylight-vgamepad',
@@ -130,11 +162,14 @@ class Check:
     items: list = dataclasses.field(default_factory=list)
     skip: str = ''
     check_only: list = dataclasses.field(default_factory=list)
+    binary: str = ''
 
     def describe(self):
         if self.skip:
             return self.skip
         base = ', '.join(self.items) if self.items else 'all'
+        if self.binary:
+            return f'{base} --bin {self.binary}'
         if self.check_only:
             return f'{base} (+{len(self.check_only)} check-only)'
         return base
@@ -403,12 +438,21 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     local_tests = local and not fast
     if host_dirs:
         affected = dependants(host, host_dirs)
+        # Windows host adapters call into the session crate alongside the
+        # probe. Neither depends on the other, so include the portable
+        # integration check even when only an adapter changed.
+        workstation = not is_windows and 'rust/probes' in host and any(
+            under(path, WORKSTATION_INPUTS + HOST_WIDE) for path in cargo_paths)
+        if workstation:
+            affected.add('rust/probes')
         if interop_in_host and interop_hit:
             affected.add('tests/interop')
         windows = {d for d in affected if not is_windows and is_windows_only_host_dir(d)}
         runnable = affected - windows
         if runnable:
             checks.append(crate_check('host', 'host', host, runnable, host_dirs if local_tests else ()))
+        if workstation:
+            checks.append(Check('workstation', 'host', [host['rust/probes'][0]], binary='workstation_probe'))
         if windows:
             skipped = sorted(host[d][0] for d in windows)
             checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)))
@@ -689,13 +733,16 @@ def use_incremental(args=None, env=None):
     return bool(getattr(args, 'incremental', False) or getattr(args, 'local', False))
 
 
+def checkout_digest(root):
+    resolved = path_key(pathlib.Path(root).resolve())
+    return hashlib.sha256(resolved.encode('utf-8')).hexdigest()[:8]
+
+
 def incremental_slot_name(root, kind):
     """Stable pool slot name pinned to one checkout so other worktrees never wipe its fingerprints."""
-    resolved = path_key(pathlib.Path(root).resolve())
     slug = re.sub(r'[^A-Za-z0-9_-]+', '-', worktree_name(root)).strip('-') or 'checkout'
-    digest = hashlib.sha256(resolved.encode('utf-8')).hexdigest()[:8]
     bucket = 'client' if kind in ('client', 'interop') else 'host'
-    return f'incr-{slug[:24]}-{digest}-{bucket}'
+    return f'incr-{slug[:24]}-{checkout_digest(root)}-{bucket}'
 
 
 def stage_groups(check, root, args):
@@ -1528,13 +1575,14 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         env = host_env(target, lock_directory=lock_directory, fast=fast, incremental=incr)
         jobs = str(build_lock.cargo_jobs(lock_directory))
         p_args = [a for c in check.items for a in ('-p', c)]
+        binary = ['--bin', check.binary] if check.binary else []
         if fast:
-            cmd = ['cargo', 'check', *p_args, '--tests', '--locked', '-j', jobs,
+            cmd = ['cargo', 'check', *p_args, *(binary or ['--tests']), '--locked', '-j', jobs,
                    '--target-dir', str(target), '--message-format=json']
             return run(cmd, log, root, env, json_messages=True) == 0
-        if run(['cargo', 'fmt', *(p_args if local else []), '--', '--check'], log, root, env) != 0:
+        if run(['cargo', 'fmt', *(p_args if local or binary else []), '--', '--check'], log, root, env) != 0:
             return False
-        clippy_cmd = ['cargo', 'clippy', *p_args, '--all-targets', '--locked', '-j', jobs,
+        clippy_cmd = ['cargo', 'clippy', *p_args, *(binary or ['--all-targets']), '--locked', '-j', jobs,
                       '--target-dir', str(target), '--message-format=json', '--', '-D', 'warnings']
         if run(clippy_cmd, log, root, env, json_messages=True) != 0:
             return False
@@ -1546,17 +1594,17 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 return False
         use_nextest = has_nextest(env)
         if use_nextest:
-            test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, '--locked',
+            test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, *binary, '--locked',
                         '--build-jobs', jobs, '--target-dir', str(target)]
         else:
-            test_cmd = ['cargo', 'test', *p_args, '--locked', '-j', jobs, '--target-dir', str(target)]
+            test_cmd = ['cargo', 'test', *p_args, *binary, '--locked', '-j', jobs, '--target-dir', str(target)]
         # Only the Windows idle monitor needs compilation outside the measured interval.
         if sys.platform == 'win32' and run([*test_cmd, '--no-run'], log, root, env) != 0:
             return False
         mark = start_user_idle(root, env)
         try:
             ok = run(test_cmd, log, root, env) == 0
-            if ok and use_nextest and not local:
+            if ok and use_nextest and not local and not binary:
                 doc_crates = doctest_crates(root, '.', check.items)
                 if doc_crates:
                     doc_args = [a for c in doc_crates for a in ('-p', c)]
@@ -1618,9 +1666,11 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         before = os.environ.get('TEMP'), os.environ.get('TMP')
         env = gradle_env(fast=fast, lock_directory=lock_directory, target=target)
         normalized = env.get('TEMP') if os.name == 'nt' and env.get('TEMP') and (env.get('TEMP'), env.get('TMP')) != before else None
-        # The Gradle stage holds the target lock through tests and lint. Keep generated
-        # app classes and reports there too, without redirecting CI or standalone builds.
-        app_dir = pathlib.Path(target).resolve() / 'app' if local and target and not env.get('CI') else None
+        # Javac tracks incremental changes per checkout. A shared classes directory
+        # can retain tests that only exist in the previous checkout, even under a lock.
+        app_dir = None
+        if local and target and not env.get('CI'):
+            app_dir = pathlib.Path(target).resolve() / f'app-{checkout_digest(root)}'
         list_path = None
         try:
             try:

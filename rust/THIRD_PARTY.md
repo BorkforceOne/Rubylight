@@ -126,6 +126,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Intel Video Processing Library
+
+The Quick Sync bindings use [Intel's VPL headers](https://github.com/intel/libvpl) in `rust/windows/abi/include/vpl`, Copyright (c) 2020 Intel Corporation. See the [MIT license](../third-party/licenses/libvpl-LICENSE.txt). The Intel graphics runtime is supplied separately.
+
+## Annex
+
+The Windows child desktop in `rust/windows/io/src/workstation/desktop.rs`, shared with `rust/probes/src/workstation/connect.rs`, adapts Rubylight's earlier ActiveX viewer from [Annex](https://github.com/mattxslv/annex), Copyright (c) 2026 mattxslv, with [ocr1n's launcher rework](https://github.com/mattxslv/annex/pull/2). See the [MIT license](../third-party/licenses/annex-LICENSE.txt).
+
 ## mac-precision-touchpad
 
 The virtual precision touchpad (`PrecisionTouchpad` in `rust/core/input-policy/src/virtual_hid/touchpad.rs` and `PTP_CERTIFICATION_BLOB` in `rust/core/input-policy/src/virtual_hid/descriptors.rs`) follows the report layout and the certification feature report of imbushuo's [mac-precision-touchpad](https://github.com/imbushuo/mac-precision-touchpad) SPI driver (`AmtPtpDeviceSpiKm/Hid.h`), whose SPI part is under the MIT License (the project's USB drivers are GPL-2.0 and nothing is taken from them). The full text is in `third-party/licenses/mac-precision-touchpad-LICENSE.txt`.

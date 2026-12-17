@@ -103,9 +103,12 @@ class Plan(unittest.TestCase):
             'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-desktop-usb',
             'nightjar-policy', 'nightjar-webos',
         ])
-        self.assertNotIn('host', planned)
+        # The Workstation loopback test uses Nightjar policy in the probes
+        # crate. No other host crate besides the interop suite needs to run.
+        self.assertEqual(planned['host'].items, ['butterpollo-probes', 'rubylight-interop'])
         planned, _ = checks('client/protocol/desktop/src/main.rs')
         self.assertEqual(planned['client-protocol'].items, ['nightjar-desktop'])
+        self.assertNotIn('host', planned)
 
     def test_client_lock_file_checks_the_default_members(self):
         planned, _ = checks('client/protocol/Cargo.lock')
@@ -576,10 +579,13 @@ class EnvironmentAndNextest(unittest.TestCase):
                 self.assertIn('--max-workers=4', local_cmd)
                 self.assertIn('-PunitTestForks=6', local_cmd)
         with mock.patch.dict(os.environ, {'CI': 'true'}):
+            os.environ.pop('RUBYLIGHT_GRADLE_TEST_FORKS', None)
             ci_cmd = dev.gradle_command(ROOT, [])
             self.assertIn('--no-daemon', ci_cmd)
             self.assertIn('--max-workers=2', ci_cmd)
             self.assertFalse(any(a.startswith('-PunitTestForks=') for a in ci_cmd))
+            os.environ['RUBYLIGHT_GRADLE_TEST_FORKS'] = '3'
+            self.assertIn('-PunitTestForks=3', dev.gradle_command(ROOT, []))
         with mock.patch.dict(os.environ, {'RUBYLIGHT_GRADLE_NO_DAEMON': '1'}):
             self.assertIn('--no-daemon', dev.gradle_command(ROOT, []))
 
@@ -1024,13 +1030,13 @@ class Execution(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dev.gradle_command(ROOT, few)
 
-    def test_only_local_gradle_checks_share_the_locked_output_folder(self):
+    def test_only_local_gradle_checks_redirect_output_to_the_locked_target(self):
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(dev, '_ensure_gradle_daemon', return_value=True), \
                 mock.patch.object(dev, 'run', return_value=0) as run:
             root = pathlib.Path(directory).resolve()
             target = root / 'pool with spaces' / 'gradle-rust'
-            arg = f'-PrubylightAppBuildDir={target / "app"}'
+            arg = f'-PrubylightAppBuildDir={target / ("app-" + dev.checkout_digest(ROOT))}'
             for local, ci, expected in [(True, False, True), (False, False, False), (True, True, False)]:
                 for items in ([], ['example.OneTest'], [f'example.LongAppName{i}Test' for i in range(600)]):
                     with self.subTest(local=local, ci=ci, count=len(items)), \
@@ -1043,6 +1049,27 @@ class Execution(unittest.TestCase):
                         self.assertEqual(dev.GRADLE_LINT_TASK in command, not items)
                         self.assertEqual(any(a.startswith('-PrubylightTestList=') for a in command),
                                          len(items) == 600)
+
+    def test_gradle_classes_cannot_leak_between_worktrees_with_the_same_name(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(dev, 'gradle_env', return_value={}), \
+                mock.patch.object(dev, '_ensure_gradle_daemon', return_value=True), \
+                mock.patch.object(dev, 'run', return_value=0) as run:
+            base = pathlib.Path(directory).resolve()
+            target = base / 'gradle-rust'
+
+            def output(checkout):
+                dev.execute(dev.Check('app', 'gradle', []), checkout, base / 'check.log', target, local=True)
+                command = run.call_args.args[0]
+                arg = next(a for a in command if a.startswith('-PrubylightAppBuildDir='))
+                return pathlib.Path(arg.split('=', 1)[1])
+
+            first = base / 'one' / 'client-source'
+            other = base / 'two' / 'client-source'
+            original = output(first)
+            self.assertEqual(original.parent, target)
+            self.assertNotEqual(original, output(other))
+            self.assertEqual(original, output(first))
 
     def test_long_app_class_list_writes_temp_list_and_cleans_up_on_success_and_failure(self):
         many = [f'com.limelight.binding.video.MediaCodecSomethingLongerTest{i}' for i in range(170)]
@@ -1353,6 +1380,139 @@ class HandRunCargo(unittest.TestCase):
 
 
 class LinuxTier0(unittest.TestCase):
+    def test_workstation_loopback_is_portable_without_building_other_probes(self):
+        for path in ('rust/probes/src/workstation/action_watch.rs',
+                     'rust/probes/src/workstation/connect.rs',
+                     'rust/probes/src/workstation/link.rs',
+                     'rust/probes/src/workstation/observer.rs',
+                     'rust/probes/src/workstation/assess.rs',
+                     'rust/probes/src/workstation/assess/action_tests.rs',
+                     'rust/probes/src/workstation/compare.rs',
+                     'rust/probes/src/workstation/round_trip/desktop.rs',
+                     'rust/probes/src/workstation/round_trip/handoff.rs',
+                     'rust/probes/src/workstation/round_trip/handoff/activity.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/video/handoff.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/video/audience.rs',
+                     'rust/core/session/src/session/registry.rs',
+                     'rust/core/session/src/workstation/provider/approval.rs',
+                     'rust/core/session/src/workstation/access/activity.rs',
+                     'rust/core/session/src/workstation/access/interrupt.rs',
+                     'rust/host/stream/src/workstation/local.rs',
+                     'rust/host/stream/src/workstation/games.rs',
+                     'rust/host/stream/src/runtime.rs',
+                     'rust/host/stream/src/nvhttp/launch.rs',
+                     'rust/core/session/src/nucleus/mode.rs',
+                     'rust/windows/io/src/tray.rs',
+                     'rust/windows/io/src/tray/status.rs',
+                     'rust/core/session/src/workstation/provider/approval/text.rs',
+                     'rust/core/session/src/workstation/provider/tests/consent.rs',
+                     'rust/windows/io/src/workstation/approval.rs',
+                     'rust/windows/io/src/workstation/approval/console.rs',
+                     'rust/core/session/src/workstation/provider/audience.rs',
+                     'rust/core/session/src/workstation/provider/tests/handoff.rs',
+                     'rust/probes/src/workstation/round_trip/binding.rs',
+                     'rust/probes/src/workstation/round_trip/binding/socket.rs',
+                     'rust/probes/src/workstation/round_trip/binding/duplex.rs',
+                     'rust/probes/src/workstation/round_trip/binding/tls.rs',
+                     'rust/probes/src/workstation/round_trip/media_process.rs',
+                     'rust/probes/src/workstation/round_trip/audio.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/input.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/video.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/pacing.rs',
+                     'rust/probes/src/workstation/round_trip/clipboard.rs',
+                     'rust/probes/src/workstation/round_trip/files.rs',
+                     'rust/core/session/src/workstation/transfer/service.rs',
+                     'rust/core/session/src/workstation/transfer/storage.rs',
+                     'client/protocol/policy/src/workstation/files.rs',
+                     'rust/core/session/src/workstation/provider/audio.rs',
+                     'rust/core/session/src/workstation/presentation/feed/input.rs',
+                     'rust/core/session/src/workstation/presentation/feed/pacing.rs',
+                     'rust/core/session/src/workstation/presentation/feed/video.rs',
+                     'rust/core/session/src/workstation/provider/clipboard.rs',
+                     'rust/windows/io/src/workstation.rs',
+                     'rust/windows/io/src/workstation/desktop.rs',
+                     'rust/windows/io/src/workstation/clipboard.rs',
+                     'client/protocol/client/src/work_audio.rs',
+                     'client/protocol/client/src/work_input.rs',
+                     'client/protocol/client/src/work_video.rs',
+                     'client/protocol/client/src/work_files.rs',
+                     'client/protocol/client/src/work_clipboard.rs',
+                     'client/protocol/client/src/work_connection.rs',
+                     'rust/core/session/src/workstation/connection.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/video/channels.rs',
+                     'rust/probes/src/workstation/round_trip/media_process/video/channels/interleaved.rs',
+                     'client/protocol/wire/src/work_bind.rs',
+                     'client/protocol/wire/src/work_bind/stop.rs',
+                     'client/protocol/wire/src/work_bind/transport.rs',
+                     'client/protocol/wire/src/work_bind/transport/clipboard.rs',
+                     'client/protocol/wire/src/work_bind/framing.rs',
+                     'client/protocol/wire/src/work_bind/clipboard_parts.rs',
+                     'client/protocol/wire/src/work_bind/tests.rs',
+                     'client/protocol/wire/src/work_bind/tracks.rs',
+                     'client/protocol/wire/src/work_bind/file.rs',
+                     'client/protocol/wire/src/work_audio.rs',
+                     'client/protocol/wire/src/work_input.rs',
+                     'client/protocol/wire/src/work_video.rs',
+                     'client/protocol/wire/src/work_files.rs',
+                     'client/protocol/wire/src/work_clipboard.rs',
+                     'client/protocol/wire/src/work_clipboard/item.rs',
+                     'rust/core/session/src/workstation/provider.rs',
+                     'rust/core/session/src/workstation/presentation/bridge/fragments.rs',
+                     'rust/core/session/src/workstation/presentation/bridge/input.rs',
+                     'rust/core/session/src/workstation/presentation/bridge/input/status_tests.rs',
+                     'rust/core/session/src/workstation/presentation/bridge/worker.rs',
+                     'rust/core/media-policy/src/workstation/window.rs',
+                     'rust/core/media-policy/src/workstation/app_video.rs',
+                     'rust/core/media-policy/src/workstation/cadence.rs',
+                     'rust/windows/graphics/src/capture/wgc/exact.rs',
+                     'rust/windows/io/src/workstation/identity/window.rs',
+                     'rust/windows/io/src/workstation/identity/window/focus.rs',
+                     'rust/windows/io/src/audio_route/workstation.rs',
+                     'rust/windows/io/src/audio_route/workstation/child.rs',
+                     'rust/windows/io/src/workstation/identity/application.rs',
+                     'rust/windows/io/src/workstation/identity/launch.rs',
+                     'rust/windows/io/src/workstation/identity/launch/provision.rs',
+                     'rust/windows/io/src/workstation/identity.rs',
+                     'rust/windows/io/src/process/spawn/workstation.rs',
+                     'rust/windows/io/src/process/spawn/workstation/job_tests.rs',
+                     'rust/core/session/src/workstation/supervisor/launch.rs',
+                     'rust/core/session/src/workstation/supervisor/provision.rs',
+                     'rust/core/session/src/workstation/catalog/restore.rs',
+                     'rust/windows/io/src/ipc/workstation.rs',
+                     'rust/windows/io/src/workstation/supervisor.rs',
+                     'rust/windows/io/src/workstation/supervisor/helper.rs',
+                     'client/protocol/native-api/src/workspace.rs',
+                     'client/protocol/policy/src/workstation/panel.rs',
+                     'client/protocol/policy/src/workstation/windows/video.rs',
+                     'client/protocol/client/src/workspaces.rs', 'Cargo.lock'):
+            with self.subTest(path=path):
+                planned, _ = checks(path, platform='linux')
+                self.assertEqual(planned['workstation'].describe(), 'butterpollo-probes --bin workstation_probe')
+                self.assertIn('butterpollo-probes', planned['host-windows'].items)
+                self.assertNotIn('workstation', checks(path, platform='win32')[0])
+        for path in ('rust/windows/display/src/lib.rs', 'rust/probes/src/audio_probe.rs'):
+            self.assertNotIn('workstation', checks(path, platform='linux')[0])
+
+    def test_workstation_commands_never_select_the_whole_package_on_linux(self):
+        check = checks('rust/probes/src/workstation.rs', platform='linux')[0]['workstation']
+        for fast, nextest in ((True, False), (False, True), (False, False)):
+            with self.subTest(fast=fast, nextest=nextest), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(dev.sys, 'platform', 'linux'), \
+                    mock.patch.object(dev, 'host_env', return_value={}), \
+                    mock.patch.object(dev, 'has_nextest', return_value=nextest), \
+                    mock.patch.object(dev, 'run', return_value=0) as run:
+                self.assertTrue(dev.execute(check, ROOT, pathlib.Path(directory) / 'log', directory,
+                                            local=True, fast=fast))
+                commands = [call.args[0] for call in run.call_args_list]
+                expected = ['check'] if fast else ['fmt', 'clippy', 'nextest' if nextest else 'test']
+                self.assertEqual([cmd[1] for cmd in commands], expected)
+                for cmd in commands:
+                    self.assertIn('butterpollo-probes', cmd)
+                    if cmd[1] != 'fmt':
+                        self.assertEqual(cmd[cmd.index('--bin') + 1], 'workstation_probe')
+                        self.assertNotIn('--tests', cmd)
+                        self.assertNotIn('--all-targets', cmd)
+
     def test_core_change_runs_portable_crates_and_marks_windows_only_dependants_skipped(self):
         planned, _ = checks('rust/core/config/src/lib.rs', platform='linux')
         self.assertEqual(

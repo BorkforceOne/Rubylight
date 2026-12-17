@@ -25,7 +25,8 @@ SETTINGS_TOML = 'rust/core/config/settings.toml'
 HOST_SETTINGS_INPUTS = (SETTINGS_TOML, 'tools/generated_docs.py')
 NIGHTJAR_SETTINGS_TOML = 'client/protocol/policy/settings.toml'
 NIGHTJAR_SETTINGS_INPUTS = (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py')
-NIGHTJAR_DESIGN_TOKENS_INPUTS = ('client/design/tokens.json', 'client/scripts/gen_design_tokens.py')
+NIGHTJAR_DESIGN_TOKENS_INPUTS = ('client/design/tokens.json', 'client/site/assets/nightjar.svg',
+                                 'client/scripts/gen_design_tokens.py')
 SITE_TOKENS_INPUTS = ('rust/web/src/styles/tokens.css', 'tools/sync_site_tokens.py')
 SETTINGS_MARKERS = ('<!-- BEGIN GENERATED SETTINGS -->', '<!-- END GENERATED SETTINGS -->')
 
@@ -464,7 +465,7 @@ def render_rust_retired(cat, _existing):
     lines.extend([
         '];',
         '',
-        '/// Prefixes of removed Quick Sync and software encoders.',
+        '/// Prefixes of retired FFmpeg-only Quick Sync and software encoder knobs.',
         'pub const REMOVED_PREFIXES: &[&str] = &['
         + ', '.join(rs_str(p) for p in ret['removed_prefixes']) + '];',
         '',
@@ -549,7 +550,8 @@ def render_web_rules(cat, _existing):
         '  switch (name) {',
         "    case 'amdvce': case 'amdvce_experimental': case 'amdvce_ffmpeg': case 'amdvce_legacy': return 'amf';",
         "    case 'nvenc_experimental': case 'nvenc_legacy': return 'nvenc';",
-        "    case 'amf': case 'nvenc': return name;",
+        "    case 'quicksync': return 'qsv';",
+        "    case 'amf': case 'nvenc': case 'qsv': return name;",
         "    default: return 'auto';",
         '  }',
         '}',
@@ -562,6 +564,7 @@ def render_web_rules(cat, _existing):
         '',
         "export const amf = (values: Values): boolean => encoder(values) === 'amf' || automatic(values, 'amf', true);",
         "export const nvenc = (values: Values): boolean => encoder(values) === 'nvenc' || automatic(values, 'nvenc', false);",
+        "export const qsv = (values: Values): boolean => encoder(values) === 'qsv' || automatic(values, 'qsv', false);",
         "export const rtxVideo = (values: Values): boolean => offersEnhancement(values, 'rtx_video');",
         "export const rtxHdr = (values: Values): boolean => offersEnhancement(values, 'rtx_hdr');",
         'export const virtualDisplayOs = (values: Values): boolean => values[VIRTUAL_DISPLAY_OS] !== false;',
@@ -895,6 +898,10 @@ DOCS = [
         inputs=SITE_TOKENS_INPUTS,
         check_command=[sys.executable, 'tools/sync_site_tokens.py', '--check']),
     # Nightjar design tokens generated from client/design/tokens.json
+    Doc('client/app/src/main/res/drawable/ic_home_nightjar.xml',
+        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
+        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
+        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
     Doc('client/app/src/main/res/values/design_tokens.xml',
         [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
         inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
