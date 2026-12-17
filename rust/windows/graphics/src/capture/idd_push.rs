@@ -319,7 +319,7 @@ impl Session {
         let next = self.take_newest()?;
         if let Some((frame, mut image)) = next {
             if let Some(channel) = &mut self.cursor {
-                match channel.sync(&self.gpu) {
+                match channel.sync(&self.gpu, Some(image.pixel)) {
                     Ok(sync) => {
                         image.cursor =
                             cursor::sanitize_cursor_for_surface(sync.cursor, image.pixel);
@@ -367,7 +367,8 @@ impl Session {
         // position, shape, or active state changes (skipping hidden-to-hidden mouse-look).
         if let Some(channel) = &mut self.cursor {
             let was_shown = channel.shown();
-            let sync = match channel.sync(&self.gpu) {
+            let pixel = self.last_desktop.as_ref().map(|image| image.pixel);
+            let sync = match channel.sync(&self.gpu, pixel) {
                 Ok(sync) => sync,
                 Err(error) => {
                     tracing::warn!(

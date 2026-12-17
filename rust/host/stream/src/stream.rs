@@ -136,18 +136,46 @@ fn reopen_on(
 /// a frozen picture there. A backend that fell back for a while, as an
 /// unavailable Rubylight display push does to Windows Graphics Capture, is
 /// therefore tried again on the next reopen.
-fn reopen_backend(kind: &str, switched_to_duplication: bool) -> &str {
-    if switched_to_duplication { "ddx" } else { kind }
+/// Keeps `"wgc"` when AMD Direct Capture already rejected the surface format on
+/// `candidate_output` (matched against the actual active output where rejection occurred,
+/// even when that differs from the requested display during primary-display fallback).
+fn apply_amd_rejection<'a>(
+    backend: &'a str,
+    kind: &str,
+    amd_rejected_output: Option<&str>,
+    candidate_output: &str,
+) -> &'a str {
+    if kind == "amd"
+        && backend == "amd"
+        && amd_rejected_output.is_some_and(|r| candidate_output.eq_ignore_ascii_case(r))
+    {
+        "wgc"
+    } else {
+        backend
+    }
+}
+
+fn reopen_backend(kind: &str, switched_to_duplication: bool, amd_fallback_to_wgc: bool) -> &str {
+    if switched_to_duplication {
+        "ddx"
+    } else if amd_fallback_to_wgc && kind == "amd" {
+        "wgc"
+    } else {
+        kind
+    }
 }
 fn reopen_backend_for_output<'a>(
     kind: &'a str,
     switched_to_duplication: bool,
+    amd_fallback_to_wgc: bool,
     target_output: &str,
     previous_output: &str,
 ) -> &'a str {
+    let same_output = target_output == previous_output;
     reopen_backend(
         kind,
-        switched_to_duplication && target_output == previous_output,
+        switched_to_duplication && same_output,
+        amd_fallback_to_wgc && same_output,
     )
 }
 /// Whether a capture on Desktop Duplication reopens on Windows Graphics

@@ -60,7 +60,7 @@ use adapters::{
 };
 #[cfg(test)]
 use adapters::{headless_gpu, next_switch, orders_by_luid, pinned_choice};
-pub use amd_direct::Presented;
+pub use amd_direct::{Presented, UnsupportedSurfaceFormat};
 pub(crate) use app_window::Crop;
 #[cfg(test)]
 pub(crate) use app_window::client_box;

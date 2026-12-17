@@ -94,22 +94,27 @@ impl std::fmt::Display for DriverLost {
 pub(super) fn driver_lost(error: &anyhow::Error) -> bool {
     error.downcast_ref::<DriverLost>().is_some()
 }
-/// A VHF driver's answer, marked [`DriverLost`] when it refused the handle.
-/// Only a real handle reaches the driver: the USB/IP profiles' placeholder
-/// fails with its own error before any request.
+/// A VHF driver's answer, marked [`DriverLost`] when it refused the handle or
+/// its UMDF host process terminated (`ERROR_DRIVER_PROCESS_TERMINATED`,
+/// `0x8007050B`, #310). Only a real handle reaches the driver: the USB/IP
+/// profiles' placeholder fails with its own error before any request.
 pub(super) fn driver_error(error: windows::core::Error) -> anyhow::Error {
-    if error.code() == E_HANDLE {
+    if error.code() == E_HANDLE || error.code() == ERROR_DRIVER_PROCESS_TERMINATED.to_hresult() {
         anyhow::Error::new(error).context(DriverLost)
     } else {
         error.into()
     }
 }
 
-/// A VHF create-controller (`0x801`) answer: both `E_HANDLE` (`0x80070006`) and
+/// A VHF create-controller (`0x801`) answer: `E_HANDLE` (`0x80070006`),
+/// `ERROR_DRIVER_PROCESS_TERMINATED` (`0x8007050B`, #310), and
 /// `ERROR_NO_MORE_ITEMS` (`0x80070103`, stale child/slot after AFK disconnect)
 /// mark the handle lost so the thread closes it and reopens cleanly (#138).
 pub(super) fn plug_error(error: windows::core::Error) -> anyhow::Error {
-    if error.code() == E_HANDLE || error.code() == ERROR_NO_MORE_ITEMS.to_hresult() {
+    if error.code() == E_HANDLE
+        || error.code() == ERROR_DRIVER_PROCESS_TERMINATED.to_hresult()
+        || error.code() == ERROR_NO_MORE_ITEMS.to_hresult()
+    {
         anyhow::Error::new(error).context(DriverLost)
     } else {
         error.into()

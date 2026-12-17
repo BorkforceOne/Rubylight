@@ -26,7 +26,9 @@ use rubylight_vgamepad_proto::protocol::{
     VhidSimpleRequest, VhidTouchpadContact, VhidTouchpadStatusResponse, VhidTouchpadSubmitRequest,
     feature_mask, vhid_mouse_flags,
 };
-use windows::Win32::Foundation::{CloseHandle, E_HANDLE, ERROR_DEVICE_REMOVED, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, E_HANDLE, ERROR_DEVICE_REMOVED, ERROR_DRIVER_PROCESS_TERMINATED, HANDLE,
+};
 use windows::Win32::System::IO::DeviceIoControl;
 
 use super::{
@@ -178,7 +180,34 @@ fn open_verified_handle(required_feature: u32) -> Result<OwnedHandle, Availabili
 }
 
 fn is_handle_lost(err: &windows::core::Error) -> bool {
-    err.code() == E_HANDLE || err.code() == ERROR_DEVICE_REMOVED.to_hresult()
+    err.code() == E_HANDLE
+        || err.code() == ERROR_DEVICE_REMOVED.to_hresult()
+        || err.code() == ERROR_DRIVER_PROCESS_TERMINATED.to_hresult()
+}
+
+/// Closes any open keyboard, mouse, and Precision Touchpad handles to
+/// `Rubylight Virtual Gamepad` without issuing IOCTLs (#310). Called when the
+/// gamepad driver's UMDF host crashes or refuses its handle so no stale
+/// sibling handles hold `Root\RubylightVirtualGamepad` open while Windows PnP
+/// restarts the devnode.
+pub(crate) fn drop_dead_handles() {
+    let mut dropped = 0u8;
+    if VHF_KEYBOARD.drop_dead_handle() {
+        dropped += 1;
+    }
+    if VHF_MOUSE.drop_dead_handle() {
+        dropped += 1;
+    }
+    if VHF_TOUCHPAD.drop_dead_handle() {
+        dropped += 1;
+    }
+    invalidate_probe_cache();
+    if dropped > 0 {
+        tracing::info!(
+            handles = dropped,
+            "dropped stale VHF input handles before virtual gamepad driver recovery"
+        );
+    }
 }
 
 // ── Shared VHF Keyboard Slot ─────────────────────────────────────────────────
@@ -278,6 +307,13 @@ impl VhfKeyboardSlot {
             return false;
         }
         self.send_request(&VhidKeyboardSubmitRequest::release_all())
+    }
+
+    fn drop_dead_handle(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        self.ready.store(false, Ordering::Release);
+        inner.failed_at = None;
+        inner.handle.take().is_some()
     }
 
     fn send_request(&self, req: &VhidKeyboardSubmitRequest) -> bool {
@@ -440,6 +476,13 @@ impl VhfMouseSlot {
                 false
             }
         }
+    }
+
+    fn drop_dead_handle(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        self.ready.store(false, Ordering::Release);
+        inner.failed_at = None;
+        inner.handle.take().is_some()
     }
 }
 
@@ -754,6 +797,15 @@ impl VhfTouchpadSlot {
         let bytes = VhidTouchpadSubmitRequest::release_all(scan_time).to_bytes();
         let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_TOUCHPAD, &bytes, 0);
     }
+
+    fn drop_dead_handle(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        self.ready.store(false, Ordering::Release);
+        inner.confirmed_active = false;
+        inner.failed_at = None;
+        inner.lost_at = Some(Instant::now());
+        inner.handle.take().is_some()
+    }
 }
 
 #[cfg(test)]
@@ -795,10 +847,62 @@ mod tests {
     fn handle_lost_detects_e_handle_and_error_device_removed() {
         let e_handle = windows::core::Error::from_hresult(E_HANDLE);
         let removed = windows::core::Error::from_hresult(ERROR_DEVICE_REMOVED.to_hresult());
+        let terminated =
+            windows::core::Error::from_hresult(ERROR_DRIVER_PROCESS_TERMINATED.to_hresult());
         let other = windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL);
         assert!(is_handle_lost(&e_handle));
         assert!(is_handle_lost(&removed));
+        assert!(is_handle_lost(&terminated));
         assert!(!is_handle_lost(&other));
+    }
+
+    #[test]
+    fn drop_dead_handles_resets_ready_flags_and_probe_cache() {
+        let now = Instant::now();
+        {
+            let mut kb = VHF_KEYBOARD.inner.lock().unwrap();
+            kb.failed_at = Some(now);
+            VHF_KEYBOARD.ready.store(true, Ordering::Release);
+        }
+        {
+            let mut mouse = VHF_MOUSE.inner.lock().unwrap();
+            mouse.failed_at = Some(now);
+            VHF_MOUSE.ready.store(true, Ordering::Release);
+        }
+        {
+            let mut tp = VHF_TOUCHPAD.inner.lock().unwrap();
+            tp.failed_at = Some(now);
+            tp.confirmed_active = true;
+            tp.lost_at = None;
+            VHF_TOUCHPAD.ready.store(true, Ordering::Release);
+        }
+
+        {
+            let mut cache = PROBE_CACHE.lock().unwrap();
+            cache.checked_at = Some(now);
+            cache.features = feature_mask::VIRTUAL_KEYBOARD | feature_mask::VIRTUAL_MOUSE;
+            CACHED_FEATURES.store(cache.features, Ordering::Release);
+        }
+
+        drop_dead_handles();
+
+        assert!(!VHF_KEYBOARD.ready.load(Ordering::Acquire));
+        assert!(VHF_KEYBOARD.inner.lock().unwrap().failed_at.is_none());
+        assert!(!VHF_MOUSE.ready.load(Ordering::Acquire));
+        assert!(VHF_MOUSE.inner.lock().unwrap().failed_at.is_none());
+        assert!(!VHF_TOUCHPAD.ready.load(Ordering::Acquire));
+        {
+            let tp = VHF_TOUCHPAD.inner.lock().unwrap();
+            assert!(tp.failed_at.is_none());
+            assert!(!tp.confirmed_active);
+            assert!(tp.lost_at.is_some());
+        }
+        assert_eq!(CACHED_FEATURES.load(Ordering::Acquire), 0);
+        {
+            let cache = PROBE_CACHE.lock().unwrap();
+            assert!(cache.checked_at.is_none());
+            assert_eq!(cache.features, 0);
+        }
     }
 
     #[test]
