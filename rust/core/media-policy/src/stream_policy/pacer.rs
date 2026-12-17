@@ -913,6 +913,7 @@ impl Pacer {
         now: Instant,
         presented: Instant,
         source_interval: Option<Duration>,
+        display_hz: Option<u32>,
     ) -> Pace {
         let pace = self.decide_capture(now, presented, source_interval, false);
         if self.prediction
@@ -923,7 +924,18 @@ impl Pacer {
             && let Some(interval) = source_interval
             && interval.abs_diff(self.period) <= self.period / 8
         {
-            let due = start + interval + Self::PREDICTED_NOTICE.min(self.period / 4);
+            // A capped game can miss one refresh and catch up on the next
+            // (25 ms then 8.33 ms at 60 fps on 120 Hz). Sending the old
+            // desktop with just the pointer at median + 1 ms spends a whole
+            // claim, which a 1:1 source repays at only 1% per picture. When
+            // at least two refreshes fit, cover one extra refresh. A new
+            // desktop interrupts this wait and carries the current pointer.
+            let next = display_hz
+                .filter(|&hz| hz > 0)
+                .map(|hz| Duration::from_secs(1) / hz)
+                .filter(|&refresh| refresh <= self.period / 2)
+                .map_or(interval, |refresh| interval.max(self.period + refresh));
+            let due = start + next + Self::PREDICTED_NOTICE.min(self.period / 4);
             if now < due {
                 return match pace {
                     Pace::WaitUntil(later) if later > due => pace,

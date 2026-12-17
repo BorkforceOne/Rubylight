@@ -697,14 +697,9 @@ fn leading_push_composition_does_not_drop_the_real_game_frame() {
     }
 }
 
-#[test]
-fn in_video_cursor_cannot_take_a_capped_games_slot_or_defer_forever() {
-    let start = Instant::now();
-    let period = Duration::from_nanos(16_666_666);
-    let mut pacer = Pacer::new(start, period);
+fn cursor_cadence(start: Instant) -> impl FnMut(&mut Pacer, Instant, bool) -> Option<Duration> {
     let mut cadence = crate::capture_policy::Freshness::default();
-    let delay = Duration::from_micros(100);
-    let mut observe = |pacer: &mut Pacer, at: Instant, updated| {
+    move |pacer, at, updated| {
         cadence.observe_capture((at - start).as_nanos() as u64, 100_000, None, updated);
         pacer.observe_source_rate(cadence.mean_interval().map(Duration::from_nanos));
         pacer.observe_picture(
@@ -714,7 +709,16 @@ fn in_video_cursor_cannot_take_a_capped_games_slot_or_defer_forever() {
             cadence.late_picture_interval().map(Duration::from_nanos),
         );
         cadence.picture_interval().map(Duration::from_nanos)
-    };
+    }
+}
+
+#[test]
+fn in_video_cursor_cannot_take_a_capped_games_slot_or_defer_forever() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_666);
+    let mut pacer = Pacer::new(start, period);
+    let delay = Duration::from_micros(100);
+    let mut observe = cursor_cadence(start);
     for i in 0..=120 {
         let at = start + period * i;
         let interval = observe(&mut pacer, at, true);
@@ -730,7 +734,7 @@ fn in_video_cursor_cannot_take_a_capped_games_slot_or_defer_forever() {
             let cursor = at + Duration::from_millis(offset);
             let interval = observe(&mut pacer, cursor, false);
             let Pace::WaitUntil(due) =
-                pacer.decide_composited_cursor(cursor + delay, cursor, interval)
+                pacer.decide_composited_cursor(cursor + delay, cursor, interval, None)
             else {
                 panic!("cursor claimed before game frame {}", i + 1);
             };
@@ -739,11 +743,79 @@ fn in_video_cursor_cannot_take_a_capped_games_slot_or_defer_forever() {
             if i == 120 && offset == 16 {
                 // The game stops. The last cursor still goes out.
                 assert_eq!(
-                    pacer.decide_composited_cursor(due, cursor, interval),
+                    pacer.decide_composited_cursor(due, cursor, interval, None),
                     Pace::Claim
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_cursor_during_a_late_refresh_does_not_leave_a_capped_game_short_of_credit() {
+    // #291: a 60 fps game on a 120 Hz desktop misses one refresh, then
+    // catches up. The next desktop carries the latest pointer with it.
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_666);
+    let delay = Duration::from_micros(100);
+    let mut pacer = Pacer::new(start, period);
+    let mut observe = cursor_cadence(start);
+    for i in 0..300 {
+        let mut at = start + period * i;
+        // First an isolated miss, then eight in one timing window.
+        if i == 32 || (100..260).contains(&i) && i % 20 == 0 {
+            for cursor in [at - period / 2, at + Duration::from_millis(2)] {
+                let interval = observe(&mut pacer, cursor, false);
+                assert!(matches!(
+                    pacer.decide_composited_cursor(cursor, cursor, interval, Some(120)),
+                    Pace::WaitUntil(due) if due > at + period / 2 + delay
+                ));
+            }
+            at += period / 2;
+        }
+        let interval = observe(&mut pacer, at, true);
+        let ready = at + delay;
+        let claim = match pacer.decide(ready, at, interval) {
+            Pace::Claim => ready,
+            Pace::WaitUntil(due) => due,
+        };
+        // Only the short catch-up interval can hit the spacing floor.
+        // There must be no credit wait on subsequent game frames.
+        let spaced = pacer
+            .last_claim
+            .map_or(ready, |last| last + period.mul_f64(0.75));
+        assert_eq!(claim, ready.max(spaced), "frame {i}");
+        pacer.claimed_at(claim, at);
+    }
+}
+
+#[test]
+fn cursor_wait_covers_at_most_one_extra_refresh_and_does_not_slide() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_666);
+    let interval = Some(period);
+    for (hz, extra) in [
+        (None, Duration::ZERO),
+        (Some(0), Duration::ZERO),
+        (Some(60), Duration::ZERO),
+        (Some(120), period / 2),
+        (Some(240), period / 4),
+    ] {
+        let mut pacer = Pacer::new(start, period);
+        pacer.observe_picture(Some(start), interval);
+        pacer.observe_source_rate(interval);
+        pacer.claimed_at(start, start);
+        let due = start + period + extra + Duration::from_millis(1);
+        for cursor in [start + period / 2, due - Duration::from_micros(1)] {
+            assert_eq!(
+                pacer.decide_composited_cursor(cursor, cursor, interval, hz),
+                Pace::WaitUntil(due)
+            );
+        }
+        assert_eq!(
+            pacer.decide_composited_cursor(due, due, interval, hz),
+            Pace::Claim
+        );
     }
 }
 
@@ -762,7 +834,7 @@ fn cursor_prediction_leaves_unpaced_or_slow_motion_alone() {
         pacer.claimed_at(start, start);
         let cursor = start + Duration::from_millis(15);
         assert_eq!(
-            pacer.decide_composited_cursor(cursor, cursor, interval),
+            pacer.decide_composited_cursor(cursor, cursor, interval, Some(120)),
             Pace::Claim
         );
     }
