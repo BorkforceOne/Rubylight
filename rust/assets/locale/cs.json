@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Neplatný formát. Použijte ŠÍŘKAxVÝŠKA, např. {example} (x nebo ×).",
     "dd_validation_refresh_rate": "Neplatná obnovovací frekvence. Použijte kladné číslo, např. 60 nebo 59.94.",
     "dd_manual_enforcement_notice": "Níže uvedené přepisy jsou zakázány, dokud je vynuceno ruční rozlišení nebo obnovovací frekvence. Ruční obnovovací frekvence se použijí vynuceně a mají přednost před přepínáním obnovovací frekvence podle hry na virtuálních displejích.",
-    "background_stream": "Streamovat na pozadí (rozdělovač pro kooperaci, jen ovladače)",
+    "background_stream": "Streamovat na pozadí",
     "away_wake_relay": "Relé pro probuzení na dálku (jiné zařízení v této síti probudí počítač, když nejste doma)",
     "game_exit_grace_secs": "Prodleva po ukončení hry",
     "game_exit_grace_secs_desc": "Počet sekund čekání po samovolném ukončení sledované hry před ukončením streamu. Nastavte 0 pro okamžité ukončení.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "Použije pro virtuální displeje řetězec swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine místo D3D11. Ve výchozím nastavení vypnuto (D3D11).",
     "back_button_timeout": "Časový limit emulace tlačítka Domů/Návod",
     "back_button_timeout_desc": "Pokud je tlačítko Zpět/Vybrat podrženo po zadaný počet milisekund, je emulováno stisknutí tlačítka Domů/Průvodce. Pokud je nastavena hodnota < 0 (výchozí), podržením tlačítka Zpět/Vybrat se tlačítko Domů/Průvodce neemuluje.",
+    "background_mode": "Režim hraní na pozadí",
     "nvenc_high_refresh": "Režim vysoké obnovovací frekvence",
     "nvenc_high_refresh_desc": "U streamů HEVC a AV1 od 120 sn./s včetně 119,88 sn./s používá jednoprůchodové kódování. Snižuje tak zátěž kodéru za cenu možné ztráty detailů."
   },

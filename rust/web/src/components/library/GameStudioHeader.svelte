@@ -1,11 +1,6 @@
 <script lang="ts">
-  /**
-   * The game page's header: the game's cover, lit from behind by a wash of the same art, its
-   * launcher, its name, the stream profile it carries and the page's quick actions.
-   *
-   * A media plane, dark in both themes like game art. The wash is a blurred copy of the cover
-   * (a still image; there is no video on this page), so a game without art keeps its own tint.
-   */
+  // One thumbnail for the router's cover transition. The name, launch actions
+  // and profile stay on the console surface in either theme.
   import type { Snippet } from 'svelte';
   import AppCover from './AppCover.svelte';
   import Badge from '../Badge.svelte';
@@ -58,85 +53,24 @@
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
   </div>
   {#if aside}<div class="aside">{@render aside()}</div>{/if}
-  <!-- After the cover in the document: the router morphs the first cover of a game it finds. -->
-  <div class="wash" aria-hidden="true"><AppCover {name} path={cover} style={coverStyle} {uuid} /></div>
 </header>
 
 <style>
   .studio {
-    --panel: var(--media-panel-raised);
-    --sunken: var(--media-panel);
-    --field: var(--media-panel);
-    --ink: var(--media-ink);
-    --ink-2: var(--media-ink-2);
-    --muted: var(--media-idle);
-    --line: var(--media-line);
-    --line-strong: var(--media-line-strong);
-    --focus: var(--media-focus);
-    --edge: var(--media-edge);
-    --ok: var(--media-ok);
-    --ok-soft: color-mix(in srgb, var(--media-ok) 14%, var(--media-panel));
-    --ok-line: color-mix(in srgb, var(--media-ok) 36%, var(--media-panel));
-    --warn: var(--media-warn);
-    --warn-soft: color-mix(in srgb, var(--media-warn) 14%, var(--media-panel));
-    --warn-line: color-mix(in srgb, var(--media-warn) 36%, var(--media-panel));
-    --danger: var(--media-danger);
-    --danger-soft: color-mix(in srgb, var(--media-danger) 14%, var(--media-panel));
-    --danger-line: color-mix(in srgb, var(--media-danger) 40%, var(--media-panel));
-    --accent-text: var(--media-accent-text);
-    --accent-soft: color-mix(in srgb, var(--media-accent-text) 16%, var(--media-panel));
-    --accent-line: color-mix(in srgb, var(--media-accent-text) 40%, var(--media-panel));
-    position: relative;
-    isolation: isolate;
     display: grid;
-    grid-template-columns: 132px minmax(0, 1fr) auto;
-    align-items: end;
-    gap: var(--space-5);
-    overflow: hidden;
-    padding: var(--space-6);
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-xl);
-    background: var(--media-bg);
-    box-shadow: var(--media-edge), var(--shadow-raised);
-    color: var(--media-ink);
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-4);
     min-width: 0;
+    padding-bottom: var(--space-5);
+    border-bottom: 1px solid var(--line);
   }
   .art {
-    align-self: center;
-    border-radius: var(--radius);
-    box-shadow: var(--media-shadow);
-  }
-  /* The same art, spread and blurred behind everything, under a scrim that keeps the text readable. */
-  .wash {
-    position: absolute;
-    inset: 0;
-    z-index: var(--z-below);
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .wash :global(.cover) {
-    position: absolute;
-    inset: -40% -10%;
-    width: auto;
-    height: auto;
-    aspect-ratio: auto;
-    border: 0;
-    filter: blur(56px) saturate(1.35);
-    opacity: 0.6;
-    box-shadow: none;
-  }
-  .wash :global(.mark) {
-    display: none;
-  }
-  .wash::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(100deg, var(--media-scrim), transparent 85%), linear-gradient(0deg, var(--media-scrim), transparent 70%);
+    --radius: var(--radius-sm);
   }
   .what {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-2);
     min-width: 0;
   }
   .eyebrow {
@@ -144,7 +78,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    color: var(--media-ink-2);
+    color: var(--muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: var(--tracking-label);
@@ -153,7 +87,7 @@
   h1 {
     margin: 0;
     overflow-wrap: anywhere;
-    color: var(--media-ink);
+    color: var(--ink);
     font-size: var(--text-2xl);
     line-height: var(--leading-tight);
     letter-spacing: var(--tracking-display);
@@ -171,7 +105,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
   }
   .aside {
     align-self: start;
@@ -180,11 +114,11 @@
     align-items: center;
     justify-content: flex-end;
     gap: var(--space-2);
-    max-width: 280px;
+    max-width: 340px;
   }
-  @media (max-width: 900px) {
+  @media (max-width: 1060px) {
     .studio {
-      grid-template-columns: 132px minmax(0, 1fr);
+      grid-template-columns: 64px minmax(0, 1fr);
     }
     .aside {
       grid-column: 1 / -1;
@@ -196,10 +130,10 @@
      a long title keeps whole words. The actions follow under the name. */
   @media (max-width: 600px) {
     .studio {
-      grid-template-columns: 64px minmax(0, 1fr);
+      grid-template-columns: 48px minmax(0, 1fr);
       align-items: center;
       gap: var(--space-3) var(--space-4);
-      padding: var(--space-4);
+      padding-bottom: var(--space-4);
     }
     .what {
       display: contents;

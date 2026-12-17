@@ -206,9 +206,9 @@ test('the game page opens with a cover-lit header: launcher, name, state, stream
   assert.match(out, /Steam/);
   assert.match(out, /Running/);
   assert.match(out, /<ul class="facts[^"]*" aria-label="Stream profile">/);
-  // The art first, its wash after it and hidden: the router morphs the first cover it finds.
-  assert.ok(out.indexOf('class="art') < out.indexOf('class="wash'));
-  assert.match(out, /<div class="wash[^"]*" aria-hidden="true">/);
+  // One thumbnail for the router to morph, with no second cover behind the controls.
+  assert.equal((out.match(/data-cover="steam-620"/g) ?? []).length, 1);
+  assert.doesNotMatch(out, /class="wash/);
   assert.match(render(Header, { props: { name: 'Notepad' } }).body, /Your own app/);
   const page = source('library/AppEditor.svelte');
   assert.match(page, /\{#if isNew\}\s*<PageHeader title="New app"/);

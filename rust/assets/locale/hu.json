@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Érvénytelen formátum. Használja a SZÉLESSÉGxMAGASSÁG formátumot, pl. {example} (x vagy ×).",
     "dd_validation_refresh_rate": "Érvénytelen frissítési gyakoriság. Használjon pozitív számot, pl. 60 vagy 59.94.",
     "dd_manual_enforcement_notice": "Az alábbi felülbírálások le vannak tiltva, amíg kézi felbontás vagy frissítési gyakoriság van kikényszerítve. A kézi frissítési gyakoriságok kényszerítve kerülnek alkalmazásra, és felülírják a játékhoz igazodó frissítésváltást a virtuális kijelzőkön.",
-    "background_stream": "Streamelés a háttérben (kooperatív megosztó, csak kontrollerek)",
+    "background_stream": "Közvetítés a háttérben",
     "away_wake_relay": "Távoli ébresztési közvetítő (egy másik eszköz ezen a hálózaton felébreszti a gépet, amikor nem vagy otthon)",
     "game_exit_grace_secs": "Várakozás a játék bezárása után",
     "game_exit_grace_secs_desc": "Hány másodpercet várjon a figyelés alatt álló játék önálló kilépése után a stream leállítása előtt. 0 esetén azonnal leáll.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "A Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chainjét használja a virtuális kijelzőkhöz a D3D11 helyett. Alapértelmezés szerint ki van kapcsolva (D3D11).",
     "back_button_timeout": "Home/Guide gomb emuláció időkorlát",
     "back_button_timeout_desc": "Ha a Back/Select gombot a megadott ezredmásodpercig nyomva tartod, egy Home/Guide gomb lenyomás kerül emulálásra. Ha < 0 értékre állítod (alapértelmezett), a Back/Select gomb nyomva tartása nem emulálja a Home/Guide gombot.",
+    "background_mode": "Háttérben futó játék módja",
     "nvenc_high_refresh": "Magas képfrissítésű mód",
     "nvenc_high_refresh_desc": "120 képkocka/s felett, valamint 120 és 119,88 képkocka/s esetén egy menetben kódolja a HEVC- és AV1-adatfolyamokat. Ez némi részletvesztés árán csökkentheti a kódoló terhelését."
   },

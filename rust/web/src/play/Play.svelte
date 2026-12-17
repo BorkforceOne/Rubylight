@@ -792,7 +792,6 @@
     box-sizing: border-box;
     /* TVs crop the edges of the picture. */
     padding: 5vh 5vw;
-    background-image: var(--media-glow);
     background-repeat: no-repeat;
     font-size: clamp(18px, 1.5vw, 32px);
   }

@@ -59,7 +59,6 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
-    box-shadow: var(--edge);
     cursor: pointer;
     transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
   }

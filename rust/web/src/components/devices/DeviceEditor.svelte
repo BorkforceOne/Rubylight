@@ -3,6 +3,7 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
@@ -507,11 +508,11 @@
   <section>
     <Toggle
       label="Stream in the background"
-      hint="Runs games in the co-op helper window while someone uses the PC, sending game audio and controller input only. Keyboard, mouse, touch, and clipboard stay off."
+      hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
     />
     <p class="note">
-      Anti-cheat games, exclusive fullscreen, and Steam Input are not supported in background mode. Unsupported games are refused instead of streaming your monitors.
+      <BackgroundGameHint />
     </p>
   </section>
   </details>
@@ -587,6 +588,7 @@
   .override > summary { padding: var(--space-4) var(--space-5); font-weight: var(--weight-semibold); border-bottom: 1px solid var(--line); }
   .override[open] > summary { border-bottom: 0; }
   .editor {
+    animation: console-fade var(--duration-base) var(--ease-enter);
     display: grid;
     border-top: 1px solid var(--line);
     background: var(--sunken);

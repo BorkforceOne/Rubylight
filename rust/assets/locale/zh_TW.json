@@ -694,7 +694,7 @@
     "dd_validation_resolution": "格式無效。請使用「寬度x高度」，例如 {example}（x 或 ×）。",
     "dd_validation_refresh_rate": "更新率無效。請輸入正數，例如 60 或 59.94。",
     "dd_manual_enforcement_notice": "強制使用手動解析度或更新率時，以下覆寫設定將停用。手動更新率會被強制套用，並覆寫虛擬顯示器上依遊戲切換更新率的行為。",
-    "background_stream": "背景串流（合作分割元件，僅限控制器）",
+    "background_stream": "在背景串流",
     "away_wake_relay": "外出喚醒中繼（此網路中的另一台裝置會在你外出時喚醒 PC）",
     "game_exit_grace_secs": "遊戲結束寬限延遲",
     "game_exit_grace_secs_desc": "被追蹤的遊戲自行結束後，結束串流前等待的秒數。設為 0 可立即結束。",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "為虛擬顯示器使用 Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine 交換鏈，而非 D3D11。預設關閉（D3D11）。",
     "back_button_timeout": "主畫面/導覽按鈕模擬超時",
     "back_button_timeout_desc": "如果按住 Back/Select 按鈕達到指定的毫秒數，系統會模擬 Home/Guide 按鈕的按下動作。若設定為小於 0（預設值），則按住 Back/Select 按鈕不會模擬 Home/Guide 按鈕。",
+    "background_mode": "背景遊戲模式",
     "nvenc_high_refresh": "高更新率模式",
     "nvenc_high_refresh_desc": "對 120 fps 以上（含 119.88 fps）的 HEVC 和 AV1 串流使用單次編碼。這能減輕編碼器負載，但可能損失部分畫面細節。"
   },

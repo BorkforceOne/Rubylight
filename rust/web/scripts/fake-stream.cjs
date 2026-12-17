@@ -127,7 +127,8 @@ function install({ state, pad, stress = '' }) {
           if (state === 'waiting') {
             return this.say({ type: 'error', code: 'not-streaming', message: 'The host is not streaming right now. This page joins when the stream starts.' });
           }
-          return this.say({ type: 'offer', sdp: 'v=0\r\n', name: message.name || 'Guest', permission: 'controller-keyboard-mouse', codec: 'HEVC', width: 1920, height: 1080, fps: 60 });
+          // Chromium’s headless build can receive AV1 without a hardware HEVC decoder.
+          return this.say({ type: 'offer', sdp: 'v=0\r\n', name: message.name || 'Guest', permission: 'controller-keyboard-mouse', codec: 'AV1', width: 1920, height: 1080, fps: 60 });
         case 'answer':
           if (this.guest) this.say({ type: 'streaming' });
           return;
@@ -177,7 +178,7 @@ function install({ state, pad, stress = '' }) {
       const seconds = performance.now() / 1000;
       return new Map([
         ['v', { type: 'inbound-rtp', kind: 'video', codecId: 'c', bytesReceived: Math.round(seconds * 2_350_000), framesDecoded: Math.round(seconds * 60), frameWidth: 1920, frameHeight: 1080 }],
-        ['c', { type: 'codec', id: 'c', mimeType: 'video/H265' }],
+        ['c', { type: 'codec', id: 'c', mimeType: location.pathname.startsWith('/guest/') ? 'video/AV1' : 'video/H265' }],
         ['p', { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.004, responsesReceived: 3 }],
       ]);
     }

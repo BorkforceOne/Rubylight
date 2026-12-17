@@ -480,7 +480,6 @@
     min-height: 100vh;
     box-sizing: border-box;
     padding: var(--space-6) var(--space-4);
-    background-image: var(--media-glow);
     background-repeat: no-repeat;
   }
   main.live {
@@ -564,7 +563,6 @@
     border: 1px solid var(--media-line);
     border-radius: var(--radius-lg);
     background: var(--media-panel);
-    box-shadow: var(--media-edge), var(--media-shadow);
     opacity: 0;
     transform: translateY(calc(-100% - var(--space-4)));
     pointer-events: none;

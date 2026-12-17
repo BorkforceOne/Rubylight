@@ -191,7 +191,7 @@ test('settings written as JSON say so and fold under their own name', () => {
 test('the shared building blocks: one fold, finer points beside the label, cards as tall as their content', async () => {
   const panel = await source('components/Panel.svelte');
   assert.match(panel, /<Disclosure /);
-  assert.match(panel, /\.title \{\s*font-size: var\(--text-md\);/);
+  assert.match(panel, /\.title \{\s*font-size: var\(--text\);/);
   const section = await source('components/maintenance/Section.svelte');
   assert.match(section, /\.panels \{[^}]*align-items: start;/);
   assert.match(section, /h2 \{[^}]*font-size: var\(--text-lg\);/);

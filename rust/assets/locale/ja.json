@@ -694,7 +694,7 @@
     "dd_validation_resolution": "形式が無効です。幅x高さを使用してください（例: {example}、x または ×）。",
     "dd_validation_refresh_rate": "リフレッシュレートが無効です。60 または 59.94 などの正の数を使用してください。",
     "dd_manual_enforcement_notice": "手動の解像度またはリフレッシュレートが強制されている間、以下のオーバーライドは無効になります。手動のリフレッシュレートは強制的に適用され、仮想ディスプレイでのゲーム連動リフレッシュレート切り替えより優先されます。",
-    "background_stream": "バックグラウンドでストリーミング (協力プレイ分割、コントローラーのみ)",
+    "background_stream": "バックグラウンドで配信",
     "away_wake_relay": "外出先からの起動リレー (このネットワーク上の別のデバイスが、外出中に PC を起動します)",
     "game_exit_grace_secs": "ゲーム終了後の待機時間",
     "game_exit_grace_secs_desc": "追跡中のゲームが自発的に終了してからストリームを終了するまでの待機秒数です。0に設定すると即座に終了します。",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "仮想ディスプレイに D3D11 の代わりに Windows 11 24H2+ の IddCx 1.11 D3D12 Copy Engine スワップチェーンを使用します。既定ではオフ (D3D11) です。",
     "back_button_timeout": "ホーム/ガイドボタンエミュレーションのタイムアウト",
     "back_button_timeout_desc": "Back/Selectボタンが指定されたミリ秒の間押し続けられると、Home/Guideボタン押下がエミュレートされる。値＜0（デフォルト）に設定すると、Back/Selectボタンを押し続けてもHome/Guideボタンはエミュレートされない。",
+    "background_mode": "バックグラウンドゲームモード",
     "nvenc_high_refresh": "高リフレッシュレートモード",
     "nvenc_high_refresh_desc": "120 fps 以上（119.88 fps を含む）の HEVC と AV1 の配信でシングルパスエンコードを使用します。エンコーダーの負荷を軽減できる一方で、細部が失われることがあります。"
   },

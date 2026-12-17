@@ -697,7 +697,7 @@
     "dd_validation_resolution": "Ungültiges Format. Verwenden Sie BREITExHÖHE, z. B. {example} (x oder ×).",
     "dd_validation_refresh_rate": "Ungültige Bildwiederholrate. Verwenden Sie eine positive Zahl, z. B. 60 oder 59.94.",
     "dd_manual_enforcement_notice": "Die unten aufgeführten Überschreibungen sind deaktiviert, solange eine manuelle Auflösung oder Bildwiederholrate erzwungen wird. Manuelle Bildwiederholraten werden erzwungen angewendet und überschreiben die spielabhängige Umschaltung der Bildwiederholrate auf virtuellen Bildschirmen.",
-    "background_stream": "Im Hintergrund streamen (Koop-Aufteilung, nur Controller)",
+    "background_stream": "Im Hintergrund streamen",
     "away_wake_relay": "Aufweck-Relay für unterwegs (ein anderes Gerät in diesem Netzwerk weckt den PC, wenn Sie unterwegs sind)",
     "game_exit_grace_secs": "Wartezeit nach Spielende",
     "game_exit_grace_secs_desc": "Sekunden, die gewartet wird, nachdem ein überwachtes Spiel sich selbst beendet hat, bevor der Stream endet. 0 beendet sofort.",
@@ -711,6 +711,7 @@
     "virtual_display_d3d12_desc": "Verwendet für virtuelle Anzeigen die IddCx-1.11-D3D12-Copy-Engine-Swap-Chain unter Windows 11 24H2+ statt D3D11. Standardmäßig aus (D3D11).",
     "back_button_timeout": "Timeout für Home/Guide Button Emulation",
     "back_button_timeout_desc": "Wenn die Schaltfläche Zurück/Auswählen für die angegebene Anzahl an Millisekunden gedrückt gehalten wird, wird die Taste Home/Guide emuliert. Wenn auf einen Wert < 0 (Standard) gesetzt ist, wird die Home/Guide-Taste nicht nachgeahmt.",
+    "background_mode": "Modus für Spiele im Hintergrund",
     "nvenc_high_refresh": "Modus für hohe Bildraten",
     "nvenc_high_refresh_desc": "HEVC und AV1 ab 120 fps (einschließlich 119,88 fps) in einem Durchgang kodieren. Das kann den Encoder entlasten, aber feine Details können verloren gehen."
   },

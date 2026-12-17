@@ -443,8 +443,8 @@ export interface CoopInstall {
 export interface CoopStatus {
   mode: {
     setting: string;
-    /** Nucleus Co-op is the only background mode. */
-    mode: 'nucleus';
+    /** An unrecognized manual setting has no active mode. */
+    mode: 'workstation' | 'nucleus' | null;
     label: string;
     reason: string;
   };

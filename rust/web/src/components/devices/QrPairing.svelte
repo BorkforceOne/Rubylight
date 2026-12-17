@@ -111,8 +111,6 @@
     {#if expired && !lock}
       <div class="again"><Button variant="primary" size="sm" {busy} onclick={create}>Show a new code</Button></div>
     {/if}
-    <!-- The code's time, as a line that runs out under it. The words beside it say the same. -->
-    {#if code && !expired && !lock}<span class="time" aria-hidden="true"><span style:inline-size="{Math.min(100, (left / LIFETIME) * 100)}%"></span></span>{/if}
   </div>
   <div class="details" aria-live="polite">
     {#if lock}
@@ -125,7 +123,11 @@
     {:else if expired}
       <p><strong>This code expired.</strong> Codes last three minutes and work once.</p>
     {:else}
-      <p class="muted" aria-live="off">Works once, for <span class="num">{countdown}</span>.</p>
+      <!-- The code's time runs out under its countdown; the words say the same. -->
+      <div class="expiry">
+        <p class="muted" aria-live="off">Works once, for <span class="num">{countdown}</span>.</p>
+        <span class="time" aria-hidden="true"><span style:inline-size="{Math.min(100, (left / LIFETIME) * 100)}%"></span></span>
+      </div>
       <div class="actions">
         <CopyButton value={code.uri} label="Copy pairing link" what="the pairing link" showLabel />
         <Button size="sm" href={code.uri}>Open in Nightjar</Button>
@@ -157,28 +159,33 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-lg);
     background: var(--qr-paper);
-    box-shadow: var(--shadow-raised);
+  }
+  .expiry {
+    display: grid;
+    gap: var(--space-2);
+    inline-size: min(100%, 220px);
+    justify-self: center;
   }
   .time {
-    position: absolute;
-    inset: auto var(--space-4) var(--space-1);
-    height: 3px;
+    display: block;
+    inline-size: 100%;
+    height: 6px;
     overflow: hidden;
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-pill);
+    background: var(--sunken);
   }
   .time span {
     display: block;
     height: 100%;
     border-radius: var(--radius-pill);
-    background: var(--qr-ink);
-    opacity: 0.55;
+    background: var(--ink);
     transition: inline-size var(--duration-slow) linear;
   }
   /* No code is made while pairing is off: its place is a quiet outline, never white paper in the dark theme. */
   .frame.locked {
     border-style: dashed;
     background: var(--sunken);
-    box-shadow: none;
   }
   .sample {
     color: var(--muted);
@@ -226,5 +233,9 @@
   }
   .error {
     color: var(--danger);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .frame:not(.expired) img { animation: none; }
+    .time span { transition: none; }
   }
 </style>

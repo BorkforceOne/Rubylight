@@ -1,13 +1,14 @@
 <script lang="ts">
   /**
    * The live stage's traces: frame rate, bitrate and host frame time, each a figure over its last
-   * two minutes. Drawn on a media plane; three across, two on a phone.
+   * two minutes. Only mounted while the stream’s details are open.
    */
   import Sparkline from './Sparkline.svelte';
   import { duration } from '../../lib/format';
-  import type { Trace } from './studio-telemetry';
+  import PipelineTimeline from './PipelineTimeline.svelte';
+  import type { Trace, Phase } from './studio-telemetry';
 
-  let { traces, stale = false }: { traces: Trace[]; stale?: boolean } = $props();
+  let { traces, phases = [], stale = false }: { traces: Trace[]; phases?: Phase[]; stale?: boolean } = $props();
 </script>
 
 <dl class="traces" class:stale>
@@ -24,6 +25,7 @@
     </div>
   {/each}
 </dl>
+<PipelineTimeline {phases} />
 
 <style>
   .traces {
@@ -39,13 +41,12 @@
     gap: 2px;
     min-width: 0;
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--media-line);
+    border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--media-panel);
-    box-shadow: var(--media-edge);
+    background: var(--bg);
   }
   dt {
-    color: var(--media-ink-2);
+    color: var(--ink-2);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: var(--tracking-label);
@@ -55,36 +56,34 @@
     margin: 0;
   }
   .figure {
-    color: var(--media-ink-2);
+    color: var(--ink-2);
     font-size: var(--text-sm);
-    white-space: nowrap;
   }
   .figure strong {
-    color: var(--media-ink);
+    color: var(--ink);
     font-family: var(--mono);
-    font-size: var(--text-xl);
+    font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
     letter-spacing: var(--tracking-tight);
     line-height: var(--leading-tight);
   }
   .sub {
-    color: var(--media-ink-2);
+    color: var(--ink-2);
     font-size: var(--text-xs);
   }
   /* Each trace in its own colour; the baseline stays quiet. */
   .spark {
     margin-top: var(--space-2);
-    --line: var(--media-line);
   }
   .network .spark,
   .fps .spark {
-    --ink-2: var(--media-viz-4);
+    --ink-2: var(--ok);
   }
   .bitrate .spark {
-    --ink-2: var(--media-viz-1);
+    --ink-2: var(--focus);
   }
   .host .spark {
-    --ink-2: var(--media-viz-2);
+    --ink-2: var(--accent-text);
   }
   /* Old figures step back until the next answer. */
   .stale .figure strong,
@@ -98,9 +97,6 @@
     }
     .trace {
       padding: var(--space-3);
-    }
-    .figure strong {
-      font-size: var(--text-lg);
     }
     /* Three traces in two columns: the last takes the row. */
     .trace:last-child:nth-child(odd) {

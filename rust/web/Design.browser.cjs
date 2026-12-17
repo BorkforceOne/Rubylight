@@ -56,6 +56,11 @@ test('a dialog takes focus, closes on Escape and gives focus back', async t => {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await opener.evaluate(node => node === document.activeElement), true);
+  await opener.click();
+  await dialog.dispatchEvent('close');
+  assert.equal(await dialog.isVisible(), true, 'a stale close event cannot cancel a new opening');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
 });
 
 test('reduced motion stops pulsing dots and skeletons', async t => {

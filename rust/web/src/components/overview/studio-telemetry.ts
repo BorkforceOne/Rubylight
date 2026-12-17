@@ -2,7 +2,7 @@
 // Nothing here invents a figure: a value the host did not send is left out, never guessed.
 import { CODEC_NAMES, type StageTimings, type StreamSession } from '../../lib/api';
 
-const ENCODERS: Record<string, string> = { amf: 'AMD AMF', nvenc: 'NVIDIA NVENC', pyrowave: 'PyroWave' };
+const ENCODERS: Record<string, string> = { amf: 'AMD AMF', nvenc: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', pyrowave: 'PyroWave' };
 const CAPTURES: Record<string, string> = {
   'idd-push': 'Direct driver push',
   idd_push: 'Direct driver push',

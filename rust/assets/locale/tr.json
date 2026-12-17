@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Geçersiz biçim. GENİŞLİKxYÜKSEKLİK kullanın, örn. {example} (x veya ×).",
     "dd_validation_refresh_rate": "Geçersiz yenileme hızı. 60 veya 59.94 gibi pozitif bir sayı kullanın.",
     "dd_manual_enforcement_notice": "El ile ayarlanan bir çözünürlük veya yenileme hızı zorlandığında aşağıdaki geçersiz kılmalar devre dışı bırakılır. El ile ayarlanan yenileme hızları zorla uygulanır ve sanal ekranlarda oyuna göre yenileme hızı geçişini geçersiz kılar.",
-    "background_stream": "Arka planda yayınla (ortak oyun bölücü, yalnızca oyun kumandaları)",
+    "background_stream": "Arka planda yayınla",
     "away_wake_relay": "Uzaktan uyandırma rölesi (bu ağdaki başka bir cihaz, siz evde değilken bilgisayarı uyandırır)",
     "game_exit_grace_secs": "Oyun kapanışı bekleme süresi",
     "game_exit_grace_secs_desc": "İzlenen bir oyun kendiliğinden kapandıktan sonra yayını sonlandırmadan önce beklenecek saniye. Hemen sonlandırmak için 0 yapın.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "Sanal ekranlar için D3D11 yerine Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine takas zincirini kullanır. Varsayılan olarak kapalıdır (D3D11).",
     "back_button_timeout": "Ana/Ev Tuşu Emülasyon Zaman Aşımı",
     "back_button_timeout_desc": "Geri/Seçim düğmesi belirtilen milisaniye sayısı kadar basılı tutulursa, Ana Sayfa/Güdüm düğmesine basılması taklit edilir. <0 (varsayılan) değerine ayarlanırsa, Geri/Seç düğmesinin basılı tutulması Ana Sayfa/Güdüm düğmesini taklit etmeyecektir.",
+    "background_mode": "Arka planda oyun modu",
     "nvenc_high_refresh": "Yüksek yenileme hızı modu",
     "nvenc_high_refresh_desc": "120 fps ve üzerindeki HEVC ve AV1 yayınlarında (119,88 fps dahil) tek geçişli kodlama kullanır. Kodlayıcının yükü azalabilir ancak bazı ayrıntılar kaybolabilir."
   },

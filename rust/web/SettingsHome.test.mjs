@@ -6,6 +6,7 @@ import { createTestServer } from './test-server.mjs';
 const server = await createTestServer({ configFile: false });
 const { schema, categoriesOf, settingsGroup, groupAnchor } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
 const main = await server.ssrLoadModule('/src/lib/schema/main.ts');
+const { hostSections, conciseDefault } = await server.ssrLoadModule('/src/components/settings/host-defaults.ts');
 const { searchSettings } = await server.ssrLoadModule('/src/components/settings/search.ts');
 const { settings: extensions } = await server.ssrLoadModule('/src/lib/schema/extensions.ts');
 const { describeDefault } = await server.ssrLoadModule('/src/components/settings/values.ts');
@@ -32,8 +33,26 @@ test('the Settings home stays within its budget of 12 settings', () => {
   assert.equal(MAIN_BUDGET, 12);
   assert.ok(MAIN_KEYS.length <= MAIN_BUDGET, `${MAIN_KEYS.length} main settings`);
   assert.deepEqual(MAIN_SECTIONS.map(section => section.title), ['This PC', 'Picture', 'Sound & controls', 'Games']);
-  // Each home section is an All settings tab of the same name, which its "More settings" link opens.
+  // The catalog groupings still describe the topics in All settings.
   for (const section of MAIN_SECTIONS) assert.equal(settingsGroup(section.id), section.id, section.id);
+});
+
+test('blanket defaults expose only everyday host controls and preserve catalog values', () => {
+  const keys = hostSections.flatMap(section => section.keys);
+  assert.deepEqual(keys, [
+    'sunshine_name', 'virtual_display_mode', 'dd_resolution_option', 'virtual_display_layout',
+    'stream_preset', 'stream_audio', 'stream_mic', 'enable_pairing',
+  ]);
+  assert.ok(keys.length <= MAIN_BUDGET);
+  for (const key of keys) {
+    const original = settings.get(key);
+    const home = onHome(original, original.default);
+    const row = conciseDefault(home, 'balanced');
+    assert.equal(row.control, home.control);
+    assert.equal(row.default, original.default);
+    assert.equal(row.restart, original.restart);
+    assert.doesNotMatch(row.label + row.description, /Experimental|Nucleus|\bANR\b/i);
+  }
 });
 
 test('main settings are safe in every option: nothing Experimental on the home', () => {
@@ -95,10 +114,9 @@ test('the stream preset reads as a trade-off on the home, with plain outcomes', 
   // A preset added to the shared table without its own sentence fails here
   // instead of being labelled as Balanced on the home.
   for (const entry of presets) assert.ok(presetOutcome(entry.id), entry.id);
-  const home = await source('pages/SettingsHome.svelte');
-  assert.match(home, /\{@const outcome = presetOutcome\(preset\.id\)\}/);
-  assert.match(home, /\{#if outcome\}<p class="note">\{outcome\}<\/p>\{\/if\}/);
-  assert.doesNotMatch(home, /\{preset\.description\}/);
+  for (const entry of presets) {
+    assert.equal(conciseDefault(preset, entry.id).description, presetOutcome(entry.id));
+  }
 });
 
 test('the home says what Default virtual display does on this PC', async () => {

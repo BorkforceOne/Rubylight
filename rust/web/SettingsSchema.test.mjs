@@ -130,6 +130,7 @@ test('spellings the host reads as an option show as that option', () => {
     ['encoder', 'amdvce_legacy', 'amf'],
     ['encoder', 'nvenc_experimental', 'nvenc'],
     ['encoder', 'nvenc_legacy', 'nvenc'],
+    ['encoder', 'quicksync', 'qsv'],
     ['capture', 'dxgi', 'ddx'],
     ['capture', 'DDX', 'ddx'],
     ['frame_pacing', 'fixed', 'grid'],
@@ -145,6 +146,7 @@ test('spellings the host reads as an option show as that option', () => {
   // Where the host compares exactly, or does not read a spelling, it stays as saved.
   for (const [key, stored] of [
     ['encoder', 'AMDVCE'],
+    ['encoder', 'QUICKSYNC'],
     ['gamepad', 'DS5'],
     ['min_log_level', '7'],
     ['virtual_display_refresh', '4x'],
@@ -199,18 +201,35 @@ test('each encoder group shows for its encoder, and Automatic shows the one for 
         assert.equal(shown({ encoder, [NATIVE_ENCODERS]: ['amf', 'nvenc'] }), true, `${setting.key} with ${encoder}`);
         assert.equal(shown({ encoder, [NATIVE_ENCODERS]: [] }), true, `${setting.key} with ${encoder}`);
       }
-      // Naming the other vendor's encoder hides it.
-      assert.equal(shown({ encoder: backend === 'amf' ? 'nvenc' : 'amf', [NATIVE_ENCODERS]: ['amf', 'nvenc'] }), false, setting.key);
+      // Naming another vendor's encoder hides it.
+      for (const other of backend === 'amf' ? ['nvenc', 'qsv'] : ['amf', 'qsv']) {
+        assert.equal(shown({ encoder: other, [NATIVE_ENCODERS]: ['amf', 'nvenc', 'qsv'] }), false, `${setting.key} with ${other}`);
+      }
       // Automatic (and PyroWave, automatic for other codecs) follows the GPUs.
       for (const encoder of [undefined, 'auto', 'pyrowave']) {
         assert.equal(shown({ encoder, [NATIVE_ENCODERS]: [backend] }), true, `${setting.key} with ${encoder}`);
         assert.equal(shown({ encoder, [NATIVE_ENCODERS]: [backend === 'amf' ? 'nvenc' : 'amf'] }), false, `${setting.key} with ${encoder}`);
+        assert.equal(shown({ encoder, [NATIVE_ENCODERS]: ['qsv'] }), false, `${setting.key} with ${encoder}`);
         assert.equal(shown({ encoder, [NATIVE_ENCODERS]: ['amf', 'nvenc'] }), true, `${setting.key} with ${encoder}`);
       }
       // Before the GPUs are known, AMF shows as before and NVENC waits.
       assert.equal(shown({ encoder: 'auto' }), backend === 'amf', setting.key);
     }
   }
+});
+
+test('encoder rules keep Intel Quick Sync distinct from Automatic, AMF and NVENC', async () => {
+  const rules = await server.ssrLoadModule('/src/lib/schema/rules.gen.ts');
+  const { NATIVE_ENCODERS } = types;
+  for (const encoder of ['qsv', 'quicksync']) {
+    assert.equal(rules.qsv({ encoder }), true, encoder);
+    assert.equal(rules.amf({ encoder }), false, encoder);
+    assert.equal(rules.nvenc({ encoder }), false, encoder);
+  }
+  assert.equal(rules.qsv({ encoder: 'auto', [NATIVE_ENCODERS]: ['qsv'] }), true);
+  assert.equal(rules.qsv({ encoder: 'auto', [NATIVE_ENCODERS]: ['amf'] }), false);
+  assert.equal(rules.qsv({ encoder: 'auto', [NATIVE_ENCODERS]: ['amf', 'nvenc'] }), false);
+  assert.equal(rules.qsv({ encoder: 'auto' }), false);
 });
 
 test('encoder focus shows in the Encoder group for AMF and for NVENC', () => {
@@ -224,25 +243,43 @@ test('encoder focus shows in the Encoder group for AMF and for NVENC', () => {
   for (const native of [['amf'], ['nvenc']]) {
     assert.equal(focus.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: native }), true, native[0]);
   }
+  for (const encoder of ['qsv', 'quicksync']) {
+    assert.equal(focus.visibleWhen({ encoder, [NATIVE_ENCODERS]: ['amf', 'nvenc', 'qsv'] }), false, encoder);
+  }
+  assert.equal(focus.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: ['qsv'] }), false, 'Intel-only Automatic hides AMF/NVENC focus');
 });
 
-test('Automatic uses AMF on AMD and NVENC on NVIDIA GPUs, or on the chosen graphics card', () => {
+test('Automatic uses AMF on AMD, NVENC on NVIDIA and QSV on Intel GPUs, on the chosen graphics card', () => {
   const gpu = (name, vendor, pnp_id = null) => ({ name, vendor, dedicated_memory: 0, luid: [1, 0], pnp_id });
   const radeon = gpu('AMD Radeon RX 7900 XT', 0x1002, 'PCI\\VEN_1002&DEV_744C\\1');
   const geforce = gpu('NVIDIA GeForce RTX 4090', 0x10de, 'PCI\\VEN_10DE&DEV_2684\\1');
-  // As encoder_gpu.rs: by vendor ID; Intel has no native encoder.
-  assert.deepEqual(values.nativeEncoders([radeon, gpu('Intel(R) Arc(TM) A770', 0x8086)], ''), ['amf']);
+  const arc = gpu('Intel(R) Arc(TM) A770', 0x8086, 'PCI\\VEN_8086&DEV_56A0\\1');
+  // As encoder_gpu.rs: by vendor ID; Automatic prefers AMD/NVIDIA over Intel on hybrid PCs.
+  assert.deepEqual(values.nativeEncoders([radeon, arc], ''), ['amf', 'qsv']);
+  assert.deepEqual(values.nativeEncoders([arc], ''), ['qsv']);
+  assert.deepEqual(values.nativeEncoders([radeon, geforce, arc], ''), ['amf', 'nvenc', 'qsv']);
   assert.deepEqual(values.nativeEncoders([radeon, geforce], ''), ['amf', 'nvenc']);
   assert.deepEqual(values.nativeEncoders([radeon, geforce], 'nvidia geforce rtx 4090'), ['nvenc']);
+  assert.deepEqual(values.nativeEncoders([radeon, arc], 'intel(r) arc(tm) a770'), ['qsv']);
   // The device ID wins over the name, as on the host.
   assert.deepEqual(values.nativeEncoders([radeon, geforce], 'NVIDIA GeForce RTX 4090', 'pci\\ven_1002&dev_744c\\1'), ['amf']);
+  assert.deepEqual(values.nativeEncoders([radeon, arc], '', 'pci\\ven_8086&dev_56a0\\1'), ['qsv']);
   assert.deepEqual(values.nativeEncoders([radeon], 'Unavailable GPU'), []);
   assert.deepEqual(values.nativeEncoders(null, ''), []);
 });
 
-test('the encoders offered are Automatic, AMD AMF, NVIDIA NVENC and PyroWave', () => {
-  assert.deepEqual(settings.get('encoder').control.options.map(option => option.value), ['auto', 'amf', 'nvenc', 'pyrowave']);
-  assert.deepEqual(Object.keys(settings.get('encoder').aliases.spellings).sort(), ['amdvce', 'amdvce_experimental', 'amdvce_ffmpeg', 'amdvce_legacy', 'nvenc_experimental', 'nvenc_legacy']);
+test('the encoders offered are Automatic, AMD AMF, NVIDIA NVENC, Intel Quick Sync and PyroWave', () => {
+  const encoder = settings.get('encoder');
+  assert.deepEqual(encoder.control.options.map(option => option.value), ['auto', 'amf', 'nvenc', 'qsv', 'pyrowave']);
+  assert.deepEqual(encoder.control.options.find(option => option.value === 'qsv'), { value: 'qsv', label: 'Intel Quick Sync' });
+  assert.deepEqual(Object.keys(encoder.aliases.spellings).sort(), ['amdvce', 'amdvce_experimental', 'amdvce_ffmpeg', 'amdvce_legacy', 'nvenc_experimental', 'nvenc_legacy', 'quicksync']);
+  assert.match(encoder.description, /Intel Quick Sync/);
+  assert.match(encoder.details, /native hardware/);
+  assert.match(encoder.details, /not FFmpeg/);
+  assert.match(encoder.details, /D3D11/);
+  assert.match(encoder.details, /4:2:0/);
+  assert.match(encoder.details, /GPU probe/);
+  assert.doesNotMatch(`${encoder.label} ${encoder.description} ${encoder.details}`, /experimental|beta|preview/i);
   assert.deepEqual(settings.get('rtss_frame_limit_type').control.options.map(option => option.value), ['auto', 'async', 'front edge sync', 'back edge sync', 'nvidia reflex']);
   for (const setting of schema.settings) assert.doesNotMatch(setting.key, /^(qsv_|sw_)|^(min_threads|frame_limiter_disable_vsync|dd_wa_dummy_plug_hdr10)$/, setting.key);
 });
@@ -566,13 +603,14 @@ const live = [
   'touch_mode',
   'touch_sensitivity',
   'touch_gestures',
+  'background_mode',
   // Nucleus Co-op.
   'nucleus_path',
   'nucleus_coop_players',
 ];
 
 test('settings still pending stay out of the console, and shipped ones are in it', () => {
-  assert.equal(pending.length, 10);
+  assert.equal(pending.length, 11);
   for (const setting of pending) {
     const shipped = live.includes(setting.key);
     assert.equal(setting.pending === true, !shipped, setting.key);
@@ -1026,7 +1064,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 233);
+  assert.equal(parts.length, 234);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
@@ -1095,4 +1133,12 @@ test('controller Guide emulation lives under Controllers and the keyboard Guide 
   assert.equal(keyGuide.visibleWhen({ keyboard: false }), false);
   assert.equal(keyGuide.visibleWhen({ controller: false }), false);
   assert.equal(keyGuide.visibleWhen({ keyboard: true, controller: true }), true);
+});
+
+test('background games default to Workstation and keep the helper an explicit host choice', () => {
+  const mode = settings.get('background_mode');
+  assert.equal(mode.default, 'workstation');
+  assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
+  assert.ok(!mode.overrideAllowed);
+  assert.match(mode.description, /blocks the game/);
 });

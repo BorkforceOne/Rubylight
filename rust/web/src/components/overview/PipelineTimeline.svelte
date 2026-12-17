@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * Where a new picture's time goes on this PC: one bar, a segment per phase, as wide as its share.
-   * Drawn on a media plane. A phase the host did not time is not drawn; with none, nothing is.
+   * A phase the host did not time is not drawn; with none, nothing is.
    */
   import { shortMs, type Phase } from './studio-telemetry';
 
@@ -44,14 +44,14 @@
     gap: var(--space-1) var(--space-4);
   }
   .eyebrow {
-    color: var(--media-ink-2);
+    color: var(--ink-2);
   }
   .total {
     font-size: var(--text-sm);
-    color: var(--media-ink-2);
+    color: var(--ink-2);
   }
   .total strong {
-    color: var(--media-ink);
+    color: var(--ink);
     font-weight: var(--weight-semibold);
   }
   .bar {
@@ -74,16 +74,16 @@
     border-end-end-radius: var(--radius-pill);
   }
   .capture {
-    background: var(--media-viz-1);
+    background: var(--focus);
   }
   .convert {
-    background: var(--media-viz-2);
+    background: var(--warn);
   }
   .encode {
-    background: var(--media-viz-3);
+    background: var(--accent-text);
   }
   .send {
-    background: var(--media-viz-4);
+    background: var(--ok);
   }
   .legend {
     display: flex;
@@ -93,7 +93,7 @@
     padding: 0;
     list-style: none;
     font-size: var(--text-xs);
-    color: var(--media-ink-2);
+    color: var(--ink-2);
   }
   .legend li {
     display: inline-flex;
@@ -101,7 +101,7 @@
     gap: var(--space-2);
   }
   .legend .num {
-    color: var(--media-ink);
+    color: var(--ink);
   }
   .key {
     width: 8px;

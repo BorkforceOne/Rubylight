@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Formato inválido. Use LARGURAxALTURA, por exemplo, {example} (x ou ×).",
     "dd_validation_refresh_rate": "Taxa de atualização inválida. Use um número positivo, por exemplo, 60 ou 59.94.",
     "dd_manual_enforcement_notice": "As substituições abaixo ficam desativadas enquanto uma resolução ou taxa de atualização manual estiver sendo forçada. As taxas manuais são aplicadas à força e substituem a mudança de taxa baseada no jogo em telas virtuais.",
-    "background_stream": "Transmitir em segundo plano (divisor cooperativo, apenas controles)",
+    "background_stream": "Transmitir em segundo plano",
     "away_wake_relay": "Relé para acordar à distância (outro dispositivo nesta rede acorda o PC quando você está fora de casa)",
     "game_exit_grace_secs": "Atraso após sair do jogo",
     "game_exit_grace_secs_desc": "Segundos de espera depois que um jogo monitorado fecha por conta própria antes de encerrar a transmissão. Defina 0 para encerrar imediatamente.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "Usa a swap chain IddCx 1.11 D3D12 Copy Engine do Windows 11 24H2+ para telas virtuais em vez de D3D11. Desativado por padrão (D3D11).",
     "back_button_timeout": "Tempo limite de emulação do botão Início/Guia",
     "back_button_timeout_desc": "Se o botão Voltar/Selecionar for mantido pressionado pelo número especificado de milissegundos, um pressionamento do botão Início/Guia será emulado. Se definido com um valor < 0 (padrão), manter pressionado o botão Voltar/Selecionar não emulará o botão Início/Guia.",
+    "background_mode": "Modo de jogo em segundo plano",
     "nvenc_high_refresh": "Modo de alta taxa de atualização",
     "nvenc_high_refresh_desc": "Codifica em uma única passagem as transmissões HEVC e AV1 a partir de 120 fps, incluindo 119,88 fps. Isso pode reduzir a carga do codificador, com alguma perda de detalhes."
   },

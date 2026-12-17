@@ -694,7 +694,7 @@
     "dd_validation_resolution": "格式无效。请使用“宽度x高度”，例如 {example}（x 或 ×）。",
     "dd_validation_refresh_rate": "刷新率无效。请输入正数，例如 60 或 59.94。",
     "dd_manual_enforcement_notice": "强制使用手动分辨率或刷新率时，以下覆盖设置将被禁用。手动刷新率会被强制应用，并覆盖虚拟显示器上根据游戏切换刷新率的行为。",
-    "background_stream": "后台串流（合作分屏组件，仅限手柄）",
+    "background_stream": "在后台串流",
     "away_wake_relay": "外出唤醒中继（此网络中的另一台设备会在你外出时唤醒 PC）",
     "game_exit_grace_secs": "游戏退出宽限延迟",
     "game_exit_grace_secs_desc": "被跟踪的游戏自行退出后，结束串流前等待的秒数。设为 0 可立即结束。",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "为虚拟显示器使用 Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine 交换链，而不是 D3D11。默认关闭（D3D11）。",
     "back_button_timeout": "主页/导航按钮模拟超时",
     "back_button_timeout_desc": "如果按住“返回/选择”按钮达指定的毫秒数，将模拟按下“主页/导航”按钮。如果设置值小于 0（默认值），则按住“返回/选择”按钮不会模拟按下“主页/导航”按钮。",
+    "background_mode": "后台游戏模式",
     "nvenc_high_refresh": "高刷新率模式",
     "nvenc_high_refresh_desc": "对 120 fps 及以上（含 119.88 fps）的 HEVC 和 AV1 串流使用单遍编码。这样可以减轻编码器负载，但可能损失部分画面细节。"
   },

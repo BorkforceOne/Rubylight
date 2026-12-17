@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Formato no válido. Usa ANCHOxALTO, p. ej., {example} (x o ×).",
     "dd_validation_refresh_rate": "Frecuencia de actualización no válida. Usa un número positivo, p. ej., 60 o 59.94.",
     "dd_manual_enforcement_notice": "Las anulaciones siguientes están deshabilitadas mientras se fuerce una resolución o frecuencia de actualización manual. Las frecuencias de actualización manuales se aplican de forma forzada y prevalecen sobre el cambio de frecuencia según el juego en pantallas virtuales.",
-    "background_stream": "Transmitir en segundo plano (divisor cooperativo, solo mandos)",
+    "background_stream": "Transmitir en segundo plano",
     "away_wake_relay": "Relé para despertar a distancia (otro dispositivo de esta red despierta el PC cuando estás fuera de casa)",
     "game_exit_grace_secs": "Espera tras cerrar el juego",
     "game_exit_grace_secs_desc": "Segundos de espera después de que un juego supervisado se cierre por sí solo antes de finalizar la transmisión. Pon 0 para finalizar al instante.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "Usa la cadena de intercambio IddCx 1.11 D3D12 Copy Engine de Windows 11 24H2+ para pantallas virtuales en lugar de D3D11. Desactivado por defecto (D3D11).",
     "back_button_timeout": "Tiempo de Emulación de Botón de Inicio/Guía",
     "back_button_timeout_desc": "Si se mantiene presionado el botón Atrás/Seleccionar para el número de milisegundos especificado, se emula un botón Inicio/Guía. Si se establece un valor < 0 (por defecto), mantener presionado el botón Volver/Seleccionar no se activará el botón Inicio/Guía.",
+    "background_mode": "Modo de juego en segundo plano",
     "nvenc_high_refresh": "Modo de alta frecuencia de actualización",
     "nvenc_high_refresh_desc": "Codifica en una sola pasada las transmisiones HEVC y AV1 a partir de 120 fps, incluidos 119,88 fps. Puede reducir la carga del codificador a costa de perder algo de detalle."
   },

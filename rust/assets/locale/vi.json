@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Định dạng không hợp lệ. Dùng RỘNGxCAO, ví dụ: {example} (x hoặc ×).",
     "dd_validation_refresh_rate": "Tần số quét không hợp lệ. Dùng số dương, ví dụ: 60 hoặc 59.94.",
     "dd_manual_enforcement_notice": "Các tùy chọn ghi đè bên dưới bị vô hiệu hóa khi độ phân giải hoặc tần số quét thủ công đang được áp dụng bắt buộc. Tần số quét thủ công được áp dụng cưỡng chế và ghi đè việc chuyển tần số theo trò chơi trên màn hình ảo.",
-    "background_stream": "Phát trực tuyến trong nền (bộ chia chơi chung, chỉ tay cầm)",
+    "background_stream": "Phát trực tuyến trong nền",
     "away_wake_relay": "Chuyển tiếp đánh thức từ xa (một thiết bị khác trong mạng này đánh thức PC khi bạn vắng nhà)",
     "game_exit_grace_secs": "Độ trễ sau khi thoát trò chơi",
     "game_exit_grace_secs_desc": "Số giây chờ sau khi trò chơi đang theo dõi tự thoát trước khi kết thúc luồng phát. Đặt 0 để kết thúc ngay lập tức.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "Dùng swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine cho màn hình ảo thay vì D3D11. Mặc định tắt (D3D11).",
     "back_button_timeout": "Thời gian chờ cho nút Home/Hướng dẫn",
     "back_button_timeout_desc": "Nếu nút Back/Select được giữ nhấn trong số mili giây đã chỉ định, thao tác nhấn nút Home/Guide sẽ được mô phỏng. Nếu giá trị được đặt nhỏ hơn 0 (mặc định), việc giữ nút Back/Select sẽ không mô phỏng thao tác nhấn nút Home/Guide.",
+    "background_mode": "Chế độ chơi trò chơi trong nền",
     "nvenc_high_refresh": "Chế độ tần số quét cao",
     "nvenc_high_refresh_desc": "Mã hóa một lượt cho luồng HEVC và AV1 từ 120 fps trở lên, kể cả 119,88 fps. Cách này có thể giảm tải cho bộ mã hóa nhưng làm mất một số chi tiết."
   },

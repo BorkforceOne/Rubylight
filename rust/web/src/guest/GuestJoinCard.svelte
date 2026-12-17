@@ -109,10 +109,8 @@
     box-sizing: border-box;
     padding: var(--space-6);
     border: 1px solid var(--media-line);
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-sm);
     background-color: var(--media-panel);
-    background-image: var(--media-glow);
-    box-shadow: var(--media-edge), var(--media-shadow);
   }
   .brand {
     display: flex;

@@ -694,7 +694,7 @@
     "dd_validation_resolution": "Formato non valido. Usa LARGHEZZAxALTEZZA, ad es. {example} (x o ×).",
     "dd_validation_refresh_rate": "Frequenza di aggiornamento non valida. Usa un numero positivo, ad es. 60 o 59.94.",
     "dd_manual_enforcement_notice": "Le sostituzioni riportate di seguito sono disabilitate quando viene imposta una risoluzione o una frequenza di aggiornamento manuale. Le frequenze manuali vengono applicate forzatamente e sostituiscono il cambio di frequenza basato sul gioco sui display virtuali.",
-    "background_stream": "Streaming in background (divisore cooperativo, solo controller)",
+    "background_stream": "Trasmetti in background",
     "away_wake_relay": "Relay di riattivazione a distanza (un altro dispositivo di questa rete riattiva il PC da fuori casa)",
     "game_exit_grace_secs": "Attesa dopo la chiusura del gioco",
     "game_exit_grace_secs_desc": "Secondi di attesa dopo che un gioco monitorato si chiude da solo prima di terminare lo streaming. Imposta 0 per terminare subito.",
@@ -708,6 +708,7 @@
     "virtual_display_d3d12_desc": "Usa la swap chain IddCx 1.11 D3D12 Copy Engine di Windows 11 24H2+ per gli schermi virtuali invece di D3D11. Disattivato per impostazione predefinita (D3D11).",
     "back_button_timeout": "Timeout Emulazione Home/Tasto Guida",
     "back_button_timeout_desc": "Se il pulsante Indietro/Select viene premuto per il numero specificato di millisecondi, viene emulato un pulsante Home/Tasto Guida. Se impostato a un valore < 0 (predefinito), tenendo premuto il pulsante Indietro/Select non verrà emulato il pulsante Home/Tasto Guida.",
+    "background_mode": "Modalità di gioco in background",
     "nvenc_high_refresh": "Modalità ad alta frequenza di aggiornamento",
     "nvenc_high_refresh_desc": "Codifica in un solo passaggio i flussi HEVC e AV1 da 120 fps in su, inclusi i 119,88 fps. Può ridurre il carico del codificatore a costo di una lieve perdita di dettagli."
   },
