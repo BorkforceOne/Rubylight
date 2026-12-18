@@ -281,6 +281,42 @@ fn slower_sources_are_claimed_on_arrival() {
     }
 }
 #[test]
+fn hybrid_pacing_puts_a_surplus_source_on_fixed_stream_slots() {
+    // A 240 Hz driver/desktop source on a 120 fps stream with capture and
+    // presentation jitter: fresh frames keep a fixed stream slot instead of
+    // inheriting the source's arrival jitter, while each claim still uses the
+    // newest capture available at its slot.
+    let frames = source(1000. / 240., 2., |i| if i % 7 == 0 { 0.6 } else { 0. });
+    let claims = simulate_with(
+        PERIOD,
+        &frames,
+        |i| if i % 5 == 0 { 0.8 } else { 0.2 },
+        |pacer| pacer.with_hybrid(true),
+    );
+    let steady = &claims[10..];
+    assert!(steady.len() >= 220, "only {} claims", steady.len());
+    for pair in steady.windows(2) {
+        let interval = pair[1].0 - pair[0].0;
+        assert!(
+            (interval - PERIOD).abs() < 0.02,
+            "slot interval {interval} ms"
+        );
+    }
+    for (claim, presented) in steady {
+        // The newest detected capture at the slot: at most one source interval
+        // plus the injected source jitter and detection delay old.
+        assert!(
+            *claim - *presented <= 1000. / 240. + 0.6 + 0.8 + 0.1,
+            "claimed for {} ms",
+            claim - presented
+        );
+    }
+    // Slower and stream-rate sources keep arrival pacing with hybrid on.
+    let slower = source(1000. / 60., 1., |_| 0.);
+    let claims = simulate_with(PERIOD, &slower, |_| 0.2, |pacer| pacer.with_hybrid(true));
+    assert_eq!(claims.len(), slower.len());
+}
+#[test]
 fn an_unaligned_faster_source_stays_fresh_and_within_the_stream_rate() {
     for interval in [6., 1000. / 144., 1000. / 165., 1.] {
         let claims = simulate(PERIOD, &source(interval, 4., |_| 0.), |_| 0.3);
@@ -835,6 +871,79 @@ fn cursor_prediction_leaves_unpaced_or_slow_motion_alone() {
         let cursor = start + Duration::from_millis(15);
         assert_eq!(
             pacer.decide_composited_cursor(cursor, cursor, interval, Some(120)),
+            Pace::Claim
+        );
+    }
+}
+
+#[test]
+fn cursor_updates_below_stream_rate_do_not_delay_incoming_game_frames() {
+    // 60 fps and 90 fps games on a 120 fps stream / 240 Hz virtual display
+    // with continuous 240 Hz pointer motion: cursor-only claims must never
+    // steal spacing from an incoming game frame, while early-interval cursor
+    // moves at 60 fps still render and a stopped game still flushes promptly.
+    let start = Instant::now();
+    let stream_period = Duration::from_nanos(8_333_333);
+    let delay = Duration::from_micros(100);
+    for (game_interval, expect_early_cursor) in [
+        (Duration::from_nanos(16_666_666), true), // 60 fps on 120 fps
+        (Duration::from_nanos(11_111_111), false), // 90 fps on 120 fps
+    ] {
+        let mut pacer = Pacer::new(start, stream_period);
+        let mut observe = cursor_cadence(start);
+        let mut early_cursor_claims = 0usize;
+        for i in 0..180u32 {
+            let at = start + game_interval * i;
+            let interval = observe(&mut pacer, at, true);
+            let ready = at + delay;
+            let claim = match pacer.decide(ready, at, interval) {
+                Pace::Claim => ready,
+                Pace::WaitUntil(due) => due,
+            };
+            assert_eq!(
+                claim, ready,
+                "game frame {i} ({game_interval:?}) delayed by cursor-only claim"
+            );
+            pacer.claimed_at(claim, at);
+
+            // Simulate pointer updates every ~4.17 ms (240 Hz) between game frames.
+            if i >= 12 {
+                let mut cursor = at + Duration::from_micros(4_167);
+                let next_game = at + game_interval;
+                while cursor < next_game {
+                    let c_interval = observe(&mut pacer, cursor, false);
+                    if pacer.decide_composited_cursor(cursor, cursor, c_interval, Some(240))
+                        == Pace::Claim
+                    {
+                        pacer.claimed_at(cursor, cursor);
+                        early_cursor_claims += 1;
+                    }
+                    cursor += Duration::from_micros(4_167);
+                }
+            }
+        }
+        if expect_early_cursor {
+            assert!(
+                early_cursor_claims > 0,
+                "60 fps game should still allow early-interval cursor updates"
+            );
+        } else {
+            assert_eq!(
+                early_cursor_claims, 0,
+                "90 fps game must defer colliding cursor updates"
+            );
+        }
+
+        // Once the game stops producing pictures, the cursor flushes cleanly at due.
+        let last_game = start + game_interval * 179;
+        let stopped_cursor = last_game + game_interval + Duration::from_millis(2);
+        assert_eq!(
+            pacer.decide_composited_cursor(
+                stopped_cursor,
+                stopped_cursor,
+                Some(game_interval),
+                Some(240),
+            ),
             Pace::Claim
         );
     }

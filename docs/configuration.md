@@ -145,7 +145,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 
 These are defaults for **unset** keys, not a list of values you must copy into a configuration file.
 
-**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Still-picture resend rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate.
+**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Static screen refresh rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate. Left empty or set to `0`, it matches the client's stream rate.
 
 **Adaptive bitrate** (`bitrate_adaptation`) holds both bitrate controllers: **On** lowers the bitrate on loss error correction cannot repair, **On, and react to network delay** also from rising delay (the lower bitrate wins), and a device that sets its own bitrate takes over from both. A fixed **Packet pacing** rate (`packet_pacing`) turns off adaptive pacing and **Slow down after video loss**, and adaptive pacing (**Always**, or **Automatic** on a Wi-Fi device) turns off **Slow down after video loss**. The earlier **Adapt bitrate on this PC** (`host_adaptive_bitrate`) is retired: a saved value is dropped when the host loads it, and a script or client that still sends it is accepted and ignored.
 
@@ -1255,7 +1255,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Codecs: AV1 codec | `av1_mode` | `0` (Enabled) | Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them. |
 | Frame pacing: Frame pacing | `frame_pacing` | `arrival` (On arrival (lowest latency)) | On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay. |
 | Frame pacing: Display phase lock | `phase_lock` | `true` | Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable. |
-| Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
+| Frame pacing: Static screen refresh rate | `minimum_fps_target` | Match the client's refresh rate | How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate by default; lower values save bandwidth on static desktops. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
 | AMD AMF: Realtime GPU priority | `amd_realtime_gpu_priority` | `false` | Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority). |

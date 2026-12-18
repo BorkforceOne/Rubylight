@@ -136,15 +136,18 @@ impl SessionThread<'_> {
         // A stable surplus of WGC compositions can also be aligned
         // with the game's updates.
         let vrr = s.config.vrr_low_latency;
-        let arrival_pacing = vrr
-            || butterpollo_media_policy::stream_policy::Pacing::from_config(&c)
-                == butterpollo_media_policy::stream_policy::Pacing::Arrival;
+        let pacing = butterpollo_media_policy::stream_policy::Pacing::from_config(&c);
+        let arrival_pacing =
+            vrr || pacing == butterpollo_media_policy::stream_policy::Pacing::Arrival;
+        let hybrid_pacing =
+            !vrr && pacing == butterpollo_media_policy::stream_policy::Pacing::Arrival;
         let source_phase_eligible = vrr || config::frame_pacing_predictive(&c);
         let new_pacer = |rates: &butterpollo_media_policy::reconfigure::Rates, cfg: &Config| {
             let predictive = config::frame_pacing_predictive(cfg);
             butterpollo_media_policy::stream_policy::Pacer::new(Instant::now(), rates.period)
                 .with_static_period(rates.static_period)
                 .with_prediction(predictive)
+                .with_hybrid(hybrid_pacing)
                 .with_prediction_floor(if vrr {
                     Duration::from_millis(2)
                 } else {

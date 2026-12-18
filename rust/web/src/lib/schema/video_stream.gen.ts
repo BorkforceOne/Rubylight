@@ -204,12 +204,13 @@ export const settings: Setting[] = [
   {
     key: 'minimum_fps_target',
     label: 'Static screen refresh rate',
-    description: 'How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops.',
-    details: 'Set to 0 for automatic (1/5 of stream FPS, minimum 10; full rate for PyroWave). Values close to stream FPS can delay incoming game frames.',
+    description: "How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate by default; lower values save bandwidth on static desktops.",
+    details: "Leave empty or set 0 to match the client's stream frame rate. An explicit lower rate re-sends an unchanged screen at that rate; values close to the stream rate can delay incoming game frames.",
     category: 'video',
     group: 'Frame pacing',
     control: { kind: 'number', min: 0, max: 1000, step: 0.1, unit: 'fps' },
-    default: 20,
+    default: '',
+    defaultText: "Match the client's refresh rate",
   },
   {
     key: 'limit_framerate',

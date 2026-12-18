@@ -377,24 +377,6 @@ pub(super) fn encode_frame(
         s.client_cursor.observe_frame(cursor_gen);
         return Ok(EncodeStep::Skipped);
     }
-    // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
-    // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
-    // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
-    // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
-    // the Couch Menu overlay and would flash when the cursor hides or shows.
-    let wanted_luminance = enhancer.luminance().or_else(|| {
-        (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
-            .then(|| (image.gpu.sdr_white_nits(), 1.0))
-    });
-    if let Some((white, scale)) = wanted_luminance
-        && (rebuilt || *applied_luminance != Some((white, scale)))
-    {
-        active.set_luminance(white, scale);
-        *applied_luminance = Some((white, scale));
-    }
-    if menu.dirty || (rebuilt && menu.has_overlay()) {
-        active.set_overlay(menu.for_encoder([stream.width, stream.height]));
-    }
     // Frames of a stream that left slice delivery return whole.
     inline_sender.delivery.sync(&s.stats);
     if inline_sender.delivery.joins() {
@@ -428,65 +410,101 @@ pub(super) fn encode_frame(
         );
     }
     timings.record_claim_age(fresh, desktop_updated, image, begin);
-    if rebuilt || Instant::now() >= *metadata_due {
-        let checks_started = Instant::now();
-        let mut display_metadata = image.gpu.hdr_metadata();
-        if let Some(peak) = enhancer.hdr_peak(runtime_config) {
-            // RTX HDR generated this picture at its own peak; the
-            // SDR monitor's peak does not describe it.
-            display_metadata = display_metadata.generated(peak);
-        }
-        frame_checks += checks_started.elapsed();
-        let metadata = m.set_display_hdr_metadata(s, display_metadata);
-        active.set_hdr_metadata(metadata);
-        // A receiver's report (0x5531) arrives after the stream starts.
-        active.set_hdr_target(s.hdr_target_nits());
-        *metadata_due = Instant::now() + Duration::from_secs(1);
-    }
-    // A client-chosen FEC share moves the encoder's part of the
-    // budget at a fence (an IDR or a new encoder) or after a
-    // statistical FEC report; a new rate needs no keyframe.
-    let bitrate = s.encoder_bitrate(idr || rebuilt);
-    apply_frame_cap(
-        s,
-        inline_sender.pacing_config,
-        active,
-        peer,
-        period,
-        bitrate,
-        &inline_sender.link_watch,
-        recovery_packetizer,
-        fec_whole,
-        fec_whole_due,
-        &mut frame_checks,
-    );
-    checks.record(frame_checks);
     // A repeat with a new panel, or with the pointer put in or left out, is a new picture;
     // conversely, a cursor-only static-desktop capture (`!desktop_updated`) whose pointer is
     // left out of the video is identical to the previous encoded picture.
-    active.set_repeat(is_repeat_picture(
+    let repeat_picture = is_repeat_picture(
         fresh,
         desktop_updated,
         leave_pointer_out,
         pointer_toggled,
         menu.dirty,
-    ));
-    // A map that failed on a frame turned focus off in
-    // the encoder; keep it off for the stream, loudly.
-    if let Some(error) = active.take_focus_failure() {
-        focus.failed(&error, &s.encoder_focus_state, &s.launch.warnings);
+    );
+    // With static resends now running at the client's stream rate, an
+    // unchanged picture reaches this function every period. When nothing that
+    // configures the encoder changed, leave its luminance, overlay, HDR
+    // metadata, frame caps and focus map alone and take the encoder's repeat
+    // cache directly. Anything that may change those state fields (a rebuild,
+    // keyframe/recovery, metadata tick, overlay or pointer transition) takes
+    // the full path.
+    let fast_repeat = repeat_fast_path(
+        repeat_picture,
+        rebuilt,
+        keyframe,
+        recovering,
+        menu.dirty,
+        pointer_toggled,
+    ) && Instant::now() < *metadata_due;
+    // A client-chosen FEC share moves the encoder's part of the
+    // budget at a fence (an IDR or a new encoder) or after a
+    // statistical FEC report; a new rate needs no keyframe.
+    let bitrate = s.encoder_bitrate(idr || rebuilt);
+    if !fast_repeat {
+        // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
+        // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
+        // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
+        // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
+        // the Couch Menu overlay and would flash when the cursor hides or shows.
+        let wanted_luminance = enhancer.luminance().or_else(|| {
+            (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
+                .then(|| (image.gpu.sdr_white_nits(), 1.0))
+        });
+        if let Some((white, scale)) = wanted_luminance
+            && (rebuilt || *applied_luminance != Some((white, scale)))
+        {
+            active.set_luminance(white, scale);
+            *applied_luminance = Some((white, scale));
+        }
+        if menu.dirty || (rebuilt && menu.has_overlay()) {
+            active.set_overlay(menu.for_encoder([stream.width, stream.height]));
+        }
+        if rebuilt || Instant::now() >= *metadata_due {
+            let checks_started = Instant::now();
+            let mut display_metadata = image.gpu.hdr_metadata();
+            if let Some(peak) = enhancer.hdr_peak(runtime_config) {
+                // RTX HDR generated this picture at its own peak; the
+                // SDR monitor's peak does not describe it.
+                display_metadata = display_metadata.generated(peak);
+            }
+            frame_checks += checks_started.elapsed();
+            let metadata = m.set_display_hdr_metadata(s, display_metadata);
+            active.set_hdr_metadata(metadata);
+            // A receiver's report (0x5531) arrives after the stream starts.
+            active.set_hdr_target(s.hdr_target_nits());
+            *metadata_due = Instant::now() + Duration::from_secs(1);
+        }
+        apply_frame_cap(
+            s,
+            inline_sender.pacing_config,
+            active,
+            peer,
+            period,
+            bitrate,
+            &inline_sender.link_watch,
+            recovery_packetizer,
+            fec_whole,
+            fec_whole_due,
+            &mut frame_checks,
+        );
+        // A map that failed on a frame turned focus off in
+        // the encoder; keep it off for the stream, loudly.
+        if let Some(error) = active.take_focus_failure() {
+            focus.failed(&error, &s.encoder_focus_state, &s.launch.warnings);
+        }
+        focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
+        let wanted = focus.settings(|| {
+            butterpollo_win_graphics::encoder::focus_cursor(image, (stream.width, stream.height))
+        });
+        if let Err(error) = focus.apply(wanted, |settings| {
+            active.set_focus_verify(focus_verify);
+            active.set_focus(settings)
+        }) {
+            focus.failed(&error, &s.encoder_focus_state, &s.launch.warnings);
+            active.set_focus(None)?;
+        }
     }
-    focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
-    let wanted = focus.settings(|| {
-        butterpollo_win_graphics::encoder::focus_cursor(image, (stream.width, stream.height))
-    });
-    if let Err(error) = focus.apply(wanted, |settings| {
-        active.set_focus_verify(focus_verify);
-        active.set_focus(settings)
-    }) {
-        focus.failed(&error, &s.encoder_focus_state, &s.launch.warnings);
-        active.set_focus(None)?;
-    }
+    checks.record(frame_checks);
+    active.set_repeat(repeat_picture);
     let mut modified_image = None;
     let presented_image = if !fresh || leave_pointer_out {
         let copy = modified_image
@@ -725,12 +743,27 @@ const fn is_repeat_picture(
     (!fresh || unchanged_cursor_only) && !menu_dirty && !pointer_toggled
 }
 
+/// Whether an unchanged repeat can skip per-frame encoder configuration
+/// (luminance, overlay, HDR metadata, frame cap and focus map) and use the
+/// encoder's repeat cache directly. Any state-changing event takes the full
+/// path; the periodic metadata refresh is checked separately by the caller.
+const fn repeat_fast_path(
+    repeat_picture: bool,
+    rebuilt: bool,
+    keyframe: bool,
+    recovering: bool,
+    menu_dirty: bool,
+    pointer_toggled: bool,
+) -> bool {
+    repeat_picture && !rebuilt && !keyframe && !recovering && !menu_dirty && !pointer_toggled
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         CursorPolicy, CursorPolicyCache, EncodeOutcome, RFI_CONFIRM_KEYFRAME, arm_confirm_keyframe,
-        can_leave_pointer_out, encode_outcome, is_repeat_picture, should_skip_cursor_only_encode,
-        submit_accepted,
+        can_leave_pointer_out, encode_outcome, is_repeat_picture, repeat_fast_path,
+        should_skip_cursor_only_encode, submit_accepted,
     };
     use std::time::{Duration, Instant};
 
@@ -866,6 +899,23 @@ mod tests {
         // Toggling client cursor or updating Couch Menu always forces a fresh picture.
         assert!(!is_repeat_picture(true, false, true, true, false));
         assert!(!is_repeat_picture(true, false, true, false, true));
+    }
+
+    #[test]
+    fn repeat_fast_path_only_skips_configuration_for_plain_repeats() {
+        assert!(repeat_fast_path(true, false, false, false, false, false));
+        assert!(!repeat_fast_path(false, false, false, false, false, false));
+        for state in [
+            (true, false, false, false, false),
+            (false, true, false, false, false),
+            (false, false, true, false, false),
+            (false, false, false, true, false),
+            (false, false, false, false, true),
+        ] {
+            assert!(!repeat_fast_path(
+                true, state.0, state.1, state.2, state.3, state.4
+            ));
+        }
     }
 
     #[test]

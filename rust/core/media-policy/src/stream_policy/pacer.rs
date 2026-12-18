@@ -472,6 +472,16 @@ pub struct Pacer {
     phase_step: Option<Duration>,
     /// The source presents faster than the stream rate.
     faster: bool,
+    /// Hybrid pacing: keep fresh frames on arrival, but schedule a surplus
+    /// source's claims on fixed stream slots so capture jitter does not reach
+    /// the wire. Only applies when no learned source phase or phase lock is
+    /// active; `Grid` and VRR keep their dedicated paths.
+    hybrid: bool,
+    /// Next fixed stream slot for a hybrid surplus-source claim.
+    hybrid_slot: Option<Instant>,
+    /// Set when `decide_capture` returned a hybrid `Claim`, so the matching
+    /// `claimed_capture` keeps the slot phase instead of clearing it.
+    hybrid_claim: bool,
     /// The source's mean frame interval, when the capture knows it.
     source_rate: Option<Duration>,
     /// When the source's latest picture was first captured.
@@ -532,6 +542,9 @@ impl Pacer {
             claimed_presented: None,
             last_source_cycle: None,
             faster: false,
+            hybrid: false,
+            hybrid_slot: None,
+            hybrid_claim: false,
             source_rate: None,
             picture: None,
             late_picture: None,
@@ -569,6 +582,14 @@ impl Pacer {
     pub fn with_spacing(mut self, periods: f64) -> Self {
         self.spacing = periods;
         self.base_spacing = periods;
+        self
+    }
+    /// Keep fresh frames on arrival while claiming a faster-than-stream
+    /// source on fixed stream slots. This is the default Arrival behavior for
+    /// backends without learned source phase; VRR and Grid streams leave it
+    /// off.
+    pub fn with_hybrid(mut self, hybrid: bool) -> Self {
+        self.hybrid = hybrid;
         self
     }
     /// Engages or releases Phase Lock pacing authority: while locked, credit refills at unity
@@ -922,25 +943,49 @@ impl Pacer {
             && self.claimed_picture == Some(start)
             && start < presented
             && let Some(interval) = source_interval
-            && interval.abs_diff(self.period) <= self.period / 8
         {
-            // A capped game can miss one refresh and catch up on the next
-            // (25 ms then 8.33 ms at 60 fps on 120 Hz). Sending the old
-            // desktop with just the pointer at median + 1 ms spends a whole
-            // claim, which a 1:1 source repays at only 1% per picture. When
-            // at least two refreshes fit, cover one extra refresh. A new
-            // desktop interrupts this wait and carries the current pointer.
-            let next = display_hz
-                .filter(|&hz| hz > 0)
-                .map(|hz| Duration::from_secs(1) / hz)
-                .filter(|&refresh| refresh <= self.period / 2)
-                .map_or(interval, |refresh| interval.max(self.period + refresh));
-            let due = start + next + Self::PREDICTED_NOTICE.min(self.period / 4);
-            if now < due {
-                return match pace {
-                    Pace::WaitUntil(later) if later > due => pace,
-                    _ => Pace::WaitUntil(due),
+            if interval.abs_diff(self.period) <= self.period / 8 {
+                // A capped game can miss one refresh and catch up on the next
+                // (25 ms then 8.33 ms at 60 fps on 120 Hz). Sending the old
+                // desktop with just the pointer at median + 1 ms spends a whole
+                // claim, which a 1:1 source repays at only 1% per picture. When
+                // at least two refreshes fit, cover one extra refresh. A new
+                // desktop interrupts this wait and carries the current pointer.
+                let next = display_hz
+                    .filter(|&hz| hz > 0)
+                    .map(|hz| Duration::from_secs(1) / hz)
+                    .filter(|&refresh| refresh <= self.period / 2)
+                    .map_or(interval, |refresh| interval.max(self.period + refresh));
+                let due = start + next + Self::PREDICTED_NOTICE.min(self.period / 4);
+                if now < due {
+                    return match pace {
+                        Pace::WaitUntil(later) if later > due => pace,
+                        _ => Pace::WaitUntil(due),
+                    };
+                }
+            } else if interval > self.period + self.period / 8 && interval <= self.period * 4 {
+                // Below the stream rate (e.g. a 60–105 fps game on a 120 fps
+                // stream), an early cursor-only claim can still finish its
+                // spacing lock before the next desktop picture arrives. Inside
+                // the final stream period before the predicted picture, claiming
+                // a cursor-only duplicate arms the 0.75 * period spacing lock
+                // and delays the real game frame. Hold only inside that
+                // collision window; a real picture interrupts the wait
+                // immediately, and a stopped game still flushes cleanly at due.
+                let predicted = start + interval;
+                let notice = Self::PREDICTED_NOTICE.min(self.period / 4);
+                let due = predicted + notice;
+                let spacing = self.period.mul_f64(self.spacing);
+                let earliest = match pace {
+                    Pace::WaitUntil(later) if later > now => later,
+                    _ => now,
                 };
+                if earliest + spacing + notice > predicted && now < due {
+                    return match pace {
+                        Pace::WaitUntil(later) if later > due => pace,
+                        _ => Pace::WaitUntil(due),
+                    };
+                }
             }
         }
         pace
@@ -969,10 +1014,33 @@ impl Pacer {
                 .as_ref()
                 .filter(|phase| phase.count >= 32)
                 .is_none_or(|phase| phase.has_surplus());
+        let hybrid =
+            self.hybrid && self.faster && !self.phase_locked && self.source_phase.is_none();
+        if !hybrid {
+            self.hybrid_slot = None;
+            self.hybrid_claim = false;
+        }
         if self.faster && !self.phase_locked {
             self.lend_grace(now);
         }
         self.last_presented = Some((presented, desktop_updated));
+        if hybrid {
+            let due = self
+                .hybrid_slot
+                .unwrap_or_else(|| self.last_claim.map_or(now, |last| last + self.period));
+            if now >= due {
+                let next = if now.saturating_duration_since(due) < self.period {
+                    due + self.period
+                } else {
+                    now + self.period
+                };
+                self.hybrid_slot = Some(next);
+                self.hybrid_claim = true;
+                return Pace::Claim;
+            }
+            self.hybrid_slot = Some(due);
+            return Pace::WaitUntil(due);
+        }
         if let Some(cycle) = self
             .source_phase
             .as_ref()
@@ -1302,6 +1370,11 @@ impl Pacer {
     /// `desktop_updated` flag, so both pacing bypasses (IDR/rebuild) and pointer-only DDX
     /// updates anchor the next Phase Lock discrete step to the underlying desktop picture.
     pub fn claimed_capture(&mut self, now: Instant, presented: Instant, desktop_updated: bool) {
+        if self.hybrid_claim {
+            self.hybrid_claim = false;
+        } else {
+            self.hybrid_slot = None;
+        }
         // The picture of the newest capture, which every claim encodes.
         let half_cycle = self.phase_step.or(self.last_source_cycle).map(|c| c / 2);
         self.claimed_picture = self.picture;
