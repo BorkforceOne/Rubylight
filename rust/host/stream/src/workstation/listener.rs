@@ -29,12 +29,18 @@ use std::{
 
 pub(super) type Stream = StreamOwned<ServerConnection, TcpStream>;
 
-pub(super) fn prepare(h: &Shared, socket: TcpListener) -> anyhow::Result<mpsc::Sender<()>> {
+pub(super) fn prepare(
+    h: &Shared,
+    socket: TcpListener,
+    runtime: &Arc<super::WorkstationRuntime>,
+) -> anyhow::Result<(mpsc::Sender<()>, std::thread::JoinHandle<()>)> {
     socket.set_nonblocking(true)?;
     let config = crate::tls::work_config(h)?;
     let host = Arc::downgrade(h);
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
+    let listening = runtime.listening.clone();
+    let instance = Arc::downgrade(runtime);
+    let handle = std::thread::Builder::new()
         .name("work-listener".into())
         .spawn(move || {
             if rx.recv().is_err() {
@@ -43,11 +49,14 @@ pub(super) fn prepare(h: &Shared, socket: TcpListener) -> anyhow::Result<mpsc::S
             let slots = Arc::new(tokio::sync::Semaphore::new(32));
             let mut next = Instant::now();
             while let Some(h) = host.upgrade() {
-                if h.stop.load(Ordering::Acquire) || h.restart.load(Ordering::Acquire) {
+                if !listening.load(Ordering::Acquire)
+                    || h.stop.load(Ordering::Acquire)
+                    || h.restart.load(Ordering::Acquire)
+                {
                     break;
                 }
                 if Instant::now() >= next {
-                    if let Some(r) = h.work_runtime.get() {
+                    if let Some(r) = instance.upgrade() {
                         r.tick(&h)
                     }
                     next = Instant::now() + Duration::from_millis(250);
@@ -57,6 +66,7 @@ pub(super) fn prepare(h: &Shared, socket: TcpListener) -> anyhow::Result<mpsc::S
                         let Ok(slot) = slots.clone().try_acquire_owned() else {
                             continue;
                         };
+                        let instance = instance.clone();
                         let config = config.clone();
                         let _ = std::thread::Builder::new()
                             .name("work-member".into())
@@ -80,7 +90,7 @@ pub(super) fn prepare(h: &Shared, socket: TcpListener) -> anyhow::Result<mpsc::S
                                 else {
                                     return;
                                 };
-                                if let Some(r) = h.work_runtime.get() {
+                                if let Some(r) = instance.upgrade() {
                                     r.accept(&h, client, access_path(peer), stream)
                                 }
                             });
@@ -92,7 +102,7 @@ pub(super) fn prepare(h: &Shared, socket: TcpListener) -> anyhow::Result<mpsc::S
                 }
             }
         })?;
-    Ok(tx)
+    Ok((tx, handle))
 }
 fn handshake(mut tcp: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<Stream> {
     let mut tls = ServerConnection::new(config).ok()?;
@@ -150,6 +160,8 @@ where
         feed.set_choices(choices).map_err(|_| Unavailable)?;
     }
     let mut receiver = feed.subscribe(live, owner).map_err(|_| Unavailable)?;
+    let mut active_id = app.id;
+    let mut presentation = services.presentation();
     let coordinator = engine.live.clone();
     let owner = owner.clone();
     std::thread::Builder::new()
@@ -159,12 +171,44 @@ where
                 let Ok(mut live) = coordinator.lock() else {
                     break;
                 };
+                let current = services.presentation();
+                if current != presentation {
+                    let Some(app) = services
+                        .windows(&owner, &owner)
+                        .ok()
+                        .and_then(|v| v.first().copied())
+                    else {
+                        break;
+                    };
+                    if app.id != active_id {
+                        let Ok(selection) = live.select_running_window(&owner, app) else {
+                            break;
+                        };
+                        let Ok(mut next) = live.open_window(&owner, selection) else {
+                            break;
+                        };
+                        if let Some(choices) = choices
+                            && next.set_choices(choices).is_err()
+                        {
+                            break;
+                        }
+                        let Ok(subscription) = next.subscribe(&mut *live, &owner) else {
+                            break;
+                        };
+                        receiver = subscription;
+                        feed = next;
+                        active_id = app.id;
+                    } else {
+                        feed.request_keyframe();
+                    }
+                    presentation = current;
+                }
                 let mut key = false;
                 match feed.advance(&mut *live, u32::MAX) {
                     Ok(true) => {
                         if feed
                             .deliver(&mut *live, &mut receiver, |member, _, unit| {
-                                key = services.browser_video(member, unit);
+                                key = services.browser_video(member, active_id, unit);
                                 true
                             })
                             .is_err()
@@ -273,48 +317,38 @@ pub(super) fn supervised<L: VideoLauncher<Media = butterpollo_win_io::ipc::Works
         }
         return;
     }
-    let mut feeds = Vec::new();
-    for app in apps {
-        let Ok(mut live) = engine.live.lock() else {
-            return;
-        };
-        let Ok(selection) = live.select_running_window(&publisher, app) else {
-            return;
-        };
-        let Ok(mut feed) = live.open_window(&publisher, selection) else {
-            return;
-        };
+    let open = |live: &mut Live<SupervisedDesktop<L>>,
+                app: butterpollo_session::workstation::supervisor::Application| {
+        let selection = live
+            .select_running_window(&publisher, app)
+            .map_err(|_| Error::Denied)?;
+        let mut feed = live
+            .open_window(&publisher, selection)
+            .map_err(|_| Error::Unavailable)?;
         let approved = engine.resources.services.clone();
-        if app.reopen.is_some()
-            || feed
-                .bind_provisioned_window(app.id, move || {
-                    approved
-                        .approved()
-                        .is_some_and(|apps| apps.contains_key(&app.id))
-                })
-                .is_err()
-        {
-            return;
+        let owner = publisher.clone();
+        if app.reopen.is_some() {
+            return Err(Error::Denied);
         }
-        if let Some(choices) = engine.choices()
-            && feed.set_choices(choices).is_err()
-        {
-            return;
+        feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
+            .map_err(|_| Error::Denied)?;
+        if let Some(choices) = engine.choices() {
+            feed.set_choices(choices).map_err(|_| Error::Unavailable)?;
         }
-        feeds.push(feed);
-    }
+        Ok(feed)
+    };
     let (joins, incoming) = mpsc::sync_channel(32);
     let joins = Arc::new(joins);
     let Ok(mut slot) = engine.publisher.lock() else {
         return;
     };
     *slot = Some(Publisher {
-        owner: publisher,
+        owner: publisher.clone(),
         apps: ids,
         joins: Arc::downgrade(&joins),
     });
     drop(slot);
-    let _ = serve(engine, h, member, socket, feeds, incoming);
+    let _ = serve(engine, h, member, socket, open, incoming);
     drop(joins);
 }
 
@@ -343,18 +377,46 @@ pub(super) fn test_connection<D: ChildDesktop>(
             Err(ProviderError::Unavailable)
         }
     }
-    let _ = serve::<D, NoWindow>(engine, h, member, socket, vec![], mpsc::sync_channel(0).1);
+    let _ = serve::<D, NoWindow>(
+        engine,
+        h,
+        member,
+        socket,
+        |_, _| Err(Error::Unavailable),
+        mpsc::sync_channel(0).1,
+    );
 }
 type Error = work_bind::Error;
+
+fn check_transfer<D: ChildDesktop>(
+    live: &mut Live<D>,
+    m: &Attachment,
+    policy: Option<u64>,
+) -> Result<(), Error> {
+    live.recheck_isolation().map_err(|_| Error::Denied)?;
+    if live.share_policy().map(|p| p.0) != policy
+        || !live
+            .workstation()
+            .is_some_and(|w| w.validate_attachment(m).is_ok())
+    {
+        return Err(Error::Stale);
+    }
+    Ok(())
+}
 
 fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
     engine: &Engine<D>,
     h: &Shared,
     m: Attachment,
     socket: ServerTransport,
-    mut feeds: Vec<Feed<S>>,
+    open: impl Fn(
+        &mut Live<D>,
+        butterpollo_session::workstation::supervisor::Application,
+    ) -> Result<Feed<S>, Error>,
     incoming: mpsc::Receiver<Viewer>,
 ) -> Result<(), Error> {
+    let mut feeds: Vec<Feed<S>> = vec![];
+    let mut ids = Vec::new();
     let mut audience = Vec::new();
     let mut connection = webauthn::Connection {
         keys: webauthn::Keys::new(h, &m),
@@ -407,8 +469,9 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                     .revision(live.owned_session()?)
                     .ok()
             });
-            let target = senders.first_mut().zip(feeds.first_mut());
-            let event = match live.serve_channels(member, target, destination, false) {
+            let mut targets = senders.iter_mut().zip(&mut feeds).collect::<Vec<_>>();
+            let event = match live.serve_channels_windows(member, &mut targets, destination, false)
+            {
                 Ok(event) => event,
                 Err(error) => {
                     let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
@@ -430,10 +493,22 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                     && let Some((revision, format)) =
                         engine.resources.services.clipboard_change(&m, link)
                 {
-                    if route.interleaved() {
+                    let available = if format
+                        == butterpollo_session::workstation::provider::clipboard::Format::Files
+                    {
+                        let policy = live.share_policy().map(|p| p.0);
+                        drop(live);
+                        let prepared = engine.resources.services.stage_clipboard(&m, revision);
+                        live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                        check_transfer(&mut live, &m, policy)?;
+                        prepared.and_then(|complete| complete()).is_ok()
+                    } else {
+                        true
+                    };
+                    if available && route.interleaved() {
                         live.queue_clipboard(member, &route, revision, format)?;
                         copy_pending = true;
-                    } else {
+                    } else if available {
                         live.send_clipboard(member, &route, revision, format)?;
                     }
                 }
@@ -470,6 +545,41 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                         keys.receive(&mut live, &m, socket, &bytes)?
                     }
                     (Some(b"RWBN"), Some(5 | 6)) => {
+                        // A layout revision may follow a launch, close or transfer.
+                        // Preserve exact existing leases and acquire only new ones.
+                        // Never reassign the previous window's live input channel.
+                        if socket.route(Service::Input).is_some() {
+                            return Err(Error::Conflict);
+                        }
+                        let (_, apps) = engine.windows(&m).ok_or(Error::Denied)?;
+                        let next = apps.iter().map(|app| app.id).collect::<Vec<_>>();
+                        if next != ids {
+                            let mut retained = std::mem::take(&mut ids)
+                                .into_iter()
+                                .zip(std::mem::take(&mut feeds))
+                                .collect::<std::collections::BTreeMap<_, _>>();
+                            for app in apps {
+                                feeds.push(match retained.remove(&app.id) {
+                                    Some(feed) => feed,
+                                    None => open(&mut live, app)?,
+                                });
+                            }
+                            if !retained.is_empty() || !senders.is_empty() {
+                                // A viewer must explicitly subscribe to the new layout.
+                                audience.clear();
+                                browser = None;
+                            }
+                            ids = next;
+                            if let Some(p) = engine
+                                .publisher
+                                .lock()
+                                .map_err(|_| Error::Unavailable)?
+                                .as_mut()
+                                && p.owner == m
+                            {
+                                p.apps.clone_from(&ids);
+                            }
+                        }
                         let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
                         senders = socket
                             .respond(|tls, r, send| {
@@ -477,15 +587,23 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                             })
                             .map_err(|_| Error::Denied)?;
                     }
-                    (Some(b"RWBN"), Some(7 | 8)) if m.role == Role::Control => {
+                    (Some(b"RWBN"), Some(7 | 8 | 11)) if m.role == Role::Control => {
                         if transfer.is_some() {
                             return Err(Error::Conflict);
                         }
-                        let offer = clip.and_then(|link| {
-                            live.pending_upload(&m, link)
-                                .map(|(offer, index)| service::Offer { link, offer, index })
+                        let download = bytes.get(6) == Some(&1);
+                        let offer = clip.filter(|_| bytes[5] == 7).and_then(|link| {
+                            let pending = if download {
+                                live.pending_download(&m, link)
+                            } else {
+                                live.pending_upload(&m, link)
+                            };
+                            pending.map(|(offer, index)| service::Offer { link, offer, index })
                         });
-                        let selected = engine.resources.services.file(&m, offer, bytes[5] == 8);
+                        let selected = engine
+                            .resources
+                            .services
+                            .file(&m, offer, bytes[5], download);
                         let link = socket
                             .respond(|tls, r, send| match selected {
                                 Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
@@ -493,6 +611,23 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                                     live.begin_file_tls(&m, offer, target, tls, r, |reply| {
                                         send(reply)
                                     })
+                                }
+                                Some(FileRequest::Direct(selection)) => {
+                                    let (file, destination, direction, target) = *selection;
+                                    let approval = live.approve_share_transfer(
+                                        file.share,
+                                        destination,
+                                        direction,
+                                    )?;
+                                    live.begin_direct_file_tls(
+                                        &m,
+                                        file,
+                                        approval,
+                                        target,
+                                        tls,
+                                        r,
+                                        |reply| send(reply),
+                                    )
                                 }
                                 Some(FileRequest::Resume(prior)) => {
                                     live.resume_file_tls(&m, prior, tls, r, |reply| send(reply))
@@ -503,7 +638,6 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                                 }
                             })
                             .map_err(|_| Error::Denied)?;
-                        let download = bytes.get(6) == Some(&1);
                         engine.resources.services.file_bound(&m, link);
                         transfer = Some((link, download));
                         if download {
@@ -522,11 +656,24 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                             service::Reply::Ack(ack) => socket.send(&ack)?,
                             service::Reply::Committed { confirmation, file } => {
                                 if let Some(file) = file {
+                                    let policy = live.share_policy().map(|p| p.0);
+                                    drop(live);
+                                    let complete = engine
+                                        .resources
+                                        .services
+                                        .stage_upload(&m, link, file)
+                                        .map_err(|_| Error::Unavailable)?;
+                                    live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                    check_transfer(&mut live, &m, policy)?;
+                                    complete().map_err(|_| Error::Unavailable)?;
+                                } else if download {
                                     engine
                                         .resources
                                         .services
-                                        .committed(&m, file)
+                                        .downloaded(&m, link)
                                         .map_err(|_| Error::Unavailable)?;
+                                } else {
+                                    return Err(Error::Denied);
                                 }
                                 transfer = None;
                                 socket.send(&confirmation)?;
@@ -562,7 +709,7 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                 {
                     let mut key = false;
                     feed.deliver(&mut *live, receiver, |owner, _, unit| {
-                        key = services.browser_video(owner, unit);
+                        key = services.browser_video(owner, ids[i], unit);
                         true
                     })
                     .map_err(|_| Error::Unavailable)?;

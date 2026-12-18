@@ -96,6 +96,7 @@ pub struct PreparedApplication {
     process: Option<OwnedHandle>,
     thread: Option<OwnedHandle>,
     rollback: ApplicationJob,
+    shell: Option<ApprovedExecutable>,
     suspended: bool,
 }
 
@@ -194,6 +195,33 @@ impl WorkerIdentity {
     /// executable before this returns. Call [`PreparedApplication::start`] to
     /// resume it.
     pub fn prepare_application(&self, image: &ApprovedExecutable) -> Result<PreparedApplication> {
+        self.prepare_image(image, None)
+    }
+
+    /// The caller can supply neither a command nor an executable. Only the
+    /// signed-in limited child can create this independently owned console.
+    pub fn prepare_terminal(&self) -> Result<(ApprovedExecutable, PreparedApplication)> {
+        self.require_supervised_child()?;
+        let mut path = [0u16; 32768];
+        // SAFETY: the OS fills at most the length of the live slice.
+        let n = unsafe {
+            windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut path))
+        } as usize;
+        ensure!(n > 0 && n < path.len());
+        let dir = String::from_utf16(&path[..n])?;
+        // Launch the system console host explicitly. CREATE_NEW_CONSOLE for cmd
+        // alone can be redirected to Windows Terminal and a hidden pseudoconsole.
+        let host = ApprovedExecutable::pin(&Path::new(&dir).join("conhost.exe"))?;
+        let shell = ApprovedExecutable::pin(&Path::new(&dir).join("cmd.exe"))?;
+        let instance = self.prepare_image(&host, Some(shell))?;
+        Ok((host, instance))
+    }
+
+    fn prepare_image(
+        &self,
+        image: &ApprovedExecutable,
+        shell: Option<ApprovedExecutable>,
+    ) -> Result<PreparedApplication> {
         ensure_no_thread_impersonation("launcher")?;
         self.recheck()?;
         image.verify()?;
@@ -209,6 +237,15 @@ impl WorkerIdentity {
             .context("workstation application directory is invalid")?;
         let directory = wide_z(directory);
         let mut command = quoted_command_line(&inner.launch_path);
+        if let Some(shell) = &shell {
+            shell.verify()?;
+            command.pop();
+            command.push(u16::from(b' '));
+            command.extend(quoted_command_line(&shell.inner.launch_path));
+            command.pop();
+            // Disable command processor AutoRun. Both executable paths are pinned.
+            command.extend(wide_z(" /d"));
+        }
         let rollback = ApplicationJob::new()?;
         let mut info = PROCESS_INFORMATION::default();
         rollback.with_startup(|startup| {
@@ -216,7 +253,7 @@ impl WorkerIdentity {
             // buffers, startup references the live extended job attribute list,
             // `info` is a writable local, handles are not inherited, no custom
             // environment or desktop are passed, and
-            // the creation flags only create a suspended windowless process in the
+            // the creation flags only create a suspended process in the
             // worker's own token, session, desktop and job.
             unsafe {
                 CreateProcessW(
@@ -244,6 +281,7 @@ impl WorkerIdentity {
             process: Some(process),
             thread: Some(thread),
             rollback,
+            shell,
             suspended: true,
         };
         // From here every error drops `prepared` and aborts only the owned
@@ -315,6 +353,31 @@ impl PreparedApplication {
     /// terminating action is taken and the running process is left in the
     /// worker's job.
     pub fn start(mut self, until: Instant) -> Result<BoundProcess> {
+        ensure!(self.shell.is_none());
+        self.resume(until)
+    }
+
+    /// Keep the private launch job and both system image pins through
+    /// discovery. An unrelated cmd.exe cannot become our console client.
+    pub fn start_terminal(mut self, until: Instant) -> Result<BoundProcess> {
+        let shell = self.shell.take().context("missing console client")?;
+        let host = self.resume(until)?;
+        loop {
+            ensure!(Instant::now() < until, "console unavailable");
+            self.worker.recheck_process(&host)?;
+            for pid in self.rollback.process_ids()? {
+                if pid != host.pid() {
+                    let client = self.worker.bind_process(pid)?;
+                    shell.verify_instance(&client)?;
+                    ensure!(client.creation_stamp() >= host.creation_stamp());
+                    return Ok(client);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    fn resume(&mut self, until: Instant) -> Result<BoundProcess> {
         let bound = self
             .bound
             .clone()

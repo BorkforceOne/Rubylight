@@ -125,6 +125,89 @@ pub struct BoundWindow {
     retired: std::cell::Cell<bool>,
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn AttachConsole(pid: u32) -> i32;
+    fn FreeConsole() -> i32;
+    fn GetConsoleWindow() -> windows::Win32::Foundation::HWND;
+    fn GetConsoleProcessList(pids: *mut u32, length: u32) -> u32;
+}
+struct Console;
+impl Drop for Console {
+    fn drop(&mut self) {
+        // SAFETY: exactly balances this worker's successful attachment.
+        unsafe {
+            FreeConsole();
+        }
+    }
+}
+
+/// Ensure the limited worker has no inherited or hidden console attached so
+/// `AttachConsole(shell)` can inspect an approved child-session terminal.
+pub(crate) fn detach_process_console() {
+    // SAFETY: `FreeConsole` is safe to call even when no console is attached
+    // (it is a no-op returning 0); worker IPC runs exclusively over named pipes.
+    unsafe {
+        let _ = FreeConsole();
+    }
+}
+
+fn console_window(
+    host: u32,
+    shell: u32,
+    verify: impl FnMut(u32) -> Result<()>,
+) -> Result<(HWND, u32)> {
+    let mut pids = [0; 64];
+    // SAFETY: only this console-free worker attaches. The guard detaches
+    // on all exits, including failed identity validation.
+    let hwnd = unsafe {
+        ensure!(AttachConsole(shell) != 0);
+        let _console = Console;
+        let count = GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) as usize;
+        let attached = pids.get(..count).context("console process limit")?;
+        check_console_members(attached, shell, std::process::id(), verify)?;
+        GetConsoleWindow()
+    };
+    let mut pid = 0;
+    // SAFETY: this read-only query fills the local PID.
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid))
+    };
+    // Windows can attribute the visible console HWND to its first client.
+    // Accept only the two pinned members of our private launch job.
+    ensure!(pid == host || pid == shell);
+    Ok((hwnd, pid))
+}
+
+fn check_console_members(
+    pids: &[u32],
+    shell: u32,
+    worker: u32,
+    mut verify: impl FnMut(u32) -> Result<()>,
+) -> Result<()> {
+    ensure!(pids.contains(&shell) && pids.contains(&worker));
+    for &pid in pids {
+        if pid != shell && pid != worker {
+            verify(pid)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn console_members_require_the_shell_worker_and_every_subprocess() {
+    let mut verified = vec![];
+    check_console_members(&[10, 11, 12, 13], 10, 11, |pid| {
+        verified.push(pid);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(verified, [12, 13]);
+    for pids in [&[][..], &[10], &[11], &[10, 11, 12]] {
+        assert!(check_console_members(pids, 10, 11, |_| anyhow::bail!("wrong logon")).is_err());
+    }
+}
+
 impl WorkerIdentity {
     /// Bind one exact top-level application window of a process already
     /// approved by the caller. The binding is refused unless the pinned
@@ -142,6 +225,42 @@ impl WorkerIdentity {
             evidence,
             retired: std::cell::Cell::new(false),
         })
+    }
+
+    /// Resolve only the foreground process of this supervised child. Never
+    /// use this to widen an individual application's input scope.
+    pub fn desktop_foreground(&self) -> Result<BoundWindow> {
+        self.require_supervised_child()?;
+        // SAFETY: no process memory or user data is read, the PID is a local.
+        let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        let mut pid = 0;
+        // SAFETY: this read-only query fills the local PID.
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid))
+        };
+        let window = self.bind_window(&self.bind_process(pid)?, hwnd.0 as usize)?;
+        window.check_keyboard_target()?;
+        Ok(window)
+    }
+
+    /// Resolve only the exact console of the pinned host and shell. Windows Terminal
+    /// pseudoconsole handles that do not name a visible window fail closed.
+    pub fn terminal_window(
+        &self,
+        host: &BoundProcess,
+        shell: &BoundProcess,
+    ) -> Result<BoundWindow> {
+        self.require_supervised_child()?;
+        self.recheck_process(host)?;
+        self.recheck_process(shell)?;
+        let (hwnd, owner) = console_window(host.pid(), shell.pid(), |pid| {
+            self.bind_process(pid).map(|_| ())
+        })?;
+        let process = if owner == shell.pid() { shell } else { host };
+        let window = self.bind_window(process, hwnd.0 as usize)?;
+        self.recheck_process(host)?;
+        self.recheck_process(shell)?;
+        Ok(window)
     }
 
     fn observe_bound_window(&self, process: &BoundProcess, hwnd: usize) -> Result<WindowEvidence> {
@@ -771,6 +890,90 @@ fn hwnd_of(hwnd: usize) -> HWND {
 
 fn handle_usize(handle: HWND) -> usize {
     handle.0 as usize
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "isolated interactive Windows console test, run alone in a dedicated test process"]
+fn explicit_conhost_tracks_cmd_with_a_running_subprocess() -> Result<()> {
+    use crate::process::ApplicationJob;
+    use std::time::{Duration, Instant};
+    use windows::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+    let mut buffer = [0u16; 32768];
+    // SAFETY: the OS writes only within the given slice.
+    let len = unsafe {
+        windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buffer))
+    } as usize;
+    ensure!(len > 0 && len < buffer.len());
+    let dir = String::from_utf16(&buffer[..len])?;
+    let host = format!(r"{dir}\conhost.exe");
+    let shell = format!(r"{dir}\cmd.exe");
+    let timeout = format!(r"{dir}\timeout.exe");
+    let mut command: Vec<u16> = format!(r#""{host}" "{shell}" /d /c ""{timeout}" /t 8 /nobreak""#)
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let exe: Vec<u16> = host.encode_utf16().chain([0]).collect();
+    let job = ApplicationJob::new()?;
+    let mut info = PROCESS_INFORMATION::default();
+    job.with_startup(|startup| {
+        // SAFETY: strings and the job attribute list live through creation.
+        // The unpreserved test job owns the host, shell and timeout process.
+        unsafe {
+            CreateProcessW(
+                PCWSTR(exe.as_ptr()),
+                Some(PWSTR(command.as_mut_ptr())),
+                None,
+                None,
+                false,
+                CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                None,
+                PCWSTR::null(),
+                startup,
+                &mut info,
+            )?;
+        }
+        Ok(())
+    })?;
+    let _host = super::owned(info.hProcess);
+    let _thread = super::owned(info.hThread);
+    // SAFETY: this test runs alone. Detach just this test process.
+    unsafe {
+        FreeConsole();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let pids = job.process_ids()?;
+        ensure!(
+            Instant::now() < deadline,
+            "missing console window or subprocess"
+        );
+        let find = |image: &str| {
+            pids.iter().copied().find(|&pid| {
+                crate::process::image_path(pid).is_some_and(|s| s.eq_ignore_ascii_case(image))
+            })
+        };
+        if let (Some(cmd), Some(child)) = (find(&shell), find(&timeout)) {
+            let mut seen = false;
+            let (window, _) = console_window(info.dwProcessId, cmd, |pid| {
+                ensure!(pid == child);
+                seen = true;
+                Ok(())
+            })?;
+            // SAFETY: read-only visibility check of the verified test window.
+            if seen && unsafe { IsWindowVisible(window).as_bool() } {
+                ensure!(
+                    console_window(info.dwProcessId, cmd, |_| anyhow::bail!("reject")).is_err()
+                );
+                console_window(info.dwProcessId, cmd, |_| Ok(()))?;
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }
 
 #[cfg(test)]

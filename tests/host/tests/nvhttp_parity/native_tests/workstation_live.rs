@@ -75,7 +75,30 @@ impl ChildDesktop for Desktop {
         Ok(())
     }
 }
-struct Stub(AtomicU64, Peers);
+struct Stub {
+    next: AtomicU64,
+    peers: Peers,
+    desktop_enabled: bool,
+    allow_browser_control: bool,
+    fail_next_prepare: Arc<std::sync::atomic::AtomicBool>,
+    scope: std::sync::Mutex<String>,
+}
+impl Stub {
+    fn new(
+        desktop_enabled: bool,
+        allow_browser_control: bool,
+        fail_next_prepare: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            next: AtomicU64::new(2),
+            peers: Peers::new("127.0.0.1".parse().unwrap()),
+            desktop_enabled,
+            allow_browser_control,
+            fail_next_prepare,
+            scope: std::sync::Mutex::new("apps".into()),
+        }
+    }
+}
 impl Recovery for Stub {
     fn restore_if_owned(&self, _: &Mutation) -> anyhow::Result<Outcome> {
         Ok(Outcome::AlreadyReleased)
@@ -83,39 +106,83 @@ impl Recovery for Stub {
 }
 impl worker::Services for Stub {
     fn interrupt(&self) {}
-    fn signal(
+    fn approve_browser(&self, _owner: &host::Attachment, _visit: u64) -> bool {
+        self.allow_browser_control
+    }
+    fn browser_control(&self, _owner: &host::Attachment, _visit: u64) -> bool {
+        self.allow_browser_control
+    }
+    fn capabilities(&self) -> wire::WorkstationCapabilities {
+        wire::WorkstationCapabilities {
+            desktop_presentation: self.desktop_enabled,
+            ..Default::default()
+        }
+    }
+    fn presentation(&self) -> String {
+        self.scope.lock().unwrap().clone()
+    }
+    fn prepare_presentation(
         &self,
+        _member: &host::Attachment,
+        scope: &str,
+    ) -> worker::Result<worker::PreparedPresentation> {
+        if self.fail_next_prepare.swap(false, Ordering::AcqRel) {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
+        if scope == "desktop" && !self.desktop_enabled {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
+        Ok(worker::PreparedPresentation {
+            scope: scope.into(),
+            selected_id: if scope == "desktop" { 1 } else { 0 },
+            browser_app: 0,
+            surface_size: None,
+        })
+    }
+    fn commit_presentation(&self, prepared: worker::PreparedPresentation) {
+        *self.scope.lock().unwrap() = prepared.scope;
+    }
+    fn signal(
+        self: Arc<Self>,
         member: &host::Attachment,
         visit: u64,
         control: bool,
         deadline: std::time::Instant,
         message: &Value,
     ) -> worker::Result<Option<Value>> {
-        assert!(!control);
+        if !self.allow_browser_control {
+            assert!(!control);
+        }
         let session = BrowserSession {
+            access: None,
             member: member.clone(),
             control,
-            size: (640, 480),
+            surface: Arc::new(std::sync::RwLock::new(
+                butterpollo_stream::workstation::services::BrowserSurface {
+                    revision: 1,
+                    size: (640, 480),
+                },
+            )),
             current: Arc::new(move || std::time::Instant::now() < deadline),
             input: Arc::new(|_, _| panic!("viewer routed input")),
             connected: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             release: Arc::new(|| {}),
         };
-        let response = self.1.signal(visit, session.clone(), message).unwrap();
+        let response = self.peers.signal(visit, session.clone(), message).unwrap();
         if message["type"] == "work-attach" {
-            assert!(self.1.pending(member));
-            assert!(self.1.signal(visit, session, message).is_err());
+            assert!(self.peers.pending(member));
+            assert!(self.peers.signal(visit, session, message).is_err());
         }
         Ok(response)
     }
     fn close_browser(&self, visit: u64) {
-        self.1.close(visit);
+        self.peers.close(visit);
     }
     fn approved(&self) -> Option<host::catalog::Approved> {
         Some(Default::default())
     }
     fn observe(&self, _: &ProviderSession) -> worker::Result<host::IsolationEvidence> {
-        Ok(evidence(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(evidence(self.next.fetch_add(1, Ordering::Relaxed)))
     }
     fn first_frame(
         &self,
@@ -125,7 +192,7 @@ impl worker::Services for Stub {
         Ok(ProviderFrame {
             identity: s.identity.clone(),
             presentation,
-            sequence: self.0.fetch_add(1, Ordering::Relaxed),
+            sequence: self.next.fetch_add(1, Ordering::Relaxed),
         })
     }
     fn effects(&self, _: u64, _: host::Effects) -> worker::Result<()> {
@@ -165,9 +232,18 @@ impl worker::Services for Stub {
     }
 }
 pub(super) fn register(s: &Setup) {
-    let services = Arc::new(Stub(
-        AtomicU64::new(2),
-        Peers::new("127.0.0.1".parse().unwrap()),
+    let _ = register_stub_with(s, false, false);
+}
+fn register_stub_with(
+    s: &Setup,
+    desktop_enabled: bool,
+    allow_browser_control: bool,
+) -> Arc<std::sync::atomic::AtomicBool> {
+    let fail_next_prepare = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let services = Arc::new(Stub::new(
+        desktop_enabled,
+        allow_browser_control,
+        fail_next_prepare.clone(),
     ));
     let mut bad = evidence(1);
     bad.input.console_isolated = false;
@@ -178,6 +254,7 @@ pub(super) fn register(s: &Setup) {
     );
     assert!(s.host().work_runtime.get().is_none() && s.host().workspaces.get().is_none());
     WorkstationRuntime::register_test(s.host(), &evidence(1), services, bind(), Desktop).unwrap();
+    fail_next_prepare
 }
 async fn start(s: &Setup) -> wire::AttachmentTicket {
     grant_work(s, true, false, false);
@@ -327,6 +404,252 @@ fn login(s: &Setup) -> (String, String) {
 }
 
 #[tokio::test]
+async fn console_setup_has_a_stable_contract_before_and_after_registration() {
+    let s = Setup::with(VIEW_BIT);
+    let auth = login(&s);
+    for registered in [false, true] {
+        if registered {
+            register(&s);
+        }
+        let status = web(&s, "/api/workstations", None, Some(&auth)).await.json();
+        assert_eq!(status["host_base_port"], 47989);
+        assert_eq!(status["reserved_ports"], json!([3389]));
+        assert_eq!(
+            status["setup_state"],
+            if registered { "ready" } else { "unconfigured" }
+        );
+        assert_eq!(
+            status["provisioning"],
+            json!({
+                "enabled":false, "port":55421, "playback":false, "microphone":false,
+                "presentation_default":"apps", "applications":[], "shared_folders":[]
+            })
+        );
+        for key in [
+            "wheel_input",
+            "pen_input",
+            "security_key",
+            "clipboard_image",
+            "files_download",
+            "multi_app",
+            "microphone",
+            "desktop_presentation",
+        ] {
+            assert!(status["capabilities"][key].is_boolean(), "{key}");
+        }
+        let checks = status["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 9);
+        let mut count = 0;
+        for repair in checks.iter().filter_map(|row| row.get("repair")) {
+            for field in ["id", "label", "summary"] {
+                assert!(!repair[field].as_str().unwrap().is_empty());
+            }
+            for field in [
+                "requires_elevation",
+                "requires_restart",
+                "requires_sign_out",
+                "automated",
+            ] {
+                assert!(repair[field].is_boolean());
+            }
+            count += 1;
+        }
+        assert!(count > 0);
+        let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
+        for id in [
+            "verify_rdp_listener",
+            "configure_virtual_audio",
+            "configure_applications",
+        ] {
+            let guidance = post(json!({"action":"repair","repair_id":id})).await;
+            assert_eq!(guidance.status, StatusCode::OK);
+            assert_eq!(guidance.json()["repair"]["id"], id);
+            assert_eq!(guidance.json()["repair"]["automated"], false);
+        }
+        assert_eq!(
+            post(json!({"action":"repair","repair_id":"unrecognized"}))
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(
+            post(json!({"action":"save_setup","provisioning":{"enabled":true,"port":0}}))
+                .await
+                .status
+                .is_client_error()
+        );
+    }
+}
+
+#[tokio::test]
+async fn setup_reports_effective_host_port_and_rejects_all_advertised_reservations() {
+    use butterpollo_stream::state::Host;
+    let directory = Fixture::profile();
+    let f = Fixture {
+        host: Host::load(directory.clone(), directory.join("assets"), Some(51234)).unwrap(),
+    };
+    let s = Setup {
+        client: f.client(VIEW_BIT),
+        connection: f.connection(true),
+        f,
+    };
+    let auth = login(&s);
+    {
+        let mut config = s.host().config.write().unwrap();
+        for (key, value) in [
+            ("port", "50123"),
+            ("enable_dsu_server", "true"),
+            ("dsu_server_port", "31234"),
+            ("webrtc_server", "true"),
+            ("webrtc_port", "31235"),
+            ("webrtc_media_port", "31236"),
+        ] {
+            config.values.insert(key.into(), value.into());
+        }
+    }
+    let bind = "127.0.0.1".parse().unwrap();
+    services::start(s.host(), bind, Arc::new(Peers::new(bind)));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while services::setup_state(s.host()).0 == "checking" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let snapshot = web(&s, "/api/workstations", None, Some(&auth)).await.json();
+    assert_eq!(snapshot["host_base_port"], 51234);
+    assert_eq!(
+        snapshot["reserved_ports"],
+        json!([3389, 31234, 31235, 31236])
+    );
+    for port in [51229, 51255, 3389, 31234, 31235, 31236] {
+        let response = web(
+            &s,
+            "/api/workstations",
+            Some(json!({
+                "action":"save_setup","provisioning":{"enabled":true,"port":port}
+            })),
+            Some(&auth),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert!(response.text().contains("overlaps"), "{}", response.text());
+    }
+}
+
+#[tokio::test]
+async fn stale_concurrent_setup_saves_leave_persisted_policy_intact() {
+    use butterpollo_session::workstation::setup;
+    let s = Setup::with(VIEW_BIT);
+    let auth = login(&s);
+    let directory = &s.host().directory;
+    let saved = setup::WorkstationProvisioning {
+        port: 55435,
+        ..Default::default()
+    };
+    setup::save_provisioning(directory, &saved).unwrap();
+    // Only the disposable test profile is involved. No child is provisioned.
+    if butterpollo_win_io::process::elevated().unwrap() {
+        butterpollo_win_io::process::restrict_to_administrators(directory).unwrap();
+    }
+    let bind = "127.0.0.1".parse().unwrap();
+    services::start(s.host(), bind, Arc::new(Peers::new(bind)));
+    let wait = || async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while services::setup_state(s.host()).0 == "checking" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    wait().await;
+    let get = || web(&s, "/api/workstations", None, Some(&auth));
+    let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
+    let snapshot = get().await.json();
+    let revision = snapshot["provisioning_revision"].as_u64().unwrap();
+    let stale = json!({"action":"save_setup","expected_revision":revision+1,
+        "provisioning":{"enabled":false,"port":55422}});
+    let (a, b) = tokio::join!(post(stale.clone()), post(stale));
+    for response in [a, b] {
+        assert_eq!(response.status, StatusCode::CONFLICT);
+        assert!(response.text().contains("Refresh Setup"));
+    }
+    let after = get().await.json();
+    assert_eq!(after["provisioning"], snapshot["provisioning"]);
+    assert_eq!(after["provisioning_revision"], revision);
+    assert_eq!(setup::load_provisioning(directory).unwrap(), Some(saved));
+    if butterpollo_win_io::process::elevated().unwrap() {
+        assert_eq!(snapshot["provisioning"]["port"], 55435);
+        let change = |port| {
+            json!({"action":"save_setup","expected_revision":revision,
+            "provisioning":{"enabled":false,"port":port}})
+        };
+        let (a, b) = tokio::join!(post(change(55436)), post(change(55437)));
+        let winner = match (a.status, b.status) {
+            (StatusCode::OK, StatusCode::CONFLICT) => 55436,
+            (StatusCode::CONFLICT, StatusCode::OK) => 55437,
+            _ => panic!("unexpected setup results {} / {}", a.text(), b.text()),
+        };
+        wait().await;
+        assert_eq!(post(change(55438)).await.status, StatusCode::CONFLICT);
+        assert_eq!(get().await.json()["provisioning_revision"], revision + 1);
+        assert_eq!(
+            setup::load_provisioning(directory).unwrap().unwrap().port,
+            winner
+        );
+    }
+}
+
+#[tokio::test]
+async fn console_reverification_retires_only_an_idle_registration_and_can_reinstall() {
+    use butterpollo_stream::workstation::runtime::Management;
+    let s = Setup::with(VIEW_BIT);
+    let auth = login(&s);
+    let bind = "127.0.0.1".parse().unwrap();
+    services::start(s.host(), bind, Arc::new(Peers::new(bind)));
+    // No policy in this disposable host. No Windows child or real account.
+    let wait = || async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while services::setup_state(s.host()).0 == "checking" {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    wait().await;
+    assert_eq!(services::setup_state(s.host()).0, "unconfigured");
+    let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
+    let collision =
+        post(json!({"action":"save_setup","provisioning":{"enabled":true,"port":3389}})).await;
+    assert_eq!(collision.status, StatusCode::BAD_REQUEST);
+    assert!(collision.text().contains("overlaps"));
+    register(&s);
+    let old = s.host().work_runtime.get().unwrap();
+    // An idle listener may be finishing its maintenance tick.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let response = post(json!({"action":"repair","repair_id":"revalidate_policy"})).await;
+            if response.status == StatusCode::OK {
+                break;
+            }
+            assert_eq!(response.status, StatusCode::BAD_REQUEST);
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    wait().await;
+    assert!(s.host().work_runtime.get().is_none() && s.host().workspaces.get().is_none());
+    register(&s);
+    assert!(old.management(s.host(), Management::Status).is_err());
+    let current = s.host().work_runtime.get().unwrap();
+    assert!(!Arc::ptr_eq(&old, &current));
+    assert!(current.management(s.host(), Management::Status).is_ok());
+}
+
+#[tokio::test]
 async fn console_security_key_requires_control_and_cannot_enable_an_unverified_bridge() {
     let s = Setup::with(VIEW_BIT);
     let auth = login(&s);
@@ -395,7 +718,8 @@ async fn console_management_checks_revision_and_generation() {
 }
 
 #[tokio::test]
-async fn browser_exchange_rejects_cookies_guest_tokens_and_replay_then_revokes_live_socket() {
+async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_revokes_live_socket()
+{
     use butterpollo_webrtc::test_support::Ws;
     butterpollo_webrtc::sdp::testing::install_crypto();
     let s = Setup::with(VIEW_BIT);
@@ -413,8 +737,8 @@ async fn browser_exchange_rejects_cookies_guest_tokens_and_replay_then_revokes_l
             .contains("no-store")
     );
     assert_eq!(
-        web(&s, "/work/", None, Some(&auth)).await.status,
-        StatusCode::FORBIDDEN
+        web(&s, "/work/", None, Some(&auth)).await.text(),
+        "Work only"
     );
     assert_eq!(
         web(&s, "/work/?token=guest", None, None).await.status,
@@ -428,7 +752,7 @@ async fn browser_exchange_rejects_cookies_guest_tokens_and_replay_then_revokes_l
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        web(&s, "/work/signal", None, None).await.status,
+        web(&s, "/work/signal", None, Some(&auth)).await.status,
         StatusCode::FORBIDDEN
     );
     let t = start(&s).await;
@@ -459,7 +783,7 @@ async fn browser_exchange_rejects_cookies_guest_tokens_and_replay_then_revokes_l
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        web(&s, "/work/auth", Some(exchange(code.clone())), Some(&auth))
+        web(&s, "/work/auth", Some(exchange(json!(""))), Some(&auth))
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -468,7 +792,7 @@ async fn browser_exchange_rejects_cookies_guest_tokens_and_replay_then_revokes_l
         attempt(exchange(json!("guest"))).await.status,
         StatusCode::FORBIDDEN
     );
-    let reply = attempt(exchange(code.clone())).await;
+    let reply = web(&s, "/work/auth", Some(exchange(code.clone())), Some(&auth)).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
     let grant = reply.json();
@@ -482,12 +806,14 @@ async fn browser_exchange_rejects_cookies_guest_tokens_and_replay_then_revokes_l
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut ws = Ws::connect_with(
-        addr,
-        "/work/signal",
-        "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n",
-    )
-    .await;
+    let headers = format!(
+        "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\nCookie: {}\r\n",
+        auth.0
+    );
+    let mut unauthorized = Ws::connect_with(addr, "/work/signal", &headers).await;
+    unauthorized.send(json!({"version":2,"type":"work-authenticate","grant_token":auth.0,"role":"viewer","generation":t.generation})).await;
+    unauthorized.closed().await;
+    let mut ws = Ws::connect_with(addr, "/work/signal", &headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"viewer","generation":t.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":t.generation,"presentation_id":"apps"})).await;
@@ -651,7 +977,8 @@ async fn emergency_disconnect_fences_access_and_preserves_the_child_session() {
         Some(json!({"op":"emergency_disconnect", "expected_revision":snapshot["access"]["revision"]})),
         Some(&auth)).await;
     assert_eq!(result.status, StatusCode::OK, "{}", result.text());
-    let control = s.host().workspaces.get().unwrap().local_control().unwrap();
+    let endpoint = s.host().workspaces.get().unwrap();
+    let control = endpoint.local_control().unwrap();
     assert!(control.requires_local_approval() || control.disconnect_pending());
     tokio::time::timeout(Duration::from_secs(5), async {
         while control.disconnect_pending() {
@@ -703,4 +1030,746 @@ async fn workstation_windows_policy_rejects_claimed_isolation_before_registratio
             .await
             .assert_error(403, "permission_required");
     }
+}
+
+#[tokio::test]
+async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disconnect() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+
+    // 1. Without verified desktop capture, switching to desktop is cleanly refused.
+    {
+        let s = Setup::with(VIEW_BIT);
+        let owner = start(&s).await;
+        let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+            .await
+            .json();
+        let rev = status["revision"].as_u64().unwrap();
+        let refused = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body(
+                &owner.attachment_token,
+                2,
+                owner.generation,
+                rev,
+                json!({"action":"switch_presentation","target":"desktop","disconnect_viewers":true}),
+            ),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::OK, "{}", refused.text());
+        assert_eq!(refused.json()["result"], "refused");
+        assert_eq!(refused.json()["reason"], "not_permitted");
+    }
+
+    // 2. With verified desktop capture, mixed native + connected browser viewers,
+    // pending grants/invitations, failure injection, same-target no-op, replay, and
+    // atomic disconnect are all enforced end to end.
+    let s = Setup::with(VIEW_BIT);
+    let fail_next_prepare = register_stub_with(&s, true, false);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let start_reply = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body("", 1, 0, 0, json!({"action":"start"})),
+    )
+    .await;
+    assert_eq!(start_reply.status, StatusCode::OK, "{}", start_reply.text());
+    let owner: wire::AttachmentTicket =
+        serde_json::from_value(start_reply.json()["ticket"].clone()).unwrap();
+    assert_eq!(owner.scope, "apps");
+
+    // Same-target no-op when already on Apps with an empty audience does not bump revision.
+    let rev_before = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json()["revision"]
+        .as_u64()
+        .unwrap();
+    let same_apps = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            2,
+            owner.generation,
+            rev_before,
+            json!({"action":"switch_presentation","target":"apps"}),
+        ),
+    )
+    .await;
+    assert_eq!(same_apps.status, StatusCode::OK);
+    assert_eq!(same_apps.json()["ticket"]["scope"], "apps");
+    assert_eq!(
+        call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+            .await
+            .json()["revision"]
+            .as_u64()
+            .unwrap(),
+        rev_before
+    );
+
+    // Pair three additional devices: one joins as a live native viewer, two hold pending invitations
+    // (one proves survival after failed prepare, one proves expiry after successful Desktop switch).
+    let other = other_device(&s.f, VIEW_BIT, true);
+    let make_device = |name: &str, uuid: &str| {
+        let identity = Identity::generate().unwrap();
+        let client = Client {
+            name: name.into(),
+            cert: identity.certificate.clone(),
+            uuid: uuid.into(),
+            perm: VIEW_BIT,
+            enabled: true,
+            extra: Default::default(),
+        };
+        s.f.host
+            .paired
+            .write()
+            .unwrap()
+            .add(&s.f.host.paired_path, client)
+            .unwrap();
+        Connection {
+            certificate: Some(identity.der.clone()),
+            ..s.f.connection(true)
+        }
+    };
+    let third = make_device("Third device", "third-device");
+    let fourth = make_device("Fourth device", "fourth-device");
+    let (other_key, third_key, fourth_key) = {
+        let roster = s.host().paired.read().unwrap();
+        let mut keys = Vec::new();
+        for name in ["Other device", "Third device", "Fourth device"] {
+            let snapshot = s.host().work_access.snapshot(&roster.clients).unwrap();
+            let id = snapshot
+                .devices
+                .iter()
+                .find(|d| d.name == name)
+                .unwrap()
+                .id
+                .clone();
+            s.host()
+                .work_access
+                .update(
+                    &roster.clients,
+                    host::access::Update::Grant {
+                        expected_revision: snapshot.revision,
+                        id: id.clone(),
+                        grant: host::access::Grant::view_only(),
+                    },
+                )
+                .unwrap();
+            keys.push(id);
+        }
+        (keys[0].clone(), keys[1].clone(), keys[2].clone())
+    };
+    let invited = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 3, json!({"op":"invite","device":other_key})),
+    )
+    .await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.text());
+    let joined = post_json(
+        &s,
+        &other,
+        wire::SESSION_PATH,
+        session_body(
+            "",
+            1,
+            owner.generation,
+            invited.json()["revision"].as_u64().unwrap(),
+            json!({"action":"watch"}),
+        ),
+    )
+    .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.text());
+    let viewer: wire::AttachmentTicket =
+        serde_json::from_value(joined.json()["ticket"].clone()).unwrap();
+
+    // Leave two paired devices with pending native invitations.
+    assert_eq!(
+        post_json(
+            &s,
+            &s.connection,
+            wire::VIEWERS_PATH,
+            request(&owner, 4, json!({"op":"invite","device":third_key})),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_json(
+            &s,
+            &s.connection,
+            wire::VIEWERS_PATH,
+            request(&owner, 5, json!({"op":"invite","device":fourth_key})),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // Issue three browser viewer grants: one connects over /work/signal, one proves survival
+    // across a failed prepare, and one stays pending to prove expiry after Desktop commit.
+    let live_browser_code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 6, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let survived_browser_code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 7, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let pending_browser_code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 8, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":live_browser_code,"device_name":"Browser viewer","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let browser_grant_token = exchanged.json()["grant_token"].clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":browser_grant_token,"role":"viewer","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+
+    // Both GET /workstation/status and POST /workstation/viewers expose the complete
+    // mixed audience (native viewer + connected browser viewer) with discoverable visit IDs.
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["viewers"].as_array().unwrap().len(), 2);
+    let list = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 9, json!({"op":"list"})),
+    )
+    .await
+    .json();
+    let entries = list["viewers"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let native_visit = entries
+        .iter()
+        .find(|v| v["device"] != "Browser viewer")
+        .unwrap()["visit"]
+        .as_u64()
+        .unwrap();
+    let browser_visit = entries
+        .iter()
+        .find(|v| v["device"] == "Browser viewer")
+        .unwrap()["visit"]
+        .as_u64()
+        .unwrap();
+    let rev = list["revision"].as_u64().unwrap();
+
+    // Switching to desktop with no decision is refused cleanly.
+    let unconfirmed = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            10,
+            owner.generation,
+            rev,
+            json!({"action":"switch_presentation","target":"desktop"}),
+        ),
+    )
+    .await;
+    assert_eq!(unconfirmed.status, StatusCode::OK);
+    assert_eq!(unconfirmed.json()["result"], "refused");
+    assert_eq!(unconfirmed.json()["reason"], "confirm_required");
+
+    // Reauthorizing only the native viewer (omitting the connected browser viewer) is refused.
+    let partial = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            11,
+            owner.generation,
+            rev,
+            json!({"action":"switch_presentation","target":"desktop","reauthorize_viewers":[native_visit]}),
+        ),
+    )
+    .await;
+    assert_eq!(partial.status, StatusCode::OK);
+    assert_eq!(partial.json()["result"], "refused");
+    assert_eq!(partial.json()["reason"], "revision_conflict");
+
+    // Failure injection during prepare_presentation with disconnect_viewers: true must fail
+    // transactionally: revision, Apps scope, both live visit IDs, pending browser grants,
+    // and pending native invitations all remain intact!
+    fail_next_prepare.store(true, Ordering::Release);
+    post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            12,
+            owner.generation,
+            rev,
+            json!({"action":"switch_presentation","target":"desktop","disconnect_viewers":true}),
+        ),
+    )
+    .await
+    .assert_error(503, "temporarily_unavailable");
+    // Revision is unchanged and live presentation is still Apps (no-op Apps switch preserves revision).
+    let apps_check = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            13,
+            owner.generation,
+            rev,
+            json!({"action":"switch_presentation","target":"apps"}),
+        ),
+    )
+    .await;
+    assert_eq!(apps_check.status, StatusCode::OK, "{}", apps_check.text());
+    assert_eq!(apps_check.json()["ticket"]["scope"], "apps");
+    let after_fail = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 14, json!({"op":"list"})),
+    )
+    .await
+    .json();
+    assert_eq!(after_fail["revision"].as_u64().unwrap(), rev);
+    let after_fail_visits: std::collections::BTreeSet<u64> = after_fail["viewers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["visit"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        after_fail_visits,
+        std::collections::BTreeSet::from([native_visit, browser_visit])
+    );
+    assert_eq!(
+        post_json(
+            &s,
+            &other,
+            wire::APPS_PATH,
+            request(&viewer, 2, json!({"op":"list"})),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    // Prove pending browser grants survived the failure (exchanging without connecting keeps audience = 2).
+    assert_eq!(
+        web(
+            &s,
+            "/work/auth",
+            Some(json!({"code":survived_browser_code,"device_name":"Survived tab","requested_role":"viewer"})),
+            None,
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    // Prove pending native invitations survived the failure (`fourth` joins cleanly, then is removed).
+    let fourth_joined = post_json(
+        &s,
+        &fourth,
+        wire::SESSION_PATH,
+        session_body("", 1, owner.generation, rev, json!({"action":"watch"})),
+    )
+    .await;
+    assert_eq!(
+        fourth_joined.status,
+        StatusCode::OK,
+        "{}",
+        fourth_joined.text()
+    );
+    let with_fourth = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 15, json!({"op":"list"})),
+    )
+    .await
+    .json();
+    let fourth_visit = with_fourth["viewers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["device"] == "Fourth device")
+        .unwrap()["visit"]
+        .as_u64()
+        .unwrap();
+    let removed_fourth = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 16, json!({"op":"remove","viewer":fourth_visit})),
+    )
+    .await
+    .json();
+
+    // Reauthorizing the complete mixed audience succeeds, keeps both connected viewers alive,
+    // and expires the pending unredeemed browser grant and pending native invitation.
+    let rev = removed_fourth["revision"].as_u64().unwrap();
+    let reauth_body = session_body(
+        &owner.attachment_token,
+        17,
+        owner.generation,
+        rev,
+        json!({"action":"switch_presentation","target":"desktop","reauthorize_viewers":[native_visit, browser_visit]}),
+    );
+    let reauth = post_json(&s, &s.connection, wire::SESSION_PATH, reauth_body.clone()).await;
+    assert_eq!(reauth.status, StatusCode::OK, "{}", reauth.text());
+    assert_eq!(reauth.json()["result"], "ticket");
+    assert_eq!(reauth.json()["ticket"]["scope"], "desktop");
+    assert_eq!(
+        post_json(&s, &s.connection, wire::SESSION_PATH, reauth_body.clone())
+            .await
+            .json(),
+        reauth.json()
+    );
+    // Pending unredeemed browser code and pending native invitation were invalidated.
+    assert_eq!(
+        web(
+            &s,
+            "/work/auth",
+            Some(json!({"code":pending_browser_code,"device_name":"Late tab","requested_role":"viewer"})),
+            None,
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let desktop_rev = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json()["revision"]
+        .as_u64()
+        .unwrap();
+    post_json(
+        &s,
+        &third,
+        wire::SESSION_PATH,
+        session_body(
+            "",
+            1,
+            owner.generation,
+            desktop_rev,
+            json!({"action":"watch"}),
+        ),
+    )
+    .await
+    .assert_error(403, "permission_required");
+    // Both exact reauthorized visit IDs (native + connected browser) remain active!
+    let list_after_reauth = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 18, json!({"op":"list"})),
+    )
+    .await
+    .json();
+    let reauth_visits: std::collections::BTreeSet<u64> = list_after_reauth["viewers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["visit"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        reauth_visits,
+        std::collections::BTreeSet::from([native_visit, browser_visit])
+    );
+    assert_eq!(
+        post_json(
+            &s,
+            &other,
+            wire::APPS_PATH,
+            request(&viewer, 3, json!({"op":"list"})),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // Same-target no-op while already on Desktop with populated audience does NOT demand
+    // fresh consent, disconnect viewers, or increment the revision.
+    let same_desktop = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            19,
+            owner.generation,
+            desktop_rev,
+            json!({"action":"switch_presentation","target":"desktop"}),
+        ),
+    )
+    .await;
+    assert_eq!(same_desktop.status, StatusCode::OK);
+    assert_eq!(same_desktop.json()["ticket"]["scope"], "desktop");
+    assert_eq!(
+        call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+            .await
+            .json()["revision"]
+            .as_u64()
+            .unwrap(),
+        desktop_rev
+    );
+
+    // Switch back to Apps, then verify replaying the earlier desktop request_id returns
+    // its cached historical receipt without mutating the current Apps presentation.
+    let back_to_apps = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            20,
+            owner.generation,
+            desktop_rev,
+            json!({"action":"switch_presentation","target":"apps"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        back_to_apps.status,
+        StatusCode::OK,
+        "{}",
+        back_to_apps.text()
+    );
+    assert_eq!(back_to_apps.json()["ticket"]["scope"], "apps");
+    let apps_rev = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json()["revision"]
+        .as_u64()
+        .unwrap();
+    let replayed = post_json(&s, &s.connection, wire::SESSION_PATH, reauth_body).await;
+    assert_eq!(replayed.json(), reauth.json());
+    assert_eq!(
+        call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+            .await
+            .json()["revision"]
+            .as_u64()
+            .unwrap(),
+        apps_rev
+    );
+
+    // Switching to Desktop with disconnect_viewers: true atomically disconnects BOTH
+    // the native viewer and the connected browser viewer.
+    let disconnected = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            21,
+            owner.generation,
+            apps_rev,
+            json!({"action":"switch_presentation","target":"desktop","disconnect_viewers":true}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        disconnected.status,
+        StatusCode::OK,
+        "{}",
+        disconnected.text()
+    );
+    assert_eq!(disconnected.json()["ticket"]["scope"], "desktop");
+    let list_after = post_json(
+        &s,
+        &s.connection,
+        wire::VIEWERS_PATH,
+        request(&owner, 22, json!({"op":"list"})),
+    )
+    .await
+    .json();
+    assert_eq!(list_after["viewers"], json!([]));
+    post_json(
+        &s,
+        &other,
+        wire::APPS_PATH,
+        request(&viewer, 4, json!({"op":"list"})),
+    )
+    .await
+    .assert_error(409, "not_session_owner");
+    while let Some(msg) = ws.next().await {
+        assert_eq!(msg["type"], "audience-updated");
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn browser_desktop_switch_clears_pending_native_invitations() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let _fail = register_stub_with(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner: wire::AttachmentTicket = serde_json::from_value(
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", 1, 0, 0, json!({"action":"start"})),
+        )
+        .await
+        .json()["ticket"]
+            .clone(),
+    )
+    .unwrap();
+
+    // Invite a paired viewer (leaving a pending native invitation).
+    let other = other_device(&s.f, VIEW_BIT, true);
+    let other_key = {
+        let roster = s.host().paired.read().unwrap();
+        let snapshot = s.host().work_access.snapshot(&roster.clients).unwrap();
+        let id = snapshot
+            .devices
+            .iter()
+            .find(|d| d.name == "Other device")
+            .unwrap()
+            .id
+            .clone();
+        s.host()
+            .work_access
+            .update(
+                &roster.clients,
+                host::access::Update::Grant {
+                    expected_revision: snapshot.revision,
+                    id: id.clone(),
+                    grant: host::access::Grant::view_only(),
+                },
+            )
+            .unwrap();
+        id
+    };
+    assert_eq!(
+        post_json(
+            &s,
+            &s.connection,
+            wire::VIEWERS_PATH,
+            request(&owner, 2, json!({"op":"invite","device":other_key})),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // Delegate control to a browser controller and switch to Desktop from /work/signal.
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 3, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":code,"device_name":"Browser ctrl","requested_role":"controller"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let grant_token = exchanged.json()["grant_token"].clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+    ws.send(json!({"version":2,"type":"work-switch-presentation","generation":owner.generation,"presentation_id":"desktop","disconnect_viewers":true})).await;
+    let changed = loop {
+        let msg = ws.next().await.unwrap();
+        if msg["type"] == "presentation-changed" {
+            break msg;
+        }
+    };
+    assert_eq!(changed["presentation_id"], "desktop");
+
+    // The pending native invitation issued under Apps must have been cleared.
+    let rev = call(&s, &other, "GET", wire::STATUS_PATH, b"").await.json()["revision"]
+        .as_u64()
+        .unwrap();
+    post_json(
+        &s,
+        &other,
+        wire::SESSION_PATH,
+        session_body("", 1, owner.generation, rev, json!({"action":"watch"})),
+    )
+    .await
+    .assert_error(403, "permission_required");
+    server.abort();
 }

@@ -8,6 +8,10 @@ use axum::{
 };
 use butterpollo_session::nucleus::mode::{self, Mode};
 use butterpollo_session::workstation::access::{AccessChange, AccessError, Update};
+use butterpollo_session::workstation::setup::{
+    MAX_POLICY_BYTES, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
+};
+use butterpollo_stream::workstation::services;
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 use butterpollo_win_io::{
     audio_route::workstation::{PinRefusal, RouteChecks},
@@ -16,7 +20,7 @@ use butterpollo_win_io::{
         controllers::{self, Exposure},
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
@@ -334,8 +338,186 @@ fn refused(reason: AccessError) -> Response {
     }
 }
 
-pub(super) async fn handle(h: Shared, method: Method, body: Bytes) -> Response {
-    if let Some(runtime) = h.work_runtime.get().cloned() {
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum SetupCommand {
+    SaveSetup {
+        expected_revision: Option<u64>,
+        provisioning: WorkstationProvisioning,
+    },
+    Repair {
+        repair_id: SetupRepairKind,
+    },
+}
+
+fn repair(kind: SetupRepairKind) -> Value {
+    use SetupRepairKind::*;
+    let action = SetupRepairAction::for_kind(kind);
+    let summary = match kind {
+        EnableChildSessions => "Enable Windows child sessions. Save work and sign out and back in for automatic child sign-in.".to_owned(),
+        DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
+        VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
+        ConfigureVirtualAudio => "Select a dedicated non-default virtual playback device for Work or turn off playback. Isolated microphone input is unavailable on this provider.".to_owned(),
+        _ => action.detail,
+    };
+    json!({"id":kind,"label":action.title,"summary":summary,
+        "requires_elevation":action.requires_elevation,"requires_restart":false,
+        "requires_sign_out":kind==EnableChildSessions,
+        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
+}
+
+fn enrich(
+    h: &Shared,
+    value: &mut Value,
+    discovery: &Discovery,
+    guidance: Option<SetupRepairKind>,
+) -> Result<(), AccessError> {
+    use SetupRepairKind::*;
+    let (base, extra) = services::host_reserved_ports(h).map_err(|_| AccessError::Unavailable)?;
+    value["host_base_port"] = json!(base);
+    value["reserved_ports"] = json!(extra);
+    // Sample before reading so a racing save can only make this view stale.
+    value["provisioning_revision"] = json!(services::provisioning_revision(h));
+    let configured = services::provisioning(h);
+    let (mut state, mut message) = services::setup_state(h);
+    if let Err(reason) = configured.as_ref() {
+        state = "blocked";
+        message = reason;
+    }
+    let recovery = services::cleanup_pending(h) || value["repair"]["id"] == "retry_cleanup";
+    if recovery {
+        state = "blocked";
+        message = "Work cleanup is pending. Retry cleanup to verify the changes owned by this workstation.";
+        value["repair"] = repair(RetryCleanup);
+    } else if value["session"]["phase"] == "blocked" {
+        state = "blocked";
+        message = "Work stopped because a session isolation check failed. Verify the child session and its devices.";
+    }
+    let policy = configured.unwrap_or_default();
+    let runtime = h.work_runtime.get();
+    if runtime.is_some() && state == "unconfigured" {
+        state = "ready";
+        message = "Work is ready.";
+    }
+    let caps = runtime
+        .as_ref()
+        .map(|r| r.capabilities())
+        .unwrap_or_default();
+    value["capabilities"] = json!({
+        "wheel_input":caps.wheel_input, "pen_input":caps.pen_input, "security_key":caps.security_key,
+        "clipboard_image":caps.clipboard_image,"files_download":caps.files_download,
+        "multi_app":caps.multi_app,"microphone":caps.microphone,"desktop_presentation":caps.desktop_presentation
+    });
+    let mut setup = json!(policy);
+    for (i, app) in policy.applications.iter().enumerate() {
+        setup["applications"][i]["name"] = json!(app.name);
+    }
+    value["provisioning"] = setup;
+    value["setup_state"] = json!(state);
+    value["setup_message"] = json!(message);
+    if let Some(kind) = guidance {
+        let action = repair(kind);
+        value["setup_message"] = action["summary"].clone();
+        value["repair"] = action;
+    }
+    let value_has_session = matches!(
+        value["session"]["phase"].as_str(),
+        Some("active" | "detached")
+    );
+    if let Some(checks) = value["checks"].as_array_mut() {
+        for row in checks.iter_mut() {
+            let kind = match row["id"].as_str() {
+                Some("provider") if recovery => {
+                    row["state"] = json!("blocked");
+                    row["detail"] = json!(message);
+                    RetryCleanup
+                }
+                Some("provider") if discovery.children == Some(false) => EnableChildSessions,
+                Some("provider") if discovery.listener == Some(false) => VerifyRdpListener,
+                Some("provider")
+                    if state == "ready"
+                        && discovery.child_busy == Some(true)
+                        && value_has_session =>
+                {
+                    row["state"] = json!("pass");
+                    row["detail"] = json!("The supervised child session is running.");
+                    continue;
+                }
+                Some("provider") if runtime.is_none() => ConfigureApplications,
+                Some("playback") if !policy.playback => {
+                    row["state"] = json!("pass");
+                    row["detail"] = json!("Playback is off.");
+                    continue;
+                }
+                Some("playback") if state == "ready" => {
+                    row["state"] = json!("pass");
+                    row["detail"] = json!("Work verified its isolated playback route.");
+                    continue;
+                }
+                Some("audio") => {
+                    row["state"] = json!("pending");
+                    row["detail"] = json!(
+                        "Microphone input is off. This provider has no verified isolated microphone route."
+                    );
+                    continue;
+                }
+                Some("playback") => ConfigureVirtualAudio,
+                Some("clipboard" | "isolation") if state == "ready" => {
+                    row["state"] = json!("pass");
+                    row["detail"] = json!("Verified by the limited Windows child worker.");
+                    continue;
+                }
+                Some("clipboard") => DisableClipboardSync,
+                Some("isolation") if !policy.enabled => ConfigureApplications,
+                Some("isolation" | "encoder") => RevalidatePolicy,
+                _ => continue,
+            };
+            row["repair"] = repair(kind);
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
+    let mut guidance = None;
+    if method == Method::POST
+        && body.len() <= MAX_POLICY_BYTES + 1024
+        && let Ok(command) = serde_json::from_slice::<SetupCommand>(&body)
+    {
+        use SetupRepairKind::*;
+        if let SetupCommand::Repair {
+            repair_id: kind @ (VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications),
+        } = &command
+        {
+            guidance = Some(*kind);
+        }
+        let host = h.clone();
+        let result = tokio::task::spawn_blocking(move || match command {
+            SetupCommand::SaveSetup {
+                provisioning,
+                expected_revision,
+            } => services::configure(&host, Some(provisioning), None, expected_revision),
+            SetupCommand::Repair {
+                repair_id: VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications,
+            } => Ok(()),
+            SetupCommand::Repair { repair_id } => {
+                services::configure(&host, None, Some(repair_id), None)
+            }
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => {
+                method = Method::GET;
+                body = Bytes::new();
+            }
+            Ok(Err(services::STALE_SETUP)) => {
+                return error(StatusCode::CONFLICT, services::STALE_SETUP);
+            }
+            Ok(Err(message)) => return error(StatusCode::BAD_REQUEST, message),
+            Err(_) => return refused(AccessError::Unavailable),
+        }
+    }
+    if let Some(runtime) = h.work_runtime.get() {
         let op = match method {
             Method::GET if body.is_empty() => Management::Status,
             Method::GET => return refused(AccessError::Invalid),
@@ -358,7 +540,10 @@ pub(super) async fn handle(h: Shared, method: Method, body: Bytes) -> Response {
         let result = tokio::task::spawn_blocking(move || {
             let mut value = runtime.management(&h, op)?;
             if status {
-                value["checks"] = json!(Discovery::read(&h).checks());
+                let discovery = Discovery::read(&h);
+                value["checks"] = json!(discovery.checks());
+                enrich(&h, &mut value, &discovery, guidance)
+                    .map_err(|_| rubylight_native_api::error::ErrorCode::Internal)?;
                 let config = h
                     .config
                     .read()
@@ -407,7 +592,8 @@ pub(super) async fn handle(h: Shared, method: Method, body: Bytes) -> Response {
     };
     let result = tokio::task::spawn_blocking(move || -> Result<Value, AccessError> {
         let Some(request) = update else {
-            let mut checks = Discovery::read(&h).checks();
+            let discovery = Discovery::read(&h);
+            let mut checks = discovery.checks();
             if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
                 provider.state = State::Blocked;
                 provider.detail = format!(
@@ -427,10 +613,13 @@ pub(super) async fn handle(h: Shared, method: Method, body: Bytes) -> Response {
             let paired = h.paired.read().map_err(|_| AccessError::Unavailable)?;
             let access = h.work_access.snapshot(&paired.clients)?;
             // The installed provider has not completed verification.
-            return Ok(json!({
+            drop(paired);
+            let mut value = json!({
                 "enabled": false, "checks": checks, "access": access,
                 "background_mode": background_mode,
-            }));
+            });
+            enrich(&h, &mut value, &discovery, guidance)?;
+            return Ok(value);
         };
         // Keep the pairing list stable through the compare-and-swap. Never
         // hold the pairing lock during provider teardown.

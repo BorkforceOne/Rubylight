@@ -763,3 +763,75 @@ fn live_questions_observe_both_grants_and_presenter_loss_before_callbacks() {
         }
     }
 }
+
+#[test]
+fn desktop_switch_cancels_in_progress_viewer_approval_and_dialog() {
+    let desk = Desk::new();
+    let (mut host, owner) = desk.start();
+    host.set_desktop_presentation_verified(true);
+
+    // A paired viewer begins joining while the workstation is in Apps mode and
+    // waits on a live local approval prompt.
+    let attempt = host
+        .begin_paired_viewer(&owner, signed_in("tablet"), desk.view(1))
+        .unwrap();
+    let (window, mut decision) = host
+        .prepare_local_approval(attempt, || true)
+        .unwrap()
+        .unwrap();
+    assert!(window.current());
+
+    // Switching to Full Desktop must cancel that in-progress viewer approval so
+    // it can never silently complete into the full desktop unapproved.
+    host.switch_presentation(
+        &owner,
+        crate::workstation::PresentationTarget::Desktop,
+        Some(crate::workstation::ViewerSharingDecision::DisconnectViewers),
+    )
+    .unwrap();
+    assert!(!window.current());
+    window.allow_once();
+    assert!(matches!(
+        decision.poll(&mut host),
+        std::task::Poll::Ready(Err(CoordinatorError::StaleAttempt))
+    ));
+    assert_eq!(
+        host.complete_paired_viewer(attempt, None, || Some((signed_in("tablet"), desk.view(1)))),
+        Err(CoordinatorError::StaleAttempt)
+    );
+    assert!(host.workstation().unwrap().permissions("tablet").is_none());
+
+    // Once already in Desktop, a same-target Desktop -> Desktop call must NOT
+    // cancel a fresh viewer approval started under Desktop.
+    let desktop_attempt = host
+        .begin_paired_viewer(&owner, signed_in("tablet"), desk.view(1))
+        .unwrap();
+    let (desktop_window, mut desktop_decision) = host
+        .prepare_local_approval(desktop_attempt, || true)
+        .unwrap()
+        .unwrap();
+    assert!(desktop_window.current());
+    host.switch_presentation(
+        &owner,
+        crate::workstation::PresentationTarget::Desktop,
+        None,
+    )
+    .unwrap();
+    assert!(desktop_window.current());
+    desktop_window.allow_once();
+    let approval = match desktop_decision.poll(&mut host) {
+        std::task::Poll::Ready(Ok(approval)) => approval,
+        std::task::Poll::Ready(Err(err)) => {
+            panic!("expected Desktop viewer approval to survive no-op switch, got {err:?}")
+        }
+        std::task::Poll::Pending => {
+            panic!("expected Desktop viewer approval to complete immediately")
+        }
+    };
+    let joined = host
+        .complete_paired_viewer(desktop_attempt, Some(approval), || {
+            Some((signed_in("tablet"), desk.view(1)))
+        })
+        .unwrap();
+    assert_eq!(joined.role, Role::Viewer);
+}

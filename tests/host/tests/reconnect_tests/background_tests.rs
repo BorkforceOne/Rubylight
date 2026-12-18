@@ -118,13 +118,13 @@ async fn default_background_checks_the_paired_device_again_before_start() -> Res
         let started = Arc::new(AtomicBool::new(false));
         assert!(
             h.h.background_games
-                .set(Box::new(Games {
+                .set(Arc::new(Games {
                     host: Arc::downgrade(&h.h),
                     game,
                     disable,
                     checked: checked.clone(),
                     started: started.clone(),
-                }))
+                }) as Arc<dyn BackgroundGames>)
                 .is_ok()
         );
         let response = launch_app(&h, 0, game).await?;

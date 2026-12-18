@@ -71,6 +71,14 @@ impl Drop for Cancellation {
     }
 }
 async fn dispatch(h: Shared, c: Connection, client: Client, r: Operation) -> Reply {
+    if let Operation::Displays(wire::DisplaysRequest {
+        operation: wire::DisplaysOperation::Apply { displays, .. },
+        ..
+    }) = &r
+        && displays.len() > 1
+    {
+        return Err(Failure::new(ErrorCode::InvalidValue, "This Windows child session supports one display. Select one display to apply resolution, scale and orientation.").into());
+    }
     let cancel = Cancellation(Arc::default());
     let flag = cancel.0.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -108,3 +116,4 @@ route!(displays, Displays);
 route!(apps, Apps);
 route!(manage, Manage);
 route!(browser, Browser);
+route!(files, Files);

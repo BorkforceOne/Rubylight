@@ -1,6 +1,6 @@
 //! Operations that need the owning capture thread, window registry and
 //! encoder. Only the authenticated child service loop can invoke them.
-use super::super::{WindowOffers, completion};
+use super::super::{CapturePin, LocalApp, Reservation, WindowOffers, completion};
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::rtsp::Negotiated;
@@ -12,7 +12,7 @@ use butterpollo_win_graphics::{capture::ExactWindow, encoder::Encoder};
 use butterpollo_win_io::{
     audio::{Loopback, ProcessActivation},
     workstation::{
-        identity::{BoundWindow, WindowInput, WorkerIdentity},
+        identity::{BoundProcess, BoundWindow, WindowInput, WorkerIdentity},
         supervisor::service::{Answer, Operation, Process},
     },
 };
@@ -24,12 +24,17 @@ use std::{
 #[derive(Default)]
 pub(in crate::workstation) struct Local {
     pub first: Option<u64>,
-    pub selected: Option<Weak<BoundWindow>>,
-    input: Option<(u64, Weak<BoundWindow>, WindowInput)>,
-    audio: Option<(u64, BoundWindow, Capture)>,
+    pub main: std::collections::BTreeMap<u64, usize>,
+    pub selected: std::collections::BTreeMap<u64, Weak<CapturePin>>,
+    pub video: Option<(Negotiated, Config)>,
+    pub terminal: Option<u64>,
+    pub shell: Option<BoundProcess>,
+    input: Option<(u64, Weak<CapturePin>, WindowInput)>,
+    audio: Option<(u64, PlaybackMix)>,
     started: bool,
     checked: Option<Instant>,
 }
+type PlaybackMix = std::collections::BTreeMap<u64, (BoundWindow, Capture)>;
 enum Capture {
     Opening(ProcessActivation),
     Live(Box<Loopback>),
@@ -73,7 +78,20 @@ impl WindowOffers {
         let running = self.running.target(id).context("application missing")?;
         w.recheck_process(&running.process)?;
         app.executable.verify_instance(&running.process)?;
-        w.application_window(&running.process)
+        if self.local.terminal == Some(id) {
+            w.terminal_window(
+                &running.process,
+                self.local.shell.as_ref().context("missing shell")?,
+            )
+        } else {
+            let mut windows = w.application_windows(&running.process)?;
+            let index = windows
+                .iter()
+                .position(|p| self.local.main.get(&id) == Some(&p.handle()))
+                .unwrap_or(0);
+            ensure!(!windows.is_empty());
+            Ok(windows.swap_remove(index))
+        }
     }
     pub(in crate::workstation) fn prove(
         &self,
@@ -81,15 +99,13 @@ impl WindowOffers {
         hwnd: usize,
         size: (u32, u32),
     ) -> Result<()> {
-        let app = self
-            .approved
-            .get(&self.local.first.context("no initial app")?)
-            .context("no approval")?;
-        let capture =
-            ExactWindow::open(hwnd, std::process::id(), size, false, &app.config, || {
-                w.recheck()
-            })?;
-        picture(capture, &app.negotiated, &app.config)
+        let (n, c) = self
+            .local
+            .video
+            .as_ref()
+            .context("missing Work video configuration")?;
+        let capture = ExactWindow::open(hwnd, std::process::id(), size, false, c, || w.recheck())?;
+        picture(capture, n, c)
     }
     pub(in crate::workstation) fn first_picture(
         &mut self,
@@ -97,7 +113,19 @@ impl WindowOffers {
         generation: u64,
         allowed: &dyn Fn() -> bool,
     ) -> Result<()> {
+        self.prune_exited();
         let id = self.local.first.context("missing initial app")?;
+        let id = if self.local.started {
+            let alternate = self.approved.keys().copied().find(|app| {
+                self.local.terminal != Some(*app) && self.initial_target(w, *app).is_ok()
+            });
+            if alternate.is_none() && self.running.target(id).is_none() {
+                self.local.started = false;
+            }
+            alternate.unwrap_or(id)
+        } else {
+            id
+        };
         if !self.local.started {
             let pending = self
                 .prepare(w, generation, Application { id, reopen: None })
@@ -126,11 +154,12 @@ impl WindowOffers {
             || pin.recheck(),
         )?;
         picture(capture, &app.negotiated, &app.config)?;
-        pin.recheck_application(w)
+        pin.recheck_worker(w)
     }
     pub(in crate::workstation) fn processes(&mut self, w: &WorkerIdentity) -> Result<Vec<Process>> {
         self.prune_exited();
         let mut result = vec![];
+        let mut prior = std::mem::take(&mut self.extra);
         for (&app, approval) in &self.approved {
             if !approval.withdrawn.get()
                 && let Some(running) = self.running.target(app)
@@ -138,11 +167,64 @@ impl WindowOffers {
                 let process = &running.process;
                 w.recheck_process(process)?;
                 approval.executable.verify_instance(process)?;
+                let mut windows = if self.local.terminal == Some(app) {
+                    w.terminal_window(process, self.local.shell.as_ref().context("missing shell")?)
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                } else {
+                    w.application_windows(process)?
+                };
+                let index = windows
+                    .iter()
+                    .position(|p| self.local.main.get(&app) == Some(&p.handle()))
+                    .unwrap_or(0);
+                let mut additional = vec![];
+                let size = if windows.is_empty() {
+                    self.local.main.remove(&app);
+                    None
+                } else {
+                    let main = windows.remove(index);
+                    self.local.main.insert(app, main.handle());
+                    for pin in windows {
+                        let found = prior.iter().find_map(|(&id, slot)| {
+                            (slot.app == app
+                                && slot.window.handle() == pin.handle()
+                                && slot.window.recheck_worker(w).is_ok())
+                            .then_some(id)
+                        });
+                        let (id, slot) = if let Some(id) = found {
+                            (id, prior.remove(&id).context("capture retired")?)
+                        } else {
+                            let id = loop {
+                                let candidate = rand::random::<u64>() & ((1 << 52) - 1);
+                                if candidate != 0
+                                    && !self.approved.contains_key(&candidate)
+                                    && !prior.contains_key(&candidate)
+                                    && !self.extra.contains_key(&candidate)
+                                {
+                                    break candidate;
+                                }
+                            };
+                            (
+                                id,
+                                super::super::SurfaceSlot {
+                                    app,
+                                    window: pin,
+                                    registry: Default::default(),
+                                },
+                            )
+                        };
+                        additional.push(id);
+                        self.extra.insert(id, slot);
+                    }
+                    Some(main.size())
+                };
                 result.push(Process {
                     app,
                     pid: process.pid(),
                     created: process.creation_stamp(),
-                    size: w.application_window(process).ok().map(|pin| pin.size()),
+                    size,
+                    additional,
                 });
             }
         }
@@ -154,12 +236,79 @@ impl WindowOffers {
         op: Operation,
         allowed: &dyn Fn() -> bool,
     ) -> Result<Answer> {
-        let id = self.local.first.context("no initial approval")?;
         match op {
+            Operation::Desktop { app, generation } => {
+                ensure!(
+                    app != 0
+                        && generation != 0
+                        && !self.approved.contains_key(&app)
+                        && self.game.is_none()
+                );
+                let (n, c) = self
+                    .local
+                    .video
+                    .as_ref()
+                    .context("desktop video not configured")?;
+                let target = CapturePin::monitor(app, w)?;
+                ensure!(allowed());
+                picture(target.capture(n, c, || target.check())?, n, c)?;
+                if self.desktop.target(app).is_none() {
+                    self.desktop
+                        .register(
+                            generation,
+                            Application {
+                                id: app,
+                                reopen: None,
+                            },
+                            std::process::id(),
+                            (),
+                        )
+                        .map_err(|_| anyhow::anyhow!("could not bind desktop"))?;
+                }
+                return Ok(Answer::Done);
+            }
+            Operation::Terminal { app, generation } => {
+                self.prune_exited();
+                ensure!(
+                    app != 0
+                        && generation != 0
+                        && self.game.is_none()
+                        && self.running.target(app).is_none()
+                        && (self.local.terminal == Some(app) || !self.approved.contains_key(&app))
+                );
+                let (negotiated, config) =
+                    self.local.video.clone().context("missing terminal video")?;
+                let (executable, instance) = w.prepare_terminal()?;
+                let approval = Rc::new(LocalApp {
+                    executable,
+                    negotiated,
+                    config,
+                    withdrawn: Default::default(),
+                });
+                ensure!(allowed());
+                self.local.terminal = Some(app);
+                self.local.shell = None;
+                self.approved.insert(app, approval.clone());
+                self.start(
+                    w,
+                    Reservation {
+                        approval,
+                        instance,
+                        application: Application {
+                            id: app,
+                            reopen: None,
+                        },
+                        generation,
+                    },
+                    Instant::now() + Duration::from_secs(3),
+                )
+                .map_err(|_| anyhow::anyhow!("terminal launch refused"))?;
+            }
             Operation::Restart { generation } => {
                 // Close only windows owned by our original approved processes.
                 // A veto or an unsaved-document prompt precludes relaunch.
-                let apps = self.processes(w)?;
+                let mut apps = self.processes(w)?;
+                apps.retain(|p| Some(p.app) != self.local.terminal);
                 ensure!(!apps.is_empty());
                 let until = Instant::now() + Duration::from_secs(5);
                 let mut pins = Vec::new();
@@ -210,7 +359,9 @@ impl WindowOffers {
                 let pin = self.initial_target(w, app)?;
                 let running = self.running.target(app).context("application exited")?;
                 ensure!(
-                    pid == pin.pid() && created == running.process.creation_stamp() && allowed()
+                    pid == running.process.pid()
+                        && created == running.process.creation_stamp()
+                        && allowed()
                 );
                 pin.request_close()?;
                 if wait {
@@ -222,47 +373,78 @@ impl WindowOffers {
                 }
             }
             Operation::Playback(route) => {
-                if self.local.audio.is_none() {
-                    let pin = self.initial_target(w, id)?;
-                    let capture = ProcessActivation::new(pin.audio_process()?)?;
-                    self.local.audio = Some((route, pin, Capture::Opening(capture)));
-                }
-                let (active, pin, source) =
-                    self.local.audio.as_mut().context("missing playback")?;
-                ensure!(*active == route);
-                pin.recheck()?;
-                if let Capture::Opening(open) = source {
-                    let Some(capture) = open.poll(2)? else {
-                        return Ok(Answer::Audio(vec![]));
+                ensure!(route != 0 && allowed());
+                self.prune_exited();
+                let (active, mut mix) = self.local.audio.take().unwrap_or_default();
+                ensure!(active == 0 || active == route);
+                // Open a process-tree loopback for each approved, pinned
+                // application. Never fall back to endpoint-wide loopback.
+                mix.retain(|app, (pin, _)| {
+                    self.approved.get(app).is_some_and(|a| !a.withdrawn.get())
+                        && self
+                            .running
+                            .target(*app)
+                            .is_some_and(|t| t.process.pid() == pin.pid())
+                        && pin.recheck_worker(w).is_ok()
+                });
+                for (&app, approval) in &self.approved {
+                    if Some(app) == self.local.terminal
+                        || approval.withdrawn.get()
+                        || self.running.target(app).is_none()
+                        || mix.contains_key(&app)
+                    {
+                        continue;
+                    }
+                    // Launching or headless processes have no verified window
+                    // yet. Recheck on the next playback tick.
+                    let Ok(pin) = self.initial_target(w, app) else {
+                        continue;
                     };
-                    ensure!(capture.process_identity() == Some(open.identity()));
-                    *source = Capture::Live(Box::new(capture));
+                    let capture = ProcessActivation::new(pin.audio_process()?)?;
+                    mix.insert(app, (pin, Capture::Opening(capture)));
                 }
-                let Capture::Live(capture) = source else {
-                    bail!("playback unavailable")
-                };
-                ensure!(allowed());
+                let mut mixed = [0f32; 480];
                 let mut samples = vec![];
-                let ready = capture.read_into(240, &mut samples)?;
-                ensure!(capture.take_trimmed() == 0 && capture.take_discarded() == 0);
-                pin.recheck()?;
-                if !ready {
-                    return Ok(Answer::Audio(vec![]));
+                let mut any = false;
+                for (pin, source) in mix.values_mut() {
+                    if let Capture::Opening(open) = source {
+                        let Some(capture) = open.poll(2)? else {
+                            continue;
+                        };
+                        ensure!(capture.process_identity() == Some(open.identity()));
+                        *source = Capture::Live(Box::new(capture));
+                    }
+                    let Capture::Live(capture) = source else {
+                        bail!("playback unavailable")
+                    };
+                    samples.clear();
+                    let ready = capture.read_into(240, &mut samples)?;
+                    ensure!(capture.take_trimmed() == 0 && capture.take_discarded() == 0);
+                    pin.recheck_worker(w)?;
+                    if ready {
+                        ensure!(samples.len() == 480 && samples.iter().all(|n| n.is_finite()));
+                        for (out, sample) in mixed.iter_mut().zip(&samples) {
+                            *out += sample;
+                        }
+                        any = true;
+                    }
                 }
-                ensure!(samples.len() == 480 && samples.iter().all(|n| n.is_finite()));
-                return Ok(Answer::Audio(
-                    samples
+                self.local.audio = Some((route, mix));
+                return Ok(Answer::Audio(if any {
+                    mixed
                         .into_iter()
                         .map(|n| (n.clamp(-1., 1.) * 32767.) as i16)
-                        .collect(),
-                ));
+                        .collect()
+                } else {
+                    vec![]
+                }));
             }
             Operation::StopPlayback(route) => {
                 if self
                     .local
                     .audio
                     .as_ref()
-                    .is_some_and(|(active, _, _)| *active == route)
+                    .is_some_and(|(active, _)| *active == route)
                 {
                     self.local.audio = None;
                 }
@@ -273,14 +455,14 @@ impl WindowOffers {
                 event,
                 wheel,
             } => {
-                ensure!(visit != 0 && app == id);
+                ensure!(visit != 0);
                 let pin = self
                     .local
                     .selected
-                    .as_ref()
+                    .get(&app)
                     .and_then(Weak::upgrade)
                     .context("capture retired")?;
-                pin.recheck_application(w)?;
+                pin.check_worker(w)?;
                 let event = Event::decode(&event).map_err(|_| anyhow::anyhow!("invalid input"))?;
                 if self.local.input.is_none() {
                     self.local.input = Some((visit, Rc::downgrade(&pin), pin.private_input()?));
@@ -298,7 +480,7 @@ impl WindowOffers {
                 } else {
                     input.send(event)?;
                 }
-                pin.recheck()?;
+                pin.check()?;
             }
             Operation::ReleaseBrowser(visit) => {
                 if self
@@ -334,7 +516,7 @@ impl WindowOffers {
     pub(in crate::workstation) fn stop_routes(&mut self, media: bool) -> Result<()> {
         if media {
             self.local.audio = None;
-            self.local.selected = None;
+            self.local.selected.clear();
         }
         if let Some((_, _, mut input)) = self.local.input.take() {
             input.release()?;

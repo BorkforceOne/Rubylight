@@ -331,6 +331,10 @@ pub fn router() -> Router<Shared> {
             post(workstation::apps).fallback(unknown),
         )
         .route(
+            &path(native_api::workstation::FILES_PATH),
+            post(workstation::files).fallback(unknown),
+        )
+        .route(
             &path(native_api::workstation::MANAGE_PATH),
             post(workstation::manage).fallback(unknown),
         )

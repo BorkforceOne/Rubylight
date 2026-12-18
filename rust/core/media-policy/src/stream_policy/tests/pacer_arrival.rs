@@ -841,6 +841,79 @@ fn cursor_prediction_leaves_unpaced_or_slow_motion_alone() {
 }
 
 #[test]
+fn cursor_updates_below_stream_rate_do_not_delay_incoming_game_frames() {
+    // 60 fps and 90 fps games on a 120 fps stream / 240 Hz virtual display
+    // with continuous 240 Hz pointer motion: cursor-only claims must never
+    // steal spacing from an incoming game frame, while early-interval cursor
+    // moves at 60 fps still render and a stopped game still flushes promptly.
+    let start = Instant::now();
+    let stream_period = Duration::from_nanos(8_333_333);
+    let delay = Duration::from_micros(100);
+    for (game_interval, expect_early_cursor) in [
+        (Duration::from_nanos(16_666_666), true), // 60 fps on 120 fps
+        (Duration::from_nanos(11_111_111), false), // 90 fps on 120 fps
+    ] {
+        let mut pacer = Pacer::new(start, stream_period);
+        let mut observe = cursor_cadence(start);
+        let mut early_cursor_claims = 0usize;
+        for i in 0..180u32 {
+            let at = start + game_interval * i;
+            let interval = observe(&mut pacer, at, true);
+            let ready = at + delay;
+            let claim = match pacer.decide(ready, at, interval) {
+                Pace::Claim => ready,
+                Pace::WaitUntil(due) => due,
+            };
+            assert_eq!(
+                claim, ready,
+                "game frame {i} ({game_interval:?}) delayed by cursor-only claim"
+            );
+            pacer.claimed_at(claim, at);
+
+            // Simulate pointer updates every ~4.17 ms (240 Hz) between game frames.
+            if i >= 12 {
+                let mut cursor = at + Duration::from_micros(4_167);
+                let next_game = at + game_interval;
+                while cursor < next_game {
+                    let c_interval = observe(&mut pacer, cursor, false);
+                    if pacer.decide_composited_cursor(cursor, cursor, c_interval, Some(240))
+                        == Pace::Claim
+                    {
+                        pacer.claimed_at(cursor, cursor);
+                        early_cursor_claims += 1;
+                    }
+                    cursor += Duration::from_micros(4_167);
+                }
+            }
+        }
+        if expect_early_cursor {
+            assert!(
+                early_cursor_claims > 0,
+                "60 fps game should still allow early-interval cursor updates"
+            );
+        } else {
+            assert_eq!(
+                early_cursor_claims, 0,
+                "90 fps game must defer colliding cursor updates"
+            );
+        }
+
+        // Once the game stops producing pictures, the cursor flushes cleanly at due.
+        let last_game = start + game_interval * 179;
+        let stopped_cursor = last_game + game_interval + Duration::from_millis(2);
+        assert_eq!(
+            pacer.decide_composited_cursor(
+                stopped_cursor,
+                stopped_cursor,
+                Some(game_interval),
+                Some(240),
+            ),
+            Pace::Claim
+        );
+    }
+}
+
+#[test]
 fn occasional_second_wgc_compositions_do_not_take_a_120_hz_games_next_slot() {
     // At 120 fps an occasional second composition is too sparse to make the
     // source look faster. It still belongs to the picture just encoded.

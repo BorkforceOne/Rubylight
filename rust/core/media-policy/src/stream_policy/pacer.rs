@@ -922,25 +922,49 @@ impl Pacer {
             && self.claimed_picture == Some(start)
             && start < presented
             && let Some(interval) = source_interval
-            && interval.abs_diff(self.period) <= self.period / 8
         {
-            // A capped game can miss one refresh and catch up on the next
-            // (25 ms then 8.33 ms at 60 fps on 120 Hz). Sending the old
-            // desktop with just the pointer at median + 1 ms spends a whole
-            // claim, which a 1:1 source repays at only 1% per picture. When
-            // at least two refreshes fit, cover one extra refresh. A new
-            // desktop interrupts this wait and carries the current pointer.
-            let next = display_hz
-                .filter(|&hz| hz > 0)
-                .map(|hz| Duration::from_secs(1) / hz)
-                .filter(|&refresh| refresh <= self.period / 2)
-                .map_or(interval, |refresh| interval.max(self.period + refresh));
-            let due = start + next + Self::PREDICTED_NOTICE.min(self.period / 4);
-            if now < due {
-                return match pace {
-                    Pace::WaitUntil(later) if later > due => pace,
-                    _ => Pace::WaitUntil(due),
+            if interval.abs_diff(self.period) <= self.period / 8 {
+                // A capped game can miss one refresh and catch up on the next
+                // (25 ms then 8.33 ms at 60 fps on 120 Hz). Sending the old
+                // desktop with just the pointer at median + 1 ms spends a whole
+                // claim, which a 1:1 source repays at only 1% per picture. When
+                // at least two refreshes fit, cover one extra refresh. A new
+                // desktop interrupts this wait and carries the current pointer.
+                let next = display_hz
+                    .filter(|&hz| hz > 0)
+                    .map(|hz| Duration::from_secs(1) / hz)
+                    .filter(|&refresh| refresh <= self.period / 2)
+                    .map_or(interval, |refresh| interval.max(self.period + refresh));
+                let due = start + next + Self::PREDICTED_NOTICE.min(self.period / 4);
+                if now < due {
+                    return match pace {
+                        Pace::WaitUntil(later) if later > due => pace,
+                        _ => Pace::WaitUntil(due),
+                    };
+                }
+            } else if interval > self.period + self.period / 8 && interval <= self.period * 4 {
+                // Below the stream rate (e.g. a 60–105 fps game on a 120 fps
+                // stream), an early cursor-only claim can still finish its
+                // spacing lock before the next desktop picture arrives. Inside
+                // the final stream period before the predicted picture, claiming
+                // a cursor-only duplicate arms the 0.75 * period spacing lock
+                // and delays the real game frame. Hold only inside that
+                // collision window; a real picture interrupts the wait
+                // immediately, and a stopped game still flushes cleanly at due.
+                let predicted = start + interval;
+                let notice = Self::PREDICTED_NOTICE.min(self.period / 4);
+                let due = predicted + notice;
+                let spacing = self.period.mul_f64(self.spacing);
+                let earliest = match pace {
+                    Pace::WaitUntil(later) if later > now => later,
+                    _ => now,
                 };
+                if earliest + spacing + notice > predicted && now < due {
+                    return match pace {
+                        Pace::WaitUntil(later) if later > due => pace,
+                        _ => Pace::WaitUntil(due),
+                    };
+                }
             }
         }
         pace

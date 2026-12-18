@@ -537,11 +537,23 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Err(CoordinatorError::Provider(ProviderError::Unavailable));
         }
         self.recheck_isolation()?;
+        let prior_target = self.presentation_target();
         let switched = self
             .require_policy_mut()?
             .switch_presentation(controller, target, viewer_decision)
             .map_err(CoordinatorError::Policy)?;
         self.sync_phase_from_policy();
+        // Cancel any in-progress viewer approval started under the previous presentation
+        // only on an actual transition into Desktop (never on a Desktop -> Desktop no-op).
+        if prior_target != Some(super::PresentationTarget::Desktop)
+            && target == super::PresentationTarget::Desktop
+            && matches!(
+                self.starting.as_ref().map(|s| &s.admission),
+                Some(Admission::Viewer { .. })
+            )
+        {
+            self.clear_reservation();
+        }
         for viewer_id in &switched.disconnected_viewers {
             self.forward_live_effects(
                 Effects {

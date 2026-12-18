@@ -109,10 +109,20 @@ impl ChildDesktop for Desktop {
     }
 }
 
+struct StatPause {
+    started: std::sync::mpsc::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+}
+
 #[derive(Default)]
 struct Child {
     sample: AtomicU64,
     terminal: AtomicBool,
+    second: AtomicU64,
+    image: AtomicBool,
+    uploaded: AtomicBool,
+    downloaded: AtomicBool,
+    pause_stat: std::sync::Mutex<Option<StatPause>>,
     browser_approved: AtomicBool,
     interrupted: AtomicBool,
     stopped: AtomicBool,
@@ -125,12 +135,213 @@ impl Recovery for Child {
 }
 
 impl worker::Services for Child {
+    fn playback_available(&self) -> bool {
+        true
+    }
+    fn capabilities(&self) -> api::WorkstationCapabilities {
+        api::WorkstationCapabilities {
+            multi_app: true,
+            files_download: true,
+            clipboard_image: true,
+            wheel_input: true,
+            ..Default::default()
+        }
+    }
     fn interrupt(&self) {
         self.interrupted.store(true, Ordering::SeqCst);
     }
 
     fn approved(&self) -> Option<host::catalog::Approved> {
-        Some(Default::default())
+        Some(
+            [(42, Default::default()), (44, Default::default())]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    fn provisioned(&self) -> Option<(u64, host::setup::WorkstationProvisioning)> {
+        Some((
+            9,
+            host::setup::WorkstationProvisioning {
+                enabled: true,
+                shared_folders: vec![host::setup::SharedFolderConfig {
+                    id: 7,
+                    name: "Documents".into(),
+                    path: r"C:\Work".into(),
+                    read_only: false,
+                }],
+                ..Default::default()
+            },
+        ))
+    }
+    fn stage_stat(
+        &self,
+        _: &host::Attachment,
+        _: u64,
+        _: u64,
+    ) -> worker::Result<Option<host::transfer::storage::PinnedSource>> {
+        if let Some(pause) = self.pause_stat.lock().unwrap().take() {
+            pause.started.send(()).unwrap();
+            pause
+                .resume
+                .recv_timeout(Duration::from_secs(8))
+                .expect("revocation blocked on file hashing");
+        }
+        Ok(None)
+    }
+    fn browse(
+        &self,
+        m: &host::Attachment,
+        req: &api::FilesRequest,
+        _pin: Option<host::transfer::storage::PinnedSource>,
+        revision: u64,
+        allowed: &dyn Fn() -> bool,
+    ) -> worker::Result<api::FilesReply> {
+        assert!(allowed());
+        let mut reply = api::FilesReply {
+            generation: m.generation,
+            revision,
+            request_id: req.request_id,
+            policy_revision: 9,
+            shares: vec![],
+            entries: vec![],
+            entry: None,
+            next_cursor: None,
+            upload: None,
+        };
+        let entry = api::FileEntrySummary {
+            entry_id: 11,
+            name: "abc.txt".into(),
+            size: 3,
+            is_dir: false,
+            version: 17,
+            modified_unix_ms: 1,
+            sha256: None,
+        };
+        match &req.operation {
+            api::FilesOperation::ListShares {} => reply.shares.push(api::ShareSummary {
+                share_id: 7,
+                name: "Documents".into(),
+                read_only: false,
+            }),
+            api::FilesOperation::ListDirectory {
+                share: 7,
+                parent_entry: None,
+                cursor: None,
+            } => reply.entries.push(entry),
+            api::FilesOperation::Stat {
+                share: 7,
+                entry: 11,
+            } => {
+                reply.entry = Some(api::FileEntrySummary {
+                    sha256: Some(ABC_HEX.into()),
+                    ..entry
+                })
+            }
+            api::FilesOperation::PrepareUpload {
+                share: 7,
+                sha256,
+                size: 3,
+                ..
+            } if sha256 == ABC_HEX => {
+                reply.upload = Some(api::PreparedUpload {
+                    share_id: 7,
+                    source_id: 12,
+                    destination_id: 13,
+                    version: 18,
+                    policy_revision: 9,
+                })
+            }
+            _ => return Err(host::provider::ProviderError::Unavailable),
+        }
+        Ok(reply)
+    }
+    fn file(
+        &self,
+        _: &host::Attachment,
+        _: Option<host::transfer::service::Offer>,
+        kind: u8,
+        download: bool,
+    ) -> Option<worker::FileRequest> {
+        use host::transfer::{
+            service::{DirectFile, Target},
+            storage::{PinnedSource, PrivateSlot},
+            *,
+        };
+        use nightjar_core::work_files::Direction;
+        assert_eq!(kind, 11);
+        let share = ShareId::new(7).ok()?;
+        let destination = DestinationId::new(if download { 11 } else { 13 }).ok()?;
+        let mut handle = scratch();
+        let selection = if download {
+            std::io::Write::write_all(&mut handle, b"abc").unwrap();
+            std::io::Seek::rewind(&mut handle).unwrap();
+            let source = PinnedSource::new(
+                handle,
+                share,
+                SourceId::new(11).ok()?,
+                FileVersion::new(17).ok()?,
+            )
+            .ok()?;
+            (
+                DirectFile::from_pinned(&source),
+                destination,
+                Direction::Download,
+                Target::Download {
+                    source,
+                    destination,
+                },
+            )
+        } else {
+            let version = FileVersion::new(18).ok()?;
+            let staging = PrivateSlot::new(handle, share, destination, version).ok()?;
+            (
+                DirectFile {
+                    share,
+                    source: SourceId::new(12).ok()?,
+                    version,
+                    size: 3,
+                    sha256: Sha256Digest::new(abc_digest()),
+                },
+                destination,
+                Direction::Upload,
+                Target::Upload {
+                    staging,
+                    share,
+                    destination,
+                    version,
+                },
+            )
+        };
+        Some(worker::FileRequest::Direct(Box::new(selection)))
+    }
+    fn downloaded(
+        &self,
+        _: &host::Attachment,
+        _: host::transfer::service::Link,
+    ) -> worker::Result<()> {
+        assert!(!self.downloaded.swap(true, Ordering::SeqCst));
+        Ok(())
+    }
+    fn committed(&self, _: &host::Attachment, mut file: std::fs::File) -> worker::Result<()> {
+        std::io::Seek::rewind(&mut file).unwrap();
+        assert_eq!(std::io::read_to_string(file).unwrap(), "abc");
+        self.uploaded.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn paste(
+        &self,
+        _: &ProviderSession,
+        revision: Revision,
+        item: host::provider::clipboard::Item,
+        allowed: &dyn Fn() -> bool,
+    ) -> worker::Result<std::result::Result<Revision, host::provider::clipboard::Error>> {
+        assert!(allowed());
+        assert!(
+            matches!(&item,nightjar_core::work_clipboard::Item::Image{width:128,height:256,rgba} if *rgba==vec![137;128*256*4])
+        );
+        self.image.store(true, Ordering::SeqCst);
+        Ok(Ok(Revision::new(revision.get() + 1).unwrap()))
     }
 
     fn browser_control(&self, _: &host::Attachment, _: u64) -> bool {
@@ -178,11 +389,23 @@ impl worker::Services for Child {
                 orientation: api::WorkOrientation::Landscape,
                 primary: true,
             }],
-            apps: vec![api::WorkApp {
-                app_id: 42,
-                state: api::AppState::Running,
-                presentation: Some(1),
-            }],
+            apps: vec![
+                api::WorkApp {
+                    app_id: 42,
+                    state: api::AppState::Running,
+                    presentation: Some(1),
+                },
+                api::WorkApp {
+                    app_id: 44,
+                    state: if self.second.load(Ordering::SeqCst) == 0 {
+                        api::AppState::Closed
+                    } else {
+                        api::AppState::Running
+                    },
+                    presentation: std::num::NonZeroU64::new(self.second.load(Ordering::SeqCst))
+                        .map(|n| n.get()),
+                },
+            ],
             terminal: self
                 .terminal
                 .load(Ordering::SeqCst)
@@ -204,12 +427,23 @@ impl worker::Services for Child {
         action: &Action,
         authorized: &dyn Fn() -> bool,
     ) -> worker::Result<()> {
-        assert!(matches!(
-            action,
-            Action::Manage(api::ManageOperation::OpenTerminal {})
-        ));
         assert!(authorized());
-        self.terminal.store(true, Ordering::SeqCst);
+        match action {
+            Action::Manage(api::ManageOperation::OpenTerminal {}) => {
+                self.terminal.store(true, Ordering::SeqCst)
+            }
+            Action::Apps(api::AppsOperation::Launch { app_id: 44 }) => {
+                self.second.store(1, Ordering::SeqCst)
+            }
+            Action::Apps(api::AppsOperation::Transfer {
+                app_id: 44,
+                presentation,
+            }) => self.second.store(*presentation, Ordering::SeqCst),
+            Action::Apps(api::AppsOperation::CloseWindow { app_id: 44 }) => {
+                self.second.store(0, Ordering::SeqCst)
+            }
+            _ => return Err(host::provider::ProviderError::Unavailable),
+        }
         Ok(())
     }
 }
@@ -497,17 +731,34 @@ async fn browser_exchanges_only_the_expiring_work_code_once() -> Result<()> {
         "127.0.0.1".into(),
         None,
     )?;
+    let console = format!("__Host-apollo_session={cookie}");
+    let root = work.h.h.assets.join("work");
+    std::fs::create_dir_all(&root)?;
+    std::fs::write(root.join("index.html"), "Work only")?;
+    let get = |path: &str| {
+        work.h.clients[0]
+            .get(format!("{origin}{path}"))
+            .header("origin", &origin)
+            .header("cookie", &console)
+    };
+    let page = get("/work/").send().await?;
+    assert_eq!(page.status(), 200);
+    assert_eq!(page.text().await?, "Work only");
+    assert_eq!(get("/work/signal").send().await?.status(), 403);
     // A browser guest link carries a 128-bit hex token, never a Work code.
     let guest = uuid::Uuid::new_v4().simple().to_string();
     for request in [
-        exchange(&grant.token).header("cookie", format!("__Host-apollo_session={cookie}")),
+        exchange("").header("cookie", &console),
         exchange(&grant.token).bearer_auth(&guest),
         exchange(&guest),
         exchange(&cookie),
     ] {
         assert_eq!(request.send().await?.status(), 403);
     }
-    let response = exchange(&grant.token).send().await?;
+    let response = exchange(&grant.token)
+        .header("cookie", &console)
+        .send()
+        .await?;
     assert_eq!(response.status(), 200);
     let answer: Value = response.json().await?;
     assert_eq!(answer["role"], "viewer");
@@ -538,19 +789,20 @@ async fn browser_exchanges_only_the_expiring_work_code_once() -> Result<()> {
     assert_eq!(response.status(), 200);
     let controller: Value = response.json().await?;
     assert_eq!(controller["role"], "controller");
-    // Browser Work transport covers video and approved input/lifecycle controls;
-    // clipboard, files, playback and microphone stay masked false until wired.
+    // The delegate inherits only the issuer's live, verified permissions.
+    // The viewer receives no controller services, even with the same issuer.
     for (key, granted) in [
         ("control", true),
         ("handoff", true),
         ("manage_audience", true),
         ("restart_workstation", true),
         ("end_workstation", true),
-        ("clipboard_read", false),
+        ("clipboard_read", true),
+        ("clipboard_image", true),
         ("clipboard_write", false),
         ("files_read", false),
-        ("files_write", false),
-        ("playback", false),
+        ("files_write", true),
+        ("playback", true),
         ("microphone", false),
     ] {
         assert_eq!(answer["permissions"][key], false, "viewer {key}");
@@ -630,6 +882,7 @@ fn config(client: &HostClient, ticket: &AttachmentTicket) -> WorkTlsConfig {
 }
 
 struct Connection {
+    stamp: FrameStamp,
     channels: Channels,
     windows: WindowController,
 }
@@ -638,7 +891,11 @@ impl Connection {
     fn dial(ticket: &AttachmentTicket, config: &WorkTlsConfig) -> Result<Self, ConnectError> {
         let (windows, stamp) = controller(ticket);
         let channels = work_connection::connect(config, &windows, stamp)?;
-        Ok(Self { channels, windows })
+        Ok(Self {
+            channels,
+            windows,
+            stamp,
+        })
     }
 
     fn request_clipboard(&mut self) {
@@ -702,7 +959,8 @@ impl Connection {
 }
 
 async fn host_detached(work: &Work) {
-    let local = work.h.h.workspaces.get().unwrap().local_control().unwrap();
+    let endpoint = work.h.h.workspaces.get().unwrap();
+    let local = endpoint.local_control().unwrap();
     until(
         "controller has left the workstation",
         Duration::from_secs(2),
@@ -853,5 +1111,290 @@ async fn handoff_disconnect_and_emergency_disconnect_close_the_work_channel() ->
             .unwrap()
             .requires_local_approval()
     );
+    Ok(())
+}
+
+const ABC_HEX: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+fn abc_digest() -> [u8; 32] {
+    std::array::from_fn(|i| u8::from_str_radix(&ABC_HEX[2 * i..2 * i + 2], 16).unwrap())
+}
+fn scratch() -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .custom_flags(0x04000000)
+        .open(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()))
+        .unwrap()
+}
+impl Connection {
+    fn other(&mut self) -> Vec<u8> {
+        let Some(Event::Other(bytes)) = self
+            .channels
+            .receive(
+                &mut self.windows,
+                None,
+                |_, _| panic!("unexpected clipboard"),
+                true,
+            )
+            .unwrap()
+        else {
+            panic!("expected a file record")
+        };
+        bytes
+    }
+    fn transfer(&mut self, file: nightjar_core::work_files::File, policy: u64) {
+        use nightjar_core::work_files::{Direction, Pending};
+        let mut handle = scratch();
+        if file.direction == Direction::Upload {
+            std::io::Write::write_all(&mut handle, b"abc").unwrap();
+            std::io::Seek::rewind(&mut handle).unwrap();
+        }
+        let pending = Pending::new(self.windows.session(), self.stamp, file, handle).unwrap();
+        let pending = self
+            .channels
+            .begin_direct_file(&mut self.windows, pending, policy)
+            .unwrap();
+        let reply = self.other();
+        let mut tx = self
+            .channels
+            .finish_direct_file(&mut self.windows, pending, &reply)
+            .unwrap();
+        match file.direction {
+            Direction::Download => {
+                let data = self.other();
+                let ack = tx.download(self.windows.session(), &data).unwrap();
+                self.channels.transport().send(&ack).unwrap();
+            }
+            Direction::Upload => {
+                let data = tx.upload(self.windows.session()).unwrap();
+                self.channels.transport().send(&data).unwrap();
+                let ack = self.other();
+                tx.acknowledge(self.windows.session(), &ack).unwrap();
+            }
+        }
+        let finish = tx.finish(self.windows.session()).unwrap();
+        self.channels.transport().send(&finish).unwrap();
+        let confirmation = self.other();
+        let file = tx.commit(self.windows.session(), &confirmation).unwrap();
+        if let Some(file) = file {
+            assert_eq!(std::io::read_to_string(file).unwrap(), "abc");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_apps_image_and_direct_files_require_live_controller_grants() -> Result<()> {
+    use nightjar_core::{
+        work_clipboard::{Format, Item},
+        work_files::{Direction, File},
+    };
+    let work = Work::new().await?;
+    let access = work.access();
+    let device = access
+        .devices
+        .iter()
+        .find(|d| d.name == "Nightjar")
+        .unwrap();
+    work.manage(Management::Grant {
+        expected_revision: access.revision,
+        id: device.id.clone(),
+        grant: Grant {
+            files_read: true,
+            clipboard_write: true,
+            ..device.grant
+        },
+    });
+    let t = work.attach(1, SessionAction::Start {});
+    let caps = work.client.workstation_status()?.capabilities;
+    assert!(caps.multi_app && caps.wheel_input && caps.files_download && caps.clipboard_image);
+    let apps = |id, operation| {
+        work.client.workstation_apps(&api::AppsRequest {
+            request_id: id,
+            attachment: t.attachment_token.clone(),
+            generation: t.generation,
+            operation,
+        })
+    };
+    let launched = apps(2, api::AppsOperation::Launch { app_id: 44 })?;
+    assert_eq!(
+        launched
+            .apps
+            .iter()
+            .filter(|a| a.state == api::AppState::Running)
+            .count(),
+        2
+    );
+    assert_eq!(
+        apps(
+            3,
+            api::AppsOperation::Transfer {
+                app_id: 44,
+                presentation: 3
+            }
+        )?
+        .apps[1]
+            .presentation,
+        Some(3)
+    );
+    assert_eq!(
+        apps(4, api::AppsOperation::CloseWindow { app_id: 44 })?.apps[1].state,
+        api::AppState::Closed
+    );
+    permission_required(apps(5, api::AppsOperation::Launch { app_id: 43 }).unwrap_err());
+    let mut live = Connection::dial(&t, &config(&work.client, &t))?;
+    live.channels.set_capabilities(caps);
+    live.channels
+        .begin_clipboard(
+            &mut live.windows,
+            Access {
+                read: true,
+                write: true,
+                ..Default::default()
+            },
+            Revision::MIN,
+        )
+        .unwrap();
+    let Some(Event::Bound(route)) = live
+        .channels
+        .receive(
+            &mut live.windows,
+            None,
+            |_, _| panic!("unexpected paste"),
+            true,
+        )
+        .unwrap()
+    else {
+        panic!("missing clipboard approval")
+    };
+    live.channels
+        .copy(
+            &mut live.windows,
+            &route,
+            Revision::new(2).unwrap(),
+            Format::Image,
+            |_, _| {
+                Ok(Item::Image {
+                    width: 128,
+                    height: 256,
+                    rgba: vec![137; 128 * 256 * 4],
+                })
+            },
+        )
+        .unwrap();
+    until("child received image", Duration::from_secs(3), || {
+        work.child.image.load(Ordering::SeqCst)
+    })
+    .await;
+    let files = |id, operation| {
+        work.client.workstation_files(&api::FilesRequest {
+            request_id: id,
+            attachment: t.attachment_token.clone(),
+            generation: t.generation,
+            operation,
+        })
+    };
+    let shares = files(6, api::FilesOperation::ListShares {})?;
+    assert_eq!(shares.shares[0].share_id, 7);
+    let entries = files(
+        7,
+        api::FilesOperation::ListDirectory {
+            share: 7,
+            parent_entry: None,
+            cursor: None,
+        },
+    )?;
+    let stat = files(
+        8,
+        api::FilesOperation::Stat {
+            share: 7,
+            entry: entries.entries[0].entry_id,
+        },
+    )?;
+    let item = stat.entry.unwrap();
+    assert_eq!(item.sha256.as_deref(), Some(ABC_HEX));
+    live.transfer(
+        File {
+            direction: Direction::Download,
+            share: 7,
+            source: item.entry_id,
+            version: item.version,
+            destination: item.entry_id,
+            size: item.size,
+            sha256: abc_digest(),
+        },
+        stat.policy_revision,
+    );
+    assert!(work.child.downloaded.load(Ordering::SeqCst));
+    let upload = files(
+        9,
+        api::FilesOperation::PrepareUpload {
+            share: 7,
+            parent_entry: None,
+            name: "upload.txt".into(),
+            size: 3,
+            sha256: ABC_HEX.into(),
+        },
+    )?
+    .upload
+    .unwrap();
+    live.transfer(
+        File {
+            direction: Direction::Upload,
+            share: upload.share_id,
+            source: upload.source_id,
+            version: upload.version,
+            destination: upload.destination_id,
+            size: 3,
+            sha256: abc_digest(),
+        },
+        upload.policy_revision,
+    );
+    assert!(work.child.uploaded.load(Ordering::SeqCst));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoke_during_stat_prevents_registration_without_waiting_for_hashing() -> Result<()> {
+    let work = Work::new().await?;
+    let access = work.access();
+    let device = access
+        .devices
+        .iter()
+        .find(|d| d.name == "Nightjar")
+        .unwrap();
+    work.manage(Management::Grant {
+        expected_revision: access.revision,
+        id: device.id.clone(),
+        grant: Grant {
+            files_read: true,
+            ..device.grant
+        },
+    });
+    let t = work.attach(1, SessionAction::Start {});
+    let request = api::FilesRequest {
+        request_id: 2,
+        attachment: t.attachment_token,
+        generation: t.generation,
+        operation: api::FilesOperation::Stat {
+            share: 7,
+            entry: 11,
+        },
+    };
+    let (started, waiting) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    *work.child.pause_stat.lock().unwrap() = Some(StatPause { started, resume });
+    let client = &work.client;
+    std::thread::scope(|scope| {
+        let stat = scope.spawn(|| client.workstation_files(&request));
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        work.manage(Management::RevokeAll {
+            expected_revision: work.access().revision,
+        });
+        release.send(()).unwrap();
+        assert!(stat.join().unwrap().is_err());
+    });
     Ok(())
 }

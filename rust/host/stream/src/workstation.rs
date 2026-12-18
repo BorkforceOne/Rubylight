@@ -63,9 +63,17 @@ pub struct Reservation {
     instance: PreparedApplication,
 }
 
+struct SurfaceSlot {
+    app: u64,
+    window: BoundWindow,
+    registry: Applications<(), (CapturePin, Negotiated, Config)>,
+}
+
 #[derive(Default)]
 pub struct WindowOffers {
-    running: Applications<Running, (BoundWindow, Negotiated, Config)>,
+    running: Applications<Running, (CapturePin, Negotiated, Config)>,
+    desktop: Applications<(), (CapturePin, Negotiated, Config)>,
+    extra: BTreeMap<u64, SurfaceSlot>,
     approved: BTreeMap<u64, Rc<LocalApp>>,
     game: Option<Rc<game_audio::Route>>,
     local: services::child::Local,
@@ -179,6 +187,7 @@ impl WindowOffers {
             approval.withdrawn.set(true);
         }
         self.running.withdraw(application_id);
+        self.extra.retain(|_, s| s.app != application_id);
         self.prune_exited();
     }
 }
@@ -193,6 +202,9 @@ impl LaunchBackend<WorkerIdentity> for WindowOffers {
         application: Application,
     ) -> Result<Reservation, ProviderError> {
         self.check_game_before_launch(application.id)?;
+        if self.local.terminal == Some(application.id) {
+            return Err(ProviderError::Unavailable);
+        }
         self.prune_exited();
         let approval = self
             .approved
@@ -244,8 +256,15 @@ impl LaunchBackend<WorkerIdentity> for WindowOffers {
             approval.config.clone(),
         )
         .map_err(|_| ProviderError::Unavailable)?;
-        if self.check_game_before_launch(application.id).is_err() || instance.start(until).is_err()
-        {
+        let started = self.check_game_before_launch(application.id).is_ok() && {
+            if self.local.terminal == Some(application.id) {
+                self.local.shell = instance.start_terminal(until).ok();
+                self.local.shell.is_some()
+            } else {
+                instance.start(until).is_ok()
+            }
+        };
+        if !started {
             self.running.withdraw(application.id);
             return Err(ProviderError::Unavailable);
         }
@@ -255,6 +274,10 @@ impl LaunchBackend<WorkerIdentity> for WindowOffers {
 
 impl WindowFactory for WindowOffers {
     type Source = WindowVideo;
+    fn configure_video(&mut self, video: AppVideo) -> Result<()> {
+        self.local.video = Some(video.expand()?);
+        Ok(())
+    }
     fn approve(&mut self, id: u64, image: ApprovedExecutable, video: AppVideo) -> Result<()> {
         let (negotiated, config) = video.expand()?;
         self.approve_desktop_app(id, image, negotiated, config)?;
@@ -300,6 +323,8 @@ impl WindowFactory for WindowOffers {
     fn clear(&mut self) {
         self.local = Default::default();
         self.running.clear();
+        self.desktop.clear();
+        self.extra.clear();
         self.approved.clear();
     }
 
@@ -311,12 +336,68 @@ impl WindowFactory for WindowOffers {
         application: Application,
     ) -> Result<Selection, ProviderError> {
         self.check_game_before_launch(application.id)?;
+        let id = application.id;
+        if self.desktop.target(id).is_some() {
+            return self.desktop.select(generation, scope, application, |_| {
+                let (n, c) = self.local.video.clone().ok_or(ProviderError::Unavailable)?;
+                let target =
+                    CapturePin::monitor(id, worker).map_err(|_| ProviderError::Unavailable)?;
+                Ok((target, n, c))
+            });
+        }
+        if let Some(slot) = self.extra.get_mut(&id) {
+            let target = self
+                .running
+                .target(slot.app)
+                .ok_or(ProviderError::Unavailable)?;
+            let invalid = |_: anyhow::Error| ProviderError::Unavailable;
+            slot.window.recheck_worker(worker).map_err(invalid)?;
+            if slot.registry.target(id).is_none() {
+                slot.registry
+                    .register(generation, application, target.process.pid(), ())?;
+            }
+            return slot.registry.select(generation, scope, application, |_| {
+                let pin = worker
+                    .bind_window(&target.process, slot.window.handle())
+                    .map_err(invalid)?;
+                slot.window.recheck_worker(worker).map_err(invalid)?;
+                Ok((
+                    CapturePin::Window(id, Box::new(pin)),
+                    target.negotiated.clone(),
+                    target.config.clone(),
+                ))
+            });
+        }
+        let terminal = self.local.terminal == Some(id);
         self.running
             .select(generation, scope, application, |target| {
-                let pin = worker
-                    .application_window(&target.process)
-                    .map_err(|_| ProviderError::Unavailable)?;
-                Ok((pin, target.negotiated.clone(), target.config.clone()))
+                let pin = if terminal {
+                    worker.terminal_window(
+                        &target.process,
+                        self.local
+                            .shell
+                            .as_ref()
+                            .ok_or(ProviderError::Unavailable)?,
+                    )
+                } else if self.game.is_some() {
+                    worker.application_window(&target.process)
+                } else {
+                    let handle = *self.local.main.get(&id).ok_or(ProviderError::Unavailable)?;
+                    worker
+                        .application_windows(&target.process)
+                        .and_then(|windows| {
+                            windows
+                                .into_iter()
+                                .find(|w| w.handle() == handle)
+                                .ok_or_else(|| anyhow::anyhow!("window retired"))
+                        })
+                }
+                .map_err(|_| ProviderError::Unavailable)?;
+                Ok((
+                    CapturePin::Window(id, Box::new(pin)),
+                    target.negotiated.clone(),
+                    target.config.clone(),
+                ))
             })
     }
 
@@ -325,8 +406,23 @@ impl WindowFactory for WindowOffers {
         worker: &WorkerIdentity,
         selection: Selection,
     ) -> Result<WindowVideo, ProviderError> {
-        let (lease, (pin, negotiated, config)) = self.running.claim(selection)?;
-        pin.recheck_application(worker)
+        let (lease, (pin, negotiated, config)) = self
+            .running
+            .claim(selection)
+            .or_else(|_| self.desktop.claim(selection))
+            .or_else(|_| {
+                self.extra
+                    .values_mut()
+                    .find_map(|s| s.registry.claim(selection).ok())
+                    .ok_or(ProviderError::Unavailable)
+            })?;
+        if self.game.is_some()
+            && let CapturePin::Window(_, w) = &pin
+        {
+            w.recheck_application(worker)
+                .map_err(|_| ProviderError::Unavailable)?;
+        }
+        pin.check_worker(worker)
             .map_err(|_| ProviderError::Unavailable)?;
         // Selection and capture are separate worker requests. Recheck after
         // consuming the offer so failure also retires the delayed selection.
@@ -338,28 +434,18 @@ impl WindowFactory for WindowOffers {
             .map_err(|_| ProviderError::Unavailable)?;
         let target = Rc::new(pin);
         let pin = target.clone();
-        let capture = ExactWindow::open(
-            pin.handle(),
-            pin.pid(),
-            pin.size(),
-            negotiated.hdr,
-            &config,
-            move || {
+        let capture = target
+            .capture(&negotiated, &config, move || {
                 lease
                     .recheck()
                     .map_err(|_| anyhow::anyhow!("application approval expired"))?;
-                pin.recheck()
-            },
-        )
-        .map_err(|_| ProviderError::Unavailable)?;
-        if let Some(id) = self.local.first
-            && self
-                .running
-                .target(id)
-                .is_some_and(|r| r.process.pid() == target.pid())
-        {
-            self.local.selected = Some(Rc::downgrade(&target));
-        }
+                pin.check()
+            })
+            .map_err(|_| ProviderError::Unavailable)?;
+        self.local.selected.retain(|_, p| p.strong_count() != 0);
+        self.local
+            .selected
+            .insert(target.id(), Rc::downgrade(&target));
         Ok(WindowVideo {
             sound,
             displays: None,
@@ -372,12 +458,128 @@ impl WindowFactory for WindowOffers {
     }
 }
 
+enum CapturePin {
+    Window(u64, Box<BoundWindow>),
+    Monitor(u64, Box<(WorkerIdentity, ChildDisplayPin)>),
+}
+impl CapturePin {
+    fn monitor(id: u64, worker: &WorkerIdentity) -> Result<Self> {
+        let pin = ChildDisplayPin::desktop(worker)?;
+        pin.monitor(worker)?;
+        Ok(Self::Monitor(id, Box::new((worker.clone(), pin))))
+    }
+    fn id(&self) -> u64 {
+        match self {
+            Self::Window(id, _) | Self::Monitor(id, _) => *id,
+        }
+    }
+    fn check(&self) -> Result<()> {
+        match self {
+            Self::Window(_, w) => w.recheck(),
+            Self::Monitor(_, d) => d.1.check_desktop(&d.0),
+        }
+    }
+    fn check_worker(&self, worker: &WorkerIdentity) -> Result<()> {
+        match self {
+            Self::Window(_, w) => w.recheck_worker(worker),
+            Self::Monitor(_, d) => d.1.check_desktop(worker),
+        }
+    }
+    fn format(&self, n: &Negotiated) -> Result<WindowFormat, ProviderError> {
+        match self {
+            Self::Window(_, w) => {
+                WindowFormat::from_negotiated(n, w.client_origin(), w.size(), w.dpi())
+            }
+            Self::Monitor(_, d) => {
+                let (_, _, dpi) = d.1.monitor(&d.0).map_err(|_| ProviderError::Unavailable)?;
+                let m = d.1.topology().displays()[0];
+                WindowFormat::from_negotiated(n, (m.x, m.y), (m.width, m.height), dpi)
+            }
+        }
+    }
+    fn capture<'a>(
+        &self,
+        n: &Negotiated,
+        c: &Config,
+        verify: impl Fn() -> Result<()> + 'a,
+    ) -> Result<ExactWindow<'a>> {
+        match self {
+            Self::Window(_, w) => {
+                ExactWindow::open(w.handle(), w.pid(), w.size(), n.hdr, c, verify)
+            }
+            Self::Monitor(_, d) => {
+                let (device, handle, _) = d.1.monitor(&d.0)?;
+                let m = d.1.topology().displays()[0];
+                ExactWindow::open_child_monitor(
+                    device,
+                    handle,
+                    (m.width, m.height),
+                    n.hdr,
+                    c,
+                    verify,
+                )
+            }
+        }
+    }
+    fn focus<T>(&self, f: impl FnOnce(&BoundWindow, Option<(i32, i32)>) -> Result<T>) -> Result<T> {
+        self.check()?;
+        match self {
+            Self::Window(_, w) => f(w, None),
+            Self::Monitor(_, d) => {
+                let m = d.1.topology().displays()[0];
+                f(&d.0.desktop_foreground()?, Some((m.x, m.y)))
+            }
+        }
+    }
+    fn private_input(&self) -> Result<butterpollo_win_io::workstation::identity::WindowInput> {
+        self.focus(|w, origin| {
+            if origin.is_none() {
+                w.activate_for_control()?;
+            }
+            let input = w.private_input()?;
+            Ok(if let Some(p) = origin {
+                input.for_monitor(p)
+            } else {
+                input
+            })
+        })
+    }
+    fn focus_pin(&self, target: InputTarget) -> Result<TargetPin> {
+        self.focus(|w, origin| {
+            let (cx, cy) = w.client_origin();
+            let (left, top) = origin.unwrap_or((cx, cy));
+            let point = move |x: u32, y: u32| -> Result<(u32, u32)> {
+                Ok((
+                    (i64::from(x) + i64::from(left) - i64::from(cx)).try_into()?,
+                    (i64::from(y) + i64::from(top) - i64::from(cy)).try_into()?,
+                ))
+            };
+            let pin = match target {
+                InputTarget::Keyboard {} => w.pin_keyboard_target()?,
+                InputTarget::Pointer { x, y } => {
+                    let (x, y) = point(x, y)?;
+                    w.pin_pointer_target(x, y)?
+                }
+            };
+            Ok(Box::new(move |next| match next {
+                None => pin.recheck().is_ok(),
+                Some(InputTarget::Pointer { x, y }) => {
+                    point(x, y).is_ok_and(|(x, y)| pin.recheck_pointer(x, y).is_ok())
+                }
+                Some(InputTarget::Keyboard {}) => {
+                    matches!(target, InputTarget::Keyboard {}) && pin.recheck().is_ok()
+                }
+            }) as TargetPin)
+        })
+    }
+}
+
 /// One encoder and its exact WGC item, held on the worker thread.
 pub struct WindowVideo {
     sound: Option<game_audio::Playback>,
     // Drop the hardware session before the capture's thread-local COM guard.
     encoder: Option<Encoder>,
-    target: Rc<BoundWindow>,
+    target: Rc<CapturePin>,
     displays: Option<ChildDisplayPin>,
     negotiated: Negotiated,
     config: Config,
@@ -416,14 +618,9 @@ impl WindowSource for WindowVideo {
 
     fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
         self.target
-            .recheck()
+            .check()
             .map_err(|_| ProviderError::Unavailable)?;
-        let window = WindowFormat::from_negotiated(
-            &self.negotiated,
-            self.target.client_origin(),
-            self.target.size(),
-            self.target.dpi(),
-        )?;
+        let window = self.target.format(&self.negotiated)?;
         StreamFormat::new(
             self.negotiated.fps_millihz(),
             self.negotiated.bitrate_kbps,
@@ -433,15 +630,25 @@ impl WindowSource for WindowVideo {
     }
 
     fn workspace_displays(&mut self) -> Result<Topology, ProviderError> {
+        let target = match &*self.target {
+            CapturePin::Monitor(_, _) => {
+                self.recheck()?;
+                let CapturePin::Monitor(_, d) = &*self.target else {
+                    return Err(ProviderError::Unavailable);
+                };
+                return Ok(d.1.topology().clone());
+            }
+            CapturePin::Window(_, w) => w,
+        };
         let pin = match &mut self.displays {
             Some(pin) => {
-                pin.recheck(&self.target)
+                pin.recheck(target)
                     .map_err(|_| ProviderError::Unavailable)?;
                 pin
             }
-            None => self.displays.insert(
-                ChildDisplayPin::acquire(&self.target).map_err(|_| ProviderError::Unavailable)?,
-            ),
+            None => self
+                .displays
+                .insert(ChildDisplayPin::acquire(target).map_err(|_| ProviderError::Unavailable)?),
         };
         Ok(pin.topology().clone())
     }
@@ -459,10 +666,13 @@ impl WindowSource for WindowVideo {
         &mut self,
         format: audio::Format,
     ) -> Result<Option<audio::Packet>, ProviderError> {
+        let CapturePin::Window(_, target) = &*self.target else {
+            return Err(ProviderError::Unavailable);
+        };
         self.sound
             .as_mut()
             .ok_or(ProviderError::Unavailable)?
-            .poll(&self.target, format)
+            .poll(target, format)
             .map_err(|_| ProviderError::Unavailable)
     }
 
@@ -487,11 +697,7 @@ impl WindowSource for WindowVideo {
     fn observe_target(&mut self, target: InputTarget) -> Result<TargetObservation, ProviderError> {
         // The WGC item and the foreground check share the very same binding.
         // Losing focus alone must not end a background video feed.
-        let matched = match target {
-            InputTarget::Keyboard {} => self.target.check_keyboard_target(),
-            InputTarget::Pointer { x, y } => self.target.check_pointer_target(x, y),
-        };
-        Ok(if matched.is_ok() {
+        Ok(if self.target.focus_pin(target).is_ok() {
             TargetObservation::Matched
         } else {
             TargetObservation::Unconfirmed
@@ -499,21 +705,9 @@ impl WindowSource for WindowVideo {
     }
 
     fn pin_target(&mut self, target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
-        let pin = match target {
-            InputTarget::Keyboard {} => self.target.pin_keyboard_target(),
-            InputTarget::Pointer { x, y } => self.target.pin_pointer_target(x, y),
-        };
-        // A focus miss refuses this action. A retired capture independently
-        // fails the worker recheck even if the foreground later comes back.
+        let pin = self.target.focus_pin(target);
         self.recheck()?;
-        let Ok(pin) = pin else { return Ok(None) };
-        Ok(Some(Box::new(move |next| match next {
-            None => pin.recheck().is_ok(),
-            Some(InputTarget::Pointer { x, y }) => pin.recheck_pointer(x, y).is_ok(),
-            Some(InputTarget::Keyboard {}) => {
-                matches!(target, InputTarget::Keyboard {}) && pin.recheck().is_ok()
-            }
-        })))
+        Ok(pin.ok())
     }
 
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {

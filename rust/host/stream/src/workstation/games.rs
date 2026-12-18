@@ -40,10 +40,10 @@ pub trait PrivateGames: Send + Sync {
     ) -> anyhow::Result<Launch>;
 }
 
-pub(crate) fn checked<'a>(
-    host: &'a Shared,
+pub(crate) fn checked(
+    host: &Shared,
     launch: &Launch,
-) -> Result<(&'a dyn BackgroundGames, Game), &'static str> {
+) -> Result<(std::sync::Arc<dyn BackgroundGames>, Game), &'static str> {
     let provider = host.background_games.get().ok_or(mode::UNAVAILABLE)?;
     if host.work_access.disconnect_pending() || host.launch_stopped() {
         return Err("Work is disconnecting. Try the background game again after it finishes.");
@@ -58,7 +58,7 @@ pub(crate) fn checked<'a>(
     let target = Game::select(mode::Mode::Workstation, &launch.client.uuid, launch.app_id)
         .ok_or("Choose a game in the library for background streaming.")?;
     provider.check(&launch.client, &target)?;
-    Ok((provider.as_ref(), target))
+    Ok((provider, target))
 }
 
 /// Dedicated game routes are provisioned independently of Work grants.

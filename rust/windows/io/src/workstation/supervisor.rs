@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 mod confirmation;
 mod helper;
 pub mod service;
+pub mod setup;
+pub mod share;
 pub use helper::{WindowFactory, run_helper};
 use service::{Setup, WorkerLink};
 
@@ -258,7 +260,7 @@ pub fn provisioned_desktop(
     playback: bool,
 ) -> Result<SupervisedDesktop<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send>> {
     ensure!(
-        !apps.is_empty()
+        (link.2.is_some() || !apps.is_empty())
             && apps.len() <= MAX_APPLICATIONS
             && apps.iter().enumerate().all(|(i, a)| apps[..i]
                 .iter()
@@ -356,6 +358,7 @@ impl Helper {
             None
         };
         helper.pipe.send(&Setup {
+            video: helper.link.as_ref().and_then(|l| l.2.clone()),
             playback,
             pipes,
             display,

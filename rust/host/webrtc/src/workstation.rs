@@ -6,14 +6,17 @@ use crate::{
     sdp,
 };
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use butterpollo_session::workstation::{
     Attachment,
     presentation::{bridge::AccessUnit, feed::input::Event as Key},
 };
+use butterpollo_stream::workstation::services::{BrowserAccess, BrowserChannel};
 use butterpollo_stream::workstation::services::{BrowserPeers, BrowserSession, browser_addresses};
+use butterpollo_win_io::workstation::supervisor::service::bulk::Bytes as PrivateBytes;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     net::{IpAddr, SocketAddr, UdpSocket},
     sync::{
         Arc, Mutex,
@@ -46,7 +49,7 @@ impl Peers {
 struct Peer {
     session: BrowserSession,
     signals: SyncSender<Value>,
-    video: SyncSender<Arc<[u8]>>,
+    video: SyncSender<(u64, Arc<[u8]>)>,
     ready: Arc<AtomicBool>,
     need_idr: Arc<AtomicBool>,
 }
@@ -72,7 +75,10 @@ impl BrowserPeers for Peers {
         if kind == "work-attach" {
             ensure!(visits.len() < 32 && !visits.contains_key(&visit));
             drop(visits);
-            let (mut driver, offer) = Driver::open(self.bind)?;
+            let (mut driver, offer) = Driver::open(
+                self.bind,
+                session.access.as_ref().is_some_and(BrowserAccess::playback),
+            )?;
             let (signals, rx) = mpsc::sync_channel(64);
             let (video, frames) = mpsc::sync_channel(3);
             let ready = Arc::new(AtomicBool::new(false));
@@ -110,7 +116,6 @@ impl BrowserPeers for Peers {
                 .signals
                 .try_send(message.clone())
                 .map_err(|_| anyhow::anyhow!("Work signalling stopped"))?,
-            "work-switch-presentation" if message["presentation_id"] == "apps" => {}
             _ => bail!("unsupported Work signal"),
         }
         Ok(None)
@@ -146,7 +151,14 @@ impl BrowserPeers for Peers {
             if unit.idr {
                 peer.need_idr.store(false, Ordering::Release);
             }
-            if peer.video.try_send(bytes.clone()).is_err() {
+            let Ok(surface) = peer.session.surface.read() else {
+                continue;
+            };
+            if peer
+                .video
+                .try_send((surface.revision, bytes.clone()))
+                .is_err()
+            {
                 peer.need_idr.store(true, Ordering::Release);
                 request = true;
             }
@@ -167,18 +179,158 @@ impl BrowserPeers for Peers {
     }
 }
 
+const FRAGMENT: usize = 32 * 1024;
+// A single bounded RGBA item plus base64 expansion and its JSON envelope.
+const MAX_JSON: usize = (((32usize << 20).div_ceil(3)) * 4) + 4096;
+const FRAGMENT_TTL: Duration = Duration::from_secs(15);
+
+// A viewer never enters the fragment or controller JSON decoder.
+fn viewer_keyframe(text: &str) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Request<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+    }
+    ensure!(
+        text.len() <= 4096 && serde_json::from_str::<Request<'_>>(text)?.kind == "request-keyframe"
+    );
+    Ok(())
+}
+
+struct Partial {
+    started: Instant,
+    id: String,
+    next: u64,
+    total: u64,
+    bytes: PrivateBytes,
+}
+#[derive(Default)]
+struct WorkMessages {
+    active: Option<ChannelId>,
+    partial: Option<Partial>,
+    outgoing: VecDeque<PrivateBytes>,
+    serial: u64,
+}
+impl WorkMessages {
+    fn expire(&mut self, now: Instant) {
+        if self
+            .partial
+            .as_ref()
+            .is_some_and(|p| now.duration_since(p.started) >= FRAGMENT_TTL)
+        {
+            self.partial = None;
+        }
+    }
+    fn decode(&mut self, channel: ChannelId, text: &str) -> Result<Option<Value>> {
+        self.expire(Instant::now());
+        let msg: Value = serde_json::from_str(text)?;
+        if msg["type"] != "work_fragment" {
+            if !matches!(
+                msg["type"].as_str(),
+                Some("request-keyframe" | "release-input")
+            ) {
+                ensure!(self.partial.is_none());
+                ensure!(*self.active.get_or_insert(channel) == channel);
+            }
+            return Ok(Some(msg));
+        }
+        ensure!(*self.active.get_or_insert(channel) == channel);
+        let id = msg["id"].as_str().context("missing fragment id")?;
+        let seq = msg["seq"].as_u64().context("missing fragment number")?;
+        let total = msg["total"].as_u64().context("missing fragment count")?;
+        ensure!(
+            !id.is_empty()
+                && id.len() <= 128
+                && total != 0
+                && total <= MAX_JSON.div_ceil(FRAGMENT) as u64
+        );
+        let data = B64.decode(msg["data"].as_str().context("missing fragment data")?)?;
+        ensure!(!data.is_empty() && data.len() <= FRAGMENT);
+        if self.partial.is_none() {
+            ensure!(seq == 0);
+        }
+        let pending = self.partial.get_or_insert_with(|| Partial {
+            started: Instant::now(),
+            id: id.into(),
+            total,
+            next: 0,
+            bytes: PrivateBytes(Vec::with_capacity(FRAGMENT)),
+        });
+        ensure!(
+            pending.id == id
+                && pending.total == total
+                && pending.next == seq
+                && pending.bytes.0.len() + data.len() <= MAX_JSON
+        );
+        let bytes = &mut pending.bytes.0;
+        if bytes.len() + data.len() > bytes.capacity() {
+            let capacity = (bytes.capacity() * 2).min(MAX_JSON);
+            bytes.reserve_exact(capacity - bytes.len());
+        }
+        pending.bytes.0.extend_from_slice(&PrivateBytes(data).0);
+        pending.next += 1;
+        if pending.next < total {
+            return Ok(None);
+        }
+        let item = self.partial.take().context("missing fragment")?;
+        let message: Value = serde_json::from_slice(&item.bytes.0)?;
+        ensure!(message["type"] != "work_fragment");
+        Ok(Some(message))
+    }
+    fn execute(&mut self, channel: &mut BrowserChannel, msg: &Value) -> Result<()> {
+        let data = msg["data"]
+            .as_str()
+            .map(|text| B64.decode(text))
+            .transpose()?
+            .unwrap_or_default();
+        if let Some((reply, data)) = channel.request(msg, &PrivateBytes(data).0)? {
+            self.reply(reply, data)?
+        }
+        Ok(())
+    }
+    fn reply(&mut self, mut msg: Value, data: Vec<u8>) -> Result<()> {
+        if !data.is_empty() {
+            msg["data"] = json!(B64.encode(&PrivateBytes(data).0))
+        }
+        let bytes = PrivateBytes(serde_json::to_vec(&msg)?);
+        ensure!(
+            bytes.0.len() <= MAX_JSON
+                && self.outgoing.iter().map(|b| b.0.len()).sum::<usize>() + bytes.0.len()
+                    <= 2 * MAX_JSON
+        );
+        if bytes.0.len() <= 48 * 1024 {
+            self.outgoing.push_back(bytes);
+            return Ok(());
+        }
+        self.serial = self
+            .serial
+            .checked_add(1)
+            .context("message sequence exhausted")?;
+        let total = bytes.0.len().div_ceil(FRAGMENT);
+        for (seq, chunk) in bytes.0.chunks(FRAGMENT).enumerate() {
+            self.outgoing.push_back(PrivateBytes(serde_json::to_vec(
+                &json!({"type":"work_fragment","id":self.serial.to_string(),
+                "seq":seq,"total":total,"data":B64.encode(chunk)}),
+            )?));
+        }
+        Ok(())
+    }
+}
+
 struct Driver {
     rtc: Rtc,
     socket: UdpSocket,
     local: SocketAddr,
     pending: Option<SdpPendingOffer>,
     video: Mid,
+    audio: Option<Mid>,
+    messages: WorkMessages,
     input: Option<ChannelId>,
     controls: Vec<ChannelId>,
     cursor: (u32, u32),
 }
 impl Driver {
-    fn open(bind: IpAddr) -> Result<(Self, String)> {
+    fn open(bind: IpAddr, playback: bool) -> Result<(Self, String)> {
         let socket = UdpSocket::bind((bind, 0))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
@@ -210,6 +362,15 @@ impl Driver {
             Some("video".into()),
             None,
         );
+        let audio = playback.then(|| {
+            api.add_media(
+                MediaKind::Audio,
+                Direction::SendOnly,
+                Some("work-audio".into()),
+                Some("work-audio".into()),
+                None,
+            )
+        });
         api.add_channel_with_config(ChannelConfig {
             label: CONTROL.into(),
             ordered: true,
@@ -224,6 +385,8 @@ impl Driver {
                 local,
                 pending: Some(pending),
                 video,
+                audio,
+                messages: WorkMessages::default(),
                 input: None,
                 controls: vec![],
                 cursor: (0, 0),
@@ -255,13 +418,16 @@ impl Driver {
         &mut self,
         s: &BrowserSession,
         signals: mpsc::Receiver<Value>,
-        frames: mpsc::Receiver<Arc<[u8]>>,
+        frames: mpsc::Receiver<(u64, Arc<[u8]>)>,
         ready: &AtomicBool,
         key: &AtomicBool,
     ) -> Result<()> {
         let start = Instant::now();
+        let mut integrations = s.access.as_ref().map(BrowserAccess::open).transpose()?;
+        let mut audio_clock = None;
+        let mut audio_next = start;
         let mut buf = vec![0u8; 65536];
-        self.cursor = (s.size.0 / 2, s.size.1 / 2);
+        let mut revision = 0;
         while self.rtc.is_alive() && s.connected.load(Ordering::Acquire) && (s.current)() {
             ensure!(ready.load(Ordering::Acquire) || start.elapsed() < Duration::from_secs(30));
             for msg in signals.try_iter().take(16) {
@@ -280,8 +446,65 @@ impl Driver {
                 }
             }
             let now = Instant::now();
+            self.messages.expire(now);
             self.rtc.handle_input(Input::Timeout(now))?;
-            if let Ok(bytes) = frames.try_recv() {
+            if ready.load(Ordering::Acquire)
+                && let Some(work) = integrations.as_mut()
+            {
+                if let Some(mid) = self.audio
+                    && now >= audio_next
+                {
+                    audio_next = now + Duration::from_millis(4);
+                    if let Some(data) = work.audio()? {
+                        let stamp = audio_clock.get_or_insert_with(|| {
+                            (now.duration_since(start).as_micros() * 48 / 1000) as u64
+                        });
+                        let time = MediaTime::new(*stamp, Frequency::FORTY_EIGHT_KHZ);
+                        *stamp += 240;
+                        ensure!((s.current)());
+                        self.rtc.writer(mid).context("missing Work audio")?.write(
+                            Pt::new_with_value(sdp::AUDIO_PT),
+                            now,
+                            time,
+                            data,
+                        )?;
+                    }
+                }
+                if self.messages.active.is_some() && work.refresh_policy()? {
+                    self.messages.outgoing.clear();
+                    self.messages.partial = None;
+                    self.messages.reply(json!({"type":"work-error","message":"Shared folders changed. Refresh files and restart affected transfers."}),vec![])?;
+                }
+                if let Some(id) = self.messages.active {
+                    let mut ch = self.rtc.channel(id).context("missing Work control")?;
+                    if ch.buffered_amount() < 256 * 1024 {
+                        if self.messages.outgoing.is_empty()
+                            && let Some((msg, bytes)) = work.next_download()?
+                        {
+                            self.messages.reply(msg, bytes)?;
+                        }
+                        if let Some(packet) = self.messages.outgoing.front() {
+                            ensure!((s.current)());
+                            if ch.write(false, &packet.0)? {
+                                self.messages.outgoing.pop_front();
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok((stamp, bytes)) = frames.try_recv() {
+                let surface = s
+                    .surface
+                    .read()
+                    .map_err(|_| anyhow::anyhow!("surface unavailable"))?;
+                if stamp != surface.revision {
+                    key.store(true, Ordering::Release);
+                    continue;
+                }
+                if revision != stamp {
+                    revision = stamp;
+                    self.cursor = (surface.size.0 / 2, surface.size.1 / 2);
+                }
                 ensure!((s.current)());
                 let time = MediaTime::new(
                     (now.duration_since(start).as_micros() * 90 / 1000) as u64,
@@ -309,6 +532,9 @@ impl Driver {
                         match label.as_str() {
                             CONTROL if self.controls.len() < 2 => {
                                 self.controls.push(id);
+                                if s.control {
+                                    self.messages.active.get_or_insert(id);
+                                }
                                 ensure!(channel.write(false, br#"{"type":"work-ready"}"#)?);
                             }
                             "input" if s.control && self.input.is_none() => self.input = Some(id),
@@ -316,17 +542,40 @@ impl Driver {
                         }
                     }
                     Output::Event(Event::ChannelData(d)) => {
-                        ensure!(!d.binary && d.data.len() <= 4096 && (s.current)());
+                        ensure!(!d.binary && d.data.len() <= 64 * 1024 && (s.current)());
                         let text = std::str::from_utf8(&d.data)?;
                         if s.control && self.input == Some(d.id) {
-                            self.input(s, text)?;
+                            ensure!(text.len() <= 4096);
+                            let surface = *s
+                                .surface
+                                .read()
+                                .map_err(|_| anyhow::anyhow!("surface unavailable"))?;
+                            if surface.revision == revision && revision != 0 {
+                                self.input(s, surface.size, text)?;
+                            }
                         } else {
                             ensure!(self.controls.contains(&d.id));
-                            let msg: Value = serde_json::from_str(text)?;
+                            if !s.control {
+                                viewer_keyframe(text)?;
+                                key.store(true, Ordering::Release);
+                                continue;
+                            }
+                            let Some(msg) = self.messages.decode(d.id, text)? else {
+                                continue;
+                            };
                             match msg["type"].as_str() {
                                 Some("request-keyframe") => key.store(true, Ordering::Release),
                                 Some("release-input") if s.control => {
                                     ensure!((s.input)(Key::Release, None))
+                                }
+                                _ if s.control => {
+                                    let channel = integrations
+                                        .as_mut()
+                                        .context("missing browser approval")?;
+                                    if self.messages.execute(channel, &msg).is_err() {
+                                        self.messages.reply(json!({"type":"work-error","transfer_id":msg["transfer_id"],
+                                            "message":"The requested Work action was refused. Check the current grant and shared folder."}),vec![])?;
+                                    }
                                 }
                                 _ => bail!("unsupported Work control"),
                             }
@@ -343,9 +592,9 @@ impl Driver {
         }
         Ok(())
     }
-    fn input(&mut self, s: &BrowserSession, text: &str) -> Result<()> {
+    fn input(&mut self, s: &BrowserSession, size: (u32, u32), text: &str) -> Result<()> {
         use butterpollo_session::webrtc::input::{InputMessage as Msg, parse};
-        let (w, h) = (s.size.0 - 1, s.size.1 - 1);
+        let (w, h) = (size.0.saturating_sub(1), size.1.saturating_sub(1));
         let (x, y) = self.cursor;
         let event = match parse(text)? {
             Msg::Key { code, down } => Key::Key {
@@ -433,7 +682,7 @@ mod tests {
         use sdp::testing::{answer, client, spec};
         let spec = spec(sdp::VideoCodec::H264, false);
         let mut browser = client(&spec, "127.0.0.1:56000".parse().unwrap());
-        let (mut driver, offer) = Driver::open("127.0.0.1".parse().unwrap()).unwrap();
+        let (mut driver, offer) = Driver::open("127.0.0.1".parse().unwrap(), false).unwrap();
         assert!(
             offer.contains("m=video")
                 && offer.contains("m=application")
@@ -446,6 +695,85 @@ mod tests {
         let addr = driver.local;
         drop(driver);
         assert!(UdpSocket::bind(addr).is_ok());
+    }
+    #[test]
+    fn viewers_only_request_keyframes() {
+        assert!(viewer_keyframe(r#"{"type":"request-keyframe"}"#).is_ok());
+        for kind in [
+            "release-input",
+            "work_fragment",
+            "files_list",
+            "clipboard_read",
+        ] {
+            assert!(viewer_keyframe(&json!({"type":kind}).to_string()).is_err());
+        }
+    }
+    #[test]
+    fn fragments_grow_on_receipt_and_expire_even_when_idle() {
+        let mut rtc = sdp::testing::client(
+            &sdp::testing::spec(sdp::VideoCodec::H264, false),
+            "127.0.0.1:56003".parse().unwrap(),
+        );
+        let id = rtc
+            .sdp_api()
+            .add_channel_with_config(ChannelConfig::default());
+        let mut messages = WorkMessages::default();
+        let fragment = |seq| {
+            json!({"type":"work_fragment","id":"a","total":MAX_JSON.div_ceil(FRAGMENT),
+            "seq":seq,"data":B64.encode(vec![1;FRAGMENT])})
+            .to_string()
+        };
+        messages.decode(id, &fragment(0)).unwrap();
+        let first = messages.partial.as_ref().unwrap();
+        assert_eq!(first.bytes.0.capacity(), FRAGMENT);
+        let started = first.started;
+        messages.decode(id, &fragment(1)).unwrap();
+        messages.expire(started + Duration::from_secs(14));
+        assert_eq!(
+            messages.partial.as_ref().unwrap().bytes.0.len(),
+            2 * FRAGMENT
+        );
+        messages.expire(started + Duration::from_secs(15));
+        assert!(messages.partial.is_none());
+        assert!(messages.decode(id, &fragment(2)).is_err());
+        assert!(messages.partial.is_none());
+    }
+    #[test]
+    fn work_control_reassembles_large_utf8_and_rejects_reordered_parts() {
+        let mut rtc = sdp::testing::client(
+            &sdp::testing::spec(sdp::VideoCodec::H264, false),
+            "127.0.0.1:56003".parse().unwrap(),
+        );
+        let id = rtc
+            .sdp_api()
+            .add_channel_with_config(ChannelConfig::default());
+        let mut sender = WorkMessages::default();
+        let mut receiver = WorkMessages::default();
+        let msg = json!({"type":"clipboard_text","text":"中".repeat(90_000)});
+        sender.reply(msg.clone(), vec![]).unwrap();
+        assert!(sender.outgoing.len() > 2);
+        let second = std::str::from_utf8(&sender.outgoing[1].0).unwrap();
+        assert!(WorkMessages::default().decode(id, second).is_err());
+        while let Some(part) = sender.outgoing.pop_front() {
+            assert!(part.0.len() < 48 * 1024);
+            let received = receiver
+                .decode(id, std::str::from_utf8(&part.0).unwrap())
+                .unwrap();
+            assert_eq!(
+                received.as_ref(),
+                sender.outgoing.is_empty().then_some(&msg)
+            );
+        }
+    }
+
+    #[test]
+    fn workstation_playback_uses_a_dedicated_opus_track() {
+        let (_, offer) = Driver::open("127.0.0.1".parse().unwrap(), true).unwrap();
+        assert!(
+            offer.contains("m=audio")
+                && offer.contains("work-audio")
+                && offer.contains("opus/48000/2")
+        );
     }
     #[test]
     fn workstation_input_is_keyboard_page_only() {

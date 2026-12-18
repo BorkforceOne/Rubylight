@@ -34,6 +34,10 @@ use std::{
 /// No window discovery, HWND or application path on the pipe.
 pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     type Source: WindowSource<Encoded = Vec<u8>>;
+    fn configure_video(
+        &mut self,
+        video: butterpollo_media_policy::workstation::app_video::AppVideo,
+    ) -> Result<()>;
     fn approve(
         &mut self,
         id: u64,
@@ -162,7 +166,7 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
     }
 
     fn bind(&mut self, worker: &Rc<PrivateWorker>, binding: Binding) -> ProviderResult<()> {
-        if self.feeds.len() >= 16 {
+        if self.feeds.len() >= 32 {
             return Err(ProviderError::Unavailable);
         }
         let channel = private(WorkstationMedia::client(&binding.pipe_id(), self.host))?;
@@ -177,7 +181,7 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
     }
 }
 
-fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
+fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
     ensure!(
         args.host != std::process::id() && !process::is_system() && !process::elevated()?,
         "workstation helper needs a limited user"
@@ -185,6 +189,7 @@ fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
     let pipe = Pipe::workstation_client(&args.pipe, args.host)?;
     let until = Instant::now() + Duration::from_secs(12);
     let Setup {
+        video,
         playback,
         pipes,
         display,
@@ -201,6 +206,13 @@ fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
     } else {
         display.is_none()
     });
+    if !owner {
+        crate::workstation::identity::detach_process_console();
+    }
+    if !owner && let Some(video) = video {
+        ensure!(pipes.is_some());
+        factory.configure_video(video)?;
+    }
     let display = display
         .map(|(id, keys, image_id)| {
             crate::workstation::webauthn::attach(&keys, args.host, u128::from_le_bytes(image_id))?;

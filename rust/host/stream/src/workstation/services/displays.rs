@@ -13,14 +13,23 @@ fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topolog
             let [target] = displays.as_slice() else {
                 return Err(Unavailable);
             };
-            desired.width = target.width;
-            desired.height = target.height;
-            require(*target == desired)?;
+            require(target.id == panel.id)?;
+            desired = *target;
         }
         wire::DisplaysOperation::MatchClient { preferred } => {
             require(!preferred.hdr)?;
             desired.width = preferred.width;
             desired.height = preferred.height;
+            if !desired
+                .orientation
+                .matches_dimensions(desired.width, desired.height)
+            {
+                desired.orientation = if desired.width >= desired.height {
+                    Orientation::Landscape
+                } else {
+                    Orientation::Portrait
+                };
+            }
         }
         _ => return Err(Unavailable),
     }
@@ -29,11 +38,11 @@ fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topolog
             d.primary
                 && d.x == 0
                 && d.y == 0
-                && d.orientation == Orientation::Landscape
+                && d.orientation.matches_dimensions(d.width, d.height)
                 && (100..=500).contains(&d.scale_pct)
-                && (640..=8192).contains(&d.width)
-                && (480..=4320).contains(&d.height)
-                && d.width >= d.height,
+                && (200..=8192).contains(&d.width)
+                && (200..=8192).contains(&d.height)
+                && d.width.is_multiple_of(2),
         )?;
     }
     Topology::new(&[desired]).map_err(|_| Unavailable)
@@ -170,6 +179,37 @@ mod tests {
         assert!(
             resize(Display {
                 scale_pct: 150,
+                ..next
+            })
+            .is_ok()
+        );
+        for orientation in [Orientation::Portrait, Orientation::PortraitFlipped] {
+            let portrait = Display {
+                orientation,
+                width: 1080,
+                height: 1920,
+                scale_pct: 500,
+                ..next
+            };
+            assert_eq!(resize(portrait).unwrap().displays(), &[portrait]);
+            assert!(
+                resize(Display {
+                    scale_pct: 501,
+                    ..portrait
+                })
+                .is_err()
+            );
+        }
+        assert!(
+            resize(Display {
+                orientation: Orientation::LandscapeFlipped,
+                ..next
+            })
+            .is_ok()
+        );
+        assert!(
+            resize(Display {
+                width: 1279,
                 ..next
             })
             .is_err()

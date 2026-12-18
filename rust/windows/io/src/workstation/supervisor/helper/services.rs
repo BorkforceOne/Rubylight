@@ -80,6 +80,8 @@ fn measure(worker: &PrivateWorker, factory: &mut impl WindowFactory) -> Result<(
             (WM_MOUSEMOVE, 0, 0x40004),
             (WM_LBUTTONDOWN, 1, 0x40004),
             (WM_LBUTTONUP, 0, 0x40004),
+            (WM_MOUSEWHEEL, 120 << 16, 0x40004),
+            (WM_MOUSEHWHEEL, 0xff88 << 16, 0x40004),
         ] {
             PostMessageW(Some(own.0), msg, WPARAM(wp), LPARAM(lp))?;
             let mut observed = MSG::default();
@@ -161,19 +163,26 @@ impl Server {
         let Some(bytes) = self.pipe.try_receive()? else {
             return Ok(false);
         };
-        let request: Envelope<Operation> = serde_json::from_slice(&bytes)?;
+        let mut request: Envelope<Operation> = serde_json::from_slice(&bytes)?;
         let sequence = request.sequence;
         ensure!(request.generation == generation && self.sequence.checked_add(1) == Some(sequence));
         self.sequence = sequence;
+        if let Operation::Write(_, data) = &mut request.body {
+            data.receive(&self.pipe, Instant::now() + Duration::from_secs(10))?;
+        }
         let send = |body| {
             service::write(
                 &self.pipe,
                 &Envelope {
                     generation,
                     sequence,
-                    body,
+                    body: &body,
                 },
-            )
+            )?;
+            if let Answer::Data(data) = body {
+                data.send(&self.pipe, Instant::now() + Duration::from_secs(10))?;
+            }
+            Ok::<_, anyhow::Error>(())
         };
         let cancelled = std::cell::Cell::new(false);
         let allowed = || -> bool {
@@ -261,11 +270,28 @@ impl Server {
                 routes.check(worker)?;
                 answer
             }
-            Operation::First => {
+            Operation::Desktop {
+                generation: requested,
+                ..
+            }
+            | Operation::Terminal {
+                generation: requested,
+                ..
+            } if requested != generation => Answer::Denied,
+            op @ (Operation::First | Operation::Desktop { .. }) => {
                 routes.check(worker)?;
-                video
-                    .factory
-                    .first(&worker.identity, generation, &allowed)?;
+                if matches!(op, Operation::First) {
+                    video
+                        .factory
+                        .first(&worker.identity, generation, &allowed)?;
+                } else if !matches!(
+                    video.factory.dispatch(&worker.identity, op, &allowed),
+                    Ok(Answer::Done)
+                ) {
+                    routes.check(worker)?;
+                    send(Answer::Denied)?;
+                    return Ok(true);
+                }
                 routes.check(worker)?;
                 routes.frames = routes
                     .frames
@@ -273,24 +299,38 @@ impl Server {
                     .context("frame counter exhausted")?;
                 Answer::Frame(routes.frames)
             }
+            Operation::ClearClipboard => routes
+                .clipboard
+                .clear_owned()
+                .map(|()| Answer::Done)
+                .unwrap_or(Answer::Denied),
+            op @ Operation::ReleaseBrowser(_) => {
+                // Always release held browser input even if another child app
+                // transiently holds the clipboard open.
+                let cleared = routes.clipboard.clear_owned();
+                let released = video
+                    .factory
+                    .dispatch(&worker.identity, op, &allowed)
+                    .unwrap_or(Answer::Denied);
+                if cleared.is_err() {
+                    Answer::Denied
+                } else {
+                    released
+                }
+            }
             Operation::Clipboard => {
                 let (n, text) = routes.clipboard.revision()?;
                 Answer::Revision(n, text)
             }
-            Operation::Read(n) => routes
+            Operation::Read(n, kind) => routes
                 .clipboard
-                .copy(n, &worker.clipboard, allowed)
-                .map(Answer::Text)
+                .copy(n, kind, &worker.clipboard, allowed)
+                .map(Answer::Data)
                 .unwrap_or(Answer::Denied),
-            Operation::Write(n, ref text) => routes
+            Operation::Write(n, data) => routes
                 .clipboard
-                .paste(n, Some(text), &worker.clipboard, allowed)
-                .map(|n| Answer::Revision(n, false))
-                .unwrap_or(Answer::Denied),
-            Operation::Files(n) => routes
-                .clipboard
-                .paste(n, None, &worker.clipboard, allowed)
-                .map(|n| Answer::Revision(n, false))
+                .paste(n, data, &worker.clipboard, allowed)
+                .map(|n| Answer::Revision(n, None))
                 .unwrap_or(Answer::Denied),
             Operation::Playback(_) if !worker.playback => Answer::Denied,
             op => video

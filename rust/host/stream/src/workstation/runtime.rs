@@ -11,6 +11,7 @@ use ErrorCode::{
     RevisionConflict as Conflict, TemporarilyUnavailable as Unavailable,
 };
 use anyhow::{Result as AnyResult, ensure};
+use butterpollo_session::workstation::setup::WorkstationProvisioning;
 use butterpollo_session::{
     state::Client,
     workstation::{
@@ -59,8 +60,13 @@ type StartBrowser<D> = fn(
     &Attachment,
     Option<butterpollo_media_policy::workstation::UserChoices>,
 ) -> Result<(), ErrorCode>;
-type LaunchApp<D> =
-    fn(&mut Live<D>, &Attachment, u64, &dyn Fn() -> bool) -> Result<(), CoordinatorError>;
+type LaunchApp<D> = fn(
+    &mut Live<D>,
+    &dyn Services,
+    &Attachment,
+    u64,
+    &dyn Fn() -> bool,
+) -> Result<(), CoordinatorError>;
 
 struct Hooks<D: ChildDesktop> {
     serve: Serve<D>,
@@ -76,10 +82,14 @@ pub enum Request {
     Apps(wire::AppsRequest),
     Manage(wire::ManageRequest),
     Browser(wire::BrowserRequest),
+    Files(wire::FilesRequest),
 }
 
 pub struct WorkstationRuntime {
     engine: Box<dyn Plane>,
+    retired: std::sync::RwLock<bool>,
+    listener: Mutex<Option<std::thread::JoinHandle<()>>>,
+    pub(super) listening: Arc<AtomicBool>,
     pub(super) resources: Arc<Resources>,
     pub(super) port: u16,
     pub(super) changed: tokio::sync::watch::Sender<u64>,
@@ -97,6 +107,13 @@ pub(super) struct Engine<D: ChildDesktop> {
 }
 trait Plane: Send + Sync {
     fn game_available(&self) -> bool;
+    fn update_policy(
+        &self,
+        h: &Shared,
+        revision: u64,
+        policy: WorkstationProvisioning,
+    ) -> AnyResult<()>;
+    fn retry_cleanup(&self) -> AnyResult<()>;
     fn request(
         &self,
         h: &Shared,
@@ -152,7 +169,7 @@ fn error(e: CoordinatorError) -> ErrorCode {
         _ => Unavailable,
     }
 }
-pub(super) fn runtime(h: &Shared) -> &WorkstationRuntime {
+pub(super) fn runtime(h: &Shared) -> Arc<WorkstationRuntime> {
     h.work_runtime.get().expect("registered engine")
 }
 impl WorkstationRuntime {
@@ -178,7 +195,7 @@ impl WorkstationRuntime {
             Hooks {
                 serve: listener::supervised,
                 start_browser: listener::start_browser,
-                launch_app: |live, owner, app, allowed| {
+                launch_app: |live, _, owner, app, allowed| {
                     live.launch_approved_application(owner, app, allowed)
                 },
             },
@@ -202,7 +219,21 @@ impl WorkstationRuntime {
             Hooks {
                 serve: listener::test_connection,
                 start_browser: |_, _, _, _| Ok(()),
-                launch_app: |_, _, _, _| Err(CoordinatorError::NotAuthenticated),
+                launch_app: |live, services, owner, app_id, allowed| {
+                    let session = live
+                        .owned_session()
+                        .ok_or(CoordinatorError::NotAuthenticated)?;
+                    if owner.role != Role::Control || !allowed() {
+                        return Err(CoordinatorError::NotAuthenticated);
+                    }
+                    services
+                        .execute(
+                            session,
+                            &Action::Apps(wire::AppsOperation::Launch { app_id }),
+                            allowed,
+                        )
+                        .map_err(CoordinatorError::Provider)
+                },
             },
         )
     }
@@ -244,6 +275,15 @@ impl WorkstationRuntime {
             desktop,
             Worker::new(resources.clone(), verified),
         ))));
+        {
+            let mut session = live
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+            if let Some((revision, policy)) = services.provisioned() {
+                session.set_share_policy(revision, policy)?;
+            }
+            session.set_desktop_presentation_verified(services.capabilities().desktop_presentation);
+        }
         let games = services.games().is_some();
         let endpoint =
             Endpoint::for_provider(&h.directory, live.clone(), move || services.approved());
@@ -258,19 +298,24 @@ impl WorkstationRuntime {
         };
         let instance = Arc::new(Self {
             engine: Box::new(engine),
+            retired: std::sync::RwLock::new(false),
+            listener: Mutex::default(),
+            listening: Arc::new(AtomicBool::new(true)),
             resources,
             port,
             changed: tokio::sync::watch::channel(0).0,
             management: Mutex::new(()),
             admission: Mutex::new(()),
         });
-        let start = listener::prepare(h, socket)?;
+        let (start, handle) = listener::prepare(h, socket, &instance)?;
+        *instance.listener.lock().unwrap() = Some(handle);
         h.workspaces
             .set(endpoint)
             .map_err(|_| anyhow::anyhow!("Work catalog busy"))?;
         if games {
             h.background_games
-                .set(Box::new(games::Registered(Arc::downgrade(h))))
+                .set(Arc::new(games::Registered(Arc::downgrade(h)))
+                    as Arc<dyn games::BackgroundGames>)
                 .map_err(|_| anyhow::anyhow!("Work games busy"))?;
         }
         h.work_runtime
@@ -282,6 +327,68 @@ impl WorkstationRuntime {
         h.maintain_wake().notify_one();
         Ok(())
     }
+    fn enter(&self) -> Result<std::sync::RwLockReadGuard<'_, bool>, ErrorCode> {
+        let gate = self.retired.read().map_err(|_| Unavailable)?;
+        if *gate {
+            return Err(Unavailable);
+        }
+        Ok(gate)
+    }
+    pub(super) fn retire(&self, h: &Shared) -> AnyResult<()> {
+        {
+            let mut gate = self
+                .retired
+                .try_write()
+                .map_err(|_| anyhow::anyhow!("Work is busy"))?;
+            let _admission = self
+                .admission
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Work is starting"))?;
+            ensure!(
+                !*gate && self.engine.game_available(),
+                "End Work before changing the provider"
+            );
+            self.resources
+                .recover()
+                .map_err(|_| anyhow::anyhow!("Work recovery is pending"))?;
+            *gate = true;
+            self.listening.store(false, Ordering::Release);
+            self.interrupt();
+            self.notify();
+            h.background_games.take();
+            h.work_runtime.take();
+            h.workspaces.take();
+        }
+        if let Some(handle) = self
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("Work listener failed"))?;
+        }
+        h.maintain_wake().notify_one();
+        Ok(())
+    }
+    pub(super) fn update_policy(
+        &self,
+        h: &Shared,
+        revision: u64,
+        policy: WorkstationProvisioning,
+    ) -> AnyResult<()> {
+        let _gate = self
+            .enter()
+            .map_err(|_| anyhow::anyhow!("retired Work runtime"))?;
+        self.engine.update_policy(h, revision, policy)
+    }
+    pub(super) fn retry_cleanup(&self) -> AnyResult<()> {
+        self.engine.retry_cleanup()
+    }
+    pub fn capabilities(&self) -> wire::WorkstationCapabilities {
+        self.resources.services.capabilities()
+    }
     pub fn request(
         &self,
         h: &Shared,
@@ -290,12 +397,15 @@ impl WorkstationRuntime {
         request: Request,
         cancel: &AtomicBool,
     ) -> Reply {
+        let _gate = self.enter()?;
         self.engine.request(h, client, path, request, cancel)
     }
     pub fn management(&self, h: &Shared, op: Management) -> Reply {
+        let _gate = self.enter()?;
         self.engine.management(h, op)
     }
     pub fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply {
+        let _gate = self.enter()?;
         self.engine.browser(h, cmd)
     }
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -317,6 +427,7 @@ impl WorkstationRuntime {
         path: AccessPath,
         stream: listener::Stream,
     ) {
+        let Ok(_gate) = self.enter() else { return };
         let Ok(connection) = stream.sock.try_clone().map(Arc::new) else {
             return;
         };
@@ -331,6 +442,7 @@ impl WorkstationRuntime {
         drop(connection);
     }
     pub(super) fn tick(&self, h: &Shared) {
+        let Ok(_gate) = self.enter() else { return };
         self.engine.tick(h)
     }
 }
@@ -466,6 +578,36 @@ fn refused(id: u64, reason: wire::RefusalReason, message: &str) -> Value {
     })
 }
 impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
+    fn update_policy(
+        &self,
+        h: &Shared,
+        revision: u64,
+        policy: WorkstationProvisioning,
+    ) -> AnyResult<()> {
+        let mut live = self
+            .live
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+        live.set_share_policy(revision, policy.clone())?;
+        self.resources
+            .services
+            .change_policy(revision, policy)
+            .map_err(|_| anyhow::anyhow!("Work share policy unavailable"))?;
+        let mut book = self
+            .book
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+        book.receipts.clear();
+        book.update(h);
+        Ok(())
+    }
+    fn retry_cleanup(&self) -> AnyResult<()> {
+        self.live
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Work unavailable"))?
+            .retry_cleanup()
+            .map_err(|_| anyhow::anyhow!("Work cleanup pending"))
+    }
     fn game_available(&self) -> bool {
         self.live.try_lock().is_ok_and(|live| {
             matches!(
@@ -498,7 +640,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             grant = CallerGrant::viewer(&viewer(h, c, path).ok_or(Denied)?);
         }
         if matches!(r, Request::Status) {
-            let members = book
+            let mut members = book
                 .visits
                 .iter()
                 .map(|v| MemberFacts {
@@ -507,10 +649,11 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                     since_unix_ms: v.since,
                 })
                 .collect::<Vec<_>>();
+            members.extend(book.connected_browser_member_facts());
             let mut status = native::status(&grant, &facts, &members);
             // A listener alone cannot establish that a connected physical
             // key is isolated. Keep discovery off pending that hardware gate.
-            status.capabilities.security_key = false;
+            status.capabilities = self.resources.services.capabilities();
             return Ok(json!(status));
         }
         if facts.caller_is_controller
@@ -524,6 +667,18 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             )
         {
             return Err(ErrorCode::SessionBusy);
+        }
+        // Check the fresh attachment and directional grants before even
+        // returning an idempotent reply containing filenames or metadata.
+        if let Request::Files(req) = &r {
+            req.validate().map_err(|_| Invalid)?;
+            if matches!(
+                native::decide_files(req, &grant, &facts),
+                OpVerdict::Refused(_)
+            ) {
+                return Err(Denied);
+            }
+            book.verify(c, path, &req.attachment, req.generation)?;
         }
         let (id, fp) = r.identity();
         if let Some(old) = book
@@ -564,7 +719,8 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         );
                         // Serialize reservation with game launch, but never hold
                         // the admission gate while waiting for local approval.
-                        let admission = runtime(h)
+                        let registered = runtime(h);
+                        let admission = registered
                             .admission
                             .try_lock()
                             .map_err(|_| ErrorCode::SessionBusy)?;
@@ -705,7 +861,16 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 .controller_admitted(session, &member);
                         }
                         let visit = book.number();
-                        let result = ticket(h, &member, id, "apps");
+                        let scope = self.resources.services.presentation();
+                        if member.role == Role::Control && scope == "desktop" {
+                            live.switch_presentation(
+                                &member,
+                                butterpollo_session::workstation::PresentationTarget::Desktop,
+                                None,
+                            )
+                            .map_err(error)?;
+                        }
+                        let result = ticket(h, &member, id, &scope);
                         book.visits.push(Visit {
                             member,
                             client: c.clone(),
@@ -725,24 +890,205 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             End { .. } => {
                                 live.end(&device(c), m.generation, EndConfirmation::EndConfirmed)
                                     .map_err(error)?;
+                                book.prune(h, &live);
+                                // v1 only has Ticket/Refused replies. Echo the retired
+                                // visit as the acknowledgement. It can never bind again.
+                                ticket(h, &m, id, "released")
                             }
                             Restart { .. } => {
                                 self.run(&mut live, Action::RestartApps, || {
                                     control(h, c, path).is_some()
                                 })?;
                                 live.detach().map_err(error)?;
+                                book.prune(h, &live);
+                                ticket(h, &m, id, "released")
                             }
                             Disconnect {} | Handoff {} => {
                                 live.disconnect(&m.device).map_err(error)?;
+                                book.prune(h, &live);
+                                ticket(h, &m, id, "released")
+                            }
+                            SwitchPresentation {
+                                target,
+                                disconnect_viewers,
+                                reauthorize_viewers,
+                            } => {
+                                use butterpollo_session::workstation::{
+                                    PresentationTarget as CoreTarget, ViewerSharingDecision,
+                                };
+                                if m.role != Role::Control {
+                                    return Err(Denied);
+                                }
+                                let desktop = target == wire::PresentationTarget::Desktop;
+                                let scope = if desktop { "desktop" } else { "apps" };
+                                let previous = self.resources.services.presentation();
+                                if previous == scope {
+                                    // Same-target requests are clean no-ops matching browser
+                                    // `work-switch-presentation`: never demand fresh consent,
+                                    // revoke grants/invitations, or bump the revision.
+                                    ticket(h, &m, id, scope)
+                                } else {
+                                    if desktop
+                                        && !self
+                                            .resources
+                                            .services
+                                            .capabilities()
+                                            .desktop_presentation
+                                    {
+                                        return Ok(refused(
+                                            id,
+                                            wire::RefusalReason::NotPermitted,
+                                            "Full desktop presentation is not available on this host.",
+                                        ));
+                                    }
+                                    let live_viewers: Vec<_> = book
+                                        .visits
+                                        .iter()
+                                        .filter(|v| v.member.role == Role::Viewer)
+                                        .collect();
+                                    let active_browser = book.active_browser_viewers();
+                                    let audience: std::collections::BTreeSet<u64> = live_viewers
+                                        .iter()
+                                        .map(|v| v.visit)
+                                        .chain(active_browser.iter().copied())
+                                        .collect();
+                                    let mut decision = None;
+                                    if desktop {
+                                        if !reauthorize_viewers.is_empty() {
+                                            if disconnect_viewers {
+                                                return Err(Invalid);
+                                            }
+                                            let accepted: std::collections::BTreeSet<u64> =
+                                                reauthorize_viewers.iter().copied().collect();
+                                            if accepted.len() != reauthorize_viewers.len() {
+                                                return Err(Invalid);
+                                            }
+                                            if accepted != audience {
+                                                return Ok(refused(
+                                                    id,
+                                                    wire::RefusalReason::RevisionConflict,
+                                                    "The active viewer list changed before switching to the full desktop. Refresh and retry.",
+                                                ));
+                                            }
+                                            decision =
+                                                Some(ViewerSharingDecision::ReauthorizeViewers(
+                                                    live_viewers
+                                                        .iter()
+                                                        .map(|v| v.member.device.clone())
+                                                        .collect(),
+                                                ));
+                                        } else if disconnect_viewers {
+                                            decision =
+                                                Some(ViewerSharingDecision::DisconnectViewers);
+                                        } else if !audience.is_empty() {
+                                            return Ok(refused(
+                                                id,
+                                                wire::RefusalReason::ConfirmRequired,
+                                                "Confirm whether to disconnect or reauthorize active viewers before sharing the full desktop.",
+                                            ));
+                                        }
+                                    }
+                                    let core_target = if desktop {
+                                        CoreTarget::Desktop
+                                    } else {
+                                        CoreTarget::Apps
+                                    };
+                                    // Validate and stage the capture switch BEFORE mutating
+                                    // coordinator state or retiring viewers so failures leave
+                                    // presentation, audience, grants and invitations intact.
+                                    let prepared = self
+                                        .resources
+                                        .services
+                                        .prepare_presentation(&m, scope)
+                                        .map_err(|_| Unavailable)?;
+                                    live.switch_presentation(&m, core_target, decision)
+                                        .map_err(error)?;
+                                    self.resources.services.commit_presentation(prepared);
+                                    if desktop {
+                                        book.finish_desktop_switch(h, None, disconnect_viewers);
+                                    }
+                                    book.prune(h, &live);
+                                    book.update(h);
+                                    ticket(h, &m, id, scope)
+                                }
                             }
                             _ => unreachable!(),
                         }
-                        book.prune(h, &live);
-                        // v1 only has Ticket/Refused replies. Echo the retired
-                        // visit as the acknowledgement. It can never bind again.
-                        ticket(h, &m, id, "released")
                     }
                 }
+            }
+            Request::Files(req) => {
+                let owner = book.verify(c, path, &req.attachment, req.generation)?;
+                let authority = control(h, c, path).ok_or(Denied)?;
+                let allowed = || {
+                    !cancel.load(Ordering::Acquire)
+                        && control(h, c, path).as_ref() == Some(&authority)
+                };
+                let (revision, policy) = live.share_policy().ok_or(Unavailable)?;
+                if let wire::FilesOperation::PrepareUpload { share, .. } = &req.operation
+                    && !policy.can_write_share(
+                        butterpollo_session::workstation::transfer::ShareId::new(*share)
+                            .map_err(|_| Invalid)?,
+                    )
+                {
+                    return Err(Denied);
+                }
+                // Only Stat hashes an entire object. Re-enter in the normal
+                // live -> book order and reject stale/duplicate completions.
+                let pin = if let wire::FilesOperation::Stat { share, entry } = req.operation {
+                    drop(book);
+                    drop(live);
+                    let pin = self
+                        .resources
+                        .services
+                        .stage_stat(&owner, share, entry)
+                        .map_err(|_| Unavailable)?;
+                    live = self.live.lock().map_err(|_| Unavailable)?;
+                    live.recheck_isolation().map_err(error)?;
+                    book = self.book.lock().map_err(|_| Unavailable)?;
+                    book.prune(h, &live);
+                    if !allowed()
+                        || book.browser_controls()
+                        || book.verify(c, path, &req.attachment, req.generation)? != owner
+                        || live
+                            .share_policy()
+                            .is_none_or(|(current, _)| current != revision)
+                        || !live
+                            .workstation()
+                            .is_some_and(|s| s.validate_attachment(&owner).is_ok())
+                    {
+                        return Err(Stale);
+                    }
+                    if let Some(old) = book
+                        .receipts
+                        .iter()
+                        .find(|r| r.id == id && r.device == c.uuid && r.path == path)
+                    {
+                        return if old.fingerprint == fp {
+                            Ok(old.reply.clone())
+                        } else {
+                            Err(Conflict)
+                        };
+                    }
+                    pin
+                } else {
+                    None
+                };
+                let reply = self
+                    .resources
+                    .services
+                    .browse(&owner, &req, pin, book.revision, &allowed)
+                    .map_err(|_| Unavailable)?;
+                if !allowed()
+                    || reply.policy_revision != revision
+                    || reply.generation != owner.generation
+                    || reply.request_id != req.request_id
+                {
+                    return Err(Stale);
+                }
+                reply.validate().map_err(|_| Unavailable)?;
+                live.recheck_isolation().map_err(error)?;
+                json!(reply)
             }
             other => self.operation(
                 h, c, path, &grant, &facts, &mut live, &mut book, inventory, other,
@@ -793,6 +1139,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let Ok(mut live) = self.live.try_lock() else {
             return;
         };
+        self.resources.services.expire_files();
         live.expire_start();
         if matches!(
             live.phase(),
@@ -840,6 +1187,7 @@ impl Request {
             Self::Apps(r) => digest(4, r.request_id, r),
             Self::Manage(r) => digest(5, r.request_id, r),
             Self::Browser(r) => digest(6, r.request_id, r),
+            Self::Files(r) => digest(7, r.request_id, r),
         }
     }
 }
@@ -941,33 +1289,41 @@ impl<D: ChildDesktop> Engine<D> {
                         book.update(h);
                     }
                     wire::ViewersOperation::Remove { viewer } => {
-                        let target = book
+                        if let Some(target) = book
                             .visits
                             .iter()
                             .find(|v| v.visit == viewer && v.member.role == Role::Viewer)
-                            .ok_or(Stale)?;
-                        live.stop_sharing_with(&owner, target.member.id)
-                            .map_err(error)?;
-                        book.prune(h, live);
+                        {
+                            live.stop_sharing_with(&owner, target.member.id)
+                                .map_err(error)?;
+                            book.prune(h, live);
+                        } else if book.has_viewer(viewer) {
+                            book.remove_browser(h, viewer);
+                        } else {
+                            return Err(Stale);
+                        }
                     }
                     wire::ViewersOperation::List {} => {}
                 }
+                let mut viewers: Vec<wire::ViewerEntry> = book
+                    .visits
+                    .iter()
+                    .filter(|v| {
+                        v.member.role == Role::Viewer && v.member.presentation == owner.presentation
+                    })
+                    .map(|v| wire::ViewerEntry {
+                        visit: v.visit,
+                        role: wire::WorkRole::Viewer,
+                        device: v.client.name.clone(),
+                        since_unix_ms: v.since,
+                    })
+                    .collect();
+                viewers.extend(book.connected_browser_viewer_entries(owner.presentation));
                 Ok(json!(wire::Viewers {
                     generation: facts.generation,
                     revision: book.revision,
                     request_id: req.request_id,
-                    viewers: book
-                        .visits
-                        .iter()
-                        .filter(|v| v.member.role == Role::Viewer
-                            && v.member.presentation == owner.presentation)
-                        .map(|v| wire::ViewerEntry {
-                            visit: v.visit,
-                            role: wire::WorkRole::Viewer,
-                            device: v.client.name.clone(),
-                            since_unix_ms: v.since
-                        })
-                        .collect()
+                    viewers,
                 }))
             }
             Request::Displays(req) => {
@@ -1001,7 +1357,8 @@ impl<D: ChildDesktop> Engine<D> {
                         }
                         // The supervisor owns the suspended job and its rollback.
                         // A running application belongs to the user on disconnect.
-                        (self.launch_app)(live, &m, app_id, &authorized).map_err(error)?;
+                        (self.launch_app)(live, &*self.resources.services, &m, app_id, &authorized)
+                            .map_err(error)?;
                         book.update(h);
                         inv = self.inventory(live)?;
                     }
@@ -1121,9 +1478,9 @@ impl<D: ChildDesktop> Engine<D> {
         windows
             .iter()
             .all(|w| {
-                approved
-                    .get(&w.id)
-                    .is_some_and(|refs| w.reopen.is_none_or(|r| refs.contains(&r)))
+                self.resources.services.can_stream(m, w.id)
+                    && w.reopen
+                        .is_none_or(|r| approved.get(&w.id).is_some_and(|refs| refs.contains(&r)))
             })
             .then_some((publisher, windows))
     }

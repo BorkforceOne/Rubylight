@@ -235,7 +235,7 @@ pub fn decide_session(
     }
     let needs_control = matches!(
         request.action,
-        Start {} | Resume {} | Handoff {} | Restart { .. } | End { .. }
+        Start {} | Resume {} | Handoff {} | Restart { .. } | End { .. } | SwitchPresentation { .. }
     );
     if needs_control && !caller.can_control() {
         return refuse(
@@ -355,6 +355,28 @@ pub fn decide_session(
                 refuse(
                     wire::RefusalReason::NotPermitted,
                     "Only the controller can end or restart the workstation.",
+                )
+            } else {
+                refuse(
+                    wire::RefusalReason::NotActive,
+                    "This device holds no workstation attachment.",
+                )
+            }
+        }
+        SwitchPresentation { .. } => {
+            if facts.phase != Phase::Active {
+                refuse(
+                    wire::RefusalReason::NotActive,
+                    "No active workstation is running on this PC.",
+                )
+            } else if facts.attached && facts.caller_is_controller {
+                SessionVerdict::Approved {
+                    role: wire::WorkRole::Control,
+                }
+            } else if facts.attached {
+                refuse(
+                    wire::RefusalReason::NotPermitted,
+                    "Only the controller can change the workstation presentation.",
                 )
             } else {
                 refuse(
@@ -1392,6 +1414,91 @@ mod tests {
         assert!(matches!(
             decide_files(&list_shares, &no_files, &live_facts),
             OpVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn decide_session_switch_presentation_requires_active_controller_and_fresh_baseline() {
+        let live_facts = active();
+        let req = wire::SessionRequest {
+            attachment: "live-att".into(),
+            generation: live_facts.generation,
+            request_id: 12,
+            expected_generation: live_facts.generation,
+            expected_revision: live_facts.revision,
+            action: wire::SessionAction::SwitchPresentation {
+                target: wire::PresentationTarget::Desktop,
+                disconnect_viewers: true,
+                reauthorize_viewers: Vec::new(),
+            },
+        };
+
+        assert_eq!(
+            decide_session(&req, &control_caller(), &live_facts),
+            SessionVerdict::Approved {
+                role: wire::WorkRole::Control,
+            }
+        );
+
+        // View-only caller is refused.
+        assert!(matches!(
+            decide_session(&req, &viewer_caller(), &live_facts),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+
+        // Stale revision or generation is refused.
+        let mut stale = req.clone();
+        stale.expected_revision = live_facts.revision + 1;
+        assert!(matches!(
+            decide_session(&stale, &control_caller(), &live_facts),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::RevisionConflict,
+                ..
+            })
+        ));
+
+        // Detached, blocked, unattached, or attached non-controller are refused.
+        let mut detached = live_facts;
+        detached.phase = Phase::Detached;
+        assert!(matches!(
+            decide_session(&req, &control_caller(), &detached),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotActive,
+                ..
+            })
+        ));
+
+        let mut blocked = live_facts;
+        blocked.phase = Phase::Blocked;
+        assert!(matches!(
+            decide_session(&req, &control_caller(), &blocked),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotActive,
+                ..
+            })
+        ));
+
+        let mut unattached = live_facts;
+        unattached.attached = false;
+        assert!(matches!(
+            decide_session(&req, &control_caller(), &unattached),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotActive,
+                ..
+            })
+        ));
+
+        let mut non_controller = live_facts;
+        non_controller.caller_is_controller = false;
+        assert!(matches!(
+            decide_session(&req, &control_caller(), &non_controller),
+            SessionVerdict::Refused(Refusal {
                 reason: wire::RefusalReason::NotPermitted,
                 ..
             })

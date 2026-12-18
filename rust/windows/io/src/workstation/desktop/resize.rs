@@ -34,8 +34,8 @@ impl Owner {
         let Envelope {
             generation,
             sequence,
-            body: (session, width, height, scale),
-        }: Envelope<(u32, u32, u32, u16)> = serde_json::from_slice(&bytes)?;
+            body: (session, width, height, scale, rotation),
+        }: Envelope<(u32, u32, u32, u16, u32)> = serde_json::from_slice(&bytes)?;
         ensure!(
             generation != 0
                 && sequence != 0
@@ -52,7 +52,7 @@ impl Owner {
             .context("missing control")?
             .rdp
             .control;
-        let applied = resize(control, width, height, scale).is_ok();
+        let applied = resize(control, width, height, scale, rotation).is_ok();
         ensure!(self.check()? == pair);
         service::write(
             &server.pipe,
@@ -65,11 +65,16 @@ impl Owner {
     }
 }
 
-fn resize(control: &IDispatch, width: u32, height: u32, scale: u16) -> Result<()> {
+fn resize(control: &IDispatch, width: u32, height: u32, scale: u16, rotation: u32) -> Result<()> {
     ensure!(
-        (640..=8192).contains(&width)
-            && (480..=4320).contains(&height)
-            && width >= height
+        (200..=8192).contains(&width)
+            && (200..=8192).contains(&height)
+            && width.is_multiple_of(2)
+            && match rotation {
+                0 | 180 => width >= height,
+                90 | 270 => height >= width,
+                _ => false,
+            }
             && (100..=500).contains(&scale)
     );
     let name = wide("UpdateSessionDisplaySettings");
@@ -84,7 +89,7 @@ fn resize(control: &IDispatch, width: u32, height: u32, scale: u16) -> Result<()
     let mut values = [
         100,
         u32::from(scale),
-        0,
+        rotation,
         mm(height),
         mm(width),
         height,

@@ -178,6 +178,20 @@ impl SharedFolder {
     /// Opens the plain file `names` below the root for reading, with its
     /// length.
     pub fn open_file(&self, names: &[&str]) -> Result<(File, u64), UserFolderError> {
+        let file = self.open_pinned(names)?;
+        reopen_for_data(self.token.as_deref(), &file)
+    }
+
+    /// Work refuses all reparse tags and hard links on the original handle.
+    /// Never reopen a cloud placeholder for data, even temporarily.
+    pub fn open_work_file(&self, names: &[&str]) -> Result<File, UserFolderError> {
+        let file = self.open_pinned(names)?;
+        crate::workstation::supervisor::share::regular(&file)
+            .map_err(|_| UserFolderError::NotPlainFile)?;
+        Ok(file)
+    }
+
+    fn open_pinned(&self, names: &[&str]) -> Result<File, UserFolderError> {
         if names.is_empty() {
             return Err(UserFolderError::NotPlainFile);
         }
@@ -195,7 +209,7 @@ impl SharedFolder {
             return Err(UserFolderError::NotPlainFile);
         }
         self.confined(&file, &path)?;
-        reopen_for_data(self.token.as_deref(), &file)
+        Ok(file)
     }
 
     /// The folder `names` below the root as the folder an upload goes to.

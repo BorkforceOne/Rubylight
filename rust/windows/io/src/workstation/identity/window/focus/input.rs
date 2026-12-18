@@ -34,24 +34,48 @@ struct Message(u32, usize, isize);
 pub struct WindowInput {
     window: BoundWindow,
     held: Vec<Held>,
+    desktop_origin: Option<(i32, i32)>,
     retired: bool,
     thread: std::thread::ThreadId,
 }
 
 impl BoundWindow {
+    /// Only a new controller input binding may request activation. A
+    /// background video subscription must never move keyboard focus.
+    pub fn activate_for_control(&self) -> Result<()> {
+        self.worker.require_supervised_child()?;
+        self.recheck_worker(&self.worker)?;
+        self.require_main_window()?;
+        let root = hwnd_of(self.handle());
+        // SAFETY: this exact root belongs to the pinned child process
+        // and input desktop. Windows can deny foreground transfer.
+        unsafe {
+            if GetForegroundWindow() != root {
+                ensure!(
+                    SetForegroundWindow(root).as_bool(),
+                    "Windows denied child focus"
+                );
+            }
+        }
+        self.recheck_worker(&self.worker)?;
+        self.check_keyboard_target()
+    }
+
     pub fn private_input(&self) -> Result<WindowInput> {
         self.recheck()?;
         self.worker.require_supervised_child()?;
         Ok(WindowInput {
             window: self.clone_pinned_window()?,
             held: vec![],
+            desktop_origin: None,
             retired: false,
             thread: std::thread::current().id(),
         })
     }
     pub fn request_close(&self) -> Result<()> {
         self.worker.require_supervised_child()?;
-        self.recheck_application(&self.worker)?;
+        self.recheck_worker(&self.worker)?;
+        self.require_main_window()?;
         // SAFETY: the freshly validated root is the only recipient. WM_CLOSE
         // allows the application to refuse or ask about unsaved changes.
         unsafe { PostMessageW(Some(hwnd_of(self.handle())), WM_CLOSE, WPARAM(0), LPARAM(0))? };
@@ -118,6 +142,20 @@ fn mask(button: u16) -> usize {
 }
 
 impl WindowInput {
+    /// Coordinates for the full desktop are relative to its monitor.
+    pub fn for_monitor(mut self, origin: (i32, i32)) -> Self {
+        self.desktop_origin = Some(origin);
+        self
+    }
+
+    fn refresh_desktop(&mut self) -> Result<()> {
+        if self.desktop_origin.is_some() && self.held.is_empty() {
+            ensure!(!self.retired && self.thread == std::thread::current().id());
+            self.window = self.window.worker.desktop_foreground()?;
+        }
+        Ok(())
+    }
+
     fn check(&self) -> Result<()> {
         ensure!(!self.retired && self.thread == std::thread::current().id());
         self.window.recheck()?;
@@ -182,6 +220,15 @@ impl WindowInput {
         Ok(())
     }
     fn point(&self, x: u32, y: u32) -> Result<(ObservedWindow, isize, isize)> {
+        let (x, y) = if let Some((left, top)) = self.desktop_origin {
+            let (cx, cy) = self.window.client_origin();
+            (
+                (i64::from(x) + i64::from(left) - i64::from(cx)).try_into()?,
+                (i64::from(y) + i64::from(top) - i64::from(cy)).try_into()?,
+            )
+        } else {
+            (x, y)
+        };
         let p = self.window.observe_checked_pointer(x, y)?;
         let hit = p.hit.context("pointer missed")?;
         let mut pt = POINT {
@@ -192,7 +239,8 @@ impl WindowInput {
         ensure!(unsafe { ScreenToClient(hwnd_of(hit.handle), &mut pt) }.as_bool());
         Ok((hit, packed(pt.x, pt.y)?, packed(p.screen_x, p.screen_y)?))
     }
-    pub fn wheel(&self, x: u32, y: u32, delta: i16, horizontal: bool) -> Result<()> {
+    pub fn wheel(&mut self, x: u32, y: u32, delta: i16, horizontal: bool) -> Result<()> {
+        self.refresh_desktop()?;
         self.check()?;
         ensure!(delta != 0);
         let (target, _, point) = self.point(x, y)?;
@@ -210,6 +258,9 @@ impl WindowInput {
         )
     }
     pub fn send(&mut self, event: Event) -> Result<()> {
+        if !matches!(event, Event::Release) {
+            self.refresh_desktop()?;
+        }
         self.check()?;
         event
             .validate()
@@ -261,10 +312,8 @@ impl WindowInput {
                 Ok(())
             }
             Event::Pen { .. } => {
-                // Wave 19A will provide a verified child-session `PT_PEN` / native pen
-                // endpoint that preserves pressure, tilt, proximity, and eraser without
-                // colliding with mouse button state; `WorkstationCapabilities::pen_input`
-                // stays `false` until verified.
+                // A pen requires independent child-session isolation evidence.
+                // Never translate a pen packet into simulated mouse buttons.
                 anyhow::bail!("native pen input is unavailable on the Win32 message endpoint")
             }
             Event::Release => self.release(),
@@ -311,14 +360,12 @@ impl Drop for WindowInput {
 }
 impl Endpoint for WindowInput {
     fn recheck_input(&mut self) -> Result<bool, ProviderError> {
-        Ok(self.check().is_ok() && self.current())
+        Ok(self.refresh_desktop().is_ok() && self.check().is_ok() && self.current())
     }
     fn deliver(&mut self, event: Event) -> Result<bool, ProviderError> {
         if matches!(event, Event::Pen { .. }) {
-            // Wave 19A will provide a verified child-session `PT_PEN` / native pen
-            // endpoint that preserves pressure, tilt, proximity, and eraser without
-            // colliding with mouse button state; `WorkstationCapabilities::pen_input`
-            // stays `false` until verified.
+            // A pen requires independent child-session isolation evidence.
+            // Never translate a pen packet into simulated mouse buttons.
             return Err(ProviderError::Unavailable);
         }
         if self.send(event).is_ok() {

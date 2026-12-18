@@ -444,11 +444,29 @@ impl Wgc {
         cursor: bool,
         window_client: bool,
     ) -> Result<Self> {
+        Self::prepare_exact_device(gpu, hdr, high_rate, window, cursor, window_client, None)
+    }
+
+    fn prepare_exact_device(
+        gpu: Device,
+        hdr: bool,
+        high_rate: bool,
+        window: Option<usize>,
+        cursor: bool,
+        window_client: bool,
+        pinned_monitor: Option<usize>,
+    ) -> Result<Self> {
         // SAFETY: `output` and `gpu.device` are live, `d.Monitor` is that output's monitor, and
         // every call returns owned COM or WinRT objects.
         unsafe {
             let output = gpu.output()?.clone();
             let d = output.GetDesc()?;
+            if let Some(expected) = pinned_monitor {
+                ensure!(
+                    window.is_none() && expected != 0 && d.Monitor.0 as usize == expected,
+                    "Child monitor changed"
+                );
+            }
             let color_space = gpu.color_description()?.map(|desc| desc.color_space);
             let native_hdr = color_space
                 .map(|space| space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
@@ -497,7 +515,7 @@ impl Wgc {
                         match interop.CreateForMonitor::<GraphicsCaptureItem>(monitor) {
                             Ok(item) => break item,
                             Err(err)
-                                if err.code().0 == E_INVALIDARG && attempt < MAX_RETRIES =>
+                                if pinned_monitor.is_none() && err.code().0 == E_INVALIDARG && attempt < MAX_RETRIES =>
                             {
                                 attempt += 1;
                                 tracing::debug!(

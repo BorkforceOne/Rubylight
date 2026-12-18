@@ -29,9 +29,10 @@ use windows::{
             RemoteDesktop::{WTS_CONNECTSTATE_CLASS, WTSActive, WTSQueryUserToken},
             Threading::{
                 CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-                CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, ResumeThread, STARTF_USESHOWWINDOW,
-                STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+                CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+                ResumeThread, STARTF_USESHOWWINDOW, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
+                WaitForSingleObject,
             },
         },
     },
@@ -87,6 +88,10 @@ impl ApplicationJob {
         // STARTUPINFOEXW starts with STARTUPINFOW. Both the attribute
         // buffer and its job handle array outlive the creation call.
         create(&startup.StartupInfo)
+    }
+
+    pub(crate) fn process_ids(&self) -> Result<Vec<u32>> {
+        crate::process::control::job_process_ids(&self.0)
     }
 
     pub(crate) fn preserve(&self) -> Result<()> {
@@ -209,13 +214,15 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
 }
 
 fn helper_flags(is_worker: bool) -> PROCESS_CREATION_FLAGS {
-    let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+    let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
     // The existing service job permits an independent lifetime. Only the
-    // fixed worker uses it. Its new private job forbids app breakaway.
+    // fixed worker uses it. Its new private job forbids app breakaway, and
+    // DETACHED_PROCESS keeps the CUI worker console-free so AttachConsole can
+    // inspect an integrated limited-user terminal without ERROR_ACCESS_DENIED.
     if is_worker {
-        flags | CREATE_BREAKAWAY_FROM_JOB
+        flags | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB
     } else {
-        flags
+        flags | CREATE_NO_WINDOW
     }
 }
 
@@ -367,9 +374,12 @@ mod tests {
 
     #[test]
     fn only_the_suspended_worker_has_an_independent_job_lifetime() {
-        let flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
-        assert_eq!(helper_flags(false), flags);
-        assert_eq!(helper_flags(true), flags | CREATE_BREAKAWAY_FROM_JOB);
+        let base = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
+        assert_eq!(helper_flags(false), base | CREATE_NO_WINDOW);
+        assert_eq!(
+            helper_flags(true),
+            base | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB
+        );
     }
 
     #[test]

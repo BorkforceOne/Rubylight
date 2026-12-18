@@ -763,6 +763,7 @@ impl Host {
             work_access,
             workspaces: Default::default(),
             work_runtime: Default::default(),
+            work_setup: Default::default(),
             background_games: Default::default(),
             party_audio: Arc::new(crate::stream::party_audio::PartyHub::new()),
             confirmations: Mutex::new(Default::default()),

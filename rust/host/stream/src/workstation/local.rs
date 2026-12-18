@@ -1,6 +1,6 @@
 //! PC-only controls for the same provider that owns the Work session.
 use crate::state::Shared;
-use butterpollo_session::workstation::catalog::{LocalControl, LocalState};
+use butterpollo_session::workstation::catalog::LocalState;
 use butterpollo_win_io::{
     hotkey::Hotkey,
     tray::{self, WorkStatus},
@@ -10,14 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn control(host: &Shared) -> Option<&LocalControl> {
-    host.workspaces.get()?.local_control()
-}
-
 // Both entry points call this on their own OS thread. Fence delivery
 // immediately, even when the main loop is waiting for another operation.
 pub(crate) fn disconnect(host: &Shared) {
-    let Some(ticket) = control(host).and_then(LocalControl::interrupt) else {
+    let Some(ticket) = host
+        .workspaces
+        .get()
+        .and_then(|e| e.local_control()?.interrupt())
+    else {
         return;
     };
     if let Some(runtime) = host.work_runtime.get() {
@@ -31,7 +31,10 @@ pub(crate) fn disconnect(host: &Shared) {
         .spawn(move || {
             let mut warned = false;
             while let Some(host) = weak.upgrade() {
-                let Some(control) = control(&host) else { break };
+                let endpoint = host.workspaces.get();
+                let Some(control) = endpoint.as_ref().and_then(|e| e.local_control()) else {
+                    break;
+                };
                 if control.disconnect(&ticket).is_ok() {
                     host.maintain_wake().notify_one();
                     tray::notify(
@@ -77,7 +80,13 @@ impl Owner {
     }
 
     pub(crate) fn poll(&mut self, host: &Shared) {
-        let Some(control) = control(host) else { return };
+        let endpoint = host.workspaces.get();
+        let Some(control) = endpoint.as_ref().and_then(|e| e.local_control()) else {
+            if self.next.is_some() {
+                *self = Self::default();
+            }
+            return;
+        };
         if self.next.is_none() {
             let weak = Arc::downgrade(host);
             // Ctrl + Alt + Shift + End. Never take over an existing shortcut.

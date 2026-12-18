@@ -53,7 +53,7 @@ pub struct ChildDisplayPin {
 }
 
 impl ChildDisplayPin {
-    pub(in crate::workstation) fn desktop(worker: &super::WorkerIdentity) -> Result<Self> {
+    pub fn desktop(worker: &super::WorkerIdentity) -> Result<Self> {
         worker.require_supervised_child()?;
         let snapshot = sample_monitors(worker.window_desktop_name()?)?;
         let topology = snapshot.topology()?;
@@ -66,10 +66,7 @@ impl ChildDisplayPin {
         pin.check_desktop(worker)?;
         Ok(pin)
     }
-    pub(in crate::workstation) fn check_desktop(
-        &self,
-        worker: &super::WorkerIdentity,
-    ) -> Result<()> {
+    pub fn check_desktop(&self, worker: &super::WorkerIdentity) -> Result<()> {
         ensure!(!self.retired.replace(true) && self.worker == worker.evidence);
         worker.require_supervised_child()?;
         ensure!(self.snapshot == sample_monitors(worker.window_desktop_name()?)?);
@@ -127,6 +124,17 @@ impl ChildDisplayPin {
         );
         self.retired.set(false);
         Ok(())
+    }
+
+    /// The device and HMONITOR never leave this worker. No implicit primary
+    /// selection when the topology is ambiguous.
+    pub fn monitor(&self, worker: &super::WorkerIdentity) -> Result<(&str, usize, u32)> {
+        self.check_desktop(worker)?;
+        let [sample] = self.snapshot.monitors.as_slice() else {
+            anyhow::bail!("Expected a single child monitor")
+        };
+        let d = &sample.display;
+        Ok((&d.device, d.monitor, d.dpi_x))
     }
 
     pub fn topology(&self) -> &Topology {

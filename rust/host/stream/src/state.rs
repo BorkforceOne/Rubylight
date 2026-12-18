@@ -268,12 +268,13 @@ pub struct Host {
     /// Separate, explicitly configured Work permissions. Pairing alone grants none.
     pub work_access: butterpollo_session::workstation::access::AccessStore,
     /// Installed only by an isolated provider. Normal game sessions never set this.
-    pub workspaces: std::sync::OnceLock<butterpollo_session::workstation::catalog::Endpoint>,
+    pub workspaces: WorkSlot<butterpollo_session::workstation::catalog::Endpoint>,
     /// Published last, after verified isolation, recovery and listener setup.
-    pub work_runtime: std::sync::OnceLock<Arc<crate::workstation::WorkstationRuntime>>,
+    pub work_runtime: WorkSlot<crate::workstation::WorkstationRuntime>,
+    pub(crate) work_setup: crate::workstation::services::Setup,
     /// Separate from workspace sync. A background game needs verified
     /// game-only media and controller routes on the isolated provider.
-    pub background_games: std::sync::OnceLock<Box<dyn crate::workstation::games::BackgroundGames>>,
+    pub background_games: WorkSlot<dyn crate::workstation::games::BackgroundGames>,
     /// Couch Party Audio coordinator: per-stream voice slots, mix controls, and PC speaker mirror.
     pub party_audio: Arc<crate::stream::party_audio::PartyHub>,
 }
@@ -466,3 +467,29 @@ impl Host {
 
 #[cfg(test)]
 mod tests;
+
+/// Removal withdraws discovery immediately. Existing calls keep their original
+/// instance until they exit. No provider work happens under the slot lock.
+pub struct WorkSlot<T: ?Sized>(RwLock<Option<Arc<T>>>);
+impl<T: ?Sized> Default for WorkSlot<T> {
+    fn default() -> Self {
+        Self(RwLock::new(None))
+    }
+}
+impl<T: ?Sized> WorkSlot<T> {
+    pub fn get(&self) -> Option<Arc<T>> {
+        self.0.read().ok()?.clone()
+    }
+    pub fn set(&self, value: impl Into<Arc<T>>) -> std::result::Result<(), Arc<T>> {
+        let value = value.into();
+        let mut slot = self.0.write().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err(value);
+        }
+        *slot = Some(value);
+        Ok(())
+    }
+    pub(crate) fn take(&self) -> Option<Arc<T>> {
+        self.0.write().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}

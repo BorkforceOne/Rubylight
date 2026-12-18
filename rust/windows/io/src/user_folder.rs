@@ -460,6 +460,14 @@ impl PartFile {
     /// Closes the upload and gives it the first free numbered name, which
     /// is returned. If the rename fails the `.part` file is deleted.
     pub fn finish(mut self) -> Result<String, UserFolderError> {
+        let name = self.publish_pending()?;
+        self.keep_published();
+        Ok(name)
+    }
+
+    /// Keep the original DELETE handle through a multi-file publication.
+    /// Drop rolls back only this file, even if a path has been replaced.
+    pub fn publish_pending(&mut self) -> Result<String, UserFolderError> {
         let (Some(file), Some(part)) = (self.file.as_mut(), self.part.as_deref()) else {
             return Err(io::Error::other("the upload is already closed").into());
         };
@@ -491,8 +499,14 @@ impl PartFile {
             ))
         })?;
         self.part = None;
-        drop(self.file.take());
         Ok(name)
+    }
+
+    /// Disarm rollback after the entire clipboard offer was published.
+    pub fn keep_published(mut self) {
+        if self.part.is_none() {
+            drop(self.file.take());
+        }
     }
 
     /// Ends an incomplete upload by deleting its `.part` file.

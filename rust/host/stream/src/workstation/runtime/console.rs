@@ -222,7 +222,8 @@ impl Preferences {
 impl<D: ChildDesktop> Engine<D> {
     pub(super) fn console(&self, h: &Shared, op: Management) -> Reply {
         use Management::*;
-        let _management = runtime(h).management.lock().map_err(|_| Unavailable)?;
+        let registered = runtime(h);
+        let _management = registered.management.lock().map_err(|_| Unavailable)?;
         let s = snapshot(h)?;
         let (expected, generation) = match &op {
             Status => (s.revision, None),
@@ -348,7 +349,30 @@ impl<D: ChildDesktop> Engine<D> {
         match &op {
             Status => {
                 let inv = self.inventory(&live)?;
-                let audience = book.audience();
+                let scope = self.resources.services.presentation();
+                let audience = book.audience(&scope);
+                let presentation = if scope.starts_with("app-") {
+                    "single_app"
+                } else {
+                    scope.as_str()
+                };
+                let affected_apps = self
+                    .resources
+                    .services
+                    .provisioned()
+                    .map(|(_, policy)| {
+                        policy
+                            .applications
+                            .iter()
+                            .filter(|a| {
+                                inv.apps.iter().any(|app| {
+                                    app.app_id == a.id && app.state == wire::AppState::Running
+                                })
+                            })
+                            .map(|a| a.display_name())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 let phase = match live.phase() {
                     CoordinatorPhase::Active => "active",
                     CoordinatorPhase::Starting => "starting",
@@ -399,7 +423,7 @@ impl<D: ChildDesktop> Engine<D> {
                     "session": {
                         "generation": epoch, "phase": phase,
                         "controller": controller, "viewers": viewers, "telemetry": telemetry,
-                        "presentation": "apps", "affected_apps": []
+                        "presentation":presentation, "affected_apps":affected_apps
                     },
                     "processes": processes, "displays": displays(&inv),
                     "peripherals": peripherals, "repair": repair

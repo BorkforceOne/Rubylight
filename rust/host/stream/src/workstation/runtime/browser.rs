@@ -58,6 +58,58 @@ impl Book {
             .iter()
             .any(|g| g.visit == id && g.connected && !g.control)
     }
+    pub(super) fn active_browser_viewers(&self) -> Vec<u64> {
+        self.grants
+            .iter()
+            .filter(|g| g.connected && !g.control)
+            .map(|g| g.visit)
+            .collect()
+    }
+    pub(super) fn connected_browser_member_facts(&self) -> Vec<MemberFacts> {
+        self.grants
+            .iter()
+            .filter(|g| g.connected && !g.control)
+            .map(|g| MemberFacts {
+                role: wire::WorkRole::Viewer,
+                device: g.name.clone(),
+                since_unix_ms: g.used.unwrap_or(0),
+            })
+            .collect()
+    }
+    pub(super) fn connected_browser_viewer_entries(
+        &self,
+        presentation: PresentationId,
+    ) -> Vec<wire::ViewerEntry> {
+        self.grants
+            .iter()
+            .filter(|g| g.connected && !g.control && g.issuer.presentation == presentation)
+            .map(|g| wire::ViewerEntry {
+                visit: g.visit,
+                role: wire::WorkRole::Viewer,
+                device: g.name.clone(),
+                since_unix_ms: g.used.unwrap_or(0),
+            })
+            .collect()
+    }
+    pub(super) fn finish_desktop_switch(
+        &mut self,
+        h: &Shared,
+        exclude_browser_visit: Option<u64>,
+        disconnect_viewers: bool,
+    ) {
+        let stale: Vec<u64> = self
+            .grants
+            .iter()
+            .filter(|g| {
+                exclude_browser_visit != Some(g.visit) && (disconnect_viewers || !g.connected)
+            })
+            .map(|g| g.visit)
+            .collect();
+        for viewer in stale {
+            self.remove_browser(h, viewer);
+        }
+        self.invitations.clear();
+    }
     pub(super) fn expire_grants(&mut self, h: &Shared) {
         let before = self.grants.len();
         self.grants.retain(|g| {
@@ -140,7 +192,12 @@ impl Book {
                 .collect()
         }))
     }
-    pub(super) fn audience(&self) -> Vec<Value> {
+    pub(super) fn audience(&self, presentation: &str) -> Vec<Value> {
+        let presentation = if presentation.starts_with("app-") {
+            "single_app"
+        } else {
+            presentation
+        };
         let delegated = self.browser_controls();
         let paired = self
             .visits
@@ -154,7 +211,7 @@ impl Book {
                     "role": role(v.member.role == Role::Control),
                     "path": path(v.member.path),
                     "connected_at_ms": v.since,
-                    "presentation": "apps"
+                    "presentation": presentation
                 })
             });
         let browsers = self.grants.iter().filter(|g| g.connected).map(|g| {
@@ -164,7 +221,7 @@ impl Book {
                 "role": role(g.control),
                 "path": path(g.issuer.path),
                 "connected_at_ms": g.used,
-                "presentation": "apps"
+                "presentation": presentation
             })
         });
         paired.chain(browsers).collect()
@@ -270,6 +327,34 @@ impl<D: ChildDesktop> Engine<D> {
                 {
                     return Err(Denied);
                 }
+                let rights = super::grant(h, &client, owner.path)
+                    .ok_or(Denied)?
+                    .as_status();
+                let caps = services.capabilities();
+                let mut presentations =
+                    vec![json!({"id":"apps", "label":"Shared applications", "kind":"apps"})];
+                if caps.desktop_presentation {
+                    presentations.push(
+                        json!({"id":"desktop","label":"Full workstation desktop","kind":"desktop"}),
+                    );
+                }
+                let mut shares = Vec::new();
+                if let Some((_, policy)) = services.provisioned() {
+                    if want && (rights.files_read || rights.files_write) {
+                        shares = policy.shared_folders.iter().map(|share| json!({
+                            "id":share.id, "name":share.name, "read_only":share.read_only || !rights.files_write
+                        })).collect();
+                    }
+                    for a in policy.applications {
+                        if inv
+                            .apps
+                            .iter()
+                            .any(|app| app.app_id == a.id && app.presentation.is_some())
+                        {
+                            presentations.push(json!({"id":format!("app-{}",a.id),"label":a.name,"kind":"single_app"}));
+                        }
+                    }
+                }
                 let secret = token();
                 g.socket = Some(digest(&secret));
                 g.control = want;
@@ -287,13 +372,16 @@ impl<D: ChildDesktop> Engine<D> {
                     "permissions": {
                         "control": want, "handoff": want, "manage_audience": want,
                         "restart_workstation": want, "end_workstation": want,
-                        "clipboard_read": false, "clipboard_write": false,
-                        "files_read": false, "files_write": false,
-                        "playback": false, "microphone": false
+                        "clipboard_read": want && rights.clipboard_read, "clipboard_write": want && rights.clipboard_write,
+                        "clipboard_image":want && caps.clipboard_image && (rights.clipboard_read || rights.clipboard_write),
+                        "files_read": want && rights.files_read && caps.files_download, "files_write": want && rights.files_write,
+                        "playback": want && services.playback_available() && rights.peripherals.contains(&wire::PeripheralClass::Playback),
+                        "microphone": want && caps.microphone && rights.peripherals.contains(&wire::PeripheralClass::Microphone)
                     },
                     "displays": console::displays(&inv),
-                    "presentations": [{"id":"apps", "label":"Shared applications", "kind":"apps"}],
-                    "active_presentation_id":"apps"
+                    "shared_folders":shares,
+                    "presentations":presentations,
+                    "active_presentation_id":services.presentation()
                 }))
             }
             Authenticate {
@@ -323,7 +411,7 @@ impl<D: ChildDesktop> Engine<D> {
                 let visit = g.visit;
                 book.update(h);
                 Ok(
-                    json!({"type":"work-authenticated","generation":generation,"visit":visit,"audience":book.audience()}),
+                    json!({"type":"work-authenticated","generation":generation,"visit":visit,"audience":book.audience(&services.presentation())}),
                 )
             }
             Check(visit) | Message { visit, .. } => {
@@ -338,7 +426,9 @@ impl<D: ChildDesktop> Engine<D> {
                     return Err(Denied);
                 }
                 let Message { message, .. } = cmd else {
-                    return Ok(json!({"type":"audience-updated","audience":book.audience()}));
+                    return Ok(
+                        json!({"type":"audience-updated","audience":book.audience(&services.presentation())}),
+                    );
                 };
                 if control && let Some(v) = book.visits.iter_mut().find(|v| v.member == owner) {
                     v.last_active = Instant::now();
@@ -391,13 +481,128 @@ impl<D: ChildDesktop> Engine<D> {
                             }
                         }
                     }
-                    "work-attach"
-                    | "answer"
-                    | "ice-candidate"
-                    | "work-switch-display"
-                    | "work-switch-presentation" => {
+                    "work-switch-presentation" if control => {
+                        use butterpollo_session::workstation::{
+                            PresentationTarget, ViewerSharingDecision,
+                        };
+                        let scope = message["presentation_id"].as_str().ok_or(Invalid)?;
+                        let desktop = scope == "desktop";
+                        let disconnect = message["disconnect_viewers"].as_bool() == Some(true);
+                        let previous = services.presentation();
+                        if previous == scope {
+                            return Ok(
+                                json!({"type":"presentation-changed","generation":owner.generation,"presentation_id":scope}),
+                            );
+                        }
+                        let mut decision = None;
+                        if desktop {
+                            if !services.capabilities().desktop_presentation {
+                                return Err(Unavailable);
+                            }
+                            let live_viewers =
+                                book.visits.iter().filter(|v| v.member.role == Role::Viewer);
+                            let active_browser = book
+                                .grants
+                                .iter()
+                                .filter(|g| g.visit != visit && g.connected);
+                            let audience: std::collections::BTreeSet<_> = live_viewers
+                                .clone()
+                                .map(|v| v.visit.to_string())
+                                .chain(active_browser.map(|g| g.visit.to_string()))
+                                .collect();
+                            if let Some(approval) = message.get("reauthorize_viewers") {
+                                let accepted: std::collections::BTreeSet<String> =
+                                    serde_json::from_value(approval.clone())
+                                        .map_err(|_| Invalid)?;
+                                if disconnect || accepted != audience {
+                                    return Err(Denied);
+                                }
+                                decision = Some(ViewerSharingDecision::ReauthorizeViewers(
+                                    live_viewers.map(|v| v.member.device.clone()).collect(),
+                                ));
+                            } else if disconnect {
+                                decision = Some(ViewerSharingDecision::DisconnectViewers);
+                            } else if !audience.is_empty() {
+                                return Err(Denied);
+                            }
+                        }
+                        let target = if desktop {
+                            PresentationTarget::Desktop
+                        } else {
+                            PresentationTarget::Apps
+                        };
+                        if !desktop && scope != "apps" && !scope.starts_with("app-") {
+                            return Err(Invalid);
+                        }
+                        // Validate and stage service selection BEFORE disconnecting viewers or
+                        // clearing invitations so any failure leaves audience and state intact.
+                        let prepared = services
+                            .prepare_presentation(&owner, scope)
+                            .map_err(|_| Unavailable)?;
+                        live.switch_presentation(&owner, target, decision)
+                            .map_err(error)?;
+                        services.commit_presentation(prepared);
+                        if desktop {
+                            // Expire invitations and browser grants issued against the previous
+                            // presentation even when no viewer has joined yet.
+                            book.finish_desktop_switch(h, Some(visit), disconnect);
+                        }
+                        book.prune(h, &live);
+                        book.update(h);
+                        return Ok(
+                            json!({"type":"presentation-changed","generation":owner.generation,"presentation_id":scope}),
+                        );
+                    }
+                    "work-switch-display" | "work-configure-display" if control => {
+                        use rubylight_native_api::workspace::Orientation;
+                        let id = message["display_id"]
+                            .as_str()
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .ok_or(Invalid)?;
+                        let mut inv = self.inventory(&live)?;
+                        let [panel] = inv.displays.as_slice() else {
+                            return Err(Invalid);
+                        };
+                        if panel.id != id {
+                            return Err(Stale);
+                        }
+                        if kind == "work-configure-display" {
+                            let desired = rubylight_native_api::workspace::Display {
+                                id,
+                                x: panel.x,
+                                y: panel.y,
+                                primary: panel.primary,
+                                width: serde_json::from_value(message["width"].clone())
+                                    .map_err(|_| Invalid)?,
+                                height: serde_json::from_value(message["height"].clone())
+                                    .map_err(|_| Invalid)?,
+                                scale_pct: serde_json::from_value(message["scale_percent"].clone())
+                                    .map_err(|_| Invalid)?,
+                                orientation: match message["orientation"].as_u64() {
+                                    Some(0) => Orientation::Landscape,
+                                    Some(90) => Orientation::Portrait,
+                                    Some(180) => Orientation::LandscapeFlipped,
+                                    Some(270) => Orientation::PortraitFlipped,
+                                    _ => return Err(Invalid),
+                                },
+                            };
+                            let op = wire::DisplaysOperation::Apply {
+                                expected_revision: book.revision,
+                                displays: vec![desired],
+                            };
+                            inv = self.run(&mut live, Action::Displays(op), || {
+                                deadline > Instant::now()
+                                    && super::control(h, &client, owner.path).is_some()
+                            })?;
+                            book.update(h);
+                        }
+                        return Ok(
+                            json!({"type":"display-changed","display_id":id.to_string(),"displays":console::displays(&inv)}),
+                        );
+                    }
+                    "work-attach" | "answer" | "ice-candidate" => {
                         if !message["presentation_id"].is_null()
-                            && message["presentation_id"] != "apps"
+                            && message["presentation_id"] != services.presentation()
                         {
                             return Err(Denied);
                         }
@@ -405,6 +610,7 @@ impl<D: ChildDesktop> Engine<D> {
                             && !paired_connected
                             && !services.browser_pending(&owner);
                         let response = services
+                            .clone()
                             .signal(&owner, visit, control, deadline, &message)
                             .map_err(|_| Unavailable)?;
                         if let Err(e) = live.recheck_isolation().map_err(error).and_then(|_| {
@@ -436,7 +642,9 @@ impl<D: ChildDesktop> Engine<D> {
                     _ => return Err(Denied),
                 }
                 book.prune(h, &live);
-                Ok(json!({"type":"audience-updated","audience":book.audience()}))
+                Ok(
+                    json!({"type":"audience-updated","audience":book.audience(&services.presentation())}),
+                )
             }
             Close(_) => unreachable!(),
         }

@@ -1,23 +1,18 @@
 //! Optional, local-only Windows provider provisioning. A startup measurement
 //! signs out its own empty child before the listener becomes discoverable.
-//!
-//! The installed host reads `workstation-windows.json` in its configuration
-//! directory on startup. The policy requires `enabled`, a dedicated `port`
-//! and an ordered `applications` array of unique nonzero `id` and absolute
-//! local `path` pairs. Only the first application starts on admission.
-//! The optional `playback` flag defaults to false. Enabling it requires
-//! independently verified non-default virtual speakers.
 use super::*;
 use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
 use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
 use butterpollo_session::workstation::child::ChildDesktop;
+use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
+use butterpollo_win_io::workstation::supervisor::setup as windows;
 use butterpollo_win_io::workstation::{
     Edition,
     desktop::SignIn,
     identity::ApprovedExecutable,
     supervisor::{ApprovedApplication, provisioned_desktop},
 };
-use serde::Deserialize;
+use std::sync::OnceLock;
 use std::{
     collections::BTreeMap,
     net::{IpAddr, TcpListener},
@@ -25,22 +20,17 @@ use std::{
     sync::LazyLock,
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Policy {
-    enabled: bool,
-    port: u16,
-    #[serde(default)]
-    playback: bool,
-    applications: Vec<App>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct App {
-    id: u64,
-    path: PathBuf,
-}
-const DISABLED: &str = "Work is off. Configure workstation-windows.json locally with approved applications and restart the host.";
+const DISABLED: &str = "Work is off. Choose approved applications and turn on Work in Setup.";
+const CONFIG: &str = "Review approved applications, local folder paths and the Work port in Setup.";
+const ACL: &str = "Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.";
+pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
+const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
+const READY: &str = "Work is ready.";
+const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
+const SIGN_OUT: &str =
+    "Save your work, sign out of Windows and sign back in to enable automatic child sign-in.";
+const BUSY: &str =
+    "End the current workstation after saving your work, then apply these settings again.";
 const MEASURE: &str = "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying.";
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
 static STATUS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> = LazyLock::new(Default::default);
@@ -58,52 +48,222 @@ pub fn readiness(path: &Path) -> &'static str {
         .unwrap_or(DISABLED)
 }
 
-pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
-    let profile = h.directory.clone();
-    let policy = profile.join("workstation-windows.json");
-    if matches!(policy.try_exists(), Ok(false)) {
-        return;
+#[derive(Default)]
+pub(crate) struct Setup {
+    // Lives on Host even before first registration. No global peers or host ownership cycle.
+    transport: OnceLock<(IpAddr, Arc<dyn BrowserPeers>)>,
+    busy: AtomicBool,
+    sign_out: AtomicBool,
+    revision: AtomicU64,
+}
+
+pub fn cleanup_pending(h: &Shared) -> bool {
+    readiness(&h.directory) == RECOVER
+}
+pub fn setup_state(h: &Shared) -> (&'static str, &'static str) {
+    let message = readiness(&h.directory);
+    let state = match message {
+        CHECKING => "checking",
+        DISABLED => "unconfigured",
+        READY | APPS_READY => "ready",
+        SIGN_OUT => "needs_sign_out",
+        _ => "blocked",
+    };
+    (state, message)
+}
+
+pub fn provisioning_revision(h: &Shared) -> u64 {
+    h.work_setup.revision.load(Ordering::Acquire)
+}
+
+pub fn provisioning(h: &Shared) -> std::result::Result<WorkstationProvisioning, &'static str> {
+    let dir = &h.directory;
+    let path = setup::policy_path(dir);
+    if !windows::policy_exists(&path).map_err(|_| ACL)? {
+        return Ok(WorkstationProvisioning::default());
     }
-    report(
-        &profile,
-        "Checking the isolated Windows child and the local Work policy.",
-    );
-    let host = h.clone();
-    if std::thread::Builder::new()
-        .name("work-startup".into())
-        .spawn(move || {
-            if let Err(message) = install(&host, bind, &policy, browser) {
-                report(&host.directory, message);
-                tracing::warn!(reason = message, "Work unavailable");
-            }
-        })
-        .is_err()
-    {
-        report(&profile, "The Work startup check could not start.");
+    let _dir = windows::pin_policy(dir, true).map_err(|_| ACL)?;
+    let _file = windows::pin_policy(&path, false).map_err(|_| ACL)?;
+    setup::load_provisioning(dir)
+        .map_err(|_| CONFIG)?
+        .ok_or(CONFIG)
+}
+
+/// Report the same effective bindings that protect setup saves, including
+/// command-line port overrides and both enabled WebRTC listeners.
+pub fn host_reserved_ports(h: &Shared) -> std::result::Result<(u16, Vec<u16>), &'static str> {
+    let config = h.config.read().map_err(|_| CONFIG)?;
+    let mut extra = vec![3389];
+    extra.extend(config.dsu_server_port());
+    if config.webrtc_server() {
+        extra.extend([config.webrtc_port(), config.webrtc_media_port()]);
+    }
+    let base = match h.port_override {
+        Some(port) => port,
+        None => config.port().map_err(|_| CONFIG)?,
+    };
+    Ok((base, extra))
+}
+
+fn validate(h: &Shared, policy: &WorkstationProvisioning) -> std::result::Result<(), &'static str> {
+    policy.validate().map_err(|_| CONFIG)?;
+    let (base, extra) = host_reserved_ports(h)?;
+    policy
+        .validate_against_host_ports(base, &extra)
+        .map_err(|_| "The Work port overlaps a host service. Choose another port.")
+}
+
+pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
+    if h.work_setup.transport.set((bind, browser)).is_ok() {
+        let _ = configure(h, None, None, None);
     }
 }
 
-fn read(path: &Path) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(16385)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-fn parse(bytes: &[u8]) -> Option<Policy> {
-    if bytes.len() > 16384 {
-        return None;
+struct Checking(Shared);
+impl Drop for Checking {
+    fn drop(&mut self) {
+        self.0.work_setup.busy.store(false, Ordering::Release);
     }
-    let p: Policy = serde_json::from_slice(bytes).ok()?;
-    (p.port != 0
-        && !p.applications.is_empty()
-        && p.applications.len() <= butterpollo_session::workstation::supervisor::MAX_APPLICATIONS
-        && p.applications
-            .iter()
-            .enumerate()
-            .all(|(i, a)| a.id != 0 && !p.applications[..i].iter().any(|b| b.id == a.id)))
-    .then_some(p)
+}
+
+fn claim_setup(
+    h: &Shared,
+    expected_revision: Option<u64>,
+) -> std::result::Result<Checking, &'static str> {
+    let setup = &h.work_setup;
+    if setup.busy.swap(true, Ordering::AcqRel) {
+        return Err(if expected_revision.is_some() {
+            STALE_SETUP
+        } else {
+            CHECKING
+        });
+    }
+    let guard = Checking(h.clone());
+    if expected_revision.is_some_and(|expected| expected != provisioning_revision(h)) {
+        return Err(STALE_SETUP);
+    }
+    Ok(guard)
+}
+
+pub fn configure(
+    h: &Shared,
+    save: Option<WorkstationProvisioning>,
+    repair: Option<SetupRepairKind>,
+    expected_revision: Option<u64>,
+) -> std::result::Result<(), &'static str> {
+    use SetupRepairKind::*;
+    let setup = &h.work_setup;
+    let (bind, browser) = setup
+        .transport
+        .get()
+        .cloned()
+        .ok_or("The installed host is still starting. Try again shortly.")?;
+    let guard = claim_setup(h, expected_revision)?;
+    if let Some(policy) = &save {
+        validate(h, policy)?;
+        policy.to_json_pretty().map_err(|_| CONFIG)?;
+    }
+    if matches!(repair, Some(EnableChildSessions))
+        && workstation::inventory()
+            .ok()
+            .and_then(|i| i.child_sessions_enabled)
+            != Some(true)
+    {
+        windows::enable_children().map_err(|_| "Windows could not enable child sessions. Check the installed service and Windows edition.")?;
+        setup.sign_out.store(true, Ordering::Release);
+    }
+    if matches!(repair, Some(DisableClipboardSync)) {
+        windows::disable_clipboard_sync().map_err(|_| "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.")?;
+    }
+    if let Some(policy) = save {
+        let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
+        let path = setup::policy_path(&h.directory);
+        if windows::policy_exists(&path).map_err(|_| ACL)? {
+            windows::pin_policy(&path, false).map_err(|_| ACL)?;
+        }
+        let mut shares_only = false;
+        if let Some(runtime) = h.work_runtime.get() {
+            let mut existing = provisioning(h)?;
+            existing.shared_folders.clone_from(&policy.shared_folders);
+            shares_only = existing == policy && policy.enabled;
+            if !shares_only {
+                runtime.retire(h).map_err(|_| BUSY)?;
+            }
+        }
+        if setup::save_provisioning(&h.directory, &policy).is_err() {
+            let message =
+                "Work settings could not be saved. Check profile permissions and available space.";
+            if h.work_runtime.get().is_none() {
+                report(&h.directory, message);
+            }
+            return Err(message);
+        }
+        // The atomic replacement is visible even if verification or startup fails.
+        let saved_revision = next_revision(setup)?;
+        if provisioning(h).as_ref() != Ok(&policy) {
+            report(&h.directory, ACL);
+            return Err(ACL);
+        }
+        if shares_only && let Some(runtime) = h.work_runtime.get() {
+            if runtime.update_policy(h, saved_revision, policy).is_err() {
+                runtime.interrupt();
+                report(&h.directory, RECOVER);
+                return Err(RECOVER);
+            }
+            report(
+                &h.directory,
+                if runtime.capabilities().desktop_presentation {
+                    READY
+                } else {
+                    APPS_READY
+                },
+            );
+            return Ok(());
+        }
+    } else if let Some(runtime) = h.work_runtime.get() {
+        if matches!(repair, Some(RetryCleanup)) {
+            runtime.retry_cleanup().map_err(|_| RECOVER)?;
+        }
+        runtime.retire(h).map_err(|_| BUSY)?;
+    }
+    if setup.sign_out.load(Ordering::Acquire) && provisioning(h)?.enabled {
+        report(&h.directory, SIGN_OUT);
+        return Ok(());
+    }
+    report(&h.directory, CHECKING);
+    let host = h.clone();
+    std::thread::Builder::new()
+        .name("work-startup".into())
+        .spawn(move || {
+            let _guard = guard;
+            let result = install(&host, bind, browser, matches!(repair, Some(RetryCleanup)));
+            let message = match result {
+                Err(reason) => reason,
+                Ok(())
+                    if host
+                        .work_runtime
+                        .get()
+                        .is_some_and(|r| r.capabilities().desktop_presentation) =>
+                {
+                    READY
+                }
+                Ok(()) => APPS_READY,
+            };
+            report(&host.directory, message);
+        })
+        .map_err(|_| {
+            report(&h.directory, "The Work startup check could not start.");
+            "The Work startup check could not start."
+        })?;
+    Ok(())
+}
+
+fn next_revision(setup: &Setup) -> std::result::Result<u64, &'static str> {
+    setup
+        .revision
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))
+        .map(|n| n + 1)
+        .map_err(|_| RECOVER)
 }
 
 fn provider(
@@ -113,7 +273,21 @@ fn provider(
     apps: Approved,
     browser: Arc<dyn BrowserPeers>,
 ) -> WindowsServices {
+    // Internal identities are never inserted into the local launch catalog.
+    let mut ids = (1..=(1u64 << 53) - 1)
+        .rev()
+        .filter(|id| !apps.contains_key(id));
+    let desktop_id = ids.next().expect("bounded application catalog");
+    let terminal_id = ids.next().expect("bounded application catalog");
     WindowsServices {
+        desktop_id,
+        terminal_id,
+        surfaces: Mutex::default(),
+        browser_app: AtomicU64::default(),
+        browser_surface: Default::default(),
+        desktop_verified: AtomicBool::new(false),
+        selected: Arc::default(),
+        transfers: Mutex::default(),
         host,
         worker: WorkerLink::default(),
         playback,
@@ -128,6 +302,7 @@ fn provider(
         epoch: Arc::new(AtomicU64::new(1)),
         clipboard: Mutex::default(),
         uploads: Mutex::default(),
+        policy: Mutex::default(),
         browser,
         sockets: Mutex::default(),
         decision: Mutex::default(),
@@ -137,14 +312,37 @@ fn provider(
 fn install(
     h: &Shared,
     bind: IpAddr,
-    path: &Path,
     browser: Arc<dyn BrowserPeers>,
+    cleanup: bool,
 ) -> std::result::Result<(), &'static str> {
-    const CONFIG: &str = "Review the local Work port and approved application list. Use unique IDs and absolute local executable paths.";
-    let bytes = read(path).map_err(|_| CONFIG)?;
-    let policy = parse(&bytes).ok_or(CONFIG)?;
+    let policy = provisioning(h)?;
+    validate(h, &policy)?;
+    if cleanup {
+        let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
+        let services = provider(
+            Arc::downgrade(h),
+            false,
+            0,
+            Approved::new(),
+            browser.clone(),
+        );
+        RecoveryJournalV2::open(&h.directory)
+            .and_then(|mut j| j.unwind(0, &services))
+            .map_err(|_| RECOVER)?;
+    }
     if !policy.enabled {
         return Err(DISABLED);
+    }
+    if policy.microphone {
+        return Err(
+            "Turn off microphone in Setup. This Windows provider has no verified isolated microphone route.",
+        );
+    }
+    let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
+    if policy.applications.is_empty()
+        && policy.presentation_default == setup::PresentationMode::Apps
+    {
+        return Err(CONFIG);
     }
     if !matches!(
         workstation::windows_edition(),
@@ -163,21 +361,27 @@ fn install(
         .map_err(|_| "Windows Remote Desktop must own the loopback RDP listener.")?;
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
     let video = Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2);
-    let initial = policy.applications[0].id;
+    let initial = policy.applications.first().map_or(0, |a| a.id);
     let mut apps = Approved::new();
     let mut images = vec![];
-    for app in policy.applications {
+    for app in &policy.applications {
         let image = ApprovedExecutable::pin(&app.path).map_err(|_| CONFIG)?;
         images.push(ApprovedApplication::new(app.id, image, &video, &config).map_err(|_| CONFIG)?);
         apps.insert(app.id, Default::default());
     }
-    let services = Arc::new(provider(
-        Arc::downgrade(h),
-        policy.playback,
-        initial,
-        apps,
-        browser,
-    ));
+    let mut services = provider(Arc::downgrade(h), policy.playback, initial, apps, browser);
+    services.worker = services.worker.with_video(
+        butterpollo_media_policy::workstation::app_video::AppVideo::project(&video, &config)
+            .map_err(|_| CONFIG)?,
+    );
+    h.work_setup.revision.fetch_max(1, Ordering::AcqRel);
+    services.policy = Mutex::new((provisioning_revision(h), policy.clone()));
+    if policy.presentation_default == setup::PresentationMode::Desktop {
+        services
+            .selected
+            .store(services.desktop_id, Ordering::Release);
+    }
+    let services = Arc::new(services);
     let mut journal = RecoveryJournalV2::open(&h.directory).map_err(|_| RECOVER)?;
     journal.unwind(0, &*services).map_err(|_| RECOVER)?;
     let mut check = provisioned_desktop(
@@ -191,19 +395,19 @@ fn install(
         return Err(DISABLED);
     }
     journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
-    let proof = measure(&mut check, &services.worker);
+    let proof = measure(&mut check, &services);
     let closed = check.end(1);
     drop(check);
     // Always perform the independent ownership check, even on a failed
     // helper acknowledgement. An uncertain desktop remains journalled.
     let restored = journal.unwind(0, &*services);
     let proof = measurement_result(proof, closed.is_ok(), restored.is_ok())?;
-    if !live(h) || read(path).ok().as_ref() != Some(&bytes) {
+    policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup.")?;
+    if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED);
     }
-    let socket = TcpListener::bind((bind, policy.port)).map_err(
-        |_| "The configured Work TLS port is unavailable. Choose a free port and restart.",
-    )?;
+    let socket = TcpListener::bind((bind, policy.port))
+        .map_err(|_| "The configured Work TLS port is unavailable. Choose a free port in Setup.")?;
     WorkstationRuntime::register(h, &proof, services, socket, SignIn::Automatic, images).map_err(
         |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
     )
@@ -223,7 +427,8 @@ fn measurement_result<T>(
     closed.then_some(proof).ok_or(RECOVER)
 }
 
-fn measure(d: &mut impl ChildDesktop, link: &WorkerLink) -> Result<IsolationEvidence> {
+fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<IsolationEvidence> {
+    let link = &services.worker;
     let pair = d.connect(1)?;
     let pin = d.pinned_worker(1)?.ok_or(Unavailable)?;
     let session = ProviderSession {
@@ -233,6 +438,19 @@ fn measure(d: &mut impl ChildDesktop, link: &WorkerLink) -> Result<IsolationEvid
     let first = link.observe(&session).map_err(|_| Unavailable)?;
     require(first.session == pin && d.recheck(1)? == pair)?;
     let verified = first.verify().map_err(|_| Unavailable)?;
+    let probe = link
+        .call(
+            &session,
+            Operation::Desktop {
+                app: services.desktop_id,
+                generation: session.generation,
+            },
+            &|| services.active(),
+        )
+        .map_err(|_| Unavailable)?;
+    services
+        .desktop_verified
+        .store(matches!(probe,Answer::Frame(n) if n!=0), Ordering::Release);
     let next = link.observe(&session).map_err(|_| Unavailable)?;
     verified.revalidate(&next).map_err(|_| Unavailable)?;
     require(d.recheck(1)? == pair && d.pinned_worker(1)?.as_ref() == Some(&pin))?;
@@ -241,6 +459,48 @@ fn measure(d: &mut impl ChildDesktop, link: &WorkerLink) -> Result<IsolationEvid
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_writers_of_one_setup_revision_have_exactly_one_winner() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let gate = std::sync::Barrier::new(2);
+        // Exercise the same writer guard without requiring an elevated
+        // test process to own the disposable profile as Administrators.
+        let save = |port| {
+            gate.wait();
+            let _guard = claim_setup(host, Some(0))?;
+            setup::save_provisioning(
+                &host.directory,
+                &WorkstationProvisioning {
+                    port,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            next_revision(&host.work_setup)?;
+            Ok::<_, &'static str>(port)
+        };
+        let (a, b) = std::thread::scope(|scope| {
+            let other = scope.spawn(|| save(55422));
+            let local = save(55423);
+            (other.join().unwrap(), local)
+        });
+        let winner = match (a, b) {
+            (Ok(port), Err(STALE_SETUP)) | (Err(STALE_SETUP), Ok(port)) => port,
+            _ => panic!("expected exactly one accepted save"),
+        };
+        assert_eq!(provisioning_revision(host), 1);
+        assert!(matches!(claim_setup(host, Some(0)), Err(STALE_SETUP)));
+        assert_eq!(
+            setup::load_provisioning(&host.directory)
+                .unwrap()
+                .unwrap()
+                .port,
+            winner
+        );
+        assert!(claim_setup(host, Some(1)).is_ok());
+        assert!(claim_setup(host, None).is_ok());
+    }
     #[test]
     fn cleanup_preserves_the_original_failure_when_restoration_is_confirmed() {
         for closed in [false, true] {
@@ -327,8 +587,10 @@ mod tests {
     }
     #[test]
     fn policy_cannot_supply_isolation_credentials_or_duplicate_approvals() {
-        let mut p = serde_json::json!({"enabled":true,"port":55421,"applications":[{"id":1,"path":"app.exe"}]});
-        let parses = |v: &Value| parse(&serde_json::to_vec(v).unwrap()).is_some();
+        let mut p = serde_json::json!({"enabled":true,"port":55421,"applications":[{"id":1,"path":"C:\\Work\\app.exe"}]});
+        let parses = |v: &Value| {
+            WorkstationProvisioning::parse_json(&serde_json::to_vec(v).unwrap()).is_ok()
+        };
         assert!(parses(&p));
         p["evidence"] = true.into();
         assert!(!parses(&p));
@@ -336,6 +598,6 @@ mod tests {
         let duplicate = p["applications"][0].clone();
         p["applications"].as_array_mut().unwrap().push(duplicate);
         assert!(!parses(&p));
-        assert!(parse(&[0; 16385]).is_none());
+        assert!(WorkstationProvisioning::parse_json(&[0; setup::MAX_POLICY_BYTES + 1]).is_err());
     }
 }

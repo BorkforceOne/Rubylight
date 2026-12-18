@@ -1,6 +1,6 @@
-//! Single-use WGC client-area feed. The caller supplies its live process and
-//! desktop checks. Never route through the gaming helper, a display, a cached
-//! crop, an automatic resize or a held frame from an earlier poll.
+//! Single-use WGC client-area or explicitly pinned child monitor feed.
+//! The caller supplies live identity and desktop checks. No fallback, resize,
+//! cached crop or held frame from an earlier poll.
 
 use super::*;
 use butterpollo_media_policy::{
@@ -33,8 +33,28 @@ const LOST: &str = "the selected window is no longer available";
 pub struct ExactWindow<'a> {
     capture: Option<Wgc>,
     verify: Box<dyn Fn() -> Result<()> + 'a>,
-    target: Target,
+    target: ExactTarget,
     _com: ComGuard,
+}
+
+enum ExactTarget {
+    Window(Target),
+    Monitor { handle: usize, size: (u32, u32) },
+}
+impl ExactTarget {
+    fn check(&self, wgc: &Wgc) -> bool {
+        match self {
+            Self::Window(t) => {
+                t.check().is_ok()
+                    && matches!(wgc.source, Source::Window(id) if id==t.window.handle())
+                    && t.area.matches_pool(wgc.size)
+            }
+            Self::Monitor { handle, size } => {
+                matches!(wgc.source, Source::Monitor(id) if id==*handle)
+                    && wgc.size == (size.0 as i32, size.1 as i32)
+            }
+        }
+    }
 }
 
 struct Target {
@@ -192,7 +212,7 @@ impl<'a> ExactWindow<'a> {
             let mut feed = Self {
                 capture: Some(capture),
                 verify: Box::new(verify),
-                target,
+                target: ExactTarget::Window(target),
                 _com: com,
             };
             feed.recheck()?;
@@ -203,18 +223,61 @@ impl<'a> ExactWindow<'a> {
         .map_err(|_| anyhow::anyhow!("could not open the selected window"))
     }
 
+    /// The caller must attest the limited child and its exact active monitor
+    /// on the capture thread before and after each access.
+    pub fn open_child_monitor(
+        display: &str,
+        handle: usize,
+        size: (u32, u32),
+        hdr: bool,
+        config: &butterpollo_config::config::Config,
+        verify: impl Fn() -> Result<()> + 'a,
+    ) -> Result<Self> {
+        verify()?;
+        ensure!(
+            !display.is_empty()
+                && !matches!(handle, 0 | usize::MAX)
+                && !crate::process_info::is_system()
+                && crate::process_info::windows_build().is_some_and(|b| b >= WGC_CURSOR_SWITCH),
+            LOST
+        );
+        let com = ComGuard::new()?;
+        let (adapter, pnp) = stream_adapter(
+            Some(display),
+            config.get("adapter_name", ""),
+            config.get("adapter_pnp_id", ""),
+        );
+        let gpu = Device::for_display(display, &adapter, &pnp)?;
+        verify()?;
+        let mut capture =
+            Wgc::prepare_exact_device(gpu, hdr, false, None, false, false, Some(handle))?;
+        capture.follow_resize = false;
+        ensure!(
+            capture.closed_token.is_some() && !capture.session.IsCursorCaptureEnabled()?,
+            LOST
+        );
+        let mut feed = Self {
+            capture: Some(capture),
+            verify: Box::new(verify),
+            target: ExactTarget::Monitor { handle, size },
+            _com: com,
+        };
+        feed.recheck()?;
+        feed.capture.as_mut().context(LOST)?.start()?;
+        feed.recheck()?;
+        Ok(feed)
+    }
+
     /// Check again at encode and delivery boundaries. Never resume this
     /// item after a failed observation, even if the same HWND reappears.
     pub fn recheck(&mut self) -> Result<()> {
         let valid = self.capture.as_ref().is_some_and(|wgc| {
             (self.verify)().is_ok()
-                && self.target.check().is_ok()
-                && matches!(wgc.source, Source::Window(id) if id == self.target.window.handle())
+                && self.target.check(wgc)
                 && wgc
                     .item
                     .Size()
                     .is_ok_and(|s| (s.Width, s.Height) == wgc.size)
-                && self.target.area.matches_pool(wgc.size)
                 && !wgc.closed.load(Ordering::Acquire)
         });
         if !valid {
@@ -272,15 +335,26 @@ impl<'a> ExactWindow<'a> {
                 (texture, desc)
             };
             let content = frame.ContentSize()?;
-            let [left, top, right, bottom] = self
-                .target
-                .area
-                .crop(
-                    wgc.size,
-                    (content.Width, content.Height),
-                    (desc.Width, desc.Height),
-                )
-                .context(LOST)?;
+            let ([left, top, right, bottom], size) = match &self.target {
+                ExactTarget::Window(t) => (
+                    t.area
+                        .crop(
+                            wgc.size,
+                            (content.Width, content.Height),
+                            (desc.Width, desc.Height),
+                        )
+                        .context(LOST)?,
+                    t.size,
+                ),
+                ExactTarget::Monitor { size, .. } => {
+                    ensure!(
+                        (desc.Width, desc.Height) == *size
+                            && (content.Width, content.Height) == wgc.size,
+                        LOST
+                    );
+                    ([0, 0, size.0, size.1], *size)
+                }
+            };
             let crop = Crop {
                 left,
                 top,
@@ -292,7 +366,7 @@ impl<'a> ExactWindow<'a> {
             let Some(mut image) = wgc.owned.copy(&wgc.gpu, &texture, Some(crop))? else {
                 return Ok(None);
             };
-            ensure!((image.width, image.height) == self.target.size, LOST);
+            ensure!((image.width, image.height) == size, LOST);
             image.detected = detected;
             image.captured = captured;
             image.wgc_stamp = stamp;

@@ -4,12 +4,18 @@
 pub(super) mod child;
 mod displays;
 mod files;
+pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
-pub use startup::{readiness, start};
+use butterpollo_session::workstation::setup::WorkstationProvisioning;
+pub(crate) use startup::Setup;
+pub use startup::{
+    STALE_SETUP, cleanup_pending, configure, host_reserved_ports, provisioning,
+    provisioning_revision, readiness, setup_state, start,
+};
 
 use super::{
     recovery::{Mutation, Outcome, Recovery, Step},
-    worker::{Action, FileRequest, Inventory, Result, Services},
+    worker::{Action, FileCompletion, FileRequest, Inventory, Result, Services},
 };
 use crate::state::{Host, Shared};
 use anyhow::ensure;
@@ -22,11 +28,11 @@ use butterpollo_session::workstation::{
     },
     provider::{ProviderError::Unavailable, ProviderFrame, ProviderSession, audio, clipboard},
     supervisor::Application,
-    transfer::service,
+    transfer::{service, storage::PinnedSource},
 };
 use butterpollo_win_io::workstation::{
     self,
-    supervisor::service::{Answer, Operation, WorkerLink},
+    supervisor::service::{Answer, Operation, WorkerLink, bulk::Payload},
 };
 use rubylight_native_api::workstation as wire;
 use serde_json::Value;
@@ -57,13 +63,21 @@ pub trait BrowserPeers: Send + Sync {
 }
 pub type BrowserInputHandler = Arc<dyn Fn(Event, Option<(i16, bool)>) -> bool + Send + Sync>;
 
+#[derive(Clone, Copy, Default)]
+pub struct BrowserSurface {
+    pub revision: u64,
+    pub size: (u32, u32),
+}
+pub type BrowserSurfaceState = Arc<std::sync::RwLock<BrowserSurface>>;
+
 #[derive(Clone)]
 pub struct BrowserSession {
+    pub access: Option<BrowserAccess>,
     pub member: Attachment,
     pub control: bool,
     pub current: Arc<dyn Fn() -> bool + Send + Sync>,
     pub input: BrowserInputHandler,
-    pub size: (u32, u32),
+    pub surface: BrowserSurfaceState,
     pub connected: Arc<AtomicBool>,
     pub release: Arc<dyn Fn() + Send + Sync>,
 }
@@ -116,6 +130,14 @@ pub struct WindowsServices {
     pub(super) worker: WorkerLink,
     pub(super) playback: bool,
     initial: u64,
+    desktop_id: u64,
+    browser_app: AtomicU64,
+    browser_surface: BrowserSurfaceState,
+    terminal_id: u64,
+    surfaces: Mutex<std::collections::BTreeMap<u64, u64>>,
+    desktop_verified: AtomicBool,
+    selected: Arc<AtomicU64>,
+    transfers: Mutex<std::collections::BTreeMap<u64, (u64, u64)>>,
     started: AtomicBool,
     playback_route: Arc<AtomicU64>,
     listening: Arc<AtomicBool>,
@@ -126,6 +148,7 @@ pub struct WindowsServices {
     epoch: Arc<AtomicU64>,
     clipboard: Mutex<Option<(clipboard::Link, clipboard::Revision)>>,
     uploads: Mutex<files::Uploads>,
+    policy: Mutex<(u64, WorkstationProvisioning)>,
     sockets: Mutex<Vec<Weak<std::net::TcpStream>>>,
     browser: Arc<dyn BrowserPeers>,
     decision: Mutex<Option<(Attachment, u64, u64)>>,
@@ -164,6 +187,10 @@ fn current(h: &Shared, m: &Attachment) -> bool {
         })
 }
 impl WindowsServices {
+    fn browser_target(&self) -> Option<u64> {
+        let id = self.browser_app.load(Ordering::Acquire);
+        (id != 0 && id != self.terminal_id).then_some(id)
+    }
     fn session(&self, generation: u64) -> Result<ProviderSession> {
         self.observed
             .lock()
@@ -206,11 +233,17 @@ impl WindowsServices {
             })
             .map_err(|_| Unavailable)
     }
-    fn clipboard_revision(&self, s: &ProviderSession) -> Result<(clipboard::Revision, bool)> {
+    fn clipboard_revision(
+        &self,
+        s: &ProviderSession,
+    ) -> Result<(clipboard::Revision, Option<clipboard::Format>)> {
         let Answer::Revision(n, text) = self.rpc(s, Operation::Clipboard, &|| true)? else {
             return Err(Unavailable);
         };
-        Ok((clipboard::Revision::new(n.into()).ok_or(Unavailable)?, text))
+        Ok((
+            clipboard::Revision::new(n.into()).ok_or(Unavailable)?,
+            text.map(Into::into),
+        ))
     }
     fn snapshot(
         &self,
@@ -224,11 +257,27 @@ impl WindowsServices {
             return Err(Unavailable);
         };
         require(
-            processes.len() <= self.apps.len()
+            processes.len() <= self.apps.len() + 1
                 && processes.iter().all(|p| {
-                    self.apps.contains_key(&p.app) && p.pid > 0 && p.pid != s.identity.worker_pid
+                    (p.app == self.terminal_id || self.apps.contains_key(&p.app))
+                        && p.pid > 0
+                        && p.pid != s.identity.worker_pid
                 }),
         )?;
+        let mut surfaces = std::collections::BTreeMap::new();
+        for p in &processes {
+            for &id in &p.additional {
+                require(
+                    self.apps.contains_key(&p.app)
+                        && id != 0
+                        && id != self.desktop_id
+                        && id != self.terminal_id
+                        && !self.apps.contains_key(&id)
+                        && surfaces.insert(id, p.app).is_none(),
+                )?;
+            }
+        }
+        *self.surfaces.lock().map_err(|_| Unavailable)? = surfaces;
         Ok((Topology::decode(&displays).ok_or(Unavailable)?, processes))
     }
     fn release(&self, generation: u64, input: bool, media: bool) -> Result<()> {
@@ -279,6 +328,29 @@ impl Recovery for WindowsServices {
     }
 }
 impl Services for WindowsServices {
+    fn capabilities(&self) -> wire::WorkstationCapabilities {
+        wire::WorkstationCapabilities {
+            wheel_input: true,
+            multi_app: true,
+            desktop_presentation: self.desktop_verified.load(Ordering::Acquire),
+            clipboard_image: true,
+            files_download: true,
+            ..Default::default()
+        }
+    }
+    fn playback_available(&self) -> bool {
+        self.playback
+    }
+    fn provisioned(&self) -> Option<(u64, WorkstationProvisioning)> {
+        self.policy.lock().ok().map(|p| p.clone())
+    }
+    fn change_policy(&self, revision: u64, next: WorkstationProvisioning) -> Result<()> {
+        let mut policy = self.policy.lock().map_err(|_| Unavailable)?;
+        require(revision > policy.0)?;
+        *policy = (revision, next);
+        *self.uploads.lock().map_err(|_| Unavailable)? = Default::default();
+        Ok(())
+    }
     fn interrupt(&self) {
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.listening.store(false, Ordering::Release);
@@ -316,6 +388,134 @@ impl Services for WindowsServices {
     fn approved(&self) -> Option<Approved> {
         self.active().then(|| self.apps.clone())
     }
+    fn can_stream(&self, m: &Attachment, id: u64) -> bool {
+        if !self.valid(m) {
+            return false;
+        }
+        if id == self.terminal_id {
+            return m.role == Role::Control
+                && self
+                    .host
+                    .upgrade()
+                    .and_then(|h| credential(&h, m))
+                    .is_some_and(|access| {
+                        butterpollo_session::workstation::native::CallerGrant::control(&access)
+                            .can_use_terminal()
+                    });
+        }
+        let selected = self.selected.load(Ordering::Acquire);
+        if id == self.desktop_id {
+            return selected == id && self.desktop_verified.load(Ordering::Acquire);
+        }
+        let app = self
+            .surfaces
+            .lock()
+            .ok()
+            .and_then(|pins| pins.get(&id).copied())
+            .unwrap_or(id);
+        (selected == 0 || selected == app) && self.apps.contains_key(&app)
+    }
+    fn presentation(&self) -> String {
+        match self.selected.load(Ordering::Acquire) {
+            0 => "apps".into(),
+            id if id == self.desktop_id => "desktop".into(),
+            id => format!("app-{id}"),
+        }
+    }
+    fn prepare_presentation(
+        &self,
+        m: &Attachment,
+        scope: &str,
+    ) -> Result<super::worker::PreparedPresentation> {
+        let session = self.controller_session(m)?;
+        let id = match scope {
+            "desktop" => {
+                require(self.desktop_verified.load(Ordering::Acquire))?;
+                require(
+                    matches!(self.rpc(&session,Operation::Desktop{app:self.desktop_id,generation:session.generation},&||self.valid(m))?,Answer::Frame(n) if n!=0),
+                )?;
+                self.desktop_id
+            }
+            "apps" => 0,
+            value => {
+                let app = value
+                    .strip_prefix("app-")
+                    .and_then(|id| id.parse().ok())
+                    .ok_or(Unavailable)?;
+                require(
+                    self.apps.contains_key(&app)
+                        && self
+                            .snapshot(&session)?
+                            .1
+                            .iter()
+                            .any(|p| p.app == app && p.size.is_some()),
+                )?;
+                app
+            }
+        };
+        require(self.valid(m))?;
+        let target = if id == 0 {
+            self.snapshot(&session)?
+                .1
+                .into_iter()
+                .filter(|p| p.size.is_some() && self.apps.contains_key(&p.app))
+                .min_by_key(|p| p.app != self.initial)
+                .ok_or(Unavailable)?
+                .app
+        } else {
+            id
+        };
+        let (topology, processes) = self.snapshot(&session)?;
+        let size = if target == self.desktop_id {
+            let display = topology.displays().first().ok_or(Unavailable)?;
+            (display.width, display.height)
+        } else {
+            processes
+                .iter()
+                .find(|p| p.app == target)
+                .and_then(|p| p.size)
+                .ok_or(Unavailable)?
+        };
+        // Check revision headroom before coordinator commit so commit itself is infallible.
+        self.browser_surface
+            .read()
+            .map_err(|_| Unavailable)?
+            .revision
+            .checked_add(1)
+            .ok_or(Unavailable)?;
+        // Switching between two app views does not change the coordinator's
+        // Apps/Desktop enum. Fence the old input route in either case.
+        require(matches!(
+            self.rpc(
+                &session,
+                Operation::Release {
+                    input: true,
+                    media: false
+                },
+                &|| self.valid(m)
+            )?,
+            Answer::Done
+        ))?;
+        Ok(super::worker::PreparedPresentation {
+            scope: scope.into(),
+            selected_id: id,
+            browser_app: target,
+            surface_size: Some(size),
+        })
+    }
+    fn commit_presentation(&self, prepared: super::worker::PreparedPresentation) {
+        if let Some(size) = prepared.surface_size {
+            let mut surface = self
+                .browser_surface
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            surface.revision = surface.revision.saturating_add(1);
+            surface.size = size;
+        }
+        self.browser_app
+            .store(prepared.browser_app, Ordering::Release);
+        self.selected.store(prepared.selected_id, Ordering::Release);
+    }
     fn controller_admitted(&self, s: &ProviderSession, m: &Attachment) {
         if let Ok(mut observed) = self.observed.lock()
             && let Some(o) = observed.as_mut()
@@ -345,7 +545,15 @@ impl Services for WindowsServices {
         presentation: PresentationId,
     ) -> Result<ProviderFrame> {
         let grant = self.admission.lock().map_err(|_| Unavailable)?.clone();
-        let Answer::Frame(sequence) = self.rpc(s, Operation::First, &|| {
+        let first = if self.selected.load(Ordering::Acquire) == self.desktop_id {
+            Operation::Desktop {
+                app: self.desktop_id,
+                generation: s.generation,
+            }
+        } else {
+            Operation::First
+        };
+        let Answer::Frame(sequence) = self.rpc(s, first, &|| {
             self.started.load(Ordering::Acquire) || grant.as_ref().is_some_and(|check| check())
         })?
         else {
@@ -368,6 +576,30 @@ impl Services for WindowsServices {
                 o.controller = None;
             }
             *self.clipboard.lock().map_err(|_| Unavailable)? = None;
+            *self.uploads.lock().map_err(|_| Unavailable)? = Default::default();
+            if let Ok(session) = self.session(generation) {
+                let _ = self
+                    .worker
+                    .call(&session, Operation::ClearClipboard, &|| true);
+            }
+        }
+        if effects.release_input
+            && effects.clear_frames
+            && !effects.stop_media
+            && !effects.close_channels
+        {
+            let session = self.session(generation)?;
+            return require(matches!(
+                self.worker.call(
+                    &session,
+                    Operation::Release {
+                        input: true,
+                        media: false
+                    },
+                    &|| self.active()
+                ),
+                Ok(Answer::Done)
+            ));
         }
         if effects.release_input || effects.stop_media {
             self.release(generation, effects.release_input, effects.stop_media)?;
@@ -385,6 +617,16 @@ impl Services for WindowsServices {
         self.started.store(false, Ordering::Release);
         *self.uploads.lock().map_err(|_| Unavailable)? = Default::default();
         *self.counters.lock().map_err(|_| Unavailable)? = Default::default();
+        self.transfers.lock().map_err(|_| Unavailable)?.clear();
+        let desktop = self
+            .policy
+            .lock()
+            .map_err(|_| Unavailable)?
+            .1
+            .presentation_default
+            == butterpollo_session::workstation::setup::PresentationMode::Desktop;
+        self.selected
+            .store(if desktop { self.desktop_id } else { 0 }, Ordering::Release);
         Ok(())
     }
     fn inventory(&self, s: &ProviderSession) -> Result<Inventory> {
@@ -403,6 +645,19 @@ impl Services for WindowsServices {
             created_unix_ms: unix_time(s.identity.worker_created)?,
             kind: wire::ProcessKind::Worker,
         });
+        if let Some(p) = processes.iter().find(|p| p.app == self.terminal_id) {
+            let created = unix_time(p.created)?;
+            inv.terminal = Some(wire::TerminalSummary {
+                app_id: p.app,
+                since_unix_ms: created,
+            });
+            inv.processes.push(wire::ProcessSummary {
+                pid: p.pid,
+                created_unix_ms: created,
+                kind: wire::ProcessKind::App,
+            });
+        }
+        let transfers = self.transfers.lock().map_err(|_| Unavailable)?;
         for &id in self.apps.keys() {
             let running = processes.iter().find(|p| p.app == id);
             inv.apps.push(wire::WorkApp {
@@ -412,7 +667,12 @@ impl Services for WindowsServices {
                 } else {
                     wire::AppState::Closed
                 },
-                presentation: None,
+                presentation: running.filter(|p| p.size.is_some()).map(|p| {
+                    transfers
+                        .get(&id)
+                        .filter(|(created, _)| *created == p.created)
+                        .map_or(1, |(_, n)| *n)
+                }),
             });
             if let Some(p) = running {
                 inv.processes.push(wire::ProcessSummary {
@@ -422,6 +682,7 @@ impl Services for WindowsServices {
                 });
             }
         }
+        drop(transfers);
         let observed = self.observed.lock().map_err(|_| Unavailable)?;
         let o = observed.as_ref().ok_or(Unavailable)?;
         if self.playback {
@@ -464,6 +725,37 @@ impl Services for WindowsServices {
         require(allowed())?;
         let (topology, processes) = self.snapshot(s)?;
         let process = match action {
+            Action::Manage(wire::ManageOperation::OpenTerminal {}) => {
+                require(
+                    processes.len() < 16 && !processes.iter().any(|p| p.app == self.terminal_id),
+                )?;
+                return require(matches!(
+                    self.rpc(
+                        s,
+                        Operation::Terminal {
+                            app: self.terminal_id,
+                            generation: s.generation
+                        },
+                        allowed
+                    )?,
+                    Answer::Done
+                ));
+            }
+            Action::Apps(wire::AppsOperation::Transfer {
+                app_id,
+                presentation,
+            }) => {
+                let p = processes
+                    .iter()
+                    .find(|p| p.app == *app_id && p.size.is_some())
+                    .ok_or(Unavailable)?;
+                require(*presentation != 0 && self.apps.contains_key(app_id) && allowed())?;
+                self.transfers
+                    .lock()
+                    .map_err(|_| Unavailable)?
+                    .insert(*app_id, (p.created, *presentation));
+                return Ok(());
+            }
             Action::Apps(wire::AppsOperation::CloseWindow { app_id }) => {
                 processes.iter().find(|p| p.app == *app_id)
             }
@@ -546,14 +838,34 @@ impl Services for WindowsServices {
                 && self.valid(member),
         )?;
         let (_, mut p) = self.snapshot(&self.controller_session(publisher)?)?;
-        p.sort_by_key(|p| p.app != self.initial);
-        require(p.first().is_some_and(|p| p.app == self.initial))?;
-        Ok(p.into_iter()
-            .map(|p| Application {
-                id: p.app,
+        if self.selected.load(Ordering::Acquire) == self.desktop_id {
+            require(self.can_stream(publisher, self.desktop_id))?;
+            return Ok(vec![Application {
+                id: self.desktop_id,
                 reopen: None,
-            })
-            .collect())
+            }]);
+        }
+        p.retain(|p| {
+            p.size.is_some() && self.can_stream(publisher, p.app) && self.can_stream(member, p.app)
+        });
+        let transfers = self.transfers.lock().map_err(|_| Unavailable)?;
+        p.sort_by_key(|p| {
+            (
+                transfers
+                    .get(&p.app)
+                    .filter(|(created, _)| *created == p.created)
+                    .map_or(1, |(_, n)| *n),
+                p.app != self.initial,
+                p.app,
+            )
+        });
+        let windows = p
+            .into_iter()
+            .flat_map(|p| std::iter::once(p.app).chain(p.additional))
+            .map(|id| Application { id, reopen: None })
+            .collect::<Vec<_>>();
+        require(windows.len() <= rubylight_wire::work_video::MAX_TRACKS)?;
+        Ok(windows)
     }
     fn emit(
         &self,
@@ -623,7 +935,7 @@ impl Services for WindowsServices {
             .clipboard_revision(&self.controller_session(m).ok()?)
             .ok()?;
         let old = self.clipboard.lock().ok()?.replace((link, n))?;
-        (old.0 == link && old.1 < n && text).then_some((n, clipboard::Format::Text))
+        (old.0 == link && old.1 < n).then_some((n, text?))
     }
     fn copy(
         &self,
@@ -632,19 +944,24 @@ impl Services for WindowsServices {
         format: clipboard::Format,
         allowed: &dyn Fn() -> bool,
     ) -> Result<std::result::Result<clipboard::Item, clipboard::Error>> {
-        if format != clipboard::Format::Text {
-            return Ok(Err(clipboard::Error::Denied));
+        if format == clipboard::Format::Files {
+            if !allowed() || self.revision(s)? != revision {
+                return Ok(Err(clipboard::Error::Conflict));
+            }
+            let mut uploads = self.uploads.lock().map_err(|_| Unavailable)?;
+            return Ok(uploads
+                .take_outbound(revision)
+                .ok_or(clipboard::Error::Conflict));
         }
-        Ok(
-            match self.rpc(
-                s,
-                Operation::Read(revision.get().try_into().map_err(|_| Unavailable)?),
-                allowed,
-            )? {
-                Answer::Text(text) => Ok(clipboard::Item::Text(text)),
-                _ => Err(clipboard::Error::Conflict),
-            },
-        )
+        let op = Operation::Read(
+            revision.get().try_into().map_err(|_| Unavailable)?,
+            format.into(),
+        );
+        let Answer::Data(data) = self.rpc(s, op, allowed)? else {
+            return Ok(Err(clipboard::Error::Conflict));
+        };
+        require(data.kind == format.into() && allowed())?;
+        Ok(data.into_item().map_err(|_| clipboard::Error::Invalid))
     }
     fn paste(
         &self,
@@ -654,11 +971,8 @@ impl Services for WindowsServices {
         allowed: &dyn Fn() -> bool,
     ) -> Result<std::result::Result<clipboard::Revision, clipboard::Error>> {
         let n = revision.get().try_into().map_err(|_| Unavailable)?;
-        let op = match &item {
-            clipboard::Item::Text(t) if t.len() <= 8192 => Operation::Write(n, t.clone()),
-            clipboard::Item::Files(_) => Operation::Files(n),
-            _ => return Ok(Err(clipboard::Error::Denied)),
-        };
+        let mut item = item;
+        let op = Operation::Write(n, Payload::from_item(&mut item).map_err(|_| Unavailable)?);
         let Answer::Revision(now, _) = self.rpc(s, op, allowed)? else {
             return Ok(Err(clipboard::Error::Conflict));
         };
@@ -666,36 +980,170 @@ impl Services for WindowsServices {
         self.uploads
             .lock()
             .map_err(|_| Unavailable)?
-            .remember(&item);
+            .remember(now, &item);
         Ok(Ok(clipboard::Revision::new(now.into()).ok_or(Unavailable)?))
+    }
+    fn expire_files(&self) {
+        if let Ok(mut uploads) = self.uploads.try_lock() {
+            uploads.expire(Instant::now());
+        }
+    }
+    fn stage_stat(&self, m: &Attachment, share: u64, entry: u64) -> Result<Option<PinnedSource>> {
+        self.controller_session(m)?;
+        let (_, policy) = self.provisioned().ok_or(Unavailable)?;
+        let selected = self
+            .uploads
+            .lock()
+            .map_err(|_| Unavailable)?
+            .stat(m, share, entry)
+            .map_err(|_| Unavailable)?;
+        let Some((relative, version)) = selected else {
+            return Ok(None);
+        };
+        let root = policy
+            .shared_folders
+            .iter()
+            .find(|f| f.id == share)
+            .ok_or(Unavailable)?;
+        files::source(root, &relative, entry, version)
+            .map(Some)
+            .map_err(|_| Unavailable)
+    }
+    fn stage_clipboard<'a>(
+        &'a self,
+        m: &'a Attachment,
+        revision: clipboard::Revision,
+    ) -> Result<FileCompletion<'a>> {
+        let session = self.controller_session(m)?;
+        let h = self.host.upgrade().ok_or(Unavailable)?;
+        let grant = credential(&h, m).ok_or(Unavailable)?;
+        let rights =
+            butterpollo_session::workstation::native::CallerGrant::control(&grant).as_status();
+        require(rights.files_read && rights.clipboard_read)?;
+        let (policy_revision, policy) = self.provisioned().ok_or(Unavailable)?;
+        let allowed = move || {
+            live(&h)
+                && credential(&h, m).as_ref() == Some(&grant)
+                && self.controller_session(m).is_ok()
+                && self.policy.lock().is_ok_and(|p| p.0 == policy_revision)
+        };
+        let op = Operation::Read(
+            revision.get().try_into().map_err(|_| Unavailable)?,
+            clipboard::Format::Files.into(),
+        );
+        let Answer::Data(data) = self.rpc(&session, op, &allowed)? else {
+            return Err(Unavailable);
+        };
+        let paths = data.into_paths().map_err(|_| Unavailable)?;
+        let offer = files::Uploads::outbound(paths, &policy, &allowed).map_err(|_| Unavailable)?;
+        Ok(Box::new(move || {
+            require(
+                allowed()
+                    && self.controller_session(m)? == session
+                    && self.revision(&session)? == revision,
+            )?;
+            self.uploads.lock().map_err(|_| Unavailable)?.outbound = Some((revision, offer));
+            Ok(())
+        }))
+    }
+    fn browse(
+        &self,
+        m: &Attachment,
+        req: &wire::FilesRequest,
+        pin: Option<PinnedSource>,
+        revision: u64,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<wire::FilesReply> {
+        self.controller_session(m)?;
+        let policy = self.provisioned().ok_or(Unavailable)?;
+        self.uploads
+            .lock()
+            .map_err(|_| Unavailable)?
+            .browse(m, req, revision, &policy, pin, allowed)
+            .map_err(|_| Unavailable)
     }
     fn file(
         &self,
         m: &Attachment,
         offer: Option<service::Offer>,
-        resume: bool,
+        kind: u8,
+        download: bool,
     ) -> Option<FileRequest> {
         let h = self.host.upgrade()?;
         if !self.valid(m) || m.role != Role::Control {
             return None;
         }
-        self.uploads.lock().ok()?.prepare(&h, m, offer, resume)
+        self.uploads
+            .lock()
+            .ok()?
+            .prepare(&h, m, offer, kind, download)
     }
     fn file_bound(&self, m: &Attachment, link: service::Link) {
         if let Ok(mut uploads) = self.uploads.lock() {
             uploads.bound(m, link)
         }
     }
-    fn committed(&self, m: &Attachment, file: std::fs::File) -> Result<()> {
+    fn downloaded(&self, m: &Attachment, link: service::Link) -> Result<()> {
+        require(
+            self.uploads
+                .lock()
+                .map_err(|_| Unavailable)?
+                .downloaded(m, link),
+        )
+    }
+    fn stage_upload<'a>(
+        &'a self,
+        m: &'a Attachment,
+        link: service::Link,
+        file: std::fs::File,
+    ) -> Result<FileCompletion<'a>> {
         let h = self.host.upgrade().ok_or(Unavailable)?;
+        let session = self.controller_session(m)?;
         let grant = credential(&h, m).ok_or(Unavailable)?;
-        self.uploads
+        let clipboard_write =
+            butterpollo_session::workstation::native::CallerGrant::control(&grant)
+                .as_status()
+                .clipboard_write;
+        let revision = self.policy.lock().map_err(|_| Unavailable)?.0;
+        let allowed = move || {
+            live(&h)
+                && grant.allows_upload()
+                && credential(&h, m).as_ref() == Some(&grant)
+                && self.controller_session(m).is_ok()
+                && self.policy.lock().is_ok_and(|p| p.0 == revision)
+        };
+        let output = self
+            .uploads
             .lock()
             .map_err(|_| Unavailable)?
-            .commit(m, file, &|| {
-                live(&h) && grant.allows_upload() && credential(&h, m).as_ref() == Some(&grant)
-            })
-            .map_err(|_| Unavailable)
+            .take_destination(m, link)
+            .map_err(|_| Unavailable)?;
+        let staged = output.stage(file, &allowed).map_err(|_| Unavailable)?;
+        Ok(Box::new(move || {
+            require(allowed() && self.controller_session(m)? == session)?;
+            let finished = self
+                .uploads
+                .lock()
+                .map_err(|_| Unavailable)?
+                .commit(m, link, staged)
+                .map_err(|_| Unavailable)?;
+            if let Some(files) = finished {
+                let authorized = || clipboard_write && allowed();
+                let data = Payload::paths(&files.paths).map_err(|_| Unavailable)?;
+                match self.rpc(
+                    &session,
+                    Operation::Write(files.revision, data),
+                    &authorized,
+                )? {
+                    Answer::Revision(now, _) if now > files.revision => files.keep(),
+                    Answer::Denied if authorized() => {
+                        tracing::info!("Work clipboard changed after file upload")
+                    }
+                    _ => return Err(Unavailable),
+                }
+            }
+            Ok(())
+        }))
     }
     fn approve_browser(&self, m: &Attachment, visit: u64) -> bool {
         if m.role != Role::Control || !self.valid(m) {
@@ -733,7 +1181,7 @@ impl Services for WindowsServices {
         }) && self.valid(m)
     }
     fn signal(
-        &self,
+        self: Arc<Self>,
         m: &Attachment,
         visit: u64,
         control: bool,
@@ -746,14 +1194,27 @@ impl Services for WindowsServices {
         let mark = epoch.load(Ordering::Acquire);
         let h = self.host.clone();
         let grant = credential(&h.upgrade().ok_or(Unavailable)?, m).ok_or(Unavailable)?;
-        let size = self
-            .snapshot(&session)?
-            .1
-            .into_iter()
-            .find(|p| p.app == self.initial)
-            .and_then(|p| p.size)
-            .filter(|(x, y)| *x > 0 && *y > 0)
-            .ok_or(Unavailable)?;
+        let app = self.windows(m, m)?.first().ok_or(Unavailable)?.id;
+        require(app != self.terminal_id)?;
+        let (topology, processes) = self.snapshot(&session)?;
+        let size = if app == self.desktop_id {
+            let d = topology.displays().first().ok_or(Unavailable)?;
+            (d.width, d.height)
+        } else {
+            processes
+                .iter()
+                .find(|p| p.app == app)
+                .and_then(|p| p.size)
+                .ok_or(Unavailable)?
+        };
+        if message["type"] == "work-attach" {
+            let mut surface = self.browser_surface.write().map_err(|_| Unavailable)?;
+            if self.browser_app.load(Ordering::Acquire) != app || surface.size != size {
+                surface.revision = surface.revision.checked_add(1).ok_or(Unavailable)?;
+                surface.size = size;
+                self.browser_app.store(app, Ordering::Release);
+            }
+        }
         let current = grant.watch_grant();
         let connected = Arc::new(AtomicBool::new(true));
         let flag = connected.clone();
@@ -773,11 +1234,17 @@ impl Services for WindowsServices {
         });
         let allowed = valid.clone();
         let worker = self.worker.clone();
-        let app = self.initial;
+        let weak = Arc::downgrade(&self);
         let input = Arc::new(move |event: Event, wheel| {
             if !control || !allowed() {
                 return false;
             }
+            let Some(provider) = weak.upgrade() else {
+                return false;
+            };
+            let Some(app) = provider.browser_target() else {
+                return false;
+            };
             let Ok(event) = event.encode() else {
                 return false;
             };
@@ -799,11 +1266,12 @@ impl Services for WindowsServices {
             .signal(
                 visit,
                 BrowserSession {
+                    access: control.then(|| BrowserAccess::new(&self, m, visit, valid.clone())),
                     member: m.clone(),
                     control,
                     current: valid,
                     input,
-                    size,
+                    surface: self.browser_surface.clone(),
                     connected,
                     release,
                 },
@@ -811,8 +1279,8 @@ impl Services for WindowsServices {
             )
             .map_err(|_| Unavailable)
     }
-    fn browser_video(&self, m: &Attachment, unit: &AccessUnit) -> bool {
-        self.valid(m) && self.browser.video(m, unit)
+    fn browser_video(&self, m: &Attachment, app: u64, unit: &AccessUnit) -> bool {
+        self.browser_target() == Some(app) && self.can_stream(m, app) && self.browser.video(m, unit)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)

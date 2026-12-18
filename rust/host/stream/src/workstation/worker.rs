@@ -7,7 +7,7 @@ use butterpollo_session::workstation::{
     child::{ChildSessions, ChildWorker},
     provider::{ProviderError, ProviderFrame, ProviderSession, ProviderStart, audio, clipboard},
     supervisor::Application,
-    transfer::service,
+    transfer::{service, storage::PinnedSource},
 };
 use rubylight_native_api::workstation as wire;
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,29 @@ pub enum Action {
 
 pub enum FileRequest {
     Begin(Box<(service::Offer, service::Target)>),
+    Direct(
+        Box<(
+            service::DirectFile,
+            butterpollo_session::workstation::transfer::DestinationId,
+            rubylight_wire::work_files::Direction,
+            service::Target,
+        )>,
+    ),
     Resume(service::Link),
+}
+
+/// Prepared outside the coordinator lock. Only the original attachment may
+/// run this completion, after the coordinator rechecks isolation and policy.
+pub type FileCompletion<'a> = Box<dyn FnOnce() -> Result<()> + 'a>;
+
+/// Validated, pre-staged presentation switch ready for infallible commit once
+/// the session coordinator approves and enforces viewer sharing rules.
+#[derive(Clone, Debug)]
+pub struct PreparedPresentation {
+    pub scope: String,
+    pub selected_id: u64,
+    pub browser_app: u64,
+    pub surface_size: Option<(u32, u32)>,
 }
 
 /// Only a trusted, locally provisioned implementation may be installed.
@@ -45,6 +67,27 @@ pub trait Services: Recovery + Send + Sync {
     /// Fence every remote sender immediately, including browser peers and
     /// game routes. This must not wait on the coordinator or close local apps.
     fn interrupt(&self);
+    fn capabilities(&self) -> wire::WorkstationCapabilities {
+        Default::default()
+    }
+    fn provisioned(
+        &self,
+    ) -> Option<(
+        u64,
+        butterpollo_session::workstation::setup::WorkstationProvisioning,
+    )> {
+        None
+    }
+    fn change_policy(
+        &self,
+        _: u64,
+        _: butterpollo_session::workstation::setup::WorkstationProvisioning,
+    ) -> Result<()> {
+        Err(ProviderError::Unavailable)
+    }
+    fn playback_available(&self) -> bool {
+        false
+    }
     fn track_socket(&self, _: std::sync::Weak<std::net::TcpStream>) -> bool {
         true
     }
@@ -58,6 +101,34 @@ pub trait Services: Recovery + Send + Sync {
         None
     }
     fn approved(&self) -> Option<Approved>;
+    /// Internal capture identifiers do not confer launch or catalog approval.
+    fn can_stream(&self, _member: &Attachment, id: u64) -> bool {
+        self.approved().is_some_and(|a| a.contains_key(&id))
+    }
+    fn presentation(&self) -> String {
+        "apps".into()
+    }
+    /// Validate and stage a presentation change without exposing new media or
+    /// mutating visible selection state. Must be followed by
+    /// [`Self::commit_presentation`] only after coordinator authorization.
+    fn prepare_presentation(
+        &self,
+        _member: &Attachment,
+        scope: &str,
+    ) -> Result<PreparedPresentation> {
+        if scope == "apps" {
+            Ok(PreparedPresentation {
+                scope: scope.into(),
+                selected_id: 0,
+                browser_app: 0,
+                surface_size: None,
+            })
+        } else {
+            Err(ProviderError::Unavailable)
+        }
+    }
+    /// Infallibly publish a presentation staged by [`Self::prepare_presentation`].
+    fn commit_presentation(&self, _prepared: PreparedPresentation) {}
     fn observe(&self, session: &ProviderSession) -> Result<IsolationEvidence>;
     fn first_frame(
         &self,
@@ -121,15 +192,53 @@ pub trait Services: Recovery + Send + Sync {
     ) -> Result<std::result::Result<clipboard::Revision, clipboard::Error>> {
         Ok(Err(clipboard::Error::Denied))
     }
+    fn expire_files(&self) {}
+    fn stage_stat(
+        &self,
+        _member: &Attachment,
+        _share: u64,
+        _entry: u64,
+    ) -> Result<Option<PinnedSource>> {
+        Ok(None)
+    }
+    fn stage_clipboard<'a>(
+        &'a self,
+        _member: &'a Attachment,
+        _revision: clipboard::Revision,
+    ) -> Result<FileCompletion<'a>> {
+        Ok(Box::new(|| Ok(())))
+    }
+    fn browse(
+        &self,
+        _member: &Attachment,
+        _request: &wire::FilesRequest,
+        _pin: Option<PinnedSource>,
+        _revision: u64,
+        _allowed: &dyn Fn() -> bool,
+    ) -> Result<wire::FilesReply> {
+        Err(ProviderError::Unavailable)
+    }
     fn file(
         &self,
         _member: &Attachment,
         _offer: Option<service::Offer>,
-        _resume: bool,
+        _kind: u8,
+        _download: bool,
     ) -> Option<FileRequest> {
         None
     }
     fn file_bound(&self, _member: &Attachment, _link: service::Link) {}
+    fn downloaded(&self, _member: &Attachment, _link: service::Link) -> Result<()> {
+        Ok(())
+    }
+    fn stage_upload<'a>(
+        &'a self,
+        member: &'a Attachment,
+        _link: service::Link,
+        file: std::fs::File,
+    ) -> Result<FileCompletion<'a>> {
+        Ok(Box::new(move || self.committed(member, file)))
+    }
     fn committed(&self, _member: &Attachment, _file: std::fs::File) -> Result<()> {
         Err(ProviderError::Unavailable)
     }
@@ -140,6 +249,7 @@ pub trait Services: Recovery + Send + Sync {
     fn browser_video(
         &self,
         _member: &Attachment,
+        _app: u64,
         _picture: &butterpollo_session::workstation::presentation::bridge::AccessUnit,
     ) -> bool {
         false
@@ -154,7 +264,7 @@ pub trait Services: Recovery + Send + Sync {
         false
     }
     fn signal(
-        &self,
+        self: Arc<Self>,
         _member: &Attachment,
         _visit: u64,
         _control: bool,

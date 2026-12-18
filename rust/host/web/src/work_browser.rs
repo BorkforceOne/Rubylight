@@ -38,7 +38,10 @@ pub(super) fn routes() -> Router<Shared> {
 fn denied() -> Response {
     error(StatusCode::FORBIDDEN, "Workstation authorization required.")
 }
-async fn boundary(request: Request, next: Next) -> Response {
+async fn boundary(mut request: Request, next: Next) -> Response {
+    // Browsers send the Console's host cookies to every port. Work uses
+    // only its own single-use grants, even on a same-host navigation.
+    request.headers_mut().remove(header::COOKIE);
     let Some(c) = request.extensions().get::<Connection>() else {
         return denied();
     };
@@ -47,7 +50,6 @@ async fn boundary(request: Request, next: Next) -> Response {
         || c.second_screen
         || request.uri().query().is_some()
         || headers.contains_key(header::AUTHORIZATION)
-        || headers.contains_key(header::COOKIE)
     {
         return denied();
     }

@@ -1,4 +1,4 @@
-//! Worker-side selection of the one unambiguous visible top-level main window
+//! Worker-side selection of visible top-level main windows
 //! of a pinned approved process on the verified child thread desktop.
 //!
 //! Selection is read-only and worker-local: it enumerates only the verified
@@ -65,6 +65,7 @@ struct ApplicationScan {
     expected_pid: u32,
     seen: usize,
     candidate: Option<usize>,
+    collect: Option<Vec<usize>>,
     ambiguous: bool,
     failure: Option<&'static str>,
 }
@@ -75,6 +76,7 @@ impl ApplicationScan {
             expected_pid,
             seen: 0,
             candidate: None,
+            collect: None,
             ambiguous: false,
             failure: None,
         }
@@ -98,6 +100,10 @@ impl ApplicationScan {
         match classify_window(&window, self.expected_pid) {
             Ok(WindowDecision::Skip) => true,
             Ok(WindowDecision::Candidate) => {
+                if let Some(handles) = &mut self.collect {
+                    handles.push(window.handle);
+                    return true;
+                }
                 if self.candidate.is_some() {
                     self.ambiguous = true;
                     false
@@ -126,6 +132,31 @@ impl ApplicationScan {
 }
 
 impl WorkerIdentity {
+    /// Pin each independently visible root of the exact approved process.
+    /// Two complete enumerations must agree, even if Z-order changed.
+    pub fn application_windows(&self, process: &BoundProcess) -> Result<Vec<BoundWindow>> {
+        self.require_supervised_child()?;
+        validate_application_identity(&self.evidence, &process.evidence)?;
+        self.recheck_process(process)?;
+        let name = application_desktop(&self.evidence)?;
+        let before = observe_thread_desktop(name)?;
+        let first = application_handles(&before, name, process.pid())?;
+        let mut result = Vec::with_capacity(first.len());
+        for &handle in &first {
+            let pin = self.bind_window(process, handle)?;
+            pin.require_main_window()?;
+            result.push(pin);
+        }
+        let after = observe_thread_desktop(name)?;
+        validate_thread_desktop_steady(&before, &after, name)?;
+        ensure!(first == application_handles(&after, name, process.pid())?);
+        self.recheck_process(process)?;
+        for pin in &result {
+            pin.recheck_worker(self)?;
+        }
+        Ok(result)
+    }
+
     /// Select the one unambiguous visible top-level application window of a
     /// pinned approved process on this worker's verified thread desktop.
     ///
@@ -286,6 +317,23 @@ fn enumerate_application_window(
     expected_desktop: &str,
     expected_pid: u32,
 ) -> Result<usize> {
+    let scan = scan_application(desktop, expected_desktop, expected_pid, false)?;
+    scan.finish().map_err(anyhow::Error::msg)
+}
+fn application_handles(desktop: &ThreadDesktopGuard, name: &str, pid: u32) -> Result<Vec<usize>> {
+    let mut handles = scan_application(desktop, name, pid, true)?
+        .collect
+        .context("missing windows")?;
+    handles.sort_unstable();
+    ensure!(!handles.windows(2).any(|p| p[0] == p[1]));
+    Ok(handles)
+}
+fn scan_application(
+    desktop: &ThreadDesktopGuard,
+    expected_desktop: &str,
+    expected_pid: u32,
+    multi: bool,
+) -> Result<ApplicationScan> {
     validate_thread_desktop_guard(desktop, expected_desktop)?;
     ensure!(
         valid_process_pid(expected_pid),
@@ -293,6 +341,9 @@ fn enumerate_application_window(
     );
     let hdesk = HDESK(desktop.handle as *mut c_void);
     let mut scan = ApplicationScan::new(expected_pid);
+    if multi {
+        scan.collect = Some(vec![]);
+    }
     // SAFETY: `hdesk` is the validated borrowed thread-desktop handle, the
     // enumeration is synchronous, and `scan` outlives the callback call. The
     // callback catches panics and only reads window metadata.
@@ -310,10 +361,7 @@ fn enumerate_application_window(
         anyhow::bail!("workstation application has multiple visible windows");
     }
     result.context("cannot enumerate workstation desktop windows")?;
-    match scan.finish() {
-        Ok(handle) => Ok(handle),
-        Err(error) => anyhow::bail!("{error}"),
-    }
+    Ok(scan)
 }
 
 unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM) -> BOOL {

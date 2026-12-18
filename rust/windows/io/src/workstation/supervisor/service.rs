@@ -1,7 +1,9 @@
 //! Authenticated worker-only service and emergency pipes. No client can
 //! choose an OS handle, desktop, path, executable, or capture target.
+pub mod bulk;
 use super::*;
 use anyhow::bail;
+use bulk::{Kind, Payload};
 use butterpollo_session::workstation::{
     ClipboardBoundary, DeviceBoundary, InputBoundary, IsolationEvidence, MediaBoundary,
     SessionEvidence, provider::ProviderSession,
@@ -16,6 +18,7 @@ use std::time::Duration;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Setup {
+    pub video: Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
     pub playback: bool,
     pub display: Option<(String, String, [u8; 16])>,
     pub pipes: Option<(String, String)>,
@@ -29,13 +32,21 @@ pub enum Operation {
         desired: Vec<u8>,
     },
     First,
+    Desktop {
+        app: u64,
+        generation: u64,
+    },
+    Terminal {
+        app: u64,
+        generation: u64,
+    },
     Restart {
         generation: u64,
     },
     Clipboard,
-    Read(u32),
-    Write(u32, String),
-    Files(u32),
+    ClearClipboard,
+    Read(u32, Kind),
+    Write(u32, Payload),
     Playback(u64),
     StopPlayback(u64),
     Close {
@@ -62,6 +73,7 @@ pub struct Process {
     pub pid: u32,
     pub created: u64,
     pub size: Option<(u32, u32)>,
+    pub additional: Vec<u64>,
 }
 #[derive(Serialize, Deserialize)]
 pub enum Answer {
@@ -74,8 +86,8 @@ pub enum Answer {
         processes: Vec<Process>,
     },
     Frame(u64),
-    Revision(u32, bool),
-    Text(String),
+    Revision(u32, Option<Kind>),
+    Data(Payload),
     Audio(Vec<i16>),
     Done,
     Denied,
@@ -126,6 +138,7 @@ struct Client {
 pub struct WorkerLink(
     Arc<Mutex<Option<Arc<Client>>>>,
     Arc<Mutex<Option<Arc<Owner>>>>,
+    pub(super) Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -134,6 +147,13 @@ struct Owner {
     pipe: Mutex<WorkstationMedia>,
 }
 impl WorkerLink {
+    pub fn with_video(
+        mut self,
+        video: butterpollo_media_policy::workstation::app_video::AppVideo,
+    ) -> Self {
+        self.2 = Some(video);
+        self
+    }
     pub(super) fn display_owner(
         &self,
         owner: &Helper,
@@ -176,7 +196,7 @@ impl WorkerLink {
         &self,
         session: &ProviderSession,
         sequence: u64,
-        size: (u32, u32, u16),
+        size: (u32, u32, u16, u32),
         allowed: &dyn Fn() -> bool,
     ) -> Result<bool> {
         let active = self
@@ -191,13 +211,13 @@ impl WorkerLink {
             .map_err(|_| anyhow::anyhow!("display link unavailable"))?;
         let generation = session.generation;
         ensure!(generation == owner.generation && allowed());
-        let (width, height, scale) = size;
+        let (width, height, scale, rotation) = size;
         write(
             &pipe,
             &Envelope {
                 generation,
                 sequence,
-                body: (session.identity.session_id, width, height, scale),
+                body: (session.identity.session_id, width, height, scale, rotation),
             },
         )?;
         let reply: Envelope<bool> = read(&pipe, Instant::now() + Duration::from_secs(2))?;
@@ -294,7 +314,14 @@ impl WorkerLink {
             let [d] = layout.displays() else {
                 bail!("one child display required")
             };
-            Some((d.width, d.height, d.scale_pct))
+            use butterpollo_session::workstation::presentation::feed::video::Orientation;
+            let rotation = match d.orientation {
+                Orientation::Landscape => 0,
+                Orientation::Portrait => 90,
+                Orientation::LandscapeFlipped => 180,
+                Orientation::PortraitFlipped => 270,
+            };
+            Some((d.width, d.height, d.scale_pct, rotation))
         } else {
             None
         };
@@ -309,13 +336,16 @@ impl WorkerLink {
                 &Envelope {
                     generation,
                     sequence: seq,
-                    body: op,
+                    body: &op,
                 },
             )?;
             let until = Instant::now() + Duration::from_secs(12);
+            if let Operation::Write(_, data) = &op {
+                data.send(&p.pipe, until)?;
+            }
             let mut asked = 0;
             loop {
-                let r: Envelope<Answer> = read(&p.pipe, until)?;
+                let mut r: Envelope<Answer> = read(&p.pipe, until)?;
                 ensure!(r.sequence == seq && generation == r.generation);
                 if matches!(r.body, Answer::Authorize) {
                     ensure!(asked < limit);
@@ -334,6 +364,9 @@ impl WorkerLink {
                         },
                     )?;
                     continue;
+                }
+                if let Answer::Data(data) = &mut r.body {
+                    data.receive(&p.pipe, until)?;
                 }
                 c.pin.recheck()?;
                 ensure!(!c.lost.load(Ordering::Acquire));
