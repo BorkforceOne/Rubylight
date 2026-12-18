@@ -10,6 +10,8 @@ export interface WorkstationRepairAction {
   summary: string;
   requires_elevation?: boolean;
   requires_restart?: boolean;
+  requires_sign_out?: boolean;
+  automated?: boolean;
 }
 
 export interface WorkstationCheck {
@@ -232,8 +234,69 @@ export interface WorkstationAccess {
   emergency?: 'disconnecting' | 'approval_required';
 }
 
+export type WorkstationSetupState =
+  | 'unconfigured'
+  | 'checking'
+  | 'starting'
+  | 'repairing'
+  | 'ready'
+  | 'blocked'
+  | 'needs_restart'
+  | 'needs_sign_out';
+
+export type WorkstationPresentationDefault = 'apps' | 'desktop';
+
+export interface WorkstationApprovedApp {
+  id: number;
+  name: string;
+  path: string;
+  /** Present when the host returned a u64 ID exceeding Number.MAX_SAFE_INTEGER (H12). */
+  unsafe_id?: string;
+}
+
+export interface WorkstationSharedFolder {
+  id: number;
+  name: string;
+  path: string;
+  read_only: boolean;
+  /** Present when the host returned a u64 ID exceeding Number.MAX_SAFE_INTEGER (H12). */
+  unsafe_id?: string;
+}
+
+export interface WorkstationProvisioning {
+  enabled: boolean;
+  port: number;
+  playback: boolean;
+  microphone: boolean;
+  presentation_default: WorkstationPresentationDefault;
+  applications: WorkstationApprovedApp[];
+  shared_folders: WorkstationSharedFolder[];
+  /** True when any host-returned application or shared folder ID exceeded 53-bit JS precision. */
+  has_unsafe_ids?: boolean;
+}
+
+export interface HostPortReservations {
+  basePort: number;
+  spanStart: number;
+  spanEnd: number;
+  extraPorts: number[];
+}
+
+export interface ManualRepairGuidance {
+  note: string;
+  actionLabel: string;
+  opensSetup: boolean;
+}
+
 export interface WorkstationCapabilities {
   security_key: boolean;
+  wheel_input: boolean;
+  pen_input: boolean;
+  clipboard_image: boolean;
+  files_download: boolean;
+  multi_app: boolean;
+  microphone: boolean;
+  desktop_presentation: boolean;
 }
 
 export interface WorkstationStatus {
@@ -242,6 +305,13 @@ export interface WorkstationStatus {
   checks: WorkstationCheck[];
   access: WorkstationAccess;
   capabilities?: WorkstationCapabilities;
+  provisioning?: WorkstationProvisioning;
+  /** Optional optimistic concurrency revision returned by hosts supporting provisioning revision checks (H12). */
+  provisioning_revision?: number;
+  /** Effective host port reservations derived from host config (M1). */
+  port_reservations?: HostPortReservations;
+  setup_state?: WorkstationSetupState;
+  setup_message?: string;
   profile_capabilities?: WorkstationProfileCapabilities;
   session?: WorkstationSession | null;
   processes?: WorkstationProcess[];
@@ -253,6 +323,23 @@ export interface WorkstationStatus {
 export interface WorkstationActionReply {
   status?: WorkstationStatus;
   access?: WorkstationAccess;
+  message?: string;
+  requires_sign_out?: boolean;
+  requires_restart?: boolean;
+}
+
+export interface ProvisioningValidation {
+  valid: boolean;
+  port?: string;
+  microphone?: string;
+  presentation?: string;
+  policySize?: string;
+  unsafeIds?: string;
+  applicationsBanner?: string;
+  applicationErrors: Record<number, { name?: string; path?: string }>;
+  sharedFoldersBanner?: string;
+  sharedFolderErrors: Record<number, { name?: string; path?: string }>;
+  summary: string[];
 }
 
 export type WorkstationsCall = <T>(
@@ -612,6 +699,58 @@ export const PERIPHERAL_CLASS_LABELS: Readonly<Record<WorkstationPeripheralClass
   tablet: 'Drawing tablet',
   security_key: 'Security key',
 };
+
+export const DEFAULT_WORK_PORT = 55421;
+export const DEFAULT_HOST_BASE_PORT = 47989;
+export const HOST_PORT_SPAN_START = 47984;
+export const HOST_PORT_SPAN_END = 48010;
+export const RDP_DEFAULT_PORT = 3389;
+export const MAX_WORKSTATION_POLICY_BYTES = 64 * 1024;
+export const MAX_WORKSTATION_APPLICATIONS = 32;
+export const MAX_WORKSTATION_SHARED_FOLDERS = 32;
+export const MAX_WORKSTATION_NAME_BYTES = 128;
+export const MAX_WORKSTATION_SEGMENT_BYTES = 255;
+export const MAX_WORKSTATION_PATH_BYTES = 1024;
+
+export const DEFAULT_HOST_PORT_RESERVATIONS: Readonly<HostPortReservations> = Object.freeze({
+  basePort: DEFAULT_HOST_BASE_PORT,
+  spanStart: HOST_PORT_SPAN_START,
+  spanEnd: HOST_PORT_SPAN_END,
+  extraPorts: [RDP_DEFAULT_PORT],
+});
+
+export const DEFAULT_WORKSTATION_CAPABILITIES: Readonly<WorkstationCapabilities> = Object.freeze({
+  security_key: false,
+  wheel_input: false,
+  pen_input: false,
+  clipboard_image: false,
+  files_download: false,
+  multi_app: false,
+  microphone: false,
+  desktop_presentation: false,
+});
+
+export const DEFAULT_WORKSTATION_PROVISIONING: Readonly<WorkstationProvisioning> = Object.freeze({
+  enabled: false,
+  port: DEFAULT_WORK_PORT,
+  playback: false,
+  microphone: false,
+  presentation_default: 'apps',
+  applications: [],
+  shared_folders: [],
+});
+
+const VALID_SETUP_STATES = new Set<string>([
+  'unconfigured',
+  'checking',
+  'starting',
+  'repairing',
+  'ready',
+  'blocked',
+  'needs_restart',
+  'needs_sign_out',
+]);
+const VALID_PRESENTATION_DEFAULTS = new Set<string>(['apps', 'desktop']);
 
 const VALID_PROFILES = new Set<string>(PROFILE_OPTIONS.map((option) => option.id));
 const VALID_CHECK_STATES = new Set<string>(['pass', 'blocked', 'unknown', 'pending']);
@@ -1125,13 +1264,938 @@ function normalizeRepairAction(raw: unknown): WorkstationRepairAction | undefine
   if (typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.label !== 'string' || !entry.label.trim()) {
     return undefined;
   }
-  return {
+  const repair: WorkstationRepairAction = {
     id: entry.id.trim(),
     label: neutral(entry.label.trim()),
     summary: neutral(typeof entry.summary === 'string' ? entry.summary.trim() : ''),
     requires_elevation: entry.requires_elevation === true,
     requires_restart: entry.requires_restart === true,
+    ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
+    ...(typeof entry.automated === 'boolean' ? { automated: entry.automated } : {}),
   };
+  return repair;
+}
+
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
+}
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
+}
+
+const WINDOWS_RESERVED_NAMES = new Set([
+  'CON', 'PRN', 'AUX', 'NUL', 'CLOCK$', 'CONIN$', 'CONOUT$',
+]);
+
+function isWindowsReservedName(segment: string): boolean {
+  const stem = (segment.split('.')[0] ?? segment).replace(/ +$/, '').toUpperCase();
+  if (WINDOWS_RESERVED_NAMES.has(stem)) return true;
+  if (stem.startsWith('COM') || stem.startsWith('LPT')) {
+    const suffix = stem.slice(3);
+    return /^[0-9¹²³]$/.test(suffix);
+  }
+  return false;
+}
+
+function isSafePathSegment(segment: string): boolean {
+  if (
+    segment.length === 0 ||
+    utf8ByteLength(segment) > MAX_WORKSTATION_SEGMENT_BYTES ||
+    segment === '.' ||
+    segment === '..' ||
+    segment.endsWith('.') ||
+    segment.endsWith(' ') ||
+    /[\/\\:"<>|?*]/.test(segment) ||
+    hasControlChar(segment)
+  ) {
+    return false;
+  }
+  return !isWindowsReservedName(segment);
+}
+
+/** ASCII-only lowercase conversion matching Rust `str::to_ascii_lowercase` (`setup.rs`). */
+export function toAsciiLowerCase(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 32) : value[i]!;
+  }
+  return out;
+}
+
+/** Parse a strict base-10 non-negative integer port (`0..=65535`), rejecting trailing chars or decimals. */
+export function parseStrictPort(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 65535) return null;
+  return parsed;
+}
+
+/** True when `raw` looks like a bare Windows drive root such as `C:\` or `D:`. */
+export function isDriveRootPath(raw: string): boolean {
+  const trimmed = raw.trim();
+  return /^[A-Za-z]:\\?$/.test(trimmed);
+}
+
+/** Build effective host port reservations from host status fields, matching `startup.rs::host_reserved_ports`. */
+export function resolveHostPortReservations(raw?: Record<string, unknown> | null): HostPortReservations {
+  let basePort = DEFAULT_HOST_BASE_PORT;
+  let spanStart = HOST_PORT_SPAN_START;
+  let spanEnd = HOST_PORT_SPAN_END;
+  const extras = new Set<number>([RDP_DEFAULT_PORT]);
+
+  const addValidPort = (val: unknown) => {
+    if (typeof val === 'number' && Number.isSafeInteger(val) && val > 0 && val <= 65535) {
+      extras.add(val);
+    }
+  };
+
+  if (raw) {
+    const baseCandidate = raw.host_base_port ?? raw.host_port ?? raw.port_base;
+    if (typeof baseCandidate === 'number' && Number.isSafeInteger(baseCandidate) && baseCandidate > 0 && baseCandidate <= 65535) {
+      basePort = baseCandidate;
+      spanStart = Math.max(1, basePort - 5);
+      spanEnd = Math.min(65535, basePort + 21);
+    }
+    const startCandidate = raw.host_port_span_start ?? raw.reserved_port_start;
+    const endCandidate = raw.host_port_span_end ?? raw.reserved_port_end;
+    if (
+      typeof startCandidate === 'number' &&
+      Number.isSafeInteger(startCandidate) &&
+      startCandidate > 0 &&
+      typeof endCandidate === 'number' &&
+      Number.isSafeInteger(endCandidate) &&
+      endCandidate >= startCandidate &&
+      endCandidate <= 65535
+    ) {
+      spanStart = startCandidate;
+      spanEnd = endCandidate;
+    }
+    addValidPort(raw.rdp_port);
+    addValidPort(raw.dsu_server_port);
+    addValidPort(raw.webrtc_port);
+    addValidPort(raw.webrtc_media_port);
+    const listCandidate = raw.reserved_ports ?? raw.host_ports;
+    if (Array.isArray(listCandidate)) {
+      for (const entry of listCandidate.slice(0, 128)) {
+        addValidPort(entry);
+      }
+    }
+    if (raw.port_reservations && typeof raw.port_reservations === 'object' && !Array.isArray(raw.port_reservations)) {
+      const pr = raw.port_reservations as Record<string, unknown>;
+      const prBase = pr.basePort ?? pr.base_port ?? pr.host_base_port;
+      if (typeof prBase === 'number' && Number.isSafeInteger(prBase) && prBase > 0 && prBase <= 65535) {
+        basePort = prBase;
+        spanStart = Math.max(1, basePort - 5);
+        spanEnd = Math.min(65535, basePort + 21);
+      }
+      const prStart = pr.spanStart ?? pr.span_start;
+      const prEnd = pr.spanEnd ?? pr.span_end;
+      if (
+        typeof prStart === 'number' &&
+        Number.isSafeInteger(prStart) &&
+        prStart > 0 &&
+        typeof prEnd === 'number' &&
+        Number.isSafeInteger(prEnd) &&
+        prEnd >= prStart &&
+        prEnd <= 65535
+      ) {
+        spanStart = prStart;
+        spanEnd = prEnd;
+      }
+      const prExtras = pr.extraPorts ?? pr.extra_ports ?? pr.reserved_ports;
+      if (Array.isArray(prExtras)) {
+        for (const entry of prExtras.slice(0, 128)) addValidPort(entry);
+      }
+    }
+  }
+
+  return {
+    basePort,
+    spanStart,
+    spanEnd,
+    extraPorts: Array.from(extras)
+      .filter((port) => port < spanStart || port > spanEnd)
+      .sort((a, b) => a - b),
+  };
+}
+
+export function formatReservedPortsHint(
+  reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
+): string {
+  const otherExtras = reservations.extraPorts.filter((p) => p !== RDP_DEFAULT_PORT);
+  const hasRdp =
+    reservations.extraPorts.includes(RDP_DEFAULT_PORT) ||
+    (RDP_DEFAULT_PORT >= reservations.spanStart && RDP_DEFAULT_PORT <= reservations.spanEnd);
+  const parts = [`ports ${reservations.spanStart}–${reservations.spanEnd}`];
+  if (hasRdp) parts.push(`Windows RDP (${RDP_DEFAULT_PORT})`);
+  if (otherExtras.length > 0) parts.push(`reserved host ports (${otherExtras.join(', ')})`);
+  if (parts.length === 1) return `Avoid ${parts[0]}.`;
+  if (parts.length === 2) return `Avoid ${parts[0]} and ${parts[1]}.`;
+  return `Avoid ${parts[0]}, ${parts[1]}, and ${parts[2]}.`;
+}
+
+/** True when `port` collides with Rubylight's host/game-streaming or Windows RDP port reservations. */
+export function isHostReservedPort(
+  port: number,
+  reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
+): boolean {
+  if (!Number.isInteger(port) || port <= 0) return false;
+  if (port >= reservations.spanStart && port <= reservations.spanEnd) return true;
+  return reservations.extraPorts.includes(port);
+}
+
+export function formatHostPortConflict(
+  port: number,
+  reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
+): string {
+  if (port === RDP_DEFAULT_PORT) {
+    return `Port ${port} is reserved by Windows Remote Desktop (RDP). Choose another port such as ${DEFAULT_WORK_PORT}.`;
+  }
+  if (port >= reservations.spanStart && port <= reservations.spanEnd) {
+    return `Port ${port} collides with Rubylight’s game streaming ports (${reservations.spanStart}–${reservations.spanEnd}). Choose another port such as ${DEFAULT_WORK_PORT}.`;
+  }
+  return `Port ${port} is already reserved by another Rubylight host service. Choose another port such as ${DEFAULT_WORK_PORT}.`;
+}
+
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const UNSAFE_U64_PREFIX = '__unsafe_u64__:';
+
+/**
+ * Parse raw JSON text from `/api/workstations`, tagging any `"id"` integer literal larger than
+ * `Number.MAX_SAFE_INTEGER` before `JSON.parse` rounds it (H12).
+ */
+export function parseWorkstationsJson(text: string): unknown {
+  if (!text) return undefined;
+  let out = '';
+  let i = 0;
+  const len = text.length;
+  let expectingValueAfterId = false;
+
+  while (i < len) {
+    const ch = text[i]!;
+    if (ch === '"') {
+      const start = i;
+      i += 1;
+      while (i < len) {
+        const c = text[i]!;
+        if (c === '\\') {
+          i += 2;
+        } else if (c === '"') {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      const token = text.slice(start, i);
+      out += token;
+      // Check if this string is the property key `"id":`
+      let look = i;
+      while (look < len && (text[look] === ' ' || text[look] === '\t' || text[look] === '\r' || text[look] === '\n')) {
+        look += 1;
+      }
+      expectingValueAfterId = token === '"id"' && text[look] === ':';
+      continue;
+    }
+
+    if (expectingValueAfterId && ch >= '0' && ch <= '9') {
+      const start = i;
+      while (i < len && text[i]! >= '0' && text[i]! <= '9') i += 1;
+      const numText = text.slice(start, i);
+      const nextChar = text[i];
+      const isPlainInteger = nextChar !== '.' && nextChar !== 'e' && nextChar !== 'E';
+      if (isPlainInteger && numText.length >= 16) {
+        try {
+          if (BigInt(numText) > MAX_SAFE_BIGINT) {
+            out += `"${UNSAFE_U64_PREFIX}${numText}"`;
+            expectingValueAfterId = false;
+            continue;
+          }
+        } catch {
+          // Fall through to raw number.
+        }
+      }
+      out += numText;
+      expectingValueAfterId = false;
+      continue;
+    }
+
+    if (expectingValueAfterId && ch !== ':' && ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') {
+      expectingValueAfterId = false;
+    }
+    out += ch;
+    i += 1;
+  }
+
+  return JSON.parse(out);
+}
+
+function parseProvisioningItemId(raw: unknown): { id: number; unsafeId?: string } | null {
+  if (typeof raw === 'string') {
+    const stripped = raw.startsWith(UNSAFE_U64_PREFIX) ? raw.slice(UNSAFE_U64_PREFIX.length) : raw.trim();
+    if (/^\d+$/.test(stripped)) {
+      try {
+        const big = BigInt(stripped);
+        if (big <= 0n) return null;
+        if (big > MAX_SAFE_BIGINT) return { id: 0, unsafeId: stripped };
+        return { id: Number(big) };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    if (Number.isSafeInteger(raw)) return { id: raw };
+    if (raw > Number.MAX_SAFE_INTEGER) return { id: 0, unsafeId: String(raw) };
+  }
+  return null;
+}
+
+/**
+ * Validate a local canonical Windows drive path (`X:\<subdir>...`) matching
+ * `rust/core/session/src/workstation/setup.rs::validate_windows_drive_path`.
+ */
+export function validateWindowsDrivePath(
+  raw: string,
+  requireExe: boolean,
+): { ok: true } | { ok: false; reason: string } {
+  if (!raw) {
+    return {
+      ok: false,
+      reason: requireExe ? 'Enter a local Windows .exe path.' : 'Enter a local Windows folder path.',
+    };
+  }
+  if (utf8ByteLength(raw) > MAX_WORKSTATION_PATH_BYTES || raw.length > MAX_WORKSTATION_PATH_BYTES) {
+    return { ok: false, reason: `Path must be at most ${MAX_WORKSTATION_PATH_BYTES} characters.` };
+  }
+  if (raw.includes('\0')) {
+    return { ok: false, reason: 'Path contains an invalid character.' };
+  }
+  if (raw.startsWith('\\\\')) {
+    return { ok: false, reason: 'Network (UNC) and device paths are not allowed. Choose a local drive path.' };
+  }
+  if (raw.includes('/')) {
+    return { ok: false, reason: 'Use Windows backslashes (\\) instead of forward slashes (/).' };
+  }
+  if (isDriveRootPath(raw)) {
+    return {
+      ok: false,
+      reason: requireExe
+        ? 'Enter a full path to an .exe file, not a drive root.'
+        : 'Drive roots like C:\\ are blocked for safety. Pick a specific folder.',
+    };
+  }
+  if (raw.length < 4 || !/^[A-Za-z]:\\/.test(raw)) {
+    return {
+      ok: false,
+      reason: requireExe
+        ? 'Use an absolute local Windows path such as C:\\Program Files\\App\\app.exe.'
+        : 'Use an absolute local Windows folder path such as C:\\Users\\Name\\Work.',
+    };
+  }
+  const components = raw.slice(3).split('\\');
+  if (components.length === 0) {
+    return { ok: false, reason: 'Pick a specific subfolder on a local drive.' };
+  }
+  for (const segment of components) {
+    if (!isSafePathSegment(segment)) {
+      return { ok: false, reason: 'Path contains an empty, relative (..), or invalid Windows folder or file name.' };
+    }
+  }
+  if (requireExe) {
+    const filename = components[components.length - 1] ?? '';
+    const dot = filename.lastIndexOf('.');
+    const stem = dot >= 0 ? filename.slice(0, dot) : '';
+    const ext = dot >= 0 ? filename.slice(dot + 1) : '';
+    if (!stem.trim() || ext.toLowerCase() !== 'exe') {
+      return { ok: false, reason: 'Application path must point to a local Windows .exe executable.' };
+    }
+  }
+  return { ok: true };
+}
+
+/** Derive a friendly display name from an executable path (e.g. `C:\...\Code.exe` -> `Code`). */
+export function inferExeDisplayName(path: string): string {
+  const trimmed = path.trim();
+  const base = trimmed.split(/[\\/]/).pop() ?? '';
+  const withoutExt = base.replace(/\.exe$/i, '').trim();
+  return (withoutExt || base).slice(0, MAX_WORKSTATION_NAME_BYTES);
+}
+
+/** Derive a friendly folder name from a Windows path (e.g. `C:\Users\Alex\Work` -> `Work`). */
+export function inferFolderDisplayName(path: string): string {
+  const cleaned = path.trim().replace(/[\\/]+$/, '');
+  const base = cleaned.split(/[\\/]/).pop() ?? '';
+  return base.replace(/[\/\\:]/g, '').trim().slice(0, MAX_WORKSTATION_NAME_BYTES);
+}
+
+/** Extract a valid local Windows `.exe` path from a Rubylight Games/Apps `cmd` string, if present. */
+export function extractLibraryExecutable(cmd?: string | null): string | null {
+  if (typeof cmd !== 'string') return null;
+  const trimmed = cmd.trim();
+  if (!trimmed) return null;
+  let candidate = '';
+  if (trimmed.startsWith('"')) {
+    const endQuote = trimmed.indexOf('"', 1);
+    if (endQuote <= 1) return null;
+    candidate = trimmed.slice(1, endQuote).trim();
+  } else {
+    const exeMatch = trimmed.match(/^([A-Za-z]:\\[^"]*?\.exe)(?:\s|$)/i);
+    candidate = exeMatch?.[1] ?? trimmed;
+  }
+  return validateWindowsDrivePath(candidate, true).ok ? candidate : null;
+}
+
+export function normalizeCapabilities(raw: unknown): WorkstationCapabilities | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entry = raw as Record<string, unknown>;
+  return {
+    security_key: entry.security_key === true,
+    wheel_input: entry.wheel_input === true,
+    pen_input: entry.pen_input === true,
+    clipboard_image: entry.clipboard_image === true,
+    files_download: entry.files_download === true,
+    multi_app: entry.multi_app === true,
+    microphone: entry.microphone === true,
+    desktop_presentation: entry.desktop_presentation === true,
+  };
+}
+
+export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entry = raw as Record<string, unknown>;
+  const port =
+    typeof entry.port === 'number' && Number.isSafeInteger(entry.port) && entry.port >= 0 && entry.port <= 65535
+      ? entry.port
+      : DEFAULT_WORK_PORT;
+  const presentation_default: WorkstationPresentationDefault =
+    typeof entry.presentation_default === 'string' && VALID_PRESENTATION_DEFAULTS.has(entry.presentation_default)
+      ? (entry.presentation_default as WorkstationPresentationDefault)
+      : 'apps';
+
+  const applications: WorkstationApprovedApp[] = [];
+  let hasUnsafeIds = false;
+  let unsafeSeq = 0;
+  if (Array.isArray(entry.applications)) {
+    const seenIds = new Set<number>();
+    const seenUnsafeIds = new Set<string>();
+    for (const item of entry.applications.slice(0, MAX_WORKSTATION_APPLICATIONS)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const app = item as Record<string, unknown>;
+      const parsedId = parseProvisioningItemId(app.unsafe_id ?? app.id);
+      const path = typeof app.path === 'string' ? app.path.trim() : '';
+      if (!parsedId || !path) continue;
+      let id = parsedId.id;
+      if (parsedId.unsafeId) {
+        if (seenUnsafeIds.has(parsedId.unsafeId)) continue;
+        seenUnsafeIds.add(parsedId.unsafeId);
+        hasUnsafeIds = true;
+        id = -(++unsafeSeq);
+      } else {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      const name = typeof app.name === 'string' && app.name.trim() ? neutral(app.name.trim()) : inferExeDisplayName(path);
+      applications.push({
+        id,
+        name,
+        path,
+        ...(parsedId.unsafeId ? { unsafe_id: parsedId.unsafeId } : {}),
+      });
+    }
+  }
+
+  const shared_folders: WorkstationSharedFolder[] = [];
+  if (Array.isArray(entry.shared_folders)) {
+    const seenIds = new Set<number>();
+    const seenUnsafeIds = new Set<string>();
+    for (const item of entry.shared_folders.slice(0, MAX_WORKSTATION_SHARED_FOLDERS)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const folder = item as Record<string, unknown>;
+      const parsedId = parseProvisioningItemId(folder.unsafe_id ?? folder.id);
+      const path = typeof folder.path === 'string' ? folder.path.trim() : '';
+      if (!parsedId || !path) continue;
+      let id = parsedId.id;
+      if (parsedId.unsafeId) {
+        if (seenUnsafeIds.has(parsedId.unsafeId)) continue;
+        seenUnsafeIds.add(parsedId.unsafeId);
+        hasUnsafeIds = true;
+        id = -(++unsafeSeq);
+      } else {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      const name =
+        typeof folder.name === 'string' && folder.name.trim()
+          ? neutral(folder.name.trim())
+          : inferFolderDisplayName(path);
+      shared_folders.push({
+        id,
+        name,
+        path,
+        read_only: folder.read_only === true,
+        ...(parsedId.unsafeId ? { unsafe_id: parsedId.unsafeId } : {}),
+      });
+    }
+  }
+
+  return {
+    enabled: entry.enabled === true,
+    port,
+    playback: entry.playback === true,
+    microphone: entry.microphone === true,
+    presentation_default,
+    applications,
+    shared_folders,
+    ...(hasUnsafeIds || entry.has_unsafe_ids === true ? { has_unsafe_ids: true } : {}),
+  };
+}
+
+export function cloneProvisioning(source?: WorkstationProvisioning | null): WorkstationProvisioning {
+  const base = source ?? DEFAULT_WORKSTATION_PROVISIONING;
+  const port =
+    typeof base.port === 'number' && Number.isSafeInteger(base.port) && base.port >= 0 && base.port <= 65535
+      ? base.port
+      : DEFAULT_WORK_PORT;
+  return {
+    enabled: base.enabled,
+    port,
+    playback: base.playback,
+    microphone: base.microphone,
+    presentation_default: base.presentation_default,
+    applications: base.applications.map((app) => ({ ...app })),
+    shared_folders: base.shared_folders.map((folder) => ({ ...folder })),
+    ...(base.has_unsafe_ids ? { has_unsafe_ids: true } : {}),
+  };
+}
+
+export function serializeProvisioning(draft: WorkstationProvisioning): WorkstationProvisioning {
+  const enabled = draft.enabled === true;
+  const port =
+    Number.isSafeInteger(draft.port) && draft.port >= 0 && draft.port <= 65535
+      ? draft.port
+      : DEFAULT_WORK_PORT;
+  return {
+    enabled,
+    port,
+    playback: draft.playback === true,
+    microphone: draft.microphone === true,
+    presentation_default: draft.presentation_default === 'desktop' ? 'desktop' : 'apps',
+    applications: draft.applications.map((app) => ({
+      id: app.id,
+      name: app.name.trim(),
+      path: app.path.trim(),
+    })),
+    shared_folders: draft.shared_folders.map((folder) => ({
+      id: folder.id,
+      name: folder.name.trim(),
+      path: folder.path.trim(),
+      read_only: folder.read_only === true,
+    })),
+  };
+}
+
+export function serializedProvisioningBytes(draft: WorkstationProvisioning): number {
+  return utf8ByteLength(JSON.stringify(serializeProvisioning(draft), null, 2));
+}
+
+export function provisioningEqual(a?: WorkstationProvisioning | null, b?: WorkstationProvisioning | null): boolean {
+  const left = serializeProvisioning(a ?? DEFAULT_WORKSTATION_PROVISIONING);
+  const right = serializeProvisioning(b ?? DEFAULT_WORKSTATION_PROVISIONING);
+  if (
+    left.enabled !== right.enabled ||
+    left.port !== right.port ||
+    left.playback !== right.playback ||
+    left.microphone !== right.microphone ||
+    left.presentation_default !== right.presentation_default ||
+    left.applications.length !== right.applications.length ||
+    left.shared_folders.length !== right.shared_folders.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < left.applications.length; i += 1) {
+    const la = left.applications[i];
+    const ra = right.applications[i];
+    if (!la || !ra || la.id !== ra.id || la.name !== ra.name || la.path !== ra.path) return false;
+  }
+  for (let i = 0; i < left.shared_folders.length; i += 1) {
+    const lf = left.shared_folders[i];
+    const rf = right.shared_folders[i];
+    if (!lf || !rf || lf.id !== rf.id || lf.name !== rf.name || lf.path !== rf.path || lf.read_only !== rf.read_only) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function nextProvisioningId(items: readonly { id: number }[], floorId = 0): number {
+  let max = Number.isSafeInteger(floorId) && floorId > 0 ? floorId : 0;
+  for (const item of items) {
+    if (Number.isSafeInteger(item.id) && item.id > max) max = item.id;
+  }
+  return max + 1;
+}
+
+export type ProvisioningIdKind = 'applications' | 'shared_folders';
+
+// H12: Module-level monotonic ID high-water floor survives SetupPanel remounts
+// so removed application/shared-folder IDs are never reused within the session.
+const provisioningIdHighWater = new Map<ProvisioningIdKind, number>();
+
+export function observeProvisioningIds(kind: ProvisioningIdKind, items: readonly { id: number }[]): number {
+  let max = provisioningIdHighWater.get(kind) ?? 0;
+  for (const item of items) {
+    if (Number.isSafeInteger(item.id) && item.id > max) max = item.id;
+  }
+  provisioningIdHighWater.set(kind, max);
+  return max;
+}
+
+export function allocateProvisioningId(
+  kind: ProvisioningIdKind,
+  items: readonly { id: number }[],
+  floorId = 0,
+): number {
+  const highWater = observeProvisioningIds(kind, items);
+  const next = nextProvisioningId(items, Math.max(highWater, floorId));
+  provisioningIdHighWater.set(kind, next);
+  return next;
+}
+
+export function resetProvisioningIdHighWater(): void {
+  provisioningIdHighWater.clear();
+}
+
+/** Validate Workstation provisioning matching `setup.rs` rules with inline field-level errors. */
+export function validateProvisioning(
+  draft: WorkstationProvisioning,
+  options: {
+    desktopPresentationVerified?: boolean;
+    targetEnabled?: boolean;
+    microphoneSupported?: boolean;
+    portReservations?: HostPortReservations;
+    portText?: string;
+  } = {},
+): ProvisioningValidation {
+  const enabled = options.targetEnabled ?? draft.enabled;
+  const desktopVerified = options.desktopPresentationVerified === true;
+  const reservations = options.portReservations ?? DEFAULT_HOST_PORT_RESERVATIONS;
+  const applicationErrors: Record<number, { name?: string; path?: string }> = {};
+  const sharedFolderErrors: Record<number, { name?: string; path?: string }> = {};
+  const summary: string[] = [];
+  let portError: string | undefined;
+  let microphoneError: string | undefined;
+  let presentationError: string | undefined;
+  let policySizeError: string | undefined;
+  let unsafeIdsError: string | undefined;
+  let applicationsBanner: string | undefined;
+  let sharedFoldersBanner: string | undefined;
+
+  const hasUnsafeIds =
+    draft.has_unsafe_ids === true ||
+    draft.applications.some((app) => Boolean(app.unsafe_id)) ||
+    draft.shared_folders.some((folder) => Boolean(folder.unsafe_id));
+  if (hasUnsafeIds) {
+    unsafeIdsError =
+      'Saved Workstation provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
+    summary.push(unsafeIdsError);
+  }
+
+  const parsedPortText = options.portText !== undefined ? parseStrictPort(options.portText) : undefined;
+  const portValue = parsedPortText === undefined ? draft.port : parsedPortText;
+  if (options.portText !== undefined && parsedPortText === null) {
+    portError = `Enter an exact whole TCP port number between ${enabled ? 1 : 0} and 65535 (recommended: ${DEFAULT_WORK_PORT}).`;
+    summary.push(portError);
+  } else if (portValue === null || !Number.isSafeInteger(portValue) || portValue < 0 || portValue > 65535) {
+    portError = `Enter a TCP port between ${enabled ? 1 : 0} and 65535 (recommended: ${DEFAULT_WORK_PORT}).`;
+    summary.push(portError);
+  } else if (portValue === 0) {
+    if (enabled) {
+      portError = `Enter a TCP port between 1 and 65535 before enabling Workstation Mode (recommended: ${DEFAULT_WORK_PORT}).`;
+      summary.push(portError);
+    }
+  } else if (isHostReservedPort(portValue, reservations)) {
+    portError = formatHostPortConflict(portValue, reservations);
+    summary.push(portError);
+  }
+
+  if (options.microphoneSupported === false && draft.microphone) {
+    microphoneError =
+      'Isolated microphone forwarding is saved on this PC, but this host build does not support it yet. Turn off Isolated microphone before saving.';
+    summary.push(microphoneError);
+  }
+
+  if (draft.applications.length > MAX_WORKSTATION_APPLICATIONS) {
+    applicationsBanner = `At most ${MAX_WORKSTATION_APPLICATIONS} approved applications are allowed.`;
+    summary.push(applicationsBanner);
+  }
+  const seenAppIds = new Set<number>();
+  for (const app of draft.applications) {
+    const err: { name?: string; path?: string } = {};
+    if (app.unsafe_id) {
+      err.name = `Application ID ${app.unsafe_id} exceeds JavaScript safe integer range and cannot be modified safely from the browser.`;
+    } else if (!Number.isSafeInteger(app.id) || app.id <= 0 || seenAppIds.has(app.id)) {
+      err.name = 'Each application must have a unique positive ID.';
+    } else {
+      seenAppIds.add(app.id);
+    }
+    const rawName = app.name;
+    if (
+      !err.name &&
+      (utf8ByteLength(rawName) > MAX_WORKSTATION_NAME_BYTES ||
+        hasControlChar(rawName) ||
+        (rawName.length > 0 && rawName.trim().length === 0))
+    ) {
+      err.name = `Name must be at most ${MAX_WORKSTATION_NAME_BYTES} bytes without control characters.`;
+    }
+    const pathCheck = validateWindowsDrivePath(app.path.trim(), true);
+    if (!pathCheck.ok) {
+      err.path = pathCheck.reason;
+    }
+    if (err.name || err.path) {
+      applicationErrors[app.id] = err;
+      summary.push(err.path ?? err.name ?? 'Check approved application entry.');
+    }
+  }
+
+  if (draft.shared_folders.length > MAX_WORKSTATION_SHARED_FOLDERS) {
+    sharedFoldersBanner = `At most ${MAX_WORKSTATION_SHARED_FOLDERS} shared folders are allowed.`;
+    summary.push(sharedFoldersBanner);
+  }
+  const seenFolderIds = new Set<number>();
+  const seenFolderNames = new Set<string>();
+  for (const folder of draft.shared_folders) {
+    const err: { name?: string; path?: string } = {};
+    if (folder.unsafe_id) {
+      err.name = `Shared folder ID ${folder.unsafe_id} exceeds JavaScript safe integer range and cannot be modified safely from the browser.`;
+    } else if (!Number.isSafeInteger(folder.id) || folder.id <= 0 || seenFolderIds.has(folder.id)) {
+      err.name = 'Each shared folder must have a unique positive ID.';
+    } else {
+      seenFolderIds.add(folder.id);
+    }
+    const trimmedName = folder.name.trim();
+    if (!err.name) {
+      if (
+        !trimmedName ||
+        utf8ByteLength(folder.name) > MAX_WORKSTATION_NAME_BYTES ||
+        hasControlChar(folder.name) ||
+        /[\/\\:]/.test(trimmedName) ||
+        trimmedName === '.' ||
+        trimmedName === '..'
+      ) {
+        err.name = 'Enter a folder label without slashes, colons, or control characters.';
+      } else {
+        const key = toAsciiLowerCase(trimmedName);
+        if (seenFolderNames.has(key)) {
+          err.name = `A shared folder named "${trimmedName}" is already listed.`;
+        } else {
+          seenFolderNames.add(key);
+        }
+      }
+    }
+    const pathCheck = validateWindowsDrivePath(folder.path.trim(), false);
+    if (!pathCheck.ok) {
+      err.path = pathCheck.reason;
+    }
+    if (err.name || err.path) {
+      sharedFolderErrors[folder.id] = err;
+      summary.push(err.path ?? err.name ?? 'Check shared folder entry.');
+    }
+  }
+
+  if (enabled) {
+    if (draft.presentation_default === 'desktop' && !desktopVerified) {
+      presentationError = 'Full workstation desktop capture has not been verified on this host yet. Choose Approved applications.';
+      summary.push(presentationError);
+    }
+    if (draft.presentation_default === 'apps' && draft.applications.length === 0) {
+      applicationsBanner = 'Add at least one approved application before enabling Workstation Mode.';
+      summary.push(applicationsBanner);
+    }
+  }
+
+  const serializedBytes = serializedProvisioningBytes(draft);
+  if (serializedBytes > MAX_WORKSTATION_POLICY_BYTES) {
+    policySizeError = `Workstation configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
+    summary.push(policySizeError);
+  }
+
+  return {
+    valid: summary.length === 0,
+    port: portError,
+    microphone: microphoneError,
+    presentation: presentationError,
+    policySize: policySizeError,
+    unsafeIds: unsafeIdsError,
+    applicationsBanner,
+    applicationErrors,
+    sharedFoldersBanner,
+    sharedFolderErrors,
+    summary,
+  };
+}
+
+/** Map a backend 400 setup validation message back onto inline field errors when identifiable. */
+export function parseServerSetupErrors(
+  message: string,
+  draft: WorkstationProvisioning,
+): Partial<ProvisioningValidation> {
+  const cleaned = neutral(message.trim());
+  if (!cleaned) return {};
+  const result: Partial<ProvisioningValidation> = {
+    applicationErrors: {},
+    sharedFolderErrors: {},
+  };
+  if (/\bport\b/i.test(cleaned)) {
+    result.port = cleaned;
+  }
+  if (/desktop presentation|desktop capture/i.test(cleaned)) {
+    result.presentation = cleaned;
+  }
+  if (/at least one approved application|too many.*application|approved applications allowed/i.test(cleaned)) {
+    result.applicationsBanner = cleaned;
+  }
+  if (/shared folders allowed|too many.*shared folder/i.test(cleaned)) {
+    result.sharedFoldersBanner = cleaned;
+  }
+  const appIdMatch = cleaned.match(/application (path|name|id) for id (\d+)/i) ?? cleaned.match(/duplicate application id (\d+)/i);
+  if (appIdMatch) {
+    const id = Number(appIdMatch[appIdMatch.length - 1]);
+    if (draft.applications.some((app) => app.id === id)) {
+      const field = appIdMatch[1]?.toLowerCase() === 'path' ? 'path' : 'name';
+      result.applicationErrors![id] = { [field]: cleaned };
+    }
+  }
+  const folderIdMatch =
+    cleaned.match(/shared folder (path|name|id) for id (\d+)/i) ??
+    cleaned.match(/duplicate shared folder (?:id|name) (\d+)/i);
+  if (folderIdMatch) {
+    const id = Number(folderIdMatch[folderIdMatch.length - 1]);
+    if (draft.shared_folders.some((folder) => folder.id === id)) {
+      const field = folderIdMatch[1]?.toLowerCase() === 'path' ? 'path' : 'name';
+      result.sharedFolderErrors![id] = { [field]: cleaned };
+    }
+  }
+  return result;
+}
+
+export function isTransitionalSetupState(state?: WorkstationSetupState): boolean {
+  return state === 'checking' || state === 'starting' || state === 'repairing';
+}
+
+export const MAX_TRANSITIONAL_POLL_ERRORS = 6;
+
+/** Bounded retry backoff for background transitional status polling (M2). */
+export function transitionalPollDelayMs(consecutiveErrors: number): number {
+  if (!Number.isFinite(consecutiveErrors) || consecutiveErrors <= 0) return 1500;
+  return Math.min(10_000, Math.round(1500 * Math.pow(1.6, consecutiveErrors - 1)));
+}
+
+/**
+ * Optional capability checks that remain `pending` in 8.0 (e.g. deferred microphone input when
+ * `capabilities.microphone` is false) do not block an otherwise ready Workstation host (M2).
+ */
+export function isOptionalWorkstationCheck(
+  check: WorkstationCheck,
+  context?: { capabilities?: WorkstationCapabilities },
+): boolean {
+  if (check.state !== 'pending') return false;
+  if (check.id === 'audio' && context?.capabilities?.microphone !== true) return true;
+  if (check.id === 'controllers') return true;
+  return false;
+}
+
+export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRepairGuidance {
+  switch (repair.id) {
+    case 'configure_applications':
+      return {
+        note: 'Add at least one approved local Windows .exe application in Rubylight’s Workstation setup below, then save.',
+        actionLabel: 'Open Rubylight Setup',
+        opensSetup: true,
+      };
+    case 'verify_rdp_listener':
+      return {
+        note: 'Open Windows Settings → System → Remote Desktop (or Services → Remote Desktop Services) to make sure the local RDP listener is enabled, then re-check PC readiness.',
+        actionLabel: 'Re-check PC',
+        opensSetup: false,
+      };
+    case 'configure_virtual_audio':
+      return {
+        note: 'Verify that Rubylight’s virtual audio playback device is installed and enabled in Windows Sound settings, then re-check PC readiness.',
+        actionLabel: 'Re-check PC',
+        opensSetup: false,
+      };
+    case 'disable_clipboard_sync':
+      return {
+        note: 'Turn off Windows Clipboard history and cloud sync in Windows Settings → System → Clipboard, then re-check PC readiness.',
+        actionLabel: 'Re-check PC',
+        opensSetup: false,
+      };
+    case 'console_session':
+    case 'windows_signin':
+      return {
+        note: 'Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.',
+        actionLabel: 'Re-check PC',
+        opensSetup: false,
+      };
+    default:
+      return {
+        note: repair.summary || 'Complete this manual step on this PC, then re-check PC readiness to confirm.',
+        actionLabel: 'Re-check PC',
+        opensSetup: false,
+      };
+  }
+}
+
+export function setupStateLabel(state?: WorkstationSetupState): string {
+  switch (state) {
+    case 'ready':
+      return 'Ready';
+    case 'checking':
+      return 'Checking isolation';
+    case 'starting':
+      return 'Starting workstation';
+    case 'repairing':
+      return 'Applying repair';
+    case 'needs_sign_out':
+      return 'Sign out required';
+    case 'needs_restart':
+      return 'Restart required';
+    case 'blocked':
+      return 'Blocked';
+    case 'unconfigured':
+    default:
+      return 'Not set up yet';
+  }
+}
+
+/** Static, non-pulsing StatusPill status for `setup_state`. */
+export function setupStatePill(state?: WorkstationSetupState): 'ready' | 'warning' | 'error' | 'idle' {
+  switch (state) {
+    case 'ready':
+      return 'ready';
+    case 'checking':
+    case 'starting':
+    case 'repairing':
+    case 'needs_sign_out':
+    case 'needs_restart':
+      return 'warning';
+    case 'blocked':
+      return 'error';
+    case 'unconfigured':
+    default:
+      return 'idle';
+  }
 }
 
 function normalizeSessionMember(raw: unknown, fallbackRole: 'controller' | 'viewer'): WorkstationSessionMember | null {
@@ -1506,10 +2570,42 @@ export function normalizeAccess(raw: unknown): WorkstationAccess {
 }
 
 export function normalizeStatus(raw: unknown): WorkstationStatus {
-  const data = (raw && typeof raw === 'object' ? raw : {}) as Partial<WorkstationStatus>;
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Partial<WorkstationStatus> & Record<string, unknown>;
   const checks = Array.isArray(data.checks)
     ? data.checks.map((item, index) => normalizeCheck((item ?? {}) as Partial<WorkstationCheck>, index))
     : [];
+  const capabilities = normalizeCapabilities(data.capabilities);
+  const provisioning = normalizeProvisioning(data.provisioning);
+  const provisioning_revision =
+    typeof data.provisioning_revision === 'number' &&
+    Number.isSafeInteger(data.provisioning_revision) &&
+    data.provisioning_revision >= 0
+      ? data.provisioning_revision
+      : undefined;
+  const hasPortReservationMeta =
+    data.port_reservations !== undefined ||
+    data.host_base_port !== undefined ||
+    data.host_port !== undefined ||
+    data.port_base !== undefined ||
+    data.host_port_span_start !== undefined ||
+    data.host_port_span_end !== undefined ||
+    data.reserved_port_start !== undefined ||
+    data.reserved_port_end !== undefined ||
+    data.reserved_ports !== undefined ||
+    data.host_ports !== undefined ||
+    data.dsu_server_port !== undefined ||
+    data.webrtc_port !== undefined ||
+    data.webrtc_media_port !== undefined ||
+    data.rdp_port !== undefined;
+  const port_reservations = hasPortReservationMeta ? resolveHostPortReservations(data) : undefined;
+  const setup_state =
+    typeof data.setup_state === 'string' && VALID_SETUP_STATES.has(data.setup_state)
+      ? (data.setup_state as WorkstationSetupState)
+      : undefined;
+  const setup_message =
+    typeof data.setup_message === 'string' && data.setup_message.trim()
+      ? neutral(data.setup_message.trim())
+      : undefined;
   const profileCapabilities = normalizeProfileCapabilities(data.profile_capabilities);
   const session = normalizeSession(data.session);
   const processes = normalizeProcesses(data.processes);
@@ -1523,6 +2619,12 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
       : {}),
     checks,
     access: normalizeAccess(data.access),
+    ...(capabilities !== undefined ? { capabilities } : {}),
+    ...(provisioning !== undefined ? { provisioning } : {}),
+    ...(provisioning_revision !== undefined ? { provisioning_revision } : {}),
+    ...(port_reservations !== undefined ? { port_reservations } : {}),
+    ...(setup_state !== undefined ? { setup_state } : {}),
+    ...(setup_message !== undefined ? { setup_message } : {}),
     ...(profileCapabilities !== undefined ? { profile_capabilities: profileCapabilities } : {}),
     ...(session !== undefined ? { session } : {}),
     ...(processes !== undefined ? { processes } : {}),
@@ -1535,13 +2637,21 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
 function normalizeActionReply(raw: unknown): WorkstationActionReply {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const record = raw as Record<string, unknown>;
+  const extras: Pick<WorkstationActionReply, 'message' | 'requires_sign_out' | 'requires_restart'> = {
+    ...(typeof record.message === 'string' && record.message.trim() ? { message: neutral(record.message.trim()) } : {}),
+    ...(record.requires_sign_out === true ? { requires_sign_out: true } : {}),
+    ...(record.requires_restart === true ? { requires_restart: true } : {}),
+  };
+  if ('status' in record && record.status && typeof record.status === 'object' && !Array.isArray(record.status)) {
+    return { status: normalizeStatus(record.status), ...extras };
+  }
   if ('access' in record) {
-    return { status: normalizeStatus(raw) };
+    return { status: normalizeStatus(raw), ...extras };
   }
   if ('revision' in record && 'profile' in record && 'devices' in record) {
-    return { access: normalizeAccess(raw) };
+    return { access: normalizeAccess(raw), ...extras };
   }
-  return {};
+  return extras;
 }
 
 /** Endpoint bindings matching `dvrEndpoints(call)` so the same contract works with any authenticated JSON transport. */
@@ -1711,14 +2821,25 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           ...(deviceId ? { device_id: deviceId } : {}),
         }),
       ),
-    runRepair: async (
-      expectedRevision: number,
-      repairId: string,
+    saveSetup: async (
+      provisioning: WorkstationProvisioning,
+      expectedRevision?: number,
     ): Promise<WorkstationActionReply> =>
       normalizeActionReply(
         await call<unknown>('POST', '/api/workstations', {
-          op: 'repair',
-          expected_revision: expectedRevision,
+          action: 'save_setup',
+          provisioning: serializeProvisioning(provisioning),
+          ...(typeof expectedRevision === 'number' &&
+          Number.isSafeInteger(expectedRevision) &&
+          expectedRevision >= 0
+            ? { expected_revision: expectedRevision }
+            : {}),
+        }),
+      ),
+    runRepair: async (repairId: string): Promise<WorkstationActionReply> =>
+      normalizeActionReply(
+        await call<unknown>('POST', '/api/workstations', {
+          action: 'repair',
           repair_id: repairId,
         }),
       ),

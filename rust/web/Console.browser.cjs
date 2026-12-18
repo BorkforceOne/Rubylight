@@ -719,7 +719,7 @@ test('Workstations follows host availability without offering to start sessions'
   const status = { enabled: false, checks: [], background_mode: 'workstation', access: { revision: 1, profile: 'balanced', devices: [] } };
   const { page } = await fixture(t, { api: (_, path) => path === '/api/workstations' ? { json: status } : null });
   await page.goto(base + '/workstations');
-  const warning = page.getByText('Work streaming is unavailable', { exact: true });
+  const warning = page.getByRole('heading', { name: 'Set up Workstation Mode', exact: true });
   await warning.waitFor();
   await page.locator('summary', { hasText: 'Background games' }).click();
   await page.getByText(/select Co-op helper and save/).waitFor();
@@ -737,7 +737,7 @@ test('Workstations follows host availability without offering to start sessions'
 const workstationGrant = {
   view: false, control: false, wan: false, terminal: false, clipboard_read: false, clipboard_write: false,
   files_read: false, files_write: false, playback: false, microphone: false, webcam: false, printer: false,
-  usb: false, tablet: false, notifications: false, require_approval: false,
+  usb: false, tablet: false, security_key: false, notifications: false, require_approval: false,
 };
 
 const gameHost = {
@@ -807,11 +807,12 @@ test('Home keeps ordinary streaming separate from Work setup and protects edits 
   assert.equal(reads, 0, 'Windows discovery belongs to Workstations');
   const work = main.getByRole('link', { name: /Workstations.*Check availability/ });
   await work.press('Enter');
-  await main.getByRole('heading', { name: 'Work streaming is unavailable' }).waitFor();
+  await main.getByRole('heading', { name: 'Set up Workstation Mode' }).waitFor();
   await main.getByRole('heading', { name: 'Device access' }).waitFor();
-  const edit = main.getByRole('button', { name: 'Edit access for Work tablet' });
-  const button = await edit.boundingBox();
+  const setupBtn = main.getByRole('button', { name: 'Configure setup' });
+  const button = await setupBtn.boundingBox();
   assert(button && button.y + button.height < 844, 'setup begins in the first phone viewport');
+  const edit = main.getByRole('button', { name: 'Edit access for Work tablet' });
   const checks = main.locator('summary', { hasText: 'PC checks' });
   await main.getByText('Dedicated output not verified.').filter({ visible: true }).waitFor();
   const detail = main.getByText('Windows 11 Pro');
@@ -889,7 +890,7 @@ test('Workstations locks a conflicting profile save and recovers only from a new
   status.access.profile = 'workstation_priority';
   status.access.revision++;
   await refresh.click();
-  await main.getByText('Work streaming is unavailable', { exact: true }).waitFor();
+  await main.getByRole('heading', { name: 'Set up Workstation Mode', exact: true }).waitFor();
   assert(await main.getByRole('radio', { name: /^Workstation priority/ }).isChecked());
   assert.equal(writes, 1);
 });
@@ -2226,7 +2227,7 @@ test('console motion is brief, turns off immediately, and Work stays opaque on n
     ? { json: { enabled: false, checks: [], background_mode: 'workstation', access: { revision: 1, profile: 'balanced', devices: [] } } }
     : null });
   await page.goto(base + '/workstations');
-  await page.getByRole('heading', { name: 'Work streaming is unavailable' }).waitFor();
+  await page.getByRole('heading', { name: 'Set up Workstation Mode' }).waitFor();
   const current = page.locator('nav a[aria-current=page]');
   const timings = () => current.evaluate(link => getComputedStyle(link, '::before').transitionDuration.split(',').map(parseFloat));
   assert((await timings()).every(seconds => seconds >= 0.15 && seconds <= 0.22));

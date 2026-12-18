@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,8 @@ const WorkPage = (await server.ssrLoadModule('/src/work/Work.svelte')).default;
 const WorkAuthCard = (await server.ssrLoadModule('/src/work/WorkAuthCard.svelte')).default;
 const WorkToolbar = (await server.ssrLoadModule('/src/work/WorkToolbar.svelte')).default;
 const WorkAudiencePanel = (await server.ssrLoadModule('/src/work/WorkAudiencePanel.svelte')).default;
+const WorkClipboardPanel = (await server.ssrLoadModule('/src/work/WorkClipboardPanel.svelte')).default;
+const WorkFilesPanel = (await server.ssrLoadModule('/src/work/WorkFilesPanel.svelte')).default;
 const WorkDiagnosticsCard = (await server.ssrLoadModule('/src/work/WorkDiagnosticsCard.svelte')).default;
 
 const workDir = fileURLToPath(new URL('./src/work/', import.meta.url));
@@ -38,6 +41,10 @@ test('standalone /work/ bundle strictly excludes admin console, /play/, /guest/ 
   }
 });
 
+const VALID_64B_CODE = 'a'.repeat(64);
+// Valid 1x1 PNG (67 bytes, valid PNG signature + IHDR chunk).
+const VALID_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
 test('authorizeWorkSession posts to /work/auth with credentials: omit and rejects expired grants', async () => {
   const requests = [];
   const fakeFetch = async (url, init) => {
@@ -55,6 +62,7 @@ test('authorizeWorkSession posts to /work/auth with credentials: omit and reject
           control: true,
           clipboard_read: true,
           clipboard_write: false,
+          clipboard_image: true,
           files_read: true,
           files_write: true,
           playback: true,
@@ -73,7 +81,7 @@ test('authorizeWorkSession posts to /work/auth with credentials: omit and reject
   };
 
   const grant = await work.authorizeWorkSession(
-    { code: 'ABCD-1234', deviceName: 'Work Laptop Browser', requestedRole: 'controller' },
+    { code: VALID_64B_CODE, deviceName: 'Work Laptop Browser', requestedRole: 'controller' },
     fakeFetch,
   );
   assert.equal(requests.length, 1);
@@ -85,6 +93,19 @@ test('authorizeWorkSession posts to /work/auth with credentials: omit and reject
   assert.equal(grant.role, 'controller');
   assert.equal(work.isGrantExpired(grant), false);
   assert.deepEqual(grant.affectedApps, ['VS Code', 'Terminal']);
+
+  // M8: Reject non-64-byte authorization code and >96 UTF-8 byte device names before calling fetch.
+  await assert.rejects(
+    () => work.authorizeWorkSession({ code: 'ABCD-1234', deviceName: 'Laptop', requestedRole: 'controller' }, fakeFetch),
+    (err) => err?.code === 'invalid-code',
+  );
+  await assert.rejects(
+    () => work.authorizeWorkSession({ code: VALID_64B_CODE, deviceName: 'あ'.repeat(33), requestedRole: 'controller' }, fakeFetch),
+    (err) => err?.code === 'invalid-name',
+  );
+  assert.equal(requests.length, 1, 'invalid code/name must not POST to /work/auth');
+  assert.equal(work.validateWorkAuthInput(VALID_64B_CODE, 'あ'.repeat(32)).valid, true, '96 UTF-8 bytes allowed');
+  assert.equal(work.validateWorkAuthInput(VALID_64B_CODE, 'あ'.repeat(33)).valid, false, '99 UTF-8 bytes rejected');
 
   // Expired grants must be rejected at parse time.
   assert.throws(
@@ -359,23 +380,32 @@ class FakeWorkSocket {
   }
 }
 
-class FakeDataChannel {
+class FakeDataChannel extends EventTarget {
   constructor(label, options = {}) {
+    super();
     this.label = label;
     this.options = options;
+    this.ordered = options?.ordered ?? true;
+    this.maxRetransmits = options?.maxRetransmits ?? null;
+    this.maxPacketLifeTime = options?.maxPacketLifeTime ?? null;
     this.readyState = 'open';
     this.bufferedAmount = 0;
     this.bufferedAmountLowThreshold = 0;
     this.sent = [];
     this.onmessage = null;
+    this.onclose = null;
+    this.onerror = null;
     this.closed = false;
   }
   send(data) {
     this.sent.push(typeof data === 'string' ? JSON.parse(data) : data);
   }
   close() {
+    if (this.closed) return;
     this.closed = true;
     this.readyState = 'closed';
+    this.onclose?.();
+    this.dispatchEvent(new Event('close'));
   }
   deliver(payload) {
     this.onmessage?.({ data: typeof payload === 'string' ? payload : JSON.stringify(payload) });
@@ -387,6 +417,7 @@ class FakePeerConnection {
   constructor(config) {
     this.config = config;
     this.connectionState = 'new';
+    this.iceConnectionState = 'new';
     this.channels = [];
     this.remoteDescription = null;
     this.localDescription = null;
@@ -414,7 +445,15 @@ class FakePeerConnection {
   close() {
     this.closed = true;
     this.connectionState = 'closed';
+    this.iceConnectionState = 'closed';
   }
+}
+
+function attachHostControl(pc, ready = true, options = {}) {
+  const hostControl = new FakeDataChannel(work.WORK_CONTROL_LABEL, options);
+  pc.ondatachannel?.({ channel: hostControl });
+  if (ready) hostControl.deliver({ type: 'work-ready' });
+  return hostControl;
 }
 
 class FakeMediaStream {
@@ -459,6 +498,7 @@ function makeGrant(overrides = {}) {
         control: true,
         clipboard_read: true,
         clipboard_write: true,
+        clipboard_image: true,
         files_read: true,
         files_write: true,
         playback: true,
@@ -658,13 +698,13 @@ test('approving phase watches both approvalExpiresAtMs and expiresAtMs and trans
 
   // Work.svelte attaches during approvalPending and tracks expiry via checkWorkGrantExpiry.
   const workSvelteSource = readFileSync(join(workDir, 'Work.svelte'), 'utf8');
-  assert.match(workSvelteSource, /checkWorkGrantExpiry\(phase,\s*grant,\s*now\)/);
+  assert.match(workSvelteSource, /checkWorkGrantExpiry\(phase,\s*grant,\s*currentTime\)/);
   assert.match(workSvelteSource, /onApproved:/);
   assert.match(workSvelteSource, /async function handleFileSelected/);
-  assert.match(workSvelteSource, /stream\.sendFile\(/);
+  assert.match(workSvelteSource, /activeStream\.sendFile\(/);
 });
 
-test('work-control datachannel dispatches clipboard replies, file offers/updates, and chunked file uploads', async () => {
+test('work-control datachannel pins single host channel, requires work-ready, verifies file_transfer_complete, and enforces permissions', async () => {
   await withMockWebRtc(async () => {
     const clipboardReplies = [];
     const fileOffers = [];
@@ -691,18 +731,37 @@ test('work-control datachannel dispatches clipboard replies, file offers/updates
     const live = await connectPromise;
 
     const pc = FakePeerConnection.instances[0];
-    const clientControl = pc.channels.find((c) => c.label === work.WORK_CONTROL_LABEL);
-    assert.ok(clientControl, 'client must create work-control datachannel');
-    assert.equal(typeof clientControl.onmessage, 'function', 'work-control must bind onmessage');
+    // H5: Client must NOT create a duplicate work-control channel; host opens it via pc.ondatachannel.
+    assert.equal(
+      pc.channels.some((c) => c.label === work.WORK_CONTROL_LABEL),
+      false,
+      'client must not open duplicate work-control channel',
+    );
+    // Reject unreliable or pre-work-ready channels.
+    const unreliable = new FakeDataChannel(work.WORK_CONTROL_LABEL, { ordered: false });
+    pc.ondatachannel({ channel: unreliable });
+    assert.equal(unreliable.closed, true, 'unreliable work-control must be rejected and closed');
 
-    // Clipboard response on client-initiated channel.
-    live.requestClipboardText();
-    assert.deepEqual(clientControl.sent[0], { type: 'clipboard_read' });
-    clientControl.deliver({ type: 'clipboard-text', text: 'copied on workstation' });
+    const hostControl = attachHostControl(pc, false);
+    assert.equal(live.isControlReady(), false, 'must wait for work-ready before allowing integrations');
+    await assert.rejects(() => live.requestClipboardText(), (err) => err?.code === 'control-channel-not-ready');
+    hostControl.deliver({ type: 'work-ready' });
+    assert.equal(live.isControlReady(), true);
+
+    // Duplicate work-control channel must be closed and ignored.
+    const dupControl = new FakeDataChannel(work.WORK_CONTROL_LABEL);
+    pc.ondatachannel({ channel: dupControl });
+    assert.equal(dupControl.closed, true, 'duplicate work-control channel must be closed');
+
+    // Clipboard read resolves with real host reply.
+    const clipPromise = live.requestClipboardText();
+    assert.deepEqual(hostControl.sent[0], { type: 'clipboard_read' });
+    hostControl.deliver({ type: 'clipboard-text', text: 'copied on workstation' });
+    assert.equal(await clipPromise, 'copied on workstation');
     assert.deepEqual(clipboardReplies, ['copied on workstation']);
 
-    // Host file offer + transfer status update on client-initiated channel.
-    clientControl.deliver({
+    // Host file offer + transfer status update.
+    hostControl.deliver({
       type: 'file-offer',
       transfer_id: 'host-dl-1',
       files: [{ name: 'design.png', size: 12345, mime: 'image/png' }],
@@ -715,7 +774,9 @@ test('work-control datachannel dispatches clipboard replies, file offers/updates
       },
     ]);
 
-    clientControl.deliver({
+    // H1: Generic file-transfer-update must NEVER forge `completed` (only verified file_transfer_complete can),
+    // while non-terminal progress updates still pass through.
+    hostControl.deliver({
       type: 'file-transfer-update',
       transfer_id: 'wf-5-1',
       state: 'completed',
@@ -723,67 +784,92 @@ test('work-control datachannel dispatches clipboard replies, file offers/updates
       bytes_transferred: 2500,
       total_bytes: 2500,
     });
+    assert.deepEqual(transferUpdates, [], 'generic file-transfer-update must not emit completed');
+    hostControl.deliver({
+      type: 'file-transfer-update',
+      transfer_id: 'wf-5-1',
+      state: 'in_progress',
+      name: 'upload.bin',
+      bytes_transferred: 1024,
+      total_bytes: 2500,
+    });
     assert.deepEqual(transferUpdates, [
       {
         transferId: 'wf-5-1',
-        state: 'completed',
+        state: 'in_progress',
         name: 'upload.bin',
-        bytesTransferred: 2500,
+        bytesTransferred: 1024,
         totalBytes: 2500,
         message: undefined,
       },
     ]);
 
-    // Host-initiated work-control datachannel via pc.ondatachannel must also dispatch messages.
-    const hostControl = new FakeDataChannel(work.WORK_CONTROL_LABEL);
-    pc.ondatachannel({ channel: hostControl });
-    hostControl.deliver({ type: 'clipboard-text', text: 'from host-initiated dc' });
-    assert.deepEqual(clipboardReplies, ['copied on workstation', 'from host-initiated dc']);
-
-    // Chunked/framed file upload via sendFile (2500 bytes at 1024-byte chunks -> start + 3 chunks + end).
+    // H1: Chunked/framed file upload stays verifying until host sends file_transfer_complete with matching sha256 & size.
     const payload = new Uint8Array(2500);
     for (let i = 0; i < payload.length; i += 1) payload[i] = i & 0xff;
-    const progressEvents = [];
-    const sendResult = await live.sendFile(
-      {
-        name: 'upload.bin',
-        size: payload.byteLength,
-        type: 'application/octet-stream',
-        arrayBuffer: async () => payload.buffer,
-      },
-      (p) => progressEvents.push(p.bytesTransferred),
-      1024,
-    );
+    const expectedSha = createHash('sha256').update(payload).digest('hex');
+    const progressStates = [];
+    const sentOffset = hostControl.sent.length;
+    let resolved = false;
+    const sendPromise = live
+      .sendFile(
+        {
+          name: 'upload.bin',
+          size: payload.byteLength,
+          type: 'application/octet-stream',
+          arrayBuffer: async () => payload.buffer,
+        },
+        (p) => progressStates.push(`${p.state}:${p.bytesTransferred}`),
+        1024,
+      )
+      .then((res) => {
+        resolved = true;
+        return res;
+      });
 
-    assert.equal(sendResult.totalBytes, 2500);
-    assert.equal(sendResult.totalChunks, 3);
-    assert.deepEqual(progressEvents, [1024, 2048, 2500]);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(resolved, false, 'upload must remain verifying until host sends file_transfer_complete');
+    assert.deepEqual(progressStates, ['in_progress:1024', 'in_progress:2048', 'in_progress:2500', 'verifying:2500']);
 
-    assert.equal(hostControl.sent.length, 5);
-    assert.equal(hostControl.sent[0].type, 'file_transfer_start');
-    assert.equal(hostControl.sent[0].transfer_id, sendResult.transferId);
-    assert.equal(hostControl.sent[0].generation, 5);
-    assert.equal(hostControl.sent[0].total_chunks, 3);
-    assert.equal(hostControl.sent[0].size, 2500);
+    const uploadFrames = hostControl.sent.slice(sentOffset);
+    assert.equal(uploadFrames.length, 5);
+    assert.equal(uploadFrames[0].type, 'file_transfer_start');
+    const tid = uploadFrames[0].transfer_id;
+    assert.equal(uploadFrames[0].generation, 5);
+    assert.equal(uploadFrames[0].total_chunks, 3);
+    assert.equal(uploadFrames[0].size, 2500);
 
     // Reassemble chunks from base64 and verify byte-exact integrity.
     const reassembled = [];
     for (let seq = 0; seq < 3; seq += 1) {
-      const frame = hostControl.sent[seq + 1];
+      const frame = uploadFrames[seq + 1];
       assert.equal(frame.type, 'file_transfer_chunk');
       assert.equal(frame.seq, seq);
-      assert.equal(frame.transfer_id, sendResult.transferId);
+      assert.equal(frame.transfer_id, tid);
       const bin = atob(frame.data);
       for (let j = 0; j < bin.length; j += 1) reassembled.push(bin.charCodeAt(j));
     }
     assert.deepEqual(new Uint8Array(reassembled), payload);
-
-    assert.deepEqual(hostControl.sent[4], {
+    assert.deepEqual(uploadFrames[4], {
       type: 'file_transfer_end',
-      transfer_id: sendResult.transferId,
+      transfer_id: tid,
       total_chunks: 3,
       total_bytes: 2500,
+      sha256: expectedSha,
     });
+
+    // Authoritative host completion resolves sendFile.
+    hostControl.deliver({
+      type: 'file_transfer_complete',
+      transfer_id: tid,
+      total_bytes: 2500,
+      sha256: expectedSha,
+    });
+    const sendResult = await sendPromise;
+    assert.equal(resolved, true);
+    assert.equal(sendResult.totalBytes, 2500);
+    assert.equal(sendResult.totalChunks, 3);
+    assert.equal(sendResult.sha256, expectedSha);
 
     live.teardown();
   });
@@ -796,6 +882,7 @@ test('work-control datachannel dispatches clipboard replies, file offers/updates
         control: true,
         clipboard_read: false,
         clipboard_write: false,
+        clipboard_image: false,
         files_read: false,
         files_write: false,
       },
@@ -817,7 +904,7 @@ test('work-control datachannel dispatches clipboard replies, file offers/updates
     const live = await connectPromise;
 
     const pc = FakePeerConnection.instances[0];
-    const control = pc.channels.find((c) => c.label === work.WORK_CONTROL_LABEL);
+    const control = attachHostControl(pc);
     control.deliver({ type: 'clipboard-text', text: 'must be ignored' });
     assert.deepEqual(clipboardReplies, []);
 
@@ -833,5 +920,1445 @@ test('work-control datachannel dispatches clipboard replies, file offers/updates
     );
     assert.equal(control.sent.length, 0);
     live.teardown();
+  });
+});
+
+test('WorkStream wires work-audio track mute/enable, clipboard images, shared folders, downloads and cancel', async () => {
+  await withMockWebRtc(async () => {
+    const audioTracksSeen = [];
+    const clipboardImages = [];
+    const sharedFoldersUpdates = [];
+    const folderListings = [];
+    const downloadedFiles = [];
+    const grant = makeGrant({
+      shared_folders: [{ id: 1, name: 'Projects', read_only: false }],
+    });
+    assert.deepEqual(grant.sharedFolders, [{ id: 1, name: 'Projects', readOnly: false }]);
+
+    const connectPromise = work.WorkStream.connect(
+      grant,
+      {
+        onMedia: () => {},
+        onAudioStream: (_stream, track) => audioTracksSeen.push(track),
+        onClipboardImage: (img) => clipboardImages.push(img),
+        onSharedFoldersUpdated: (folders) => sharedFoldersUpdates.push(folders),
+        onFolderListing: (listing) => folderListings.push(listing),
+        onFileDownloaded: (file) => downloadedFiles.push(file),
+      },
+      'wss://workstation.local/work/signal',
+    );
+
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 31, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+
+    const pc = FakePeerConnection.instances[0];
+    const control = attachHostControl(pc);
+
+    // B1: Only dedicated work-audio track is accepted; random audio track IDs are stopped & rejected.
+    let wrongStopped = false;
+    const wrongAudioTrack = { id: 'unexpected-audio', kind: 'audio', enabled: true, stop() { wrongStopped = true; } };
+    pc.ontrack({ track: wrongAudioTrack, streams: [] });
+    assert.equal(audioTracksSeen.length, 0, 'non-work-audio track must be rejected');
+    assert.equal(wrongAudioTrack.enabled, false);
+    assert.equal(wrongStopped, true);
+
+    let stopped = false;
+    const fakeAudioTrack = {
+      id: work.WORK_AUDIO_TRACK_ID,
+      kind: 'audio',
+      enabled: true,
+      stop() { stopped = true; },
+    };
+    pc.ontrack({ track: fakeAudioTrack, streams: [{ id: work.WORK_AUDIO_TRACK_ID }] });
+    assert.equal(audioTracksSeen.length, 1);
+    assert.equal(live.hasAudioTrack(), true);
+    assert.equal(fakeAudioTrack.enabled, true);
+    live.setPlaybackEnabled(false);
+    assert.equal(fakeAudioTrack.enabled, false);
+    live.setPlaybackEnabled(true);
+    assert.equal(fakeAudioTrack.enabled, true);
+
+    // H2 & H3: Clipboard image send/receive over work-control (PNG only on wire; JPEG/SVG rejected; acked by clipboard_written).
+    const pngBytes = work.base64ToBytes(VALID_PNG_B64);
+    const sendImgPromise = live.sendClipboardImage('image/png', pngBytes);
+    assert.equal(control.sent[0].type, 'clipboard_write_image');
+    assert.equal(control.sent[0].mime, 'image/png');
+    assert.equal(control.sent[0].byte_length, pngBytes.byteLength);
+    control.deliver({ type: 'clipboard_written' });
+    assert.equal(await sendImgPromise, true);
+
+    await assert.rejects(
+      () => live.sendClipboardImage('image/svg+xml', pngBytes),
+      (err) => err?.code === 'unsupported-image-mime',
+    );
+    await assert.rejects(
+      () => live.sendClipboardImage('image/jpeg', pngBytes),
+      (err) => err?.code === 'unsupported-image-mime',
+    );
+
+    const readImgPromise = live.requestClipboardImage();
+    assert.deepEqual(control.sent[1], { type: 'clipboard_read_image' });
+    control.deliver({ type: 'clipboard-image', mime: 'image/png', data: VALID_PNG_B64, byte_length: pngBytes.byteLength });
+    const receivedImg = await readImgPromise;
+    assert.equal(receivedImg.byteLength, pngBytes.byteLength);
+    assert.deepEqual(receivedImg.bytes, pngBytes);
+    assert.equal(clipboardImages.length, 1);
+
+    // Shared folder browsing, cursor pagination, and path safety.
+    const sharesPromise = live.listSharedFolders();
+    assert.deepEqual(control.sent[2], { type: 'files_list_shares', generation: 5 });
+    control.deliver({
+      type: 'files-shares',
+      policy_revision: 4,
+      shared_folders: [
+        { id: 1, name: 'Projects', read_only: false },
+        { id: 2, name: 'Reports', read_only: true },
+      ],
+    });
+    const sharesRes = await sharesPromise;
+    assert.equal(sharesRes.policyRevision, 4);
+    assert.equal(sharedFoldersUpdates[0].length, 2);
+    assert.equal(sharedFoldersUpdates[0][1].readOnly, true);
+
+    await assert.rejects(
+      () => live.browseSharedFolder(1, '../escape'),
+      (err) => err?.code === 'invalid-file-path',
+    );
+    assert.equal(control.sent.length, 3, 'traversal path must be rejected');
+
+    const browsePromise = live.browseSharedFolder(1, 'src/docs');
+    assert.deepEqual(control.sent[3], { type: 'files_list', generation: 5, share_id: 1, path: 'src/docs' });
+    control.deliver({
+      type: 'files-list',
+      share_id: 1,
+      path: 'src/docs',
+      next_cursor: 'page-2',
+      entries: [
+        { name: 'notes.txt', path: 'src/docs/notes.txt', kind: 'file', size: 12 },
+        { name: '..', path: '..', kind: 'directory', size: 0 },
+      ],
+    });
+    const page1 = await browsePromise;
+    assert.equal(page1.entries.length, 1);
+    assert.equal(page1.entries[0].name, 'notes.txt');
+    assert.equal(page1.nextCursor, 'page-2');
+
+    // M4: Send continuation cursor back in `cursor` field.
+    const page2Promise = live.browseSharedFolder(1, 'src/docs', 'page-2');
+    assert.deepEqual(control.sent[4], {
+      type: 'files_list',
+      generation: 5,
+      share_id: 1,
+      path: 'src/docs',
+      cursor: 'page-2',
+    });
+    control.deliver({ type: 'files-list', share_id: 1, path: 'src/docs', entries: [] });
+    await page2Promise;
+
+    // B3: File download chunk reassembly with strict header, chunk metadata & SHA-256 verification (2 chunks at 1024B).
+    const dlId = live.requestFileDownload(1, 'src/docs/notes.txt', 'notes.txt');
+    const dlBytes = new Uint8Array(1500);
+    for (let i = 0; i < dlBytes.length; i += 1) dlBytes[i] = (i * 13) & 0xff;
+    const dlSha = createHash('sha256').update(dlBytes).digest('hex');
+    control.deliver({
+      type: 'file_download_start',
+      transfer_id: dlId,
+      name: 'notes.txt',
+      mime: 'application/octet-stream',
+      size: dlBytes.byteLength,
+      chunk_size: 1024,
+      sha256: dlSha,
+    });
+    control.deliver({
+      type: 'file_download_chunk',
+      transfer_id: dlId,
+      seq: 0,
+      offset: 0,
+      byte_length: 1024,
+      data: work.bytesToBase64(dlBytes.subarray(0, 1024)),
+    });
+    control.deliver({
+      type: 'file_download_chunk',
+      transfer_id: dlId,
+      seq: 1,
+      offset: 1024,
+      byte_length: 476,
+      data: work.bytesToBase64(dlBytes.subarray(1024)),
+    });
+    control.deliver({
+      type: 'file_download_end',
+      transfer_id: dlId,
+      total_bytes: dlBytes.byteLength,
+      total_chunks: 2,
+      sha256: dlSha,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(downloadedFiles.length, 1);
+    assert.deepEqual(downloadedFiles[0].bytes, dlBytes);
+
+    // Tampered SHA-256 on file_download_end must be rejected visibly and never published.
+    const badUpdates = [];
+    const badGrant = makeGrant();
+    const badConn = work.WorkStream.connect(
+      badGrant,
+      {
+        onMedia: () => {},
+        onFileDownloaded: () => {
+          throw new Error('corrupt download must never publish');
+        },
+        onFileTransferUpdate: (u) => badUpdates.push(u),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const badWs = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
+    badWs.open();
+    await new Promise((r) => setTimeout(r, 0));
+    badWs.receive({ type: 'work-authenticated', generation: 5, visit: 32, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    badWs.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const badLive = await badConn;
+    const badControl = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+    const badDlId = badLive.requestFileDownload(1, 'tampered.bin', 'tampered.bin');
+    badControl.deliver({
+      type: 'file_download_start',
+      transfer_id: badDlId,
+      name: 'tampered.bin',
+      mime: 'application/octet-stream',
+      size: 4,
+      chunk_size: 16384,
+    });
+    badControl.deliver({
+      type: 'file_download_chunk',
+      transfer_id: badDlId,
+      seq: 0,
+      offset: 0,
+      byte_length: 4,
+      data: work.bytesToBase64(new Uint8Array([1, 2, 3, 4])),
+    });
+    badControl.deliver({
+      type: 'file_download_end',
+      transfer_id: badDlId,
+      total_bytes: 4,
+      total_chunks: 1,
+      sha256: '0'.repeat(64),
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(badUpdates.some((u) => u.transferId === badDlId && u.state === 'failed' && /SHA-256/i.test(u.message)));
+    badLive.teardown();
+
+    // Large clipboard (>48 KiB) uses work_fragment (<=32 KiB raw UTF-8 per slice, seq starting at 0) and reassembles cleanly.
+    const bigText = 'A'.repeat(70 * 1024);
+    const sentBeforeFrag = control.sent.length;
+    const bigSendPromise = live.sendClipboardText(bigText);
+    const fragments = control.sent.slice(sentBeforeFrag);
+    assert.ok(fragments.length >= 3, '70 KiB clipboard text must split into >=3 work_fragment frames');
+    for (let i = 0; i < fragments.length; i += 1) {
+      assert.equal(fragments[i].type, 'work_fragment');
+      assert.equal(fragments[i].seq, i);
+      assert.equal(fragments[i].total, fragments.length);
+      const rawChunk = work.base64ToBytes(fragments[i].data);
+      assert.ok(rawChunk.byteLength > 0 && rawChunk.byteLength <= 32 * 1024);
+    }
+    control.deliver({ type: 'clipboard_written' });
+    await bigSendPromise;
+
+    // Reassemble incoming large clipboard text via work_fragment.
+    const receivedBig = [];
+    const fragConn = work.WorkStream.connect(
+      makeGrant(),
+      { onMedia: () => {}, onClipboardText: (t) => receivedBig.push(t) },
+      'wss://workstation.local/work/signal',
+    );
+    const fragWs = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
+    fragWs.open();
+    await new Promise((r) => setTimeout(r, 0));
+    fragWs.receive({ type: 'work-authenticated', generation: 5, visit: 33, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    fragWs.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const fragLive = await fragConn;
+    const fragControl = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+    const bigPayloadBytes = new TextEncoder().encode(JSON.stringify({ type: 'clipboard-text', text: bigText }));
+    const chunkSize = 32 * 1024;
+    const totalFrags = Math.ceil(bigPayloadBytes.byteLength / chunkSize);
+    for (let seq = 0; seq < totalFrags; seq += 1) {
+      const slice = bigPayloadBytes.subarray(seq * chunkSize, (seq + 1) * chunkSize);
+      fragControl.deliver({
+        type: 'work_fragment',
+        id: 'host-frag-1',
+        seq,
+        total: totalFrags,
+        data: work.bytesToBase64(slice),
+      });
+    }
+    assert.deepEqual(receivedBig, [bigText]);
+
+    // H7 & H8: Presentation switch & single-panel display config await authoritative host replies.
+    const presPromise = fragLive.switchPresentation('desktop', { disconnectViewers: true });
+    assert.equal(fragWs.sent[fragWs.sent.length - 1].type, 'work-switch-presentation');
+    assert.equal(fragWs.sent[fragWs.sent.length - 1].presentation_id, 'desktop');
+    assert.equal(fragWs.sent[fragWs.sent.length - 1].disconnect_viewers, true);
+    // Stale generation must be ignored.
+    fragWs.receive({ type: 'presentation-changed', generation: 4, presentation_id: 'apps' });
+    fragWs.receive({ type: 'presentation-changed', generation: 5, presentation_id: 'desktop' });
+    assert.equal(await presPromise, 'desktop');
+
+    // Portrait 90° requires height >= width (`displays.rs`).
+    await assert.rejects(
+      () => fragLive.configureDisplay({ displayId: 'd1', width: 2560, height: 1440, scalePercent: 150, orientation: 90 }),
+      (err) => err?.code === 'invalid-display-config',
+    );
+    const dispPromise = fragLive.configureDisplay({
+      displayId: 'd1',
+      width: 1440,
+      height: 2560,
+      scalePercent: 133,
+      orientation: 90,
+    });
+    assert.equal(fragWs.sent[fragWs.sent.length - 1].type, 'work-configure-display');
+    assert.equal(fragWs.sent[fragWs.sent.length - 1].scale_percent, 133);
+    assert.equal(fragWs.sent[fragWs.sent.length - 1].orientation, 90);
+    fragWs.receive({
+      type: 'display-changed',
+      display_id: 'd1',
+      displays: [{ id: 'd1', label: 'Primary Work', width: 1440, height: 2560, scale_percent: 133, orientation: 90, primary: true }],
+    });
+    const confirmedDisp = await dispPromise;
+    assert.equal(confirmedDisp.displays[0].scalePercent, 133);
+    fragLive.teardown();
+
+    // Upload cancellation via AbortSignal / cancelFileTransfer.
+    const abortCtrl = new AbortController();
+    abortCtrl.abort();
+    await assert.rejects(
+      () =>
+        live.sendFile(
+          {
+            name: 'cancelled.bin',
+            size: 16,
+            type: 'application/octet-stream',
+            arrayBuffer: async () => new Uint8Array(16).buffer,
+          },
+          undefined,
+          undefined,
+          { signal: abortCtrl.signal },
+        ),
+      (err) => err?.code === 'transfer-cancelled',
+    );
+
+    live.teardown();
+    assert.equal(fakeAudioTrack.enabled, false);
+    assert.equal(stopped, true);
+  });
+});
+
+test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted controls and hide ungranted ones', () => {
+  const fullCaps = {
+    control: true,
+    clipboardRead: true,
+    clipboardWrite: true,
+    clipboardImage: true,
+    filesRead: true,
+    filesWrite: true,
+    playback: true,
+    microphone: true,
+    handoff: true,
+    manageAudience: true,
+    restartWorkstation: true,
+    endWorkstation: true,
+  };
+  const toolbarHtml = render(WorkToolbar, {
+    props: {
+      hostName: 'Studio PC',
+      role: 'controller',
+      generation: 4,
+      remainingGrantSec: 600,
+      capabilities: fullCaps,
+      indicators: {
+        microphoneActive: false,
+        recordingActive: false,
+        sharingDesktop: false,
+        viewerCount: 1,
+        inputCaptured: true,
+      },
+      volume: 0.75,
+      clipboardUnread: true,
+      activeTransferCount: 2,
+      onreleaseinput: () => {},
+      onswitchdisplay: () => {},
+      onswitchpresentation: () => {},
+      ontogglemute: () => {},
+      onvolumechange: () => {},
+      ontogglemic: () => {},
+      ontoggleclipboard: () => {},
+      ontogglefiles: () => {},
+      onhandoff: () => {},
+      ontoggleaudience: () => {},
+      ontogglediagnostics: () => {},
+      ontogglefullscreen: () => {},
+      ontogglepin: () => {},
+      onthemechange: () => {},
+      ondisconnect: () => {},
+      onrestart: () => {},
+      onend: () => {},
+    },
+  }).body;
+  assert.match(toolbarHtml, /Input captured/);
+  assert.match(toolbarHtml, /Workstation audio volume/);
+  assert.match(toolbarHtml, /75%/);
+  assert.match(toolbarHtml, /Clipboard/);
+  assert.match(toolbarHtml, /Files/);
+
+  const clipHtml = render(WorkClipboardPanel, {
+    props: {
+      capabilities: fullCaps,
+      browserCaps: {
+        secureContext: true,
+        clipboardRead: true,
+        clipboardWrite: true,
+        clipboardImageRead: true,
+        clipboardImageWrite: true,
+        filePicker: true,
+        audioOutput: true,
+        microphone: true,
+        fullscreen: true,
+        pointerLock: true,
+      },
+      receivedText: 'build output',
+      onsendtext: () => {},
+      onsendimage: () => {},
+      onrequesttext: () => {},
+      onrequestimage: () => {},
+      onclose: () => {},
+    },
+  }).body;
+  assert.match(clipHtml, /Explicit gesture only/);
+  assert.match(clipHtml, /Send text/);
+  assert.match(clipHtml, /Paste image/);
+  assert.match(clipHtml, /Get workstation image/);
+  assert.match(clipHtml, /build output/);
+
+  const filesHtml = render(WorkFilesPanel, {
+    props: {
+      capabilities: fullCaps,
+      sharedFolders: [
+        { id: 1, name: 'Projects', readOnly: false },
+        { id: 2, name: 'Archive', readOnly: true },
+      ],
+      activeShareId: 1,
+      listing: {
+        shareId: 1,
+        path: 'reports',
+        entries: [
+          { name: 'drafts', path: 'reports/drafts', kind: 'directory', size: 0 },
+          { name: 'summary.pdf', path: 'reports/summary.pdf', kind: 'file', size: 2048 },
+        ],
+      },
+      transfers: [
+        {
+          transferId: 'wf-4-1',
+          direction: 'upload',
+          name: 'design.png',
+          state: 'in_progress',
+          bytesTransferred: 512,
+          totalBytes: 1024,
+        },
+      ],
+      onselectshare: () => {},
+      onbrowse: () => {},
+      onrefresh: () => {},
+      ondownload: () => {},
+      onacceptoffer: () => {},
+      ondeclineoffer: () => {},
+      onuploadfiles: () => {},
+      oncanceltransfer: () => {},
+      onclose: () => {},
+    },
+  }).body;
+  assert.match(filesHtml, /Files &amp; shared folders/);
+  assert.match(filesHtml, /Projects/);
+  assert.match(filesHtml, /Archive/);
+  assert.match(filesHtml, /Read-only/);
+  assert.match(filesHtml, /summary\.pdf/);
+  assert.match(filesHtml, /Download/);
+  assert.match(filesHtml, /Drag and drop files here/);
+  assert.match(filesHtml, /design\.png/);
+  assert.match(filesHtml, /50%/);
+  assert.match(filesHtml, /Cancel/);
+});
+
+
+test('Wave 19B-Fix B3: unsolicited, duplicate, out-of-bounds, and empty download chunks are rejected and slot is held during SHA-256', async () => {
+  await withMockWebRtc(async () => {
+    const updates = [];
+    const downloaded = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant(),
+      {
+        onMedia: () => {},
+        onFileTransferUpdate: (u) => updates.push(u),
+        onFileDownloaded: (f) => downloaded.push(f),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 41, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    // 1) Unsolicited file_download_start is ignored completely.
+    const bytes = new TextEncoder().encode('sneaky');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    control.deliver({ type: 'file_download_start', transfer_id: 'unsolicited-1', name: 'evil.exe', size: 6, chunk_size: 16384 });
+    control.deliver({ type: 'file_download_chunk', transfer_id: 'unsolicited-1', seq: 0, offset: 0, byte_length: 6, data: work.bytesToBase64(bytes) });
+    control.deliver({ type: 'file_download_end', transfer_id: 'unsolicited-1', total_bytes: 6, total_chunks: 1, sha256: sha });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(downloaded.length, 0);
+    assert.equal(live.getActiveDownloadCount(), 0);
+
+    // 2) Duplicate file_download_start fails the download.
+    const dupId = live.requestFileDownload(1, 'dup.txt', 'dup.txt');
+    control.deliver({ type: 'file_download_start', transfer_id: dupId, name: 'dup.txt', size: 6, chunk_size: 16384 });
+    control.deliver({ type: 'file_download_start', transfer_id: dupId, name: 'dup.txt', size: 6, chunk_size: 16384 });
+    assert.ok(updates.some((u) => u.transferId === dupId && u.state === 'failed' && /duplicate/i.test(u.message)));
+    assert.equal(live.getActiveDownloadCount(), 0);
+
+    // 3) Empty chunk and offset mismatch fail immediately.
+    const emptyId = live.requestFileDownload(1, 'empty.txt', 'empty.txt');
+    control.deliver({ type: 'file_download_start', transfer_id: emptyId, name: 'empty.txt', size: 6, chunk_size: 16384 });
+    control.deliver({ type: 'file_download_chunk', transfer_id: emptyId, seq: 0, offset: 0, byte_length: 0, data: '' });
+    assert.ok(updates.some((u) => u.transferId === emptyId && u.state === 'failed'));
+
+    const badOffsetId = live.requestFileDownload(1, 'off.txt', 'off.txt');
+    control.deliver({ type: 'file_download_start', transfer_id: badOffsetId, name: 'off.txt', size: 6, chunk_size: 16384 });
+    control.deliver({ type: 'file_download_chunk', transfer_id: badOffsetId, seq: 0, offset: 2, byte_length: 6, data: work.bytesToBase64(bytes) });
+    assert.ok(updates.some((u) => u.transferId === badOffsetId && u.state === 'failed'));
+
+    // 4) Concurrency slot (MAX_CONCURRENT_DOWNLOADS = 4) is held while async SHA-256 verification runs.
+    const ids = [];
+    for (let i = 0; i < work.MAX_CONCURRENT_DOWNLOADS; i += 1) {
+      const id = live.requestFileDownload(1, `f${i}.txt`, `f${i}.txt`);
+      ids.push(id);
+      control.deliver({ type: 'file_download_start', transfer_id: id, name: `f${i}.txt`, size: 6, chunk_size: 16384 });
+      control.deliver({ type: 'file_download_chunk', transfer_id: id, seq: 0, offset: 0, byte_length: 6, data: work.bytesToBase64(bytes) });
+      control.deliver({ type: 'file_download_end', transfer_id: id, total_bytes: 6, total_chunks: 1, sha256: sha });
+    }
+    // Immediately after file_download_end, verification is async so all 4 slots are still held!
+    assert.equal(live.getActiveDownloadCount(), work.MAX_CONCURRENT_DOWNLOADS);
+    assert.throws(
+      () => live.requestFileDownload(1, 'fifth.txt', 'fifth.txt'),
+      (err) => err?.code === 'download-limit-reached',
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(live.getActiveDownloadCount(), 0);
+    assert.equal(downloaded.length, work.MAX_CONCURRENT_DOWNLOADS);
+    live.teardown();
+  });
+});
+
+test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async () => {
+  await withMockWebRtc(async () => {
+    let fakeNow = 1_700_000_000_000;
+    const endedEvents = [];
+    const suspendedEvents = [];
+    const workErrors = [];
+
+    // M5: 34 presentations (apps + desktop + 32 apps) preserved & audience `presentation` mapped.
+    const manyPresentations = [
+      { id: 'apps', kind: 'apps', label: 'Shared applications' },
+      { id: 'desktop', kind: 'desktop', label: 'Full workstation desktop' },
+      ...Array.from({ length: 32 }, (_, i) => ({ id: `app-${i + 1}`, kind: 'single_app', label: `App ${i + 1}` })),
+    ];
+    const grant = work.normalizeWorkAuthGrant(
+      {
+        grant_token: 'tok-m5',
+        expires_at_ms: fakeNow + 600_000,
+        host_name: 'Office PC',
+        generation: 9,
+        role: 'controller',
+        permissions: {
+          control: true,
+          clipboard_read: true,
+          clipboard_write: true,
+          clipboard_image: false, // H3: explicit false must block image ops even though clipboard read/write are true
+          files_read: true,
+          files_write: true,
+          playback: true,
+          handoff: true,
+          restart_workstation: true,
+          end_workstation: true,
+        },
+        displays: [{ id: 'd1', label: 'Primary', width: 1920, height: 1080, primary: true }],
+        presentations: manyPresentations,
+        active_display_id: 'd1',
+        active_presentation_id: 'apps',
+        audience: [
+          { id: 'v1', name: 'Viewer Pad', role: 'viewer', path: 'lan', presentation: 'app-32' },
+        ],
+      },
+      fakeNow,
+    );
+    assert.equal(grant.presentations.length, 34, 'all 34 presentations must be retained');
+    assert.equal(grant.audience[0].presentationLabel, 'App 32', 'authoritative `presentation` field must map to label');
+    assert.equal(grant.permissions.clipboardImage, false, 'clipboard_image must never be inferred from clipboard_read/write');
+
+    // H3: verify WorkClipboardPanel.svelte never uses fetch(data:...)
+    const clipSource = readFileSync(join(workDir, 'WorkClipboardPanel.svelte'), 'utf8');
+    assert.equal(/fetch\s*\(\s*receivedImageUrl|fetch\s*\(\s*[`'"]data:/i.test(clipSource), false);
+
+    const connectPromise = work.WorkStream.connect(
+      grant,
+      {
+        onMedia: () => {},
+        onEnded: (e) => endedEvents.push(e),
+        onTransportSuspended: (s) => suspendedEvents.push(s),
+        onWorkError: (e) => workErrors.push(e),
+      },
+      'wss://workstation.local/work/signal',
+      { now: () => fakeNow },
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 9, visit: 50, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const pc = FakePeerConnection.instances[0];
+    const control = attachHostControl(pc);
+    const input = pc.channels.find((c) => c.label === 'input');
+
+    // H3: clipboard image denied when clipboard_image !== true.
+    await assert.rejects(
+      () => live.sendClipboardImage('image/png', work.base64ToBytes(VALID_PNG_B64)),
+      (err) => err?.code === 'clipboard-write-denied',
+    );
+    await assert.rejects(
+      () => live.requestClipboardImage(),
+      (err) => err?.code === 'clipboard-read-denied',
+    );
+
+    // H2: Serialized FIFO RPC queue + real work-error refusal propagation.
+    const firstWrite = live.sendClipboardText('first');
+    const secondWrite = live.sendClipboardText('second');
+    assert.equal(control.sent.length, 1, 'second non-correlated RPC must queue behind first');
+    control.deliver({ type: 'work_error', message: 'Clipboard quota exceeded' });
+    await assert.rejects(() => firstWrite, /Clipboard quota exceeded/);
+    assert.equal(control.sent.length, 2, 'second RPC dispatches after first settles');
+    control.deliver({ type: 'clipboard_written' });
+    assert.equal(await secondWrite, true);
+    assert.ok(workErrors.some((e) => /Clipboard quota exceeded/.test(e.message)));
+
+    // H1: Upload rejects on mismatched SHA-256 in file_transfer_complete.
+    const upBytes = new TextEncoder().encode('hello upload');
+    const badUploadPromise = live.sendFile({
+      name: 'bad.txt',
+      size: upBytes.byteLength,
+      type: 'text/plain',
+      arrayBuffer: async () => upBytes.buffer,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    const startFrame = control.sent.find((m) => m.type === 'file_transfer_start');
+    control.deliver({
+      type: 'file_transfer_complete',
+      transfer_id: startFrame.transfer_id,
+      total_bytes: upBytes.byteLength,
+      sha256: 'f'.repeat(64),
+    });
+    await assert.rejects(() => badUploadPromise, (err) => err?.code === 'upload-verification-failed');
+
+    // H4: releaseAll sends held key-up on input channel AND release-input on work-control.
+    live.send({ type: 'key', code: 0x41, down: true });
+    const controlBeforeRel = control.sent.length;
+    live.releaseAll();
+    assert.ok(input.sent.some((m) => m.type === 'key' && m.code === 0x41 && m.down === false));
+    assert.deepEqual(control.sent[controlBeforeRel], { type: 'release-input' });
+
+    // H9: Fragment >128B ID is rejected & 3-part message at 0s / 14s / 28s exceeds hard 15s createdAt TTL and is evicted!
+    const receivedClipAfterFrag = [];
+    const fragCheckConn = work.WorkStream.connect(
+      makeGrant(),
+      { onMedia: () => {}, onClipboardText: (t) => receivedClipAfterFrag.push(t) },
+      'wss://workstation.local/work/signal',
+      { now: () => fakeNow },
+    );
+    const fragCheckWs = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
+    fragCheckWs.open();
+    await new Promise((r) => setTimeout(r, 0));
+    fragCheckWs.receive({ type: 'work-authenticated', generation: 5, visit: 55, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    fragCheckWs.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const fragCheckLive = await fragCheckConn;
+    const fragCheckControl = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+
+    fragCheckControl.deliver({
+      type: 'work_fragment',
+      id: 'x'.repeat(129),
+      seq: 0,
+      total: 1,
+      data: work.bytesToBase64(new TextEncoder().encode('{"type":"clipboard-text","text":"bad"}')),
+    });
+    assert.equal(fragCheckLive.getPendingFragmentCount(), 0);
+
+    // 0s: seq 0 arrives
+    fragCheckControl.deliver({
+      type: 'work_fragment',
+      id: 'sliding-ttl-test',
+      seq: 0,
+      total: 3,
+      data: work.bytesToBase64(new TextEncoder().encode('{"type":"clipboard-text",')),
+    });
+    assert.equal(fragCheckLive.getPendingFragmentCount(), 1);
+    // 14s: seq 1 arrives (must NOT refresh createdAt!)
+    fakeNow += 14_000;
+    fragCheckControl.deliver({
+      type: 'work_fragment',
+      id: 'sliding-ttl-test',
+      seq: 1,
+      total: 3,
+      data: work.bytesToBase64(new TextEncoder().encode('"text":')),
+    });
+    assert.equal(fragCheckLive.getPendingFragmentCount(), 1);
+    // 28s (14s after seq 1, 28s after seq 0 > 15s hard deadline): seq 2 must be REJECTED and entry evicted!
+    fakeNow += 14_000;
+    fragCheckControl.deliver({
+      type: 'work_fragment',
+      id: 'sliding-ttl-test',
+      seq: 2,
+      total: 3,
+      data: work.bytesToBase64(new TextEncoder().encode('"should-not-reassemble"}')),
+    });
+    assert.deepEqual(receivedClipAfterFrag, [], '0s/14s/28s fragmented message must be rejected by hard createdAt TTL');
+    assert.equal(fragCheckLive.getPendingFragmentCount(), 0, 'expired fragment entry must be evicted');
+    assert.equal(fragCheckLive.getPendingFragmentBytes(), 0, 'expired fragment bytes must be freed');
+    fragCheckLive.teardown();
+
+    // H9: Cancellable backpressure drain wakes immediately on AbortSignal.
+    control.bufferedAmount = 512 * 1024;
+    const drainAbort = new AbortController();
+    const drainUpload = live.sendFile(
+      {
+        name: 'big.bin',
+        size: 1024,
+        type: 'application/octet-stream',
+        arrayBuffer: async () => new Uint8Array(1024).buffer,
+      },
+      undefined,
+      1024,
+      { signal: drainAbort.signal },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    drainAbort.abort();
+    await assert.rejects(() => drainUpload, (err) => err?.code === 'transfer-cancelled');
+    control.bufferedAmount = 0;
+
+    // H5: iceConnectionState disconnected immediately suspends media & input, and control close terminates.
+    pc.iceConnectionState = 'disconnected';
+    pc.oniceconnectionstatechange?.();
+    assert.deepEqual(suspendedEvents, [true]);
+    pc.iceConnectionState = 'connected';
+    pc.connectionState = 'connected';
+    pc.oniceconnectionstatechange?.();
+    assert.deepEqual(suspendedEvents, [true, false]);
+
+    control.close();
+    assert.equal(endedEvents.length, 1, 'control channel close must terminate session consistently');
+  });
+
+  // M6: Terminal lifecycle confirmation honesty (confirmed vs unconfirmed socket close).
+  await withMockWebRtc(async () => {
+    const conn1 = work.WorkStream.connect(makeGrant(), { onMedia: () => {} }, 'wss://workstation.local/work/signal');
+    const ws1 = FakeWorkSocket.instances[0];
+    ws1.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws1.receive({ type: 'work-authenticated', generation: 5, visit: 61, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws1.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live1 = await conn1;
+    const endPromise = live1.endWorkstation(500);
+    ws1.receive({ type: 'workstation-ended' });
+    assert.equal((await endPromise).confirmed, true, 'explicit host ack resolves confirmed: true');
+
+    const conn2 = work.WorkStream.connect(makeGrant(), { onMedia: () => {} }, 'wss://workstation.local/work/signal');
+    const ws2 = FakeWorkSocket.instances[1];
+    ws2.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws2.receive({ type: 'work-authenticated', generation: 5, visit: 62, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws2.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live2 = await conn2;
+    const unackedPromise = live2.restartWorkstation(500);
+    ws2.close('network drop');
+    assert.equal((await unackedPromise).confirmed, false, 'socket close without ack must report confirmed: false');
+  });
+
+  // M4: Write-only share renders upload-only panel without directory browse controls and rejects browseSharedFolder.
+  const writeOnlyHtml = render(WorkFilesPanel, {
+    props: {
+      capabilities: {
+        control: true,
+        clipboardRead: false,
+        clipboardWrite: false,
+        clipboardImage: false,
+        filesRead: false,
+        filesWrite: true,
+        playback: false,
+        microphone: false,
+        handoff: false,
+        manageAudience: false,
+        restartWorkstation: false,
+        endWorkstation: false,
+      },
+      sharedFolders: [{ id: 1, name: 'Dropzone', readOnly: false }],
+      activeShareId: 1,
+      offers: [],
+      transfers: [],
+      onselectshare: () => {},
+      onbrowse: () => {},
+      onrefresh: () => {},
+      ondownload: () => {},
+      onacceptoffer: () => {},
+      ondeclineoffer: () => {},
+      onuploadfiles: () => {},
+      oncanceltransfer: () => {},
+      onclose: () => {},
+    },
+  }).body;
+  assert.match(writeOnlyHtml, /Upload-only permission/);
+  assert.doesNotMatch(writeOnlyHtml, /Incoming host offers/);
+  assert.doesNotMatch(writeOnlyHtml, /Choose a shared folder to browse/);
+});
+
+test('Wave 19B-Fix H7: validateWorkDisplayConfig enforces exact displays.rs bounds, even width, orientation and 1% scale', () => {
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 200, height: 200, scalePercent: 100, orientation: 0 }).valid, true);
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 8192, height: 4320, scalePercent: 500, orientation: 180 }).valid, true);
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 1080, height: 1920, scalePercent: 133, orientation: 90 }).valid, true);
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 199, height: 200, scalePercent: 100, orientation: 0 }).valid, false);
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 1921, height: 1080, scalePercent: 100, orientation: 0 }).valid, false, 'odd width rejected');
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 1920, height: 1080, scalePercent: 100, orientation: 90 }).valid, false, 'landscape dims on portrait rejected');
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 1080, height: 1920, scalePercent: 100, orientation: 0 }).valid, false, 'portrait dims on landscape rejected');
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 1920, height: 1080, scalePercent: 501, orientation: 0 }).valid, false);
+  assert.equal(work.validateWorkDisplayConfig({ displayId: 'd1', width: 1920, height: 1080, scalePercent: 125.5, orientation: 0 }).valid, false);
+});
+
+test('Wave 19B-Fix2 B3: duplicate file_download_start during async SHA-256 verification keeps all 4 slots reserved until verifier settles', async () => {
+  await withMockWebRtc(async () => {
+    const updates = [];
+    const downloaded = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant(),
+      {
+        onMedia: () => {},
+        onFileTransferUpdate: (u) => updates.push(u),
+        onFileDownloaded: (f) => downloaded.push(f),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 71, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    const bytes = new TextEncoder().encode('verify-slot-hold');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+
+    // Fill all 4 concurrent slots into async `verifying` state.
+    const ids = [];
+    for (let i = 0; i < work.MAX_CONCURRENT_DOWNLOADS; i += 1) {
+      const id = live.requestFileDownload(1, `hold-${i}.txt`, `hold-${i}.txt`);
+      ids.push(id);
+      control.deliver({ type: 'file_download_start', transfer_id: id, name: `hold-${i}.txt`, size: bytes.byteLength, chunk_size: 16384, sha256: sha });
+      control.deliver({ type: 'file_download_chunk', transfer_id: id, seq: 0, offset: 0, byte_length: bytes.byteLength, data: work.bytesToBase64(bytes) });
+      control.deliver({ type: 'file_download_end', transfer_id: id, total_bytes: bytes.byteLength, total_chunks: 1, sha256: sha });
+    }
+    assert.equal(live.getActiveDownloadCount(), work.MAX_CONCURRENT_DOWNLOADS);
+
+    // Send duplicate file_download_start on slot 0 while it is actively verifying!
+    control.deliver({ type: 'file_download_start', transfer_id: ids[0], name: 'hold-0.txt', size: bytes.byteLength, chunk_size: 16384, sha256: sha });
+
+    // Slot 0 MUST remain reserved until its in-flight verifier settles — 5th download MUST still be rejected!
+    assert.equal(live.getActiveDownloadCount(), work.MAX_CONCURRENT_DOWNLOADS, 'duplicate start during verifying must NOT release concurrency slot early');
+    assert.throws(
+      () => live.requestFileDownload(1, 'fifth-sneak.txt', 'fifth-sneak.txt'),
+      (err) => err?.code === 'download-limit-reached',
+      '5th download must be rejected while 4 verifiers are still in flight',
+    );
+    assert.ok(updates.some((u) => u.transferId === ids[0] && u.state === 'failed' && /duplicate/i.test(u.message)));
+
+    // Once verifiers settle, slot 0 is discarded (never published) and slots return to 0.
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(live.getActiveDownloadCount(), 0);
+    assert.equal(downloaded.length, work.MAX_CONCURRENT_DOWNLOADS - 1);
+    assert.equal(downloaded.some((f) => f.transferId === ids[0]), false, 'aborted verifying download must never publish');
+    // Now a 5th download can start cleanly.
+    const fifthId = live.requestFileDownload(1, 'fifth-ok.txt', 'fifth-ok.txt');
+    assert.ok(fifthId);
+    live.teardown();
+  });
+});
+
+test('Wave 19B-Fix2 H1: late mismatched file_transfer_complete and generic updates after upload timeout keep upload failed', async () => {
+  await withMockWebRtc(async () => {
+    const updates = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant(),
+      {
+        onMedia: () => {},
+        onFileTransferUpdate: (u) => updates.push(u),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 72, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    const payload = new TextEncoder().encode('timed-out upload payload');
+    await assert.rejects(
+      () =>
+        live.sendFile(
+          {
+            name: 'timeout.txt',
+            size: payload.byteLength,
+            type: 'text/plain',
+            arrayBuffer: async () => payload.buffer,
+          },
+          undefined,
+          undefined,
+          { transferId: 'wf-5-timeout', ackTimeoutMs: 25 },
+        ),
+      (err) => err?.code === 'upload-timeout',
+    );
+    assert.ok(updates.some((u) => u.transferId === 'wf-5-timeout' && u.state === 'failed'));
+
+    // Late file_transfer_complete with wrong digest & size (and even matching digest/size) must be strictly ignored.
+    control.deliver({
+      type: 'file_transfer_complete',
+      transfer_id: 'wf-5-timeout',
+      total_bytes: 999999,
+      sha256: '0'.repeat(64),
+    });
+    control.deliver({
+      type: 'file_transfer_complete',
+      transfer_id: 'wf-5-timeout',
+      total_bytes: payload.byteLength,
+      sha256: createHash('sha256').update(payload).digest('hex'),
+    });
+    control.deliver({
+      type: 'file_transfer_status',
+      transfer_id: 'wf-5-timeout',
+      status: 'completed',
+    });
+
+    assert.equal(
+      updates.some((u) => u.transferId === 'wf-5-timeout' && u.state === 'completed'),
+      false,
+      'timed-out upload must never transition to completed',
+    );
+    live.teardown();
+  });
+});
+
+test('Wave 19B-Fix2 H2: uncorrelated RPC A timeout desyncs control pipe so late A reply can never complete RPC B', async () => {
+  await withMockWebRtc(async () => {
+    const controlReadyEvents = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant(),
+      {
+        onMedia: () => {},
+        onControlReady: (r) => controlReadyEvents.push(r),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 73, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    const reqA = live.sendClipboardText('request-A', { timeoutMs: 25 });
+    const reqB = live.sendClipboardText('request-B');
+    assert.equal(control.sent.length, 1, 'only request A should be transmitted before settling');
+
+    await assert.rejects(() => reqA, (err) => err?.code === 'control-timeout');
+    await assert.rejects(() => reqB, (err) => err?.code === 'control-channel-desynced');
+    assert.equal(control.sent.length, 1, 'request B must NEVER be transmitted on a desynchronized channel');
+    assert.equal(live.isControlReady(), false);
+    assert.deepEqual(controlReadyEvents, [true, false]);
+
+    // Late clipboard_written from A arrives — must be ignored and must not re-enable or resolve new RPC C.
+    control.deliver({ type: 'clipboard_written' });
+    await assert.rejects(
+      () => live.sendClipboardText('request-C'),
+      (err) => err?.code === 'control-channel-desynced',
+    );
+    assert.equal(control.sent.length, 1);
+    live.teardown();
+  });
+});
+
+test('Wave 19B-Fix2 H3: synthetic oversized PNG/JPEG/WebP headers are rejected BEFORE createImageBitmap is called', async (t) => {
+  let bitmapCalls = 0;
+  const prevCreateImageBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => {
+    bitmapCalls += 1;
+    throw new Error('createImageBitmap must not be invoked for oversized or invalid headers');
+  };
+  t.after(() => {
+    globalThis.createImageBitmap = prevCreateImageBitmap;
+  });
+
+  const makeBlob = (bytes, type) => ({
+    size: bytes.byteLength,
+    type,
+    slice: (start, end) => ({
+      arrayBuffer: async () => bytes.slice(start, end).buffer,
+    }),
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  });
+
+  // 1) Oversized PNG (4096x4096 = 16,777,216 pixels > 8 MiB pixel budget).
+  const bigPng = new Uint8Array(24);
+  bigPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 0);
+  new DataView(bigPng.buffer).setUint32(16, 4096, false);
+  new DataView(bigPng.buffer).setUint32(20, 4096, false);
+  await assert.rejects(() => work.transcodeClipboardImageToPng(makeBlob(bigPng, 'image/png')), (err) => err?.code === 'image-too-large');
+
+  // 2) Oversized JPEG SOF0 (4096x4096) and SOF2 progressive (5000x3000).
+  const makeJpeg = (sofMarker, width, height) => {
+    const out = new Uint8Array([
+      0xff, 0xd8, // SOI
+      0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, // dummy APP0
+      0xff, sofMarker, 0x00, 0x0b, 0x08, // SOF len=11, precision=8
+      (height >> 8) & 0xff, height & 0xff,
+      (width >> 8) & 0xff, width & 0xff,
+      0x01, 0x01, 0x11, 0x00,
+      0xff, 0xd9, // EOI
+    ]);
+    return out;
+  };
+  await assert.rejects(() => work.transcodeClipboardImageToPng(makeBlob(makeJpeg(0xc0, 4096, 4096), 'image/jpeg')), (err) => err?.code === 'image-too-large');
+  await assert.rejects(() => work.transcodeClipboardImageToPng(makeBlob(makeJpeg(0xc2, 5000, 3000), 'image/jpeg')), (err) => err?.code === 'image-too-large');
+  assert.deepEqual(work.parseClipboardImageHeaderDimensions('image/jpeg', makeJpeg(0xc1, 640, 480)), { ok: true, width: 640, height: 480 });
+
+  // 3) Oversized WebP VP8 (4096x4096), VP8L (4096x4096), and VP8X (9000x1000).
+  const makeWebpVp8 = (width, height) => {
+    const out = new Uint8Array(30);
+    out.set([0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], 0); // RIFF..WEBP
+    out.set([0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0], 12); // "VP8 "
+    out.set([0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a], 20); // keyframe + start code
+    new DataView(out.buffer).setUint16(26, width & 0x3fff, true);
+    new DataView(out.buffer).setUint16(28, height & 0x3fff, true);
+    return out;
+  };
+  const makeWebpVp8L = (width, height) => {
+    const out = new Uint8Array(25);
+    out.set([0x52, 0x49, 0x46, 0x46, 17, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], 0);
+    out.set([0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0], 12); // "VP8L"
+    out[20] = 0x2f;
+    const packed = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14);
+    new DataView(out.buffer).setUint32(21, packed >>> 0, true);
+    return out;
+  };
+  const makeWebpVp8X = (width, height) => {
+    const out = new Uint8Array(30);
+    out.set([0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], 0);
+    out.set([0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0], 12); // "VP8X"
+    const w = width - 1;
+    const h = height - 1;
+    out[24] = w & 0xff; out[25] = (w >> 8) & 0xff; out[26] = (w >> 16) & 0xff;
+    out[27] = h & 0xff; out[28] = (h >> 8) & 0xff; out[29] = (h >> 16) & 0xff;
+    return out;
+  };
+  await assert.rejects(() => work.transcodeClipboardImageToPng(makeBlob(makeWebpVp8(4096, 4096), 'image/webp')), (err) => err?.code === 'image-too-large');
+  await assert.rejects(() => work.transcodeClipboardImageToPng(makeBlob(makeWebpVp8L(4096, 4096), 'image/webp')), (err) => err?.code === 'image-too-large');
+  await assert.rejects(() => work.transcodeClipboardImageToPng(makeBlob(makeWebpVp8X(9000, 1000), 'image/webp')), (err) => err?.code === 'image-too-large');
+  assert.deepEqual(work.parseClipboardImageHeaderDimensions('image/webp', makeWebpVp8(320, 240)), { ok: true, width: 320, height: 240 });
+  assert.deepEqual(work.parseClipboardImageHeaderDimensions('image/webp', makeWebpVp8L(128, 64)), { ok: true, width: 128, height: 64 });
+  assert.deepEqual(work.parseClipboardImageHeaderDimensions('image/webp', makeWebpVp8X(1920, 1080)), { ok: true, width: 1920, height: 1080 });
+
+  // 4) Unrecognized / corrupt header rejected before createImageBitmap.
+  await assert.rejects(
+    () => work.transcodeClipboardImageToPng(makeBlob(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), 'image/webp')),
+    (err) => err?.code === 'invalid-clipboard-image',
+  );
+  assert.equal(bitmapCalls, 0, 'createImageBitmap must NEVER be called for oversized or unrecognized headers');
+});
+
+test('Wave 19B-Fix2 H5 & H9 timer: input blocked before work-ready, input close tears down cleanly, idle fragments expire via timer', async () => {
+  await withMockWebRtc(async () => {
+    const endedEvents = [];
+    const suspendedEvents = [];
+    const controlReadyEvents = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant(),
+      {
+        onMedia: () => {},
+        onEnded: (e) => endedEvents.push(e),
+        onTransportSuspended: (s) => suspendedEvents.push(s),
+        onControlReady: (r) => controlReadyEvents.push(r),
+      },
+      'wss://workstation.local/work/signal',
+      { fragmentTtlMs: 30 },
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 74, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const pc = FakePeerConnection.instances[0];
+    const input = pc.channels.find((c) => c.label === 'input');
+    const control = attachHostControl(pc, false);
+
+    // H5: Input must be blocked BEFORE work-ready!
+    live.send({ type: 'key', code: 0x41, down: true });
+    assert.equal(input.sent.length, 0, 'input must not be sent before work-ready');
+
+    control.deliver({ type: 'work-ready' });
+    live.send({ type: 'key', code: 0x41, down: true });
+    assert.equal(input.sent.length, 1, 'input must send once work-ready is received');
+
+    // H9: Scheduled timer proactively evicts idle partial fragments without any further ingress!
+    control.deliver({
+      type: 'work_fragment',
+      id: 'idle-expire',
+      seq: 0,
+      total: 2,
+      data: work.bytesToBase64(new TextEncoder().encode('{"type":"clipboard-text",')),
+    });
+    assert.equal(live.getPendingFragmentCount(), 1);
+    await new Promise((r) => setTimeout(r, 55));
+    assert.equal(live.getPendingFragmentCount(), 0, 'idle fragment must be evicted by scheduled timer');
+    assert.equal(live.getPendingFragmentBytes(), 0);
+
+    // H5: Closing input DataChannel alone immediately suspends input, clears controlReady, and tears down cleanly.
+    input.close();
+    assert.equal(live.isControlReady(), false);
+    assert.equal(control.closed, true, 'control channel must close when input channel tears down attachment');
+    assert.equal(endedEvents.length, 1, 'closing input channel alone must end the attachment cleanly');
+    assert.ok(suspendedEvents.includes(true));
+    assert.deepEqual(controlReadyEvents, [true, false]);
+  });
+});
+
+test('Wave 19B-Fix2 H8: strict numeric generation rejects string "4", stale 3, and missing generation on presentation-changed and display-changed', async () => {
+  await withMockWebRtc(async () => {
+    const grantUpdates = [];
+    const clipboardTexts = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant({ generation: 5 }),
+      {
+        onMedia: () => {},
+        onGrantUpdated: (patch) => grantUpdates.push(patch),
+        onClipboardText: (t) => clipboardTexts.push(t),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 75, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    // String generation "4", "5", stale numeric 3, and missing generation must all be rejected!
+    ws.receive({ type: 'presentation-changed', generation: '4', presentation_id: 'desktop' });
+    ws.receive({ type: 'presentation-changed', generation: '5', presentation_id: 'desktop' });
+    ws.receive({ type: 'presentation-changed', generation: 3, presentation_id: 'desktop' });
+    ws.receive({ type: 'presentation-changed', presentation_id: 'desktop' });
+
+    ws.receive({ type: 'display-changed', generation: '4', display_id: 'd2', displays: [{ id: 'd2', label: 'Bad', width: 1280, height: 720, primary: true }] });
+    ws.receive({ type: 'display-changed', generation: 3, display_id: 'd2', displays: [{ id: 'd2', label: 'Stale', width: 1280, height: 720, primary: true }] });
+    ws.receive({ type: 'display-changed', display_id: 'd2', displays: [{ id: 'd2', label: 'Unsolicited', width: 1280, height: 720, primary: true }] });
+
+    // Control event with mismatched or string generation must also be rejected!
+    control.deliver({ type: 'clipboard-text', generation: '4', text: 'wrong-gen-str' });
+    control.deliver({ type: 'clipboard-text', generation: 3, text: 'wrong-gen-num' });
+
+    assert.deepEqual(grantUpdates, [], 'string/stale/missing generation events must never update active generation 5');
+    assert.deepEqual(clipboardTexts, [], 'control events with wrong/string generation must be ignored');
+
+    // In-flight presentation & display RPCs must also ignore string "4" and stale 3 until exact numeric 5 arrives!
+    const presPromise = live.switchPresentation('desktop');
+    ws.receive({ type: 'presentation-changed', generation: '4', presentation_id: 'apps' });
+    ws.receive({ type: 'presentation-changed', generation: 3, presentation_id: 'apps' });
+    ws.receive({ type: 'presentation-changed', generation: 5, presentation_id: 'desktop' });
+    assert.equal(await presPromise, 'desktop');
+
+    const dispPromise = live.switchDisplay('d1');
+    ws.receive({ type: 'display-changed', generation: '4', display_id: 'd9', displays: [] });
+    ws.receive({ type: 'display-changed', generation: 3, display_id: 'd9', displays: [] });
+    ws.receive({ type: 'display-changed', generation: 5, display_id: 'd1', displays: [{ id: 'd1', label: 'Primary', width: 1920, height: 1080, primary: true }] });
+    const dispRes = await dispPromise;
+    assert.equal(dispRes.displayId, 'd1');
+    live.teardown();
+  });
+});
+
+test('Wave 19B-Fix2 M4, M5, M6: real host file_offer downloads end-to-end, unsolicited files_entries ignored, single_app mapped, audience-updated never confirms End', async () => {
+  // M5: host audience `presentation: "single_app"` maps cleanly to human-readable "Single app".
+  const mappedAudience = work.normalizeAudience([
+    { id: 'v1', name: 'Viewer', role: 'viewer', path: 'lan', presentation: 'single_app' },
+  ]);
+  assert.equal(mappedAudience[0].presentationLabel, 'Single app');
+
+  // M6: WorkAuthCard displays unconfirmed copy (never "Workstation session ended" or "Session closed").
+  const unconfirmedEnding = work.describeWorkEnding('end-unconfirmed');
+  assert.equal(unconfirmedEnding.unconfirmed, true);
+  const unconfirmedHtml = render(WorkAuthCard, {
+    props: {
+      phase: 'disconnected',
+      ending: unconfirmedEnding,
+      onsubmit: () => {},
+      oncancel: () => {},
+      onretry: () => {},
+      onthemechange: () => {},
+      onopendiagnostics: () => {},
+    },
+  }).body;
+  assert.match(unconfirmedHtml, /Requested — disconnected locally \(awaiting host confirmation\)/);
+  assert.doesNotMatch(unconfirmedHtml, /Workstation session ended/);
+  assert.doesNotMatch(unconfirmedHtml, /Session closed/);
+
+  await withMockWebRtc(async () => {
+    const offers = [];
+    const downloaded = [];
+    const listings = [];
+    const connectPromise = work.WorkStream.connect(
+      makeGrant(),
+      {
+        onMedia: () => {},
+        onFileOffer: (o) => offers.push(o),
+        onFileDownloaded: (f) => downloaded.push(f),
+        onFolderListing: (l) => listings.push(l),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 76, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
+    const live = await connectPromise;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    // M4-A: Real host-format file_offer (`files/browser.rs:153`) -> acceptFileOffer -> file_download_start -> verified download!
+    const offerPayload = new TextEncoder().encode('offered file data');
+    const offerSha = createHash('sha256').update(offerPayload).digest('hex');
+    control.deliver({
+      type: 'file_offer',
+      transfer_id: 'host-offer-tok-1',
+      total_bytes: offerPayload.byteLength,
+      files: [{ name: 'contract.txt', size: offerPayload.byteLength }],
+    });
+    assert.equal(offers.length, 1);
+
+    live.acceptFileOffer('host-offer-tok-1');
+    assert.deepEqual(control.sent[control.sent.length - 1], {
+      type: 'file_offer_accept',
+      generation: 5,
+      transfer_id: 'host-offer-tok-1',
+    });
+    assert.equal(live.getActiveDownloadCount(), 1, 'acceptFileOffer must reserve local download slot');
+
+    control.deliver({
+      type: 'file_download_start',
+      transfer_id: 'host-offer-tok-1',
+      name: 'contract.txt',
+      size: offerPayload.byteLength,
+      sha256: offerSha,
+      chunk_size: 16384,
+    });
+    control.deliver({
+      type: 'file_download_chunk',
+      transfer_id: 'host-offer-tok-1',
+      seq: 0,
+      offset: 0,
+      byte_length: offerPayload.byteLength,
+      data: work.bytesToBase64(offerPayload),
+    });
+    control.deliver({
+      type: 'file_download_end',
+      transfer_id: 'host-offer-tok-1',
+      total_bytes: offerPayload.byteLength,
+      total_chunks: 1,
+      sha256: offerSha,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(downloaded.length, 1, 'accepted real host file_offer must download and verify end-to-end');
+    assert.equal(downloaded[0].name, 'contract.txt');
+    assert.deepEqual(downloaded[0].bytes, offerPayload);
+
+    // M4-B: Unsolicited files_entries is ignored, and mismatched share/path/policy_revision is ignored!
+    control.deliver({
+      type: 'files_entries',
+      share_id: 2,
+      path: 'evil',
+      entries: [{ name: 'unsolicited.txt', path: 'evil/unsolicited.txt', kind: 'file', size: 10 }],
+    });
+    assert.equal(listings.length, 0, 'unsolicited files_entries must be ignored');
+
+    const sharesP = live.listSharedFolders();
+    control.deliver({ type: 'files_shares', policy_revision: 7, shared_folders: [{ id: 1, name: 'Work', read_only: false }] });
+    await sharesP;
+
+    const listP = live.browseSharedFolder(1, 'docs');
+    // Wrong share_id, wrong path, and wrong policy_revision must all be ignored!
+    control.deliver({ type: 'files_entries', share_id: 2, path: 'docs', entries: [{ name: 'wrong-share.txt', path: 'docs/wrong-share.txt', kind: 'file', size: 1 }] });
+    control.deliver({ type: 'files_entries', share_id: 1, path: 'other', entries: [{ name: 'wrong-path.txt', path: 'other/wrong-path.txt', kind: 'file', size: 1 }] });
+    control.deliver({ type: 'files_entries', share_id: 1, path: 'docs', policy_revision: 6, entries: [{ name: 'stale-rev.txt', path: 'docs/stale-rev.txt', kind: 'file', size: 1 }] });
+    assert.equal(listings.length, 0, 'mismatched files_entries must not resolve active browse');
+
+    control.deliver({ type: 'files_list', share_id: 1, path: 'docs', entries: [{ name: 'real.txt', path: 'docs/real.txt', kind: 'file', size: 5 }] });
+    const listRes = await listP;
+    assert.equal(listRes.entries.length, 1);
+    assert.equal(listRes.entries[0].name, 'real.txt');
+
+    // M6: Unrelated `audience-updated` must NEVER confirm pending endWorkstation!
+    const endPromise = live.endWorkstation(80);
+    ws.receive({ type: 'audience-updated', audience: [] });
+    const endResult = await endPromise;
+    assert.equal(endResult.confirmed, false, 'audience-updated must NEVER confirm an End command');
+  });
+});
+
+test('Wave 19B-Fix3 H2/H8/M4 sign-off: desync releases held keys, strict gen on offer/end/display, duplicate offer & clipboardRead gate', async () => {
+  await withMockWebRtc(async () => {
+    // H8-A: Generation 5 must ignore stale gen-4 terminal signal during auth AND stale gen-4 offer.
+    const connectGen5 = work.WorkStream.connect(
+      makeGrant({ generation: 5 }),
+      { onMedia: () => {} },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'revoked', generation: 4 });
+    await new Promise((r) => setTimeout(r, 10));
+    ws.receive({ type: 'work-authenticated', generation: 5, visit: 73, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', generation: 4, sdp: 'v=0\r\ns=wrong-gen\r\n' });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(FakePeerConnection.instances[0].remote ?? null, null, 'gen-4 offer must be ignored on gen-5 attach');
+    ws.receive({ type: 'offer', generation: 5, sdp: 'v=0\r\ns=right-gen\r\n' });
+    const live = await connectGen5;
+    const pc = FakePeerConnection.instances[0];
+    const control = attachHostControl(pc);
+    const input = pc.channels.find((ch) => ch.label === 'work-input' || ch.label === 'input');
+    input.readyState = 'open';
+    input.onopen?.();
+
+    // H8-B: Generationless display-changed for d2 must NOT satisfy pending switchDisplay('d1'),
+    // and a stale gen-4 matching-requestType error must NOT reject a gen-5 command.
+    const swP = live.switchDisplay('d1', 120);
+    ws.receive({ type: 'error', requestType: 'work-switch-display', generation: 4, code: 'stale', message: 'old gen' });
+    ws.receive({ type: 'display-changed', display_id: 'd2', displays: [{ id: 'd2', name: 'Other', width: 1280, height: 720 }] });
+    await new Promise((r) => setTimeout(r, 15));
+    ws.receive({ type: 'display-changed', display_id: 'd1', displays: [{ id: 'd1', name: 'Work 1', width: 1920, height: 1080 }] });
+    const swRes = await swP;
+    assert.equal(swRes.displayId, 'd1');
+
+    // M4-A: Duplicate offer ID must NOT overwrite consented offer metadata (first.txt vs other.txt).
+    const firstBytes = new TextEncoder().encode('first');
+    const firstSha = createHash('sha256').update(firstBytes).digest('hex');
+    control.deliver({
+      type: 'file_offer',
+      transfer_id: 'dup-offer-1',
+      total_bytes: firstBytes.byteLength,
+      files: [{ name: 'first.txt', size: firstBytes.byteLength }],
+    });
+    control.deliver({
+      type: 'file_offer',
+      transfer_id: 'dup-offer-1',
+      total_bytes: 99,
+      files: [{ name: 'other.txt', size: 99 }],
+    });
+    live.acceptFileOffer('dup-offer-1');
+    // Host attempting to send other.txt must be rejected against original first.txt consent!
+    control.deliver({
+      type: 'file_download_start',
+      transfer_id: 'dup-offer-1',
+      name: 'other.txt',
+      size: 99,
+      sha256: firstSha,
+      chunk_size: 16384,
+    });
+    assert.equal(live.getActiveDownloadCount(), 0, 'duplicate offer metadata swap must fail validation');
+
+    // H2: Held key MUST be released on input channel BEFORE desyncControlChannel clears controlReady!
+    input.sent.length = 0;
+    live.send({ type: 'key', code: 'KeyA', down: true });
+    await new Promise((r) => setTimeout(r, 20));
+    await assert.rejects(() => live.sendClipboardText('stall', { timeoutMs: 30 }), (err) => err?.code === 'control-timeout');
+    const keyUps = input.sent
+      .map((raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw))
+      .filter((m) => m.type === 'key' && m.code === 'KeyA' && m.down === false);
+    assert.ok(keyUps.length >= 1, 'desyncControlChannel must release held keys before disabling control');
+
+    // H8-C: Generation 4 workstation-ended must NOT confirm gen-5 endWorkstation!
+    const endP = live.endWorkstation(60);
+    ws.receive({ type: 'workstation-ended', generation: 4 });
+    const endRes = await endP;
+    assert.equal(endRes.confirmed, false, 'gen-4 workstation-ended must not confirm gen-5 End');
+
+    // M4-B: Offer acceptance requires BOTH filesRead AND clipboardRead (matching host browser.rs:577).
+    const offersNoClip = [];
+    const noClipGrant = makeGrant({
+      generation: 6,
+      permissions: {
+        control: true,
+        clipboardRead: false,
+        clipboardWrite: true,
+        filesRead: true,
+        filesWrite: true,
+        playback: true,
+      },
+    });
+    const connectNoClip = work.WorkStream.connect(
+      noClipGrant,
+      { onMedia: () => {}, onFileOffer: (o) => offersNoClip.push(o) },
+      'wss://workstation.local/work/signal',
+    );
+    const ws2 = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
+    ws2.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws2.receive({ type: 'work-authenticated', generation: 6, visit: 74, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws2.receive({ type: 'offer', generation: 6, sdp: 'v=0\r\ns=ok\r\n' });
+    const liveNoClip = await connectNoClip;
+    const ctrl2 = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+    ctrl2.deliver({
+      type: 'file_offer',
+      transfer_id: 'no-clip-offer',
+      total_bytes: 5,
+      files: [{ name: 'secret.txt', size: 5 }],
+    });
+    assert.equal(offersNoClip.length, 0, 'file_offer must be ignored when clipboardRead is false');
+    assert.throws(() => liveNoClip.acceptFileOffer('no-clip-offer'), /clipboard read/i);
+    liveNoClip.teardown();
   });
 });

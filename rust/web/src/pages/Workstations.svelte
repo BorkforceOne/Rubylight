@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
   import Button from '../components/Button.svelte';
@@ -15,15 +15,21 @@
   import ProcessesPanel from '../components/workstations/ProcessesPanel.svelte';
   import ProfilePanel from '../components/workstations/ProfilePanel.svelte';
   import ReadinessPanel from '../components/workstations/ReadinessPanel.svelte';
+  import SetupPanel from '../components/workstations/SetupPanel.svelte';
   import { api, ApiError } from '../lib/api';
   import { errorMessage } from '../lib/errors';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import { guardNavigation, link } from '../lib/router.svelte';
   import {
     DEFAULT_CUSTOM_PROFILE,
+    DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_IDLE_POLICY,
     DEFAULT_PROFILE_CAPABILITIES,
+    DEFAULT_WORKSTATION_CAPABILITIES,
+    DEFAULT_WORKSTATION_PROVISIONING,
     GRANT_META,
+    MAX_TRANSITIONAL_POLL_ERRORS,
+    cloneProvisioning,
     customProfilesEqual,
     deviceDisplayName,
     diffGrants,
@@ -31,10 +37,15 @@
     grantsEqual,
     hasAnyGrant,
     idlePoliciesEqual,
+    isOptionalWorkstationCheck,
+    isTransitionalSetupState,
+    manualRepairGuidance,
     normalizeCustomProfile,
     normalizeGrant,
     normalizeIdlePolicy,
+    provisioningEqual,
     requiresGrantConfirmation,
+    transitionalPollDelayMs,
     type GrantDiff,
     type WorkstationAccess,
     type WorkstationActionReply,
@@ -45,6 +56,7 @@
     type WorkstationPeripheral,
     type WorkstationProcess,
     type WorkstationProfile,
+    type WorkstationProvisioning,
     type WorkstationRepairAction,
     type WorkstationSessionMember,
     type WorkstationStatus,
@@ -63,6 +75,22 @@
   let idlePolicyDraft = $state<WorkstationIdlePolicy>({ ...DEFAULT_IDLE_POLICY });
   let savingIdlePolicy = $state(false);
 
+  let provisioningDraft = $state<WorkstationProvisioning>(cloneProvisioning());
+  // H12: Capture the revision that provisioningDraft was based on; never advance while dirty.
+  let draftBaseRevision = $state<number | undefined>(undefined);
+  let savingSetup = $state(false);
+  let setupError = $state('');
+  let setupOpen = $state(true);
+  let setupComposerDirty = $state(false);
+  let setupPortDirty = $state(false);
+  let setupResetSignal = $state(0);
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollErrorCount = $state(0);
+  let pollError = $state('');
+  let pollTick = $state(0);
+  let unmounted = false;
+  let manualRefreshInFlight = 0;
+
   let deviceDrafts = $state<Record<string, WorkstationGrant>>({});
   let openDevices = $state<Record<string, boolean>>({});
   let savingDeviceId = $state<string | null>(null);
@@ -73,6 +101,11 @@
   let peripheralBusyKey = $state('');
   let repairing = $state(false);
   let pendingRepair = $state<WorkstationRepairAction | null>(null);
+  let repairNotice = $state<{
+    message: string;
+    requiresSignOut: boolean;
+    requiresRestart: boolean;
+  } | null>(null);
 
   let pendingGrant = $state<{
     device: WorkstationDevice;
@@ -87,7 +120,13 @@
   const activeSession = $derived(status?.session && status.session.phase !== 'idle' ? status.session : null);
   const savedCustomProfile = $derived(normalizeCustomProfile(status?.access.custom_profile));
   const savedIdlePolicy = $derived(normalizeIdlePolicy(status?.access.idle_policy) ?? DEFAULT_IDLE_POLICY);
+  const savedProvisioning = $derived(status?.provisioning ?? DEFAULT_WORKSTATION_PROVISIONING);
+  const workstationCapabilities = $derived(status?.capabilities ?? DEFAULT_WORKSTATION_CAPABILITIES);
+  const portReservations = $derived(status?.port_reservations ?? DEFAULT_HOST_PORT_RESERVATIONS);
   const profileCapabilities = $derived(status?.profile_capabilities ?? DEFAULT_PROFILE_CAPABILITIES);
+  const pendingRepairGuidance = $derived(
+    pendingRepair && pendingRepair.automated === false ? manualRepairGuidance(pendingRepair) : null,
+  );
   // The list arrives after the router's initial hash lookup. A direct link
   // from Devices should land on this heading once the host answers.
   function showLinkedAccess(node: HTMLElement) {
@@ -115,10 +154,21 @@
       return draft !== undefined && !grantsEqual(device.grant, draft);
     }),
   );
-  const hasUnsavedChanges = $derived(profileDirty || idlePolicyDirty || anyDirtyDevice);
+  const provisioningDirty = $derived(
+    status !== null && !provisioningEqual(savedProvisioning, provisioningDraft),
+  );
+  const hasUnsavedChanges = $derived(
+    profileDirty ||
+      idlePolicyDirty ||
+      anyDirtyDevice ||
+      provisioningDirty ||
+      setupComposerDirty ||
+      setupPortDirty,
+  );
   const mutating = $derived(
     savingProfile ||
       savingIdlePolicy ||
+      savingSetup ||
       savingDeviceId !== null ||
       revokingAll ||
       sessionBusyAction !== '' ||
@@ -129,9 +179,22 @@
   const stale = $derived(conflict !== '' || loadError !== '');
   const actionsLocked = $derived(mutating || refreshing || stale);
   // Owners can manage saved grants even while Work is unavailable. Only
-  // suggest new access when the host offers Work and all reported checks pass.
-  const suggestAccess = $derived(Boolean(status?.enabled && !stale && !status.access.emergency &&
-    status.checks.length && status.checks.every((check) => check.state === 'pass')));
+  // suggest new access when the host offers Work and all required checks pass
+  // (optional pending capability checks like 8.0 deferred microphone don't block readiness).
+  const suggestAccess = $derived(
+    Boolean(
+      status?.enabled &&
+        !stale &&
+        !status.access.emergency &&
+        status.checks.length &&
+        status.checks.every(
+          (check) =>
+            check.state === 'pass' ||
+            (status?.setup_state !== undefined &&
+              isOptionalWorkstationCheck(check, { capabilities: workstationCapabilities })),
+        ),
+    ),
+  );
 
   const deviceSummary = $derived.by(() => {
     const count = devices.length;
@@ -184,24 +247,60 @@
     pruneDeviceMaps(updated.devices);
   }
 
-  async function applyActionReply(reply: WorkstationActionReply) {
+  function applyStatusSnapshot(
+    next: WorkstationStatus,
+    options: { firstLoad?: boolean; discardDrafts?: boolean; syncProvisioning?: boolean } = {},
+  ) {
+    const discard = options.discardDrafts === true || options.firstLoad === true;
+    const keepProfile = !discard && profileDirty;
+    const keepIdlePolicy = !discard && idlePolicyDirty;
+    const keepProvisioning =
+      !discard && !options.syncProvisioning && (provisioningDirty || setupComposerDirty || setupPortDirty);
+
+    status = next;
+    if (!keepProfile) {
+      profileDraft = next.access.profile;
+      customProfileDraft = normalizeCustomProfile(next.access.custom_profile);
+    }
+    if (!keepIdlePolicy) {
+      idlePolicyDraft = normalizeIdlePolicy(next.access.idle_policy) ?? { ...DEFAULT_IDLE_POLICY };
+    }
+    if (!keepProvisioning) {
+      provisioningDraft = cloneProvisioning(next.provisioning);
+      draftBaseRevision = next.provisioning_revision;
+      if (discard || options.syncProvisioning) {
+        setupResetSignal += 1;
+      }
+    }
+    if (options.firstLoad) {
+      // Keep Guided Setup open during initial setup; collapse cleanly once verified & ready or on minimal legacy status.
+      setupOpen =
+        next.provisioning !== undefined
+          ? !(next.enabled && next.setup_state === 'ready')
+          : false;
+    }
+    if (discard) {
+      deviceDrafts = {};
+      setupError = '';
+    }
+    pruneDeviceMaps(next.access.devices);
+    checkedAt = new Date().toLocaleTimeString();
+  }
+
+  async function applyActionReply(
+    reply: WorkstationActionReply,
+    options: { syncProvisioning?: boolean } = {},
+  ) {
     if (reply.status) {
-      status = reply.status;
-      if (!profileDirty) {
-        profileDraft = reply.status.access.profile;
-        customProfileDraft = normalizeCustomProfile(reply.status.access.custom_profile);
-      }
-      if (!idlePolicyDirty) {
-        idlePolicyDraft = normalizeIdlePolicy(reply.status.access.idle_policy) ?? { ...DEFAULT_IDLE_POLICY };
-      }
-      pruneDeviceMaps(reply.status.access.devices);
-      checkedAt = new Date().toLocaleTimeString();
+      applyStatusSnapshot(reply.status, {
+        syncProvisioning: options.syncProvisioning,
+      });
       return;
     }
     if (reply.access) {
       applyUpdatedAccess(reply.access);
     }
-    await load(false);
+    await load(false, { preserveDirty: true, syncProvisioning: options.syncProvisioning });
   }
 
   function revealConflict(node: HTMLElement) {
@@ -223,8 +322,11 @@
     }
   }
 
-  async function load(manual = false) {
-    if (manual && hasUnsavedChanges && !conflict) {
+  async function load(
+    manual = false,
+    options: { preserveDirty?: boolean; syncProvisioning?: boolean; background?: boolean } = {},
+  ) {
+    if (manual && !options.preserveDirty && hasUnsavedChanges && !conflict) {
       const ok = await confirm({
         title: 'Discard unsaved changes?',
         message: 'Refreshing loads the latest saved workstation settings from this PC and discards unsaved edits.',
@@ -233,29 +335,89 @@
       if (!ok) return;
     }
 
+    const firstLoad = status === null;
+    if (options.background && manualRefreshInFlight > 0) return;
     const requestId = ++latestLoad;
-    if (manual) refreshing = true;
+    const isManualRefresh = manual && !options.background;
+    if (isManualRefresh) {
+      manualRefreshInFlight += 1;
+      refreshing = true;
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
     try {
       const next = await api.workstations.status();
-      if (requestId !== latestLoad) return;
-      status = next;
-      profileDraft = next.access.profile;
-      customProfileDraft = normalizeCustomProfile(next.access.custom_profile);
-      idlePolicyDraft = normalizeIdlePolicy(next.access.idle_policy) ?? { ...DEFAULT_IDLE_POLICY };
-      deviceDrafts = {};
+      if (requestId !== latestLoad || unmounted) return;
+      applyStatusSnapshot(next, {
+        firstLoad,
+        discardDrafts: !options.preserveDirty && !options.background,
+        syncProvisioning: options.syncProvisioning,
+      });
       conflict = '';
       loadError = '';
-      pruneDeviceMaps(next.access.devices);
-      checkedAt = new Date().toLocaleTimeString();
+      pollErrorCount = 0;
+      pollError = '';
+      if (options.background) pollTick += 1;
     } catch (error) {
-      if (requestId === latestLoad) loadError = errorMessage(error);
+      if (requestId === latestLoad && !unmounted) {
+        if (options.background) {
+          // M2: Record transitional polling error without stopping retries abruptly;
+          // increment pollTick so the polling effect reschedules with bounded backoff.
+          pollErrorCount += 1;
+          pollError = errorMessage(error);
+          pollTick += 1;
+        } else {
+          loadError = errorMessage(error);
+        }
+      }
     } finally {
-      if (requestId === latestLoad) refreshing = false;
+      if (isManualRefresh) {
+        manualRefreshInFlight = Math.max(0, manualRefreshInFlight - 1);
+        if (manualRefreshInFlight === 0 && !unmounted) {
+          refreshing = false;
+        }
+      }
     }
   }
 
   onMount(() => {
     void load(false);
+  });
+
+  onDestroy(() => {
+    unmounted = true;
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+  });
+
+  // M2: Poll host status automatically while setup_state is transitional (checking/starting/repairing),
+  // preserving any dirty user drafts and retrying transient HTTP/network errors with bounded backoff.
+  // Suspend background polling while a manual refresh is in flight so `refreshing` never stalls.
+  $effect(() => {
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+    void pollTick;
+    if (
+      unmounted ||
+      !status ||
+      stale ||
+      refreshing ||
+      !isTransitionalSetupState(status.setup_state) ||
+      pollErrorCount > MAX_TRANSITIONAL_POLL_ERRORS
+    ) {
+      return;
+    }
+    const delay = transitionalPollDelayMs(pollErrorCount);
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      if (!unmounted && !refreshing) {
+        void load(false, { preserveDirty: true, background: true });
+      }
+    }, delay);
+    return () => {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    };
   });
 
   $effect(() => {
@@ -265,7 +427,7 @@
     const unguard = guardNavigation(() =>
       confirm({
         title: 'Discard unsaved workstation changes?',
-        message: 'Leaving will discard your edits to device access or resource preference.',
+        message: 'Leaving will discard your edits to Workstation setup, device access or resource preference.',
         confirm: 'Discard',
       }),
     );
@@ -463,15 +625,83 @@
     }
   }
 
+  async function openAndScrollToSetup() {
+    setupOpen = true;
+    await tick();
+    const el = document.getElementById('workstation-setup');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function saveSetup(nextProvisioning: WorkstationProvisioning, options?: { basedOnSaved?: boolean }) {
+    if (!status || actionsLocked) return;
+    savingSetup = true;
+    setupError = '';
+    try {
+      // H12: Always submit draftBaseRevision (captured when the draft was cloned, never advanced
+      // during background refreshes while dirty) so stale drafts trigger 409 Conflict cleanly.
+      const expectedRevision = options?.basedOnSaved
+        ? status.provisioning_revision
+        : (draftBaseRevision ?? status.provisioning_revision);
+      const reply = await api.workstations.saveSetup(nextProvisioning, expectedRevision);
+      await applyActionReply(reply, { syncProvisioning: true });
+      const nextState = reply.status?.setup_state ?? status?.setup_state;
+      notify(
+        reply.message ||
+          (isTransitionalSetupState(nextState)
+            ? 'Saved Workstation setup — verifying isolation on this PC…'
+            : nextProvisioning.enabled
+              ? 'Saved Workstation Mode setup.'
+              : 'Saved Workstation setup changes.'),
+        'ok',
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 400) {
+        setupError = errorMessage(error);
+      } else {
+        saveFailed('Saving Workstation setup failed', error);
+      }
+    } finally {
+      savingSetup = false;
+    }
+  }
+
   async function confirmRepair() {
     if (!status || !pendingRepair || actionsLocked) return;
     const action = pendingRepair;
+    if (action.automated === false) {
+      const guidance = manualRepairGuidance(action);
+      pendingRepair = null;
+      if (guidance.opensSetup) {
+        await openAndScrollToSetup();
+        return;
+      }
+      await load(true, { preserveDirty: true });
+      return;
+    }
     repairing = true;
     try {
-      const reply = await api.workstations.runRepair(status.access.revision, action.id);
+      const reply = await api.workstations.runRepair(action.id);
       pendingRepair = null;
       await applyActionReply(reply);
-      notify(`Completed repair: ${action.label}.`, 'ok');
+      if (reply.requires_sign_out || reply.requires_restart) {
+        repairNotice = {
+          message:
+            reply.message ||
+            (reply.requires_sign_out
+              ? 'Save open work, sign out of Windows, and sign back in to finish activating this change.'
+              : 'Restart Windows before this change takes effect.'),
+          requiresSignOut: Boolean(reply.requires_sign_out),
+          requiresRestart: Boolean(reply.requires_restart),
+        };
+      }
+      const nextState = reply.status?.setup_state ?? status?.setup_state;
+      notify(
+        reply.message ||
+          (isTransitionalSetupState(nextState)
+            ? `Repair "${action.label}" started — re-checking PC readiness…`
+            : `Completed repair: ${action.label}.`),
+        'ok',
+      );
     } catch (error) {
       saveFailed(`Repair "${action.label}" failed`, error);
     } finally {
@@ -568,14 +798,63 @@
       <LoadState error={loadError} what="workstation setup" stale onretry={() => load(true)} />
     {/if}
 
+    {#if pollError && !stale && isTransitionalSetupState(status.setup_state)}
+      <Banner
+        tone="warn"
+        live
+        title={pollErrorCount > MAX_TRANSITIONAL_POLL_ERRORS
+          ? 'Automatic status checks paused'
+          : 'Could not refresh Workstation status'}
+      >
+        {#if pollErrorCount > MAX_TRANSITIONAL_POLL_ERRORS}
+          Could not reach this PC after {MAX_TRANSITIONAL_POLL_ERRORS} retries ({pollError}). Use Re-check PC to try again without discarding your edits.
+        {:else}
+          {pollError.replace(/\.+$/, '')}. Retrying automatically (attempt {pollErrorCount} of {MAX_TRANSITIONAL_POLL_ERRORS})…
+        {/if}
+        {#snippet actions()}
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="refresh"
+            disabled={mutating}
+            busy={refreshing}
+            onclick={() => {
+              pollErrorCount = 0;
+              pollError = '';
+              void load(true, { preserveDirty: true });
+            }}
+          >
+            Re-check PC
+          </Button>
+        {/snippet}
+      </Banner>
+    {/if}
+
+    {#if repairNotice && !stale}
+      <Banner
+        tone="warn"
+        live
+        title={repairNotice.requiresSignOut
+          ? 'Sign out and back in to finish'
+          : 'Windows restart required'}
+        ondismiss={() => (repairNotice = null)}
+      >
+        {repairNotice.message}
+      </Banner>
+    {/if}
+
     <ReadinessPanel
       enabled={status.enabled}
       checks={status.checks}
+      capabilities={workstationCapabilities}
+      setupState={status.setup_state}
+      setupMessage={status.setup_message}
       {stale}
       repair={status.repair ?? null}
       {repairing}
       disabled={actionsLocked}
       onrepair={(action) => (pendingRepair = action)}
+      onopensetup={() => void openAndScrollToSetup()}
     />
 
     {#if status.access.emergency && !stale}
@@ -597,6 +876,39 @@
         onend={handleEndSession}
       />
     {/if}
+
+    <SetupPanel
+      saved={savedProvisioning}
+      bind:draft={provisioningDraft}
+      checks={status.checks}
+      capabilities={workstationCapabilities}
+      {portReservations}
+      setupState={status.setup_state}
+      setupMessage={status.setup_message}
+      repair={status.repair ?? null}
+      activeSessionRunning={Boolean(activeSession)}
+      endingSession={sessionBusyAction === 'end_session'}
+      bind:open={setupOpen}
+      bind:composerDirty={setupComposerDirty}
+      bind:portDirty={setupPortDirty}
+      resetSignal={setupResetSignal}
+      saving={savingSetup}
+      {repairing}
+      {refreshing}
+      disabled={actionsLocked}
+      {stale}
+      serverError={setupError}
+      onrefresh={() => void load(true, { preserveDirty: true })}
+      onrepair={(action) => (pendingRepair = action)}
+      onendsession={handleEndSession}
+      onsave={saveSetup}
+      onreset={() => {
+        provisioningDraft = cloneProvisioning(savedProvisioning);
+        draftBaseRevision = status?.provisioning_revision;
+        setupError = '';
+        setupResetSignal += 1;
+      }}
+    />
 
     <div class="preferences">
       <section id="device-access" aria-labelledby="access-title" tabindex="-1" use:showLinkedAccess>
@@ -788,7 +1100,11 @@
 
 <Dialog
   open={pendingRepair !== null}
-  title={pendingRepair ? `Apply repair: ${pendingRepair.label}?` : ''}
+  title={pendingRepair
+    ? pendingRepair.automated === false
+      ? `Manual step: ${pendingRepair.label}`
+      : `Apply repair: ${pendingRepair.label}?`
+    : ''}
   description={pendingRepair?.summary || 'Rubylight will only restore changes it owns and verify the result.'}
   dismissible={!repairing}
   onclose={() => {
@@ -797,11 +1113,30 @@
 >
   {#if pendingRepair}
     <div class="confirm-body">
+      {#if pendingRepair.requires_elevation || pendingRepair.requires_sign_out || pendingRepair.requires_restart}
+        <div class="repair-impact-badges">
+          {#if pendingRepair.requires_elevation}
+            <Badge tone="warn">Administrator confirmation</Badge>
+          {/if}
+          {#if pendingRepair.requires_sign_out}
+            <Badge tone="warn">Windows sign-out required</Badge>
+          {/if}
+          {#if pendingRepair.requires_restart}
+            <Badge tone="warn">Windows restart required</Badge>
+          {/if}
+        </div>
+      {/if}
       {#if pendingRepair.requires_elevation}
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
       {/if}
+      {#if pendingRepair.requires_sign_out}
+        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in so child sessions activate.</p>
+      {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>
+      {/if}
+      {#if pendingRepairGuidance}
+        <p class="confirm-note">{pendingRepairGuidance.note}</p>
       {/if}
     </div>
   {/if}
@@ -810,7 +1145,7 @@
       Cancel
     </Button>
     <Button variant="primary" busy={repairing} onclick={confirmRepair}>
-      Apply repair
+      {pendingRepairGuidance ? pendingRepairGuidance.actionLabel : 'Apply repair'}
     </Button>
   {/snippet}
 </Dialog>
@@ -920,6 +1255,11 @@
     font-size: var(--text-sm);
     line-height: var(--leading-snug);
     color: var(--ink-2);
+  }
+  .repair-impact-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
   }
   .revoke-names {
     margin: 0;

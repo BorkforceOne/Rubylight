@@ -12,6 +12,7 @@ const workstations = await server.ssrLoadModule('/src/lib/workstations.ts');
 const WorkstationsPage = (await server.ssrLoadModule('/src/pages/Workstations.svelte')).default;
 const BackgroundGames = (await server.ssrLoadModule('/src/components/workstations/BackgroundGames.svelte')).default;
 const ReadinessPanel = (await server.ssrLoadModule('/src/components/workstations/ReadinessPanel.svelte')).default;
+const SetupPanel = (await server.ssrLoadModule('/src/components/workstations/SetupPanel.svelte')).default;
 const ProfilePanel = (await server.ssrLoadModule('/src/components/workstations/ProfilePanel.svelte')).default;
 const DeviceGrantCard = (await server.ssrLoadModule('/src/components/workstations/DeviceGrantCard.svelte')).default;
 const ActivityPanel = (await server.ssrLoadModule('/src/components/workstations/ActivityPanel.svelte')).default;
@@ -428,8 +429,9 @@ test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw chec
 
   const { body } = render(ReadinessPanel, { props: { checks } });
   assert.match(body, /Windows edition/);
-  assert.match(body, /Work streaming is unavailable/);
-  assert.match(body, /Keep your Windows and firewall settings as they are/);
+  assert.match(body, /Set up Workstation Mode/);
+  assert.doesNotMatch(body, /This build can.t stream a separate Windows desktop/i);
+  assert.doesNotMatch(body, /workstation-windows\.json/i);
   const [lead, more] = body.split('<details');
   assert.match(lead, /Audio isolation/);
   assert.match(lead, /Dedicated virtual route not verified\./);
@@ -480,13 +482,14 @@ test('Work shows the first applicable remedy once, ahead of the optional checks'
 test('a passing inventory cannot enable Work and stale details cannot report readiness', () => {
   const checks = [{ id: 'encoder', state: 'pass', title: 'Hardware encoding', detail: 'Probe passed.' }];
   const panel = (props) => render(ReadinessPanel, { props: { checks, ...props } }).body;
-  assert.match(panel({ enabled: false }), /Work streaming is unavailable/);
-  assert.match(panel({ enabled: true }), /Review Work access/);
+  assert.match(panel({ enabled: false }), /Set up Workstation Mode/);
+  assert.doesNotMatch(panel({ enabled: false }), /Workstation Mode is ready/);
+  assert.match(panel({ enabled: true }), /Workstation Mode is ready/);
   assert.match(panel({ enabled: true, checks: [] }), /Review this PC’s checks/);
   const stale = panel({ enabled: true, stale: true });
   assert.match(stale, /Work status is out of date/);
   assert.match(stale, /Last known PC checks/);
-  assert.doesNotMatch(stale, /Review Work access|Work streaming is unavailable/);
+  assert.doesNotMatch(stale, /Workstation Mode is ready|Set up Workstation Mode/);
   assert.match(stale, /href="\/"/);
   const blocked = panel({ checks: [{ ...checks[0], state: 'blocked' }] });
   assert.match(blocked, /href="[^"]*setting=encoder"/);
@@ -1121,4 +1124,529 @@ test('security_key grant defaults off, requires control, stays separate from usb
   assert.match(body, /Security keys \(WebAuthn\)/);
   assert.match(body, /Controller-only and separate from USB forwarding/);
   assert.doesNotMatch(body, /WebAuthN_Channel|MS-RDPEWA|webauthn\.dll|Experimental/i);
+});
+
+test('guided setup validation enforces port span, local .exe paths, non-root shared folders and desktop capability', () => {
+  // Default provisioning has port 55421 and requires at least 1 app when enabling in apps mode.
+  const emptyEnabled = workstations.validateProvisioning(workstations.DEFAULT_WORKSTATION_PROVISIONING, {
+    targetEnabled: true,
+    desktopPresentationVerified: false,
+  });
+  assert.equal(emptyEnabled.valid, false);
+  assert.match(emptyEnabled.applicationsBanner, /at least one approved application/i);
+
+  // Port span 47984..=48010 collides with Rubylight game streaming ports.
+  for (const colliding of [47984, 47989, 47991, 48010]) {
+    const res = workstations.validateProvisioning({
+      ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+      port: colliding,
+      applications: [{ id: 1, name: 'Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+    }, { targetEnabled: true });
+    assert.equal(res.valid, false, `port ${colliding} must fail`);
+    assert.match(res.port, /47984–48010/);
+  }
+
+  // Ports right outside span pass.
+  for (const okPort of [47983, 48011, 55421]) {
+    const res = workstations.validateProvisioning({
+      ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+      port: okPort,
+      applications: [{ id: 1, name: 'Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+    }, { targetEnabled: true });
+    assert.equal(res.valid, true, `port ${okPort} must pass`);
+  }
+
+  // Reject non-.exe apps, UNC paths, forward slashes, traversal, reserved names, and drive roots.
+  for (const badApp of [
+    'C:\\Windows\\System32\\cmd.bat',
+    '\\\\server\\share\\app.exe',
+    'C:/Program Files/App/app.exe',
+    'C:\\App\\..\\evil.exe',
+    'C:\\CON\\app.exe',
+    'C:\\',
+    'relative\\app.exe',
+  ]) {
+    assert.equal(workstations.validateWindowsDrivePath(badApp, true).ok, false, `${badApp} must fail`);
+  }
+
+  // Shared folders reject drive roots with an explicit safety hint and reject duplicate names (case-insensitive).
+  const driveRootCheck = workstations.validateWindowsDrivePath('C:\\', false);
+  assert.equal(driveRootCheck.ok, false);
+  assert.match(driveRootCheck.reason, /Drive roots like C:\\ are blocked for safety/i);
+
+  const dupFolder = workstations.validateProvisioning({
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    applications: [{ id: 1, name: 'Code', path: 'C:\\Apps\\Code.exe' }],
+    shared_folders: [
+      { id: 1, name: 'Projects', path: 'D:\\Work\\Projects', read_only: true },
+      { id: 2, name: 'projects', path: 'D:\\Work\\Other', read_only: false },
+    ],
+  }, { targetEnabled: true });
+  assert.equal(dupFolder.valid, false);
+  assert.match(dupFolder.sharedFolderErrors[2].name, /already listed/i);
+
+  // Desktop presentation requires verified desktop_presentation capability.
+  const desktopUnverified = workstations.validateProvisioning({
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    presentation_default: 'desktop',
+  }, { targetEnabled: true, desktopPresentationVerified: false });
+  assert.equal(desktopUnverified.valid, false);
+  assert.match(desktopUnverified.presentation, /not been verified/i);
+
+  const desktopVerified = workstations.validateProvisioning({
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    presentation_default: 'desktop',
+  }, { targetEnabled: true, desktopPresentationVerified: true });
+  assert.equal(desktopVerified.valid, true);
+
+  // Library executable extraction picks valid local .exe paths and ignores URLs/desktop entries.
+  assert.equal(
+    workstations.extractLibraryExecutable('"C:\\Program Files\\Editor\\editor.exe" --new-window'),
+    'C:\\Program Files\\Editor\\editor.exe',
+  );
+  assert.equal(workstations.extractLibraryExecutable('C:\\Tools\\notepad.exe'), 'C:\\Tools\\notepad.exe');
+  assert.equal(workstations.extractLibraryExecutable('steam://open/bigpicture'), null);
+  assert.equal(workstations.extractLibraryExecutable(''), null);
+
+  // Server 400 error parsing maps backend SetupError messages onto inline fields.
+  const draft = {
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    port: 47991,
+    applications: [{ id: 2, name: 'Bad', path: 'C:\\bad.txt' }],
+    shared_folders: [{ id: 3, name: 'Root', path: 'C:\\', read_only: true }],
+  };
+  assert.match(
+    workstations.parseServerSetupErrors('workstation port 47991 conflicts with a host port', draft).port,
+    /47991/,
+  );
+  assert.match(
+    workstations.parseServerSetupErrors('application path for id 2 must be an absolute local Windows .exe path', draft).applicationErrors[2].path,
+    /\.exe/,
+  );
+  assert.match(
+    workstations.parseServerSetupErrors('shared folder path for id 3 must be an absolute local Windows subdirectory path', draft).sharedFolderErrors[3].path,
+    /subdirectory/,
+  );
+});
+
+test('workstations API saveSetup and runRepair match Wave 19A action contract and accept direct or wrapped replies', async (t) => {
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; setCsrfToken(''); });
+  setCsrfToken('csrf-setup');
+  const sent = [];
+
+  const fullStatus = {
+    enabled: true,
+    background_mode: 'workstation',
+    setup_state: 'ready',
+    setup_message: 'Workstation Mode is verified and ready.',
+    capabilities: {
+      security_key: true,
+      wheel_input: true,
+      pen_input: true,
+      clipboard_image: true,
+      files_download: true,
+      multi_app: true,
+      microphone: true,
+      desktop_presentation: false,
+    },
+    provisioning: {
+      enabled: true,
+      port: 55421,
+      playback: true,
+      microphone: false,
+      presentation_default: 'apps',
+      applications: [{ id: 1, name: 'VS Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+      shared_folders: [{ id: 1, name: 'Work', path: 'C:\\Users\\Alex\\Work', read_only: true }],
+    },
+    checks: [
+      {
+        id: 'provider',
+        state: 'blocked',
+        title: 'Child sessions',
+        detail: 'Child sessions are off.',
+        repair: {
+          id: 'enable_child_sessions',
+          label: 'Enable child sessions',
+          summary: 'Enables Windows child sessions.',
+          requires_elevation: true,
+          requires_sign_out: true,
+          automated: true,
+        },
+      },
+    ],
+    access: { revision: 2, profile: 'balanced', devices: [] },
+  };
+
+  globalThis.fetch = async (input, init = {}) => {
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    sent.push({ url: String(input), method: init.method ?? 'GET', body });
+    if (body?.action === 'save_setup') {
+      // Top-level WorkstationStatus response shape.
+      return new Response(JSON.stringify(fullStatus), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (body?.action === 'repair') {
+      // Wrapped { status, message, requires_sign_out } response shape.
+      return new Response(
+        JSON.stringify({
+          status: { ...fullStatus, setup_state: 'needs_sign_out' },
+          message: 'Child sessions enabled. Sign out and back in to activate.',
+          requires_sign_out: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  const saved = await api.workstations.saveSetup(fullStatus.provisioning);
+  assert.equal(sent[0].body.action, 'save_setup');
+  assert.equal(sent[0].body.provisioning.port, 55421);
+  assert.equal(saved.status.setup_state, 'ready');
+  assert.equal(saved.status.capabilities.clipboard_image, true);
+  assert.equal(saved.status.capabilities.desktop_presentation, false);
+  assert.equal(saved.status.provisioning.applications.length, 1);
+  assert.equal(saved.status.provisioning.shared_folders[0].read_only, true);
+  assert.equal(saved.status.checks[0].repair.requires_sign_out, true);
+  assert.equal(saved.status.checks[0].repair.automated, true);
+
+  const repaired = await api.workstations.runRepair('enable_child_sessions');
+  assert.deepEqual(sent[1].body, { action: 'repair', repair_id: 'enable_child_sessions' });
+  assert.equal(repaired.requires_sign_out, true);
+  assert.match(repaired.message, /Sign out and back in/);
+  assert.equal(repaired.status.setup_state, 'needs_sign_out');
+});
+
+test('SetupPanel renders all 4 guided steps, safety hints, impact badges and never mentions workstation-windows.json', () => {
+  const { body } = render(SetupPanel, {
+    props: {
+      saved: workstations.DEFAULT_WORKSTATION_PROVISIONING,
+      draft: {
+        ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+        applications: [{ id: 1, name: 'Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+        shared_folders: [{ id: 1, name: 'Docs', path: 'C:\\Users\\Alex\\Docs', read_only: true }],
+      },
+      checks: [
+        { id: 'windows', state: 'pass', title: 'Windows Pro/Enterprise', detail: 'Windows 11 Pro detected.' },
+        {
+          id: 'provider',
+          state: 'blocked',
+          title: 'Child sessions',
+          detail: 'Child sessions are disabled.',
+          repair: {
+            id: 'enable_child_sessions',
+            label: 'Enable child sessions',
+            summary: 'Enable Windows child-session support.',
+            requires_elevation: true,
+            requires_sign_out: true,
+            automated: true,
+          },
+        },
+      ],
+      capabilities: {
+        ...workstations.DEFAULT_WORKSTATION_CAPABILITIES,
+        desktop_presentation: false,
+      },
+      setupState: 'needs_sign_out',
+      setupMessage: 'Sign out and back in to activate child sessions.',
+      open: true,
+      onsave: () => {},
+      onreset: () => {},
+      onrepair: () => {},
+    },
+  });
+
+  assert.match(body, /PC checks &amp; safe repairs/);
+  assert.match(body, /Approved applications/);
+  assert.match(body, /Shared folders/);
+  assert.match(body, /Listener, audio &amp; presentation/);
+  assert.match(body, /Drive roots like <code>C:\\<\/code> are blocked for safety/);
+  assert.match(body, /Enable child sessions/);
+  assert.match(body, /Admin prompt/);
+  assert.match(body, /Sign-out required/);
+  assert.match(body, /Import from Games &amp; Apps/);
+  assert.match(body, /Not verified on this host/);
+  assert.match(body, /Enable &amp; verify Workstation Mode/);
+  assert.match(body, /Sign out and back in to activate child sessions/);
+  assert.doesNotMatch(body, /workstation-windows\.json/i);
+  assert.doesNotMatch(body, /This build can.t stream/i);
+  assert.doesNotMatch(body, /Experimental/i);
+});
+
+
+test('Wave 19B-Fix H10: saved unsupported microphone value is shown honestly and blocked until cleared', () => {
+  const savedWithMic = {
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    enabled: true,
+    microphone: true,
+    applications: [{ id: 1, name: 'Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+  };
+  const invalid = workstations.validateProvisioning(savedWithMic, {
+    microphoneSupported: false,
+    targetEnabled: true,
+  });
+  assert.equal(invalid.valid, false);
+  assert.match(invalid.microphone, /does not support/i);
+
+  const cleared = workstations.validateProvisioning({ ...savedWithMic, microphone: false }, {
+    microphoneSupported: false,
+    targetEnabled: true,
+  });
+  assert.equal(cleared.valid, true);
+
+  const { body } = render(SetupPanel, {
+    props: {
+      saved: savedWithMic,
+      draft: savedWithMic,
+      checks: [{ id: 'windows', state: 'pass', title: 'Windows', detail: 'OK' }],
+      capabilities: { ...workstations.DEFAULT_WORKSTATION_CAPABILITIES, microphone: false },
+      open: true,
+      onsave: () => {},
+      onreset: () => {},
+    },
+  });
+  assert.match(body, /Saved on \(unsupported\)/);
+  assert.match(body, /Turn off microphone/);
+  assert.match(body, /checked=""/, 'must honestly reflect saved microphone: true instead of rendering unchecked');
+});
+
+test('Wave 19B-Fix H12: >53-bit u64 IDs are preserved & lock destructive edits, IDs never reuse, and optional provisioning_revision passes through', async () => {
+  const rawJson = JSON.stringify({
+    enabled: false,
+    checks: [],
+    access: { revision: 1, profile: 'balanced', devices: [] },
+    provisioning_revision: 7,
+    provisioning: {
+      enabled: false,
+      port: 55421,
+      playback: true,
+      microphone: false,
+      presentation_default: 'apps',
+      applications: [{ id: 1, name: 'Small', path: 'C:\\Apps\\a.exe' }],
+      shared_folders: [],
+    },
+  }).replace('"id":1', '"id":9007199254740993');
+
+  const parsed = workstations.parseWorkstationsJson(rawJson);
+  const status = workstations.normalizeStatus(parsed);
+  assert.equal(status.provisioning_revision, 7);
+  assert.equal(status.provisioning.has_unsafe_ids, true);
+  assert.equal(status.provisioning.applications.length, 1, 'must never silently drop >53-bit ID');
+  assert.equal(status.provisioning.applications[0].unsafe_id, '9007199254740993');
+
+  const validation = workstations.validateProvisioning(status.provisioning);
+  assert.equal(validation.valid, false);
+  assert.match(validation.unsafeIds, /safe integer range/i);
+
+  // Monotonic non-reusing ID allocator respects floorId.
+  assert.equal(workstations.nextProvisioningId([{ id: 1 }], 3), 4);
+
+  // saveSetup sends expected_revision ONLY when provided (preserving host deny_unknown_fields compatibility).
+  const calls = [];
+  const api = workstations.workstationsEndpoints(async (method, path, body) => {
+    calls.push({ method, path, body });
+    return { status: { enabled: false, checks: [], access: { revision: 1, profile: 'balanced', devices: [] } } };
+  });
+  await api.saveSetup(workstations.DEFAULT_WORKSTATION_PROVISIONING);
+  assert.equal('expected_revision' in calls[0].body, false);
+  await api.saveSetup(workstations.DEFAULT_WORKSTATION_PROVISIONING, 7);
+  assert.equal(calls[1].body.expected_revision, 7);
+});
+
+test('Wave 19B-Fix M1: host port reservations (RDP/custom), disabled port 0, strict base-10, ASCII duplicate share check, and 64 KiB cap', () => {
+  // RDP 3389 and custom host ports collide.
+  assert.equal(workstations.isHostReservedPort(3389), true);
+  const customRes = workstations.resolveHostPortReservations({
+    host_base_port: 50000,
+    dsu_server_port: 26760,
+    webrtc_port: 52000,
+  });
+  assert.equal(workstations.isHostReservedPort(49995, customRes), true);
+  assert.equal(workstations.isHostReservedPort(50021, customRes), true);
+  assert.equal(workstations.isHostReservedPort(26760, customRes), true);
+  assert.equal(workstations.isHostReservedPort(52000, customRes), true);
+  assert.equal(workstations.isHostReservedPort(3389, customRes), true);
+  assert.equal(workstations.isHostReservedPort(55421, customRes), false);
+
+  // Disabled port 0 is preserved through clone, serialize, and disabled validation; blocked on enable.
+  const disabledPort0 = { ...workstations.DEFAULT_WORKSTATION_PROVISIONING, enabled: false, port: 0 };
+  assert.equal(workstations.cloneProvisioning(disabledPort0).port, 0);
+  assert.equal(workstations.serializeProvisioning(disabledPort0).port, 0);
+  assert.equal(workstations.validateProvisioning(disabledPort0, { targetEnabled: false }).valid, true);
+  assert.equal(workstations.validateProvisioning(disabledPort0, { targetEnabled: true }).valid, false);
+
+  // Strict base-10 port parsing rejects suffixes and scientific notation.
+  assert.equal(workstations.parseStrictPort('55421'), 55421);
+  assert.equal(workstations.parseStrictPort('0'), 0);
+  assert.equal(workstations.parseStrictPort('55421abc'), null);
+  assert.equal(workstations.parseStrictPort('1e4'), null);
+  assert.equal(workstations.parseStrictPort('55421.5'), null);
+
+  // ASCII case-insensitive duplicate share check (matches Rust to_ascii_lowercase).
+  const dupAscii = workstations.validateProvisioning({
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    shared_folders: [
+      { id: 1, name: 'Projects', path: 'C:\\Users\\Alex\\P1', read_only: true },
+      { id: 2, name: 'PROJECTS', path: 'C:\\Users\\Alex\\P2', read_only: true },
+    ],
+  });
+  assert.equal(dupAscii.valid, false);
+  assert.match(dupAscii.sharedFolderErrors[2].name, /already listed/);
+
+  // Non-ASCII case folding differs from ASCII: Turkish dotted 'İ' != ASCII 'i' under Rust to_ascii_lowercase.
+  assert.notEqual(workstations.toAsciiLowerCase('İ'), workstations.toAsciiLowerCase('i'));
+
+  // 64 KiB serialized policy cap (each path <= 1024B and name <= 128B, total JSON > 65,536 bytes).
+  const hugeApps = Array.from({ length: 32 }, (_, idx) => ({
+    id: idx + 1,
+    name: `ApplicationName_${String(idx).padStart(2, '0')}_${'N'.repeat(100)}`,
+    path: `C:\\${'a'.repeat(240)}\\${'b'.repeat(240)}\\${'c'.repeat(240)}\\${'d'.repeat(240)}\\app${idx}.exe`,
+  }));
+  const hugeFolders = Array.from({ length: 32 }, (_, idx) => ({
+    id: idx + 1,
+    name: `SharedFolderName_${String(idx).padStart(2, '0')}_${'F'.repeat(100)}`,
+    path: `C:\\${'f'.repeat(240)}\\${'g'.repeat(240)}\\${'h'.repeat(240)}\\${'j'.repeat(240)}\\dir${idx}`,
+    read_only: true,
+  }));
+  const capRes = workstations.validateProvisioning({
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    applications: hugeApps,
+    shared_folders: hugeFolders,
+  });
+  assert.equal(capRes.valid, false);
+  assert.match(capRes.policySize, /64 KiB/);
+});
+
+test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Toggle preserves disabled hint contrast, full-path preview & manual repair guidance', async () => {
+  // M2: Pending 8.0 audio (mic deferred) on a ready host does NOT downgrade ReadinessPanel to "Review this PC's checks".
+  const readyHtml = render(ReadinessPanel, {
+    props: {
+      enabled: true,
+      setupState: 'ready',
+      capabilities: { ...workstations.DEFAULT_WORKSTATION_CAPABILITIES, microphone: false },
+      checks: [
+        { id: 'windows', state: 'pass', title: 'Windows edition', detail: 'Windows 11 Pro.' },
+        { id: 'audio', state: 'pending', title: 'Audio isolation', detail: 'Microphone input is off in 8.0.' },
+      ],
+    },
+  }).body;
+  assert.match(readyHtml, /Workstation Mode is ready/);
+  assert.doesNotMatch(readyHtml, /Review this PC’s checks/);
+  assert.match(readyHtml, /Optional/);
+  assert.equal(workstations.isTransitionalSetupState('checking'), true);
+  assert.equal(workstations.isTransitionalSetupState('starting'), true);
+  assert.equal(workstations.isTransitionalSetupState('repairing'), true);
+  assert.equal(workstations.isTransitionalSetupState('ready'), false);
+
+  // L1: Toggle.svelte dims ONLY .track when disabled (not full wrapper opacity).
+  const { readFileSync } = await import('node:fs');
+  const toggleSource = readFileSync(new URL('./src/components/Toggle.svelte', import.meta.url), 'utf8');
+  assert.match(toggleSource, /\.disabled\s+\.track\s*\{[^}]*opacity:\s*0\.55/);
+  assert.doesNotMatch(toggleSource, /\.disabled\s*\{\s*opacity:/);
+
+  // L2: SetupPanel renders full-value wrapping path preview for apps and shared folders.
+  const longPath = 'C:\\Program Files\\VeryLongCompanyName\\WorkstationSuite\\SubDirectory\\TargetApp.exe';
+  const longFolder = 'C:\\Users\\Developer\\Documents\\VeryLongSharedWorkspaceDirectory\\Reports';
+  const setupHtml = render(SetupPanel, {
+    props: {
+      saved: workstations.DEFAULT_WORKSTATION_PROVISIONING,
+      draft: {
+        ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+        applications: [{ id: 1, name: 'Target', path: longPath }],
+        shared_folders: [{ id: 1, name: 'Reports', path: longFolder, read_only: true }],
+      },
+      checks: [],
+      open: true,
+      onsave: () => {},
+      onreset: () => {},
+    },
+  }).body;
+  assert.match(setupHtml, /full-path-preview/);
+  assert.ok(setupHtml.includes(longPath), 'full executable path preview must be rendered');
+  assert.ok(setupHtml.includes(longFolder), 'full shared folder path preview must be rendered');
+
+  // L3: Action-specific manual repair guidance (never says Windows Settings for configure_applications).
+  const appGuidance = workstations.manualRepairGuidance({
+    id: 'configure_applications',
+    label: 'Configure approved applications',
+    summary: 'Add at least one approved app.',
+    automated: false,
+  });
+  assert.equal(appGuidance.opensSetup, true);
+  assert.equal(appGuidance.actionLabel, 'Open Rubylight Setup');
+  assert.doesNotMatch(appGuidance.note, /Windows Settings/i);
+
+  const rdpGuidance = workstations.manualRepairGuidance({
+    id: 'verify_rdp_listener',
+    label: 'Verify RDP listener',
+    summary: 'Enable TermService.',
+    automated: false,
+  });
+  assert.equal(rdpGuidance.opensSetup, false);
+  assert.equal(rdpGuidance.actionLabel, 'Re-check PC');
+  assert.match(rdpGuidance.note, /Remote Desktop/i);
+});
+
+test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom host_base_port + reserved_ports collisions, bounded poll backoff, and composer previews', async (t) => {
+  t.after(() => workstations.resetProvisioningIdHighWater());
+
+  // H12: Module-level ID high-water floor survives SetupPanel remounts and never reuses removed IDs.
+  workstations.resetProvisioningIdHighWater();
+  assert.equal(workstations.observeProvisioningIds('applications', [{ id: 1 }, { id: 2 }]), 2);
+  // Simulate removing ID 2 and remounting SetupPanel with only ID 1 remaining:
+  assert.equal(workstations.allocateProvisioningId('applications', [{ id: 1 }]), 3, 'must never reuse removed app ID 2 after remount');
+  assert.equal(workstations.allocateProvisioningId('applications', [{ id: 1 }]), 4);
+  assert.equal(workstations.observeProvisioningIds('shared_folders', [{ id: 5 }]), 5);
+  assert.equal(workstations.allocateProvisioningId('shared_folders', []), 6, 'must never reuse removed folder ID 5 after remount');
+
+  // M1: Custom host_base_port: 49000 + reserved_ports: [3389, 26760, 50000] parsed from GET /api/workstations
+  // detects collisions on 49002, 26760, 50000, and 3389 cleanly!
+  const statusWithCustomPorts = workstations.normalizeStatus({
+    enabled: false,
+    checks: [],
+    access: { revision: 1, profile: 'balanced', devices: [] },
+    host_base_port: 49000,
+    reserved_ports: [3389, 26760, 50000],
+  });
+  assert.ok(statusWithCustomPorts.port_reservations, 'normalizeStatus must resolve port_reservations from host_base_port + reserved_ports');
+  const pr = statusWithCustomPorts.port_reservations;
+  assert.equal(pr.basePort, 49000);
+  assert.equal(pr.spanStart, 48995);
+  assert.equal(pr.spanEnd, 49021);
+  assert.equal(workstations.isHostReservedPort(49002, pr), true, '49002 falls in custom host_base_port span 48995..=49021');
+  assert.equal(workstations.isHostReservedPort(26760, pr), true, '26760 is in reserved_ports');
+  assert.equal(workstations.isHostReservedPort(50000, pr), true, '50000 is in reserved_ports');
+  assert.equal(workstations.isHostReservedPort(3389, pr), true, '3389 is in reserved_ports');
+  assert.equal(workstations.isHostReservedPort(55421, pr), false);
+  assert.equal(workstations.isHostReservedPort(47990, pr), false, 'old default port 47990 is free when host_base_port moved to 49000');
+
+  for (const blockedPort of [49002, 26760, 50000, 3389]) {
+    const val = workstations.validateProvisioning(
+      {
+        ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+        enabled: true,
+        port: blockedPort,
+        applications: [{ id: 1, name: 'Code', path: 'C:\\Apps\\Code.exe' }],
+      },
+      { portReservations: pr, targetEnabled: true },
+    );
+    assert.equal(val.valid, false, `port ${blockedPort} must fail provisioning validation`);
+    assert.ok(val.port, `port ${blockedPort} must surface inline port error`);
+  }
+  assert.match(workstations.formatReservedPortsHint(pr), /48995–49021/);
+  assert.match(workstations.formatReservedPortsHint(pr), /26760, 50000/);
+
+  // M2: Bounded retry backoff schedule for transitional status polling.
+  assert.equal(workstations.transitionalPollDelayMs(0), 1500);
+  assert.equal(workstations.transitionalPollDelayMs(1), 1500);
+  assert.ok(workstations.transitionalPollDelayMs(2) > 1500);
+  assert.ok(workstations.transitionalPollDelayMs(10) <= 10_000, 'retry backoff must stay bounded');
+
+  // L2: SetupPanel.svelte renders wrapping full-value previews for BOTH new application and new folder composers.
+  const { readFileSync } = await import('node:fs');
+  const setupSource = readFileSync(new URL('./src/components/workstations/SetupPanel.svelte', import.meta.url), 'utf8');
+  assert.match(setupSource, /newAppName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
+  assert.match(setupSource, /newAppPath\.trim\(\)[\s\S]*full-path-preview/);
+  assert.match(setupSource, /newFolderName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
+  assert.match(setupSource, /newFolderPath\.trim\(\)[\s\S]*full-path-preview/);
 });

@@ -3,7 +3,10 @@
   import BrandMark from '../components/BrandMark.svelte';
   import Icon from '../components/Icon.svelte';
   import {
+    WORK_AUTH_CODE_BYTES,
+    WORK_DEVICE_NAME_MAX_BYTES,
     formatRemainingGrant,
+    validateWorkAuthInput,
     type WorkAuthRequest,
     type WorkEnding,
     type WorkRole,
@@ -46,13 +49,24 @@
 
   const idPrefix = $props.id();
   const codeId = `${idPrefix}-code`;
+  const codeHintId = `${idPrefix}-code-hint`;
   const nameId = `${idPrefix}-name`;
+  const nameHintId = `${idPrefix}-name-hint`;
   const roleGroup = `${idPrefix}-role`;
 
-  const canSubmit = $derived(!busy && code.trim().length > 0 && deviceName.trim().length > 0);
+  let attemptedSubmit = $state(false);
+  const authValidation = $derived(validateWorkAuthInput(code, deviceName));
+  const showCodeError = $derived(
+    Boolean(authValidation.codeError) && (attemptedSubmit || code.trim().length > 0),
+  );
+  const showNameError = $derived(
+    Boolean(authValidation.deviceNameError) && (attemptedSubmit || deviceName.length > 0),
+  );
+  const canSubmit = $derived(!busy && authValidation.valid);
 
   function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
+    attemptedSubmit = true;
     if (!canSubmit) return;
     void onsubmit({
       code: code.trim(),
@@ -108,14 +122,22 @@
           class="input mono"
           type="text"
           autocomplete="one-time-code"
-          autocapitalize="characters"
+          autocapitalize="off"
           spellcheck="false"
           required
           disabled={busy}
+          aria-invalid={showCodeError}
+          aria-describedby={codeHintId}
           bind:value={code}
-          placeholder="Enter expiring grant code"
+          placeholder="Enter 64-character expiring grant code"
         />
-        <span class="hint">Issued specifically for this browser workstation session by the PC owner.</span>
+        {#if showCodeError}
+          <span id={codeHintId} class="field-error" role="alert">{authValidation.codeError}</span>
+        {:else}
+          <span id={codeHintId} class="hint">
+            Issued specifically for this browser workstation session by the PC owner ({WORK_AUTH_CODE_BYTES} bytes).
+          </span>
+        {/if}
       </div>
 
       <div class="field-group">
@@ -124,13 +146,20 @@
           id={nameId}
           class="input"
           type="text"
-          maxlength="48"
           required
           disabled={busy}
+          aria-invalid={showNameError}
+          aria-describedby={nameHintId}
           bind:value={deviceName}
           placeholder="Work Laptop Browser"
         />
-        <span class="hint">Shown on the PC and in the workstation audience list.</span>
+        {#if showNameError}
+          <span id={nameHintId} class="field-error" role="alert">{authValidation.deviceNameError}</span>
+        {:else}
+          <span id={nameHintId} class="hint">
+            Shown on the PC and in the workstation audience list ({authValidation.deviceNameBytes}/{WORK_DEVICE_NAME_MAX_BYTES} UTF-8 bytes).
+          </span>
+        {/if}
       </div>
 
       <fieldset class="role-fieldset" disabled={busy}>
@@ -197,10 +226,22 @@
     <div class="state-box">
       <div class="ending-head">
         <h1 id="work-auth-title">
-          {ending.workstationPreserved ? 'Disconnected from workstation' : 'Workstation session ended'}
+          {#if ending.unconfirmed}
+            Requested — disconnected locally (awaiting host confirmation)
+          {:else if ending.workstationPreserved}
+            Disconnected from workstation
+          {:else}
+            Workstation session ended
+          {/if}
         </h1>
-        <Badge tone={ending.workstationPreserved ? 'ok' : 'warn'}>
-          {ending.workstationPreserved ? 'Work apps preserved' : 'Session closed'}
+        <Badge tone={ending.unconfirmed ? 'warn' : ending.workstationPreserved ? 'ok' : 'warn'}>
+          {#if ending.unconfirmed}
+            Awaiting host confirmation
+          {:else if ending.workstationPreserved}
+            Work apps preserved
+          {:else}
+            Session closed
+          {/if}
         </Badge>
       </div>
       <p role="status">{ending.message}</p>
@@ -302,6 +343,12 @@
   .hint {
     font-size: var(--text-xs);
     color: var(--muted);
+  }
+  .field-error {
+    font-size: var(--text-xs);
+    color: var(--danger);
+    font-weight: var(--weight-medium);
+    line-height: var(--leading-snug);
   }
   .role-fieldset {
     margin: 0;

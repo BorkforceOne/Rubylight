@@ -70,7 +70,7 @@ import type {
   WebhookSave,
   WebhookStatus,
 } from './api/types-network';
-import { workstationsEndpoints } from './workstations';
+import { parseWorkstationsJson, workstationsEndpoints } from './workstations';
 import { dvrEndpoints } from './api/dvr';
 
 import { neutral } from './neutral';
@@ -322,6 +322,27 @@ async function binary(path: string, body: BodyInit, contentType: string, timeout
     // Some errors are plain text.
   }
   throw new ApiError(response.status, message);
+}
+
+async function workstationsJson<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  timeout = REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  const { response, text } = await send(method, path, body, timeout);
+  let parsed: unknown = undefined;
+  try {
+    parsed = text ? parseWorkstationsJson(text) : undefined;
+  } catch {
+    // Some errors are plain text.
+  }
+  if (!response.ok) {
+    const refusal = parsed as { error?: string; reason?: string } | undefined;
+    const message = refusal?.error ?? (text || `${response.status} ${response.statusText}`);
+    throw new ApiError(response.status, message, typeof refusal?.reason === 'string' ? refusal.reason : undefined);
+  }
+  return parsed as T;
 }
 
 const get = <T>(path: string, timeout = REQUEST_TIMEOUT_MS) => json<T>('GET', path, undefined, timeout);
@@ -613,7 +634,7 @@ export const api = {
   },
   /** Stream DVR: instant replay, recording and the saved clips (`lib/api/dvr.ts`). */
   dvr: dvrEndpoints(json),
-  workstations: workstationsEndpoints(json),
+  workstations: workstationsEndpoints(workstationsJson),
   updates: {
     state: () => get<UpdatesState>('/api/updates'),
     check: () => post<Ok>('/api/updates/check'),
