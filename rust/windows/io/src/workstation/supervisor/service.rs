@@ -185,6 +185,19 @@ impl WorkerLink {
         let owner = active.as_ref()?;
         (owner.generation == session.generation).then(|| owner.keys.clone())
     }
+    /// Verified console session ID and user SID pinned to this active
+    /// Workstation session, for binding Session 0 file impersonation cleanly.
+    pub fn console_user(
+        &self,
+        session: &ProviderSession,
+    ) -> Option<crate::user_folder::ExpectedUser> {
+        let client = self.current().ok()?;
+        client.verify(session).ok()?;
+        Some(crate::user_folder::ExpectedUser {
+            session_id: Some(client.target.console.session),
+            account_sid: Some(client.target.console.sid.clone()),
+        })
+    }
     pub fn interrupt_keys(&self) {
         if let Ok(active) = self.1.lock()
             && let Some(owner) = active.as_ref()

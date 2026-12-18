@@ -255,7 +255,7 @@ The eight `workstation.control.v1` routes are strictly additive v1: requests rej
 | --- | --- | --- |
 | `security_key` | Isolated FIDO2 / WebAuthn forwarding (`RWWA` v1, `RWBN` kind `10`). | `false` until child-session `[MS-RDPEWA]` DVC isolation passes live verification. |
 | `wheel_input` | Native horizontal/vertical scroll wheel records (`RWIP` v1 kind `7`). | `false` on older hosts; Nightjar `Channels::send_wheel` refuses with `Error::Denied` without retiring the input channel. |
-| `pen_input` | Native stylus/pen pressure/tilt/button records (`RWIP` v1 kind `8`, requires `PeripheralClass::Tablet`). | `false` until verified child-session native `PT_PEN` injection lands; Nightjar `Channels::send_pen` refuses with `Error::Denied` without retiring the channel. |
+| `pen_input` | Native stylus/pen pressure/tilt/button records (`RWIP` v1 kind `8`, requires `PeripheralClass::Tablet`). | `true` on Windows 8.0 child sessions via session-isolated `CreateSyntheticPointerDevice` + `InjectSyntheticPointerInput` (`PT_PEN`, verified zero physical console leakage); Nightjar `Channels::send_pen` refuses with `Error::Denied` without retiring the channel when `false`. |
 | `clipboard_image` | Bidirectional RGBA8 clipboard images (`RWCB` kind `2` / `RWCF`). | `false` on older hosts; clients degrade to text-only clipboard. |
 | `files_download` | Host-to-client file downloads (clipboard offers and `RWBN` kind `11` direct shared-folder downloads). | `false` on older hosts; Nightjar `Channels::begin_direct_file` refuses `Download` with `Error::Denied`. |
 | `multi_app` | Concurrent multi-window subscriptions and per-window input binding (`serve_channels_windows`). | `false` on single-window hosts; clients stay single-window. |

@@ -427,7 +427,7 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
                         .workstation()
                         .and_then(|ws| ws.permissions(&member.owner.device))
                         .is_some_and(|p| p.allows_peripheral(PeripheralClass::Tablet));
-                    if lease.pen_held() && !tablet_allowed {
+                    if lease.pen_active() && !tablet_allowed {
                         match lease.release_pen(Some(link)) {
                             Ok(true) => {}
                             Ok(false) => {

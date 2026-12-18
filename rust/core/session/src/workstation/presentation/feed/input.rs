@@ -70,12 +70,19 @@ pub enum Outcome {
     Released,
 }
 
+/// True whenever `Event::Pen` keeps native `PT_PEN` hover or contact state active.
+/// Contact is strictly `PEN_BUTTON_TIP`; hover-in-range also activates the native
+/// synthetic pointer device and must be cleared on Tablet grant withdrawal.
+fn pen_is_active(buttons: u8, flags: u8) -> bool {
+    (buttons & PEN_BUTTON_TIP) != 0 || (flags & PEN_FLAG_IN_RANGE) != 0
+}
+
 struct Binding {
     link: Link,
     channel: Channel,
     endpoint: Box<dyn Endpoint>,
     application: Option<u64>,
-    pen_held: bool,
+    pen_active: bool,
 }
 
 // Exactly three handles per binding. None may outlive the authority of the
@@ -117,11 +124,11 @@ impl Lease {
             .is_ok_and(|slot| slot.as_ref().is_some_and(|b| b.link == link))
     }
 
-    pub(in crate::workstation) fn pen_held(&self) -> bool {
+    pub(in crate::workstation) fn pen_active(&self) -> bool {
         self.0
             .binding
             .lock()
-            .is_ok_and(|slot| slot.as_ref().is_some_and(|b| b.pen_held))
+            .is_ok_and(|slot| slot.as_ref().is_some_and(|b| b.pen_active))
     }
 
     /// Synchronously release held stylus/pen state without disturbing unrelated
@@ -153,12 +160,12 @@ impl Lease {
         {
             return Ok(true);
         }
-        if !binding.pen_held {
+        if !binding.pen_active {
             return Ok(true);
         }
         match binding.endpoint.release_pen() {
             Ok(true) => {
-                binding.pen_held = false;
+                binding.pen_active = false;
                 Ok(true)
             }
             Ok(false) => Ok(false),
@@ -423,7 +430,7 @@ impl<S: WindowSource> Feed<S> {
                 channel,
                 endpoint: endpoint.ok_or(Error::Unavailable)?,
                 application,
-                pen_held: false,
+                pen_active: false,
             })),
             release_failed: AtomicBool::new(false),
         });
@@ -505,8 +512,8 @@ impl<S: WindowSource> Feed<S> {
                 .and_then(|mut guard| {
                     let bound = guard.as_mut().ok_or(ProviderError::Unavailable)?;
                     let sent = bound.endpoint.deliver(event)?;
-                    if sent && let Event::Pen { buttons, .. } = event {
-                        bound.pen_held = buttons != 0;
+                    if sent && let Event::Pen { buttons, flags, .. } = event {
+                        bound.pen_active = pen_is_active(buttons, flags);
                     }
                     Ok(sent)
                 })
@@ -670,8 +677,8 @@ mod tests {
         }
         fn deliver(&mut self, event: Event) -> Result<bool, ProviderError> {
             let mut st = self.0.lock().unwrap();
-            if let Event::Pen { buttons, .. } = event {
-                st.pen_down = buttons != 0;
+            if let Event::Pen { buttons, flags, .. } = event {
+                st.pen_down = pen_is_active(buttons, flags);
             }
             st.delivered.push(event);
             Ok(true)
@@ -862,7 +869,7 @@ mod tests {
                 Ok(Outcome::Delivered)
             );
             assert!(rig.state.lock().unwrap().pen_down);
-            assert!(rig.coord.window_input.as_ref().unwrap().pen_held());
+            assert!(rig.coord.window_input.as_ref().unwrap().pen_active());
 
             // Revoke Tablet mid-stroke -> held pen state is released synchronously right now!
             let no_tablet = Permissions {
@@ -874,7 +881,7 @@ mod tests {
             assert!(!rig.state.lock().unwrap().pen_down);
             assert_eq!(rig.state.lock().unwrap().pen_releases, 1);
             assert_eq!(rig.state.lock().unwrap().closes, 0);
-            assert!(!rig.coord.window_input.as_ref().unwrap().pen_held());
+            assert!(!rig.coord.window_input.as_ref().unwrap().pen_active());
 
             // Subsequent pen event is refused, while keyboard release still delivers cleanly.
             let pen_drag = rig.client.seal(1, pen_down).unwrap();
@@ -921,6 +928,108 @@ mod tests {
             assert!(!rig.state.lock().unwrap().pen_down);
             assert_eq!(rig.state.lock().unwrap().closes, 1);
             assert!(rig.coord.window_input.is_none());
+        }
+    }
+
+    #[test]
+    fn tablet_grant_withdrawal_releases_pen_during_hover_and_eraser_hover_and_clears_on_exit() {
+        let plain_hover = Event::Pen {
+            x: 110,
+            y: 130,
+            pressure: 0,
+            tilt_x: 5,
+            tilt_y: -5,
+            buttons: 0,
+            flags: PEN_FLAG_IN_RANGE,
+        };
+        let eraser_hover = Event::Pen {
+            x: 115,
+            y: 135,
+            pressure: 200,
+            tilt_x: 0,
+            tilt_y: 0,
+            buttons: PEN_BUTTON_ERASER,
+            flags: PEN_FLAG_IN_RANGE | PEN_FLAG_INVERTED,
+        };
+        let pen_exit = Event::Pen {
+            x: 115,
+            y: 135,
+            pressure: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+            buttons: 0,
+            flags: 0,
+        };
+
+        // 1. Plain hover-in-range marks lease pen_active and triggers release_pen on Tablet withdrawal.
+        {
+            let mut rig = setup_feed(true, true);
+            let pkt = rig.client.seal(1, plain_hover).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &pkt),
+                Ok(Outcome::Delivered)
+            );
+            assert!(rig.coord.window_input.as_ref().unwrap().pen_active());
+            let no_tablet = Permissions {
+                viewer: Some(rig.pres),
+                control: true,
+                ..Default::default()
+            };
+            rig.coord.grant("dev-a", no_tablet).unwrap();
+            assert_eq!(rig.state.lock().unwrap().pen_releases, 1);
+            assert_eq!(rig.state.lock().unwrap().closes, 0);
+            assert!(!rig.coord.window_input.as_ref().unwrap().pen_active());
+        }
+
+        // 2. Eraser hover (inverted + eraser button, no tip contact) marks lease pen_active and
+        // triggers release_pen on Tablet withdrawal.
+        {
+            let mut rig = setup_feed(true, true);
+            let pkt = rig.client.seal(1, eraser_hover).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &pkt),
+                Ok(Outcome::Delivered)
+            );
+            assert!(rig.coord.window_input.as_ref().unwrap().pen_active());
+            let no_tablet = Permissions {
+                viewer: Some(rig.pres),
+                control: true,
+                ..Default::default()
+            };
+            rig.coord.grant("dev-a", no_tablet).unwrap();
+            assert_eq!(rig.state.lock().unwrap().pen_releases, 1);
+            assert_eq!(rig.state.lock().unwrap().closes, 0);
+            assert!(!rig.coord.window_input.as_ref().unwrap().pen_active());
+        }
+
+        // 3. Exiting hover range (out-of-range + released) clears pen_active so subsequent Tablet
+        // withdrawal does not need a redundant release_pen call.
+        {
+            let mut rig = setup_feed(true, true);
+            let enter = rig.client.seal(1, eraser_hover).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &enter),
+                Ok(Outcome::Delivered)
+            );
+            assert!(rig.coord.window_input.as_ref().unwrap().pen_active());
+            let exit = rig.client.seal(1, pen_exit).unwrap();
+            assert_eq!(
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &exit),
+                Ok(Outcome::Delivered)
+            );
+            assert!(!rig.coord.window_input.as_ref().unwrap().pen_active());
+            let no_tablet = Permissions {
+                viewer: Some(rig.pres),
+                control: true,
+                ..Default::default()
+            };
+            rig.coord.grant("dev-a", no_tablet).unwrap();
+            assert_eq!(rig.state.lock().unwrap().pen_releases, 0);
+            assert_eq!(rig.state.lock().unwrap().closes, 0);
         }
     }
 }

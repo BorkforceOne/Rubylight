@@ -1510,7 +1510,7 @@ impl<D: ChildDesktop> Engine<D> {
                 &cert,
                 &member.workspace_token(),
                 member.generation,
-                Duration::from_secs(5),
+                Duration::from_secs(15),
             )
             .ok()?;
             v.connected = true;

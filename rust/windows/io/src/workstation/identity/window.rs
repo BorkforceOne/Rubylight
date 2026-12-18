@@ -16,7 +16,7 @@ mod focus;
 mod topology;
 
 pub use focus::{FocusPin, WindowInput};
-pub use topology::ChildDisplayPin;
+pub use topology::{ChildDisplayPin, ResizeDesktopObservation};
 
 use super::{
     BoundProcess, WorkerIdentity, desktop_receives_input, raw, user_object_name, valid_process_pid,

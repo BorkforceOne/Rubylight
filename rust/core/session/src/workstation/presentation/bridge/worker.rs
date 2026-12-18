@@ -2,8 +2,8 @@
 //! captured image or one asynchronous encoder submission may be outstanding.
 
 use super::{
-    Binding, Port, ProviderError, Reply, Request, Result, Topology, WAIT, decode, encode,
-    fragments, require, send,
+    Binding, CAPTURE_MAX_AGE, ENCODE_WAIT, Port, ProviderError, Reply, Request, Result, Topology,
+    WAIT, decode, encode, fragments, require, send,
 };
 use crate::workstation::presentation::feed::{Output, StreamFormat, WindowSource};
 use std::time::{Duration, Instant};
@@ -163,6 +163,8 @@ where
     }
 }
 
+const ACTIVITY_TIMEOUT: Duration = Duration::from_secs(30);
+
 impl<P: Port, S: WindowSource> Active<P, S>
 where
     S::Encoded: AsRef<[u8]>,
@@ -177,10 +179,11 @@ where
     }
 
     fn pump(&mut self) -> Result<bool> {
-        // Abandoned hosts must not leave a native capture running indefinitely.
-        require(self.activity.elapsed() < Duration::from_secs(5))?;
+        // Abandoned hosts must not leave a native capture running indefinitely,
+        // while surviving cold hardware encoder init across sibling windows.
+        require(self.activity.elapsed() < ACTIVITY_TIMEOUT)?;
         if let Phase::Encoding(_, started) = self.phase {
-            require(started.elapsed() < Duration::from_secs(5))?;
+            require(started.elapsed() < ENCODE_WAIT)?;
         }
         if let Some(route) = &mut self.input {
             route.check_held(Instant::now())?;
@@ -195,7 +198,6 @@ where
             .ok_or(ProviderError::Unavailable)?;
         let request = decode(self.key, self.sequence, &message)?;
         require(matches!(request, Request::Describe {}) == (self.sequence == 1))?;
-        let deadline = Instant::now() + WAIT;
         self.source.recheck()?;
         let (reply, picture) = match request {
             Request::GameAudio {
@@ -317,7 +319,7 @@ where
                         let age = Instant::now()
                             .checked_duration_since(stamp)
                             .ok_or(ProviderError::Unavailable)?;
-                        if self.last.is_some_and(|last| stamp <= last) || age >= WAIT {
+                        if self.last.is_some_and(|last| stamp <= last) || age >= CAPTURE_MAX_AGE {
                             (Reply::Idle {}, None)
                         } else {
                             self.last = Some(stamp);
@@ -358,6 +360,7 @@ where
             }
         };
         self.source.recheck()?;
+        let deadline = Instant::now() + WAIT;
         send(
             &mut self.port,
             &encode(self.key, self.sequence, reply)?,
@@ -377,7 +380,7 @@ where
         started: Instant,
         output: Output<S::Encoded>,
     ) -> Result<(Reply, Option<S::Encoded>)> {
-        require(started.elapsed() < Duration::from_secs(5))?;
+        require(started.elapsed() < ENCODE_WAIT)?;
         match output {
             Output::Pending => {
                 self.phase = Phase::Encoding(image, started);

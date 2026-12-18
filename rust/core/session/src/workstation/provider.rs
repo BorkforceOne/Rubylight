@@ -627,6 +627,21 @@ impl<P: WorkstationProvider> Coordinator<P> {
             })
     }
 
+    /// Fast, non-blocking check run before sending each pre-staged encrypted
+    /// video packet on a member's socket. Verifies the session is still active,
+    /// the controller's live grant has not retired, the exact attachment is
+    /// still valid, and its active video route still owns `track`.
+    pub fn allows_video_packet(&self, member: &Attachment, track: (u64, u64)) -> bool {
+        self.phase == CoordinatorPhase::Active
+            && self.retired_owner().is_none()
+            && !self.input_release_failed()
+            && self
+                .policy
+                .as_ref()
+                .is_some_and(|session| session.validate_attachment(member).is_ok())
+            && self.video.has_track(member, track)
+    }
+
     pub fn has_pending_cleanup(&self) -> bool {
         self.pending_cleanup.is_some()
     }
@@ -2085,7 +2100,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
         let released = if effects.release_input || effects.stop_media {
             InputLease::retire(&mut self.window_input)
         } else if effects.detach_peripherals
-            && self.window_input.as_ref().is_some_and(InputLease::pen_held)
+            && self
+                .window_input
+                .as_ref()
+                .is_some_and(InputLease::pen_active)
             && self.policy.as_ref().is_none_or(|ws| {
                 ws.owner()
                     .and_then(|dev| ws.permissions(dev))
@@ -2095,7 +2113,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             match self
                 .window_input
                 .as_ref()
-                .expect("checked pen_held")
+                .expect("checked pen_active")
                 .release_pen(None)
             {
                 Ok(true) => Ok(()),

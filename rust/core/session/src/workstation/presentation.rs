@@ -205,6 +205,17 @@ impl Receiver {
         check_source: impl FnOnce() -> Result<(), CoordinatorError>,
         send: impl FnOnce(&Attachment, u64, &T) -> bool,
     ) -> Result<bool, CoordinatorError> {
+        self.deliver_checked_unlocked(&mut { host }, picture, check_source, |_| Ok(()), send)
+    }
+
+    fn deliver_checked_unlocked<P: WorkstationProvider, L: feed::CoordinatorLock<P>, T>(
+        &mut self,
+        lock: &mut L,
+        picture: &Picture<T>,
+        check_source: impl FnOnce() -> Result<(), CoordinatorError>,
+        check_reacquired: impl FnOnce(&mut Coordinator<P>) -> Result<(), CoordinatorError>,
+        send: impl FnOnce(&Attachment, u64, &T) -> bool,
+    ) -> Result<bool, CoordinatorError> {
         let captured = &picture.capture;
         if !Weak::ptr_eq(&self.source, &captured.source) || captured.sequence <= self.floor {
             return Err(stale());
@@ -213,32 +224,38 @@ impl Receiver {
         if !source.load(Ordering::Acquire) {
             return Err(stale());
         }
-        // Never send a delta referring to images a viewer was denied, or to
-        // an earlier screen that the viewer joined too late to receive.
-        let resume = self.needs_keyframe || captured.sequence != self.floor + 1;
-        if resume {
-            self.input = None;
-            self.continuous_from = captured.sequence;
-        }
-        self.needs_keyframe = true;
-        self.floor = captured.sequence;
-        authorize(host, &self.attachment, &captured.frame)?;
-        // A shared presentation may continue while its owner is offline.
-        // Even surviving viewers cannot follow the old feed through handoff.
-        if !host
-            .workstation()
-            .is_some_and(|ws| ws.accepts_publisher(self.publisher, captured.frame.presentation))
         {
-            return Err(stale());
+            let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
+            // Never send a delta referring to images a viewer was denied, or to
+            // an earlier screen that the viewer joined too late to receive.
+            let resume = self.needs_keyframe || captured.sequence != self.floor + 1;
+            if resume {
+                self.input = None;
+                self.continuous_from = captured.sequence;
+            }
+            self.needs_keyframe = true;
+            self.floor = captured.sequence;
+            authorize(&mut host, &self.attachment, &captured.frame)?;
+            // A shared presentation may continue while its owner is offline.
+            // Even surviving viewers cannot follow the old feed through handoff.
+            if !host
+                .workstation()
+                .is_some_and(|ws| ws.accepts_publisher(self.publisher, captured.frame.presentation))
+            {
+                return Err(stale());
+            }
+            if resume && !picture.independent {
+                return Ok(false);
+            }
         }
-        if resume && !picture.independent {
-            return Ok(false);
-        }
-        // The window and application checks may wait on the worker. A
-        // grant or the connection can be lost before those checks finish.
+        // The window and application checks may wait on the worker. Release the
+        // coordinator mutex across that blocking check, then strictly revalidate
+        // grants, routes, and attachment authority on lock reentry.
         check_source()?;
+        let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
         host.check_live_grant()?;
         host.reap_connections()?;
+        check_reacquired(&mut host)?;
         let ws = host.workstation().ok_or_else(stale)?;
         ws.validate_presentation_frame(&self.attachment, &captured.frame)
             .map_err(CoordinatorError::Policy)?;

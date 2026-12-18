@@ -15,6 +15,7 @@ use butterpollo_session::workstation::{
         bridge::AccessUnit,
         feed::{Feed, WindowSource, video},
     },
+    provider::{CoordinatorPhase, clipboard},
     supervisor::{SupervisedDesktop, VideoLauncher},
     transfer::service,
 };
@@ -26,6 +27,13 @@ use std::{
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
+
+const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_CONTROL_BURST: usize = 16;
+const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// Cumulative wall-clock budget for writing all `RWVD` records of one picture
+/// so a slow/stalled peer cannot renew a fresh 15 s socket timeout per fragment.
+const VIDEO_PICTURE_SEND_BUDGET: Duration = Duration::from_secs(2);
 
 pub(super) type Stream = StreamOwned<ServerConnection, TcpStream>;
 
@@ -168,11 +176,11 @@ where
         .name("work-browser-video".into())
         .spawn(move || {
             while services.browser_pending(&owner) {
-                let Ok(mut live) = coordinator.lock() else {
-                    break;
-                };
                 let current = services.presentation();
                 if current != presentation {
+                    let Ok(mut live) = coordinator.lock() else {
+                        break;
+                    };
                     let Some(app) = services
                         .windows(&owner, &owner)
                         .ok()
@@ -203,11 +211,11 @@ where
                     }
                     presentation = current;
                 }
-                let mut key = false;
-                match feed.advance(&mut *live, u32::MAX) {
+                match feed.advance_unlocked(&*coordinator, u32::MAX) {
                     Ok(true) => {
+                        let mut key = false;
                         if feed
-                            .deliver(&mut *live, &mut receiver, |member, _, unit| {
+                            .deliver_unlocked(&*coordinator, &mut receiver, |member, _, unit| {
                                 key = services.browser_video(member, active_id, unit);
                                 true
                             })
@@ -215,14 +223,13 @@ where
                         {
                             break;
                         }
+                        if key {
+                            feed.request_keyframe();
+                        }
                     }
                     Ok(false) => {}
                     Err(_) => break,
                 }
-                if key {
-                    feed.request_keyframe();
-                }
-                drop(live);
                 std::thread::sleep(Duration::from_millis(4));
             }
             if services.browser_pending(&owner) {
@@ -250,15 +257,18 @@ struct Viewer {
 impl Viewer {
     fn poll<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
         &mut self,
-        live: &mut Live<D>,
+        live: &std::sync::Mutex<Live<D>>,
         feeds: &mut [Feed<S>],
         senders: &mut Vec<video::Sender>,
     ) -> Result<(), Error> {
-        if !live
-            .workstation()
-            .is_some_and(|s| s.validate_attachment(&self.member).is_ok())
         {
-            return Err(Error::Denied);
+            let guard = live.lock().map_err(|_| Error::Unavailable)?;
+            if !guard
+                .workstation()
+                .is_some_and(|s| s.validate_attachment(&self.member).is_ok())
+            {
+                return Err(Error::Denied);
+            }
         }
         if senders.is_empty() && self.first.elapsed() > Duration::from_secs(10) {
             return Err(Error::Stale);
@@ -273,7 +283,7 @@ impl Viewer {
         *senders = self
             .socket
             .respond(|tls, r, send| {
-                video::subscribe_tls(live, &self.member, tls, r, &mut tracks, send)
+                video::subscribe_tls_unlocked(live, &self.member, tls, r, &mut tracks, send)
             })
             .map_err(|_| Error::Denied)?;
         Ok(())
@@ -359,34 +369,196 @@ pub(super) fn test_connection<D: ChildDesktop>(
     member: Attachment,
     socket: ServerTransport,
 ) {
-    use butterpollo_session::workstation::{presentation::feed::Output, provider::ProviderError};
-    struct NoWindow;
-    impl WindowSource for NoWindow {
+    use butterpollo_session::workstation::{
+        game::audio,
+        presentation::{
+            Surface,
+            feed::{
+                InputTarget, Output, StreamFormat, TargetObservation, TargetPin, input,
+                video::Topology,
+            },
+        },
+        provider::ProviderError,
+    };
+    struct BoxedWindow(Box<dyn WindowSource<Image = (), Encoded = AccessUnit> + Send>);
+    impl WindowSource for BoxedWindow {
         type Image = ();
         type Encoded = AccessUnit;
+        fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
+            self.0.stream_format()
+        }
+        fn workspace_displays(&mut self) -> Result<Topology, ProviderError> {
+            self.0.workspace_displays()
+        }
         fn recheck(&mut self) -> Result<(), ProviderError> {
-            Err(ProviderError::Unavailable)
+            self.0.recheck()
+        }
+        fn observe_target(
+            &mut self,
+            target: InputTarget,
+        ) -> Result<TargetObservation, ProviderError> {
+            self.0.observe_target(target)
+        }
+        fn pin_target(&mut self, target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
+            self.0.pin_target(target)
+        }
+        fn application_id(&self) -> Option<u64> {
+            self.0.application_id()
+        }
+        fn game_audio(
+            &mut self,
+            format: audio::Format,
+        ) -> Result<Option<audio::Packet>, ProviderError> {
+            self.0.game_audio(format)
+        }
+        fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
+            self.0.open_input()
         }
         fn acquire(&mut self) -> Result<Option<(Instant, ())>, ProviderError> {
-            Err(ProviderError::Unavailable)
+            self.0.acquire()
         }
-        fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<AccessUnit>, ProviderError> {
-            Err(ProviderError::Unavailable)
+        fn encode(
+            &mut self,
+            image: (),
+            request_key: bool,
+            bitrate_kbps: u32,
+        ) -> Result<Output<AccessUnit>, ProviderError> {
+            self.0.encode(image, request_key, bitrate_kbps)
         }
         fn poll(&mut self) -> Result<Output<AccessUnit>, ProviderError> {
-            Err(ProviderError::Unavailable)
+            self.0.poll()
         }
     }
-    let _ = serve::<D, NoWindow>(
-        engine,
-        h,
-        member,
-        socket,
-        |_, _| Err(Error::Unavailable),
-        mpsc::sync_channel(0).1,
-    );
+    let publisher = member.clone();
+    let open = |live: &mut Live<D>,
+                app: butterpollo_session::workstation::supervisor::Application| {
+        let Some(source) = engine.resources.services.test_window(app.id) else {
+            return Err(Error::Unavailable);
+        };
+        let format = source.stream_format().map_err(|_| Error::Unavailable)?;
+        let surface = Surface::open(live, &publisher, publisher.presentation)
+            .map_err(|_| Error::Unavailable)?;
+        let mut feed = Feed::paced(surface, BoxedWindow(source), format);
+        let approved = engine.resources.services.clone();
+        let owner = publisher.clone();
+        feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
+            .map_err(|_| Error::Denied)?;
+        Ok(feed)
+    };
+    let _ = serve::<D, BoxedWindow>(engine, h, member, socket, open, mpsc::sync_channel(0).1);
 }
 type Error = work_bind::Error;
+type StagedVideo = (Attachment, (u64, u64), Vec<Vec<u8>>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipboardEvent {
+    Bound,
+    Received,
+    Stopped,
+}
+
+/// Tracks per-link clipboard polling and queued interleaved copy state so a
+/// clipboard stop + rebind within one control burst never flushes a discarded
+/// copy on the replacement link.
+struct ClipboardLoopState<L = clipboard::Link> {
+    copy_pending: Option<L>,
+    last_clip_poll: Option<(L, Instant)>,
+    cached_destination: Option<clipboard::Revision>,
+}
+
+impl<L> Default for ClipboardLoopState<L> {
+    fn default() -> Self {
+        Self {
+            copy_pending: None,
+            last_clip_poll: None,
+            cached_destination: None,
+        }
+    }
+}
+
+impl<L: Copy + PartialEq> ClipboardLoopState<L> {
+    fn on_event(
+        &mut self,
+        event: Option<ClipboardEvent>,
+        current_link: Option<L>,
+        refreshed_destination: &mut bool,
+    ) {
+        if let Some(kind) = event {
+            self.cached_destination = None;
+            *refreshed_destination = false;
+            self.last_clip_poll = None;
+            if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
+                self.copy_pending = None;
+            }
+        }
+        self.sync_link(current_link);
+    }
+
+    fn sync_link(&mut self, current_link: Option<L>) {
+        if self.copy_pending.is_some() && self.copy_pending != current_link {
+            self.copy_pending = None;
+        }
+        if current_link.is_none() {
+            self.last_clip_poll = None;
+            self.cached_destination = None;
+        }
+    }
+
+    fn has_pending_copy(&self) -> bool {
+        self.copy_pending.is_some()
+    }
+
+    fn pending_for(&self, link: L) -> bool {
+        self.copy_pending == Some(link)
+    }
+}
+
+fn stage_video_packets_unlocked<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
+    feed: &mut Feed<S>,
+    live: &std::sync::Mutex<Live<D>>,
+    sender: &mut video::Sender,
+    ts: u32,
+) -> Result<Option<StagedVideo>, video::Error> {
+    let mut staged = None;
+    let ready = feed.deliver_video_unlocked(live, sender, ts, |owner, track, packets| {
+        staged = Some((owner.clone(), track, packets.to_vec()));
+        true
+    })?;
+    Ok(ready.then_some(staged).flatten())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_staged_video(
+    services: &dyn super::worker::Services,
+    still_authorized: impl Fn() -> bool,
+    expected: &Attachment,
+    owner: &Attachment,
+    track: (u64, u64),
+    packets: &[Vec<u8>],
+    deadline: Instant,
+    mut send_until: impl FnMut(&[u8], Instant) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if owner != expected {
+        return Err(Error::Denied);
+    }
+    let mut send_failed = false;
+    let emitted = services.emit(owner, track, packets, &mut |record| {
+        if !still_authorized() || Instant::now() >= deadline {
+            send_failed = true;
+            return false;
+        }
+        if send_until(record, deadline).is_ok() {
+            true
+        } else {
+            send_failed = true;
+            false
+        }
+    });
+    if send_failed || !emitted {
+        return Err(Error::Unavailable);
+    }
+    Ok(())
+}
 
 fn check_transfer<D: ChildDesktop>(
     live: &mut Live<D>,
@@ -439,110 +611,118 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
     let mut senders = Vec::<video::Sender>::new();
     let mut browser = None;
     let mut transfer = None;
-    let mut copy_pending = false;
+    let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
     let mut first = true;
     let mut check = Instant::now();
+    let mut next_feed = 0usize;
     while !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
         && !h.work_access.disconnect_pending()
     {
-        if first && start.elapsed() > Duration::from_secs(10) {
+        if first && start.elapsed() > FIRST_MESSAGE_TIMEOUT {
             return Err(Error::Stale);
         }
-        let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-        if !live
-            .workstation()
-            .is_some_and(|s| s.validate_attachment(&m).is_ok())
-        {
-            if let Some(member) = member.as_mut() {
-                keys.stop(member.transport(), CancelReason::Disconnected)?;
-            }
-            return Err(Error::Denied);
-        }
-        let (socket, clip, event) = if let Some(member) = member.as_mut() {
-            keys.poll(&mut live, &m, member.transport())?;
-            let clip = member.clipboard_link();
-            let destination = clip.and_then(|_| {
-                engine
-                    .resources
-                    .services
-                    .revision(live.owned_session()?)
-                    .ok()
-            });
-            let mut targets = senders.iter_mut().zip(&mut feeds).collect::<Vec<_>>();
-            let event = match live.serve_channels_windows(member, &mut targets, destination, false)
+        // Drain ready incoming TLS records before advancing video feeds so
+        // RWIP input and RWCL clipboard are never starved behind capture/encode.
+        let mut drained = false;
+        let mut refreshed_destination = false;
+        for _ in 0..MAX_CONTROL_BURST {
+            if h.stop.load(Ordering::Acquire)
+                || h.restart.load(Ordering::Acquire)
+                || h.work_access.disconnect_pending()
             {
-                Ok(event) => event,
-                Err(error) => {
-                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
-                    return Err(error);
+                break;
+            }
+            let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+            if !live
+                .workstation()
+                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+            {
+                if let Some(member) = member.as_mut() {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
                 }
-            };
-            if matches!(&event, Some(Event::Stopped(route)) if route.service() == Service::WebAuthn)
-            {
-                keys.peer_stopped();
+                return Err(Error::Denied);
             }
-            if let Some(route) = member.transport().route(Service::Playback).cloned() {
-                live.send_playback(member, &route)?;
-            }
-            let clip = member.clipboard_link();
-            if let Some(link) = clip
-                && let Some(route) = member.transport().route(Service::Clipboard).cloned()
-            {
-                if !copy_pending
-                    && let Some((revision, format)) =
-                        engine.resources.services.clipboard_change(&m, link)
-                {
-                    let available = if format
-                        == butterpollo_session::workstation::provider::clipboard::Format::Files
-                    {
-                        let policy = live.share_policy().map(|p| p.0);
-                        drop(live);
-                        let prepared = engine.resources.services.stage_clipboard(&m, revision);
-                        live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                        check_transfer(&mut live, &m, policy)?;
-                        prepared.and_then(|complete| complete()).is_ok()
-                    } else {
-                        true
-                    };
-                    if available && route.interleaved() {
-                        live.queue_clipboard(member, &route, revision, format)?;
-                        copy_pending = true;
-                    } else if available {
-                        live.send_clipboard(member, &route, revision, format)?;
+            let (socket, clip, event) = if let Some(member) = member.as_mut() {
+                keys.poll(&mut live, &m, member.transport())?;
+                let clip = member.clipboard_link();
+                let destination = match clip {
+                    None => {
+                        clip_state.sync_link(None);
+                        None
                     }
+                    Some(link) => {
+                        clip_state.sync_link(Some(link));
+                        if !refreshed_destination
+                            || clip_state.cached_destination.is_none()
+                            || clip_state
+                                .last_clip_poll
+                                .is_none_or(|(prev, _)| prev != link)
+                            || member.transport().receive_deadline().is_some()
+                        {
+                            clip_state.cached_destination = live
+                                .owned_session()
+                                .and_then(|s| engine.resources.services.revision(s).ok());
+                            refreshed_destination = true;
+                        }
+                        clip_state.cached_destination
+                    }
+                };
+                let mut targets = senders.iter_mut().zip(&mut feeds).collect::<Vec<_>>();
+                let event =
+                    match live.serve_channels_windows(member, &mut targets, destination, false) {
+                        Ok(event) => event,
+                        Err(error) => {
+                            let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                            return Err(error);
+                        }
+                    };
+                if matches!(
+                    &event,
+                    Some(Event::Stopped(route)) if route.service() == Service::WebAuthn
+                ) {
+                    keys.peer_stopped();
                 }
-                if copy_pending {
-                    copy_pending = !live.flush_clipboard(member, &route)?;
-                }
+                let clip = member.clipboard_link();
+                let clip_event = match event.as_ref() {
+                    Some(Event::Bound(route)) if route.service() == Service::Clipboard => {
+                        Some(ClipboardEvent::Bound)
+                    }
+                    Some(Event::Received(route)) if route.service() == Service::Clipboard => {
+                        Some(ClipboardEvent::Received)
+                    }
+                    Some(Event::Stopped(route)) if route.service() == Service::Clipboard => {
+                        Some(ClipboardEvent::Stopped)
+                    }
+                    _ => None,
+                };
+                clip_state.on_event(clip_event, clip, &mut refreshed_destination);
+                (member.transport(), clip, event)
             } else {
-                copy_pending = false;
-            }
-            (member.transport(), clip, event)
-        } else {
-            let socket = viewer.as_mut().ok_or(Error::Stale)?;
-            if check.elapsed() >= Duration::from_millis(500) {
-                live.recheck_isolation().map_err(|_| Error::Denied)?;
-                check = Instant::now();
-            }
-            (socket, None, None)
-        };
-        let event = if m.role == Role::Viewer {
-            socket.receive_if_ready()?.map(Event::Other)
-        } else {
-            event
-        };
-        let idle = event.is_none();
-        if let Some(event) = event {
+                let socket = viewer.as_mut().ok_or(Error::Stale)?;
+                if check.elapsed() >= Duration::from_millis(500) {
+                    live.recheck_isolation().map_err(|_| Error::Denied)?;
+                    check = Instant::now();
+                }
+                let event = socket.receive_if_ready()?.map(Event::Other);
+                (socket, None, event)
+            };
+            let Some(event) = event else {
+                break;
+            };
+            drained = true;
             first = false;
             engine.activity(&m);
+            let mut stop_burst = false;
             if let Event::Other(bytes) = event {
                 match (bytes.get(..4), bytes.get(5)) {
                     (Some(b"RWBN"), Some(10)) if m.role == Role::Control => {
-                        keys.bind(engine, &mut live, &m, socket)?
+                        keys.bind(engine, &mut live, &m, socket)?;
+                        stop_burst = true;
                     }
                     (Some(b"RWWA"), _) if m.role == Role::Control => {
-                        keys.receive(&mut live, &m, socket, &bytes)?
+                        keys.receive(&mut live, &m, socket, &bytes)?;
+                        stop_burst = true;
                     }
                     (Some(b"RWBN"), Some(5 | 6)) => {
                         // A layout revision may follow a launch, close or transfer.
@@ -580,12 +760,22 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                                 p.apps.clone_from(&ids);
                             }
                         }
+                        drop(live);
                         let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
                         senders = socket
                             .respond(|tls, r, send| {
-                                video::subscribe_tls(&mut *live, &m, tls, r, &mut tracks, send)
+                                video::subscribe_tls_unlocked(
+                                    &*engine.live,
+                                    &m,
+                                    tls,
+                                    r,
+                                    &mut tracks,
+                                    send,
+                                )
                             })
                             .map_err(|_| Error::Denied)?;
+                        next_feed = 0;
+                        break;
                     }
                     (Some(b"RWBN"), Some(7 | 8 | 11)) if m.role == Role::Control => {
                         if transfer.is_some() {
@@ -643,6 +833,7 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                         if download {
                             send_chunk(&mut live, &m, socket, link)?
                         }
+                        stop_burst = true;
                     }
                     (Some(b"RWFT"), _) if m.role == Role::Control => {
                         let (link, download) = transfer.ok_or(Error::Denied)?;
@@ -677,6 +868,7 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                                 }
                                 transfer = None;
                                 socket.send(&confirmation)?;
+                                stop_burst = true;
                             }
                             _ => return Err(Error::Invalid),
                         }
@@ -684,65 +876,393 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                     _ => return Err(Error::Denied),
                 }
             }
+            drop(live);
+            if stop_burst {
+                break;
+            }
+        }
+        if h.stop.load(Ordering::Acquire)
+            || h.restart.load(Ordering::Acquire)
+            || h.work_access.disconnect_pending()
+        {
+            break;
+        }
+        // Pump playback, throttled clipboard change checks, and viewer joins
+        // while releasing the live lock before per-feed video advance.
+        {
+            let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+            if !live
+                .workstation()
+                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+            {
+                if let Some(member) = member.as_mut() {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                }
+                return Err(Error::Denied);
+            }
+            if let Some(member) = member.as_mut() {
+                if let Some(route) = member.transport().route(Service::Playback).cloned() {
+                    live.send_playback(member, &route)?;
+                }
+                let clip = member.clipboard_link();
+                clip_state.sync_link(clip);
+                if let Some(link) = clip
+                    && let Some(route) = member.transport().route(Service::Clipboard).cloned()
+                {
+                    let poll_due = clip_state.last_clip_poll.is_none_or(|(prev, at)| {
+                        prev != link || at.elapsed() >= CLIPBOARD_POLL_INTERVAL
+                    });
+                    if !clip_state.has_pending_copy() && poll_due {
+                        clip_state.last_clip_poll = Some((link, Instant::now()));
+                        if let Some((revision, format)) =
+                            engine.resources.services.clipboard_change(&m, link)
+                        {
+                            clip_state.cached_destination = Some(revision);
+                            let available = if format == clipboard::Format::Files {
+                                let policy = live.share_policy().map(|p| p.0);
+                                drop(live);
+                                let prepared =
+                                    engine.resources.services.stage_clipboard(&m, revision);
+                                live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                check_transfer(&mut live, &m, policy)?;
+                                prepared.and_then(|complete| complete()).is_ok()
+                            } else {
+                                true
+                            };
+                            if available && member.clipboard_link() == Some(link) {
+                                if route.interleaved() {
+                                    live.queue_clipboard(member, &route, revision, format)?;
+                                    clip_state.copy_pending = Some(link);
+                                } else {
+                                    live.send_clipboard(member, &route, revision, format)?;
+                                }
+                            }
+                        }
+                    }
+                    if clip_state.pending_for(link) && live.flush_clipboard(member, &route)? {
+                        clip_state.copy_pending = None;
+                    }
+                } else {
+                    clip_state.sync_link(None);
+                }
+            }
         }
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
-        audience
-            .retain_mut(|(viewer, outputs)| viewer.poll(&mut live, &mut feeds, outputs).is_ok());
-        for (i, (feed, sender)) in feeds.iter_mut().zip(&mut senders).enumerate() {
+        audience.retain_mut(|(viewer, outputs)| {
+            viewer.poll(&*engine.live, &mut feeds, outputs).is_ok()
+        });
+        let mut video_work = false;
+        let count = feeds.len().min(senders.len());
+        for _ in 0..count {
+            if h.stop.load(Ordering::Acquire)
+                || h.restart.load(Ordering::Acquire)
+                || h.work_access.disconnect_pending()
+                || feeds.is_empty()
+                || senders.is_empty()
+            {
+                break;
+            }
+            let len = feeds.len().min(senders.len());
+            let i = next_feed % len;
             let services = &engine.resources.services;
+            let mut feed_failed = false;
+
             if i == 0 && m.role == Role::Control {
                 if !services.browser_pending(&m) {
                     browser = None;
                 } else if browser.is_none() {
-                    browser = Some(
-                        feed.subscribe(&mut *live, &m)
-                            .map_err(|_| Error::Unavailable)?,
-                    );
-                }
-            }
-            if feed
-                .advance(&mut *live, u32::MAX)
-                .map_err(|_| Error::Unavailable)?
-            {
-                if i == 0
-                    && let Some(receiver) = browser.as_mut()
-                {
-                    let mut key = false;
-                    feed.deliver(&mut *live, receiver, |owner, _, unit| {
-                        key = services.browser_video(owner, ids[i], unit);
-                        true
-                    })
-                    .map_err(|_| Error::Unavailable)?;
-                    if key {
-                        feed.request_keyframe();
+                    let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                    if !live
+                        .workstation()
+                        .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                    {
+                        if let Some(member) = member.as_mut() {
+                            keys.stop(member.transport(), CancelReason::Disconnected)?;
+                        }
+                        return Err(Error::Denied);
+                    }
+                    match feeds[i].subscribe(&mut *live, &m) {
+                        Ok(sub) => browser = Some(sub),
+                        Err(_) => feed_failed = true,
                     }
                 }
-                let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
-                audience.retain_mut(|(viewer, outputs)| {
-                    let Some(output) = outputs.get_mut(i) else {
-                        return outputs.is_empty();
-                    };
-                    feed.deliver_video(&mut *live, output, ts, |owner, track, packets| {
-                        services.emit(owner, track, packets, &mut |record| {
-                            owner == &viewer.member && viewer.socket.send(record).is_ok()
-                        })
-                    })
-                    .is_ok()
-                });
-                feed.deliver_video(&mut *live, sender, ts, |owner, track, packets| {
-                    engine
-                        .resources
-                        .services
-                        .emit(owner, track, packets, &mut |record| {
-                            owner == &m && socket.send(record).is_ok()
-                        })
-                })
-                .map_err(|_| Error::Unavailable)?;
+            }
+
+            let advanced = if feed_failed {
+                Err(())
+            } else {
+                // Release `engine.live` across blocking capture/encode work on
+                // the window source and strictly revalidate on every lock reentry.
+                feeds[i]
+                    .advance_unlocked(&*engine.live, u32::MAX)
+                    .map_err(|_| ())
+            };
+
+            match advanced {
+                Ok(false) => {
+                    next_feed = (i + 1) % len;
+                    continue;
+                }
+                Ok(true) => {
+                    if i == 0 && browser.is_some() {
+                        {
+                            let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                            if !live
+                                .workstation()
+                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            {
+                                if let Some(member) = member.as_mut() {
+                                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                                }
+                                return Err(Error::Denied);
+                            }
+                        }
+                        if let Some(receiver) = browser.as_mut() {
+                            let mut key = false;
+                            if feeds[i]
+                                .deliver_unlocked(&*engine.live, receiver, |owner, _, unit| {
+                                    key = services.browser_video(owner, ids[i], unit);
+                                    true
+                                })
+                                .is_err()
+                            {
+                                feed_failed = true;
+                            } else if key {
+                                feeds[i].request_keyframe();
+                            }
+                        }
+                    }
+
+                    if !feed_failed {
+                        let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
+
+                        // Stage each viewer's encrypted packets without holding
+                        // `engine.live` across packetization or blocking worker
+                        // recheck, then revalidate exact viewer attachment
+                        // authority before every packet written to the socket.
+                        let mut idx = 0;
+                        while idx < audience.len() {
+                            let has_track = audience[idx].1.get(i).is_some();
+                            if !has_track {
+                                if audience[idx].1.is_empty() {
+                                    idx += 1;
+                                } else {
+                                    audience.remove(idx);
+                                }
+                                continue;
+                            }
+                            {
+                                let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                if !live
+                                    .workstation()
+                                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                                {
+                                    if let Some(member) = member.as_mut() {
+                                        keys.stop(member.transport(), CancelReason::Disconnected)?;
+                                    }
+                                    return Err(Error::Denied);
+                                }
+                            }
+                            let staged = {
+                                let (_, outputs) = &mut audience[idx];
+                                stage_video_packets_unlocked(
+                                    &mut feeds[i],
+                                    &*engine.live,
+                                    &mut outputs[i],
+                                    ts,
+                                )
+                            };
+                            match staged {
+                                Ok(Some((owner, track, packets))) => {
+                                    let (viewer, _) = &mut audience[idx];
+                                    let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
+                                    let viewer_member = &viewer.member;
+                                    let still_authorized = || {
+                                        if h.stop.load(Ordering::Acquire)
+                                            || h.restart.load(Ordering::Acquire)
+                                            || h.work_access.disconnect_pending()
+                                        {
+                                            return false;
+                                        }
+                                        engine.live.lock().is_ok_and(|live| {
+                                            live.workstation()
+                                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                                                && live.allows_video_packet(viewer_member, track)
+                                        })
+                                    };
+                                    if deliver_staged_video(
+                                        services.as_ref(),
+                                        still_authorized,
+                                        viewer_member,
+                                        &owner,
+                                        track,
+                                        &packets,
+                                        deadline,
+                                        |record, limit| viewer.socket.send_until(record, limit),
+                                    )
+                                    .is_ok()
+                                    {
+                                        idx += 1;
+                                    } else {
+                                        audience.remove(idx);
+                                    }
+                                }
+                                Ok(None) => {
+                                    idx += 1;
+                                }
+                                Err(_) => {
+                                    let live =
+                                        engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                    if !live
+                                        .workstation()
+                                        .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                                    {
+                                        if let Some(member) = member.as_mut() {
+                                            keys.stop(
+                                                member.transport(),
+                                                CancelReason::Disconnected,
+                                            )?;
+                                        }
+                                        return Err(Error::Denied);
+                                    }
+                                    audience.remove(idx);
+                                }
+                            }
+                        }
+
+                        // Stage controller/main viewer packets without holding
+                        // `engine.live` across packetization or blocking worker
+                        // recheck, then revalidate exact attachment authority
+                        // before every packet written to the socket.
+                        {
+                            let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                            if !live
+                                .workstation()
+                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            {
+                                if let Some(member) = member.as_mut() {
+                                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                                }
+                                return Err(Error::Denied);
+                            }
+                        }
+                        let main_staged = stage_video_packets_unlocked(
+                            &mut feeds[i],
+                            &*engine.live,
+                            &mut senders[i],
+                            ts,
+                        );
+                        match main_staged {
+                            Ok(Some((owner, track, packets))) => {
+                                let socket = if let Some(member) = member.as_mut() {
+                                    member.transport()
+                                } else {
+                                    viewer.as_mut().ok_or(Error::Stale)?
+                                };
+                                let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
+                                let still_authorized = || {
+                                    if h.stop.load(Ordering::Acquire)
+                                        || h.restart.load(Ordering::Acquire)
+                                        || h.work_access.disconnect_pending()
+                                    {
+                                        return false;
+                                    }
+                                    engine
+                                        .live
+                                        .lock()
+                                        .is_ok_and(|live| live.allows_video_packet(&m, track))
+                                };
+                                if let Err(error) = deliver_staged_video(
+                                    services.as_ref(),
+                                    still_authorized,
+                                    &m,
+                                    &owner,
+                                    track,
+                                    &packets,
+                                    deadline,
+                                    |record, limit| socket.send_until(record, limit),
+                                ) {
+                                    if let Some(member) = member.as_mut() {
+                                        let _ = keys
+                                            .stop(member.transport(), CancelReason::Disconnected);
+                                    }
+                                    return Err(error);
+                                }
+                                video_work = true;
+                                next_feed = (i + 1) % len;
+                                // Yield after delivering one picture so queued RWIP/RWCL
+                                // records and concurrent HTTP requests run immediately.
+                                break;
+                            }
+                            Ok(None) => {
+                                video_work = true;
+                                next_feed = (i + 1) % len;
+                                break;
+                            }
+                            Err(_) => {
+                                let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                if !live
+                                    .workstation()
+                                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                                {
+                                    if let Some(member) = member.as_mut() {
+                                        keys.stop(member.transport(), CancelReason::Disconnected)?;
+                                    }
+                                    return Err(Error::Denied);
+                                }
+                                feed_failed = true;
+                            }
+                        }
+                    }
+                }
+                Err(()) => {
+                    feed_failed = true;
+                }
+            }
+
+            if feed_failed {
+                // Only terminate mTLS on verified loss of session isolation or
+                // attachment; a single-window capture error retires only that
+                // track while keeping RWIP/RWCL and healthy sibling tracks up.
+                let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                let session_healthy = live.phase() == CoordinatorPhase::Active
+                    && live.recheck_isolation().is_ok()
+                    && live
+                        .workstation()
+                        .is_some_and(|s| s.validate_attachment(&m).is_ok());
+                if !session_healthy {
+                    if let Some(member) = member.as_mut() {
+                        let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                    }
+                    return Err(Error::Unavailable);
+                }
+                feeds.remove(i).retire();
+                senders.remove(i);
+                ids.remove(i);
+                if i == 0 {
+                    browser = None;
+                }
+                for (_, outputs) in &mut audience {
+                    if i < outputs.len() {
+                        outputs.remove(i);
+                    }
+                }
+                if let Some(p) = engine
+                    .publisher
+                    .lock()
+                    .map_err(|_| Error::Unavailable)?
+                    .as_mut()
+                    && p.owner == m
+                {
+                    p.apps.clone_from(&ids);
+                }
+                next_feed = if feeds.is_empty() { 0 } else { i % feeds.len() };
+                video_work = true;
+                break;
             }
         }
-        drop(live);
-        if idle {
-            std::thread::sleep(Duration::from_millis(3))
+        if !drained && !video_work && !clip_state.has_pending_copy() {
+            std::thread::sleep(Duration::from_millis(3));
         }
     }
     if let Some(member) = member.as_mut() {
@@ -838,4 +1358,287 @@ fn try_binding(
     ));
     client.close();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workstation::{
+        recovery::{Mutation, Outcome, Recovery},
+        worker::{self, Action, Inventory, Services},
+    };
+    use butterpollo_session::workstation::{
+        AccessPath, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, IsolationEvidence,
+        LockPolicy, MediaBoundary, Permissions, PresentationId, SessionEvidence, SessionIdentity,
+        Workstation,
+        provider::{ProviderFrame, ProviderSession},
+    };
+    use std::sync::atomic::AtomicBool;
+
+    struct EmitStub;
+
+    impl Recovery for EmitStub {
+        fn restore_if_owned(&self, _: &Mutation) -> anyhow::Result<Outcome> {
+            Ok(Outcome::AlreadyReleased)
+        }
+    }
+
+    impl Services for EmitStub {
+        fn interrupt(&self) {}
+        fn approved(&self) -> Option<butterpollo_session::workstation::catalog::Approved> {
+            Some(Default::default())
+        }
+        fn observe(&self, _: &ProviderSession) -> worker::Result<IsolationEvidence> {
+            unreachable!()
+        }
+        fn first_frame(
+            &self,
+            _: &ProviderSession,
+            _: PresentationId,
+        ) -> worker::Result<ProviderFrame> {
+            unreachable!()
+        }
+        fn effects(&self, _: u64, _: Effects) -> worker::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self, _: u64) -> worker::Result<()> {
+            Ok(())
+        }
+        fn inventory(&self, _: &ProviderSession) -> worker::Result<Inventory> {
+            Ok(Inventory::default())
+        }
+        fn plan(&self, _: u64, _: &Action) -> worker::Result<Vec<Mutation>> {
+            Ok(vec![])
+        }
+        fn execute(
+            &self,
+            _: &ProviderSession,
+            _: &Action,
+            _: &dyn Fn() -> bool,
+        ) -> worker::Result<()> {
+            Ok(())
+        }
+        fn emit(
+            &self,
+            m: &Attachment,
+            track: (u64, u64),
+            packets: &[Vec<u8>],
+            send: &mut dyn FnMut(&[u8]) -> bool,
+        ) -> bool {
+            if packets.is_empty() {
+                return false;
+            }
+            for packet in packets {
+                let Ok(record) = work_bind::video_record(m.generation, track, packet) else {
+                    return false;
+                };
+                if !send(&record) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    fn test_attachment() -> Attachment {
+        let pres = PresentationId::new();
+        let mut ws = Workstation::start(
+            IsolationEvidence {
+                sample: 1,
+                session: SessionEvidence {
+                    target: SessionIdentity {
+                        provider: "test".into(),
+                        session_id: 2,
+                        account: "test".into(),
+                        logon_id: 3,
+                        desktop: "default".into(),
+                        worker_pid: 4,
+                        worker_created: 5,
+                    },
+                    console_session_id: 1,
+                    console_account: "test".into(),
+                    target_active: true,
+                    console_active: true,
+                },
+                media: MediaBoundary {
+                    display_lease: 1,
+                    audio_lease: 2,
+                    display_bound: true,
+                    audio_bound: true,
+                },
+                input: InputBoundary {
+                    desktop_lease: 3,
+                    targets_worker: true,
+                    console_isolated: true,
+                    supported: true,
+                },
+                clipboard: ClipboardBoundary {
+                    clipboard_lease: 4,
+                    isolated: true,
+                },
+                device: DeviceBoundary {
+                    device_lease: 5,
+                    isolated: true,
+                },
+            }
+            .verify()
+            .unwrap(),
+            LockPolicy::DisconnectOnLock,
+        );
+        ws.grant(
+            "dev-listener",
+            Permissions {
+                viewer: Some(pres),
+                control: true,
+                ..Default::default()
+            },
+        );
+        ws.admit("dev-listener", Role::Control, AccessPath::Lan, pres)
+            .unwrap()
+    }
+
+    #[test]
+    fn clipboard_stop_and_rebind_in_one_burst_clears_copy_pending() {
+        let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+        let mut refreshed = true;
+        state.copy_pending = Some(1);
+        state.cached_destination = clipboard::Revision::new(5);
+        state.last_clip_poll = Some((1, Instant::now()));
+
+        // Control burst step 1: peer stops Clipboard link 1 -> pending copy is cleared.
+        state.on_event(Some(ClipboardEvent::Stopped), None, &mut refreshed);
+        assert!(!state.has_pending_copy());
+        assert!(!refreshed);
+        assert!(state.cached_destination.is_none());
+        assert!(state.last_clip_poll.is_none());
+
+        // Control burst step 2: peer immediately rebinds Clipboard link 2 in the same burst.
+        state.on_event(Some(ClipboardEvent::Bound), Some(2), &mut refreshed);
+        assert!(!state.has_pending_copy());
+        assert!(!state.pending_for(2));
+
+        // Even if copy_pending was still pointing at link 1 when link changed directly to link 2,
+        // sync_link / Bound clears it so flush_clipboard is never invoked for link 2.
+        state.copy_pending = Some(1);
+        state.on_event(Some(ClipboardEvent::Bound), Some(2), &mut refreshed);
+        assert!(!state.has_pending_copy());
+        assert!(!state.pending_for(2));
+
+        state.copy_pending = Some(1);
+        state.sync_link(Some(2));
+        assert!(!state.has_pending_copy());
+        assert!(!state.pending_for(2));
+
+        // Non-clipboard event on the same link preserves pending copy.
+        state.copy_pending = Some(2);
+        state.on_event(None, Some(2), &mut refreshed);
+        assert!(state.pending_for(2));
+    }
+
+    #[test]
+    fn deliver_staged_video_propagates_transport_write_failure_as_unavailable() {
+        let owner = test_attachment();
+        let packets = vec![vec![1u8; 64], vec![2u8; 64], vec![3u8; 64]];
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut attempts = 0usize;
+
+        let result = deliver_staged_video(
+            &EmitStub,
+            || true,
+            &owner,
+            &owner,
+            (10, 20),
+            &packets,
+            deadline,
+            |_record, limit| {
+                assert_eq!(limit, deadline);
+                attempts += 1;
+                if attempts == 2 {
+                    Err(Error::Unavailable)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(result, Err(Error::Unavailable));
+        assert_eq!(
+            attempts, 2,
+            "write failure must abort immediately without attempting later packets"
+        );
+    }
+
+    #[test]
+    fn deliver_staged_video_aborts_when_cumulative_budget_expires_or_host_stops() {
+        let owner = test_attachment();
+        let packets = vec![vec![1u8; 64], vec![2u8; 64], vec![3u8; 64]];
+
+        // 1. Expired cumulative deadline fails closed without sending any record.
+        let expired = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap_or_else(Instant::now);
+        let mut sent = 0usize;
+        let result = deliver_staged_video(
+            &EmitStub,
+            || true,
+            &owner,
+            &owner,
+            (10, 20),
+            &packets,
+            expired,
+            |_, _| {
+                sent += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err(Error::Unavailable));
+        assert_eq!(sent, 0);
+
+        // 2. Host stop/disconnect mid-picture aborts remaining packets cleanly.
+        let running = AtomicBool::new(true);
+        let mut sent = 0usize;
+        let result = deliver_staged_video(
+            &EmitStub,
+            || running.load(Ordering::Acquire),
+            &owner,
+            &owner,
+            (10, 20),
+            &packets,
+            Instant::now() + Duration::from_secs(2),
+            |_, _| {
+                sent += 1;
+                running.store(false, Ordering::Release);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err(Error::Unavailable));
+        assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn deliver_staged_video_stops_remaining_packets_when_viewer_is_disconnected_mid_picture() {
+        let viewer = test_attachment();
+        let packets = vec![vec![1u8; 64], vec![2u8; 64], vec![3u8; 64]];
+        let viewer_attached = AtomicBool::new(true);
+        let mut sent = 0usize;
+        let result = deliver_staged_video(
+            &EmitStub,
+            || viewer_attached.load(Ordering::Acquire),
+            &viewer,
+            &viewer,
+            (10, 20),
+            &packets,
+            Instant::now() + Duration::from_secs(2),
+            |_, _| {
+                sent += 1;
+                // Simulate independent viewer disconnection after packet 1.
+                viewer_attached.store(false, Ordering::Release);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err(Error::Unavailable));
+        assert_eq!(
+            sent, 1,
+            "remaining packets must never reach an independently disconnected viewer"
+        );
+    }
 }

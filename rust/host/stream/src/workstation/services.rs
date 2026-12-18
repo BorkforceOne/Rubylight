@@ -162,6 +162,40 @@ fn unix_time(t: u64) -> Result<u64> {
         .filter(|n| *n > 0)
         .ok_or(Unavailable)
 }
+fn warn_file_error(op: &'static str, error: &anyhow::Error) {
+    let mut user_folder = "none";
+    let mut io_kind = None;
+    let mut os_code = None;
+    for cause in error.chain() {
+        if let Some(uf) = cause.downcast_ref::<butterpollo_win_io::user_folder::UserFolderError>() {
+            user_folder = match uf {
+                butterpollo_win_io::user_folder::UserFolderError::NoConsoleUser => {
+                    "no_console_user"
+                }
+                butterpollo_win_io::user_folder::UserFolderError::IdentityChanged => {
+                    "identity_changed"
+                }
+                butterpollo_win_io::user_folder::UserFolderError::NoUserShell => "no_user_shell",
+                butterpollo_win_io::user_folder::UserFolderError::InvalidName(_) => "invalid_name",
+                butterpollo_win_io::user_folder::UserFolderError::NotPlainFile => "not_plain_file",
+                butterpollo_win_io::user_folder::UserFolderError::OutsideFolder => "outside_folder",
+                butterpollo_win_io::user_folder::UserFolderError::Io(_) => "io",
+            };
+        }
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            io_kind = Some(io.kind());
+            os_code = io.raw_os_error();
+        }
+    }
+    tracing::warn!(
+        op,
+        user_folder,
+        io_kind = ?io_kind,
+        os_code = ?os_code,
+        "Work file operation unavailable"
+    );
+}
+
 fn live(h: &Shared) -> bool {
     !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
@@ -212,6 +246,12 @@ impl WindowsServices {
             .filter(|o| o.controller == Some(m.id))
             .map(|o| o.session.clone())
             .ok_or(Unavailable)
+    }
+    fn expected_user(
+        &self,
+        s: &ProviderSession,
+    ) -> Result<butterpollo_win_io::user_folder::ExpectedUser> {
+        self.worker.console_user(s).ok_or(Unavailable)
     }
     fn active(&self) -> bool {
         self.host.upgrade().is_some_and(|h| live(&h))
@@ -327,16 +367,21 @@ impl Recovery for WindowsServices {
         Ok(Outcome::AlreadyReleased)
     }
 }
+fn windows_capabilities(desktop_presentation: bool) -> wire::WorkstationCapabilities {
+    wire::WorkstationCapabilities {
+        wheel_input: true,
+        pen_input: true,
+        multi_app: true,
+        desktop_presentation,
+        clipboard_image: true,
+        files_download: true,
+        ..Default::default()
+    }
+}
+
 impl Services for WindowsServices {
     fn capabilities(&self) -> wire::WorkstationCapabilities {
-        wire::WorkstationCapabilities {
-            wheel_input: true,
-            multi_app: true,
-            desktop_presentation: self.desktop_verified.load(Ordering::Acquire),
-            clipboard_image: true,
-            files_download: true,
-            ..Default::default()
-        }
+        windows_capabilities(self.desktop_verified.load(Ordering::Acquire))
     }
     fn playback_available(&self) -> bool {
         self.playback
@@ -875,7 +920,12 @@ impl Services for WindowsServices {
         send: &mut dyn FnMut(&[u8]) -> bool,
     ) -> bool {
         let epoch = self.epoch.load(Ordering::Acquire);
-        if packets.is_empty() || !self.valid(m) {
+        let attachment_valid = || {
+            self.epoch.load(Ordering::Acquire) == epoch
+                && self.valid(m)
+                && (m.role != Role::Control || self.controller_session(m).is_ok())
+        };
+        if packets.is_empty() || !attachment_valid() {
             return false;
         }
         let mut bytes = 0;
@@ -884,7 +934,7 @@ impl Services for WindowsServices {
             else {
                 return false;
             };
-            if self.epoch.load(Ordering::Acquire) != epoch || !self.active() || !send(&record) {
+            if !attachment_valid() || !send(&record) {
                 return false;
             }
             bytes += packet.len() as u64;
@@ -989,7 +1039,8 @@ impl Services for WindowsServices {
         }
     }
     fn stage_stat(&self, m: &Attachment, share: u64, entry: u64) -> Result<Option<PinnedSource>> {
-        self.controller_session(m)?;
+        let session = self.controller_session(m)?;
+        let expected = self.expected_user(&session)?;
         let (_, policy) = self.provisioned().ok_or(Unavailable)?;
         let selected = self
             .uploads
@@ -1005,9 +1056,12 @@ impl Services for WindowsServices {
             .iter()
             .find(|f| f.id == share)
             .ok_or(Unavailable)?;
-        files::source(root, &relative, entry, version)
+        files::source(root, &relative, entry, version, &expected)
             .map(Some)
-            .map_err(|_| Unavailable)
+            .map_err(|error| {
+                warn_file_error("stage_stat", &error);
+                Unavailable
+            })
     }
     fn stage_clipboard<'a>(
         &'a self,
@@ -1015,6 +1069,7 @@ impl Services for WindowsServices {
         revision: clipboard::Revision,
     ) -> Result<FileCompletion<'a>> {
         let session = self.controller_session(m)?;
+        let expected = self.expected_user(&session)?;
         let h = self.host.upgrade().ok_or(Unavailable)?;
         let grant = credential(&h, m).ok_or(Unavailable)?;
         let rights =
@@ -1035,7 +1090,8 @@ impl Services for WindowsServices {
             return Err(Unavailable);
         };
         let paths = data.into_paths().map_err(|_| Unavailable)?;
-        let offer = files::Uploads::outbound(paths, &policy, &allowed).map_err(|_| Unavailable)?;
+        let offer = files::Uploads::outbound(paths, &policy, &expected, &allowed)
+            .map_err(|_| Unavailable)?;
         Ok(Box::new(move || {
             require(
                 allowed()
@@ -1054,13 +1110,17 @@ impl Services for WindowsServices {
         revision: u64,
         allowed: &dyn Fn() -> bool,
     ) -> Result<wire::FilesReply> {
-        self.controller_session(m)?;
+        let session = self.controller_session(m)?;
+        let expected = self.expected_user(&session)?;
         let policy = self.provisioned().ok_or(Unavailable)?;
         self.uploads
             .lock()
             .map_err(|_| Unavailable)?
-            .browse(m, req, revision, &policy, pin, allowed)
-            .map_err(|_| Unavailable)
+            .browse(m, req, revision, &policy, pin, &expected, allowed)
+            .map_err(|error| {
+                warn_file_error("browse", &error);
+                Unavailable
+            })
     }
     fn file(
         &self,
@@ -1073,10 +1133,12 @@ impl Services for WindowsServices {
         if !self.valid(m) || m.role != Role::Control {
             return None;
         }
+        let session = self.controller_session(m).ok()?;
+        let expected = self.expected_user(&session).ok()?;
         self.uploads
             .lock()
             .ok()?
-            .prepare(&h, m, offer, kind, download)
+            .prepare(&h, m, offer, kind, download, &expected)
     }
     fn file_bound(&self, m: &Attachment, link: service::Link) {
         if let Ok(mut uploads) = self.uploads.lock() {
@@ -1118,7 +1180,10 @@ impl Services for WindowsServices {
             .map_err(|_| Unavailable)?
             .take_destination(m, link)
             .map_err(|_| Unavailable)?;
-        let staged = output.stage(file, &allowed).map_err(|_| Unavailable)?;
+        let staged = output.stage(file, &allowed).map_err(|error| {
+            warn_file_error("stage_upload", &error);
+            Unavailable
+        })?;
         Ok(Box::new(move || {
             require(allowed() && self.controller_session(m)? == session)?;
             let finished = self
@@ -1359,5 +1424,23 @@ impl Drop for Playback {
             Operation::StopPlayback(self.id),
             &|| true,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_services_advertises_native_pen_input_capability() {
+        let apps_only = windows_capabilities(false);
+        assert!(apps_only.pen_input);
+        assert!(apps_only.wheel_input);
+        assert!(apps_only.multi_app);
+        assert!(!apps_only.desktop_presentation);
+
+        let with_desktop = windows_capabilities(true);
+        assert!(with_desktop.pen_input);
+        assert!(with_desktop.desktop_presentation);
     }
 }

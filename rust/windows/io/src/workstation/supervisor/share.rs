@@ -1,6 +1,6 @@
 //! Hold the entire approved directory chain against replacement for Work I/O.
 //! Open as the signed-in user and reject all reparse tags, including junctions.
-use crate::user_folder::{as_user, final_path, same_name, verbatim};
+use crate::user_folder::{UserContext, as_user, final_path, same_name, verbatim};
 use anyhow::{Result, ensure};
 use std::{
     ffi::OsString,
@@ -18,14 +18,37 @@ pub fn directories(path: &Path) -> Result<Vec<File>> {
     as_user(|| pin_directories(path))?
 }
 
-pub(super) fn pin_directories(path: &Path) -> Result<Vec<File>> {
+/// Hold the entire approved directory chain open using one already-captured
+/// [`UserContext`], checking session and user SID continuity before and after.
+pub fn directories_in(path: &Path, user: &UserContext) -> Result<Vec<File>> {
+    ensure!(path.is_absolute());
+    user.run(|| pin_directories(path))?
+}
+
+/// A volume root (e.g. `C:\`) cannot be renamed or deleted on Windows, while
+/// OS services routinely hold it open with delete-compatible access. Keep
+/// every non-root ancestor strictly without `FILE_SHARE_DELETE` so rename-
+/// blocking containment stays intact across the entire chain below the root.
+fn directory_share_mode(dir: &Path) -> u32 {
+    if dir.parent().is_none() {
+        FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0
+    } else {
+        FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0
+    }
+}
+
+/// Pin every directory component of `path` without delete sharing or following
+/// reparse points. Callers must invoke this inside an active [`UserContext::run`]
+/// impersonation scope so directory pinning and subsequent file operations share
+/// the exact same user token.
+pub fn pin_directories(path: &Path) -> Result<Vec<File>> {
     ensure!(path.is_absolute());
     let mut pins = Vec::new();
     let ancestors = path.ancestors().collect::<Vec<_>>();
     for dir in ancestors.into_iter().rev() {
         let pin = OpenOptions::new()
             .access_mode(FILE_READ_ATTRIBUTES.0)
-            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+            .share_mode(directory_share_mode(dir))
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(dir)?;
         let info = pin.metadata()?;
@@ -89,6 +112,31 @@ mod tests {
         ensure!(regular(&File::open(&target)?).is_err());
         drop(pins);
         std::fs::rename(&parent, root.join("moved"))?;
+        Ok(())
+    }
+    #[test]
+    fn volume_root_includes_share_delete_while_non_root_ancestors_omit_it() -> Result<()> {
+        let with_delete = FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0;
+        let without_delete = FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0;
+        assert_eq!(directory_share_mode(Path::new(r"C:\")), with_delete);
+        assert_eq!(directory_share_mode(Path::new(r"\\?\C:\")), with_delete);
+        assert_eq!(directory_share_mode(Path::new(r"C:\tests")), without_delete);
+        assert_eq!(
+            directory_share_mode(Path::new(r"C:\tests\w20-share1")),
+            without_delete
+        );
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let volume_root = root.ancestors().last().unwrap();
+        let nested = root.join("share").join("nested");
+        std::fs::create_dir_all(&nested)?;
+        let volume_pins = pin_directories(volume_root)?;
+        assert_eq!(volume_pins.len(), 1);
+        let nested_pins = pin_directories(&nested)?;
+        ensure!(std::fs::rename(root.join("share"), root.join("renamed")).is_err());
+        drop(nested_pins);
+        drop(volume_pins);
+        std::fs::rename(root.join("share"), root.join("renamed"))?;
         Ok(())
     }
 }

@@ -6,7 +6,9 @@ use super::{
     WindowSource, exchange, require,
 };
 use crate::workstation::presentation::feed::TargetPin;
-use crate::workstation::presentation::feed::input::{Endpoint, Event};
+use crate::workstation::presentation::feed::input::{
+    Endpoint, Event, PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE,
+};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
@@ -121,6 +123,7 @@ pub(super) struct Route {
     keys: [bool; 256],
     buttons: [bool; 6],
     pen_buttons: u8,
+    pen_in_range: bool,
 }
 
 impl Route {
@@ -141,7 +144,16 @@ impl Route {
             keys: [false; 256],
             buttons: [false; 6],
             pen_buttons: 0,
+            pen_in_range: false,
         }
+    }
+
+    fn pen_contact(&self) -> bool {
+        (self.pen_buttons & PEN_BUTTON_TIP) != 0
+    }
+
+    fn pen_active(&self) -> bool {
+        self.pen_contact() || self.pen_in_range
     }
 
     pub(super) fn interrupt(mut self) -> Result<u64> {
@@ -166,6 +178,7 @@ impl Route {
         self.keys.fill(false);
         self.buttons.fill(false);
         self.pen_buttons = 0;
+        self.pen_in_range = false;
         if let Some(endpoint) = self.endpoint.take() {
             endpoint.close()?;
         }
@@ -174,16 +187,18 @@ impl Route {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn release_pen(&mut self) -> Result<bool> {
-        if self.pen_buttons == 0 {
+        if !self.pen_active() {
             return Ok(true);
         }
         let Some(endpoint) = self.endpoint.as_mut() else {
             self.pen_buttons = 0;
+            self.pen_in_range = false;
             return Ok(true);
         };
         match endpoint.release_pen() {
             Ok(true) => {
                 self.pen_buttons = 0;
+                self.pen_in_range = false;
                 if !self.buttons.contains(&true) {
                     self.pointer = None;
                 }
@@ -273,11 +288,19 @@ impl Route {
                 InputTarget::Pointer { x, y }
             }
             Event::Move { x, y } | Event::Wheel { x, y, .. } => InputTarget::Pointer { x, y },
-            Event::Pen { x, y, buttons, .. } => {
-                // Stylus streams emit continuous updates while tip/barrel/eraser
-                // remain pressed. Track the active bitmask so the pointer pin
-                // stays armed and releases cleanly on focus loss or Release.
+            Event::Pen {
+                x,
+                y,
+                buttons,
+                flags,
+                ..
+            } => {
+                // Stylus streams emit continuous updates while hovering or in
+                // contact. Keep the pointer pin armed strictly during tip
+                // contact while tracking hover-in-range so release_pen clears
+                // active hover state too.
                 self.pen_buttons = buttons;
+                self.pen_in_range = (flags & PEN_FLAG_IN_RANGE) != 0 || self.pen_contact();
                 InputTarget::Pointer { x, y }
             }
             Event::Release => return Err(ProviderError::Unavailable),
@@ -322,7 +345,7 @@ impl Route {
         if !self.keys.contains(&true) {
             self.keyboard = None;
         }
-        if !self.buttons.contains(&true) && self.pen_buttons == 0 {
+        if !self.buttons.contains(&true) && !self.pen_contact() {
             self.pointer = None;
         }
         Ok(true)

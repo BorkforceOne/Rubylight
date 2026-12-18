@@ -3,7 +3,9 @@
 use super::super::service::{self, Answer, Envelope, Operation};
 use super::*;
 use crate::workstation::{
-    clipboard::bridge::Bridge, controllers::ControllerWatch, identity::ChildDisplayPin,
+    clipboard::bridge::Bridge,
+    controllers::ControllerWatch,
+    identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
 use windows::{
     Win32::{
@@ -234,22 +236,67 @@ impl Server {
             Operation::Resize { previous, desired } => {
                 routes.check(worker)?;
                 ensure!(routes.display.topology().encode() == previous);
+                let [current_display] = routes.display.topology().displays() else {
+                    anyhow::bail!(
+                        "child display topology lost single-display isolation before resize"
+                    );
+                };
+                let expected_slot = current_display.id;
                 video.release(true, true)?;
                 if !allowed() {
                     Answer::Denied
                 } else {
-                    let until = Instant::now() + Duration::from_secs(3);
-                    loop {
-                        ensure!(Instant::now() < until);
-                        let fresh = ChildDisplayPin::desktop(&worker.identity)?;
-                        let geometry = fresh.topology().encode();
-                        if geometry == desired {
+                    match wait_for_resize(
+                        expected_slot,
+                        &desired,
+                        RESIZE_TIMEOUT,
+                        RESIZE_POLL,
+                        || {
+                            worker.recheck()?;
+                            ensure!(routes.devices.unchanged());
+                            Ok(())
+                        },
+                        || match ChildDisplayPin::observe_desktop_for_resize(
+                            &worker.identity,
+                            expected_slot,
+                        ) {
+                            Ok(ResizeDesktopObservation::Pinned(fresh)) => {
+                                let displays = fresh.topology().displays();
+                                let display_count = displays.len();
+                                let display_slot = displays.first().map(|display| display.id);
+                                let geometry = fresh.topology().encode();
+                                ResizeObservation::Geometry {
+                                    pin: *fresh,
+                                    display_count,
+                                    display_slot,
+                                    geometry,
+                                }
+                            }
+                            Ok(ResizeDesktopObservation::TransientGeometryChange) => {
+                                ResizeObservation::TransientGeometryChange
+                            }
+                            Err(error) => ResizeObservation::Fatal(error),
+                        },
+                        std::thread::sleep,
+                    )? {
+                        ResizeWait::Matched(fresh) => {
                             routes.display = fresh;
                             routes.check(worker)?;
-                            break Answer::Done;
+                            Answer::Done
                         }
-                        ensure!(geometry == previous);
-                        std::thread::sleep(Duration::from_millis(25));
+                        ResizeWait::TimedOut => {
+                            // Re-pin the live verified single child display on the
+                            // original slot and return Denied cleanly without crashing.
+                            let live = ChildDisplayPin::desktop(&worker.identity)?;
+                            ensure!(
+                                live.topology().displays().len() == 1
+                                    && live.topology().displays()[0].id == expected_slot,
+                                "child display topology lost original single-display slot after resize timeout"
+                            );
+                            routes.display = live;
+                            routes.check(worker)?;
+                            Answer::Denied
+                        }
                     }
                 }
             }
@@ -371,5 +418,277 @@ impl<F: WindowFactory> WindowsVideo<F> {
             self.feeds.clear();
         }
         Ok(())
+    }
+}
+
+const RESIZE_TIMEOUT: Duration = Duration::from_secs(5);
+const RESIZE_POLL: Duration = Duration::from_millis(25);
+
+#[derive(Debug, PartialEq, Eq)]
+enum ResizeWait<P> {
+    Matched(P),
+    TimedOut,
+}
+
+enum ResizeObservation<P> {
+    Geometry {
+        pin: P,
+        display_count: usize,
+        display_slot: Option<u64>,
+        geometry: Vec<u8>,
+    },
+    TransientGeometryChange,
+    Fatal(anyhow::Error),
+}
+
+fn wait_for_resize<P>(
+    expected_slot: u64,
+    desired: &[u8],
+    timeout: Duration,
+    poll: Duration,
+    mut check_worker: impl FnMut() -> Result<()>,
+    mut observe: impl FnMut() -> ResizeObservation<P>,
+    mut sleep: impl FnMut(Duration),
+) -> Result<ResizeWait<P>> {
+    let until = Instant::now() + timeout;
+    loop {
+        check_worker()?;
+        match observe() {
+            ResizeObservation::Geometry {
+                pin,
+                display_count,
+                display_slot,
+                geometry,
+            } => {
+                ensure!(
+                    display_count == 1 && display_slot == Some(expected_slot),
+                    "child display topology lost original single-display slot during resize"
+                );
+                if geometry == desired {
+                    return Ok(ResizeWait::Matched(pin));
+                }
+            }
+            ResizeObservation::TransientGeometryChange => {
+                // Re-verify worker and device isolation before retrying a
+                // classified single-display mode transition.
+                check_worker()?;
+            }
+            ResizeObservation::Fatal(error) => return Err(error),
+        }
+        if Instant::now() >= until {
+            return Ok(ResizeWait::TimedOut);
+        }
+        sleep(poll);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn resize_wait_tolerates_non_atomic_intermediate_transitions_and_classified_transient_changes()
+    -> Result<()> {
+        let slot = 42u64;
+        let desired = b"900x1600@150:90".to_vec();
+        let mut samples: VecDeque<ResizeObservation<&'static str>> = VecDeque::from([
+            ResizeObservation::Geometry {
+                pin: "previous",
+                display_count: 1,
+                display_slot: Some(slot),
+                geometry: b"1280x720@100:0".to_vec(),
+            },
+            ResizeObservation::TransientGeometryChange,
+            ResizeObservation::Geometry {
+                pin: "intermediate_size",
+                display_count: 1,
+                display_slot: Some(slot),
+                geometry: b"900x1600@100:90".to_vec(),
+            },
+            ResizeObservation::Geometry {
+                pin: "intermediate_scale",
+                display_count: 1,
+                display_slot: Some(slot),
+                geometry: b"900x1600@125:90".to_vec(),
+            },
+            ResizeObservation::Geometry {
+                pin: "desired",
+                display_count: 1,
+                display_slot: Some(slot),
+                geometry: desired.clone(),
+            },
+        ]);
+        let mut checks = 0usize;
+        let mut sleeps = 0usize;
+        let outcome = wait_for_resize(
+            slot,
+            &desired,
+            Duration::from_secs(5),
+            Duration::from_millis(25),
+            || {
+                checks += 1;
+                Ok(())
+            },
+            || samples.pop_front().unwrap(),
+            |_| sleeps += 1,
+        )?;
+        assert_eq!(outcome, ResizeWait::Matched("desired"));
+        // 5 loop-entry checks + 1 post-transient recheck = 6 worker checks.
+        assert_eq!(checks, 6);
+        assert_eq!(sleeps, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn resize_wait_returns_timed_out_cleanly_without_crashing_worker() -> Result<()> {
+        let slot = 42u64;
+        let desired = b"900x1600@150:90".to_vec();
+        let outcome = wait_for_resize(
+            slot,
+            &desired,
+            Duration::ZERO,
+            Duration::from_millis(1),
+            || Ok(()),
+            || ResizeObservation::Geometry {
+                pin: "stuck",
+                display_count: 1,
+                display_slot: Some(slot),
+                geometry: b"1600x900@125:0".to_vec(),
+            },
+            |_| {},
+        )?;
+        assert_eq!(outcome, ResizeWait::TimedOut);
+        Ok(())
+    }
+
+    #[test]
+    fn resize_wait_fails_immediately_on_fatal_identity_topology_or_worker_errors() {
+        let slot = 42u64;
+        let desired = b"1600x900@125:0".to_vec();
+
+        // 1. Classified Fatal identity/desktop error propagates immediately on tick 1 without retry.
+        let mut ticks = 0usize;
+        let mut sleeps = 0usize;
+        let err = wait_for_resize::<&str>(
+            slot,
+            &desired,
+            Duration::from_secs(5),
+            Duration::from_millis(25),
+            || Ok(()),
+            || {
+                ticks += 1;
+                ResizeObservation::Fatal(anyhow::anyhow!("workstation worker desktop changed"))
+            },
+            |_| sleeps += 1,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("desktop changed"));
+        assert_eq!(ticks, 1);
+        assert_eq!(sleeps, 0);
+
+        // 2. Multi-display topology loss fails immediately on tick 1 without retry.
+        let mut ticks = 0usize;
+        let mut sleeps = 0usize;
+        assert!(
+            wait_for_resize(
+                slot,
+                &desired,
+                Duration::from_secs(5),
+                Duration::from_millis(25),
+                || Ok(()),
+                || {
+                    ticks += 1;
+                    ResizeObservation::Geometry {
+                        pin: "multi",
+                        display_count: 2,
+                        display_slot: Some(slot),
+                        geometry: desired.clone(),
+                    }
+                },
+                |_| sleeps += 1,
+            )
+            .is_err()
+        );
+        assert_eq!(ticks, 1);
+        assert_eq!(sleeps, 0);
+
+        // 3. Zero-display topology loss fails immediately on tick 1 without retry.
+        let mut ticks = 0usize;
+        let mut sleeps = 0usize;
+        assert!(
+            wait_for_resize(
+                slot,
+                &desired,
+                Duration::from_secs(5),
+                Duration::from_millis(25),
+                || Ok(()),
+                || {
+                    ticks += 1;
+                    ResizeObservation::Geometry {
+                        pin: "empty",
+                        display_count: 0,
+                        display_slot: None,
+                        geometry: Vec::new(),
+                    }
+                },
+                |_| sleeps += 1,
+            )
+            .is_err()
+        );
+        assert_eq!(ticks, 1);
+        assert_eq!(sleeps, 0);
+
+        // 4. Single-display slot change fails immediately on tick 1 without retry.
+        let mut ticks = 0usize;
+        let mut sleeps = 0usize;
+        assert!(
+            wait_for_resize(
+                slot,
+                &desired,
+                Duration::from_secs(5),
+                Duration::from_millis(25),
+                || Ok(()),
+                || {
+                    ticks += 1;
+                    ResizeObservation::Geometry {
+                        pin: "wrong-slot",
+                        display_count: 1,
+                        display_slot: Some(slot + 1),
+                        geometry: b"1280x720@100:0".to_vec(),
+                    }
+                },
+                |_| sleeps += 1,
+            )
+            .is_err()
+        );
+        assert_eq!(ticks, 1);
+        assert_eq!(sleeps, 0);
+
+        // 5. Worker isolation failure fails immediately on tick 1 without observing or sleeping.
+        let mut observed = 0usize;
+        let mut sleeps = 0usize;
+        assert!(
+            wait_for_resize(
+                slot,
+                &desired,
+                Duration::from_secs(5),
+                Duration::from_millis(25),
+                || anyhow::bail!("worker isolation lost"),
+                || {
+                    observed += 1;
+                    ResizeObservation::Geometry {
+                        pin: "ok",
+                        display_count: 1,
+                        display_slot: Some(slot),
+                        geometry: desired.clone(),
+                    }
+                },
+                |_| sleeps += 1,
+            )
+            .is_err()
+        );
+        assert_eq!(observed, 0);
+        assert_eq!(sleeps, 0);
     }
 }

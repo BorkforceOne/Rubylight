@@ -10,8 +10,8 @@
 //! Every call blocks and impersonates on the calling thread: run them on a
 //! blocking thread, not an async worker.
 use crate::user_folder::{
-    Impersonation, PartFile, UserFolder, UserFolderError, final_path, plain, reopen_for_data,
-    same_name, user_token,
+    Impersonation, PartFile, UserContext, UserFolder, UserFolderError, final_path, plain,
+    reopen_for_data, same_name, user_token,
 };
 use butterpollo_session::file_transfer;
 use std::{
@@ -49,6 +49,15 @@ impl SharedFolder {
     /// change.
     pub fn open(root: &Path) -> Result<Self, UserFolderError> {
         Self::at(root, user_token()?.map(Arc::new))
+    }
+
+    /// Open `root` using one already-captured [`UserContext`] token, verifying
+    /// user session and SID continuity before and after opening.
+    pub fn open_in_context(root: &Path, user: &UserContext) -> Result<Self, UserFolderError> {
+        user.verify()?;
+        let folder = Self::at(root, user.token_arc())?;
+        user.verify()?;
+        Ok(folder)
     }
 
     /// The folder at `root`, opened as this process rather than as the

@@ -32,7 +32,9 @@ type Result<T> = std::result::Result<T, ProviderError>;
 
 const VERSION: u8 = 1;
 const MAX_CONTROL: usize = 1024;
-const WAIT: Duration = Duration::from_secs(2);
+const WAIT: Duration = Duration::from_secs(5);
+const CAPTURE_MAX_AGE: Duration = Duration::from_secs(2);
+const ENCODE_WAIT: Duration = Duration::from_secs(10);
 
 fn require(value: bool) -> Result<()> {
     value.then_some(()).ok_or(ProviderError::Unavailable)
@@ -481,7 +483,7 @@ impl<P: Port> Exchange<P> {
     }
 
     fn output(&mut self, request: Request, expected: u64) -> Result<Output<AccessUnit>> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + ENCODE_WAIT;
         match self.call(request, deadline)? {
             Reply::Pending { image } if image == expected => {
                 self.pending = Some(image);

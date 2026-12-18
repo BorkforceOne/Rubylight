@@ -126,6 +126,11 @@ struct Child {
     browser_approved: AtomicBool,
     interrupted: AtomicBool,
     stopped: AtomicBool,
+    multi_video: AtomicBool,
+    fail_first_window: Arc<AtomicBool>,
+    clip_revision: AtomicU64,
+    pasted_text: std::sync::Mutex<Vec<String>>,
+    delivered_input: Arc<std::sync::Mutex<Vec<host::presentation::feed::input::Event>>>,
 }
 
 impl Recovery for Child {
@@ -144,6 +149,7 @@ impl worker::Services for Child {
             files_download: true,
             clipboard_image: true,
             wheel_input: true,
+            pen_input: true,
             ..Default::default()
         }
     }
@@ -337,11 +343,206 @@ impl worker::Services for Child {
         allowed: &dyn Fn() -> bool,
     ) -> worker::Result<std::result::Result<Revision, host::provider::clipboard::Error>> {
         assert!(allowed());
-        assert!(
-            matches!(&item,nightjar_core::work_clipboard::Item::Image{width:128,height:256,rgba} if *rgba==vec![137;128*256*4])
-        );
-        self.image.store(true, Ordering::SeqCst);
-        Ok(Ok(Revision::new(revision.get() + 1).unwrap()))
+        match &item {
+            nightjar_core::work_clipboard::Item::Image {
+                width: 128,
+                height: 256,
+                rgba,
+            } if *rgba == vec![137; 128 * 256 * 4] => {
+                self.image.store(true, Ordering::SeqCst);
+            }
+            nightjar_core::work_clipboard::Item::Text(text) => {
+                self.pasted_text.lock().unwrap().push(text.clone());
+            }
+            other => panic!("unexpected pasted item: {other:?}"),
+        }
+        let next = Revision::new(revision.get() + 1).unwrap();
+        self.clip_revision.store(next.get(), Ordering::SeqCst);
+        Ok(Ok(next))
+    }
+
+    fn windows(
+        &self,
+        _: &host::Attachment,
+        _: &host::Attachment,
+    ) -> worker::Result<Vec<host::supervisor::Application>> {
+        if !self.multi_video.load(Ordering::SeqCst) {
+            return Ok(vec![]);
+        }
+        Ok(vec![
+            host::supervisor::Application {
+                id: 42,
+                reopen: None,
+            },
+            host::supervisor::Application {
+                id: 44,
+                reopen: None,
+            },
+        ])
+    }
+
+    fn emit(
+        &self,
+        m: &host::Attachment,
+        track: (u64, u64),
+        packets: &[Vec<u8>],
+        send: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> bool {
+        if packets.is_empty() {
+            return false;
+        }
+        for packet in packets {
+            let Some(record) = worker::video_record(m.generation, track, packet) else {
+                return false;
+            };
+            if !send(&record) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn test_window(
+        &self,
+        app_id: u64,
+    ) -> Option<
+        Box<
+            dyn host::presentation::feed::WindowSource<
+                    Image = (),
+                    Encoded = host::presentation::bridge::AccessUnit,
+                > + Send,
+        >,
+    > {
+        use host::presentation::{
+            bridge::AccessUnit,
+            feed::{
+                InputTarget, Output, StreamFormat, TargetObservation, TargetPin, WindowSource,
+                input::{Endpoint, Event as InputEvent},
+                video::WindowFormat,
+            },
+        };
+        use host::provider::ProviderError;
+
+        if !self.multi_video.load(Ordering::SeqCst) {
+            return None;
+        }
+        struct RecordingEndpoint(Arc<std::sync::Mutex<Vec<InputEvent>>>);
+        impl Endpoint for RecordingEndpoint {
+            fn recheck_input(&mut self) -> Result<bool, ProviderError> {
+                Ok(true)
+            }
+            fn deliver(&mut self, event: InputEvent) -> Result<bool, ProviderError> {
+                self.0.lock().unwrap().push(event);
+                Ok(true)
+            }
+            fn release_pen(&mut self) -> Result<bool, ProviderError> {
+                Ok(true)
+            }
+        }
+        struct SyntheticWindow {
+            app_id: u64,
+            format: StreamFormat,
+            slow_encode: Duration,
+            fail: Option<Arc<AtomicBool>>,
+            delivered: Arc<std::sync::Mutex<Vec<InputEvent>>>,
+            last_frame: std::time::Instant,
+        }
+        impl WindowSource for SyntheticWindow {
+            type Image = ();
+            type Encoded = AccessUnit;
+
+            fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
+                Ok(self.format)
+            }
+            fn application_id(&self) -> Option<u64> {
+                Some(self.app_id)
+            }
+            fn recheck(&mut self) -> Result<(), ProviderError> {
+                if self
+                    .fail
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::SeqCst))
+                {
+                    return Err(ProviderError::Unavailable);
+                }
+                Ok(())
+            }
+            fn observe_target(
+                &mut self,
+                _: InputTarget,
+            ) -> Result<TargetObservation, ProviderError> {
+                Ok(TargetObservation::Matched)
+            }
+            fn pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
+                Ok(Some(Box::new(|_| true)))
+            }
+            fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>, ProviderError> {
+                Ok(Some(Box::new(RecordingEndpoint(self.delivered.clone()))))
+            }
+            fn acquire(&mut self) -> Result<Option<(std::time::Instant, ())>, ProviderError> {
+                self.recheck()?;
+                let now = std::time::Instant::now();
+                if now.saturating_duration_since(self.last_frame) < Duration::from_millis(15) {
+                    return Ok(None);
+                }
+                self.last_frame = now;
+                Ok(Some((now, ())))
+            }
+            fn encode(
+                &mut self,
+                (): (),
+                _: bool,
+                _: u32,
+            ) -> Result<Output<AccessUnit>, ProviderError> {
+                self.recheck()?;
+                if !self.slow_encode.is_zero() {
+                    std::thread::sleep(self.slow_encode);
+                }
+                let mut bytes = vec![
+                    0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0x38, 0x80, 0, 0, 0,
+                    1, 0x65,
+                ];
+                bytes.resize(2000, 0xab);
+                bytes[512..520].fill(self.app_id as u8);
+                Ok(Output::Whole {
+                    data: AccessUnit { bytes, idr: true },
+                    independent: true,
+                })
+            }
+            fn poll(&mut self) -> Result<Output<AccessUnit>, ProviderError> {
+                Ok(Output::Pending)
+            }
+        }
+        let x = if app_id == 42 { 0 } else { 640 };
+        let format = StreamFormat::new(60_000, 6_000, false)
+            .ok()?
+            .with_window(WindowFormat {
+                x,
+                y: 0,
+                width: 640,
+                height: 480,
+                scale_pct: 100,
+                video_width: 640,
+                video_height: 480,
+                format: 1,
+                colorspace: 0,
+                hdr: false,
+                packing: 0,
+                full_range: false,
+            })
+            .ok()?;
+        Some(Box::new(SyntheticWindow {
+            app_id,
+            format,
+            slow_encode: if app_id == 42 {
+                Duration::from_millis(25)
+            } else {
+                Duration::ZERO
+            },
+            fail: (app_id == 42).then(|| self.fail_first_window.clone()),
+            delivered: self.delivered_input.clone(),
+            last_frame: std::time::Instant::now() - Duration::from_secs(1),
+        }))
     }
 
     fn browser_control(&self, _: &host::Attachment, _: u64) -> bool {
@@ -374,7 +575,7 @@ impl worker::Services for Child {
     }
 
     fn revision(&self, _: &ProviderSession) -> worker::Result<Revision> {
-        Ok(Revision::MIN)
+        Ok(Revision::new(self.clip_revision.load(Ordering::SeqCst).max(1)).unwrap())
     }
 
     fn inventory(&self, _: &ProviderSession) -> worker::Result<Inventory> {
@@ -1396,5 +1597,332 @@ async fn revoke_during_stat_prevents_registration_without_waiting_for_hashing() 
         release.send(()).unwrap();
         assert!(stat.join().unwrap().is_err());
     });
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_feed_failure()
+-> Result<()> {
+    use nightjar_core::{
+        work_clipboard::{Format, Item},
+        work_input::{PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE, PenSample},
+        work_video,
+    };
+    use nightjar_policy::workstation::windows::{PointerAction, ViewSize};
+
+    let work = Work::new().await?;
+    let status = work.client.workstation_status()?;
+    assert!(
+        status.capabilities.pen_input,
+        "Workstation capabilities must advertise native pen_input"
+    );
+    work.child.multi_video.store(true, Ordering::SeqCst);
+    let access = work.access();
+    let device = access
+        .devices
+        .iter()
+        .find(|d| d.name == "Nightjar")
+        .unwrap();
+    work.manage(Management::Grant {
+        expected_revision: access.revision,
+        id: device.id.clone(),
+        grant: Grant {
+            clipboard_read: true,
+            clipboard_write: true,
+            tablet: true,
+            ..device.grant
+        },
+    });
+    let ticket = work.attach(1, SessionAction::Start {});
+    let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+    live.channels.set_capabilities(status.capabilities);
+
+    // Subscribe to both windows (APP_A with slow encode + APP_B interactive).
+    let pending = work_video::Pending::new(&mut live.windows, live.stamp, 2).unwrap();
+    let (negotiation, req_bytes) = pending
+        .negotiate(
+            &live.windows,
+            live.channels.transport().binding().unwrap(),
+            false,
+        )
+        .unwrap();
+    live.channels.transport().send(&req_bytes).unwrap();
+    let reply = live.channels.transport().receive().unwrap();
+    let (mut video, _) = negotiation
+        .accept(
+            &mut live.windows,
+            live.channels.transport().binding().unwrap(),
+            &reply,
+        )
+        .unwrap();
+    let surfaces = live.windows.snapshot().unwrap().surfaces.clone();
+    assert_eq!(surfaces.len(), 2);
+    let key_a = surfaces[0].key;
+    let key_b = surfaces[1].key;
+
+    let mut clip_route = None;
+    let mut input_route = None;
+    let mut frames_a = 0usize;
+    let mut frames_b = 0usize;
+    let mut now_us = 1_000u64;
+    let drain_once = |live: &mut Connection,
+                      video: &mut work_video::Video,
+                      clip_route: &mut Option<_>,
+                      input_route: &mut Option<_>,
+                      frames_a: &mut usize,
+                      frames_b: &mut usize,
+                      now_us: &mut u64|
+     -> Result<bool> {
+        let Some(event) = live
+            .channels
+            .receive(&mut live.windows, None, |r, _| Ok(r), false)
+            .map_err(|e| anyhow::anyhow!("receive failed: {e:?}"))?
+        else {
+            return Ok(false);
+        };
+        match event {
+            Event::Bound(route) if route.service() == Service::Clipboard => {
+                *clip_route = Some(route);
+            }
+            Event::Bound(route) if route.service() == Service::Input => {
+                *input_route = Some(route);
+            }
+            Event::Other(bytes) if bytes.starts_with(b"RWVD") && bytes.len() > 32 => {
+                let win = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+                let inc = u64::from_le_bytes(bytes[24..32].try_into().unwrap());
+                let key = SurfaceKey::new(WindowId::new(win), Incarnation::new(inc));
+                *now_us += 16_000;
+                let got = video
+                    .receive(&live.windows, key, &bytes[32..], *now_us)
+                    .map_err(|e| anyhow::anyhow!("video receive failed: {e:?}"))?;
+                if let Some(pic) = got.picture {
+                    video
+                        .present(&mut live.windows, pic, |_, _| true)
+                        .map_err(|e| anyhow::anyhow!("video present failed: {e:?}"))?;
+                    if key == key_a {
+                        *frames_a += 1;
+                    } else if key == key_b {
+                        *frames_b += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    };
+
+    // Wait for both subscribed windows to present at least one frame first.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while (frames_a == 0 || frames_b == 0) && std::time::Instant::now() < deadline {
+        if !drain_once(
+            &mut live,
+            &mut video,
+            &mut clip_route,
+            &mut input_route,
+            &mut frames_a,
+            &mut frames_b,
+            &mut now_us,
+        )? {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    assert!(
+        frames_a >= 1 && frames_b >= 1,
+        "both windows delivered frames (frames_a={frames_a}, frames_b={frames_b})"
+    );
+
+    // Bind clipboard (read+write) while both video tracks are actively streaming.
+    live.channels
+        .begin_clipboard(
+            &mut live.windows,
+            Access {
+                read: true,
+                write: true,
+                ..Default::default()
+            },
+            Revision::MIN,
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while clip_route.is_none() && std::time::Instant::now() < deadline {
+        if !drain_once(
+            &mut live,
+            &mut video,
+            &mut clip_route,
+            &mut input_route,
+            &mut frames_a,
+            &mut frames_b,
+            &mut now_us,
+        )? {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    assert!(clip_route.is_some(), "clipboard route bound");
+
+    // Focus APP_B and bind input.
+    let _ = live.windows.focus_surface(key_b).unwrap();
+    live.channels.begin_input(&mut live.windows, key_b).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while input_route.is_none() && std::time::Instant::now() < deadline {
+        if !drain_once(
+            &mut live,
+            &mut video,
+            &mut clip_route,
+            &mut input_route,
+            &mut frames_a,
+            &mut frames_b,
+            &mut now_us,
+        )? {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    let input_route = input_route.expect("input route bound on APP_B");
+    let clip_route = clip_route.expect("clipboard route");
+
+    // Queue a rapid burst of lbuttondown + keydown + wheel + hwheel + pen + RWCL paste
+    // while APP_A is actively running slow video encodes.
+    let view = ViewSize {
+        width: 640,
+        height: 480,
+    };
+    let down = live
+        .windows
+        .queue_pointer(key_b, view, 102.0, 88.0, PointerAction::Down(1))
+        .unwrap();
+    let up = live
+        .windows
+        .queue_pointer(key_b, view, 102.0, 88.0, PointerAction::Up(1))
+        .unwrap();
+    let key_down = live.windows.queue_key(0x04, true).unwrap();
+    let key_up = live.windows.queue_key(0x04, false).unwrap();
+    live.channels
+        .dispatch(&mut live.windows, &input_route, down)
+        .unwrap();
+    live.channels
+        .dispatch(&mut live.windows, &input_route, up)
+        .unwrap();
+    live.channels
+        .dispatch(&mut live.windows, &input_route, key_down)
+        .unwrap();
+    live.channels
+        .dispatch(&mut live.windows, &input_route, key_up)
+        .unwrap();
+    live.channels
+        .send_wheel(&mut live.windows, &input_route, 102, 88, 0, 120)
+        .unwrap();
+    live.channels
+        .send_wheel(&mut live.windows, &input_route, 102, 88, 120, 0)
+        .unwrap();
+    live.channels
+        .send_pen(
+            &mut live.windows,
+            &input_route,
+            PenSample {
+                x: 110,
+                y: 95,
+                pressure: 512,
+                tilt_x: 10,
+                tilt_y: -15,
+                buttons: PEN_BUTTON_TIP,
+                flags: PEN_FLAG_IN_RANGE,
+            },
+        )
+        .unwrap();
+    live.channels
+        .send_pen(
+            &mut live.windows,
+            &input_route,
+            PenSample {
+                x: 110,
+                y: 95,
+                pressure: 0,
+                tilt_x: 0,
+                tilt_y: 0,
+                buttons: 0,
+                flags: 0,
+            },
+        )
+        .unwrap();
+    live.channels
+        .copy(
+            &mut live.windows,
+            &clip_route,
+            Revision::new(2).unwrap(),
+            Format::Text,
+            |_, _| Ok(Item::Text("burst-ok".into())),
+        )
+        .unwrap();
+
+    until(
+        "all queued RWIP + RWCL records delivered ahead of slow video",
+        Duration::from_secs(5),
+        || {
+            let _ = drain_once(
+                &mut live,
+                &mut video,
+                &mut None,
+                &mut None,
+                &mut frames_a,
+                &mut frames_b,
+                &mut now_us,
+            );
+            work.child.delivered_input.lock().unwrap().len() >= 8
+                && work
+                    .child
+                    .pasted_text
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "burst-ok")
+        },
+    )
+    .await;
+
+    // Now fail ONLY APP_A's capture while session isolation remains healthy.
+    // The host must retire only APP_A and keep mTLS, APP_B input, and RWCL alive!
+    work.child.fail_first_window.store(true, Ordering::SeqCst);
+    let frames_b_before = frames_b;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    live.channels
+        .send_wheel(&mut live.windows, &input_route, 102, 88, 0, -120)
+        .unwrap();
+    live.channels
+        .copy(
+            &mut live.windows,
+            &clip_route,
+            Revision::new(3).unwrap(),
+            Format::Text,
+            |_, _| Ok(Item::Text("after-app-a-loss".into())),
+        )
+        .unwrap();
+    until(
+        "healthy APP_B input, video, and RWCL survive single-window APP_A failure",
+        Duration::from_secs(5),
+        || {
+            assert!(
+                drain_once(
+                    &mut live,
+                    &mut video,
+                    &mut None,
+                    &mut None,
+                    &mut frames_a,
+                    &mut frames_b,
+                    &mut now_us,
+                )
+                .is_ok(),
+                "mTLS connection must not drop on isolated single-window feed failure"
+            );
+            frames_b > frames_b_before
+                && work.child.delivered_input.lock().unwrap().len() >= 9
+                && work
+                    .child
+                    .pasted_text
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "after-app-a-loss")
+        },
+    )
+    .await;
     Ok(())
 }

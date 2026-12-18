@@ -404,3 +404,96 @@ fn maximum_topology_fits_control_envelope_and_uses_canonical_encoding() {
         assert!(decode_topology(&invalid).is_err());
     }
 }
+
+#[test]
+fn cold_encode_timeout_budget_and_reply_deadline_tolerate_slow_hardware_init() {
+    assert!(WAIT >= Duration::from_secs(5));
+    assert!(ENCODE_WAIT >= Duration::from_secs(10));
+    assert!(CAPTURE_MAX_AGE <= WAIT);
+
+    struct SlowColdEncoder;
+    impl WindowSource for SlowColdEncoder {
+        type Image = ();
+        type Encoded = Vec<u8>;
+        fn stream_format(&self) -> Result<super::super::feed::StreamFormat> {
+            super::super::feed::StreamFormat::new(60_000, 10_000, false)
+        }
+        fn recheck(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+            Ok(Some((Instant::now(), ())))
+        }
+        fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(Output::Whole {
+                data: vec![0xaa, 0xbb, 0xcc, 0xdd],
+                independent: true,
+            })
+        }
+        fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+            Ok(Output::Pending)
+        }
+    }
+
+    #[derive(Default, Clone)]
+    struct QueuePort {
+        inbound: Rc<RefCell<std::collections::VecDeque<Vec<u8>>>>,
+        outbound: Rc<RefCell<std::collections::VecDeque<Vec<u8>>>>,
+    }
+    impl Port for QueuePort {
+        fn try_send(&mut self, data: &[u8]) -> Result<bool> {
+            self.outbound.borrow_mut().push_back(data.to_owned());
+            Ok(true)
+        }
+        fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+            Ok(self.inbound.borrow_mut().pop_front())
+        }
+    }
+
+    let port = QueuePort::default();
+    let binding = Binding::new(
+        9,
+        Selection::new(9, ApprovalScope([7; 16])).unwrap(),
+        [11; 16],
+    )
+    .unwrap();
+    let key = binding.key();
+    let mut worker = Worker::new(port.clone(), binding, SlowColdEncoder).unwrap();
+    port.inbound
+        .borrow_mut()
+        .push_back(encode(key, 1, Request::Describe {}).unwrap());
+    assert!(worker.pump().unwrap());
+    let _ = port.outbound.borrow_mut().pop_front().unwrap();
+
+    port.inbound
+        .borrow_mut()
+        .push_back(encode(key, 2, Request::Acquire {}).unwrap());
+    assert!(worker.pump().unwrap());
+    assert!(matches!(
+        decode::<Reply>(key, 2, &port.outbound.borrow_mut().pop_front().unwrap()),
+        Ok(Reply::Captured { .. })
+    ));
+
+    port.inbound
+        .borrow_mut()
+        .push_back(encode(key, 3, submit(2)).unwrap());
+    assert!(worker.pump().unwrap());
+    let header = port.outbound.borrow_mut().pop_front().unwrap();
+    assert!(matches!(
+        decode::<Reply>(key, 3, &header),
+        Ok(Reply::Picture {
+            image: 2,
+            length: 4,
+            independent: true
+        })
+    ));
+    let payload = fragments::receive(key, 3, 4, || {
+        port.outbound
+            .borrow_mut()
+            .pop_front()
+            .ok_or(ProviderError::Unavailable)
+    })
+    .unwrap();
+    assert_eq!(payload, [0xaa, 0xbb, 0xcc, 0xdd]);
+}

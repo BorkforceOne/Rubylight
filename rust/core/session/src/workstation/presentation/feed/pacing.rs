@@ -2,7 +2,7 @@
 //! worker and live publisher must still pass every capture and delivery check.
 
 use super::{
-    Coordinator, CoordinatorError, CoordinatorPhase, Feed, ProviderError, Surface, WindowSource,
+    Coordinator, CoordinatorError, CoordinatorLock, Feed, ProviderError, Surface, WindowSource,
     WorkstationProvider, stale, unavailable,
 };
 use butterpollo_media_policy::workstation::{
@@ -212,7 +212,7 @@ impl Pacing {
 }
 
 impl<S: WindowSource> Feed<S> {
-    pub(in crate::workstation) fn paced(surface: Surface, source: S, format: StreamFormat) -> Self {
+    pub fn paced(surface: Surface, source: S, format: StreamFormat) -> Self {
         let mut feed = Self::new(surface, source);
         feed.pacing = Some(Pacing::new(format, Instant::now()));
         feed
@@ -245,72 +245,68 @@ impl<S: WindowSource> Feed<S> {
     /// source can produce a frame. No worker or scheduler thread sleeps here.
     pub fn tick<P: WorkstationProvider>(
         &mut self,
-        host: &mut Coordinator<P>,
+        mut host: &mut Coordinator<P>,
         now: Instant,
         sample: Sample,
     ) -> Result<Tick, CoordinatorError> {
-        self.run_tick(host, now, sample, MAX_BITRATE_KBPS)
+        self.run_tick_unlocked(&mut host, now, sample, MAX_BITRATE_KBPS)
     }
 
-    pub(super) fn advance_paced<P: WorkstationProvider>(
+    pub(super) fn advance_paced_unlocked<P: WorkstationProvider, L: CoordinatorLock<P>>(
         &mut self,
-        host: &mut Coordinator<P>,
+        lock: &mut L,
         bitrate: u32,
     ) -> Result<bool, CoordinatorError> {
-        self.run_tick(host, Instant::now(), Sample::default(), bitrate)
+        self.run_tick_unlocked(lock, Instant::now(), Sample::default(), bitrate)
             .map(|tick| tick.state == TickState::Picture)
     }
 
-    fn run_tick<P: WorkstationProvider>(
+    fn run_tick_unlocked<P: WorkstationProvider, L: CoordinatorLock<P>>(
         &mut self,
-        host: &mut Coordinator<P>,
+        lock: &mut L,
         now: Instant,
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
-        let result = self.scheduled_step(host, now, sample, limit);
+        let result = self.scheduled_step_unlocked(lock, now, sample, limit);
         if result.is_err() {
-            self.retire_live(host);
+            self.retire_locked(lock);
         }
         result
     }
 
-    fn scheduled_step<P: WorkstationProvider>(
+    fn scheduled_step_unlocked<P: WorkstationProvider, L: CoordinatorLock<P>>(
         &mut self,
-        host: &mut Coordinator<P>,
+        lock: &mut L,
         now: Instant,
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
-        host.check_live_grant()?;
-        self.check_approval(host)?;
-        if limit == 0
-            || host.phase() != CoordinatorPhase::Active
-            || host.owned_session() != Some(&self.surface.provider)
-            || !host.workstation().is_some_and(|ws| {
-                ws.accepts_publisher(self.surface.publisher.id, self.surface.presentation)
-            })
-        {
-            return Err(stale());
-        }
-        let pacing = self.pacing.as_mut().ok_or_else(stale)?;
-        pacing.record(now, sample)?;
-        let polling = self.pending.is_some();
-        let waiting = if polling {
-            now < pacing.due(true)?
-        } else {
-            !pacing.begin(sample)?
+        let (polling, budget) = {
+            let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
+            if limit == 0 {
+                return Err(stale());
+            }
+            self.validate_live(&mut host)?;
+            let pacing = self.pacing.as_mut().ok_or_else(stale)?;
+            pacing.record(now, sample)?;
+            let polling = self.pending.is_some();
+            let waiting = if polling {
+                now < pacing.due(true)?
+            } else {
+                !pacing.begin(sample)?
+            };
+            if waiting {
+                return Ok(Tick {
+                    state: TickState::Waiting,
+                    next_due: pacing.due(polling)?,
+                    decision: pacing.decision,
+                    service_time: None,
+                });
+            }
+            (polling, pacing.decision.target_bitrate_kbps.min(limit))
         };
-        if waiting {
-            return Ok(Tick {
-                state: TickState::Waiting,
-                next_due: pacing.due(polling)?,
-                decision: pacing.decision,
-                service_time: None,
-            });
-        }
-        let budget = pacing.decision.target_bitrate_kbps.min(limit);
-        let ready = self.drive(host, budget)?;
+        let ready = self.drive_unlocked(lock, budget)?;
         let pacing = self.pacing.as_mut().ok_or_else(stale)?;
         pacing.poll_due = None;
         let (state, service_time) = if ready {

@@ -52,7 +52,24 @@ impl Owner {
             .context("missing control")?
             .rdp
             .control;
-        let applied = resize(control, width, height, scale, rotation).is_ok();
+        let applied = match resize(control, width, height, scale, rotation) {
+            Ok(()) => true,
+            Err(error) => {
+                let hr = error
+                    .chain()
+                    .find_map(|c| c.downcast_ref::<windows::core::Error>())
+                    .map(|e| e.code().0);
+                tracing::warn!(
+                    width,
+                    height,
+                    scale,
+                    rotation,
+                    hresult = ?hr,
+                    "UpdateSessionDisplaySettings refused child resize"
+                );
+                false
+            }
+        };
         ensure!(self.check()? == pair);
         service::write(
             &server.pipe,
@@ -65,7 +82,11 @@ impl Owner {
     }
 }
 
-fn resize(control: &IDispatch, width: u32, height: u32, scale: u16, rotation: u32) -> Result<()> {
+/// Validate and pack `IMsRdpClient9::UpdateSessionDisplaySettings` arguments
+/// in reverse order for `IDispatch::Invoke`:
+/// `[deviceScaleFactor, desktopScaleFactor, orientation, physicalHeight,
+///   physicalWidth, desktopHeight, desktopWidth]`.
+fn display_settings_args(width: u32, height: u32, scale: u16, rotation: u32) -> Result<[u32; 7]> {
     ensure!(
         (200..=8192).contains(&width)
             && (200..=8192).contains(&height)
@@ -77,16 +98,9 @@ fn resize(control: &IDispatch, width: u32, height: u32, scale: u16, rotation: u3
             }
             && (100..=500).contains(&scale)
     );
-    let name = wide("UpdateSessionDisplaySettings");
-    let mut id = 0;
-    // SAFETY: one live NUL-terminated name and one output DISPID.
-    unsafe {
-        control.GetIDsOfNames(&GUID::zeroed(), &PCWSTR(name.as_ptr()), 1, 0x0400, &mut id)?;
-    }
-    // IMsRdpClient9 takes seven unsigned longs, in reverse order for
-    // IDispatch. Give the virtual panel a nominal 96 dpi physical size.
-    let mm = |pixels: u32| (pixels * 254 + 480) / 960;
-    let mut values = [
+    // Give the virtual panel a nominal 96 dpi physical size within [10, 10000] mm.
+    let mm = |pixels: u32| ((pixels * 254 + 480) / 960).clamp(10, 10_000);
+    Ok([
         100,
         u32::from(scale),
         rotation,
@@ -94,8 +108,18 @@ fn resize(control: &IDispatch, width: u32, height: u32, scale: u16, rotation: u3
         mm(width),
         height,
         width,
-    ]
-    .map(|n| {
+    ])
+}
+
+fn resize(control: &IDispatch, width: u32, height: u32, scale: u16, rotation: u32) -> Result<()> {
+    let raw = display_settings_args(width, height, scale, rotation)?;
+    let name = wide("UpdateSessionDisplaySettings");
+    let mut id = 0;
+    // SAFETY: one live NUL-terminated name and one output DISPID.
+    unsafe {
+        control.GetIDsOfNames(&GUID::zeroed(), &PCWSTR(name.as_ptr()), 1, 0x0400, &mut id)?;
+    }
+    let mut values = raw.map(|n| {
         let mut v = VARIANT::default();
         // SAFETY: only the VT_UI4 member is initialized or read.
         unsafe {
@@ -124,4 +148,28 @@ fn resize(control: &IDispatch, width: u32, height: u32, scale: u16, rotation: u3
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_settings_args_match_ms_rdpedisp_for_landscape_and_portrait() {
+        let landscape = display_settings_args(1600, 900, 125, 0).unwrap();
+        assert_eq!(landscape, [100, 125, 0, 238, 423, 900, 1600]);
+
+        let portrait = display_settings_args(900, 1600, 150, 90).unwrap();
+        assert_eq!(portrait, [100, 150, 90, 423, 238, 1600, 900]);
+
+        let portrait_flipped = display_settings_args(900, 1600, 150, 270).unwrap();
+        assert_eq!(portrait_flipped, [100, 150, 270, 423, 238, 1600, 900]);
+
+        // Mismatched orientation/dimensions, odd width, or invalid scale are refused.
+        assert!(display_settings_args(900, 1600, 150, 0).is_err());
+        assert!(display_settings_args(1600, 900, 150, 90).is_err());
+        assert!(display_settings_args(901, 1600, 150, 90).is_err());
+        assert!(display_settings_args(900, 1600, 501, 90).is_err());
+        assert!(display_settings_args(900, 1600, 150, 45).is_err());
+    }
 }

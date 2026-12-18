@@ -212,6 +212,20 @@ impl Routes {
         retired
     }
 
+    pub(in crate::workstation) fn has_track(&self, member: &Attachment, track: (u64, u64)) -> bool {
+        self.0.get(&member.id).is_some_and(|route| {
+            route.member == *member
+                && route
+                    .connection
+                    .as_ref()
+                    .is_none_or(|conn| conn.strong_count() > 0)
+                && route
+                    .streams
+                    .iter()
+                    .any(|s| (s.track.window, s.track.incarnation) == track)
+        })
+    }
+
     pub(in crate::workstation) fn reconcile(&mut self, live: Option<&Workstation>) {
         self.0
             .retain(|_, r| live.is_some_and(|ws| ws.validate_attachment(&r.member).is_ok()));
@@ -235,18 +249,14 @@ impl Sender {
         &self,
         host: &'a mut Coordinator<P>,
     ) -> Result<&'a Stream, Error> {
-        host.reap_connections().map_err(|_| Error::Stale)?;
-        retire_incomplete(host, self.receiver.attachment.id);
-        let route = host
-            .video
-            .0
-            .get(&self.receiver.attachment.id)
-            .ok_or(Error::Stale)?;
-        route
-            .streams
-            .get(self.index)
-            .filter(|s| (s.track.window, s.track.incarnation) == self.window_key())
-            .ok_or(Error::Stale)
+        stream_for_route(
+            host,
+            self.receiver.attachment.id,
+            &self.receiver.attachment,
+            self.index,
+            self.window_key(),
+        )
+        .map(|(_, stream)| stream)
     }
 
     pub fn bind_input<P, S>(
@@ -402,6 +412,26 @@ where
     P: WorkstationProvider,
     S: WindowSource<Encoded = AccessUnit>,
 {
+    subscribe_tls_unlocked(host, member, tls, record, feeds, send)
+}
+
+/// Accept a video request while releasing the coordinator mutex across
+/// blocking `WindowSource` checks (`workspace_displays`, `recheck`) and the
+/// socket reply write (`send`). Revalidates grants, isolation, attachments,
+/// and route revision monotonicity on every lock reentry.
+pub fn subscribe_tls_unlocked<P, S, L>(
+    mut lock: L,
+    member: &Attachment,
+    tls: &mut work_bind::Server,
+    record: &[u8],
+    feeds: &mut [&mut Feed<S>],
+    send: impl FnOnce(&[u8]) -> bool,
+) -> Result<Vec<Sender>, Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+    L: super::CoordinatorLock<P>,
+{
     let id = tls.connection_id();
     let binding = tls.receive(&member.workspace_token(), member.generation, record)?;
     let work_bind::Request::Video { request, workspace } = binding.request() else {
@@ -410,11 +440,8 @@ where
     if request.viewer != (member.role == Role::Viewer) {
         return Err(Error::Denied);
     }
-    if member.role == Role::Control {
-        host.pin_controller(member, id.clone())?;
-    }
-    let (senders, reply) = subscribe_inner(
-        host,
+    let (senders, _) = subscribe_inner_unlocked(
+        &mut lock,
         member,
         request,
         feeds,
@@ -425,18 +452,32 @@ where
                 .video(stream, tracks, apps, displays)
                 .map_err(Into::into)
         },
+        |reply| send(reply),
     )?;
-    if !send(&reply) {
-        if let Some(route) = host.video.0.get_mut(&member.id) {
-            route.invalidate_layout();
-        }
-        return Err(Error::Unavailable);
-    }
     Ok(senders)
 }
 
+fn check_subscription_route<P: WorkstationProvider>(
+    host: &Coordinator<P>,
+    member: AttachmentId,
+    revision: u64,
+    connection: Option<&Weak<()>>,
+) -> Result<(), Error> {
+    if let Some(current) = host.video.0.get(&member) {
+        if current.revision >= revision {
+            return Err(Error::Stale);
+        }
+        if let Some(active) = &current.connection
+            && !connection.is_some_and(|id| id.ptr_eq(active))
+        {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok(())
+}
+
 fn subscribe_inner<P, S, T>(
-    host: &mut Coordinator<P>,
+    mut host: &mut Coordinator<P>,
     member: &Attachment,
     request: Request,
     feeds: &mut [&mut Feed<S>],
@@ -453,22 +494,45 @@ where
     P: WorkstationProvider,
     S: WindowSource<Encoded = AccessUnit>,
 {
+    subscribe_inner_unlocked(
+        &mut host,
+        member,
+        request,
+        feeds,
+        workspace,
+        connection,
+        issue,
+        |_| true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn subscribe_inner_unlocked<P, S, L, T>(
+    lock: &mut L,
+    member: &Attachment,
+    request: Request,
+    feeds: &mut [&mut Feed<S>],
+    workspace: bool,
+    connection: Option<Weak<()>>,
+    issue: impl FnOnce(
+        [u8; 16],
+        &[Track],
+        &[Application],
+        Option<&Topology>,
+    ) -> Result<(Vec<Stream>, T), Error>,
+    send: impl FnOnce(&T) -> bool,
+) -> Result<(Vec<Sender>, T), Error>
+where
+    P: WorkstationProvider,
+    S: WindowSource<Encoded = AccessUnit>,
+    L: super::CoordinatorLock<P>,
+{
     request.validate()?;
     if request.viewer != (member.role == Role::Viewer) || (workspace && request.viewer) {
         return Err(Error::Denied);
     }
     if feeds.is_empty() || feeds.len() > MAX_TRACKS {
         return Err(Error::Invalid);
-    }
-    if let Some(current) = host.video.0.get(&member.id) {
-        if current.revision >= request.revision {
-            return Err(Error::Stale);
-        }
-        if let Some(active) = &current.connection
-            && !connection.as_ref().is_some_and(|id| id.ptr_eq(active))
-        {
-            return Err(Error::Conflict);
-        }
     }
     let mut apps = Vec::new();
     for (i, feed) in feeds.iter().enumerate() {
@@ -495,24 +559,60 @@ where
             return Err(Error::Conflict);
         }
     }
-    let mut topology: Option<Topology> = None;
-    let mut tracks = Vec::with_capacity(feeds.len());
-    let mut senders = Vec::with_capacity(feeds.len());
-    for (index, feed) in feeds.iter_mut().enumerate() {
+    let mut formats = Vec::with_capacity(feeds.len());
+    for feed in feeds.iter() {
         let format = feed
             .pacing
             .as_ref()
             .and_then(|p| p.format.window())
             .ok_or(Error::Unavailable)?;
-        let receiver = feed.subscribe(host, member).map_err(|_| Error::Denied)?;
-        if workspace {
+        formats.push(format);
+    }
+
+    let (tracks, senders) = {
+        let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
+        if member.role == Role::Control
+            && let Some(id) = connection.clone()
+        {
+            host.pin_controller(member, id)?;
+        }
+        check_subscription_route(&host, member.id, request.revision, connection.as_ref())?;
+        let mut tracks = Vec::with_capacity(feeds.len());
+        let mut senders = Vec::with_capacity(feeds.len());
+        for (index, (feed, format)) in feeds.iter_mut().zip(&formats).enumerate() {
+            let receiver = feed
+                .subscribe(&mut host, member)
+                .map_err(|_| Error::Denied)?;
+            tracks.push(format.track(receiver.window_key(), receiver.floor));
+            senders.push(Sender {
+                receiver,
+                index,
+                packetizer: VideoPacketizer {
+                    sequence: 0,
+                    iv_counter: 0,
+                    frame: 1,
+                    packet_size: PACKET_SIZE,
+                    fec_percent: 0,
+                    min_fec: 0,
+                    key: None,
+                },
+            });
+        }
+        (tracks, senders)
+    };
+
+    // Observe workspace displays, generate keys, seal the reply, and recheck
+    // each window source without holding the coordinator mutex.
+    let mut topology: Option<Topology> = None;
+    if workspace {
+        for (feed, format) in feeds.iter_mut().zip(&formats) {
             let Ok(observed) = feed
                 .source
                 .as_mut()
                 .ok_or(Error::Stale)?
                 .workspace_displays()
             else {
-                feed.retire_live(host);
+                feed.retire_locked(lock);
                 return Err(Error::Unavailable);
             };
             if topology.as_ref().is_some_and(|first| first != &observed) {
@@ -529,20 +629,6 @@ where
                 .ok_or(Error::Unavailable)?;
             topology.get_or_insert(observed);
         }
-        tracks.push(format.track(receiver.window_key(), receiver.floor));
-        senders.push(Sender {
-            receiver,
-            index,
-            packetizer: VideoPacketizer {
-                sequence: 0,
-                iv_counter: 0,
-                frame: 1,
-                packet_size: PACKET_SIZE,
-                fec_percent: 0,
-                min_fec: 0,
-                key: None,
-            },
-        });
     }
     let mut id = [0; 16];
     OsRng
@@ -551,37 +637,62 @@ where
     let (streams, invitation) = issue(id, &tracks, &apps, topology.as_ref())?;
     for feed in feeds.iter_mut() {
         if feed.source.as_mut().ok_or(Error::Stale)?.recheck().is_err() {
-            feed.retire_live(host);
+            feed.retire_locked(lock);
             return Err(Error::Unavailable);
         }
-        feed.check_approval(host).map_err(|_| Error::Denied)?;
     }
-    host.recheck_isolation().map_err(|_| Error::Unavailable)?;
-    host.check_live_grant().map_err(|_| Error::Denied)?;
-    host.workstation()
-        .ok_or(Error::Stale)?
-        .validate_attachment(member)
-        .map_err(|_| Error::Denied)?;
-    if member.role == Role::Control && host.window_input.is_some() {
-        host.release_window_input()
-            .map_err(|_| Error::Unavailable)?;
-        // The worker call may have waited while the owner was revoked.
+
+    {
+        let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
+        check_subscription_route(&host, member.id, request.revision, connection.as_ref())?;
+        for feed in feeds.iter_mut() {
+            feed.check_approval(&mut host).map_err(|_| Error::Denied)?;
+        }
         host.recheck_isolation().map_err(|_| Error::Unavailable)?;
+        host.check_live_grant().map_err(|_| Error::Denied)?;
+        host.workstation()
+            .ok_or(Error::Stale)?
+            .validate_attachment(member)
+            .map_err(|_| Error::Denied)?;
+        if member.role == Role::Control && host.window_input.is_some() {
+            host.release_window_input()
+                .map_err(|_| Error::Unavailable)?;
+            // The worker call may have waited while the owner was revoked.
+            host.recheck_isolation().map_err(|_| Error::Unavailable)?;
+            host.check_live_grant().map_err(|_| Error::Denied)?;
+            host.workstation()
+                .ok_or(Error::Stale)?
+                .validate_attachment(member)
+                .map_err(|_| Error::Denied)?;
+            check_subscription_route(&host, member.id, request.revision, connection.as_ref())?;
+        }
+        host.video.0.insert(
+            member.id,
+            Route {
+                member: member.clone(),
+                connection,
+                revision: request.revision,
+                streams,
+                workspace_sources: feeds
+                    .iter()
+                    .zip(&apps)
+                    .map(|(feed, app)| (app.id, Arc::downgrade(&feed.surface.active)))
+                    .collect(),
+            },
+        );
     }
-    host.video.0.insert(
-        member.id,
-        Route {
-            member: member.clone(),
-            connection,
-            revision: request.revision,
-            streams,
-            workspace_sources: feeds
-                .iter()
-                .zip(&apps)
-                .map(|(feed, app)| (app.id, Arc::downgrade(&feed.surface.active)))
-                .collect(),
-        },
-    );
+
+    // Write the sealed reply without holding the coordinator mutex; on failure,
+    // retire this route's keys while preserving the revision floor.
+    if !send(&invitation) {
+        if let Ok(mut host) = lock.lock()
+            && let Some(route) = host.video.0.get_mut(&member.id)
+            && route.revision == request.revision
+        {
+            route.invalidate_layout();
+        }
+        return Err(Error::Unavailable);
+    }
     Ok((senders, invitation))
 }
 
@@ -635,42 +746,107 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
         timestamp: u32,
         emit: impl FnOnce(&Attachment, (u64, u64), &[Vec<u8>]) -> bool,
     ) -> Result<bool, Error> {
-        let picture = self.ready.as_ref().ok_or(Error::Stale)?;
-        let seq = picture.capture.sequence;
-        if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source)
-            || seq <= sender.receiver.floor
-        {
-            return Err(Error::Stale);
-        }
-        let stream = sender.stream(host)?;
-        let number = seq
-            .checked_sub(stream.track.base)
-            .filter(|n| (1..=0x7fff_ffff).contains(n))
-            .ok_or(Error::Stale)?;
-        let unit = &picture.payload;
-        let size = unit.bytes.len();
-        if unit.idr != picture.independent
-            || size == 0
-            || size > sender.packetizer.fec_whole_payload_limit()
-        {
-            sender.receiver.input = None;
-            sender.receiver.needs_keyframe = true;
-            self.request_keyframe();
-            return Err(Error::Invalid);
-        }
+        self.deliver_video_unlocked(host, sender, timestamp, emit)
+    }
+
+    /// Seal and deliver packets while releasing the coordinator lock across
+    /// packetization and the blocking `WindowSource::recheck()` call, then
+    /// revalidating the exact route, key, and attachment authority on reentry.
+    pub fn deliver_video_unlocked<P: WorkstationProvider, L: super::CoordinatorLock<P>>(
+        &mut self,
+        mut lock: L,
+        sender: &mut Sender,
+        timestamp: u32,
+        emit: impl FnOnce(&Attachment, (u64, u64), &[Vec<u8>]) -> bool,
+    ) -> Result<bool, Error> {
         let key = sender.window_key();
-        sender.packetizer.frame = number as u32;
-        sender.packetizer.key = Some(*stream.key);
-        let sealed = sender
-            .packetizer
-            .encode(&unit.bytes, unit.idr, timestamp, 0);
-        sender.packetizer.key.zeroize();
-        let packets = sealed.map_err(|_| Error::Unavailable)?;
-        self.deliver(host, &mut sender.receiver, |member, _, _| {
-            emit(member, key, &packets)
-        })
+        let attachment = sender.receiver.attachment.clone();
+        let index = sender.index;
+        let (route_revision, stream_base, stream_key, packets) = {
+            let picture = self.ready.as_ref().ok_or(Error::Stale)?;
+            let seq = picture.capture.sequence;
+            if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source)
+                || seq <= sender.receiver.floor
+            {
+                return Err(Error::Stale);
+            }
+            let (route_revision, number, stream_base, stream_key) = {
+                let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
+                let (revision, stream) =
+                    stream_for_route(&mut host, attachment.id, &attachment, index, key)?;
+                let number = seq
+                    .checked_sub(stream.track.base)
+                    .filter(|n| (1..=0x7fff_ffff).contains(n))
+                    .ok_or(Error::Stale)?;
+                (
+                    revision,
+                    number,
+                    stream.track.base,
+                    Zeroizing::new(*stream.key),
+                )
+            };
+            let unit = &picture.payload;
+            let size = unit.bytes.len();
+            if unit.idr != picture.independent
+                || size == 0
+                || size > sender.packetizer.fec_whole_payload_limit()
+            {
+                sender.receiver.input = None;
+                sender.receiver.needs_keyframe = true;
+                self.request_keyframe();
+                return Err(Error::Invalid);
+            }
+            sender.packetizer.frame = number as u32;
+            sender.packetizer.key = Some(*stream_key);
+            let sealed = sender
+                .packetizer
+                .encode(&unit.bytes, unit.idr, timestamp, 0);
+            sender.packetizer.key.zeroize();
+            let packets = sealed.map_err(|_| Error::Unavailable)?;
+            (route_revision, stream_base, stream_key, packets)
+        };
+        self.deliver_unlocked_with(
+            &mut lock,
+            &mut sender.receiver,
+            |host| {
+                let (revision, stream) =
+                    stream_for_route(host, attachment.id, &attachment, index, key)
+                        .map_err(|_| super::stale())?;
+                if revision != route_revision
+                    || stream.track.base != stream_base
+                    || *stream.key != *stream_key
+                {
+                    return Err(super::stale());
+                }
+                Ok(())
+            },
+            |member, _, _| emit(member, key, &packets),
+        )
         .map_err(|_| Error::Denied)
     }
+}
+
+fn stream_for_route<'a, P: WorkstationProvider>(
+    host: &'a mut Coordinator<P>,
+    attachment_id: AttachmentId,
+    expected_member: &Attachment,
+    index: usize,
+    window_key: (u64, u64),
+) -> Result<(u64, &'a Stream), Error> {
+    host.reap_connections().map_err(|_| Error::Stale)?;
+    retire_incomplete(host, attachment_id);
+    let route = host
+        .video
+        .0
+        .get(&attachment_id)
+        .filter(|r| &r.member == expected_member)
+        .ok_or(Error::Stale)?;
+    let stream = route
+        .streams
+        .get(index)
+        .filter(|s| (s.track.window, s.track.incarnation) == window_key)
+        .ok_or(Error::Stale)?;
+    Ok((route.revision, stream))
 }
 
 #[cfg(test)]

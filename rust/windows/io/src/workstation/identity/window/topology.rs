@@ -43,6 +43,19 @@ struct DisplaySnapshot {
     monitors: Vec<MonitorSample>,
 }
 
+/// Classified result of observing the child desktop during an authorized resize.
+/// Only an explicitly verified single-display mode transition may be retried;
+/// worker identity, desktop, and multi-display topology errors are always fatal.
+pub enum ResizeDesktopObservation {
+    Pinned(Box<ChildDisplayPin>),
+    TransientGeometryChange,
+}
+
+enum ModeSampleError {
+    TransientModeTransition,
+    Fatal(anyhow::Error),
+}
+
 /// Opaque read-only pin of the limited child worker's current display
 /// topology. Any failed check permanently retires the pin.
 pub struct ChildDisplayPin {
@@ -65,6 +78,39 @@ impl ChildDisplayPin {
         };
         pin.check_desktop(worker)?;
         Ok(pin)
+    }
+
+    /// Observe the child desktop during an authorized resize, classifying only
+    /// single-display mid-transition GDI/DEVMODE mismatches or geometry updates
+    /// on the exact same monitor identity and display slot as
+    /// [`ResizeDesktopObservation::TransientGeometryChange`]. Worker identity,
+    /// desktop, monitor identity/slot, zero-display, multi-display, or
+    /// unclassified mode-query failures always return `Err`.
+    pub fn observe_desktop_for_resize(
+        worker: &super::WorkerIdentity,
+        expected_slot: u64,
+    ) -> Result<ResizeDesktopObservation> {
+        worker.require_supervised_child()?;
+        let expected_desktop = worker.window_desktop_name()?;
+        let first = sample_single_monitor_for_resize(expected_desktop, worker, expected_slot)?;
+
+        worker.require_supervised_child()?;
+        let second = sample_single_monitor_for_resize(expected_desktop, worker, expected_slot)?;
+        match classify_resize_pair(first, second, expected_slot)? {
+            ResizePairOutcome::Stable(snapshot, topology) => {
+                worker.recheck()?;
+                Ok(ResizeDesktopObservation::Pinned(Box::new(Self {
+                    worker: worker.evidence.clone(),
+                    snapshot,
+                    topology,
+                    retired: std::cell::Cell::new(false),
+                })))
+            }
+            ResizePairOutcome::TransientGeometryChange => {
+                worker.recheck()?;
+                Ok(ResizeDesktopObservation::TransientGeometryChange)
+            }
+        }
     }
     pub fn check_desktop(&self, worker: &super::WorkerIdentity) -> Result<()> {
         ensure!(!self.retired.replace(true) && self.worker == worker.evidence);
@@ -438,26 +484,239 @@ unsafe extern "system" fn visit_monitor(
     }
 }
 
-fn sample_monitor(monitor: HMONITOR) -> Result<MonitorSample> {
-    let display = monitor_display(monitor)?;
-    validate_display(&display)?;
-    ensure!(
-        !normalized_device_label(&display.device).is_empty(),
-        "workstation display name is invalid"
-    );
-    let orientation = monitor_orientation(&display.device, display.monitor_rect)?;
-    let (width, height) = rect_size(display.monitor_rect)?;
-    ensure!(
-        orientation.matches_dimensions(width, height),
-        "workstation display orientation does not match its geometry"
-    );
-    Ok(MonitorSample {
-        display,
-        orientation,
-    })
+#[derive(Clone, PartialEq, Eq)]
+struct MonitorIdentity {
+    monitor: usize,
+    device: String,
+    flags: u32,
 }
 
-fn monitor_orientation(device: &str, monitor_rect: [i32; 4]) -> Result<Orientation> {
+impl MonitorIdentity {
+    fn from_display(display: &DisplayEvidence) -> Self {
+        Self {
+            monitor: display.monitor,
+            device: normalized_device_label(&display.device),
+            flags: display.flags,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum ResizeSample {
+    Complete(MonitorSample),
+    TransientMode(MonitorIdentity),
+}
+
+impl ResizeSample {
+    fn identity(&self) -> MonitorIdentity {
+        match self {
+            Self::Complete(sample) => MonitorIdentity::from_display(&sample.display),
+            Self::TransientMode(identity) => identity.clone(),
+        }
+    }
+}
+
+enum ResizePairOutcome {
+    Stable(DisplaySnapshot, Topology),
+    TransientGeometryChange,
+}
+
+fn classify_resize_pair(
+    first: ResizeSample,
+    second: ResizeSample,
+    expected_slot: u64,
+) -> Result<ResizePairOutcome> {
+    let first_id = first.identity();
+    let second_id = second.identity();
+    ensure!(
+        display_slot_id(&first_id.device) == expected_slot
+            && display_slot_id(&second_id.device) == expected_slot
+            && first_id.flags & MONITORINFOF_PRIMARY != 0
+            && second_id.flags & MONITORINFOF_PRIMARY != 0,
+        "workstation display slot changed during resize"
+    );
+    ensure!(
+        first_id == second_id,
+        "workstation display identity changed during resize"
+    );
+    match (first, second) {
+        (ResizeSample::Complete(first), ResizeSample::Complete(second)) => {
+            let first_snapshot = DisplaySnapshot::from_monitors(vec![first])?;
+            let topology = first_snapshot.topology()?;
+            let second_snapshot = DisplaySnapshot::from_monitors(vec![second])?;
+            if second_snapshot == first_snapshot {
+                Ok(ResizePairOutcome::Stable(first_snapshot, topology))
+            } else {
+                Ok(ResizePairOutcome::TransientGeometryChange)
+            }
+        }
+        _ => Ok(ResizePairOutcome::TransientGeometryChange),
+    }
+}
+
+fn sample_single_monitor_for_resize(
+    expected_desktop: &str,
+    worker: &super::WorkerIdentity,
+    expected_slot: u64,
+) -> Result<ResizeSample> {
+    let before = observe_thread_desktop(expected_desktop)?;
+    let handles = enumerate_monitor_handles()?;
+    let after = observe_thread_desktop(expected_desktop)?;
+    ensure!(
+        before.handle == after.handle
+            && before.name == after.name
+            && before.receives_input == after.receives_input,
+        "workstation worker desktop changed during display observation"
+    );
+    worker.recheck()?;
+    ensure!(
+        handles.len() == 1,
+        "child display topology lost single-display isolation during resize"
+    );
+    let sample = sample_monitor_for_resize(handles[0], Some(expected_slot))?;
+    let final_desktop = observe_thread_desktop(expected_desktop)?;
+    ensure!(
+        before.handle == final_desktop.handle
+            && before.name == final_desktop.name
+            && before.receives_input == final_desktop.receives_input,
+        "workstation worker desktop changed during display observation"
+    );
+    worker.recheck()?;
+    worker.require_supervised_child()?;
+    Ok(sample)
+}
+
+#[derive(Default)]
+struct HandleScan {
+    handles: Vec<HMONITOR>,
+    failure: Option<&'static str>,
+}
+
+impl HandleScan {
+    fn fail(&mut self, message: &'static str) {
+        if self.failure.is_none() {
+            self.failure = Some(message);
+        }
+    }
+
+    fn visit(&mut self, monitor: HMONITOR) -> bool {
+        if self.failure.is_some() {
+            return false;
+        }
+        if self.handles.len() >= MAX_DISPLAYS {
+            self.fail("workstation display topology exceeds its display limit");
+            return false;
+        }
+        let raw = monitor.0 as usize;
+        if raw == 0 || raw == usize::MAX {
+            self.fail("workstation display handle is malformed");
+            return false;
+        }
+        if self.handles.iter().any(|seen| seen.0 as usize == raw) {
+            self.fail("workstation display enumeration is ambiguous");
+            return false;
+        }
+        self.handles.push(monitor);
+        true
+    }
+}
+
+fn enumerate_monitor_handles() -> Result<Vec<HMONITOR>> {
+    let mut scan = HandleScan::default();
+    // SAFETY: `scan` is a live local that outlives this synchronous
+    // enumeration; the callback catches panics and only records HMONITOR values.
+    let listed = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(visit_monitor_handle),
+            LPARAM((&mut scan as *mut HandleScan) as isize),
+        )
+    };
+    if let Some(failure) = scan.failure {
+        anyhow::bail!("{failure}");
+    }
+    ensure!(
+        listed.as_bool(),
+        "cannot enumerate workstation child desktop displays"
+    );
+    ensure!(
+        !scan.handles.is_empty(),
+        "workstation child desktop has no displays"
+    );
+    Ok(scan.handles)
+}
+
+unsafe extern "system" fn visit_monitor_handle(
+    monitor: HMONITOR,
+    _dc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: EnumDisplayMonitors passes the live `&mut HandleScan` from
+        // `enumerate_monitor_handles` for this synchronous callback.
+        let scan = unsafe { &mut *(lparam.0 as *mut HandleScan) };
+        scan.visit(monitor)
+    }));
+    match outcome {
+        Ok(continue_enumeration) => continue_enumeration.into(),
+        Err(_) => {
+            // SAFETY: The same live `&mut HandleScan` remains valid in the
+            // catch handler; `fail` only stores a static message.
+            let scan = unsafe { &mut *(lparam.0 as *mut HandleScan) };
+            scan.fail("workstation display enumeration panicked");
+            false.into()
+        }
+    }
+}
+
+fn sample_monitor(monitor: HMONITOR) -> Result<MonitorSample> {
+    match sample_monitor_for_resize(monitor, None)? {
+        ResizeSample::Complete(sample) => Ok(sample),
+        ResizeSample::TransientMode(_) => {
+            anyhow::bail!("workstation display mode does not match its monitor")
+        }
+    }
+}
+
+fn sample_monitor_for_resize(
+    monitor: HMONITOR,
+    expected_slot: Option<u64>,
+) -> Result<ResizeSample> {
+    let display = monitor_display(monitor)?;
+    validate_display(&display)?;
+    if normalized_device_label(&display.device).is_empty() {
+        anyhow::bail!("workstation display name is invalid");
+    }
+    let identity = MonitorIdentity::from_display(&display);
+    if let Some(expected) = expected_slot
+        && (display_slot_id(&identity.device) != expected
+            || identity.flags & MONITORINFOF_PRIMARY == 0)
+    {
+        anyhow::bail!("workstation display slot changed during resize");
+    }
+    let orientation = match monitor_orientation_for_resize(&display.device, display.monitor_rect) {
+        Ok(orientation) => orientation,
+        Err(ModeSampleError::TransientModeTransition) => {
+            return Ok(ResizeSample::TransientMode(identity));
+        }
+        Err(ModeSampleError::Fatal(error)) => return Err(error),
+    };
+    let (width, height) = rect_size(display.monitor_rect)?;
+    if !orientation.matches_dimensions(width, height) {
+        return Ok(ResizeSample::TransientMode(identity));
+    }
+    Ok(ResizeSample::Complete(MonitorSample {
+        display,
+        orientation,
+    }))
+}
+
+fn monitor_orientation_for_resize(
+    device: &str,
+    monitor_rect: [i32; 4],
+) -> std::result::Result<Orientation, ModeSampleError> {
     let wide: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
     let mut mode = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
@@ -468,32 +727,54 @@ fn monitor_orientation(device: &str, monitor_rect: [i32; 4]) -> Result<Orientati
     let found =
         unsafe { EnumDisplaySettingsW(PCWSTR(wide.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }
             .as_bool();
-    ensure!(found, "workstation display mode is unavailable");
-    validate_display_mode(&mode, monitor_rect)
+    if !found {
+        return Err(ModeSampleError::Fatal(anyhow::anyhow!(
+            "workstation display mode is unavailable"
+        )));
+    }
+    validate_display_mode_for_resize(&mode, monitor_rect)
 }
 
+#[cfg(test)]
 fn validate_display_mode(mode: &DEVMODEW, monitor_rect: [i32; 4]) -> Result<Orientation> {
+    match validate_display_mode_for_resize(mode, monitor_rect) {
+        Ok(orientation) => Ok(orientation),
+        Err(ModeSampleError::TransientModeTransition) => {
+            anyhow::bail!("workstation display mode does not match its monitor")
+        }
+        Err(ModeSampleError::Fatal(error)) => Err(error),
+    }
+}
+
+fn validate_display_mode_for_resize(
+    mode: &DEVMODEW,
+    monitor_rect: [i32; 4],
+) -> std::result::Result<Orientation, ModeSampleError> {
     let required = DM_POSITION.0 | DM_DISPLAYORIENTATION.0 | DM_PELSWIDTH.0 | DM_PELSHEIGHT.0;
-    ensure!(
-        mode.dmFields.0 & required == required,
-        "workstation display mode is incomplete"
-    );
-    let (width, height) = rect_size(monitor_rect)?;
+    if mode.dmFields.0 & required != required {
+        return Err(ModeSampleError::Fatal(anyhow::anyhow!(
+            "workstation display mode is incomplete"
+        )));
+    }
+    let (width, height) = rect_size(monitor_rect).map_err(ModeSampleError::Fatal)?;
     let [left, top, _, _] = monitor_rect;
     // SAFETY: EnumDisplaySettingsW initializes the display members of the
     // DEVMODE union for the current display mode.
     let position = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
     // SAFETY: The same display union member carries the current orientation.
     let rotation = unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation.0 };
-    ensure!(
-        position.x == left
-            && position.y == top
-            && mode.dmPelsWidth == width
-            && mode.dmPelsHeight == height,
-        "workstation display mode does not match its monitor"
-    );
-    orientation_from_mode(rotation, width, height)
-        .context("workstation display orientation is unsupported")
+    if position.x != left
+        || position.y != top
+        || mode.dmPelsWidth != width
+        || mode.dmPelsHeight != height
+    {
+        return Err(ModeSampleError::TransientModeTransition);
+    }
+    orientation_from_mode(rotation, width, height).ok_or_else(|| {
+        ModeSampleError::Fatal(anyhow::anyhow!(
+            "workstation display orientation is unsupported"
+        ))
+    })
 }
 
 fn orientation_from_mode(rotation: u32, width: u32, height: u32) -> Option<Orientation> {
@@ -689,6 +970,27 @@ mod tests {
         assert!(
             validate_display_mode(&mode(0, 0, 1920, 1080, DMDO_DEFAULT), [0, 0, 0, 1080]).is_err()
         );
+        // Resize classifier distinguishes mid-transition rect/DEVMODE mismatch
+        // (transient) from incomplete/unsupported modes or malformed rects (fatal).
+        assert!(matches!(
+            validate_display_mode_for_resize(&mode(0, 0, 1080, 1920, DMDO_90), rect),
+            Err(ModeSampleError::TransientModeTransition)
+        ));
+        assert!(matches!(
+            validate_display_mode_for_resize(&incomplete, rect),
+            Err(ModeSampleError::Fatal(_))
+        ));
+        assert!(matches!(
+            validate_display_mode_for_resize(&unsupported, rect),
+            Err(ModeSampleError::Fatal(_))
+        ));
+        assert!(matches!(
+            validate_display_mode_for_resize(
+                &mode(0, 0, 1920, 1080, DMDO_DEFAULT),
+                [0, 0, 0, 1080]
+            ),
+            Err(ModeSampleError::Fatal(_))
+        ));
     }
 
     #[test]
@@ -869,5 +1171,119 @@ mod tests {
             .expect("invalid monitor metadata")
             .to_string();
         assert!(!error.contains("1357") && !error.contains("2468"));
+    }
+
+    #[test]
+    fn resize_pair_classification_rejects_monitor_identity_and_slot_changes() {
+        let slot1 = display_slot_id(DISPLAY1);
+        let first = primary();
+        let first_id = MonitorIdentity::from_display(&first.display);
+
+        // Identical complete samples -> Stable.
+        assert!(matches!(
+            classify_resize_pair(
+                ResizeSample::Complete(first.clone()),
+                ResizeSample::Complete(first.clone()),
+                slot1
+            )
+            .unwrap(),
+            ResizePairOutcome::Stable(_, _)
+        ));
+
+        // Same monitor identity (HMONITOR, device, slot, primary flag) with
+        // updated geometry/DPI/orientation -> TransientGeometryChange.
+        let mut resized = first.clone();
+        resized.display.monitor_rect = [0, 0, 900, 1600];
+        resized.display.work_rect = [0, 0, 900, 1560];
+        resized.display.dpi_x = 144;
+        resized.display.dpi_y = 144;
+        resized.orientation = Orientation::Portrait;
+        assert!(matches!(
+            classify_resize_pair(
+                ResizeSample::Complete(first.clone()),
+                ResizeSample::Complete(resized),
+                slot1
+            )
+            .unwrap(),
+            ResizePairOutcome::TransientGeometryChange
+        ));
+
+        // Transient mode mismatch on the exact same monitor identity -> TransientGeometryChange.
+        assert!(matches!(
+            classify_resize_pair(
+                ResizeSample::Complete(first.clone()),
+                ResizeSample::TransientMode(first_id.clone()),
+                slot1
+            )
+            .unwrap(),
+            ResizePairOutcome::TransientGeometryChange
+        ));
+
+        // Different HMONITOR handle between samples -> Fatal error, EVEN when
+        // either or both samples hit a transient mode mismatch on the same slot.
+        let mut changed_hmonitor = first.clone();
+        changed_hmonitor.display.monitor = 0x2000;
+        let changed_id = MonitorIdentity::from_display(&changed_hmonitor.display);
+        assert!(
+            classify_resize_pair(
+                ResizeSample::Complete(first.clone()),
+                ResizeSample::Complete(changed_hmonitor),
+                slot1
+            )
+            .is_err()
+        );
+        assert!(
+            classify_resize_pair(
+                ResizeSample::Complete(first.clone()),
+                ResizeSample::TransientMode(changed_id.clone()),
+                slot1
+            )
+            .is_err()
+        );
+        assert!(
+            classify_resize_pair(
+                ResizeSample::TransientMode(changed_id.clone()),
+                ResizeSample::Complete(first.clone()),
+                slot1
+            )
+            .is_err()
+        );
+        assert!(
+            classify_resize_pair(
+                ResizeSample::TransientMode(first_id),
+                ResizeSample::TransientMode(changed_id),
+                slot1
+            )
+            .is_err()
+        );
+
+        // Different display slot -> Fatal error.
+        let mut changed_device = first.clone();
+        changed_device.display.device = DISPLAY2.into();
+        assert!(
+            classify_resize_pair(
+                ResizeSample::Complete(first),
+                ResizeSample::Complete(changed_device.clone()),
+                slot1
+            )
+            .is_err()
+        );
+        assert!(
+            classify_resize_pair(
+                ResizeSample::Complete(changed_device.clone()),
+                ResizeSample::Complete(changed_device),
+                slot1
+            )
+            .is_err()
+        );
+
+        // Unclassified EnumDisplaySettingsW lookup failure -> Fatal, never transient.
+        assert!(matches!(
+            monitor_orientation_for_resize(
+                r"\\.\NONEXISTENT_WORKSTATION_DISPLAY_999",
+                [0, 0, 1920, 1080]
+            ),
+            Err(ModeSampleError::Fatal(_))
+        ));
     }
 }

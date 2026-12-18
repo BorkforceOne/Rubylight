@@ -63,6 +63,11 @@ pub struct PreparedPresentation {
 /// Keep OS handles in the limited child. Commands recheck the session and
 /// pin the exact object (including PID + creation time) through execution.
 /// Never open a default console endpoint when a capability is unavailable.
+#[cfg(any(test, feature = "test-support"))]
+pub fn video_record(generation: u64, track: (u64, u64), packet: &[u8]) -> Option<Vec<u8>> {
+    rubylight_wire::work_bind::video_record(generation, track, packet).ok()
+}
+
 pub trait Services: Recovery + Send + Sync {
     /// Fence every remote sender immediately, including browser peers and
     /// game routes. This must not wait on the coordinator or close local apps.
@@ -149,6 +154,20 @@ pub trait Services: Recovery + Send + Sync {
     /// Local presentation policy chooses the approved windows, never the socket.
     fn windows(&self, _publisher: &Attachment, _member: &Attachment) -> Result<Vec<Application>> {
         Ok(vec![])
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    fn test_window(
+        &self,
+        _app_id: u64,
+    ) -> Option<
+        Box<
+            dyn butterpollo_session::workstation::presentation::feed::WindowSource<
+                    Image = (),
+                    Encoded = butterpollo_session::workstation::presentation::bridge::AccessUnit,
+                > + Send,
+        >,
+    > {
+        None
     }
     fn emit(
         &self,

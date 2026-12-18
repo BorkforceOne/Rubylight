@@ -107,8 +107,8 @@ struct Candidate {
     size: u64,
 }
 impl Candidate {
-    fn open(root: &SharedFolderConfig, path: &str) -> Result<Self> {
-        let file = open_source(root, path)?;
+    fn open(root: &SharedFolderConfig, path: &str, expected: &ExpectedUser) -> Result<Self> {
+        let file = open_source(root, path, expected)?;
         let size = file.metadata()?.len();
         ensure!(size <= MAX_FILE);
         Ok(Self {
@@ -239,12 +239,14 @@ fn listing(
     folder: &SharedFolderConfig,
     path: &str,
     start: usize,
+    expected_user: &ExpectedUser,
     allowed: &dyn Fn() -> bool,
 ) -> Result<(Value, Option<usize>)> {
     let directory = folder.resolve_relative(path)?;
-    let _pins = share::directories(&directory)?;
+    let user = UserContext::open(expected_user)?;
     let mut next = None;
-    let entries = as_user(|| -> Result<Vec<Value>> {
+    let entries = user.run(|| -> Result<Vec<Value>> {
+        let _pins = share::pin_directories(&directory)?;
         let mut entries = Vec::new();
         for (index, item) in std::fs::read_dir(&directory)?.enumerate().skip(start) {
             ensure!(allowed());
@@ -264,13 +266,22 @@ fn listing(
             if folder.resolve_relative(&relative).is_err() {
                 continue;
             }
-            let meta = item.metadata()?;
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
             if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file()) {
                 continue;
             }
             let kind = if meta.is_dir() { "directory" } else { "file" };
-            entries.push(json!({"name":name,"kind":kind,"path":relative,"size":meta.len(),
-                "modified_at_ms":meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64}));
+            let modified_at_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as u64);
+            entries.push(
+                json!({"name":name,"kind":kind,"path":relative,"size":meta.len(),
+                "modified_at_ms":modified_at_ms}),
+            );
         }
         Ok(entries)
     })??;
@@ -477,7 +488,10 @@ impl BrowserChannel {
                         index
                     }
                 };
-                let (mut result, next) = listing(folder, path, start, &allowed)?;
+                let expected_user = p
+                    .expected_user(&s)
+                    .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
+                let (mut result, next) = listing(folder, path, start, &expected_user, &allowed)?;
                 if let Some(index) = next {
                     let token = uuid::Uuid::new_v4().simple().to_string();
                     result["next_cursor"] = json!(token);
@@ -501,11 +515,14 @@ impl BrowserChannel {
                     ) && (1024..=CHUNK).contains(&chunk)
                         && size.div_ceil(chunk) == number(msg, "total_chunks")?
                 );
+                let expected_user = p
+                    .expected_user(&s)
+                    .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
                 let output = if msg.get("share_id").is_some() {
-                    Destination::new(root()?, path, name)?
+                    Destination::new(root()?, path, name, &expected_user)?
                 } else {
                     ensure!(path.is_empty());
-                    Destination::clipboard(name)?
+                    Destination::clipboard(name, &expected_user)?
                 };
                 let h = p.host.upgrade().context("host stopped")?;
                 let file = staging(&h)?;
@@ -567,7 +584,10 @@ impl BrowserChannel {
                 ensure!(
                     self.downloads.len() < MAX_TRANSFERS && !self.downloads.contains_key(token)
                 );
-                let file = Candidate::open(root()?, path)?;
+                let expected_user = p
+                    .expected_user(&s)
+                    .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
+                let file = Candidate::open(root()?, path, &expected_user)?;
                 start_download(&mut self.downloads, revision, token, file, &allowed)?
             }
             "file_offer_accept" | "file_offer_decline" => {
@@ -645,12 +665,15 @@ impl BrowserChannel {
                 revision: Some(revision),
                 ..Default::default()
             };
+            let expected_user = p
+                .expected_user(&s)
+                .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
             for path in paths {
                 ensure!(allowed());
                 let Ok((root, relative)) = clipboard_path(&policy, &path) else {
                     return Ok(None);
                 };
-                let Ok(file) = Candidate::open(root, &relative) else {
+                let Ok(file) = Candidate::open(root, &relative, &expected_user) else {
                     return Ok(None);
                 };
                 offers.push(file)?;

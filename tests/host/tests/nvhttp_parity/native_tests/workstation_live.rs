@@ -114,6 +114,7 @@ impl worker::Services for Stub {
     }
     fn capabilities(&self) -> wire::WorkstationCapabilities {
         wire::WorkstationCapabilities {
+            pen_input: true,
             desktop_presentation: self.desktop_enabled,
             ..Default::default()
         }
@@ -437,6 +438,7 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
         ] {
             assert!(status["capabilities"][key].is_boolean(), "{key}");
         }
+        assert_eq!(status["capabilities"]["pen_input"], registered);
         let checks = status["checks"].as_array().unwrap();
         assert_eq!(checks.len(), 9);
         let mut count = 0;

@@ -41,7 +41,7 @@ Open **Workstations** in the console to manage device grants, inspect live sessi
 - **No access by default:** every device starts with **no** Workstation access, including existing paired devices, the first paired device, devices with **Everything**, and devices with **Host control**.
 - **Explicit per-device grants:** select **Edit access** for a device and grant only the rights it should hold: **View**, **Control**, **Terminal** (limited-user shell inside the child session), **Clipboard read / write**, **Files read / write**, **Audio playback**, **Notifications**, **Internet (WAN) access**, and **Local approval**.
 - **Multi-app and optional Full desktop:** launch, switch, and close multiple approved applications concurrently across independent windows on Nightjar Desktop and Android. Switching from app windows to **Full desktop** inside the child session requires explicit viewer consent whenever viewers are attached (either disconnect them or reauthorize the exact live audience).
-- **Pinned input:** keyboard, pointer and native scroll wheel input target only approved workstation surfaces. On Nightjar Desktop, **`Ctrl+Alt+Shift+R`** always releases input locally.
+- **Pinned input:** keyboard, pointer, native scroll wheel, and native stylus/pen input (`PT_PEN` pressure, tilt, barrel, and eraser) target only approved workstation surfaces inside the child session. On Nightjar Desktop, **`Ctrl+Alt+Shift+R`** always releases input locally.
 - **Full clipboard and resumable files:** with matching grants, copy and paste UTF-16 text (up to 1 MiB), images (up to 32 MiB), and clipboard file offers bidirectionally, or browse, download and upload files inside shared folders with SHA-256 verification and resumable transfers after disconnects.
 - **Display sizing and orientation:** resize, scale (`100–500%` DPI), or rotate (`0°`, `90°`, `180°`, `270°`) the child session display directly from Nightjar Desktop, Android, or `/work/`.
 - **Detach, resume, handoff and emergency disconnect:** detach while leaving apps running in the background, resume across generations without relaunching, move control with **Continue here**, or use **Emergency disconnect** to cut off every active stream immediately without deleting saved permissions. Revoking a device's rights cuts off its active session immediately.
@@ -66,7 +66,6 @@ Rubylight enforces strict session isolation and refuses capabilities that cannot
 
 - **Single virtual monitor:** the child session supports one virtual monitor with live resolution, DPI scale (`100–500%`) and orientation changes. Multi-monitor child layouts (`>1` panel) are refused honestly on Windows 8.0.
 - **Microphone input:** remote microphone routing into the child session stays off on Windows 8.0 until a session-isolated microphone path is verified.
-- **Native pen pressure/tilt:** basic pointer and scroll input work across all approved surfaces; native Windows pen injection stays disabled on the host unless child-session isolation without console leakage is verified.
 - **Security keys (WebAuthn / FIDO2):** host-side security key forwarding stays off until verified with a physically connected key.
 
 ## FAQ

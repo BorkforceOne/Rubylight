@@ -12,7 +12,7 @@ use butterpollo_session::workstation::{
 };
 use butterpollo_win_io::{
     shared_folder::SharedFolder,
-    user_folder::{PartFile, UserFolder, as_user},
+    user_folder::{ExpectedUser, PartFile, UserContext, UserFolder},
     workstation::supervisor::share,
 };
 use rubylight_wire::work_files::Direction;
@@ -74,29 +74,53 @@ pub(super) struct Destination {
     name: String,
     folder: UserFolder,
     root: SharedFolder,
+    user: UserContext,
     _pins: Vec<File>,
 }
 impl Destination {
-    fn new(root: &SharedFolderConfig, relative: &str, name: &str) -> anyhow::Result<Self> {
+    fn new(
+        root: &SharedFolderConfig,
+        relative: &str,
+        name: &str,
+        expected: &ExpectedUser,
+    ) -> anyhow::Result<Self> {
         ensure!(root.allows_write());
         butterpollo_session::file_transfer::check_name(name)?;
-        let pins = share::directories(&root.resolve_relative(relative)?)?;
-        let root = SharedFolder::open(&root.path)?;
+        let user = UserContext::open(expected)?;
+        Self::new_in(root, relative, name, user)
+    }
+    fn new_in(
+        root: &SharedFolderConfig,
+        relative: &str,
+        name: &str,
+        user: UserContext,
+    ) -> anyhow::Result<Self> {
+        ensure!(root.allows_write());
+        butterpollo_session::file_transfer::check_name(name)?;
+        user.verify()?;
+        let pins = share::directories_in(&root.resolve_relative(relative)?, &user)?;
+        let root = SharedFolder::open_in_context(&root.path, &user)?;
         let folder = root.upload_folder(&names(relative))?;
+        user.verify()?;
         Ok(Self {
             name: name.into(),
             folder,
             root,
+            user,
             _pins: pins,
         })
     }
-    fn clipboard(name: &str) -> anyhow::Result<Self> {
+    fn clipboard(name: &str, expected: &ExpectedUser) -> anyhow::Result<Self> {
         butterpollo_session::file_transfer::check_name(name)?;
-        let downloads = UserFolder::open(None)?;
-        let _parent = share::directories(downloads.path())?;
+        let user = UserContext::open(expected)?;
+        let downloads = UserFolder::open_in_context(None, &user)?;
         let path = downloads.path().join("Workstation");
-        as_user(|| std::fs::create_dir_all(&path))??;
-        Self::new(
+        let _parent = user.run(|| -> anyhow::Result<Vec<File>> {
+            let parent = share::pin_directories(downloads.path())?;
+            std::fs::create_dir_all(&path)?;
+            Ok(parent)
+        })??;
+        Self::new_in(
             &SharedFolderConfig {
                 id: 1,
                 name: "Workstation".into(),
@@ -105,6 +129,7 @@ impl Destination {
             },
             "",
             name,
+            user,
         )
     }
     pub(super) fn stage(
@@ -113,6 +138,7 @@ impl Destination {
         allowed: &dyn Fn() -> bool,
     ) -> anyhow::Result<Staged> {
         ensure!(allowed());
+        self.user.verify()?;
         file.rewind()?;
         let mut upload = self.root.create_part(&self.folder, &self.name)?;
         let mut buf = vec![0; 65536];
@@ -125,6 +151,7 @@ impl Destination {
             upload.write_all(&buf[..n])?;
         }
         ensure!(allowed());
+        self.user.verify()?;
         Ok(Staged {
             upload,
             destination: self,
@@ -137,20 +164,29 @@ pub(super) fn source(
     relative: &str,
     entry: u64,
     version: u64,
+    expected: &ExpectedUser,
 ) -> anyhow::Result<PinnedSource> {
     pin(
-        open_source(root, relative)?,
+        open_source(root, relative, expected)?,
         root.share_id()?,
         entry,
         version,
     )
 }
 
-fn open_source(root: &SharedFolderConfig, relative: &str) -> anyhow::Result<File> {
+fn open_source(
+    root: &SharedFolderConfig,
+    relative: &str,
+    expected: &ExpectedUser,
+) -> anyhow::Result<File> {
     let path = root.resolve_relative(relative)?;
-    let _pins = share::directories(path.parent().context("missing parent")?)?;
-    let share = SharedFolder::open(&root.path)?;
-    Ok(share.open_work_file(&names(relative))?)
+    let parent = path.parent().context("missing parent")?;
+    let user = UserContext::open(expected)?;
+    let _pins = share::directories_in(parent, &user)?;
+    let share = SharedFolder::open_in_context(&root.path, &user)?;
+    let file = share.open_work_file(&names(relative))?;
+    user.verify()?;
+    Ok(file)
 }
 
 fn pin(file: File, share: ShareId, entry: u64, version: u64) -> anyhow::Result<PinnedSource> {
@@ -181,13 +217,31 @@ fn clipboard_path<'a>(
     ))
 }
 
+fn finish_part_with_verify(
+    mut upload: PartFile,
+    post_verify: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<String> {
+    let name = upload.publish_pending()?;
+    post_verify()?;
+    upload.keep_published();
+    Ok(name)
+}
+
 pub(super) struct Staged {
     upload: PartFile,
     destination: Destination,
 }
 impl Staged {
     fn finish(self) -> anyhow::Result<()> {
-        self.upload.finish()?;
+        let Self {
+            upload,
+            destination,
+        } = self;
+        destination.user.verify()?;
+        finish_part_with_verify(upload, || {
+            destination.user.verify()?;
+            Ok(())
+        })?;
         Ok(())
     }
 }
@@ -236,7 +290,9 @@ impl PendingFiles {
             .context("missing file")?;
         let mut paths = Vec::new();
         for entry in &mut staged {
+            entry.destination.user.verify()?;
             let name = entry.upload.publish_pending()?;
+            entry.destination.user.verify()?;
             paths.push(entry.destination.folder.path().join(name));
         }
         Ok(Published {
@@ -298,6 +354,7 @@ impl Uploads {
         ensure!(e.share == share && e.summary.is_dir);
         Ok(e.relative.clone())
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn browse(
         &mut self,
         owner: &Attachment,
@@ -305,6 +362,7 @@ impl Uploads {
         revision: u64,
         (policy_revision, policy): &(u64, WorkstationProvisioning),
         pin: Option<PinnedSource>,
+        expected_user: &ExpectedUser,
         allowed: &dyn Fn() -> bool,
     ) -> anyhow::Result<wire::FilesReply> {
         ensure!(allowed() && req.validate().is_ok());
@@ -354,7 +412,7 @@ impl Uploads {
                 let folder = root(*share)?;
                 let parent = self.parent(*share, *parent_entry)?;
                 let path = folder.resolve_relative(&parent)?;
-                let _pins = share::directories(&path)?;
+                let user = UserContext::open(expected_user)?;
                 let start = if let Some(token) = cursor {
                     let (s, p, n) = self.cursors.remove(token).context("unknown cursor")?;
                     ensure!((s, p) == (*share, *parent_entry));
@@ -362,8 +420,12 @@ impl Uploads {
                 } else {
                     0
                 };
-                // Bound both the page and the number of untrusted names inspected.
-                as_user(|| -> anyhow::Result<()> {
+                // Run directory chain pinning and read_dir under ONE single
+                // verified user token and impersonation scope with pre/post
+                // session and SID continuity checks.
+                user.run(|| -> anyhow::Result<()> {
+                    let _pins = share::pin_directories(&path)?;
+                    // Bound both the page and the number of untrusted names inspected.
                     for (n, item) in std::fs::read_dir(&path)?.enumerate().skip(start) {
                         ensure!(allowed());
                         if result.entries.len() >= 32 || n - start >= 256 {
@@ -385,7 +447,9 @@ impl Uploads {
                         if folder.resolve_relative(&relative).is_err() {
                             continue;
                         }
-                        let meta = item.metadata()?;
+                        let Ok(meta) = item.metadata() else {
+                            continue;
+                        };
                         if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file())
                         {
                             continue;
@@ -398,10 +462,10 @@ impl Uploads {
                             size: if meta.is_dir() { 0 } else { meta.len() },
                             version: id(),
                             modified_unix_ms: meta
-                                .modified()?
-                                .duration_since(UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_millis() as u64,
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map_or(0, |d| d.as_millis() as u64),
                             sha256: None,
                         };
                         if summary.validate().is_err() {
@@ -433,7 +497,9 @@ impl Uploads {
                 let mut summary = e.summary.clone();
                 let folder = root(*share)?;
                 if summary.is_dir {
-                    let _pins = share::directories(&folder.resolve_relative(&e.relative)?)?;
+                    let user = UserContext::open(expected_user)?;
+                    let _pins =
+                        share::directories_in(&folder.resolve_relative(&e.relative)?, &user)?;
                 } else {
                     let pin = pin.context("missing pinned file")?;
                     ensure!(
@@ -464,7 +530,12 @@ impl Uploads {
                 let folder = root(*share)?;
                 let share_id = folder.share_id()?;
                 ensure!(policy.can_write_share(share_id));
-                let output = Destination::new(folder, &self.parent(*share, *parent_entry)?, name)?;
+                let output = Destination::new(
+                    folder,
+                    &self.parent(*share, *parent_entry)?,
+                    name,
+                    expected_user,
+                )?;
                 let prepared = wire::PreparedUpload {
                     share_id: *share,
                     source_id: id(),
@@ -498,6 +569,7 @@ impl Uploads {
     pub fn outbound(
         paths: Vec<PathBuf>,
         policy: &WorkstationProvisioning,
+        expected_user: &ExpectedUser,
         allowed: &dyn Fn() -> bool,
     ) -> anyhow::Result<Outbound> {
         let mut entries = Vec::new();
@@ -505,7 +577,7 @@ impl Uploads {
         for path in paths {
             ensure!(allowed());
             let (folder, relative) = clipboard_path(policy, &path)?;
-            let pin = source(folder, &relative, id(), id())?;
+            let pin = source(folder, &relative, id(), id(), expected_user)?;
             entries.push(clipboard::FileEntry {
                 share: folder.id,
                 source: pin.source().get(),
@@ -548,6 +620,7 @@ impl Uploads {
         offer: Option<service::Offer>,
         kind: u8,
         download: bool,
+        expected_user: &ExpectedUser,
     ) -> Option<FileRequest> {
         let staging = |share, destination, version| {
             let file = staging(h).ok()?;
@@ -583,7 +656,10 @@ impl Uploads {
                     }
                     self.proposed_pending = Some((pending.revision, offer.index));
                     let name = pending.names.get(offer.index)?;
-                    self.proposed = Some((false, Some(Destination::clipboard(name).ok()?)));
+                    self.proposed = Some((
+                        false,
+                        Some(Destination::clipboard(name, expected_user).ok()?),
+                    ));
                     staging(
                         ShareId::new(1).ok()?,
                         DestinationId::new(1).ok()?,
@@ -707,7 +783,9 @@ mod tests {
             read_only: false,
         };
         for name in ["x".repeat(201), format!("{}x", "🌠".repeat(100))] {
-            let error = Destination::new(&folder, "", &name).err().unwrap();
+            let error = Destination::new(&folder, "", &name, &ExpectedUser::default())
+                .err()
+                .unwrap();
             assert!(error.is::<butterpollo_session::file_transfer::NameError>());
         }
     }
@@ -720,5 +798,325 @@ mod tests {
         assert_eq!(cursors.remove("0"), None);
         assert_eq!(cursors.remove("1"), Some(1));
         assert_eq!(cursors.remove("1"), None);
+    }
+    #[test]
+    fn list_directory_stat_and_prepare_upload_succeed_on_real_share_directory() -> anyhow::Result<()>
+    {
+        use butterpollo_session::workstation::{
+            AccessPath, ClipboardBoundary, DeviceBoundary, InputBoundary, IsolationEvidence,
+            LockPolicy, MediaBoundary, Permissions, PresentationId, Role, SessionEvidence,
+            SessionIdentity, Workstation,
+        };
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let temp = TempDir(std::env::temp_dir().join(format!("rl-files-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&temp.0)?;
+        let canonical = temp.0.canonicalize()?;
+        let raw = canonical.to_str().context("non-utf8 temp dir")?;
+        let root = PathBuf::from(raw.strip_prefix(r"\\?\").unwrap_or(raw));
+        let share_dir = root.join("w20-share1");
+        std::fs::create_dir_all(share_dir.join("sub"))?;
+        std::fs::write(share_dir.join("hello.txt"), b"abc")?;
+        let policy = (
+            3u64,
+            WorkstationProvisioning {
+                enabled: true,
+                shared_folders: vec![SharedFolderConfig {
+                    id: 7,
+                    name: "Share1".into(),
+                    path: share_dir,
+                    read_only: false,
+                }],
+                ..Default::default()
+            },
+        );
+        let pres = PresentationId::new();
+        let mut ws = Workstation::start(
+            IsolationEvidence {
+                sample: 1,
+                session: SessionEvidence {
+                    target: SessionIdentity {
+                        provider: "test".into(),
+                        session_id: 2,
+                        account: "test".into(),
+                        logon_id: 3,
+                        desktop: "default".into(),
+                        worker_pid: 4,
+                        worker_created: 5,
+                    },
+                    console_session_id: 1,
+                    console_account: "test".into(),
+                    target_active: true,
+                    console_active: true,
+                },
+                media: MediaBoundary {
+                    display_lease: 1,
+                    audio_lease: 2,
+                    display_bound: true,
+                    audio_bound: true,
+                },
+                input: InputBoundary {
+                    desktop_lease: 3,
+                    targets_worker: true,
+                    console_isolated: true,
+                    supported: true,
+                },
+                clipboard: ClipboardBoundary {
+                    clipboard_lease: 4,
+                    isolated: true,
+                },
+                device: DeviceBoundary {
+                    device_lease: 5,
+                    isolated: true,
+                },
+            }
+            .verify()
+            .unwrap(),
+            LockPolicy::DisconnectOnLock,
+        );
+        ws.grant(
+            "dev-files",
+            Permissions {
+                viewer: Some(pres),
+                control: true,
+                ..Default::default()
+            },
+        );
+        let owner = ws
+            .admit("dev-files", Role::Control, AccessPath::Lan, pres)
+            .unwrap();
+        let mut uploads = Uploads::default();
+        let req = |request_id, operation| wire::FilesRequest {
+            request_id,
+            attachment: "tok".into(),
+            generation: owner.generation,
+            operation,
+        };
+        let shares = uploads.browse(
+            &owner,
+            &req(1, wire::FilesOperation::ListShares {}),
+            1,
+            &policy,
+            None,
+            &ExpectedUser::default(),
+            &|| true,
+        )?;
+        assert_eq!(shares.shares.len(), 1);
+        assert_eq!(shares.shares[0].share_id, 7);
+
+        let listed = uploads.browse(
+            &owner,
+            &req(
+                2,
+                wire::FilesOperation::ListDirectory {
+                    share: 7,
+                    parent_entry: None,
+                    cursor: None,
+                },
+            ),
+            1,
+            &policy,
+            None,
+            &ExpectedUser::default(),
+            &|| true,
+        )?;
+        let file_entry = listed
+            .entries
+            .iter()
+            .find(|e| e.name == "hello.txt")
+            .expect("hello.txt listed");
+        assert!(!file_entry.is_dir);
+        assert_eq!(file_entry.size, 3);
+        let dir_entry = listed
+            .entries
+            .iter()
+            .find(|e| e.name == "sub")
+            .expect("sub dir listed");
+        assert!(dir_entry.is_dir);
+
+        let (relative, version) = uploads
+            .stat(&owner, 7, file_entry.entry_id)?
+            .expect("file stat selection");
+        assert_eq!(relative, "hello.txt");
+        assert_eq!(version, file_entry.version);
+        let pinned = source(
+            &policy.1.shared_folders[0],
+            &relative,
+            file_entry.entry_id,
+            version,
+            &ExpectedUser::default(),
+        )?;
+        let stat_reply = uploads.browse(
+            &owner,
+            &req(
+                3,
+                wire::FilesOperation::Stat {
+                    share: 7,
+                    entry: file_entry.entry_id,
+                },
+            ),
+            1,
+            &policy,
+            Some(pinned),
+            &ExpectedUser::default(),
+            &|| true,
+        )?;
+        let stat_entry = stat_reply.entry.expect("stat entry");
+        assert_eq!(
+            stat_entry.sha256.as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+
+        let prepared = uploads.browse(
+            &owner,
+            &req(
+                4,
+                wire::FilesOperation::PrepareUpload {
+                    share: 7,
+                    parent_entry: Some(dir_entry.entry_id),
+                    name: "uploaded.txt".into(),
+                    size: 3,
+                    sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                        .into(),
+                },
+            ),
+            1,
+            &policy,
+            None,
+            &ExpectedUser::default(),
+            &|| true,
+        )?;
+        assert_eq!(prepared.upload.expect("prepared upload").share_id, 7);
+
+        // Identity mismatch (wrong user SID or session) must fail closed on ListDirectory,
+        // Stat (dir), source open, and PrepareUpload.
+        let wrong_user = ExpectedUser {
+            session_id: None,
+            account_sid: Some("S-1-5-21-0-0-0-9999".into()),
+        };
+        assert!(
+            uploads
+                .browse(
+                    &owner,
+                    &req(
+                        5,
+                        wire::FilesOperation::ListDirectory {
+                            share: 7,
+                            parent_entry: None,
+                            cursor: None,
+                        },
+                    ),
+                    1,
+                    &policy,
+                    None,
+                    &wrong_user,
+                    &|| true,
+                )
+                .is_err()
+        );
+        assert!(
+            uploads
+                .browse(
+                    &owner,
+                    &req(
+                        6,
+                        wire::FilesOperation::Stat {
+                            share: 7,
+                            entry: dir_entry.entry_id,
+                        },
+                    ),
+                    1,
+                    &policy,
+                    None,
+                    &wrong_user,
+                    &|| true,
+                )
+                .is_err()
+        );
+        assert!(
+            source(
+                &policy.1.shared_folders[0],
+                &relative,
+                file_entry.entry_id,
+                version,
+                &wrong_user,
+            )
+            .is_err()
+        );
+        assert!(
+            uploads
+                .browse(
+                    &owner,
+                    &req(
+                        7,
+                        wire::FilesOperation::PrepareUpload {
+                            share: 7,
+                            parent_entry: Some(dir_entry.entry_id),
+                            name: "blocked.txt".into(),
+                            size: 3,
+                            sha256:
+                                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                                    .into(),
+                        },
+                    ),
+                    1,
+                    &policy,
+                    None,
+                    &wrong_user,
+                    &|| true,
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn finish_part_with_verify_rolls_back_published_file_when_post_verify_fails()
+    -> anyhow::Result<()> {
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let temp = TempDir(
+            std::env::temp_dir().join(format!("rl-files-rollback-{}", uuid::Uuid::new_v4())),
+        );
+        std::fs::create_dir_all(&temp.0)?;
+        let canonical = temp.0.canonicalize()?;
+        let raw = canonical.to_str().context("non-utf8 temp dir")?;
+        let dir = PathBuf::from(raw.strip_prefix(r"\\?\").unwrap_or(raw));
+        let user = UserContext::open(&ExpectedUser::default())?;
+        let folder = UserFolder::open_in_context(Some(&dir), &user)?;
+
+        // 1. Failing post-publication identity continuity rolls back the renamed file.
+        let mut rollback_part = folder.create_part("rollback.txt")?;
+        std::io::Write::write_all(&mut rollback_part, b"secret-upload")?;
+        let err = finish_part_with_verify(rollback_part, || {
+            anyhow::bail!("session identity changed mid-publication")
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("identity changed"));
+        assert!(
+            !dir.join("rollback.txt").exists(),
+            "failed post-publish verify must roll back published file via open DELETE handle"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir)?.count(),
+            0,
+            "neither published target nor .part file may remain after rollback"
+        );
+
+        // 2. Passing post-publication continuity disarms rollback and keeps the file.
+        let mut keep_part = folder.create_part("kept.txt")?;
+        std::io::Write::write_all(&mut keep_part, b"good-upload")?;
+        let name = finish_part_with_verify(keep_part, || Ok(()))?;
+        assert_eq!(name, "kept.txt");
+        assert_eq!(std::fs::read(dir.join("kept.txt"))?, b"good-upload");
+        Ok(())
     }
 }
