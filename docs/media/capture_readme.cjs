@@ -109,14 +109,34 @@ function workstations(active) {
     files_read: false, files_write: false, playback: false, microphone: false, webcam: false, printer: false,
     usb: false, tablet: false, notifications: false, require_approval: false, security_key: false,
   };
-  const grant = { ...none, view: true, control: true, clipboard_read: true, clipboard_write: true,
-    files_read: true, files_write: true, playback: true };
+  const grant = { ...none, view: true, control: true, terminal: true, clipboard_read: true, clipboard_write: true,
+    files_read: true, files_write: true, playback: true, notifications: true };
   return {
     enabled: true, background_mode: 'workstation',
+    setup_state: 'ready',
+    setup_message: 'Workstation Mode is ready on port 55421.',
+    provisioning_revision: 3,
+    capabilities: {
+      security_key: false, wheel_input: true, pen_input: false, clipboard_image: true,
+      files_download: true, multi_app: true, microphone: false, desktop_presentation: true,
+    },
+    provisioning: {
+      enabled: true, port: 55421, playback: true, microphone: false, presentation_default: 'apps',
+      applications: [
+        { id: 1, name: 'Code Studio', path: 'C:\\Program Files\\Code Studio\\CodeStudio.exe' },
+        { id: 2, name: 'Vector Pro', path: 'C:\\Program Files\\Vector Pro\\VectorPro.exe' },
+        { id: 3, name: 'Notes', path: 'C:\\Program Files\\Notes\\Notes.exe' },
+      ],
+      shared_folders: [
+        { id: 1, name: 'Project Files', path: 'D:\\Projects', read_only: false },
+        { id: 2, name: 'Reference Assets', path: 'D:\\Assets', read_only: true },
+      ],
+    },
     checks: [
-      { id: 'os', state: 'pass', title: 'Windows edition', detail: 'Windows 11 Pro' },
-      { id: 'audio', state: 'pass', title: 'Audio isolation', detail: 'Separate audio for each desktop.' },
-      { id: 'input', state: 'pass', title: 'Input isolation', detail: 'Keyboard and pointer stay in the Work session.' },
+      { id: 'os', state: 'pass', title: 'Windows edition', detail: 'Windows 11 Pro verified.' },
+      { id: 'child_sessions', state: 'pass', title: 'Child sessions', detail: 'Isolated child session ready.' },
+      { id: 'audio', state: 'pass', title: 'Audio isolation', detail: 'Separate virtual speakers verified.' },
+      { id: 'input', state: 'pass', title: 'Input & clipboard', detail: 'Pinned input and private clipboard verified.' },
     ],
     access: { revision: 1, profile: 'balanced', activity: [], devices: [
       { id: 'a'.repeat(64), name: 'Laptop', enabled: true, grant },
@@ -222,8 +242,7 @@ const stills = {
       await page.evaluate(() => window.scrollTo(0, 0));
     },
   },
-  workstations: { path: '/workstations', scene: idle,
-    act: (page) => page.locator('.checks summary').click() },
+  workstations: { path: '/workstations', scene: idle },
   access: { path: '/workstations', scene: idle, top: '#device-access', margin: 86,
     act: (page) => page.getByRole('button', { name: 'Edit access for Laptop' }).click() },
   active: { path: '/workstations', scene: { ...idle, activeWork: true }, top: '.session-panel', margin: 86 },

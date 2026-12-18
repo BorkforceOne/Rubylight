@@ -126,7 +126,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | --- | --- |
 | [Configuration](configuration.md) | Every feature's settings by topic, then every setting in the console with its configuration key and default. |
 | [Features](features.md) | Everything Rubylight does, by area, with a link to where each is set up. |
-| [Workstation Mode](workstation-mode.md) | Locally provisioned isolated Windows apps, `workstation-windows.json` schema, prerequisites, per-device grants and `/work/` browser access. |
+| [Workstation Mode](workstation-mode.md) | Guided Console setup, isolated Windows apps, prerequisites, per-device grants, shared folders and `/work/` browser access. |
 | [Intel Quick Sync](quick-sync.md) | GPU selection, codec probing and Windows verification. |
 | [NVENC](nvenc.md) | The NVIDIA encoder, feature by feature next to AMF. |
 | [Privacy](privacy.md) | Every connection the host makes, what it sends, and how to turn it off. |

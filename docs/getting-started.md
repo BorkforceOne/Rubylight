@@ -99,7 +99,7 @@ Leave **All settings → Picture → Capture method** on **Automatic**. It uses 
 
 On **Home**, check the active device, negotiated format and stream health. Open **Stream details** for graphs and timing. Try a higher resolution or frame rate, then enable HDR if the client and streamed display support it. With Nightjar, try [Frame Warp](frame-warp.md) to see camera turns on the device's next screen refresh.
 
-**Desktop** shares the current Windows session, including windows visible on that display. To stream isolated Windows apps while someone else uses the PC (Windows Pro or Enterprise), configure `workstation-windows.json` locally — see the [Workstation Mode guide](workstation-mode.md). **Workstations** manages [separate access settings](everyday-use.md#workstations); every device starts with no Work access.
+**Desktop** shares the current Windows session, including windows visible on that display. To stream isolated Windows apps while someone else uses the PC (Windows Pro or Enterprise), open **Workstations** in the console and follow the guided setup — see the [Workstation Mode guide](workstation-mode.md). **Workstations** manages [separate access settings](everyday-use.md#workstations); every device starts with no Work access.
 
 If the client does not find the host, see [discovery and pairing](troubleshooting.md#moonlight-cannot-find-or-pair-with-the-pc). If Desktop shows a black picture, see [capture and displays](troubleshooting.md#black-picture-no-display-or-wgc-fails). If pairing works but launching is refused, check that the device is enabled and has **List apps**, **View streams** and **Launch apps** under **Devices**.
 

@@ -78,15 +78,16 @@ Each device can also have its own stream preset, display layout, controller type
 
 ## Workstations
 
-On Windows Pro and Enterprise, **Workstation Mode** streams locally approved desktop apps inside an isolated background Windows child session over dedicated mutual TLS 1.3 while someone else uses or plays at the PC. See the [Workstation Mode guide](workstation-mode.md) for `workstation-windows.json` setup and prerequisites. Until enabled locally and verified, Work streaming stays off and the ordinary **Desktop** stream shares the current Windows session.
+On Windows Pro and Enterprise, **Workstation Mode** streams approved desktop apps inside an isolated background Windows child session over dedicated mutual TLS 1.3 while someone else uses or plays at the PC. See the [Workstation Mode guide](workstation-mode.md) for prerequisites and full details. Until enabled in **Workstations → Setup** and verified, Work streaming stays off and the ordinary **Desktop** stream shares the current Windows session.
 
-Open **Workstations** in the main navigation to review the PC and prepare access. Pairing a device gives it no Work permissions. This also applies to the first device, **Everything** and **Host control**.
+Open **Workstations** in the main navigation to set up the PC, check readiness, and manage device access. Pairing a device gives it no Work permissions. This also applies to the first device, **Everything**, and **Host control**.
 
-1. Review **Isolation and readiness checks**. **Refresh** checks again without changing Windows settings.
-2. Under **Device access**, select **Edit access** for a paired device. Work uses your signed-in Windows account. Choose only the permissions you trust that device to use. Review internet access, local approval, input, clipboard, files and peripherals separately.
-3. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes Work permissions for all devices.
+1. Review **Readiness and isolation checks** and run any guided **Repair** step you want to apply, then select **Refresh**.
+2. Open **Setup** to enable Workstation Mode, choose a dedicated port (default `55421`), add approved local applications and optional shared folders, and save — Workstation starts immediately without restarting the Rubylight service.
+3. Under **Device access**, select **Edit access** for a paired device. Work uses your signed-in Windows account inside the child session. Choose only the permissions you trust that device to use (viewing, control, terminal, clipboard, files, audio playback, internet access, and local approval).
+4. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes Work permissions for all devices and cuts off active sessions immediately.
 
-A saved **Resource profile preference** does not start a session or change resource limits while Work is unavailable. For a controller-only game while someone uses the PC, see [background games with the co-op helper](nucleus-coop.md#background-streams).
+Choose a **Resource profile** (**Balanced**, **Protect local gaming**, **Workstation priority**, or **Custom**) to govern how Workstation shares CPU and GPU headroom with local gaming. For a controller-only game while someone uses the PC, see [background games with the co-op helper](nucleus-coop.md#background-streams).
 
 ## Sleep and wake
 

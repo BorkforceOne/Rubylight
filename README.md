@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-workstations-dark.webp">
-    <img src="docs/media/readme/console-workstations-light.webp" width="900" alt="Workstations checks Windows 11 Pro, audio and input isolation, then lists access for each paired device.">
+    <img src="docs/media/readme/console-workstations-light.webp" width="900" alt="Workstations shows guided setup and provisioning (port 55421, approved apps and shared folders), passed PC checks, and per-device Work access.">
   </picture>
 </p>
 
