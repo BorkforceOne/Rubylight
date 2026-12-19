@@ -408,15 +408,48 @@ fn hybrid_does_not_drain_grace_budget() {
     let source_240 = Some(Duration::from_nanos(4_166_667));
     let mut pacer = Pacer::new(start, period).with_hybrid(true);
     // Drain credit below CLAIM_CREDIT so credit-based arrival would call lend_grace.
+    // Hybrid repays the unpaced burst via allowed_at without draining grace.
     pacer.claimed_at(start, start);
     pacer.claimed_at(start, start);
     let grace_before = pacer.grace();
     let at_slot = start + period;
-    assert_eq!(pacer.decide(at_slot, at_slot, source_240), Pace::Claim);
+    let Pace::WaitUntil(repaid_at) = pacer.decide(at_slot, at_slot, source_240) else {
+        panic!("expected hybrid to repay negative credit from unpaced burst");
+    };
+    assert!(repaid_at > at_slot);
     assert!(
         (pacer.grace() - grace_before).abs() < 1e-12,
         "hybrid pacing drained grace from {grace_before} to {}",
         pacer.grace()
+    );
+    assert_eq!(pacer.decide(repaid_at, repaid_at, source_240), Pace::Claim);
+    pacer.claimed_at(repaid_at, repaid_at);
+    // After repayment, hybrid returns cleanly to fixed 1-period slots.
+    assert_eq!(
+        pacer.decide(repaid_at + Duration::from_millis(1), repaid_at, source_240),
+        Pace::WaitUntil(repaid_at + period)
+    );
+    assert_eq!(
+        pacer.decide(repaid_at + period, repaid_at + period, source_240),
+        Pace::Claim
+    );
+}
+#[test]
+fn hybrid_cancel_clears_stale_slot_on_bypass_claim() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(8_333_333);
+    let source_240 = Some(Duration::from_nanos(4_166_667));
+    let mut pacer = Pacer::new(start, period).with_hybrid(true);
+    assert_eq!(pacer.decide(start, start, source_240), Pace::Claim);
+    // An earlier decide handed out `start`, then backpressure deferred the claim
+    // and an IDR bypassed `decide_capture` at `start + 500 us`.
+    pacer.cancel_hybrid_claim();
+    let bypass = start + Duration::from_micros(500);
+    pacer.claimed_at(bypass, bypass);
+    // The next slot must anchor to `bypass + period`, not stale `start + period`.
+    assert_eq!(
+        pacer.decide(bypass + Duration::from_millis(1), bypass, source_240),
+        Pace::WaitUntil(bypass + period)
     );
 }
 #[test]

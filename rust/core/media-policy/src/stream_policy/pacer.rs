@@ -686,6 +686,13 @@ impl Pacer {
         self.picture = start;
         self.late_picture = late;
     }
+    /// Clears a pending hybrid slot handed out by `decide_capture` when a
+    /// subsequent bypass (IDR, rebuild, or invalidation) skips `decide_capture`
+    /// before the frame is claimed, so `claimed_capture` resets the slot grid
+    /// instead of consuming the stale slot.
+    pub fn cancel_hybrid_claim(&mut self) {
+        self.hybrid_due = None;
+    }
     /// Capture recovery or replacement invalidates the learned source phase.
     pub fn reset_source_phase(&mut self) {
         self.hybrid_slot = None;
@@ -1038,12 +1045,13 @@ impl Pacer {
         }
         self.last_presented = Some((presented, desktop_updated));
         if hybrid {
-            let due = self
+            let slot = self
                 .hybrid_slot
                 .unwrap_or_else(|| self.last_claim.map_or(now, |last| last + self.period));
-            self.hybrid_slot = Some(due);
+            let due = slot.max(self.allowed_at(now));
+            self.hybrid_slot = Some(slot);
             if now >= due {
-                self.hybrid_due = Some(due);
+                self.hybrid_due = Some(slot);
                 return Pace::Claim;
             }
             self.hybrid_due = None;

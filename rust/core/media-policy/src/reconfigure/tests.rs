@@ -324,6 +324,24 @@ fn rates_follow_the_stream_rate() {
     let pyrowave = Rates::new(&at(120_000, 3), "");
     assert_eq!(pyrowave.static_period, Duration::from_nanos(8_333_333));
     assert!(!pyrowave.limit_static_rate);
+    // VRR streams keep a 20 fps keepalive floor when unset or 0 so games below
+    // the stream rate are not interleaved with duplicate repeats; explicit
+    // positive values still apply verbatim.
+    let vrr_at = |fps_millihz: u32, codec: u8| Negotiated {
+        vrr_low_latency: true,
+        ..at(fps_millihz, codec)
+    };
+    for value in ["", "0", "fast"] {
+        let vrr = Rates::new(&vrr_at(120_000, 1), value);
+        assert_eq!(vrr.static_period, Duration::from_millis(50));
+        assert!(vrr.limit_static_rate);
+    }
+    let vrr_pyrowave = Rates::new(&vrr_at(120_000, 3), "");
+    assert_eq!(vrr_pyrowave.static_period, Duration::from_millis(50));
+    assert!(vrr_pyrowave.limit_static_rate);
+    let vrr_explicit = Rates::new(&vrr_at(120_000, 1), "120");
+    assert_eq!(vrr_explicit.static_period, Duration::from_nanos(8_333_333));
+    assert!(!vrr_explicit.limit_static_rate);
     // A quoted one is read as the console shows it.
     assert_eq!(
         Rates::new(&at(60_000, 1), "\"30\"").static_period,

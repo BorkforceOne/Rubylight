@@ -145,7 +145,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 
 These are defaults for **unset** keys, not a list of values you must copy into a configuration file.
 
-**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Static screen refresh rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate. Left empty or set to `0`, it matches the client's stream rate.
+**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Static screen refresh rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate. Left empty or set to `0`, it matches the client's stream rate on fixed-refresh streams and keeps a 20 fps keepalive floor on VRR streams so games below the stream rate are not interleaved with duplicate repeats.
 
 **Adaptive bitrate** (`bitrate_adaptation`) holds both bitrate controllers: **On** lowers the bitrate on loss error correction cannot repair, **On, and react to network delay** also from rising delay (the lower bitrate wins), and a device that sets its own bitrate takes over from both. A fixed **Packet pacing** rate (`packet_pacing`) turns off adaptive pacing and **Slow down after video loss**, and adaptive pacing (**Always**, or **Automatic** on a Wi-Fi device) turns off **Slow down after video loss**. The earlier **Adapt bitrate on this PC** (`host_adaptive_bitrate`) is retired: a saved value is dropped when the host loads it, and a script or client that still sends it is accepted and ignored.
 

@@ -211,18 +211,25 @@ pub struct Rates {
     pub limit_static_rate: bool,
 }
 impl Rates {
-    /// `minimum_fps_target` as configured. An unset, zero or unreadable value
-    /// matches the client's stream rate, so a still screen is resent at the
-    /// client's refresh rate by default. A positive lower value caps static
-    /// resends at that rate without limiting new game frames.
+    /// `minimum_fps_target` as configured. On fixed-refresh streams, an unset,
+    /// zero or unreadable value matches the client's stream rate so a still
+    /// screen stays in step with the display. On VRR streams, an unset, zero or
+    /// unreadable value keeps the 20 fps keepalive floor so games below the
+    /// stream rate are not interleaved with duplicate repeats. A positive lower
+    /// value caps static resends at that rate without limiting new game frames.
     pub fn new(stream: &Negotiated, minimum_fps_target: &str) -> Self {
         let fps = f64::from(stream.fps_millihz()) / 1000.;
         let period = crate::framegen::Rate(stream.fps_millihz()).period();
-        let minimum = butterpollo_config::config::number_text(minimum_fps_target)
+        let explicit = butterpollo_config::config::number_text(minimum_fps_target)
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite() && *value > 0.)
             .map(|value| value.clamp(1., fps.max(1.)));
+        let minimum = explicit.or_else(|| {
+            stream
+                .vrr_low_latency
+                .then(|| 20_f64.clamp(1., fps.max(1.)))
+        });
         let (static_period, limit_static_rate) = match minimum {
             Some(minimum) if minimum < fps => (Duration::from_secs_f64(1. / minimum), true),
             Some(_) if fps < 1. => (Duration::from_secs(1), false),

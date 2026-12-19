@@ -110,6 +110,7 @@ pub(super) fn check_admission(
     let invalidation_clear = !pace_candidate || s.invalidation.lock().unwrap().is_none();
     let interval = pacing.picture_interval;
     let pace = if !pace_candidate || !invalidation_clear {
+        pacer.cancel_hybrid_claim();
         Pace::Claim
     } else if !desktop_updated
         && !s.config.vrr_low_latency
