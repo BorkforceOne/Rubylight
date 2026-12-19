@@ -5,6 +5,7 @@
 //! weak-keyed entry lets AMF re-wrap the already-converted YUV texture
 //! without re-running colour conversion or HDR luminance statistics.
 use super::*;
+use crate::capture::Pixel;
 use std::sync::{Arc, Weak};
 use windows::Win32::Graphics::{Direct3D11::ID3D11Texture2D, Direct3D12::ID3D12Resource};
 
