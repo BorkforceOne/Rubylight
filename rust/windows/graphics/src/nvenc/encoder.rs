@@ -672,9 +672,21 @@ impl Encoder {
             bail!("NVENC capture device changed; recreate the encoder");
         }
         // Only the D3D12 queue opens NT handles. D3D11 conversion can skip
-        // the texture GetDesc call even when the RTX pool rotates surfaces.
+        // the texture GetDesc call even when the RTX pool rotates surfaces;
+        // static repeats of the exact cached texture also reuse its immutable
+        // shareability flag without calling GetDesc.
         let on_compute = self.compute.is_some();
-        let shareable = on_compute && crate::compute::shareable(&image.texture);
+        let shareable = if on_compute {
+            let cached = (repeat || !image.desktop_updated)
+                .then_some(self.last_converted.as_ref())
+                .flatten()
+                .and_then(|cached| cached.shareable_if_same(image));
+            super::cache::cached_shareable(cached.is_some(), cached.unwrap_or(false), || {
+                crate::compute::shareable(&image.texture)
+            })
+        } else {
+            false
+        };
         let pool_action = self.rtx_pool.evaluate(
             format_444_rtx::PoolSurfaceDesc::from_image(image, shareable),
             on_compute,
@@ -823,6 +835,7 @@ impl Encoder {
                     image,
                     self.luminance,
                     self.overlay.as_ref(),
+                    shareable,
                     slot,
                     slot_key,
                     kept,
@@ -881,6 +894,7 @@ impl Encoder {
                 image,
                 self.luminance,
                 self.overlay.as_ref(),
+                shareable,
                 slot,
                 slot_key,
                 kept,

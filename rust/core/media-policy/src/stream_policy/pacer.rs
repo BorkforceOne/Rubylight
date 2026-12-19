@@ -479,9 +479,10 @@ pub struct Pacer {
     hybrid: bool,
     /// Next fixed stream slot for a hybrid surplus-source claim.
     hybrid_slot: Option<Instant>,
-    /// Set when `decide_capture` returned a hybrid `Claim`, so the matching
-    /// `claimed_capture` keeps the slot phase instead of clearing it.
-    hybrid_claim: bool,
+    /// Slot handed out by `decide_capture` as a hybrid `Pace::Claim`, held
+    /// until `claimed_capture` confirms the claim so backpressure, sheds, or
+    /// cursor-only skips never advance the slot or drop a stream period.
+    hybrid_due: Option<Instant>,
     /// The source's mean frame interval, when the capture knows it.
     source_rate: Option<Duration>,
     /// When the source's latest picture was first captured.
@@ -544,7 +545,7 @@ impl Pacer {
             faster: false,
             hybrid: false,
             hybrid_slot: None,
-            hybrid_claim: false,
+            hybrid_due: None,
             source_rate: None,
             picture: None,
             late_picture: None,
@@ -577,6 +578,10 @@ impl Pacer {
     pub fn set_period(&mut self, now: Instant, period: Duration) {
         self.credit = self.credit(now);
         self.credit_at = now;
+        if self.period != period {
+            self.hybrid_slot = None;
+            self.hybrid_due = None;
+        }
         self.period = period;
     }
     pub fn with_spacing(mut self, periods: f64) -> Self {
@@ -603,6 +608,8 @@ impl Pacer {
         self.credit = self.credit(now);
         self.credit_at = now;
         self.phase_locked = locked;
+        self.hybrid_slot = None;
+        self.hybrid_due = None;
         if !locked {
             self.phase_step = None;
         }
@@ -681,6 +688,8 @@ impl Pacer {
     }
     /// Capture recovery or replacement invalidates the learned source phase.
     pub fn reset_source_phase(&mut self) {
+        self.hybrid_slot = None;
+        self.hybrid_due = None;
         if self.source_phase.is_some() {
             self.source_phase = Some(SourcePhase::new(self.nominal_period));
         }
@@ -745,6 +754,10 @@ impl Pacer {
     /// this long past the budget, plus the late picture interval's lead over
     /// the median (`observe_picture`), at most a quarter period.
     pub(super) const PREDICTED_NOTICE: Duration = Duration::from_millis(1);
+    #[cfg(test)]
+    pub(super) fn grace(&self) -> f64 {
+        self.grace
+    }
     /// The earliest instant the next frame may be claimed: no two claims closer
     /// than three quarters of a period, and no more than the stream rate overall.
     pub fn allowed_at(&self, now: Instant) -> Instant {
@@ -1018,9 +1031,9 @@ impl Pacer {
             self.hybrid && self.faster && !self.phase_locked && self.source_phase.is_none();
         if !hybrid {
             self.hybrid_slot = None;
-            self.hybrid_claim = false;
+            self.hybrid_due = None;
         }
-        if self.faster && !self.phase_locked {
+        if !hybrid && self.faster && !self.phase_locked {
             self.lend_grace(now);
         }
         self.last_presented = Some((presented, desktop_updated));
@@ -1028,17 +1041,12 @@ impl Pacer {
             let due = self
                 .hybrid_slot
                 .unwrap_or_else(|| self.last_claim.map_or(now, |last| last + self.period));
+            self.hybrid_slot = Some(due);
             if now >= due {
-                let next = if now.saturating_duration_since(due) < self.period {
-                    due + self.period
-                } else {
-                    now + self.period
-                };
-                self.hybrid_slot = Some(next);
-                self.hybrid_claim = true;
+                self.hybrid_due = Some(due);
                 return Pace::Claim;
             }
-            self.hybrid_slot = Some(due);
+            self.hybrid_due = None;
             return Pace::WaitUntil(due);
         }
         if let Some(cycle) = self
@@ -1370,8 +1378,15 @@ impl Pacer {
     /// `desktop_updated` flag, so both pacing bypasses (IDR/rebuild) and pointer-only DDX
     /// updates anchor the next Phase Lock discrete step to the underlying desktop picture.
     pub fn claimed_capture(&mut self, now: Instant, presented: Instant, desktop_updated: bool) {
-        if self.hybrid_claim {
-            self.hybrid_claim = false;
+        if let Some(due) = self.hybrid_due.take() {
+            // Keep the fixed slot grid for timer noise, but a slot missed
+            // by a real late wake must start the next slot from the actual
+            // claim instead of following it with a too-short gap.
+            self.hybrid_slot = Some(if now.saturating_duration_since(due) < self.period / 8 {
+                due + self.period
+            } else {
+                now + self.period
+            });
         } else {
             self.hybrid_slot = None;
         }

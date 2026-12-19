@@ -199,9 +199,10 @@ pub(super) fn check_admission(
     // A still resend spends a claim's credit, so under arrival
     // pacing it waits as a claim would: on its slot grid a late
     // resend and an on-time one came closer than the spacing.
+    let now = Instant::now();
     let reencode_at = if !recovering {
         if arrival_pacing {
-            pacer.resend_at(repeat_due, Instant::now())
+            pacer.resend_at(repeat_due, now)
         } else {
             repeat_due
         }
@@ -214,11 +215,11 @@ pub(super) fn check_admission(
             repeat_due,
         )
     } else {
-        Instant::now()
+        now
     };
     let timed_repeat = !fresh
         && (s.config.vrr_low_latency || rates.limit_static_rate || arrival_pacing)
-        && Instant::now() < reencode_at;
+        && now < reencode_at;
     let busy_repeat = !fresh
         && !timed_repeat
         && encoder.as_ref().is_some_and(|active| {

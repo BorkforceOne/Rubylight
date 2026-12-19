@@ -281,11 +281,18 @@ fn rates_follow_the_stream_rate() {
     let rates = Rates::new(&at(120_000, 1), "20");
     assert_eq!(rates.period, Duration::from_nanos(8_333_333));
     assert_eq!(rates.static_period, Duration::from_millis(50));
-    // A minimum above the stream rate is the stream rate.
+    // A minimum above the stream rate uses the exact stream period without float drift.
     let rates = Rates::new(&at(30_000, 1), "45");
-    assert_eq!(rates.static_period, Duration::from_secs_f64(1. / 30.));
+    assert_eq!(rates.static_period, rates.period);
     assert!(!rates.limit_static_rate);
-    // 0, unset and unreadable values match the client's stream rate.
+    let fractional = Rates::new(&at(59_940, 1), "60");
+    assert_eq!(fractional.static_period, fractional.period);
+    assert!(!fractional.limit_static_rate);
+    // 0, unset, non-finite and unreadable values match the client's stream rate.
+    assert_eq!(
+        Rates::new(&at(60_000, 1), "inf").static_period,
+        Rates::new(&at(60_000, 1), "").period
+    );
     let rates = Rates::new(&at(120_000, 1), "0");
     assert_eq!(rates.static_period, Duration::from_nanos(8_333_333));
     assert!(!rates.limit_static_rate);

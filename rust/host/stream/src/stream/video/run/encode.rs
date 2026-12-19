@@ -427,6 +427,7 @@ pub(super) fn encode_frame(
     // cache directly. Anything that may change those state fields (a rebuild,
     // keyframe/recovery, metadata tick, overlay or pointer transition) takes
     // the full path.
+    let now = Instant::now();
     let fast_repeat = repeat_fast_path(
         repeat_picture,
         rebuilt,
@@ -434,7 +435,7 @@ pub(super) fn encode_frame(
         recovering,
         menu.dirty,
         pointer_toggled,
-    ) && Instant::now() < *metadata_due;
+    ) && now < *metadata_due;
     // A client-chosen FEC share moves the encoder's part of the
     // budget at a fence (an IDR or a new encoder) or after a
     // statistical FEC report; a new rate needs no keyframe.
@@ -458,7 +459,7 @@ pub(super) fn encode_frame(
         if menu.dirty || (rebuilt && menu.has_overlay()) {
             active.set_overlay(menu.for_encoder([stream.width, stream.height]));
         }
-        if rebuilt || Instant::now() >= *metadata_due {
+        if rebuilt || now >= *metadata_due {
             let checks_started = Instant::now();
             let mut display_metadata = image.gpu.hdr_metadata();
             if let Some(peak) = enhancer.hdr_peak(runtime_config) {
@@ -471,7 +472,7 @@ pub(super) fn encode_frame(
             active.set_hdr_metadata(metadata);
             // A receiver's report (0x5531) arrives after the stream starts.
             active.set_hdr_target(s.hdr_target_nits());
-            *metadata_due = Instant::now() + Duration::from_secs(1);
+            *metadata_due = now + Duration::from_secs(1);
         }
         apply_frame_cap(
             s,
@@ -508,7 +509,7 @@ pub(super) fn encode_frame(
     let mut modified_image = None;
     let presented_image = if !fresh || leave_pointer_out {
         let copy = modified_image
-            .insert(image.clone_for_encode((!fresh).then(Instant::now), !leave_pointer_out));
+            .insert(image.clone_for_encode((!fresh).then_some(now), !leave_pointer_out));
         &*copy
     } else {
         image.as_ref()

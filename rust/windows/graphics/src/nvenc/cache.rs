@@ -106,16 +106,27 @@ pub(super) struct CachedConversion {
     _cursor_pixels: Option<Arc<[u8]>>,
     _overlay_rgba: Option<Arc<[u8]>>,
     meta: MetaKey,
+    shareable: bool,
     pub(super) slot: usize,
     pub(super) slot_key: usize,
     pub(super) kept: Kept,
 }
 
+pub(super) fn cached_shareable(
+    same_texture: bool,
+    cached: bool,
+    probe: impl FnOnce() -> bool,
+) -> bool {
+    if same_texture { cached } else { probe() }
+}
+
 impl CachedConversion {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         image: &GpuImage,
         luminance: [f32; 2],
         overlay: Option<&Overlay>,
+        shareable: bool,
         slot: usize,
         slot_key: usize,
         kept: Kept,
@@ -125,10 +136,15 @@ impl CachedConversion {
             _cursor_pixels: image.cursor.as_ref().map(|c| c.pixels.clone()),
             _overlay_rgba: overlay.map(|o| o.rgba.clone()),
             meta: MetaKey::from_inputs(image, luminance, overlay),
+            shareable,
             slot,
             slot_key,
             kept,
         }
+    }
+
+    pub(super) fn shareable_if_same(&self, image: &GpuImage) -> Option<bool> {
+        Arc::ptr_eq(&self.source_texture, &image.texture).then_some(self.shareable)
     }
 
     pub(super) fn matches(
@@ -219,5 +235,20 @@ mod tests {
         let mut async_ev = OutputEvent::Async;
         assert!(async_ev.take_d3d12().is_none());
         assert!(matches!(async_ev, OutputEvent::Off));
+    }
+
+    #[test]
+    fn cached_shareable_skips_probe_only_for_matching_texture() {
+        let mut probed = 0;
+        assert!(cached_shareable(true, true, || {
+            probed += 1;
+            false
+        }));
+        assert_eq!(probed, 0);
+        assert!(!cached_shareable(false, true, || {
+            probed += 1;
+            false
+        }));
+        assert_eq!(probed, 1);
     }
 }

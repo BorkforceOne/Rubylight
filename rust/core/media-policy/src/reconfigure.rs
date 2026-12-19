@@ -221,11 +221,12 @@ impl Rates {
         let minimum = butterpollo_config::config::number_text(minimum_fps_target)
             .parse::<f64>()
             .ok()
-            .filter(|value| *value > 0.)
+            .filter(|value| value.is_finite() && *value > 0.)
             .map(|value| value.clamp(1., fps.max(1.)));
         let (static_period, limit_static_rate) = match minimum {
-            Some(minimum) => (Duration::from_secs_f64(1. / minimum), minimum < fps),
-            None => (period, false),
+            Some(minimum) if minimum < fps => (Duration::from_secs_f64(1. / minimum), true),
+            Some(_) if fps < 1. => (Duration::from_secs(1), false),
+            _ => (period, false),
         };
         Self {
             period,

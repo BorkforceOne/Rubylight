@@ -1,7 +1,7 @@
 //! Encoder input: preparing and submitting a surface, the per-frame bitrate
 //! and frame cap, waiting for queue capacity, and re-encoding a cut as a
 //! keyframe.
-use super::repeat_cache::{CachedConverted, CachedTexture};
+use super::repeat_cache::{CachedConverted, CachedTexture, RepeatKey};
 use super::*;
 
 /// Queue-drain wait duration that triggers a slow-drain diagnostic (~one 120 Hz
@@ -654,7 +654,15 @@ impl Encoder {
             bail!("GPU frame and encoder must use the same D3D11 device");
         }
         let source = (image.width, image.height, image.pixel);
-        let constants = crate::gpu_color::frame_constants(&self.config, image, self.luminance);
+        let display_in_hdr = image.gpu.display_in_hdr();
+        let hdr_max_nits =
+            crate::gpu_color::source_max_nits(self.config.sdr_tone_map && !self.config.hdr, image);
+        let repeat_key = RepeatKey {
+            source,
+            luminance: [self.luminance[0].to_bits(), self.luminance[1].to_bits()],
+            display_in_hdr,
+            hdr_max_nits,
+        };
         let cacheable =
             self.overlay.is_none() && self.focus.settings.is_none() && self.focus.fixed.is_none();
         let mut reused = false;
@@ -663,7 +671,7 @@ impl Encoder {
             && self
                 .last_converted
                 .as_ref()
-                .is_some_and(|cached| cached.matches(image, &constants, repeat))
+                .is_some_and(|cached| cached.matches(image, repeat_key, repeat))
         {
             match (
                 &self.last_converted.as_ref().unwrap().texture,
@@ -696,6 +704,13 @@ impl Encoder {
             }
             cached
         } else {
+            let constants = crate::gpu_color::frame_constants_for(
+                &self.config,
+                image,
+                self.luminance,
+                display_in_hdr,
+                hdr_max_nits,
+            );
             // Release any previously cached target back to the pool before converting.
             self.last_converted = None;
             if let Some(input) = self.compute.as_mut() {
@@ -925,7 +940,7 @@ impl Encoder {
             self.last_accepted = Some(accepted);
             self.drain_telemetry.record_submit_accepted();
             if let Some(texture) = to_cache {
-                self.last_converted = Some(CachedConverted::new(image, constants, texture));
+                self.last_converted = Some(CachedConverted::new(image, repeat_key, texture));
             }
             self.in_flight.push_back(Submission {
                 pts: self.index,

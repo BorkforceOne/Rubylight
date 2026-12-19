@@ -44,13 +44,23 @@ pub(super) enum CachedTexture {
     D3d11(Arc<ID3D11Texture2D>),
 }
 
+/// Lightweight conversion-input key compared on static repeats without
+/// rebuilding the 80-byte shader constant buffer or computing `log2`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RepeatKey {
+    pub(super) source: (u32, u32, Pixel),
+    pub(super) luminance: [u32; 2],
+    pub(super) display_in_hdr: Option<bool>,
+    pub(super) hdr_max_nits: u16,
+}
+
 /// Last converted YUV texture for unchanged repeat frames. Holds only a weak
 /// reference to the capture texture so ring and pool slots are never pinned.
 pub(super) struct CachedConverted {
     source: Weak<ID3D11Texture2D>,
     acquired: Instant,
     origin: u64,
-    constants: [u32; 20],
+    key: RepeatKey,
     cursor: Option<CachedCursor>,
     pub(super) texture: CachedTexture,
 }
@@ -76,17 +86,17 @@ pub(super) fn repeat_source_matches(
 }
 
 impl CachedConverted {
-    pub(super) fn new(image: &GpuImage, constants: [u32; 20], texture: CachedTexture) -> Self {
+    pub(super) fn new(image: &GpuImage, key: RepeatKey, texture: CachedTexture) -> Self {
         Self {
             source: Arc::downgrade(&image.texture),
             acquired: image.acquired,
             origin: image.origin,
-            constants,
+            key,
             cursor: image.cursor.as_ref().map(CachedCursor::from_cursor),
             texture,
         }
     }
-    pub(super) fn matches(&self, image: &GpuImage, constants: &[u32; 20], repeat: bool) -> bool {
+    pub(super) fn matches(&self, image: &GpuImage, key: RepeatKey, repeat: bool) -> bool {
         let same_texture = self
             .source
             .upgrade()
@@ -104,7 +114,7 @@ impl CachedConverted {
             self.origin,
             image.origin,
             image.desktop_updated,
-            self.constants == *constants,
+            self.key == key,
             same_cursor,
         )
     }
@@ -152,6 +162,45 @@ mod tests {
         assert!(!repeat_source_matches(
             true, true, t0, t0, 0, 0, true, true, false
         ));
+    }
+
+    #[test]
+    fn repeat_key_detects_every_conversion_input_change() {
+        let base = RepeatKey {
+            source: (1920, 1080, Pixel::RgbaF16),
+            luminance: [100.0_f32.to_bits(), 1.0_f32.to_bits()],
+            display_in_hdr: Some(true),
+            hdr_max_nits: 1000,
+        };
+        assert_eq!(base, base);
+        assert_ne!(
+            base,
+            RepeatKey {
+                source: (2560, 1080, Pixel::RgbaF16),
+                ..base
+            }
+        );
+        assert_ne!(
+            base,
+            RepeatKey {
+                luminance: [200.0_f32.to_bits(), 1.0_f32.to_bits()],
+                ..base
+            }
+        );
+        assert_ne!(
+            base,
+            RepeatKey {
+                display_in_hdr: Some(false),
+                ..base
+            }
+        );
+        assert_ne!(
+            base,
+            RepeatKey {
+                hdr_max_nits: 600,
+                ..base
+            }
+        );
     }
 
     #[test]

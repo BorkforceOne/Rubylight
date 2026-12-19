@@ -196,12 +196,29 @@ pub(crate) fn frame_constants(
     image: &GpuImage,
     luminance: [f32; 2],
 ) -> [u32; 20] {
+    let display_in_hdr = image.gpu.display_in_hdr();
+    let hdr_max_nits = source_max_nits(config.sdr_tone_map && !config.hdr, image);
+    frame_constants_for(config, image, luminance, display_in_hdr, hdr_max_nits)
+}
+/// [`frame_constants`] using pre-read `display_in_hdr` and `hdr_max_nits` so
+/// repeat-cache checks avoid re-reading display metadata or computing `log2`.
+pub(crate) fn frame_constants_for(
+    config: &butterpollo_media_policy::rtsp::Negotiated,
+    image: &GpuImage,
+    luminance: [f32; 2],
+    display_in_hdr: Option<bool>,
+    hdr_max_nits: u16,
+) -> [u32; 20] {
     let source = (image.width, image.height, image.pixel);
-    let sdr = sdr_desktop(image.pixel, image.gpu.display_in_hdr());
+    let sdr = sdr_desktop(image.pixel, display_in_hdr);
     let effective = effective_luminance(config.hdr, sdr != 0, luminance);
     let mut values = constants(config, source, effective, image.cursor.as_ref());
     values[18] = sdr;
-    values[19] = source_peak(config.sdr_tone_map && !config.hdr, image);
+    values[19] = if config.sdr_tone_map && !config.hdr && image.pixel != Pixel::Bgra8 {
+        tone_map_peak(hdr_max_nits)
+    } else {
+        tone_map_peak(0)
+    };
     values
 }
 /// On an SDR FP16 desktop (Win11 ACM / 10-bit SDR, `Pixel::RgbaF16` with
@@ -231,14 +248,19 @@ pub(crate) fn tone_map_peak(maximum_nits: u16) -> u32 {
     };
     nits.log2().to_bits()
 }
+/// Display maximum luminance read only for an SDR stream with tone mapping on
+/// (`tone_mapped`) of an HDR capture.
+pub(crate) fn source_max_nits(tone_mapped: bool, image: &GpuImage) -> u16 {
+    if tone_mapped && image.pixel != Pixel::Bgra8 {
+        image.gpu.hdr_metadata().maximum_nits
+    } else {
+        0
+    }
+}
 /// [`tone_map_peak`] of `image`'s display, read only for an SDR stream with
 /// the tone mapping on (`tone_mapped`) of an HDR capture.
 fn source_peak(tone_mapped: bool, image: &GpuImage) -> u32 {
-    if tone_mapped && image.pixel != Pixel::Bgra8 {
-        tone_map_peak(image.gpu.hdr_metadata().maximum_nits)
-    } else {
-        tone_map_peak(0)
-    }
+    tone_map_peak(source_max_nits(tone_mapped, image))
 }
 /// Windows hands over FP16 for some SDR displays too (advanced colour, beside
 /// a virtual display); those keep their SDR codes instead of being tone-mapped.
