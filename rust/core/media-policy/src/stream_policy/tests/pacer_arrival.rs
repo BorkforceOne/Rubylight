@@ -372,10 +372,17 @@ fn hybrid_slot_advances_only_on_claim_and_resets_on_rate_or_phase_lock_change() 
         Pace::WaitUntil(retry + period_60)
     );
     let at_60_slot = retry + period_60;
-    assert_eq!(pacer.decide(at_60_slot, at_60_slot, source_240), Pace::Claim);
+    assert_eq!(
+        pacer.decide(at_60_slot, at_60_slot, source_240),
+        Pace::Claim
+    );
     pacer.claimed_at(at_60_slot, at_60_slot);
     assert_eq!(
-        pacer.decide(at_60_slot + Duration::from_millis(1), at_60_slot, source_240),
+        pacer.decide(
+            at_60_slot + Duration::from_millis(1),
+            at_60_slot,
+            source_240
+        ),
         Pace::WaitUntil(at_60_slot + period_60)
     );
 
