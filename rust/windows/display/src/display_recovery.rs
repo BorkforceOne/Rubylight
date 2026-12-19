@@ -21,7 +21,7 @@ mod hooks;
 mod restore;
 mod watcher;
 
-pub use dpi::{DpiBaseline, settle_scale, while_leasing};
+pub use dpi::{DpiBaseline, join_pending_restore, settle_scale, while_leasing};
 pub use hooks::{RecoveryHooks, initialize_with, set_hooks, wait_and_recover_with};
 #[cfg(test)]
 use restore::{
@@ -502,6 +502,9 @@ fn scale_entry(id: &str, output: &str, before: u32, applied: u32, requested: boo
         let e = journal.entries.entry(id.into()).or_default();
         e.output = output.into();
         e.stale = false;
+        // Recording a scale change for a display that is here now ends any
+        // absent-everywhere window recovery had counted against it.
+        e.absent_since_unix_ms = None;
         e.scale = Some((e.scale.map_or(before, |(original, _)| original), applied));
         e.scale_requested = requested;
     })
@@ -565,6 +568,7 @@ pub fn activation(
 }
 
 pub fn reset() -> Result<()> {
+    dpi::join_pending_restore();
     let path = PATH.get().context("display recovery is not initialized")?;
     let guard = lock(path)?;
     let result = recover_with_scope(path, RecoverScope::All);

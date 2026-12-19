@@ -132,6 +132,9 @@ pub struct DeviceGuests {
     pads: Mutex<std::collections::BTreeMap<u32, String>>,
     /// Wakes the parked `guests` sweeper thread when sessions, guests, or shutdown change.
     sweep_wake: Arc<SweepWake>,
+    /// Optional callback invoked when a holder must release input immediately (such as physical
+    /// mouse input preempting a guest), waking the control loop instead of waiting for a poll tick.
+    control_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Drop for DeviceGuests {
@@ -406,6 +409,20 @@ impl DeviceGuests {
     pub(crate) fn sweeper_waker(&self) -> Arc<dyn Fn() + Send + Sync> {
         let wake = self.sweep_wake.clone();
         Arc::new(move || wake.notify())
+    }
+
+    /// Registers an optional callback invoked whenever a holder loses pointer or keyboard/mouse
+    /// ownership so the control loop wakes immediately instead of waiting for its next poll tick.
+    pub fn set_control_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *locked(&self.control_wake) = wake;
+    }
+
+    /// Invokes the registered control-loop wake callback outside any mutex lock.
+    pub fn notify_wake(&self) {
+        let wake = locked(&self.control_wake).clone();
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 
     /// Decides a join before the launch takes the launch lock: it may wait up to
@@ -686,6 +703,7 @@ impl DeviceGuests {
                 self.releasing.store(true, Ordering::Release);
             }
         }
+        self.notify_wake();
     }
 
     /// Prunes ended sessions from release tracking and restores the lock-free fast path once
@@ -977,3 +995,30 @@ pub use view::{ActionError, GuestView, View, WaitingView};
 mod regression_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn local_mouse_preemption_invokes_control_wake_immediately() {
+        let guests = DeviceGuests::default();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_cb = wakes.clone();
+        guests.set_control_wake(Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::SeqCst);
+        })));
+
+        // Hand pointer ownership to Guest(7), then trigger physical local mouse input.
+        let _ = locked(&guests.kbm).give(Source::Guest(7), Instant::now());
+        guests.local_input();
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(locked(&guests.release).get(&7), Some(&ReleaseKind::Mouse));
+
+        // Clearing the waker stops further notifications.
+        guests.set_control_wake(None);
+        guests.release_later(Source::Guest(7), ReleaseKind::KeyboardMouse);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    }
+}

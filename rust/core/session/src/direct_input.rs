@@ -141,7 +141,7 @@ impl StreamFences {
         match key {
             StreamKey::Controller(controller) if usize::from(controller) < 16 => {
                 if payload.len() < 34 {
-                    return true;
+                    return false;
                 }
                 let slot = usize::from(controller);
                 let active = u16::from_le_bytes([payload[12], payload[13]]);
@@ -916,6 +916,40 @@ mod tests {
                     t0 + RELIABLE_FENCE + Duration::from_millis(5),
                 )
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn short_controller_payload_is_rejected_by_stream_fences() {
+        let keys = DirectInputKeys::derive(&RIKEY);
+        let mut table = DirectInputTable::default();
+        table.insert(1usize, &RIKEY, addr(50000));
+        let t0 = Instant::now();
+        let mut plain = [0u8; MAX_PAYLOAD_BYTES];
+
+        // Reliable button-release fence active for controller 0.
+        table.note_reliable_input(
+            1usize,
+            ReliableInput::Controller {
+                controller: 0,
+                active_mask: 1,
+                buttons: 0,
+                zero_axes: 0x0F,
+            },
+            t0,
+        );
+
+        // Truncated MULTI_CONTROLLER payload (< 34 bytes) must be fenced out instead of
+        // returning true and bypassing button/axis fence validation.
+        let mut short = [0u8; 20];
+        short[0..4].copy_from_slice(&16u32.to_be_bytes());
+        short[4..8].copy_from_slice(&12u32.to_le_bytes());
+        short[10..12].copy_from_slice(&0u16.to_le_bytes());
+        let (wire, wire_len) = seal(&keys, 1, &short);
+        assert!(
+            table
+                .open_into_at(addr(50000), &wire[..wire_len], &mut plain, t0)
+                .is_none()
         );
     }
 }

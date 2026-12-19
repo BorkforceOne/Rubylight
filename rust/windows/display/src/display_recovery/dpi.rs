@@ -28,6 +28,9 @@ pub(super) const LEAVE_AFTER_CRASH: Duration = Duration::from_secs(12);
 static USERS: Mutex<usize> = Mutex::new(0);
 /// One restore at a time; a new virtual display never waits for one.
 static RESTORE: Mutex<()> = Mutex::new(());
+/// Active background `dpi-restore` thread handle so clean shutdown, recovery
+/// reset, or a replacement spawn joins it instead of exiting mid-restore.
+static RESTORE_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 /// Counts virtual displays acquired, so a restore can tell that one came and
 /// went while it ran.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -223,12 +226,35 @@ fn last_drop(stage: Stage, defer: bool, owed: impl FnOnce() -> bool) -> Restore 
     }
 }
 
+/// Wait for any active background `dpi-restore` thread to finish so clean
+/// shutdown, recovery reset, or a replacement restore never leaves Windows DPI
+/// restoration interrupted mid-flight.
+pub fn join_pending_restore() {
+    let handle = crate::lock_unpoisoned(&RESTORE_THREAD).take();
+    if let Some(handle) = handle
+        && let Err(panic) = handle.join()
+    {
+        tracing::warn!(?panic, "dpi-restore thread panicked during join");
+    }
+}
+
 fn spawn_restore(generation: u64) {
-    if let Err(error) = std::thread::Builder::new()
+    join_pending_restore();
+    match std::thread::Builder::new()
         .name("dpi-restore".into())
         .spawn(move || restore_logged(generation))
     {
-        tracing::warn!(error = %error, "could not start putting the physical displays' Windows scale back");
+        Ok(handle) => {
+            let previous = crate::lock_unpoisoned(&RESTORE_THREAD).replace(handle);
+            if let Some(previous) = previous
+                && let Err(panic) = previous.join()
+            {
+                tracing::warn!(?panic, "superseded dpi-restore thread panicked during join");
+            }
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "could not start putting the physical displays' Windows scale back");
+        }
     }
 }
 
@@ -757,6 +783,23 @@ mod tests {
         let desktop_call = settle_fn.find("crate::desktop::on_input_desktop(").unwrap();
         let inner_settle = settle_fn.find("settle(").unwrap();
         assert!(desktop_call < inner_settle);
+    }
+
+    #[test]
+    fn join_pending_restore_waits_for_and_clears_active_thread() {
+        let _guard = crate::lock_unpoisoned(&GLOBAL_STATE_LOCK);
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let done_thread = done.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            done_thread.store(true, Ordering::Release);
+        });
+        *crate::lock_unpoisoned(&RESTORE_THREAD) = Some(handle);
+        join_pending_restore();
+        assert!(done.load(Ordering::Acquire));
+        assert!(crate::lock_unpoisoned(&RESTORE_THREAD).is_none());
+        // Calling again when idle is a clean no-op.
+        join_pending_restore();
     }
 
     #[test]

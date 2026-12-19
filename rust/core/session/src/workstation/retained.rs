@@ -35,6 +35,7 @@ pub trait DesktopOwner {
 const PUMP_INTERVAL: Duration = Duration::from_millis(25);
 const HEARTBEAT: Duration = Duration::from_millis(500);
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(3);
+const DROP_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 enum Command {
     Verify(SyncSender<Result<ChildSessions>>),
@@ -43,7 +44,7 @@ enum Command {
 
 struct Running {
     generation: u64,
-    commands: SyncSender<Command>,
+    commands: Option<SyncSender<Command>>,
     finished: Receiver<Result<()>>,
     ending: bool,
     fenced: bool,
@@ -72,6 +73,19 @@ impl RetainedDesktop {
             end_timeout,
             running: None,
             last_generation: 0,
+        }
+    }
+}
+
+impl Drop for RetainedDesktop {
+    fn drop(&mut self) {
+        // Release the command channel WITHOUT sending Finish or signing out
+        // (Workstation Mode invariant: losing the owner channel never
+        // authorizes sign-out), then wait boundedly for the STA thread to
+        // finish dropping its control and COM apartment.
+        if let Some(mut running) = self.running.take() {
+            running.commands.take();
+            let _ = running.finished.recv_timeout(DROP_JOIN_TIMEOUT);
         }
     }
 }
@@ -152,7 +166,7 @@ impl ChildDesktop for RetainedDesktop {
             .map_err(|_| ProviderError::Unavailable)?;
         let running = self.running.insert(Running {
             generation,
-            commands,
+            commands: Some(commands),
             finished,
             ending: false,
             fenced: true,
@@ -175,6 +189,8 @@ impl ChildDesktop for RetainedDesktop {
         running.fenced = true;
         running
             .commands
+            .as_ref()
+            .ok_or(ProviderError::Unavailable)?
             .try_send(Command::Verify(reply))
             .map_err(|_| ProviderError::Unavailable)?;
         let pair = result
@@ -203,7 +219,9 @@ impl ChildDesktop for RetainedDesktop {
         if !running.ending {
             // Only a single verification can be outstanding, so the second
             // slot is always reserved for cleanup, including during timeout.
-            let _ = running.commands.try_send(Command::Finish);
+            if let Some(commands) = &running.commands {
+                let _ = commands.try_send(Command::Finish);
+            }
             running.ending = true;
         }
         match running.finished.recv_timeout(self.end_timeout) {
@@ -402,6 +420,18 @@ mod tests {
         assert_eq!(owner.connect(2), Ok(PAIR));
         owner.end(2).unwrap();
         assert_eq!(seen.ends.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn drop_releases_channel_and_waits_for_sta_without_signing_out() {
+        let (mut owner, seen, dropped) = fixture();
+        owner.connect(99).unwrap();
+        // Dropping RetainedDesktop must drop the command channel so the STA
+        // exits cleanly and drops Local before Drop returns, without calling
+        // finish() (sign-out requires explicit end()).
+        drop(owner);
+        dropped.try_recv().unwrap();
+        assert_eq!(seen.ends.load(SeqCst), 0);
     }
 
     #[test]

@@ -17,6 +17,7 @@
 //! keeps the diagnostic audio choice independent of the sign-in prompt.
 //! The private speaker test checks a live local device binding on this STA.
 //! The 2026-12-17 update scopes display requests to this retained RDP control.
+//! The 2026-12-18 update checks both WTS sign-ins during supervised bursts.
 //! The child-session API is documented by Microsoft at
 //! <https://learn.microsoft.com/windows/win32/termserv/child-sessions>.
 
@@ -327,7 +328,7 @@ fn call(object: &IDispatch, name: &str) -> Result<()> {
 }
 
 const NO_AUDIO_DEVICE: &str = "none";
-const DISABLED_FEATURES: [&str; 9] = [
+const DISABLED_FEATURES: [&str; 8] = [
     "EnableAutoReconnect",
     "RedirectClipboard",
     "RedirectDrives",
@@ -336,12 +337,12 @@ const DISABLED_FEATURES: [&str; 9] = [
     "RedirectSmartCards",
     "RedirectDevices",
     "RedirectPOSDevices",
-    "AudioCaptureRedirectionMode",
 ];
 
 /// Verify every property after setup and during the lifetime of the control.
 /// A successful setter says nothing about a later reconnect or policy change.
 fn verify_routes(
+    microphone: bool,
     silent_probe: bool,
     mut disabled: impl FnMut(&str) -> Result<bool>,
     playback: i32,
@@ -350,6 +351,10 @@ fn verify_routes(
     for flag in DISABLED_FEATURES {
         ensure!(disabled(flag)?, "RDP did not disable {flag}");
     }
+    ensure!(
+        disabled("AudioCaptureRedirectionMode")? == !microphone,
+        "unexpected RDP microphone mode"
+    );
     ensure!(
         playback == if silent_probe { 0 } else { 2 },
         "unexpected RDP playback mode"
@@ -434,26 +439,35 @@ impl Rdp {
             .ok()
             .with_context(|| format!("setting {name}"))
     }
-    fn check_routes(&self, silent_probe: bool) -> Result<()> {
-        self.check_audio(silent_probe.then_some(NO_AUDIO_DEVICE))
+    fn check_routes(&self, silent_probe: bool, microphone: bool) -> Result<()> {
+        self.check_audio(silent_probe.then_some(NO_AUDIO_DEVICE), microphone)
     }
 
-    fn check_audio(&self, playback: Option<&str>) -> Result<()> {
+    fn check_audio(&self, playback: Option<&str>, microphone: bool) -> Result<()> {
         let advanced = get(&self.control, "AdvancedSettings9")?.into_dispatch()?;
         let secured = get(&self.control, "SecuredSettings2")?.into_dispatch()?;
         verify_routes(
+            microphone,
             playback.is_some(),
             |name| get(&advanced, name)?.disabled(),
             get(&advanced, "AudioRedirectionMode")?.as_i32()?,
             get(&secured, "KeyboardHookMode")?.as_i32()?,
         )?;
-        let Some(playback) = playback else {
-            return Ok(());
-        };
-        for (property, expected) in [
-            ("AudioPlaybackDevice", playback),
-            ("AudioCaptureDevice", NO_AUDIO_DEVICE),
-        ] {
+        let mut expected = Vec::new();
+        if playback.is_some() || microphone {
+            expected.push((
+                "AudioCaptureDevice",
+                if microphone {
+                    super::microphone::DEVICE_ID
+                } else {
+                    NO_AUDIO_DEVICE
+                },
+            ));
+        }
+        if let Some(playback) = playback {
+            expected.push(("AudioPlaybackDevice", playback));
+        }
+        for (property, expected) in expected {
             let name = BSTR::from(property);
             let mut returned = Variant(VARIANT::default());
             // SAFETY: name is live and returned owns the initialized output.
@@ -477,16 +491,43 @@ impl Rdp {
     /// https://learn.microsoft.com/windows/win32/termserv/imsrdpextendedsettings-property
     /// Never try a default device, a tone, or microphone redirection here.
     fn configure_silent_audio(&self) -> Result<()> {
-        self.configure_playback(NO_AUDIO_DEVICE)
+        self.configure_playback(NO_AUDIO_DEVICE, false)
     }
 
-    fn configure_playback(&self, playback: &str) -> Result<()> {
+    fn configure_playback(&self, playback: &str, microphone: bool) -> Result<()> {
         ensure!(self.state()? == 0, "cannot change audio while connected");
         let advanced = get(&self.control, "AdvancedSettings9")?.into_dispatch()?;
-        self.extended("AudioCaptureDevice", &Variant::text(NO_AUDIO_DEVICE))?;
+        self.extended(
+            "AudioCaptureDevice",
+            &Variant::text(if microphone {
+                super::microphone::DEVICE_ID
+            } else {
+                NO_AUDIO_DEVICE
+            }),
+        )?;
         self.extended("AudioPlaybackDevice", &Variant::text(playback))?;
         put(&advanced, "AudioRedirectionMode", &Variant::int(0))?;
-        self.check_audio(Some(playback))
+        put(
+            &advanced,
+            "AudioCaptureRedirectionMode",
+            &if microphone {
+                Variant::yes()
+            } else {
+                Variant::no()
+            },
+        )?;
+        self.check_audio(Some(playback), microphone)
+    }
+
+    fn configure_microphone(&self) -> Result<()> {
+        ensure!(self.state()? == 0, "cannot change audio while connected");
+        let advanced = get(&self.control, "AdvancedSettings9")?.into_dispatch()?;
+        self.extended(
+            "AudioCaptureDevice",
+            &Variant::text(super::microphone::DEVICE_ID),
+        )?;
+        put(&advanced, "AudioCaptureRedirectionMode", &Variant::yes())?;
+        self.check_audio(None, true)
     }
     /// The `Connected` property: 0 disconnected, 1 connected, else connecting.
     fn state(&self) -> Result<i32> {
@@ -509,6 +550,8 @@ impl Rdp {
         for flag in DISABLED_FEATURES {
             put(&advanced, flag, &Variant::no())?;
         }
+        put(&advanced, "AudioCaptureRedirectionMode", &Variant::no())?;
+        self.extended("AudioCaptureDevice", &Variant::text(NO_AUDIO_DEVICE))?;
         // Do not play remote audio on either desktop or route console shortcuts.
         put(&advanced, "AudioRedirectionMode", &Variant::int(2))?;
         let secured = get(control, "SecuredSettings2")?.into_dispatch()?;
@@ -517,7 +560,7 @@ impl Rdp {
         // This is the only permitted connection mode. Keep the system's
         // certificate and authentication policy intact.
         self.extended("ConnectToChildSession", &Variant::yes())?;
-        self.check_routes(false)
+        self.check_routes(false, false)
     }
     fn connect(&self) -> Result<()> {
         call(&self.control, "Connect").context("calling the RDP client's Connect")
@@ -790,9 +833,9 @@ fn check_disconnected_audio(id: String) -> Result<()> {
             let window = ControlWindow::create(false, Duration::from_secs(10))?;
             let rdp = Rdp::create(window.hwnd)?;
             rdp.configure(false)?;
-            rdp.configure_playback(&id)?;
+            rdp.configure_playback(&id, false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
-            rdp.check_audio(Some(&id))?;
+            rdp.check_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
             ensure!(interactive_console()? == parent, "console changed");
             Ok(())
@@ -1098,6 +1141,7 @@ pub fn child_desktop(sign_in: SignIn) -> RetainedDesktop {
 pub struct Observation {
     silent_audio: bool,
     speakers: Option<SpeakerBinding>,
+    microphone: bool,
     remained: Arc<OnceLock<bool>>,
     cleanup_failure: Arc<OnceLock<&'static str>>,
 }
@@ -1107,6 +1151,7 @@ impl Observation {
         let observation = Self {
             silent_audio,
             speakers: None,
+            microphone: false,
             remained: Arc::default(),
             cleanup_failure: Arc::default(),
         };
@@ -1123,6 +1168,7 @@ impl Observation {
         let observation = Self {
             silent_audio: false,
             speakers: Some(speakers),
+            microphone: false,
             remained: Arc::default(),
             cleanup_failure: Arc::default(),
         };
@@ -1150,22 +1196,25 @@ fn desktop(sign_in: SignIn, observation: Option<Observation>) -> RetainedDesktop
 pub(super) fn provisioned(
     sign_in: SignIn,
     pin: Option<&PlaybackCandidate>,
+    microphone: bool,
     display: DisplayPipe,
 ) -> Result<RetainedDesktop> {
-    let observation = if let Some(pin) = pin {
+    let speakers = if let Some(pin) = pin {
         ensure!(matches!(sign_in, SignIn::Automatic));
         let speakers = pin.speaker_binding()?;
         check_disconnected_playback(pin)?;
         speakers.checked_id()?;
-        Some(Observation {
-            silent_audio: false,
-            speakers: Some(speakers),
-            remained: Arc::default(),
-            cleanup_failure: Arc::default(),
-        })
+        Some(speakers)
     } else {
         None
     };
+    let observation = (speakers.is_some() || microphone).then(|| Observation {
+        silent_audio: false,
+        speakers,
+        microphone,
+        remained: Arc::default(),
+        cleanup_failure: Arc::default(),
+    });
     Ok(retained(sign_in, observation, Some(display)))
 }
 fn retained(
@@ -1178,8 +1227,10 @@ fn retained(
             Box::new(Owner {
                 sign_in,
                 observation: observation.clone(),
+                last_inventory: None,
                 connection: None,
                 display: display.clone(),
+                child_identity_uncertain: false,
             })
         },
         sign_in.timeout() + Duration::from_secs(8),
@@ -1191,7 +1242,10 @@ struct Owner {
     display: Option<DisplayPipe>,
     sign_in: SignIn,
     observation: Option<Observation>,
+    last_inventory: Option<Instant>,
     connection: Option<Connection>,
+    /// True only when child identity verification itself failed during `open`/`check`.
+    child_identity_uncertain: bool,
 }
 
 // Field order ensures all control references and the window are destroyed
@@ -1215,7 +1269,12 @@ impl Owner {
         self.observation.as_ref().is_some_and(|o| o.silent_audio)
     }
 
+    fn microphone(&self) -> bool {
+        self.observation.as_ref().is_some_and(|o| o.microphone)
+    }
+
     fn start(&mut self, deadline: Instant) -> Result<ChildSessions> {
+        self.child_identity_uncertain = false;
         let reservation = Reservation::acquire()?;
         TIMED_OUT.set(false);
         let parent = preflight()?;
@@ -1226,6 +1285,10 @@ impl Owner {
         let rdp = Rdp::create(window.hwnd)?;
         if !prompt {
             window.check_background()?;
+        }
+        if self.microphone() {
+            super::microphone::install()?;
+            super::microphone::reset();
         }
         rdp.configure(prompt)?;
         let keys = self
@@ -1238,11 +1301,13 @@ impl Owner {
             put(&advanced, "PluginDlls", &Variant::text(keys.path()))?;
         }
         if let Some(binding) = self.speakers() {
-            rdp.configure_playback(binding.checked_id()?)?;
+            rdp.configure_playback(binding.checked_id()?, self.microphone())?;
         } else if self.silent() {
             // Only a diagnostic Observation can request this route. Whether
             // Windows can sign in automatically is independent of audio.
             rdp.configure_silent_audio()?;
+        } else if self.microphone() {
+            rdp.configure_microphone()?;
         }
         ensure!(
             preflight()? == parent,
@@ -1251,7 +1316,9 @@ impl Owner {
         // Even a failed Connect may have changed Windows state. Keep the
         // control for rollback, never infer ownership from a later inventory.
         if let Some(binding) = self.speakers() {
-            rdp.check_audio(Some(binding.checked_id()?))?;
+            rdp.check_audio(Some(binding.checked_id()?), self.microphone())?;
+        } else if self.microphone() {
+            rdp.check_audio(None, true)?;
         }
         let connection = self.connection.insert(Connection {
             rdp,
@@ -1295,18 +1362,41 @@ impl Owner {
             "workstation connection was lost"
         );
         connection.window.check_background()?;
-        check_live_child(connection.parent, child)?;
+        // Only a supervised desktop has a display pipe. Its SYSTEM launcher
+        // independently verifies the complete inventory and both tokens
+        // before and after each exchange. Retain the STA's own full check on
+        // a fixed cadence, while confirming both sign-ins, the live RDP
+        // connection, visibility and all redirections on every request.
+        let started = Instant::now();
+        if self.display.is_none() || super::readback_due(self.last_inventory, started) {
+            if let Err(error) = check_live_child(connection.parent, child) {
+                self.child_identity_uncertain = true;
+                return Err(error);
+            }
+            self.last_inventory = Some(started);
+        } else {
+            let still_live = process::current_session()? == connection.parent.session()
+                && process::console_session() == connection.parent.session()
+                && connection.parent.active()
+                && child.active();
+            if !still_live {
+                self.child_identity_uncertain = true;
+                anyhow::bail!("workstation sign-in changed");
+            }
+        }
         if let Some(binding) = self.speakers() {
             let checked = binding
                 .checked_id()
-                .and_then(|id| connection.rdp.check_audio(Some(id)))
+                .and_then(|id| connection.rdp.check_audio(Some(id), self.microphone()))
                 .and_then(|_| binding.checked_id().map(|_| ()));
             if let Err(error) = checked {
                 self.abort_speaker_test();
                 return Err(error);
             }
         } else {
-            connection.rdp.check_routes(self.silent())?;
+            connection
+                .rdp
+                .check_routes(self.silent(), self.microphone())?;
         }
         Ok(ChildSessions {
             parent: connection.parent.session(),
@@ -1333,15 +1423,22 @@ impl Owner {
                 let _ = observation.cleanup_failure.set(stage);
             }
         }
+        if self.microphone() {
+            super::microphone::reset();
+        }
     }
 }
 
 impl DesktopOwner for Owner {
     fn open(&mut self, deadline: Instant) -> Result<ChildSessions, ProviderError> {
         let pair = self.start(deadline).map_err(|error| {
-            // Once a previously identified child becomes uncertain we can
-            // only release our control, never reacquire sign-out authority.
-            if let Some(connection) = &mut self.connection {
+            // Only clear child identity when identity verification itself failed.
+            // On non-identity route/redirection or background errors, preserve the
+            // verified child so Owner::finish can disconnect and log off instead of
+            // leaking an orphaned child session.
+            if self.child_identity_uncertain
+                && let Some(connection) = &mut self.connection
+            {
                 connection.child = None;
             }
             ProviderError::failed(format!("{error:#}"))
@@ -1386,18 +1483,24 @@ impl DesktopOwner for Owner {
     fn finish(&mut self) -> Result<(), ProviderError> {
         let Some(connection) = &self.connection else {
             // Preflight failed before the first Connect attempt.
+            if self.microphone() {
+                super::microphone::reset();
+            }
             return Ok(());
         };
         if let Some(keys) = &connection.keys {
             keys.stop()
         }
-        let remained = cleanup(
+        let result = cleanup(
             &connection.rdp,
             connection.parent,
             connection.child,
             self.display.is_none() && self.observation.is_some() && connection.child.is_some(),
-        )
-        .map_err(|stage| {
+        );
+        if self.microphone() {
+            super::microphone::reset();
+        }
+        let remained = result.map_err(|stage| {
             if let Some(observation) = &self.observation {
                 let _ = observation.cleanup_failure.set(stage);
             }
@@ -1433,47 +1536,108 @@ mod tests {
 
     #[test]
     fn redirection_drift_or_unknown_state_rejects_the_control() {
-        for (silent, expected) in [(true, 0), (false, 2)] {
-            let mut observed = Vec::new();
-            verify_routes(
-                silent,
-                |name| {
-                    observed.push(name.to_string());
-                    Ok(true)
-                },
-                expected,
-                0,
-            )
-            .unwrap();
-            assert!(observed.iter().any(|name| name == "RedirectClipboard"));
-            assert!(
-                observed
-                    .iter()
-                    .any(|name| name == "AudioCaptureRedirectionMode")
-            );
-            assert_eq!(observed.len(), DISABLED_FEATURES.len());
-            for flag in DISABLED_FEATURES {
-                assert!(verify_routes(silent, |name| Ok(name != flag), expected, 0).is_err());
+        for microphone in [false, true] {
+            for (silent, expected) in [(true, 0), (false, 2)] {
+                let mut observed = Vec::new();
+                let expected_capture = !microphone;
+                verify_routes(
+                    microphone,
+                    silent,
+                    |name| {
+                        observed.push(name.to_string());
+                        if name == "AudioCaptureRedirectionMode" {
+                            Ok(expected_capture)
+                        } else {
+                            Ok(true)
+                        }
+                    },
+                    expected,
+                    0,
+                )
+                .unwrap();
+                assert!(observed.iter().any(|name| name == "RedirectClipboard"));
+                assert!(
+                    observed
+                        .iter()
+                        .any(|name| name == "AudioCaptureRedirectionMode")
+                );
+                assert_eq!(observed.len(), DISABLED_FEATURES.len() + 1);
+                for flag in DISABLED_FEATURES {
+                    assert!(
+                        verify_routes(
+                            microphone,
+                            silent,
+                            |name| Ok(name != flag && name != "AudioCaptureRedirectionMode"
+                                || name == "AudioCaptureRedirectionMode" && expected_capture),
+                            expected,
+                            0
+                        )
+                        .is_err()
+                    );
+                    assert!(
+                        verify_routes(
+                            microphone,
+                            silent,
+                            |name| {
+                                ensure!(name != flag, "unknown");
+                                if name == "AudioCaptureRedirectionMode" {
+                                    Ok(expected_capture)
+                                } else {
+                                    Ok(true)
+                                }
+                            },
+                            expected,
+                            0
+                        )
+                        .is_err()
+                    );
+                }
                 assert!(
                     verify_routes(
+                        microphone,
                         silent,
-                        |name| {
-                            ensure!(name != flag, "unknown");
-                            Ok(true)
-                        },
+                        |name| Ok(if name == "AudioCaptureRedirectionMode" {
+                            microphone
+                        } else {
+                            true
+                        }),
                         expected,
                         0
                     )
                     .is_err()
                 );
-            }
-            for playback in [-1, 0, 1, 2, 3] {
-                assert_eq!(
-                    verify_routes(silent, |_| Ok(true), playback, 0).is_ok(),
-                    playback == expected
+                for playback in [-1, 0, 1, 2, 3] {
+                    assert_eq!(
+                        verify_routes(
+                            microphone,
+                            silent,
+                            |name| Ok(if name == "AudioCaptureRedirectionMode" {
+                                expected_capture
+                            } else {
+                                true
+                            }),
+                            playback,
+                            0
+                        )
+                        .is_ok(),
+                        playback == expected
+                    );
+                }
+                assert!(
+                    verify_routes(
+                        microphone,
+                        silent,
+                        |name| Ok(if name == "AudioCaptureRedirectionMode" {
+                            expected_capture
+                        } else {
+                            true
+                        }),
+                        expected,
+                        1
+                    )
+                    .is_err()
                 );
             }
-            assert!(verify_routes(silent, |_| Ok(true), expected, 1).is_err());
         }
     }
 

@@ -96,23 +96,62 @@ impl Lease {
             .map(|m| m.device_id.clone())
             .collect();
         if state.users != 0 {
-            // Another stream owns the layout: join it rather than refuse.
+            // Another stream owns the layout: join without coercing an Isolated
+            // lease into a physical/extended/exclusive layout (or vice versa).
             let after_cut = joins_a_cut_watch(state.following.as_ref());
-            let owned = state.arrangement.unwrap_or(arrangement);
-            if owned != arrangement {
-                tracing::info!(requested = ?arrangement, active = ?owned, "joining the display arrangement of the running streams");
-            }
+            let prev_arrangement = state.arrangement;
+            let requester_isolated = arrangement == Arrangement::Isolated;
             if let Some(owner) = state.owners.iter_mut().find(|(t, _)| *t == target_id) {
+                let owner_isolated = state.isolated_owners.contains(&target_id);
+                let effective = if owner_isolated {
+                    Arrangement::Isolated
+                } else {
+                    state.arrangement.unwrap_or(arrangement)
+                };
+                if effective != arrangement {
+                    tracing::info!(
+                        requested = ?arrangement,
+                        active = ?effective,
+                        "reusing display already leased with its current isolation mode"
+                    );
+                }
                 owner.1 += 1;
                 state.users += 1;
                 return Ok(Self {
-                    arrangement: owned,
+                    arrangement: effective,
                     target: Mutex::new(target_id),
                     repair_failure: None,
                     remains: Mutex::default(),
                     after_cut,
                 });
             }
+            let existing_all_isolated = !state.owners.is_empty()
+                && state
+                    .owners
+                    .iter()
+                    .all(|(id, _)| state.isolated_owners.contains(id));
+            let lease_arrangement = if requester_isolated {
+                Arrangement::Isolated
+            } else if existing_all_isolated {
+                // Keep existing owners isolated while applying the new
+                // non-isolated requester's arrangement to its own display.
+                arrangement
+            } else {
+                let shared = state.arrangement.unwrap_or(arrangement);
+                if shared != arrangement {
+                    tracing::info!(
+                        requested = ?arrangement,
+                        active = ?shared,
+                        "joining the display arrangement of the running streams"
+                    );
+                }
+                shared
+            };
+            let apply_arrangement = if requester_isolated {
+                state.arrangement.unwrap_or(Arrangement::Isolated)
+            } else {
+                lease_arrangement
+            };
             // The displays that are on now can hold an entry a stream on another
             // layout left: the monitor off, or at another mode.
             let mut repair_failure = None;
@@ -120,7 +159,7 @@ impl Lease {
                 && let Some(original) = &original
                 && recall_to_undo(
                     state.persisted,
-                    owned,
+                    apply_arrangement,
                     &original.nodes,
                     &Snapshot::capture()?.nodes,
                     &connected()?,
@@ -136,19 +175,28 @@ impl Lease {
                     });
             }
             add_owner(&mut state, &target_id, virtual_target);
+            let added_isolated =
+                requester_isolated && state.isolated_owners.insert(target_id.clone());
+            if !requester_isolated && existing_all_isolated {
+                state.arrangement = Some(lease_arrangement);
+            }
             let added: Vec<_> = retained
                 .into_iter()
                 .filter(|id| !state.retained.contains(id))
                 .collect();
             state.retained.extend(added.iter().cloned());
-            if let Err(error) = apply(&mut state, owned, None) {
+            if let Err(error) = apply(&mut state, apply_arrangement, None) {
                 remove_added_owner(&mut state, &target_id);
+                if added_isolated {
+                    state.isolated_owners.remove(&target_id);
+                }
+                state.arrangement = prev_arrangement;
                 state.retained.retain(|id| !added.contains(id));
                 return Err(error);
             }
             state.users += 1;
             return Ok(Self {
-                arrangement: owned,
+                arrangement: lease_arrangement,
                 target: Mutex::new(target_id),
                 repair_failure,
                 remains: Mutex::default(),
@@ -266,10 +314,14 @@ impl Lease {
         state.users = 1;
         state.key = format!("{arrangement:?}:{target_id}");
         state.owners.clear();
+        state.isolated_owners.clear();
         state.devices.retain(|t, _| *t == target_id);
         state.persists_for.clear();
         state.persisted = persist(arrangement, virtual_target);
         add_owner(&mut state, &target_id, virtual_target);
+        if arrangement == Arrangement::Isolated {
+            state.isolated_owners.insert(target_id.clone());
+        }
         state.arrangement = Some(arrangement);
         state.retained = retained;
         settle_layout(
@@ -388,6 +440,9 @@ impl Lease {
             }
             for id in state.persists_for.iter_mut().filter(|id| **id == *owned) {
                 *id = target.device_id.clone();
+            }
+            if state.isolated_owners.remove(&*owned) {
+                state.isolated_owners.insert(target.device_id.clone());
             }
             *owned = target.device_id.clone();
         }
@@ -566,6 +621,7 @@ impl Drop for Lease {
         state.applied.clear();
         state.key.clear();
         state.owners.clear();
+        state.isolated_owners.clear();
         state.devices.clear();
         state.arrangement = None;
         state.retained.clear();

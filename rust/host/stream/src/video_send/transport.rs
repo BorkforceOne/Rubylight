@@ -612,11 +612,11 @@ impl Transport<'_> {
         // so the batch payload limit is computed once, not for every batch.
         let max_batch =
             network_pacing::recv_buf_batch_cap(s.config.client_recv_buf_kib, self.batch_kb * 1024);
-        let budget = network_pacing::startup_batch_payload_limit_for_period(
+        let budget = network_pacing::startup_batch_payload_limit_for_period_with_overhead(
             frame.wire_frame,
             bps,
             super::early::datagram(&frame.packetizer),
-            ipv6,
+            wire_overhead,
             max_batch,
             period,
         );

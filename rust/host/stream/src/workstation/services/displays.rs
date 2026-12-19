@@ -4,22 +4,45 @@ use super::*;
 use rubylight_native_api::workspace::{Display, Orientation};
 
 fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topology> {
-    let [panel] = current.displays() else {
-        return Err(Unavailable);
-    };
-    let mut desired = *panel;
+    let all = current.displays();
     match op {
         wire::DisplaysOperation::Apply { displays, .. } => {
+            let [panel] = all else {
+                return Err(Unavailable);
+            };
             let [target] = displays.as_slice() else {
                 return Err(Unavailable);
             };
             require(target.id == panel.id)?;
-            desired = *target;
+            let desired = *target;
+            for d in [panel, &desired] {
+                require(
+                    d.primary
+                        && d.x == 0
+                        && d.y == 0
+                        && d.orientation.matches_dimensions(d.width, d.height)
+                        && (100..=500).contains(&d.scale_pct)
+                        && (200..=8192).contains(&d.width)
+                        && (200..=8192).contains(&d.height)
+                        && d.width.is_multiple_of(2),
+                )?;
+            }
+            Topology::new(&[desired]).map_err(|_| Unavailable)
         }
         wire::DisplaysOperation::MatchClient { preferred } => {
-            require(!preferred.hdr)?;
-            desired.width = preferred.width;
+            let Some((panel_idx, panel)) = all.iter().enumerate().find(|(_, d)| d.primary) else {
+                return Err(Unavailable);
+            };
+            if preferred.hdr {
+                tracing::debug!(
+                    display_id = panel.id,
+                    "workstation child display MatchClient HDR requested; falling back to SDR"
+                );
+            }
+            let mut desired = *panel;
+            desired.width = preferred.width & !1;
             desired.height = preferred.height;
+            desired.scale_pct = desired.scale_pct.clamp(100, 500);
             if !desired
                 .orientation
                 .matches_dimensions(desired.width, desired.height)
@@ -30,22 +53,21 @@ fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topolog
                     Orientation::Portrait
                 };
             }
+            require(
+                desired
+                    .orientation
+                    .matches_dimensions(desired.width, desired.height)
+                    && (100..=500).contains(&desired.scale_pct)
+                    && (200..=8192).contains(&desired.width)
+                    && (200..=8192).contains(&desired.height)
+                    && desired.width.is_multiple_of(2),
+            )?;
+            let mut next = all.to_vec();
+            next[panel_idx] = desired;
+            Topology::new(&next).map_err(|_| Unavailable)
         }
-        _ => return Err(Unavailable),
+        _ => Err(Unavailable),
     }
-    for d in [panel, &desired] {
-        require(
-            d.primary
-                && d.x == 0
-                && d.y == 0
-                && d.orientation.matches_dimensions(d.width, d.height)
-                && (100..=500).contains(&d.scale_pct)
-                && (200..=8192).contains(&d.width)
-                && (200..=8192).contains(&d.height)
-                && d.width.is_multiple_of(2),
-        )?;
-    }
-    Topology::new(&[desired]).map_err(|_| Unavailable)
 }
 fn change(generation: u64, previous: &Topology, desired: &Topology) -> Mutation {
     Mutation {
@@ -219,5 +241,67 @@ mod tests {
         assert_eq!(delta.step, Step::Display);
         assert_eq!(delta.previous, serde_json::json!([d]));
         assert_eq!(delta.desired, serde_json::json!([next]));
+    }
+
+    #[test]
+    fn match_client_supports_multi_panel_sdr_fallback_even_width_and_scale_bounds() {
+        let primary = Display {
+            id: 1,
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale_pct: 125,
+            orientation: Orientation::Landscape,
+            primary: true,
+        };
+        let secondary = Display {
+            id: 2,
+            x: 1920,
+            y: 0,
+            width: 1280,
+            height: 720,
+            scale_pct: 100,
+            orientation: Orientation::Landscape,
+            primary: false,
+        };
+        let before = Topology::new(&[primary, secondary]).unwrap();
+        let after = requested(
+            &before,
+            &wire::DisplaysOperation::MatchClient {
+                preferred: rubylight_native_api::workstation::ClientDisplay {
+                    width: 1367,
+                    height: 768,
+                    refresh_millihz: 60_000,
+                    hdr: true,
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(after.displays().len(), 2);
+        assert_eq!(after.displays()[0].width, 1366);
+        assert_eq!(after.displays()[0].height, 768);
+        assert_eq!(after.displays()[0].scale_pct, 125);
+        assert_eq!(after.displays()[1], secondary);
+
+        // Out-of-bounds scale_pct on the current primary clamps cleanly into 100..=500.
+        let low_scale = Topology::new(&[Display {
+            scale_pct: 50,
+            ..primary
+        }])
+        .unwrap();
+        let clamped = requested(
+            &low_scale,
+            &wire::DisplaysOperation::MatchClient {
+                preferred: rubylight_native_api::workstation::ClientDisplay {
+                    width: 1280,
+                    height: 720,
+                    refresh_millihz: 60_000,
+                    hdr: false,
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(clamped.displays()[0].scale_pct, 100);
     }
 }

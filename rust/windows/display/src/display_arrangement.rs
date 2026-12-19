@@ -65,6 +65,9 @@ struct State {
     owners: Vec<(String, usize)>,
     arrangement: Option<Arrangement>,
     retained: Vec<String>,
+    /// Owners that requested `Arrangement::Isolated` so they stay in the
+    /// isolated dead-zone even when sharing a desktop with non-isolated leases.
+    isolated_owners: std::collections::BTreeSet<String>,
     /// The layout is saved to the Windows display database (see `persist`).
     persisted: bool,
     /// Windows reported a device failure saving this exclusive layout. A save
@@ -497,6 +500,52 @@ fn arriving_displays(state: &State, current: &[Node], physical: &[String]) -> Ve
         .map(|n| n.device_id.clone())
         .collect()
 }
+/// Place every isolated owner in the non-adjacent dead-zone (`>= 64000`),
+/// separated by [`Arrangement::ISOLATED_GAP_PX`] from every other active
+/// display so Spectator/MCP monitors never touch or bleed across physical or
+/// extended displays.
+fn place_isolated_owners(desired: &mut [Node], isolated_targets: &[String]) -> Result<()> {
+    let mut next_x = 64_000i32;
+    let isolated_y = 64_000i32;
+    // Push past any non-isolated active node already sitting in the dead-zone
+    // (for example, physical monitors shifted by `PrimaryIsolated`).
+    for node in desired
+        .iter()
+        .filter(|n| n.active && !isolated_targets.iter().any(|id| id == &n.device_id))
+    {
+        if node.desired_position.x >= next_x {
+            let width = i32::try_from(node.mode.width)
+                .map_err(|_| anyhow::anyhow!("display position overflow"))?;
+            let past = node
+                .desired_position
+                .x
+                .checked_add(width)
+                .and_then(|edge| edge.checked_add(Arrangement::ISOLATED_GAP_PX))
+                .ok_or_else(|| anyhow::anyhow!("display position overflow"))?;
+            next_x = next_x.max(past);
+        }
+    }
+    for target in isolated_targets {
+        let node = desired
+            .iter_mut()
+            .find(|n| n.device_id == *target)
+            .ok_or_else(|| anyhow::anyhow!("display arrangement target is missing"))?;
+        let width = i32::try_from(node.mode.width)
+            .map_err(|_| anyhow::anyhow!("display position overflow"))?;
+        node.active = true;
+        node.primary = false;
+        node.desired_position = butterpollo_media_policy::topology::Position {
+            x: next_x,
+            y: isolated_y,
+        };
+        next_x = next_x
+            .checked_add(width)
+            .and_then(|edge| edge.checked_add(Arrangement::ISOLATED_GAP_PX))
+            .ok_or_else(|| anyhow::anyhow!("display position overflow"))?;
+    }
+    Ok(())
+}
+
 /// The layout for the current owners with what is arriving left on, and what that is.
 fn compose_around_arrivals(
     state: &State,
@@ -505,15 +554,43 @@ fn compose_around_arrivals(
     physical: &[String],
 ) -> Result<(Vec<Node>, Vec<String>)> {
     let targets: Vec<_> = state.owners.iter().map(|(t, _)| t.clone()).collect();
+    let isolated_targets: Vec<_> = targets
+        .iter()
+        .filter(|id| state.isolated_owners.contains(*id))
+        .cloned()
+        .collect();
+    let non_isolated_targets: Vec<_> = targets
+        .iter()
+        .filter(|id| !state.isolated_owners.contains(*id))
+        .cloned()
+        .collect();
     let arriving = arriving_displays(state, current, physical);
     let mut keep = state.retained.clone();
     keep.extend(arriving.iter().cloned());
-    let desired = arrangement.compose_all_after_hotplug(
+    if isolated_targets.is_empty() || non_isolated_targets.is_empty() {
+        let effective = if non_isolated_targets.is_empty() {
+            Arrangement::Isolated
+        } else {
+            arrangement
+        };
+        let desired = effective.compose_all_after_hotplug(
+            current,
+            &targets,
+            &keep,
+            state.before.as_ref().map_or(&[], |before| &before.nodes),
+        )?;
+        return Ok((desired, arriving));
+    }
+    // Mixed lease: keep isolated owners active and separated in the dead-zone
+    // without coercing them into the non-isolated arrangement (or vice versa).
+    keep.extend(isolated_targets.iter().cloned());
+    let mut desired = arrangement.compose_all_after_hotplug(
         current,
-        &targets,
+        &non_isolated_targets,
         &keep,
         state.before.as_ref().map_or(&[], |before| &before.nodes),
     )?;
+    place_isolated_owners(&mut desired, &isolated_targets)?;
     Ok((desired, arriving))
 }
 /// Record the layout just applied, and save it for Windows to recall if it may be.
@@ -598,6 +675,7 @@ fn release_owner(state: &mut State, target: &str) -> Released {
             state.owners.remove(index);
             state.devices.remove(target);
             state.persists_for.retain(|id| id != target);
+            state.isolated_owners.remove(target);
             left = true;
         }
     }
