@@ -637,6 +637,7 @@ fn set_channels_with(
         if let Some(shared) = active.as_mut() {
             shared.channels.insert(route_id, channels);
         }
+        format::align_speakers(policy, sink, &current);
         return Ok(current_channels);
     }
     let mut journal = read_journal(directory)?;

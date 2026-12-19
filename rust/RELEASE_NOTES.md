@@ -13,6 +13,7 @@ Rubylight 7.9.7 aligns static-screen resends with the client's stream rate by de
 #### Fixes
 
 - **Static screen refresh rate matches the stream by default.** Unset or `0` values now resend an unchanged screen at the client's stream rate instead of falling back to 20 fps or backing off to 2 fps after idle periods, keeping fixed-refresh displays in step. Lower explicit values still cap static resends to save bandwidth.
+- **5.1 and 7.1 surround through Steam Streaming Speakers (#299).** When a stream switches the virtual speaker to surround, Rubylight now also sets its Windows speaker layout to match. Before, the layout could stay stereo, so the speaker test and games that follow it sent stereo into the surround stream and the rear and side speakers stayed silent or blended into the front.
 - **Cursor updates in capped games (#291).** On displays running at least twice the stream rate, **On arrival** pacing now gives a game frame one extra refresh to arrive before sending the cursor on its own. Below the stream rate, cursor-only updates colliding with the next predicted game frame also wait cleanly.
 - **A quicker Logs page.** The console's Logs page draws only the lines in view of the 5000 it keeps, so it opens sooner and changing the level or searching no longer stalls on slower PCs. In Chrome with the CPU slowed 4x, going back to All levels took 40 ms instead of 270 ms, and a search keystroke 28 ms instead of 129 ms. Thanks to **Andrea Cappuccio** (@hood, #318).
 

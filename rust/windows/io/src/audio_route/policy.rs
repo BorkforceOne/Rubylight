@@ -26,6 +26,20 @@ const ADAPTER: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
     pid: 2,
 };
+/// PKEY_AudioEndpoint_PhysicalSpeakers: the speaker layout Windows' "Configure speakers"
+/// sets. The speaker test and apps that ask Windows for the speaker setup render to it, not
+/// to the mix format's channel mask.
+const PHYSICAL_SPEAKERS: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+    pid: 3,
+};
+
+/// The render or capture endpoint `id`. COM must be initialised on this thread.
+fn endpoint(id: &str) -> Result<IMMDevice> {
+    let wide = crate::text::to_wide(id);
+    // SAFETY: `wide` is NUL-terminated and outlives the call.
+    Ok(unsafe { enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))? })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
@@ -191,6 +205,41 @@ impl Policy {
                 (&empty as *const WAVEFORMATEXTENSIBLE).cast(),
             )
             .ok()?;
+        }
+        Ok(())
+    }
+    /// The endpoint's configured speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`), or
+    /// None when Windows has none stored.
+    pub(super) fn speakers(&self, id: &str) -> Result<Option<u32>> {
+        // SAFETY: COM is initialised by the caller; the PROPVARIANT GetValue returns is
+        // cleared once after it is read.
+        unsafe {
+            let store = endpoint(id)?.OpenPropertyStore(STGM_READ)?;
+            let mut value = store.GetValue(&PHYSICAL_SPEAKERS)?;
+            let mask = PropVariantToUInt32(&value).ok();
+            let _ = PropVariantClear(&mut value);
+            Ok(mask)
+        }
+    }
+    /// Sets the endpoint's speaker layout to the channel `mask`, as "Configure speakers" does.
+    pub(super) fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
+        let value = PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: windows::Win32::System::Variant::VT_UI4,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { ulVal: mask },
+                }),
+            },
+        };
+        // SAFETY: COM is initialised by the caller; `value` is a VT_UI4 PROPVARIANT that owns
+        // no memory and outlives SetValue, which copies it.
+        unsafe {
+            let store = endpoint(id)?.OpenPropertyStore(STGM_READWRITE)?;
+            store.SetValue(&PHYSICAL_SPEAKERS, &value)?;
+            store.Commit()?;
         }
         Ok(())
     }

@@ -1,8 +1,8 @@
 //! Unit test hub and shared fake backends for Windows audio routing.
 
 use super::format::{
-    Sample, describe_format, fallback_channels, is_usable_virtual_format, virtual_format,
-    virtual_formats,
+    Sample, align_speakers, channel_mask, describe_format, fallback_channels,
+    is_usable_virtual_format, virtual_format, virtual_formats,
 };
 use super::journal::{
     RestoreBackend, originals, path, restore_with, restore_with_logging_lock, save_with,
@@ -46,6 +46,8 @@ struct FakeFormatPolicy {
     current: std::cell::RefCell<Vec<u8>>,
     max_channels: usize,
     set_calls: std::cell::RefCell<Vec<usize>>,
+    speakers: std::cell::RefCell<Option<u32>>,
+    speaker_writes: std::cell::RefCell<Vec<u32>>,
 }
 
 impl FakeFormatPolicy {
@@ -54,6 +56,8 @@ impl FakeFormatPolicy {
             current: std::cell::RefCell::new(initial),
             max_channels,
             set_calls: std::cell::RefCell::new(Vec::new()),
+            speakers: std::cell::RefCell::new(Some(3)),
+            speaker_writes: std::cell::RefCell::new(Vec::new()),
         }
     }
 }
@@ -69,6 +73,14 @@ impl FormatPolicy for FakeFormatPolicy {
             bail!("{ch} channels rejected");
         }
         *self.current.borrow_mut() = bytes.to_vec();
+        Ok(())
+    }
+    fn speakers(&self, _id: &str) -> Result<Option<u32>> {
+        Ok(*self.speakers.borrow())
+    }
+    fn set_speakers(&self, _id: &str, mask: u32) -> Result<()> {
+        self.speaker_writes.borrow_mut().push(mask);
+        *self.speakers.borrow_mut() = Some(mask);
         Ok(())
     }
 }
