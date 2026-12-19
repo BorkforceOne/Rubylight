@@ -44,12 +44,54 @@ pub(in crate::workstation) fn attach(id: &str, host: u32, image_id: u128) -> Res
     Ok(())
 }
 
+const STAGED_PREFIX: &str = "Rubylight-Work-";
+const STAGED_SUFFIX: &str = ".dll";
+
+fn is_staged_dll_name(name: &str) -> bool {
+    let Some(hex) = name
+        .strip_prefix(STAGED_PREFIX)
+        .and_then(|rest| rest.strip_suffix(STAGED_SUFFIX))
+    else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Best-effort startup sweep deleting orphaned `Rubylight-Work-<32-hex>.dll`
+/// files left beside the executable after a crash or forced kill. Sharing
+/// violations and permission errors from live helpers are ignored.
+pub fn sweep_stale_staged_dlls(dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_staged_dll_name(name) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 // mstscax can hold its DLL reference until process exit, beyond STA
 // teardown. The supervisor creates and owns this file until the limited
 // owner is reaped. Neither a client nor the owner supplies a path.
 fn path_for(id: u128) -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    let path = exe.with_file_name(format!("Rubylight-Work-{id:032x}.dll"));
+    let path = exe.with_file_name(format!("{STAGED_PREFIX}{id:032x}{STAGED_SUFFIX}"));
     let name = path.to_str().context("invalid Work path")?;
     ensure!(path.is_absolute() && !name.starts_with(r"\\") && !name.contains([',', ';', '\0']));
     Ok(path)
@@ -65,6 +107,9 @@ impl Staged {
         // SAFETY: CoCreateGuid returns a new GUID without any input pointers.
         let id = unsafe { CoCreateGuid()? }.to_u128();
         let path = path_for(id)?;
+        if let Some(dir) = path.parent() {
+            sweep_stale_staged_dlls(dir);
+        }
         let file = OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -420,5 +465,57 @@ impl IWTSVirtualChannelCallback_Impl for Callback_Impl {
             p.notify(owner)
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sweep_stale_staged_dlls;
+    use std::fs;
+
+    #[test]
+    fn sweep_removes_only_matching_stale_staged_dll_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let stale_lower = dir
+            .path()
+            .join("Rubylight-Work-0123456789abcdef0123456789abcdef.dll");
+        let stale_upper = dir
+            .path()
+            .join("Rubylight-Work-FEDCBA9876543210FEDCBA9876543210.dll");
+        let wrong_len = dir.path().join("Rubylight-Work-0123.dll");
+        let wrong_hex = dir
+            .path()
+            .join("Rubylight-Work-zzzz456789abcdef0123456789abcdef.dll");
+        let wrong_ext = dir
+            .path()
+            .join("Rubylight-Work-0123456789abcdef0123456789abcdef.txt");
+        let unrelated = dir.path().join("Rubylight.dll");
+        let matching_dir = dir
+            .path()
+            .join("Rubylight-Work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dll");
+
+        for file in [
+            &stale_lower,
+            &stale_upper,
+            &wrong_len,
+            &wrong_hex,
+            &wrong_ext,
+            &unrelated,
+        ] {
+            fs::write(file, b"x").unwrap();
+        }
+        fs::create_dir(&matching_dir).unwrap();
+
+        assert_eq!(sweep_stale_staged_dlls(dir.path()), 2);
+        assert!(!stale_lower.exists());
+        assert!(!stale_upper.exists());
+        assert!(wrong_len.exists());
+        assert!(wrong_hex.exists());
+        assert!(wrong_ext.exists());
+        assert!(unrelated.exists());
+        assert!(matching_dir.is_dir());
+
+        // Nonexistent directory is ignored cleanly.
+        assert_eq!(sweep_stale_staged_dlls(&dir.path().join("missing")), 0);
     }
 }

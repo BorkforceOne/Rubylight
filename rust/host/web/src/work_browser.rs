@@ -22,9 +22,100 @@ use butterpollo_stream::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 const PROTOCOL: &str = "rubylight.work.v1";
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
+const RATE_LIMIT_MAX_REQUESTS: u32 = 30;
+const RATE_LIMIT_MAX_IPS: usize = 256;
+
+#[derive(Clone, Copy)]
+enum RateLimitKind {
+    Auth,
+    Signal,
+}
+
+struct RateBucket {
+    window_start: Instant,
+    count: u32,
+}
+
+#[derive(Default)]
+struct RateLimiter {
+    buckets: HashMap<IpAddr, RateBucket>,
+}
+
+impl RateLimiter {
+    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        let ip = ip.to_canonical();
+        if let Some(bucket) = self.buckets.get_mut(&ip) {
+            if now.saturating_duration_since(bucket.window_start) >= RATE_LIMIT_WINDOW {
+                bucket.window_start = now;
+                bucket.count = 1;
+                return true;
+            }
+            if bucket.count >= RATE_LIMIT_MAX_REQUESTS {
+                return false;
+            }
+            bucket.count += 1;
+            return true;
+        }
+        if self.buckets.len() >= RATE_LIMIT_MAX_IPS {
+            self.buckets
+                .retain(|_, b| now.saturating_duration_since(b.window_start) < RATE_LIMIT_WINDOW);
+            if self.buckets.len() >= RATE_LIMIT_MAX_IPS
+                && let Some(oldest) = self
+                    .buckets
+                    .iter()
+                    .min_by_key(|(_, b)| b.window_start)
+                    .map(|(k, _)| *k)
+            {
+                self.buckets.remove(&oldest);
+            }
+        }
+        self.buckets.insert(
+            ip,
+            RateBucket {
+                window_start: now,
+                count: 1,
+            },
+        );
+        true
+    }
+}
+
+#[derive(Default)]
+struct RateLimiters {
+    auth: RateLimiter,
+    signal: RateLimiter,
+}
+
+impl RateLimiters {
+    fn allow(&mut self, kind: RateLimitKind, ip: IpAddr, now: Instant) -> bool {
+        match kind {
+            RateLimitKind::Auth => self.auth.allow(ip, now),
+            RateLimitKind::Signal => self.signal.allow(ip, now),
+        }
+    }
+}
+
+fn check_rate_limit(kind: RateLimitKind, ip: IpAddr) -> bool {
+    static LIMITERS: OnceLock<Mutex<RateLimiters>> = OnceLock::new();
+    let limiters = LIMITERS.get_or_init(|| Mutex::new(RateLimiters::default()));
+    limiters
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .allow(kind, ip, Instant::now())
+}
+
+fn rate_limited() -> Response {
+    error(StatusCode::TOO_MANY_REQUESTS, "Too many requests.")
+}
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route("/work", get(page))
@@ -38,6 +129,86 @@ pub(super) fn routes() -> Router<Shared> {
 fn denied() -> Response {
     error(StatusCode::FORBIDDEN, "Workstation authorization required.")
 }
+fn parse_port(raw: &str) -> Option<u16> {
+    if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u16>().ok()
+}
+
+fn normalize_host(raw: &str) -> Option<String> {
+    if raw.is_empty()
+        || !raw.is_ascii()
+        || raw.bytes().any(|b| {
+            b <= 0x20 || b == 0x7f || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@' | b'%')
+        })
+    {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
+        let (addr, after) = rest.split_once(']')?;
+        let ipv6 = addr.parse::<Ipv6Addr>().ok()?;
+        let port = match after {
+            "" => None,
+            _ => Some(parse_port(after.strip_prefix(':')?)?),
+        };
+        (format!("[{ipv6}]"), port)
+    } else {
+        if raw.contains(['[', ']']) {
+            return None;
+        }
+        let (host, port) = match raw.split_once(':') {
+            Some((h, p)) => {
+                if p.contains(':') {
+                    return None;
+                }
+                (h, Some(parse_port(p)?))
+            }
+            None => (raw, None),
+        };
+        if host.is_empty() || host.len() > 253 || host.starts_with('.') {
+            return None;
+        }
+        let normalized = if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            host.parse::<Ipv4Addr>().ok()?.to_string()
+        } else {
+            let trimmed = host.strip_suffix('.').unwrap_or(host);
+            if trimmed.is_empty()
+                || !trimmed.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            {
+                return None;
+            }
+            host.to_ascii_lowercase()
+        };
+        (normalized, port)
+    };
+    match port {
+        None | Some(443) => Some(host),
+        Some(port) => Some(format!("{host}:{port}")),
+    }
+}
+
+fn origin_matches_host(host: &str, origin: &str) -> bool {
+    let Some(normalized_host) = normalize_host(host) else {
+        return false;
+    };
+    let Some(scheme) = origin.as_bytes().get(..8) else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case(b"https://") {
+        return false;
+    }
+    normalize_host(&origin[8..]).as_deref() == Some(normalized_host.as_str())
+}
+
 async fn boundary(mut request: Request, next: Next) -> Response {
     // Browsers send the Console's host cookies to every port. Work uses
     // only its own single-use grants, even on a same-host navigation.
@@ -54,13 +225,21 @@ async fn boundary(mut request: Request, next: Next) -> Response {
         return denied();
     }
     if matches!(request.uri().path(), "/work/auth" | "/work/signal") {
-        let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        let mut host_values = headers.get_all(header::HOST).iter();
+        let (Some(host), None) = (host_values.next(), host_values.next()) else {
             return denied();
         };
-        if !headers
-            .get(header::ORIGIN)
-            .is_some_and(|origin| origin.as_bytes() == format!("https://{host}").as_bytes())
-        {
+        let Ok(host) = host.to_str() else {
+            return denied();
+        };
+        let mut origin_values = headers.get_all(header::ORIGIN).iter();
+        let (Some(origin), None) = (origin_values.next(), origin_values.next()) else {
+            return denied();
+        };
+        let Ok(origin) = origin.to_str() else {
+            return denied();
+        };
+        if !origin_matches_host(host, origin) {
             return denied();
         }
     }
@@ -106,6 +285,9 @@ async fn auth(
     Extension(c): Extension<Connection>,
     request: Request,
 ) -> Response {
+    if !check_rate_limit(RateLimitKind::Auth, c.peer.ip()) {
+        return rate_limited();
+    }
     if h.work_runtime.get().is_none() {
         return denied();
     }
@@ -131,6 +313,9 @@ async fn signal(
     request: Request,
 ) -> Response {
     use axum::extract::FromRequestParts;
+    if !check_rate_limit(RateLimitKind::Signal, c.peer.ip()) {
+        return rate_limited();
+    }
     if h.work_runtime.get().is_none()
         || request
             .headers()
@@ -234,4 +419,128 @@ async fn session(h: Shared, c: Connection, mut ws: WebSocket) {
         }
     }
     let _ = run(&h, BrowserCommand::Close(visit)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limiter_bounds_per_ip_requests_and_evicts_oldest() {
+        let mut limiter = RateLimiter::default();
+        let start = Instant::now();
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        for _ in 0..RATE_LIMIT_MAX_REQUESTS {
+            assert!(limiter.allow(ip, start));
+        }
+        assert!(!limiter.allow(ip, start + Duration::from_secs(1)));
+        assert!(limiter.allow(ip, start + RATE_LIMIT_WINDOW));
+
+        let mut capped = RateLimiter::default();
+        for i in 0..(RATE_LIMIT_MAX_IPS as u32 + 20) {
+            let addr = IpAddr::V4(Ipv4Addr::new(
+                192,
+                0,
+                ((i >> 8) & 0xff) as u8,
+                (i & 0xff) as u8,
+            ));
+            assert!(capped.allow(addr, start + Duration::from_millis(u64::from(i))));
+        }
+        assert!(capped.buckets.len() <= RATE_LIMIT_MAX_IPS);
+    }
+
+    #[test]
+    fn rate_limiters_isolate_auth_and_signal_buckets() {
+        let mut limiters = RateLimiters::default();
+        let start = Instant::now();
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        for _ in 0..RATE_LIMIT_MAX_REQUESTS {
+            assert!(limiters.allow(RateLimitKind::Signal, ip, start));
+        }
+        assert!(!limiters.allow(RateLimitKind::Signal, ip, start));
+        assert!(limiters.allow(RateLimitKind::Auth, ip, start));
+        for _ in 1..RATE_LIMIT_MAX_REQUESTS {
+            assert!(limiters.allow(RateLimitKind::Auth, ip, start));
+        }
+        assert!(!limiters.allow(RateLimitKind::Auth, ip, start));
+        assert!(limiters.allow(RateLimitKind::Signal, ip, start + RATE_LIMIT_WINDOW));
+        assert!(limiters.allow(RateLimitKind::Auth, ip, start + RATE_LIMIT_WINDOW));
+    }
+
+    #[test]
+    fn origin_check_normalizes_case_and_default_https_port() {
+        assert!(origin_matches_host(
+            "Example.COM:47990",
+            "HTTPS://example.com:47990"
+        ));
+        assert!(origin_matches_host(
+            "example.com",
+            "https://EXAMPLE.COM:443"
+        ));
+        assert!(origin_matches_host(
+            "EXAMPLE.COM:443",
+            "https://example.com"
+        ));
+        assert!(origin_matches_host(
+            "[2001:DB8::1]:47990",
+            "https://[2001:db8::1]:47990"
+        ));
+        assert!(origin_matches_host("[::1]", "https://[::1]:443"));
+        assert!(origin_matches_host(
+            "127.0.0.1:47990",
+            "https://127.0.0.1:47990"
+        ));
+        assert!(!origin_matches_host(
+            "example.com:8443",
+            "https://example.com:47990"
+        ));
+        assert!(!origin_matches_host(
+            "example.com:8443",
+            "https://example.com"
+        ));
+        assert!(!origin_matches_host("example.com", "http://example.com"));
+        assert!(!origin_matches_host("example.com", "https://evil.example"));
+    }
+
+    #[test]
+    fn origin_check_rejects_invalid_hosts_and_origins() {
+        for bad_host in [
+            "",
+            " example.com",
+            "example.com ",
+            "example.com\t:443",
+            "example.com/path",
+            "example.com?a=1",
+            "example.com#frag",
+            "user@example.com",
+            "example.com:0",
+            "example.com:0443",
+            "example.com:65536",
+            "example.com:",
+            "::1",
+            "[::1]extra",
+            "999.0.0.1",
+            "127.1",
+            "bad_host",
+            "foo..bar",
+            "-bad.example",
+        ] {
+            let matching_origin = format!("https://{bad_host}");
+            assert!(
+                !origin_matches_host(bad_host, &matching_origin),
+                "host must be rejected: {bad_host:?}"
+            );
+        }
+        assert!(!origin_matches_host("example.com", "null"));
+        assert!(!origin_matches_host("example.com", "https://"));
+        assert!(!origin_matches_host(
+            "example.com",
+            "https://example.com/work"
+        ));
+        assert!(!origin_matches_host(
+            "example.com",
+            "https://user@example.com"
+        ));
+        assert!(!origin_matches_host("example.com", "https://example.com "));
+    }
 }

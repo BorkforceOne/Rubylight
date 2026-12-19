@@ -802,9 +802,13 @@ impl Output {
 }
 
 impl Drop for Output {
-    /// At shutdown, a stopped thread still gets to put the microphone
-    /// defaults back.
+    /// At shutdown or unwind, signal and join both an active and a retiring
+    /// render thread so neither leaks holding `MicrophoneRoute` defaults.
     fn drop(&mut self) {
+        if let Some((stop, thread)) = self.thread.take() {
+            stop.store(true, Ordering::Release);
+            let _ = thread.join();
+        }
         if let Some(thread) = self.stopping.take() {
             let _ = thread.join();
         }

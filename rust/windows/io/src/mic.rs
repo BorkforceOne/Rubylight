@@ -151,6 +151,9 @@ impl Render {
                 return Ok(0);
             }
             let data = self.render.GetBuffer(total as u32)?.cast::<[f32; 2]>();
+            if data.is_null() {
+                bail!("WASAPI GetBuffer returned null pointer");
+            }
             let frames = std::slice::from_raw_parts_mut(data, total);
             for (frame, &sample) in frames.iter_mut().zip(&self.scratch[..samples]) {
                 *frame = [sample; 2];

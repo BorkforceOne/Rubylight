@@ -528,6 +528,9 @@ pub(crate) async fn api(
     if path == "/api/csrf-token" {
         return auth::csrf_token(&h, &method, &headers, &connection).await;
     }
+    if method == Method::POST && path == "/api/password" {
+        return auth::change_password_http(&h, &connection, &data).await;
+    }
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
         let path = uri.path();
         Ok(match (method.as_str(), path) {
@@ -633,7 +636,6 @@ pub(crate) async fn api(
             ("GET" | "POST", "/api/webhooks")
             | ("POST", "/api/webhooks/delete")
             | ("POST", "/api/webhooks/test") => webhooks::handle(&h, method.as_str(), path, &data)?,
-            ("POST", "/api/password") => auth::change_password(&h, &data)?,
             ("POST", "/api/restart") | ("POST", "/api/quit") => {
                 maintenance::handle(&h, method.as_str(), path)?
             }
