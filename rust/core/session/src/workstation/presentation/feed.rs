@@ -124,6 +124,16 @@ pub trait WindowSource {
     fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
         Ok(None)
     }
+    /// Maximum amount a presentation timestamp can lead the captured pixels.
+    /// Apply this uncertainty only at subscription, never to the media clock.
+    fn capture_lead(&self) -> Duration {
+        Duration::ZERO
+    }
+    /// Ask an idle, change-driven source for a new observation of the same
+    /// target. A queued or previously encoded picture cannot satisfy a join.
+    fn refresh_capture(&mut self) -> Result<(), ProviderError> {
+        Ok(())
+    }
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError>;
     fn encode(
         &mut self,
@@ -132,6 +142,45 @@ pub trait WindowSource {
         bitrate_kbps: u32,
     ) -> Result<Output<Self::Encoded>, ProviderError>;
     fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError>;
+
+    /// Acquire pixels with full source authentication before and after the
+    /// actual capture work. The default brackets `acquire` at the call
+    /// boundary. A source whose own operation performs both full checks
+    /// around the mutable work may override this, but must not reuse an
+    /// earlier check or skip either side across a wait.
+    fn acquire_checked(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
+        self.recheck()?;
+        let frame = self.acquire()?;
+        self.recheck()?;
+        Ok(frame)
+    }
+
+    /// Encode one captured image with full source authentication before and
+    /// after the actual encoding work. The default brackets `encode` at the
+    /// call boundary; an overriding worker-backed operation must perform both
+    /// full checks inside that same operation around the mutable encode work.
+    fn encode_checked(
+        &mut self,
+        image: Self::Image,
+        request_key: bool,
+        bitrate_kbps: u32,
+    ) -> Result<Output<Self::Encoded>, ProviderError> {
+        self.recheck()?;
+        let output = self.encode(image, request_key, bitrate_kbps)?;
+        self.recheck()?;
+        Ok(output)
+    }
+
+    /// Poll one pending submission with full source authentication before and
+    /// after the actual poll work. The default brackets `poll` at the call
+    /// boundary; an overriding worker-backed operation must perform both full
+    /// checks inside that same operation around the mutable poll work.
+    fn poll_checked(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
+        self.recheck()?;
+        let output = self.poll()?;
+        self.recheck()?;
+        Ok(output)
+    }
 }
 
 pub struct Feed<S: WindowSource> {
@@ -149,6 +198,7 @@ pub struct Feed<S: WindowSource> {
     after: Instant,
     last_isolation_check: Instant,
     request_key: bool,
+    last_refresh: Option<Instant>,
 }
 
 impl<S: WindowSource> Feed<S> {
@@ -167,6 +217,7 @@ impl<S: WindowSource> Feed<S> {
             after: now,
             last_isolation_check: now,
             request_key: true,
+            last_refresh: None,
         }
     }
 
@@ -269,13 +320,25 @@ impl<S: WindowSource> Feed<S> {
         host: &mut Coordinator<P>,
         member: &Attachment,
     ) -> Result<Receiver, CoordinatorError> {
+        self.subscribe_inner(host, member, false)
+    }
+
+    fn subscribe_inner<P: WorkstationProvider>(
+        &mut self,
+        host: &mut Coordinator<P>,
+        member: &Attachment,
+        renewing_viewer: bool,
+    ) -> Result<Receiver, CoordinatorError> {
         self.check_approval(host)?;
-        let receiver = self.surface.subscribe(host, member)?;
+        let lead = self.source.as_ref().ok_or_else(stale)?.capture_lead();
+        let receiver = self
+            .surface
+            .subscribe_inner(host, member, renewing_viewer)?;
         let now = Instant::now();
         self.last_isolation_check = now;
         // A picture can already be in the OS frame pool before it gets a
         // sequence. New viewers cannot see those pixels even if it is an IDR.
-        self.after = now;
+        self.after = now.checked_add(lead).ok_or_else(unavailable)?;
         self.request_keyframe();
         Ok(receiver)
     }
@@ -473,6 +536,37 @@ impl<S: WindowSource> Feed<S> {
         Ok(())
     }
 
+    fn idle_capture<P: WorkstationProvider, L: CoordinatorLock<P>>(
+        &mut self,
+        lock: &mut L,
+    ) -> Result<bool, CoordinatorError> {
+        let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
+        self.validate_live(&mut host)?;
+        self.recheck_isolation_periodic(&mut host)?;
+        // A static window may have painted its only frame before the receiver
+        // joined. Give a drawing window time to supply the next frame, then
+        // request a new sample. Repeated joins cannot force a restart loop.
+        let now = Instant::now();
+        if self.request_key
+            && now.saturating_duration_since(self.after) >= Duration::from_millis(100)
+            && self
+                .last_refresh
+                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1))
+        {
+            drop(host);
+            self.source
+                .as_mut()
+                .ok_or_else(stale)?
+                .refresh_capture()
+                .map_err(CoordinatorError::Provider)?;
+            self.last_refresh = Some(Instant::now());
+            let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
+            self.validate_live(&mut host)?;
+            self.recheck_isolation_periodic(&mut host)?;
+        }
+        Ok(false)
+    }
+
     #[cfg(test)]
     fn step<P: WorkstationProvider>(
         &mut self,
@@ -497,32 +591,25 @@ impl<S: WindowSource> Feed<S> {
                 return Err(unavailable());
             }
             let source = self.source.as_mut().ok_or_else(stale)?;
-            source.recheck().map_err(CoordinatorError::Provider)?;
-            (ticket, started, source.poll())
+            let output = source.poll_checked().map_err(CoordinatorError::Provider)?;
+            (ticket, started, output)
         } else {
             let frame = self
                 .source
                 .as_mut()
                 .ok_or_else(stale)?
-                .acquire()
+                .acquire_checked()
                 .map_err(CoordinatorError::Provider)?;
             let Some((captured, image)) = frame else {
-                // Keep a bounded periodic isolation check while idle without
-                // running full provider observation on every 3 ms poll.
-                let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
-                self.validate_live(&mut host)?;
-                self.recheck_isolation_periodic(&mut host)?;
-                return Ok(false);
+                return self.idle_capture(lock);
             };
             let started = Instant::now();
             if captured > started {
                 return Err(unavailable());
             }
             if captured <= self.after {
-                let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
-                self.validate_live(&mut host)?;
-                self.recheck_isolation_periodic(&mut host)?;
-                return Ok(false);
+                drop(image);
+                return self.idle_capture(lock);
             }
             // Always verify isolation and authority before encoding a fresh picture.
             let (ticket, key) = {
@@ -535,14 +622,11 @@ impl<S: WindowSource> Feed<S> {
                 (ticket, key)
             };
             let source = self.source.as_mut().ok_or_else(stale)?;
-            (ticket, started, source.encode(image, key, bitrate_kbps))
+            let output = source
+                .encode_checked(image, key, bitrate_kbps)
+                .map_err(CoordinatorError::Provider)?;
+            (ticket, started, output)
         };
-        let output = output.map_err(CoordinatorError::Provider)?;
-        self.source
-            .as_mut()
-            .ok_or_else(stale)?
-            .recheck()
-            .map_err(CoordinatorError::Provider)?;
         if started.elapsed() >= ENCODE_LIMIT {
             return Err(unavailable());
         }
@@ -641,25 +725,21 @@ fn unavailable() -> CoordinatorError {
 mod tests {
     use super::*;
     use crate::workstation::{
-        AccessPath, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, IsolationEvidence,
-        LockPolicy, MediaBoundary, Permissions, PresentationId, SessionEvidence, SessionIdentity,
-        provider::{DeviceSession, ProviderFrame, ProviderSession, ProviderStart, StartRequest},
+        AccessPath, LockPolicy, Permissions, PresentationId, SessionIdentity,
+        provider::{DeviceSession, StartRequest},
+        test_provider::FakeProvider,
     };
     use std::sync::{
         Mutex,
         atomic::{AtomicBool, AtomicUsize},
     };
 
-    struct CountingProvider {
+    fn counting_provider(
         observes: Arc<AtomicUsize>,
         fail_observe: Arc<AtomicBool>,
-        sample: u64,
-        seq: u64,
-    }
-
-    impl CountingProvider {
-        fn identity() -> SessionIdentity {
-            SessionIdentity {
+    ) -> FakeProvider {
+        FakeProvider::new()
+            .with_identity(SessionIdentity {
                 provider: "test".into(),
                 session_id: 2,
                 account: "S-1-5-21-1000".into(),
@@ -667,79 +747,25 @@ mod tests {
                 desktop: "WinSta0\\Default".into(),
                 worker_pid: 42,
                 worker_created: 99,
-            }
-        }
+            })
+            .with_simple_leases()
+            .with_observe_controls(observes, fail_observe)
     }
 
-    impl WorkstationProvider for CountingProvider {
-        fn initialize(&mut self, req: &ProviderStart) -> Result<ProviderSession, ProviderError> {
-            Ok(ProviderSession {
-                generation: req.generation,
-                identity: Self::identity(),
-            })
-        }
-        fn observe(&mut self, _: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
-            self.observes.fetch_add(1, Ordering::SeqCst);
-            if self.fail_observe.load(Ordering::SeqCst) {
-                return Err(ProviderError::Unavailable);
-            }
-            self.sample += 1;
-            Ok(IsolationEvidence {
-                sample: self.sample,
-                session: SessionEvidence {
-                    target: Self::identity(),
-                    target_active: true,
-                    console_session_id: 1,
-                    console_account: "S-1-5-21-1000".into(),
-                    console_active: true,
-                },
-                media: MediaBoundary {
-                    display_lease: 1,
-                    audio_lease: 2,
-                    display_bound: true,
-                    audio_bound: true,
-                },
-                input: InputBoundary {
-                    desktop_lease: 3,
-                    targets_worker: true,
-                    console_isolated: true,
-                    supported: true,
-                },
-                clipboard: ClipboardBoundary {
-                    clipboard_lease: 4,
-                    isolated: true,
-                },
-                device: DeviceBoundary {
-                    device_lease: 5,
-                    isolated: true,
-                },
-            })
-        }
-        fn first_frame(
-            &mut self,
-            session: &ProviderSession,
-            presentation: PresentationId,
-        ) -> Result<ProviderFrame, ProviderError> {
-            self.seq += 1;
-            Ok(ProviderFrame {
-                identity: session.identity.clone(),
-                presentation,
-                sequence: self.seq,
-            })
-        }
-        fn apply_effects(&mut self, _: u64, _: Effects) -> Result<(), ProviderError> {
-            Ok(())
-        }
-        fn shutdown(&mut self, _: u64) -> Result<(), ProviderError> {
-            Ok(())
-        }
-    }
-
-    struct QueuedSource(Arc<Mutex<Option<(Instant, u64)>>>);
+    struct QueuedSource(Arc<Mutex<Option<(Instant, u64)>>>, usize);
 
     impl WindowSource for QueuedSource {
         type Image = u64;
         type Encoded = u64;
+
+        fn capture_lead(&self) -> Duration {
+            Duration::from_millis(2)
+        }
+
+        fn refresh_capture(&mut self) -> Result<(), ProviderError> {
+            self.1 += 1;
+            Ok(())
+        }
 
         fn recheck(&mut self) -> Result<(), ProviderError> {
             Ok(())
@@ -768,12 +794,7 @@ mod tests {
         let observes = Arc::new(AtomicUsize::new(0));
         let fail_observe = Arc::new(AtomicBool::new(false));
         let pres = PresentationId::new();
-        let mut host = Coordinator::new(CountingProvider {
-            observes: observes.clone(),
-            fail_observe: fail_observe.clone(),
-            sample: 0,
-            seq: 0,
-        });
+        let mut host = Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
         let owner = host
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),
@@ -791,7 +812,7 @@ mod tests {
             .attachment;
         let queued = Arc::new(Mutex::new(None));
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
-        let mut feed = Feed::new(surface, QueuedSource(queued.clone()));
+        let mut feed = Feed::new(surface, QueuedSource(queued.clone(), 0));
         let mut receiver = feed.subscribe(&mut host, &owner).unwrap();
 
         let baseline = observes.load(Ordering::SeqCst);
@@ -804,27 +825,50 @@ mod tests {
             "idle Ok(None) polls must not spam full provider observe()"
         );
 
-        // Stale frame (captured <= after) also stays idle without spamming observe().
-        *queued.lock().unwrap() = Some((feed.after, 1));
+        // Even a scanout timestamp after subscription can belong to
+        // pre-join pixels. Check the inclusive boundary once it is in the past.
+        let boundary = feed.last_isolation_check + Duration::from_millis(2);
+        assert_eq!(feed.after, boundary);
+        std::thread::sleep(boundary.saturating_duration_since(Instant::now()));
+        *queued.lock().unwrap() = Some((boundary, 1));
         assert!(!feed.advance(&mut host, 6000).unwrap());
         assert_eq!(observes.load(Ordering::SeqCst), baseline);
 
         // A fresh frame must always recheck isolation before encoding and on completion.
-        let fresh = Instant::now()
-            .checked_sub(Duration::from_nanos(0))
-            .unwrap()
-            .max(feed.after + Duration::from_nanos(1));
+        let fresh = boundary + Duration::from_nanos(1);
         while Instant::now() < fresh {
             std::thread::yield_now();
         }
-        *queued.lock().unwrap() = Some((Instant::now(), 2));
+        *queued.lock().unwrap() = Some((fresh, 2));
         assert!(feed.advance(&mut host, 6000).unwrap());
+        assert_eq!(feed.after, fresh, "do not bias the game media clock");
         assert!(
             observes.load(Ordering::SeqCst) > baseline,
             "fresh frame must run isolation recheck before encode/delivery"
         );
         assert!(
             feed.deliver(&mut host, &mut receiver, |_, _, _| true)
+                .unwrap()
+        );
+
+        // A static target never produces a second picture on its own. Only a
+        // keyframe request warrants a refresh, including after a late join.
+        let floor = Instant::now() - Duration::from_millis(150);
+        feed.after = floor;
+        assert!(!feed.advance(&mut host, 6000).unwrap());
+        assert_eq!(feed.source.as_ref().unwrap().1, 0);
+        feed.request_keyframe();
+        *queued.lock().unwrap() = Some((floor, 3));
+        assert!(!feed.advance(&mut host, 6000).unwrap());
+        assert_eq!(feed.source.as_ref().unwrap().1, 1);
+        assert_eq!(feed.after, floor);
+        feed.request_keyframe();
+        assert!(!feed.advance(&mut host, 6000).unwrap());
+        assert_eq!(feed.source.as_ref().unwrap().1, 1);
+        *queued.lock().unwrap() = Some((Instant::now(), 4));
+        assert!(feed.advance(&mut host, 6000).unwrap());
+        assert!(
+            feed.deliver(&mut host, &mut receiver, |_, _, image| *image == 4)
                 .unwrap()
         );
 
@@ -886,12 +930,7 @@ mod tests {
         let observes = Arc::new(AtomicUsize::new(0));
         let fail_observe = Arc::new(AtomicBool::new(false));
         let pres = PresentationId::new();
-        let mut host = Coordinator::new(CountingProvider {
-            observes: observes.clone(),
-            fail_observe: fail_observe.clone(),
-            sample: 0,
-            seq: 0,
-        });
+        let mut host = Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
         let owner = host
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),
@@ -997,12 +1036,7 @@ mod tests {
         let observes = Arc::new(AtomicUsize::new(0));
         let fail_observe = Arc::new(AtomicBool::new(false));
         let pres = PresentationId::new();
-        let mut host = Coordinator::new(CountingProvider {
-            observes: observes.clone(),
-            fail_observe: fail_observe.clone(),
-            sample: 0,
-            seq: 0,
-        });
+        let mut host = Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
         let owner = host
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),
@@ -1136,12 +1170,7 @@ mod tests {
         let observes = Arc::new(AtomicUsize::new(0));
         let fail_observe = Arc::new(AtomicBool::new(false));
         let pres = PresentationId::new();
-        let mut host = Coordinator::new(CountingProvider {
-            observes,
-            fail_observe,
-            sample: 0,
-            seq: 0,
-        });
+        let mut host = Coordinator::new(counting_provider(observes, fail_observe));
         let owner = host
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),
@@ -1228,6 +1257,222 @@ mod tests {
     }
 
     #[test]
+    fn checked_source_defaults_bracket_work_with_pre_and_post_checks_and_reject_drift() {
+        use std::{cell::Cell, rc::Rc};
+
+        type Counter = Rc<Cell<usize>>;
+        type FailAt = Rc<Cell<Option<usize>>>;
+
+        struct CheckedSource {
+            checks: Counter,
+            fail_at: FailAt,
+            acquires: Counter,
+            encodes: Counter,
+            polls: Counter,
+        }
+
+        impl CheckedSource {
+            fn new() -> (Self, Counter, FailAt, Counter, Counter, Counter) {
+                let checks = Rc::new(Cell::new(0));
+                let fail_at = Rc::new(Cell::new(None));
+                let acquires = Rc::new(Cell::new(0));
+                let encodes = Rc::new(Cell::new(0));
+                let polls = Rc::new(Cell::new(0));
+                (
+                    Self {
+                        checks: checks.clone(),
+                        fail_at: fail_at.clone(),
+                        acquires: acquires.clone(),
+                        encodes: encodes.clone(),
+                        polls: polls.clone(),
+                    },
+                    checks,
+                    fail_at,
+                    acquires,
+                    encodes,
+                    polls,
+                )
+            }
+        }
+
+        impl WindowSource for CheckedSource {
+            type Image = u64;
+            type Encoded = u64;
+
+            fn recheck(&mut self) -> Result<(), ProviderError> {
+                let next = self.checks.get() + 1;
+                self.checks.set(next);
+                if self.fail_at.get() == Some(next) {
+                    return Err(ProviderError::Unavailable);
+                }
+                Ok(())
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
+                self.acquires.set(self.acquires.get() + 1);
+                Ok(Some((Instant::now(), 1)))
+            }
+            fn encode(
+                &mut self,
+                image: Self::Image,
+                _: bool,
+                _: u32,
+            ) -> Result<Output<Self::Encoded>, ProviderError> {
+                self.encodes.set(self.encodes.get() + 1);
+                Ok(Output::Whole {
+                    data: image,
+                    independent: true,
+                })
+            }
+            fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
+                self.polls.set(self.polls.get() + 1);
+                Ok(Output::Pending)
+            }
+        }
+
+        // Each checked operation runs a pre-check before mutable work and a
+        // post-check after it; failure on either side propagates as Err.
+        for operation in ["acquire", "encode", "poll"] {
+            for (fail_at, expected_checks, expected_work) in
+                [(Some(1), 1, 0), (Some(2), 2, 1), (None, 2, 1)]
+            {
+                let (mut source, checks, fail, acquires, encodes, polls) = CheckedSource::new();
+                fail.set(fail_at);
+                let result = match operation {
+                    "acquire" => source.acquire_checked().map(|_| ()),
+                    "encode" => source.encode_checked(1, true, 6000).map(|_| ()),
+                    "poll" => source.poll_checked().map(|_| ()),
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    checks.get(),
+                    expected_checks,
+                    "{operation} brackets its mutable work with checks"
+                );
+                let work = match operation {
+                    "acquire" => acquires.get(),
+                    "encode" => encodes.get(),
+                    "poll" => polls.get(),
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    work, expected_work,
+                    "{operation} must stop before or propagate after the actual mutable work"
+                );
+                if fail_at.is_some() {
+                    assert_eq!(result, Err(ProviderError::Unavailable));
+                } else {
+                    assert!(result.is_ok());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn feed_uses_checked_operations_and_keeps_final_delivery_check() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountSource {
+            rechecks: Arc<AtomicUsize>,
+            acquires: Arc<AtomicUsize>,
+            encodes: Arc<AtomicUsize>,
+            polls: Arc<AtomicUsize>,
+        }
+        impl WindowSource for CountSource {
+            type Image = u64;
+            type Encoded = u64;
+
+            fn recheck(&mut self) -> Result<(), ProviderError> {
+                self.rechecks.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
+                self.acquires.fetch_add(1, Ordering::SeqCst);
+                Ok(Some((Instant::now(), 1)))
+            }
+            fn encode(
+                &mut self,
+                _: Self::Image,
+                _: bool,
+                _: u32,
+            ) -> Result<Output<Self::Encoded>, ProviderError> {
+                self.encodes.fetch_add(1, Ordering::SeqCst);
+                Ok(Output::Pending)
+            }
+            fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
+                self.polls.fetch_add(1, Ordering::SeqCst);
+                Ok(Output::Whole {
+                    data: 1,
+                    independent: true,
+                })
+            }
+        }
+
+        let observes = Arc::new(AtomicUsize::new(0));
+        let fail_observe = Arc::new(AtomicBool::new(false));
+        let pres = PresentationId::new();
+        let mut host = Coordinator::new(counting_provider(observes, fail_observe));
+        let owner = host
+            .start(StartRequest {
+                device: DeviceSession::new("dev-a", true, true),
+                role: Role::Control,
+                path: AccessPath::Lan,
+                presentation: pres,
+                grant: Permissions {
+                    viewer: Some(pres),
+                    control: true,
+                    ..Default::default()
+                },
+                lock_policy: LockPolicy::DisconnectOnLock,
+            })
+            .unwrap()
+            .attachment;
+        let surface = Surface::open(&mut host, &owner, pres).unwrap();
+        let rechecks = Arc::new(AtomicUsize::new(0));
+        let acquires = Arc::new(AtomicUsize::new(0));
+        let encodes = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(AtomicUsize::new(0));
+        let mut feed = Feed::new(
+            surface,
+            CountSource {
+                rechecks: rechecks.clone(),
+                acquires: acquires.clone(),
+                encodes: encodes.clone(),
+                polls: polls.clone(),
+            },
+        );
+        let mut receiver = feed.subscribe(&mut host, &owner).unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+        // Acquire and Encode keep full pre/post checks; output is pending.
+        assert!(!feed.advance(&mut host, 6000).unwrap());
+        assert_eq!(
+            (
+                rechecks.load(Ordering::SeqCst),
+                acquires.load(Ordering::SeqCst),
+                encodes.load(Ordering::SeqCst),
+                polls.load(Ordering::SeqCst),
+            ),
+            (4, 1, 1, 0)
+        );
+        // Poll keeps full pre/post checks and completes one picture.
+        assert!(feed.advance(&mut host, 6000).unwrap());
+        assert_eq!(
+            (
+                rechecks.load(Ordering::SeqCst),
+                acquires.load(Ordering::SeqCst),
+                encodes.load(Ordering::SeqCst),
+                polls.load(Ordering::SeqCst),
+            ),
+            (6, 1, 1, 1)
+        );
+        // Final recipient delivery still runs its own post-isolation check.
+        assert!(
+            feed.deliver(&mut host, &mut receiver, |_, _, _| true)
+                .unwrap()
+        );
+        assert_eq!(rechecks.load(Ordering::SeqCst), 7);
+    }
+
+    #[test]
     fn subscribe_unlocked_releases_coordinator_lock_across_recheck_and_reply_send() {
         use super::super::bridge::AccessUnit;
         use super::video::{self, WindowFormat};
@@ -1272,12 +1517,10 @@ mod tests {
         }
 
         let pres = PresentationId::new();
-        let mut host = Coordinator::new(CountingProvider {
-            observes: Arc::new(AtomicUsize::new(0)),
-            fail_observe: Arc::new(AtomicBool::new(false)),
-            sample: 0,
-            seq: 0,
-        });
+        let mut host = Coordinator::new(counting_provider(
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        ));
         let owner = host
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),

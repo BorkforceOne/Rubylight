@@ -44,10 +44,46 @@ class Doc:
 
 # ---------- Host settings catalog loader & helpers ----------
 
+def validate_docs_sections(cat):
+    """Ensure every setting in settings.toml is accounted for in docs.sections or docs.outside_console."""
+    by_key = cat['_by_key']
+    docs = cat['docs']
+    section_keys = []
+    for sec in docs['sections']:
+        for key in sec['keys']:
+            if key not in by_key:
+                raise ValueError(f'Unknown key {key!r} in docs.sections ({sec["heading"]})')
+            section_keys.append(key)
+    dup_sections = sorted({k for k in section_keys if section_keys.count(k) > 1})
+    if dup_sections:
+        raise ValueError(f'Duplicate keys in docs.sections: {dup_sections}')
+
+    outside_keys = list(docs.get('outside_console', []))
+    for key in outside_keys:
+        if key not in by_key:
+            raise ValueError(f'Unknown key {key!r} in docs.outside_console')
+        if by_key[key].get('part') != 'outside_console':
+            raise ValueError(f'Key {key!r} in docs.outside_console must have part = "outside_console"')
+    dup_outside = sorted({k for k in outside_keys if outside_keys.count(k) > 1})
+    if dup_outside:
+        raise ValueError(f'Duplicate keys in docs.outside_console: {dup_outside}')
+
+    overlap = sorted(set(section_keys) & set(outside_keys))
+    if overlap:
+        raise ValueError(f'Keys listed in both docs.sections and docs.outside_console: {overlap}')
+
+    missing = sorted(set(by_key) - set(section_keys) - set(outside_keys))
+    if missing:
+        raise ValueError(
+            f'Settings missing from docs.sections and docs.outside_console in {SETTINGS_TOML}: {missing}'
+        )
+
+
 def load_catalog(root=ROOT):
     data = tomllib.loads((root / SETTINGS_TOML).read_text(encoding='utf-8'))
     by_key = {entry['key']: entry for entry in data['setting']}
     data['_by_key'] = by_key
+    validate_docs_sections(data)
     return data
 
 

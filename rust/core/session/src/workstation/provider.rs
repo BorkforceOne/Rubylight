@@ -250,7 +250,10 @@ struct PendingCleanup {
 
 enum Admission {
     Start,
-    Resume(Phase),
+    Resume {
+        from: Phase,
+        browser: bool,
+    },
     Viewer {
         owner: Attachment,
     },
@@ -292,6 +295,11 @@ pub struct Coordinator<P: WorkstationProvider> {
     pending_cleanup: Option<PendingCleanup>,
     start_access: Option<(super::AttachmentId, ControllerAccess)>,
     controller: Option<(super::AttachmentId, std::sync::Weak<()>)>,
+    // Bounded full-verification fence for the Work playback fast path. Every
+    // mutation that can revoke, detach, stop media or lose isolation
+    // invalidates it before cleanup; the periodic verifier publishes it after
+    // fresh provider evidence. See media-policy `workstation::playback`.
+    pub(super) playback_gate: butterpollo_media_policy::workstation::playback::PlaybackGate<()>,
 }
 
 /// A worker can wait for an endpoint or clipboard lock after policy dispatch.
@@ -451,6 +459,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
             pending_cleanup: None,
             start_access: None,
             controller: None,
+            playback_gate: butterpollo_media_policy::workstation::playback::PlaybackGate::new(
+                std::time::Instant::now(),
+            ),
         }
     }
 
@@ -570,6 +581,197 @@ impl<P: WorkstationProvider> Coordinator<P> {
         Ok(switched)
     }
 
+    /// The host has already obtained its separate local browser approval.
+    /// Replace the paired controller attachment with a fresh browser-owned
+    /// control attachment for the same paired device. The old attachment,
+    /// its input generation, queued work, channels and cached frames are
+    /// retired together before the browser holder publishes.
+    pub fn replace_with_browser_controller(
+        &mut self,
+        current: &Attachment,
+        device: DeviceSession,
+        access: ControllerAccess,
+        presentation: PresentationId,
+    ) -> Result<LiveSession, CoordinatorError> {
+        self.ensure_clean()?;
+        self.expire_start();
+        check_device(&device)?;
+        if device.device != access.uuid
+            || !access.current()
+            || self
+                .start_access
+                .as_ref()
+                .is_some_and(|(_, original)| !original.same_profile(&access))
+        {
+            return Err(CoordinatorError::NotAuthenticated);
+        }
+        self.check_live_grant()?;
+        self.reap_connections()?;
+        if self.starting.is_some() {
+            return Err(CoordinatorError::Busy);
+        }
+        let policy = self.policy.as_ref().ok_or(CoordinatorError::NotOwned)?;
+        if policy.locked && policy.lock_policy == LockPolicy::DisconnectOnLock {
+            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+        }
+        policy
+            .validate_attachment(current)
+            .map_err(CoordinatorError::Policy)?;
+        if current.role != Role::Control
+            || current.device != device.device
+            || current.presentation != presentation
+            || self.start_access.as_ref().map(|(id, _)| *id) != Some(current.id)
+        {
+            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+        }
+        let grant = Permissions::from_grant(&access.grant, access.path, presentation)
+            .map_err(CoordinatorError::Policy)?;
+        if !grant.can_control(presentation) {
+            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+        }
+        self.recheck_isolation()?;
+        let device_id = device.device.clone();
+        let target = AttachRequest {
+            device,
+            role: Role::Control,
+            path: access.path,
+            presentation,
+        };
+        let owner = self.change_controller(current, &target, Some(grant))?;
+        if !access.current() {
+            self.revoke(&device_id)?;
+            return Err(CoordinatorError::NotAuthenticated);
+        }
+        self.recheck_isolation()?;
+        let live = self.publish_owner(owner)?;
+        if !access.current() {
+            self.revoke(&device_id)?;
+            return Err(CoordinatorError::NotAuthenticated);
+        }
+        self.start_access = Some((live.attachment.id, access));
+        Ok(live)
+    }
+
+    /// Validate, without reserving a start attempt, that a verified paired
+    /// controller may be admitted after its previous attachment disappeared.
+    /// The browser handler performs the actual paired resume when the browser
+    /// authenticates; this check must not mutate the live session.
+    pub fn browser_control_ready(
+        &mut self,
+        device: DeviceSession,
+        access: ControllerAccess,
+        presentation: PresentationId,
+    ) -> Result<(), CoordinatorError> {
+        self.ensure_clean()?;
+        self.expire_start();
+        check_device(&device)?;
+        if device.device != access.uuid
+            || !access.current()
+            || self
+                .start_access
+                .as_ref()
+                .is_some_and(|(_, original)| !original.same_profile(&access))
+        {
+            return Err(CoordinatorError::NotAuthenticated);
+        }
+        // Eligibility is not an admission. If the paired device requires
+        // consent, begin_browser_resume reserves it and complete_paired_start
+        // still requires the corresponding fresh local decision.
+        let grant = Permissions::from_grant(&access.grant, access.path, presentation)
+            .map_err(CoordinatorError::Policy)?;
+        if !grant.can_control(presentation) {
+            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+        }
+        self.check_live_grant()?;
+        self.reap_connections()?;
+        if self.starting.is_some() {
+            return Err(CoordinatorError::Busy);
+        }
+        let policy = self.policy.as_ref().ok_or(CoordinatorError::NotOwned)?;
+        if policy.locked && policy.lock_policy == LockPolicy::DisconnectOnLock {
+            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+        }
+        let detached = matches!(policy.phase(), Phase::Detached | Phase::Blocked)
+            || (policy.phase() == Phase::Active
+                && policy.owner().is_none()
+                && self.start_access.is_some());
+        if !detached || policy.attachments().any(|a| a.device == device.device) {
+            return Err(CoordinatorError::Busy);
+        }
+        Ok(())
+    }
+
+    /// Attach the real coordinator viewer membership backing connected browser
+    /// viewers. It is view-only, scoped to the publisher's live presentation
+    /// and device path, and is explicitly revoked by the host when the last
+    /// browser grant using it ends. It never grants control or input.
+    pub fn attach_browser_viewer(
+        &mut self,
+        publisher: &Attachment,
+    ) -> Result<Attachment, CoordinatorError> {
+        self.ensure_clean()?;
+        self.check_live_grant()?;
+        self.reap_connections()?;
+        let presentation = publisher.presentation;
+        let path = publisher.path;
+        let wan = self
+            .policy
+            .as_ref()
+            .and_then(|policy| policy.permissions(&publisher.device))
+            .is_some_and(|permissions| permissions.wan);
+        {
+            let policy = self.policy.as_ref().ok_or(CoordinatorError::NotOwned)?;
+            if publisher.role != Role::Control
+                || policy.phase() != Phase::Active
+                || policy
+                    .validate_attachment(publisher)
+                    .map_err(CoordinatorError::Policy)
+                    .is_err()
+            {
+                return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+            }
+        }
+        self.recheck_isolation()?;
+        let device = format!("browser-viewer:{}", uuid::Uuid::new_v4());
+        let permissions = Permissions {
+            viewer: Some(presentation),
+            wan,
+            ..Default::default()
+        };
+        let policy = self.require_policy_mut()?;
+        let _ = policy.grant(&device, permissions);
+        let viewer = match policy.admit(&device, Role::Viewer, path, presentation) {
+            Ok(viewer) => viewer,
+            Err(refusal) => {
+                policy.revoke(&device);
+                return Err(CoordinatorError::Policy(refusal));
+            }
+        };
+        Ok(viewer)
+    }
+
+    /// Revoke exactly one host-created browser viewer membership and its
+    /// grant. A stale or replaced attachment cannot remove another member,
+    /// even if a caller reuses the old device label.
+    pub fn detach_browser_viewer(&mut self, member: &Attachment) -> Result<(), CoordinatorError> {
+        if member.role != Role::Viewer || !member.device.starts_with("browser-viewer:") {
+            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
+        }
+        let stored = self
+            .workstation()
+            .and_then(|ws| ws.attachments().find(|a| a.id == member.id));
+        let Some(stored) = stored else {
+            // Idempotent teardown for an attachment already withdrawn; never
+            // fall back to device-name revocation that could hit a replacement.
+            return Ok(());
+        };
+        if stored != member {
+            return Err(CoordinatorError::Policy(Refusal::StaleAttachment));
+        }
+        self.revoke(&member.device)?;
+        Ok(())
+    }
+
     pub(in crate::workstation) fn is_live_controller_read(&self) -> bool {
         self.phase == CoordinatorPhase::Active
             && self.pending_cleanup.is_none()
@@ -608,6 +810,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     pub(super) fn check_live_grant(&mut self) -> Result<(), CoordinatorError> {
         if let Some(device) = self.retired_owner().map(str::to_owned) {
+            self.playback_gate.invalidate();
             self.revoke(&device)?;
             return Err(CoordinatorError::Policy(Refusal::NotGranted));
         }
@@ -627,6 +830,33 @@ impl<P: WorkstationProvider> Coordinator<P> {
             })
     }
 
+    /// Pin an invitation to the saved grant that admitted this controller.
+    /// A socket disconnect may leave viewers on the shared surface. The
+    /// weak grant watch still expires on an edit, even a same-value edit.
+    pub fn watch_controller_grant(
+        &self,
+        issuer: &Attachment,
+        access: &ControllerAccess,
+    ) -> Option<impl Fn() -> bool + Send + Sync + 'static + use<P>> {
+        let (id, admitted) = self.start_access.as_ref()?;
+        (issuer.role == Role::Control
+            && issuer.id == *id
+            && self.workstation()?.validate_attachment(issuer).is_ok()
+            && admitted.same_grant(access))
+        .then(|| admitted.watch_grant())
+    }
+
+    /// Whether the current workstation still accepts this exact publisher
+    /// surface, including the shared-after-disconnect window while a host
+    /// viewer remains attached. Used by host-only browser feed continuation.
+    pub fn publisher_surface_live(&self, publisher: &Attachment) -> bool {
+        self.phase == CoordinatorPhase::Active
+            && self
+                .policy
+                .as_ref()
+                .is_some_and(|ws| ws.accepts_publisher(publisher.id, publisher.presentation))
+    }
+
     /// Fast, non-blocking check run before sending each pre-staged encrypted
     /// video packet on a member's socket. Verifies the session is still active,
     /// the controller's live grant has not retired, the exact attachment is
@@ -644,6 +874,12 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     pub fn has_pending_cleanup(&self) -> bool {
         self.pending_cleanup.is_some()
+    }
+
+    /// An admission may be awaiting a local decision while the underlying
+    /// session is still detached. Automatic cleanup must wait for that decision.
+    pub fn admission_pending(&self) -> bool {
+        self.starting.is_some()
     }
 
     /// Reserve the single startup attempt. Device authentication, signed-in state and an explicit
@@ -730,7 +966,39 @@ impl<P: WorkstationProvider> Coordinator<P> {
         access: ControllerAccess,
         presentation: PresentationId,
     ) -> Result<StartAttempt, CoordinatorError> {
-        self.reserve_member(None, device, access, presentation, Role::Control)
+        self.reserve_member(None, device, access, presentation, Role::Control, false)
+    }
+
+    /// Re-admit the paired identity for an approved browser takeover.
+    /// The browser sees the invited presentation, but never inherits the
+    /// paired controller's local state or its pending transfers.
+    pub fn begin_browser_resume(
+        &mut self,
+        device: DeviceSession,
+        access: ControllerAccess,
+        presentation: PresentationId,
+    ) -> Result<StartAttempt, CoordinatorError> {
+        self.reserve_member(None, device, access, presentation, Role::Control, true)
+    }
+
+    /// Identify an uninterrupted presentation after the controller left.
+    /// Returning the old attachment ID permits exact invitation checks only.
+    /// Admission still needs a fresh grant check, token and input generation.
+    pub fn previous_presentation(
+        &self,
+        access: &ControllerAccess,
+    ) -> Option<(super::AttachmentId, PresentationId)> {
+        let (id, previous) = self.start_access.as_ref()?;
+        let policy = self.policy.as_ref()?;
+        if self.pending_cleanup.is_some()
+            || !matches!(policy.phase(), Phase::Active | Phase::Detached)
+            || policy.owner().is_some()
+            || !previous.same_grant(access)
+        {
+            return None;
+        }
+        let rights = policy.permissions(&access.uuid)?;
+        rights.control.then_some((*id, rights.viewer?))
     }
 
     /// The caller supplies the current control attachment from the trusted
@@ -742,7 +1010,14 @@ impl<P: WorkstationProvider> Coordinator<P> {
         access: ControllerAccess,
         presentation: PresentationId,
     ) -> Result<StartAttempt, CoordinatorError> {
-        self.reserve_member(Some(current), device, access, presentation, Role::Control)
+        self.reserve_member(
+            Some(current),
+            device,
+            access,
+            presentation,
+            Role::Control,
+            false,
+        )
     }
 
     fn reserve_member(
@@ -752,6 +1027,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         access: ControllerAccess,
         presentation: PresentationId,
         role: Role,
+        browser: bool,
     ) -> Result<StartAttempt, CoordinatorError> {
         self.ensure_clean()?;
         self.expire_start();
@@ -812,7 +1088,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             if policy.attachments().any(|a| a.device == device.device) {
                 return Err(CoordinatorError::Policy(Refusal::AlreadyAttached));
             }
-            Admission::Resume(policy.phase())
+            Admission::Resume {
+                from: policy.phase(),
+                browser,
+            }
         };
         let request = StartRequest {
             device,
@@ -885,7 +1164,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         }
         match &pending.admission {
             Admission::Start => false,
-            Admission::Resume(from) => policy.phase() == *from && policy.owner().is_none(),
+            Admission::Resume { from, .. } => policy.phase() == *from && policy.owner().is_none(),
             Admission::Handoff { owner, .. } | Admission::Viewer { owner } => {
                 let expected = match &pending.admission {
                     Admission::Handoff { viewer, .. } => *viewer,
@@ -925,7 +1204,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             && self.reservation_current(pending))
         .then_some(LocalPrompt {
             device_name: &access.name,
-            resuming: matches!(pending.admission, Admission::Resume(_)),
+            resuming: matches!(pending.admission, Admission::Resume { .. }),
             handoff: matches!(pending.admission, Admission::Handoff { .. }),
             viewer: matches!(pending.admission, Admission::Viewer { .. }),
             path: access.path,
@@ -984,7 +1263,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .admission
         {
             Admission::Start => Outcome::Started,
-            Admission::Resume(_) => Outcome::Resumed,
+            Admission::Resume { .. } => Outcome::Resumed,
             Admission::Handoff { .. } => Outcome::Handoff,
             Admission::Viewer { .. } => unreachable!(),
         };
@@ -1049,7 +1328,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
                     self.recheck_isolation()
                         .and_then(|()| self.publish_owner(attachment))
                 }
-                Admission::Resume(from) => {
+                Admission::Resume { from, browser } => {
                     if policy.phase() != from
                         || policy.owner().is_some()
                         || policy.attachments().any(|a| a.device == device.device)
@@ -1062,6 +1341,11 @@ impl<P: WorkstationProvider> Coordinator<P> {
                         // Never carry paused file jobs over a change of authority.
                         let old_device = old.uuid.clone();
                         self.revoke(&old_device)?;
+                    }
+                    if browser {
+                        // Only rotate after the approval and identity checks.
+                        // Admission will bind a new history for this owner.
+                        self.require_policy_mut()?.transfers = Default::default();
                     }
                     self.install_grant(&device.device, pending.request.grant)?;
                     if from == Phase::Active {
@@ -1405,6 +1689,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             target.presentation,
             grant,
             |effects| {
+                self.playback_gate.invalidate();
                 self.controller = None;
                 self.files = Default::default();
                 self.clipboard = None;
@@ -1455,6 +1740,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             )
             .map_err(CoordinatorError::Policy)?;
         if request.role == Role::Control {
+            self.playback_gate.invalidate();
             self.clipboard = None;
             self.audio = audio::Routes::default();
             self.release_window_input()?;
@@ -1483,6 +1769,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         device: &str,
         permissions: Permissions,
     ) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         self.ensure_clean()?;
         if self.cancel_device_start(device) {
             return Ok(Effects::default());
@@ -1498,6 +1785,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         device: &str,
         permissions: Permissions,
     ) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         let effects = self.require_policy_mut()?.grant(device, permissions);
         self.sync_phase_from_policy();
         if !effects.is_empty() {
@@ -1527,6 +1815,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     /// Revoke a device's grant and forward its cleanup effects.
     pub fn revoke(&mut self, device: &str) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         // A failed teardown blocks admissions, never revocation. Retire
         // authority now so a later successful drain cannot restore it.
         if let Some(pending) = &mut self.pending_cleanup {
@@ -1659,6 +1948,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     /// Disconnect one device, forwarding effects while keeping the provider alive.
     pub fn disconnect(&mut self, device: &str) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         self.ensure_clean()?;
         if self.cancel_device_start(device) {
             return Ok(Effects::default());
@@ -1673,6 +1963,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     /// Detach every device. Work keeps running in the provider; no shutdown is sent.
     pub fn detach(&mut self) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         self.ensure_clean()?;
         let effects = self.require_policy_mut()?.detach();
         self.clear_reservation();
@@ -1731,10 +2022,31 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 return Err(CoordinatorError::Provider(error));
             }
         };
+        self.accept_observation(evidence)
+    }
+
+    /// The provider sampled every boundary after I/O while still holding
+    /// the desktop fence. Reap any lost connections before releasing data.
+    fn finish_observed_io<T>(
+        &mut self,
+        result: Result<(T, IsolationEvidence), ProviderError>,
+    ) -> Result<T, CoordinatorError> {
+        let (value, evidence) = match result {
+            Ok(observed) => observed,
+            Err(error) => {
+                self.block_current()?;
+                return Err(CoordinatorError::Provider(error));
+            }
+        };
+        self.ensure_clean()?;
+        self.reap_connections()?;
+        self.accept_observation(evidence)?;
+        Ok(value)
+    }
+
+    fn accept_observation(&mut self, evidence: IsolationEvidence) -> Result<(), CoordinatorError> {
         let result = self
-            .policy
-            .as_mut()
-            .expect("checked policy")
+            .require_policy_mut()?
             .recheck_isolation(Some(&evidence));
         match result {
             Ok(()) => {
@@ -1743,6 +2055,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 self.reap_connections()
             }
             Err((loss, effects)) => {
+                self.playback_gate.invalidate();
                 self.clear_reservation();
                 self.sync_phase_from_policy();
                 self.active_frame = None;
@@ -1761,6 +2074,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.ensure_clean()?;
         self.cancel_device_start(device);
         let (effects, result) = self.require_policy_mut()?.recheck_access(device, path);
+        if !effects.is_empty() || result.is_err() {
+            self.playback_gate.invalidate();
+        }
         self.sync_phase_from_policy();
         if !effects.is_empty() {
             self.forward_live_effects(effects, CleanupTarget::Blocked)?;
@@ -1791,6 +2107,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
     /// Apply the local lock policy using fresh provider evidence. Missing or unreadable evidence
     /// is treated as an uncertain boundary and blocks conservatively, keeping the provider alive.
     pub fn on_local_lock(&mut self) -> Result<LockResult, CoordinatorError> {
+        self.playback_gate.invalidate();
         // A pending teardown cannot consume a lock event. The latch also
         // covers the gap between a cancelled start and a new reservation.
         self.local_locked = true;
@@ -1916,6 +2233,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
     /// Trusted PC owner only. Remote requests must pass through `end`.
     /// A detached workstation has no current controller to impersonate.
     pub fn end_locally(&mut self, expected_generation: u64) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         self.ensure_clean()?;
         let generation = self
             .provider_session
@@ -2034,6 +2352,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
             Some(Phase::Ended) => CoordinatorPhase::Ended,
             None => self.phase,
         };
+        if self.phase != CoordinatorPhase::Active {
+            self.playback_gate.invalidate();
+        }
         if self.phase != CoordinatorPhase::Active
             || self.policy.as_ref().and_then(Workstation::owner).is_none()
         {
@@ -2042,6 +2363,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
     }
 
     fn block_current(&mut self) -> Result<Effects, CoordinatorError> {
+        self.playback_gate.invalidate();
         self.clear_reservation();
         if self.pending_cleanup.is_some() {
             return Err(CoordinatorError::CleanupPending);
@@ -2083,6 +2405,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         if effects.is_empty() {
             return Ok(());
         }
+        self.playback_gate.invalidate();
         if effects.stop_media
             || effects.close_channels
             || self
@@ -2150,6 +2473,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         shutdown: bool,
         target: CleanupTarget,
     ) {
+        self.playback_gate.invalidate();
         self.controller = None;
         self.files = Default::default();
         self.clipboard = None;
@@ -2274,12 +2598,8 @@ mod tests {
     mod emergency;
     mod handoff;
     use super::*;
-    use crate::workstation::{
-        ClipboardBoundary, DeviceBoundary, InputBoundary, MediaBoundary, PresentationId,
-        SessionEvidence,
-    };
+    use crate::workstation::PresentationId;
     use consent::allow;
-    use std::collections::VecDeque;
     use uuid::Uuid;
 
     #[test]
@@ -2489,38 +2809,7 @@ mod tests {
         }
     }
 
-    fn evidence_for(identity: SessionIdentity, sample: u64) -> IsolationEvidence {
-        IsolationEvidence {
-            sample,
-            session: SessionEvidence {
-                target: identity,
-                target_active: true,
-                console_session_id: 1,
-                console_account: "S-1-5-21-1000".into(),
-                console_active: true,
-            },
-            media: MediaBoundary {
-                display_lease: 13,
-                audio_lease: 11,
-                display_bound: true,
-                audio_bound: true,
-            },
-            input: InputBoundary {
-                desktop_lease: 12,
-                targets_worker: true,
-                console_isolated: true,
-                supported: true,
-            },
-            clipboard: ClipboardBoundary {
-                clipboard_lease: 14,
-                isolated: true,
-            },
-            device: DeviceBoundary {
-                device_lease: 15,
-                isolated: true,
-            },
-        }
-    }
+    use crate::workstation::test_provider::{FakeProvider, evidence_for};
 
     fn base_evidence(sample: u64) -> IsolationEvidence {
         evidence_for(identity(), sample)
@@ -2563,137 +2852,6 @@ mod tests {
             role,
             path: AccessPath::Lan,
             presentation: presentation(),
-        }
-    }
-
-    struct FakeProvider {
-        identity: SessionIdentity,
-        next_sample: u64,
-        next_sequence: u64,
-        initialize_calls: Vec<ProviderStart>,
-        observe_calls: Vec<u64>,
-        frame_calls: Vec<PresentationId>,
-        apply_attempts: Vec<(u64, Effects)>,
-        applied: Vec<(u64, Effects)>,
-        shutdown_attempts: Vec<u64>,
-        shutdown_successes: Vec<u64>,
-        observe_plan: VecDeque<Result<IsolationEvidence, ProviderError>>,
-        frame_plan: VecDeque<Result<ProviderFrame, ProviderError>>,
-        init_error: Option<ProviderError>,
-        session_override: Option<ProviderSession>,
-        fail_effects: usize,
-        fail_shutdown: usize,
-    }
-
-    impl FakeProvider {
-        fn new() -> Self {
-            Self {
-                identity: identity(),
-                next_sample: 1,
-                next_sequence: 1,
-                initialize_calls: Vec::new(),
-                observe_calls: Vec::new(),
-                frame_calls: Vec::new(),
-                apply_attempts: Vec::new(),
-                applied: Vec::new(),
-                shutdown_attempts: Vec::new(),
-                shutdown_successes: Vec::new(),
-                observe_plan: VecDeque::new(),
-                frame_plan: VecDeque::new(),
-                init_error: None,
-                session_override: None,
-                fail_effects: 0,
-                fail_shutdown: 0,
-            }
-        }
-
-        fn push_observe(&mut self, result: Result<IsolationEvidence, ProviderError>) {
-            self.observe_plan.push_back(result);
-        }
-
-        fn push_frame(&mut self, result: Result<ProviderFrame, ProviderError>) {
-            self.frame_plan.push_back(result);
-        }
-
-        fn note_sample(&mut self, sample: u64) {
-            self.next_sample = self.next_sample.max(sample + 1);
-        }
-    }
-
-    impl WorkstationProvider for FakeProvider {
-        fn initialize(
-            &mut self,
-            request: &ProviderStart,
-        ) -> Result<ProviderSession, ProviderError> {
-            self.initialize_calls.push(request.clone());
-            if let Some(error) = self.init_error.clone() {
-                return Err(error);
-            }
-            if let Some(session) = self.session_override.clone() {
-                return Ok(session);
-            }
-            Ok(ProviderSession {
-                generation: request.generation,
-                identity: self.identity.clone(),
-            })
-        }
-
-        fn observe(
-            &mut self,
-            session: &ProviderSession,
-        ) -> Result<IsolationEvidence, ProviderError> {
-            self.observe_calls.push(session.generation);
-            if let Some(result) = self.observe_plan.pop_front() {
-                if let Ok(evidence) = &result {
-                    self.note_sample(evidence.sample);
-                }
-                return result;
-            }
-            let sample = self.next_sample;
-            self.next_sample += 1;
-            Ok(evidence_for(self.identity.clone(), sample))
-        }
-
-        fn first_frame(
-            &mut self,
-            session: &ProviderSession,
-            presentation: PresentationId,
-        ) -> Result<ProviderFrame, ProviderError> {
-            self.frame_calls.push(presentation);
-            if let Some(result) = self.frame_plan.pop_front() {
-                return result;
-            }
-            let sequence = self.next_sequence;
-            self.next_sequence += 1;
-            Ok(ProviderFrame {
-                identity: session.identity.clone(),
-                presentation,
-                sequence,
-            })
-        }
-
-        fn apply_effects(
-            &mut self,
-            generation: u64,
-            effects: Effects,
-        ) -> Result<(), ProviderError> {
-            self.apply_attempts.push((generation, effects));
-            if self.fail_effects > 0 {
-                self.fail_effects -= 1;
-                return Err(ProviderError::failed("apply effects"));
-            }
-            self.applied.push((generation, effects));
-            Ok(())
-        }
-
-        fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError> {
-            self.shutdown_attempts.push(generation);
-            if self.fail_shutdown > 0 {
-                self.fail_shutdown -= 1;
-                return Err(ProviderError::failed("shutdown"));
-            }
-            self.shutdown_successes.push(generation);
-            Ok(())
         }
     }
 
@@ -2763,6 +2921,34 @@ mod tests {
             )
             .unwrap()
         }
+    }
+
+    #[test]
+    fn browser_grant_watch_survives_socket_loss_but_never_a_same_value_replacement() {
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let request = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(request, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        let access = device.access();
+        let current = host.watch_controller_grant(&owner, &access).unwrap();
+        assert!(current());
+        let other = Paired::new(false);
+        assert!(
+            host.watch_controller_grant(&owner, &other.access())
+                .is_none()
+        );
+        host.disconnect("laptop").unwrap();
+        assert!(current());
+        assert!(host.watch_controller_grant(&owner, &access).is_none());
+        device.save(false);
+        assert!(!current());
+        assert!(device.access().current());
+        assert!(!current());
     }
 
     #[test]
@@ -3998,5 +4184,264 @@ mod tests {
                 .is_err()
         );
         assert!(c.workstation().unwrap().validate_attachment(&owner).is_ok());
+    }
+
+    #[test]
+    fn browser_controller_replaces_exact_holder_and_fences_old_attachment_and_queued_input() {
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let attempt = device.reserve(&mut host);
+        let old = host
+            .complete_paired_start(attempt, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        let queued = host.queue(&old, ActionKind::Input).unwrap();
+        let old_pin = std::sync::Arc::new(());
+        host.pin_controller(&old, std::sync::Arc::downgrade(&old_pin))
+            .unwrap();
+        let stale_pin = std::sync::Arc::downgrade(&old_pin);
+        host.provider_mut().applied.clear();
+        assert_eq!(
+            host.browser_control_ready(signed_in("laptop"), device.access(), presentation()),
+            Err(CoordinatorError::Busy),
+            "an attached paired holder must be replaced, not resumed"
+        );
+        let fresh = host
+            .replace_with_browser_controller(
+                &old,
+                signed_in("laptop"),
+                device.access(),
+                presentation(),
+            )
+            .unwrap()
+            .attachment;
+        drop(old_pin);
+        assert_eq!(host.member_lost(&stale_pin), Ok(Effects::default()));
+        assert!(host.pin_controller(&old, stale_pin).is_err());
+        let fresh_pin = std::sync::Arc::new(());
+        host.pin_controller(&fresh, std::sync::Arc::downgrade(&fresh_pin))
+            .unwrap();
+        assert_eq!(fresh.device, "laptop");
+        assert_eq!(fresh.role, Role::Control);
+        assert_eq!(fresh.generation, old.generation);
+        assert_ne!(fresh.id, old.id);
+        assert_ne!(fresh.input_generation, old.input_generation);
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&old)
+                .is_err()
+        );
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&fresh)
+                .is_ok()
+        );
+        assert!(host.dispatch(queued).is_err());
+        assert!(host.queue(&old, ActionKind::Input).is_err());
+        assert!(host.queue(&fresh, ActionKind::Input).is_ok());
+        let effects = host.provider().applied.last().expect("handoff cleanup").1;
+        assert_eq!(effects.disconnect, Some(old.id));
+        assert!(
+            effects.release_input
+                && effects.close_channels
+                && effects.detach_peripherals
+                && effects.clear_frames
+        );
+        assert!(host.published_frame().is_some());
+
+        // A stale cleanup naming the retired attachment cannot remove the
+        // fresh holder, and a detached paired identity can be admitted once.
+        host.disconnect("laptop").unwrap();
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&fresh)
+                .is_err()
+        );
+        assert!(
+            host.browser_control_ready(signed_in("laptop"), device.access(), presentation())
+                .is_ok()
+        );
+        let resumed = host
+            .begin_paired_resume(signed_in("laptop"), device.access(), presentation())
+            .unwrap();
+        let next = host
+            .complete_paired_start(resumed, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        assert!(next.generation > fresh.generation);
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+    }
+
+    #[test]
+    fn browser_viewer_membership_is_view_only_and_survives_publisher_disconnect() {
+        let mut host = Coordinator::new(FakeProvider::new());
+        let owner = host
+            .start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap()
+            .attachment;
+        let mut surface = Surface::open(&mut host, &owner, owner.presentation).unwrap();
+        let viewer = host.attach_browser_viewer(&owner).unwrap();
+        let mut receiver = surface.subscribe(&mut host, &viewer).unwrap();
+        assert_eq!(viewer.role, Role::Viewer);
+        assert_eq!(viewer.presentation, owner.presentation);
+        assert_ne!(viewer.device, owner.device);
+        assert!(viewer.device.starts_with("browser-viewer:"));
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&viewer)
+                .is_ok()
+        );
+        assert!(host.queue(&viewer, ActionKind::Input).is_err());
+        // Exercise the viewer permission check with desktop capture available.
+        host.set_desktop_presentation_verified(true);
+        assert_eq!(
+            host.switch_presentation(&viewer, super::super::PresentationTarget::Desktop, None),
+            Err(CoordinatorError::Policy(Refusal::NotPermitted))
+        );
+        let effects = host.disconnect("laptop").unwrap();
+        assert!(effects.release_input && !effects.stop_media);
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+        assert!(host.workstation().unwrap().owner().is_none());
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&viewer)
+                .is_ok()
+        );
+        assert!(
+            host.workstation()
+                .unwrap()
+                .accepts_publisher(owner.id, owner.presentation),
+            "the surviving viewer continues the shared presentation"
+        );
+        let frame = surface.begin(false).unwrap().finish(7, true);
+        assert!(
+            receiver
+                .deliver(&mut host, &frame, |device, _, bytes| {
+                    *device == viewer && *bytes == 7
+                })
+                .unwrap()
+        );
+        assert_eq!(
+            host.attach_browser_viewer(&owner),
+            Err(CoordinatorError::Policy(Refusal::NotPermitted)),
+            "a stale publisher attachment cannot attach another viewer"
+        );
+        host.detach_browser_viewer(&viewer).unwrap();
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&viewer)
+                .is_err()
+        );
+        assert!(
+            host.workstation()
+                .unwrap()
+                .permissions(&viewer.device)
+                .is_none()
+        );
+        assert_eq!(host.phase(), CoordinatorPhase::Detached);
+        assert_eq!(host.detach_browser_viewer(&viewer), Ok(()));
+    }
+
+    #[test]
+    fn browser_viewer_subscribes_to_shared_surface_after_publisher_disconnect() {
+        let mut host = Coordinator::new(FakeProvider::new());
+        let owner = host
+            .start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap()
+            .attachment;
+        let mut surface = Surface::open(&mut host, &owner, owner.presentation).unwrap();
+        let viewer = host.attach_browser_viewer(&owner).unwrap();
+        let effects = host.disconnect("laptop").unwrap();
+        assert!(effects.release_input && !effects.stop_media);
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+        assert!(host.workstation().unwrap().owner().is_none());
+        // A host-created viewer may subscribe after the paired publisher left,
+        // using the exact still-accepted publisher surface.
+        let mut receiver = surface.subscribe(&mut host, &viewer).unwrap();
+        let frame = surface.begin(false).unwrap().finish(21, true);
+        assert!(
+            receiver
+                .deliver(&mut host, &frame, |member, _, bytes| {
+                    *member == viewer && *bytes == 21
+                })
+                .unwrap()
+        );
+        // A new controller retires the old source; the survival window ends
+        // and the old browser viewer cannot replay a subscription into it.
+        host.grant("phone", control_grant(presentation())).unwrap();
+        let next = host.admit(attach_request(Role::Control, "phone")).unwrap();
+        assert!(!host.publisher_surface_live(&owner));
+        assert!(surface.subscribe(&mut host, &viewer).is_err());
+        let next_surface = Surface::open(&mut host, &next, presentation()).unwrap();
+        assert!(
+            next_surface.subscribe(&mut host, &viewer).is_ok(),
+            "an explicitly reauthorized source accepts a fresh subscription"
+        );
+        // Once the exact viewer membership is gone, the stale attachment can
+        // no longer subscribe; a replacement viewer needs its own membership.
+        host.detach_browser_viewer(&viewer).unwrap();
+        assert!(next_surface.subscribe(&mut host, &viewer).is_err());
+    }
+
+    #[test]
+    fn stale_browser_viewer_detach_cannot_remove_a_replacement() {
+        let mut host = Coordinator::new(FakeProvider::new());
+        let owner = host
+            .start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap()
+            .attachment;
+        let first = host.attach_browser_viewer(&owner).unwrap();
+        host.detach_browser_viewer(&first).unwrap();
+        let second = host.attach_browser_viewer(&owner).unwrap();
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&second)
+                .is_ok()
+        );
+
+        // The old attachment id is idempotent and cannot revoke a replacement,
+        // even if a stale caller rewrites the device label.
+        let mut old_with_new_device = first.clone();
+        old_with_new_device.device = second.device.clone();
+        assert_eq!(host.detach_browser_viewer(&old_with_new_device), Ok(()));
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&second)
+                .is_ok()
+        );
+
+        // A forged attachment claiming the replacement id with another device
+        // is stale and must leave the exact stored member untouched.
+        let mut forged = second.clone();
+        forged.device = first.device.clone();
+        assert_eq!(
+            host.detach_browser_viewer(&forged),
+            Err(CoordinatorError::Policy(Refusal::StaleAttachment))
+        );
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&second)
+                .is_ok()
+        );
+        host.detach_browser_viewer(&second).unwrap();
+        assert!(
+            host.workstation()
+                .unwrap()
+                .validate_attachment(&second)
+                .is_err()
+        );
     }
 }

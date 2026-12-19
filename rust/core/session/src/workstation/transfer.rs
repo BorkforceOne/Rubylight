@@ -1504,12 +1504,9 @@ fn finalize_sha256(hasher: Sha256) -> Sha256Digest {
 mod tests {
     use super::*;
     use crate::workstation::{
-        AccessPath, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, IsolationEvidence,
-        LockPolicy, MediaBoundary, Permissions, PresentationId, SessionEvidence,
-        provider::{
-            AttachRequest, DeviceSession, ProviderError, ProviderFrame, ProviderSession,
-            ProviderStart, StartRequest,
-        },
+        AccessPath, LockPolicy, Permissions, PresentationId,
+        provider::{AttachRequest, DeviceSession, StartRequest},
+        test_provider::{FakeProvider as TestProvider, SharedProvider},
     };
     use std::io::Cursor;
 
@@ -1543,108 +1540,6 @@ mod tests {
         Permissions {
             viewer: Some(presentation),
             ..Permissions::default()
-        }
-    }
-
-    struct TestProvider {
-        identity: SessionIdentity,
-        sample: u64,
-        frame_seq: u64,
-        next_observe_identity: Option<SessionIdentity>,
-        fail_next_observe: bool,
-    }
-
-    impl TestProvider {
-        fn new(identity: SessionIdentity) -> Self {
-            Self {
-                identity,
-                sample: 0,
-                frame_seq: 0,
-                next_observe_identity: None,
-                fail_next_observe: false,
-            }
-        }
-    }
-
-    impl WorkstationProvider for TestProvider {
-        fn initialize(
-            &mut self,
-            request: &ProviderStart,
-        ) -> Result<ProviderSession, ProviderError> {
-            Ok(ProviderSession {
-                generation: request.generation,
-                identity: self.identity.clone(),
-            })
-        }
-
-        fn observe(
-            &mut self,
-            _session: &ProviderSession,
-        ) -> Result<IsolationEvidence, ProviderError> {
-            if self.fail_next_observe {
-                self.fail_next_observe = false;
-                return Err(ProviderError::Unavailable);
-            }
-            self.sample += 1;
-            let target = self
-                .next_observe_identity
-                .take()
-                .unwrap_or_else(|| self.identity.clone());
-            Ok(IsolationEvidence {
-                sample: self.sample,
-                session: SessionEvidence {
-                    target,
-                    target_active: true,
-                    console_session_id: 1,
-                    console_account: "S-1-5-21-1000".into(),
-                    console_active: true,
-                },
-                media: MediaBoundary {
-                    display_lease: 13,
-                    audio_lease: 11,
-                    display_bound: true,
-                    audio_bound: true,
-                },
-                input: InputBoundary {
-                    desktop_lease: 12,
-                    targets_worker: true,
-                    console_isolated: true,
-                    supported: true,
-                },
-                clipboard: ClipboardBoundary {
-                    clipboard_lease: 14,
-                    isolated: true,
-                },
-                device: DeviceBoundary {
-                    device_lease: 15,
-                    isolated: true,
-                },
-            })
-        }
-
-        fn first_frame(
-            &mut self,
-            session: &ProviderSession,
-            presentation: PresentationId,
-        ) -> Result<ProviderFrame, ProviderError> {
-            self.frame_seq += 1;
-            Ok(ProviderFrame {
-                identity: session.identity.clone(),
-                presentation,
-                sequence: self.frame_seq,
-            })
-        }
-
-        fn apply_effects(
-            &mut self,
-            _generation: u64,
-            _effects: Effects,
-        ) -> Result<(), ProviderError> {
-            Ok(())
-        }
-
-        fn shutdown(&mut self, _generation: u64) -> Result<(), ProviderError> {
-            Ok(())
         }
     }
 
@@ -1949,7 +1844,7 @@ mod tests {
         presentation: PresentationId,
         grant: Permissions,
     ) -> (Coordinator<TestProvider>, Attachment) {
-        let mut coordinator = Coordinator::new(TestProvider::new(base_identity()));
+        let mut coordinator = Coordinator::new(TestProvider::new().with_identity(base_identity()));
         let live = coordinator
             .start(StartRequest {
                 device: DeviceSession::new(device, true, true),
@@ -3285,57 +3180,11 @@ mod tests {
     fn live_worker_logon_change_during_commit_dispatch_blocks_and_aborts_staging() {
         use std::sync::{Arc, Mutex};
 
-        struct SharedProvider {
-            inner: Arc<Mutex<TestProvider>>,
-        }
-
-        impl WorkstationProvider for SharedProvider {
-            fn initialize(
-                &mut self,
-                request: &ProviderStart,
-            ) -> Result<ProviderSession, ProviderError> {
-                self.inner.lock().unwrap().initialize(request)
-            }
-
-            fn observe(
-                &mut self,
-                session: &ProviderSession,
-            ) -> Result<IsolationEvidence, ProviderError> {
-                self.inner.lock().unwrap().observe(session)
-            }
-
-            fn first_frame(
-                &mut self,
-                session: &ProviderSession,
-                presentation: PresentationId,
-            ) -> Result<ProviderFrame, ProviderError> {
-                self.inner
-                    .lock()
-                    .unwrap()
-                    .first_frame(session, presentation)
-            }
-
-            fn apply_effects(
-                &mut self,
-                generation: u64,
-                effects: Effects,
-            ) -> Result<(), ProviderError> {
-                self.inner
-                    .lock()
-                    .unwrap()
-                    .apply_effects(generation, effects)
-            }
-
-            fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError> {
-                self.inner.lock().unwrap().shutdown(generation)
-            }
-        }
-
         let pres = presentation();
-        let state = Arc::new(Mutex::new(TestProvider::new(base_identity())));
-        let mut coord = Coordinator::new(SharedProvider {
-            inner: Arc::clone(&state),
-        });
+        let state = Arc::new(Mutex::new(
+            TestProvider::new().with_identity(base_identity()),
+        ));
+        let mut coord = Coordinator::new(SharedProvider(Arc::clone(&state)));
         let att = coord
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),
@@ -4096,7 +3945,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
+        let mut grant = full_file_grant(pres);
+        grant.clipboard_read = true;
+        grant.clipboard_write = true;
+        let (mut coord, att) = start_coordinator("dev-a", pres, grant.clone());
 
         let share = ShareId::new(10).unwrap();
         let ul_share = ShareId::new(11).unwrap();
@@ -4181,6 +4033,10 @@ mod tests {
             coord.file_transfer_direction(&att, dl_link),
             Some(WireDirection::Download)
         );
+        // A direct share is independent of clipboard access both while
+        // streaming and across the subsequent detach and resume.
+        grant.clipboard_read = false;
+        coord.grant("dev-a", grant.clone()).unwrap();
         // Viewers / stale attachments cannot inspect transfer direction or paused links.
         coord
             .grant(
@@ -4224,8 +4080,13 @@ mod tests {
             service::Reply::Acknowledged
         ));
 
-        // Clean detach + resume on a fresh attachment with a new challenge.
+        // The adapter may retain the reserved destination across detach,
+        // but only until this particular binding is replaced or retired.
+        let first = coord.file_lifetime(dl_link).unwrap();
         coord.detach().unwrap();
+        grant.clipboard_write = false;
+        coord.grant("dev-a", grant).unwrap();
+        assert!(first.retained());
         // While detached, stale `att` cannot enumerate paused links or inspect direction.
         assert!(coord.paused_file_links(&att).is_empty());
         assert_eq!(coord.file_transfer_direction(&att, dl_link), None);
@@ -4252,6 +4113,9 @@ mod tests {
             offset: MAX_CHUNK as u64,
         };
         let (dl_link2, dl_invite2) = coord.resume_file(&att2, dl_link, resume_req).unwrap();
+        assert!(!first.retained());
+        assert!(coord.file_lifetime(dl_link).is_none());
+        let second = coord.file_lifetime(dl_link2).unwrap();
         let mut client_dl2 = dl_invite2
             .accept(&att2.workspace_token(), att2.generation, resume_req)
             .unwrap();
@@ -4283,8 +4147,11 @@ mod tests {
         else {
             panic!("expected download commit");
         };
+        assert!(!second.retained());
         assert!(file.is_none());
-        let WireRecord::Commit { sha256 } = client_dl2.open(&confirmation).unwrap() else {
+        let WireRecord::Commit { sha256 } =
+            client_dl2.open(&confirmation.committed().unwrap()).unwrap()
+        else {
             panic!("expected Commit record");
         };
         assert_eq!(sha256, *direct_dl.sha256.as_bytes());
@@ -4431,7 +4298,7 @@ mod tests {
         committed.read_to_end(&mut read_back).unwrap();
         assert_eq!(read_back, ul_bytes);
         assert!(matches!(
-            client_ul.open(&confirmation).unwrap(),
+            client_ul.open(&confirmation.committed().unwrap()).unwrap(),
             WireRecord::Commit { sha256 } if sha256 == *ul_digest.as_bytes()
         ));
 

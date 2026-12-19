@@ -1195,13 +1195,9 @@ impl StagingSink for PrivateSlot {
 mod tests {
     use super::*;
     use crate::workstation::{
-        AccessPath, Attachment, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary,
-        IsolationEvidence, LockPolicy, MediaBoundary, Permissions, PresentationId, Role,
-        SessionEvidence, SessionIdentity,
-        provider::{
-            AttachRequest, Coordinator, DeviceSession, ProviderError, ProviderFrame,
-            ProviderSession, ProviderStart, StartRequest, WorkstationProvider,
-        },
+        AccessPath, Attachment, LockPolicy, Permissions, PresentationId, Role, SessionIdentity,
+        provider::{AttachRequest, Coordinator, DeviceSession, StartRequest},
+        test_provider::FakeProvider as TestProvider,
         transfer::{
             ChunkRequest, CommitRequest, ResumeRequest, TransferEngine, TransferError,
             TransferLimits,
@@ -1255,107 +1251,17 @@ mod tests {
         file.set_modified(bumped).unwrap();
     }
 
-    struct TestProvider {
-        identity: SessionIdentity,
-        sample: u64,
-        frame_seq: u64,
-    }
-
-    impl TestProvider {
-        fn new() -> Self {
-            Self {
-                identity: SessionIdentity {
-                    provider: "storage-test-provider".into(),
-                    session_id: 2,
-                    account: "S-1-5-21-1000".into(),
-                    logon_id: 77,
-                    desktop: "WinSta0\\Default".into(),
-                    worker_pid: 4242,
-                    worker_created: 99,
-                },
-                sample: 0,
-                frame_seq: 0,
-            }
-        }
-    }
-
-    impl WorkstationProvider for TestProvider {
-        fn initialize(
-            &mut self,
-            request: &ProviderStart,
-        ) -> Result<ProviderSession, ProviderError> {
-            Ok(ProviderSession {
-                generation: request.generation,
-                identity: self.identity.clone(),
-            })
-        }
-
-        fn observe(
-            &mut self,
-            _session: &ProviderSession,
-        ) -> Result<IsolationEvidence, ProviderError> {
-            self.sample += 1;
-            Ok(IsolationEvidence {
-                sample: self.sample,
-                session: SessionEvidence {
-                    target: self.identity.clone(),
-                    target_active: true,
-                    console_session_id: 1,
-                    console_account: "S-1-5-21-1000".into(),
-                    console_active: true,
-                },
-                media: MediaBoundary {
-                    display_lease: 13,
-                    audio_lease: 11,
-                    display_bound: true,
-                    audio_bound: true,
-                },
-                input: InputBoundary {
-                    desktop_lease: 12,
-                    targets_worker: true,
-                    console_isolated: true,
-                    supported: true,
-                },
-                clipboard: ClipboardBoundary {
-                    clipboard_lease: 14,
-                    isolated: true,
-                },
-                device: DeviceBoundary {
-                    device_lease: 15,
-                    isolated: true,
-                },
-            })
-        }
-
-        fn first_frame(
-            &mut self,
-            session: &ProviderSession,
-            presentation: PresentationId,
-        ) -> Result<ProviderFrame, ProviderError> {
-            self.frame_seq += 1;
-            Ok(ProviderFrame {
-                identity: session.identity.clone(),
-                presentation,
-                sequence: self.frame_seq,
-            })
-        }
-
-        fn apply_effects(
-            &mut self,
-            _generation: u64,
-            _effects: Effects,
-        ) -> Result<(), ProviderError> {
-            Ok(())
-        }
-
-        fn shutdown(&mut self, _generation: u64) -> Result<(), ProviderError> {
-            Ok(())
-        }
-    }
-
     fn start_coordinator() -> (Coordinator<TestProvider>, PresentationId, Attachment) {
         let pres = PresentationId::new();
-        let mut coord = Coordinator::new(TestProvider::new());
+        let mut coord = Coordinator::new(TestProvider::new().with_identity(SessionIdentity {
+            provider: "storage-test-provider".into(),
+            session_id: 2,
+            account: "S-1-5-21-1000".into(),
+            logon_id: 77,
+            desktop: "WinSta0\\Default".into(),
+            worker_pid: 4242,
+            worker_created: 99,
+        }));
         let live = coord
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),

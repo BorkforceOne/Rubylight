@@ -30,6 +30,36 @@ class HostSettingsCodegen(unittest.TestCase):
         for sec in cat['docs']['sections']:
             for key in sec['keys']:
                 self.assertIn(key, by_key, key)
+        generated_docs.validate_docs_sections(cat)
+
+    def test_validate_docs_sections_rejects_missing_or_overlapping_keys(self):
+        cat = generated_docs.load_catalog(ROOT)
+        missing_cat = {
+            '_by_key': cat['_by_key'],
+            'docs': {
+                'sections': cat['docs']['sections'],
+                'outside_console': cat['docs']['outside_console'][:-1],
+            },
+        }
+        with self.assertRaisesRegex(ValueError, 'missing from docs.sections'):
+            generated_docs.validate_docs_sections(missing_cat)
+
+        dup_key = cat['docs']['outside_console'][0]
+        overlap_cat = {
+            '_by_key': cat['_by_key'],
+            'docs': {
+                'sections': [
+                    *cat['docs']['sections'],
+                    {'heading': '### Extra', 'keys': [dup_key]},
+                ],
+                'outside_console': cat['docs']['outside_console'],
+            },
+        }
+        with self.assertRaisesRegex(ValueError, 'both docs.sections and docs.outside_console'):
+            generated_docs.validate_docs_sections(overlap_cat)
+
+        self.assertNotIn('stream_mic', cat['rust']['restart_order'])
+        self.assertFalse(cat['_by_key']['stream_mic'].get('restart', False))
 
     def test_generated_files_are_current_lf_and_headed(self):
         stale = generated_docs.run_all(check=True, docs=HOST_DOCS, root=ROOT)

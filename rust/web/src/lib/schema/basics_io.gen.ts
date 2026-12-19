@@ -151,7 +151,6 @@ export const settings: Setting[] = [
     group: 'Microphone',
     control: { kind: 'toggle' },
     default: true,
-    restart: true,
   },
   {
     key: 'keyboard',

@@ -111,7 +111,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     let generated_restarts: BTreeSet<&str> = RESTART_KEYS.iter().copied().collect();
     assert_eq!(generated_restarts.len(), RESTART_KEYS.len());
     assert_eq!(generated_restarts, toml_restarts);
-    assert_eq!(generated_restarts.len(), 30);
+    assert_eq!(generated_restarts.len(), 29);
 
     assert_eq!(HARDWARE_METRICS.len(), 15);
     assert_eq!(SETTINGS_30.len(), 11);

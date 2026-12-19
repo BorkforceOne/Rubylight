@@ -28,6 +28,8 @@ pub mod provider;
 pub mod retained;
 pub mod setup;
 pub mod supervisor;
+#[cfg(test)]
+pub(crate) mod test_provider;
 pub mod transfer;
 pub mod webauthn;
 
@@ -342,6 +344,12 @@ impl Effects {
     pub fn is_empty(self) -> bool {
         self == Self::default()
     }
+
+    /// Dropping an individual permission also closes service channels. Only
+    /// a departing controller or a full stop retires its attachment.
+    pub fn retires_controller(self) -> bool {
+        self.stop_media || (self.close_channels && self.disconnect.is_some())
+    }
 }
 
 /// A peripheral class that must be granted explicitly, one class at a time.
@@ -550,19 +558,35 @@ pub struct ActionContinuity(Uuid);
 
 /// Only one device can be the last controller, so no per-client tombstones
 /// are needed. Replacing it retires all of the old controller's transfers.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct TransferHistory {
     device: Option<String>,
+    // Independent of the actual per-direction authorities below. A client
+    // can compare this marker but cannot present it to authorize anything.
+    resume_binding: Option<Uuid>,
     read: Option<ActionContinuity>,
     write: Option<ActionContinuity>,
+    clipboard_read: Option<ActionContinuity>,
+    clipboard_write: Option<ActionContinuity>,
+}
+
+impl std::fmt::Debug for TransferHistory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransferHistory")
+            .field("bound", &self.device.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl TransferHistory {
     fn bind(&mut self, device: &str) {
         if self.device.as_deref() != Some(device) {
             self.device = Some(device.to_owned());
+            self.resume_binding = Some(Uuid::new_v4());
             self.read = Some(ActionContinuity(Uuid::new_v4()));
             self.write = Some(ActionContinuity(Uuid::new_v4()));
+            self.clipboard_read = Some(ActionContinuity(Uuid::new_v4()));
+            self.clipboard_write = Some(ActionContinuity(Uuid::new_v4()));
         }
     }
 
@@ -573,12 +597,19 @@ impl TransferHistory {
         if !next.control || old.viewer != next.viewer || (old.wan && !next.wan) {
             *self = Self::default();
             self.bind(device);
-        } else {
+        } else if old != next {
+            self.resume_binding = Some(Uuid::new_v4());
             if old.files_read && !next.files_read {
                 self.read = Some(ActionContinuity(Uuid::new_v4()));
             }
             if old.files_write && !next.files_write {
                 self.write = Some(ActionContinuity(Uuid::new_v4()));
+            }
+            if old.clipboard_read && !next.clipboard_read {
+                self.clipboard_read = Some(ActionContinuity(Uuid::new_v4()));
+            }
+            if old.clipboard_write && !next.clipboard_write {
+                self.clipboard_write = Some(ActionContinuity(Uuid::new_v4()));
             }
         }
     }
@@ -815,6 +846,19 @@ impl Workstation {
         self.transfers = TransferHistory::default();
     }
 
+    /// Opaque client-side continuity hint. The last controller leaving can
+    /// advance the public generation without destroying the provider. Only a
+    /// freshly admitted controller can learn whether its ownership survived.
+    pub fn resume_binding(&self, member: &Attachment) -> Option<String> {
+        if member.role != Role::Control
+            || self.transfers.device.as_deref() != Some(&member.device)
+            || self.validate_attachment(member).is_err()
+        {
+            return None;
+        }
+        Some(self.transfers.resume_binding?.simple().to_string())
+    }
+
     /// Check the current controller and the specific transfer direction.
     /// This token never substitutes for a fresh dispatch and route check.
     pub fn action_continuity(
@@ -834,6 +878,8 @@ impl Workstation {
         match kind {
             ActionKind::FilesRead => self.transfers.read,
             ActionKind::FilesWrite => self.transfers.write,
+            ActionKind::ClipboardRead => self.transfers.clipboard_read,
+            ActionKind::ClipboardWrite => self.transfers.clipboard_write,
             _ => None,
         }
         .ok_or(Refusal::NotPermitted)
@@ -1078,6 +1124,7 @@ impl Workstation {
             }
         }
 
+        self.transfers.resume_binding = Some(Uuid::new_v4());
         self.presentation_target = target;
         self.queued.clear();
         Ok(PresentationSwitch {
@@ -1255,6 +1302,14 @@ impl Workstation {
     /// Disconnect a device. Its grant stays for a later resume; work keeps running for viewers.
     pub fn disconnect(&mut self, device: &str) -> Effects {
         self.remove_device(device)
+    }
+
+    /// A presenter who leaves live viewers behind leaves their existing
+    /// presentation in place. A new presenter still needs full admission.
+    pub fn shared_presentation(&self) -> Option<PresentationId> {
+        let (_, presentation) = self.shared_after_disconnect?;
+        (self.phase == Phase::Active && self.owner.is_none() && self.has_viewer(presentation))
+            .then_some(presentation)
     }
 
     fn has_viewer(&self, presentation: PresentationId) -> bool {
@@ -2243,6 +2298,52 @@ mod tests {
             workstation.admit("tablet", Role::Control, AccessPath::Lan, presentation()),
             Err(Refusal::IsolationLost)
         );
+    }
+
+    #[test]
+    fn resume_binding_survives_detach_only_for_uninterrupted_ownership() {
+        let mut work = started(LockPolicy::DisconnectOnLock);
+        let mut access = control_grant();
+        access.files_read = true;
+        grant(&mut work, "laptop", access.clone());
+        let attach = |w: &mut Workstation| {
+            w.admit("laptop", Role::Control, AccessPath::Lan, presentation())
+                .unwrap()
+        };
+        let original = attach(&mut work);
+        let binding = work.resume_binding(&original).unwrap();
+        assert_eq!(binding.len(), 32);
+        assert!(!format!("{work:?}").contains(&binding));
+        work.disconnect("laptop");
+        assert!(work.resume_binding(&original).is_none());
+        work.resume(&evidence_at(2)).unwrap();
+        let next = attach(&mut work);
+        assert_eq!(next.generation, original.generation + 1);
+        assert!(work.resume_binding(&next).as_ref() == Some(&binding));
+        assert!(work.resume_binding(&original).is_none());
+
+        grant(&mut work, "laptop", control_grant());
+        grant(&mut work, "laptop", access);
+        let regranted = work.resume_binding(&next).unwrap();
+        assert!(regranted != binding);
+        grant(&mut work, "watcher", viewer_grant());
+        let viewer = work
+            .admit("watcher", Role::Viewer, AccessPath::Lan, presentation())
+            .unwrap();
+        assert!(work.resume_binding(&viewer).is_none());
+        work.switch_presentation(
+            &next,
+            PresentationTarget::Desktop,
+            Some(ViewerSharingDecision::DisconnectViewers),
+        )
+        .unwrap();
+        let switched = work.resume_binding(&next).unwrap();
+        assert!(switched != regranted);
+        work.switch_presentation(&next, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(work.resume_binding(&next).as_ref() == Some(&switched));
+        work.revoke("laptop");
+        assert!(work.resume_binding(&next).is_none());
     }
 
     #[test]

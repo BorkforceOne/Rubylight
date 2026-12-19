@@ -145,7 +145,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 
 These are defaults for **unset** keys, not a list of values you must copy into a configuration file.
 
-**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Still-picture resend rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate.
+**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Static screen refresh rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate. Left empty or set to `0`, it matches the client's stream rate on fixed-refresh streams and keeps a 20 fps keepalive floor on VRR streams so games below the stream rate are not interleaved with duplicate repeats.
 
 **Adaptive bitrate** (`bitrate_adaptation`) holds both bitrate controllers: **On** lowers the bitrate on loss error correction cannot repair, **On, and react to network delay** also from rising delay (the lower bitrate wins), and a device that sets its own bitrate takes over from both. A fixed **Packet pacing** rate (`packet_pacing`) turns off adaptive pacing and **Slow down after video loss**, and adaptive pacing (**Always**, or **Automatic** on a Wi-Fi device) turns off **Slow down after video loss**. The earlier **Adapt bitrate on this PC** (`host_adaptive_bitrate`) is retired: a saved value is dropped when the host loads it, and a script or client that still sends it is accepted and ignored.
 
@@ -1200,6 +1200,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Hardware metrics: Hardware metrics | `hardware_metrics` | `true` | Allow streaming clients to display this PC's CPU and GPU load, temperatures, and power in their overlay. |
 | Hardware metrics: Metrics update interval | `hardware_metrics_interval` | `1000` ms | Minimum interval between hardware metric updates, from 500 to 10000 ms. |
 | Hardware metrics: Metrics filter | `hardware_metrics_selection` | none | Limit which hardware sensors are sent. Leave empty to send all supported metrics. |
+| Webhooks: Webhooks | `webhooks` | `[]` | URLs notified when devices pair, apps start or stop, and streams begin or end. |
 
 ### Picture
 
@@ -1249,6 +1250,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Encoder: Static area sharpening | `encoder_focus` | `off` (Off) | Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus). |
 | Stream DVR and clips: Instant replay & clips | `dvr_enabled` | `false` | Buffer recent gameplay in RAM so you can save clips or record without re-encoding. |
 | Stream DVR and clips: Replay buffer length | `dvr_ring_seconds` | `60` (60 seconds) | Seconds of recent gameplay kept in RAM for Instant replay (subject to Replay buffer memory limit). Use 30 seconds on PCs with 16 GB RAM or less. |
+| Stream DVR and clips: Replay buffer memory limit | `dvr_max_ram_mb` | `512` MiB | Maximum RAM reserved for the instant replay buffer (128 to 2048 MiB). Raise for longer replays at high 4K bitrates. |
 | Stream DVR and clips: Clips storage limit | `dvr_quota_gb` | `20` GB | Maximum disk space for saved clips. When full, the oldest replay clips are deleted while manual recordings are kept. |
 | Stream DVR and clips: Clips folder | `dvr_directory` | empty | Folder where saved clips and recordings are stored. Leave empty for the default clips folder next to Rubylight's config. |
 | Encoder: Graphics card device ID | `adapter_pnp_id` | empty | Windows device instance ID for picking between identical GPUs; takes precedence over Graphics card name. |
@@ -1271,7 +1273,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Codecs: AV1 codec | `av1_mode` | `0` (Enabled) | Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them. |
 | Frame pacing: Frame pacing | `frame_pacing` | `arrival` (On arrival (lowest latency)) | On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay. |
 | Frame pacing: Display phase lock | `phase_lock` | `true` | Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable. |
-| Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
+| Frame pacing: Static screen refresh rate | `minimum_fps_target` | Match stream rate (20 fps on VRR) | How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate (20 fps floor on VRR); lower values save idle bandwidth. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
 | AMD AMF: Realtime GPU priority | `amd_realtime_gpu_priority` | `false` | Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority). |

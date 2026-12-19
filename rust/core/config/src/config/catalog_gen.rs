@@ -149,7 +149,6 @@ pub const RESTART_KEYS: &[&str] = &[
     "enable_discovery",
     "sunshine_name",
     "upnp",
-    "stream_mic",
     "origin_web_ui_allowed",
     "internet_play",
     "internet_play_stun_servers",

@@ -570,96 +570,16 @@ impl<S: WindowSource> Feed<S> {
 mod tests {
     use super::*;
     use crate::workstation::{
-        AccessPath, ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, IsolationEvidence,
-        LockPolicy, MediaBoundary, PeripheralClass, Permissions, PresentationId, SessionEvidence,
-        SessionIdentity,
+        AccessPath, LockPolicy, PeripheralClass, Permissions, PresentationId, SessionIdentity,
         presentation::{
             Surface,
             feed::{InputTarget, Output, TargetObservation},
         },
-        provider::{DeviceSession, ProviderFrame, ProviderSession, ProviderStart, StartRequest},
+        provider::{DeviceSession, StartRequest},
+        test_provider::FakeProvider,
     };
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
-
-    struct FakeProvider {
-        sample: u64,
-        seq: u64,
-    }
-
-    impl FakeProvider {
-        fn identity() -> SessionIdentity {
-            SessionIdentity {
-                provider: "test".into(),
-                session_id: 2,
-                account: "S-1-5-21-1000".into(),
-                logon_id: 55,
-                desktop: r"WinSta0\Default".into(),
-                worker_pid: 9001,
-                worker_created: 77,
-            }
-        }
-    }
-
-    impl WorkstationProvider for FakeProvider {
-        fn initialize(&mut self, req: &ProviderStart) -> Result<ProviderSession, ProviderError> {
-            Ok(ProviderSession {
-                generation: req.generation,
-                identity: Self::identity(),
-            })
-        }
-        fn observe(&mut self, _: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
-            self.sample += 1;
-            Ok(IsolationEvidence {
-                sample: self.sample,
-                session: SessionEvidence {
-                    target: Self::identity(),
-                    target_active: true,
-                    console_session_id: 1,
-                    console_account: "S-1-5-21-1000".into(),
-                    console_active: true,
-                },
-                media: MediaBoundary {
-                    display_lease: 1,
-                    audio_lease: 2,
-                    display_bound: true,
-                    audio_bound: true,
-                },
-                input: InputBoundary {
-                    desktop_lease: 3,
-                    targets_worker: true,
-                    console_isolated: true,
-                    supported: true,
-                },
-                clipboard: ClipboardBoundary {
-                    clipboard_lease: 4,
-                    isolated: true,
-                },
-                device: DeviceBoundary {
-                    device_lease: 5,
-                    isolated: true,
-                },
-            })
-        }
-        fn first_frame(
-            &mut self,
-            session: &ProviderSession,
-            presentation: PresentationId,
-        ) -> Result<ProviderFrame, ProviderError> {
-            self.seq += 1;
-            Ok(ProviderFrame {
-                identity: session.identity.clone(),
-                presentation,
-                sequence: self.seq,
-            })
-        }
-        fn apply_effects(&mut self, _: u64, _: Effects) -> Result<(), ProviderError> {
-            Ok(())
-        }
-        fn shutdown(&mut self, _: u64) -> Result<(), ProviderError> {
-            Ok(())
-        }
-    }
 
     struct PenState {
         delivered: Vec<Event>,
@@ -758,7 +678,19 @@ mod tests {
         if with_tablet {
             perms.allow_peripheral(PeripheralClass::Tablet);
         }
-        let mut coord = Coordinator::new(FakeProvider { sample: 0, seq: 0 });
+        let mut coord = Coordinator::new(
+            FakeProvider::new()
+                .with_identity(SessionIdentity {
+                    provider: "test".into(),
+                    session_id: 2,
+                    account: "S-1-5-21-1000".into(),
+                    logon_id: 55,
+                    desktop: r"WinSta0\Default".into(),
+                    worker_pid: 9001,
+                    worker_created: 77,
+                })
+                .with_simple_leases(),
+        );
         let att = coord
             .start(StartRequest {
                 device: DeviceSession::new("dev-a", true, true),

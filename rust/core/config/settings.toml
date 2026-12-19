@@ -24,7 +24,7 @@ hardware_metrics = [
 ]
 settings_30_order = ["pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "dd_rotation_option", "dd_manual_rotation", "background_mode", "nucleus_path", "nucleus_coop_players"]
 override_order = ["controller", "gamepad", "ds4_back_as_touchpad_click", "back_button_timeout", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_quality", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_high_refresh", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "steam_big_picture"]
-restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "stream_mic", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
+restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
 
 [web]
 main_budget = 12
@@ -211,6 +211,27 @@ rotations = [
 [web.shared_aliases]
 switchWords = { match = "case", spellings = { 0 = "disabled", 1 = "enabled", true = "enabled", yes = "enabled", enable = "enabled", on = "enabled", false = "disabled", no = "disabled", disable = "disabled", off = "disabled" } }
 
+[docs]
+# Settings documented in the hand-written "Settings outside the console" section of
+# docs/configuration.md instead of the generated "All settings" tables.
+outside_console = [
+  "file_state",
+  "file_apps",
+  "credentials_file",
+  "cert",
+  "pkey",
+  "wgc_compute_copy",
+  "wgc_high_rate_capture",
+  "wgc_drain_to_newest",
+  "wgc_cursor_capture",
+  "wgc_helper_streaming_scope",
+  "wgc_helper_zero_copy",
+  "wgc_user_helper",
+  "idd_push_zero_copy",
+  "frame_pacing_predictive",
+  "video_send_thread",
+]
+
 [[docs.sections]]
 heading = "### This PC"
 keys = [
@@ -230,6 +251,7 @@ keys = [
   "hardware_metrics",
   "hardware_metrics_interval",
   "hardware_metrics_selection",
+  "webhooks",
 ]
 
 [[docs.sections]]
@@ -279,6 +301,7 @@ keys = [
   "encoder_focus",
   "dvr_enabled",
   "dvr_ring_seconds",
+  "dvr_max_ram_mb",
   "dvr_quota_gb",
   "dvr_directory",
   "adapter_pnp_id",
@@ -1459,7 +1482,6 @@ part = "basics_io"
 type = "bool"
 default = true
 override_allowed = true
-restart = true
 tier = "home"
 category = "audio"
 group = "Microphone"
@@ -2360,14 +2382,16 @@ validate = { kind = "bool", error = "phase_lock must be true or false" }
 key = "minimum_fps_target"
 part = "video_stream"
 type = "int"
-default = 20
+default = ""
+default_text = "Match stream rate (20 fps on VRR)"
 override_allowed = true
 category = "video"
 group = "Frame pacing"
 label = "Static screen refresh rate"
-description = "How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops."
-details = "Set to 0 for automatic (1/5 of stream FPS, minimum 10; full rate for PyroWave). Values close to stream FPS can delay incoming game frames."
+description = "How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate (20 fps floor on VRR); lower values save idle bandwidth."
+details = "Leave empty or set 0 to match the client's stream frame rate on fixed-refresh streams, with a 20 fps keepalive floor on VRR streams so games running below the stream rate are not interleaved with duplicate repeats. An explicit lower rate re-sends an unchanged screen at that rate; values close to the stream rate can delay incoming frames in games capped below the stream rate."
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "fps" }
+doc_default = "Match stream rate (20 fps on VRR)"
 
 [[setting]]
 key = "limit_framerate"

@@ -225,7 +225,6 @@ const RESTART_KEYS: &[&str] = &[
     "sunshine_name",
     // Port mapping maps the ports chosen when it started.
     "upnp",
-    "stream_mic",
     "origin_web_ui_allowed",
     "internet_play",
     "internet_play_stun_servers",
