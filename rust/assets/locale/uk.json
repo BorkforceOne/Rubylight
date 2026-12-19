@@ -1422,5 +1422,12 @@
     "reason_io_error": "Не вдалося записати кліп у теку кліпів. Переконайтеся, що тека існує і її диск підключено.",
     "reason_not_streaming": "Зараз нічого не транслюється. Кліпи можна зберігати, поки пристрій веде стрим.",
     "reason_unknown": "Кліпи зараз недоступні."
-  }
+  },
+  "stream_preset_workstation": "Робоча станція",
+  "mcp_computer_use_enabled": "Дозволити керування комп’ютером через MCP",
+  "mcp_require_session_approval": "Вимагати підтвердження для кожної сесії MCP",
+  "mcp_panic_hotkey": "Гаряча клавіша екстреного перехоплення MCP",
+  "mcp_human_takeover_cooldown_ms": "Пауза MCP після втручання користувача",
+  "mcp_max_actions_per_sec": "Максимум дій MCP за секунду",
+  "mcp_spectator_virtual_display": "Віддавати перевагу ізольованому віртуальному екрану Spectator для MCP"
 }

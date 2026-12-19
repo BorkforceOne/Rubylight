@@ -17,7 +17,10 @@ fn the_table_covers_only_overridable_settings_and_lists_only_covered_ones() {
     assert_eq!(table.setting, SETTING);
     assert!(butterpollo_config::config::override_allowed(SETTING));
     let ids: Vec<_> = table.presets.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["lowest_latency", "balanced", "reference"]);
+    assert_eq!(
+        ids,
+        ["lowest_latency", "balanced", "reference", "workstation"]
+    );
     for covered in &table.covered {
         assert!(
             butterpollo_config::config::override_allowed(&covered.key),

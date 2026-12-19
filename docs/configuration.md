@@ -1186,7 +1186,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | --- | --- | --- | --- |
 | **Name and language: PC name** | `sunshine_name` | empty | Name shown to client devices. Leave empty to use the Windows computer name; discovery updates after a restart. |
 | Name and language: Couch-menu and fallback console language | `locale` | `en` (English) | Language for the Couch Menu and the fallback HTML console and connected tools. The main web console is English only. |
-| **Updates: Automatic updates** | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
+| Updates: Automatic updates | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
 | Updates: Update check frequency | `update_check_interval` | `86400` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |
 | Updates: Include pre-releases | `notify_pre_releases` | `false` | Check for beta and pre-release builds. They receive fixes earlier but may contain bugs. |
@@ -1206,7 +1206,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| **Preset: Stream preset** | `stream_preset` | `balanced` (Balanced) | Choose between lowest latency, balanced defaults, or maximum keyframe quality. Any individual setting changed below overrides the preset. |
+| **Preset: Stream preset** | `stream_preset` | `balanced` (Balanced) | Choose between lowest latency, balanced defaults, reference keyframes, or workstation pacing. Any setting changed below overrides the preset. |
 | Streamed display: Physical display | `output_name` | empty | Physical monitor to stream when not using a virtual display (empty uses primary). Supports `window:<hwnd>/<pid>@<display>` for automated testing. |
 | **Streamed display: Virtual display** | `virtual_display_mode` | empty (Automatic (per device on Win 11 23H2+)) | Create a virtual screen matching your client's resolution and refresh rate instead of streaming a physical monitor. |
 | **Streamed display: Monitor layout while streaming** | `virtual_display_layout` | `exclusive` (Exclusive (monitors off)) | Exclusive turns physical monitors off during the stream so games open on the virtual display. Extend keeps your monitors on. |
@@ -1216,7 +1216,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Streamed display: D3D12 copy-queue virtual display | `virtual_display_d3d12` | `false` | Use the Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chain for virtual displays instead of D3D11. Off by default (D3D11). |
 | Streamed display: Display rotation | `dd_rotation_option` | `disabled` (Keep current) | Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming. |
 | Streamed display: Fixed rotation angle | `dd_manual_rotation` | `0` (0°) | Clockwise rotation angle applied to the streamed display when Display rotation is set to Choose below. |
-| **Resolution and refresh rate: Display resolution** | `dd_resolution_option` | `auto` (Match device) | Match device switches the streamed display to the client's requested resolution and restores it afterward. |
+| Resolution and refresh rate: Display resolution | `dd_resolution_option` | `auto` (Match device) | Match device switches the streamed display to the client's requested resolution and restores it afterward. |
 | Resolution and refresh rate: Fixed resolution | `dd_manual_resolution` | empty | WIDTHxHEIGHT, for example 2560x1440. The width can be 320 to 7680 and the height 200 to 4320. |
 | Resolution and refresh rate: Display refresh rate | `dd_refresh_rate_option` | `auto` (Match stream) | Match stream sets the streamed display to the client's requested FPS and restores it afterward. |
 | Resolution and refresh rate: Fixed refresh rate | `dd_manual_refresh_rate` | empty | Required when Display refresh rate is set to Fixed refresh rate (empty fails streams). Enter Hz, such as 60 or 59.94. |
@@ -1296,10 +1296,10 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Audio devices: Follow default audio device | `auto_capture_sink` | `true` | Automatically switch capture if the Windows default playback device changes mid-stream. |
 | Sound: Night mode | `audio_night_mode` | `false` | Reduces loud spikes and boosts quiet dialogue for comfortable low-volume listening. |
 | Sound: Headphone surround | `audio_headphone_surround` | `false` | Converts PC surround sound into directional stereo audio for headphones. Turn off when using speakers. |
-| **Microphone: Client microphone** | `stream_mic` | `true` | Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there. |
+| Microphone: Client microphone | `stream_mic` | `true` | Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there. |
 | Input devices: Keyboard input | `keyboard` | `true` | Allow connected devices to send keyboard input to this PC. |
 | Input devices: Mouse input | `mouse` | `true` | Allow connected devices to control the mouse on this PC. Also required for pen and touch input. |
-| **Input devices: Controller input** | `controller` | `true` | Allow connected devices to use virtual game controllers on this PC. |
+| Input devices: Controller input | `controller` | `true` | Allow connected devices to use virtual game controllers on this PC. |
 | Input devices: Remote Input app entry | `enable_input_only_mode` | `false` | Add a Remote Input entry to the app list so devices can send keyboard, mouse, and controller input without video. |
 | Keyboard: Keyboard layout | `keyboard_layout` | `client` | Layout used to translate incoming keys to scan codes. Use client to match the device, us for US English, or an 8-digit Windows layout ID. |
 | Keyboard: Send hardware scan codes | `always_send_scancodes` | `true` | Send physical key scan codes instead of virtual keys, which many games require. Turn off only if a device types wrong characters. |
@@ -1353,7 +1353,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | App behavior: Confirm before replacing running app | `remote_monitor_confirm_app_replacement` | `true` | Require a second confirmation before another device can close the active game to launch a different app. |
-| **App behavior: Close app on disconnect** | `terminate_on_pause` | `false` | Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later. |
+| App behavior: Close app on disconnect | `terminate_on_pause` | `false` | Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later. |
 | App behavior: Allow instant quit from other devices | `remote_monitor_terminate_on_first_request` | `false` | Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds. |
 | App behavior: App shutdown timeout | `exit_timeout` | `10` s | Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately. |
 | App behavior: Game exit grace delay | `game_exit_grace_secs` | `5` s | Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately. |
@@ -1417,7 +1417,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| Pairing: Allow new pairings | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
+| **Pairing: Allow new pairings** | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
 | Pairing: Full-screen pairing PIN prompt | `pairing_pin_popup` | `false` | Show a full-screen PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or gamepad. |
 | Discovery and internet: Automatic port forwarding | `upnp` | `false` | Forward streaming ports automatically through UPnP, PCP, or NAT-PMP for remote play. [Play over the internet](#play-over-the-internet) |
 | Discovery and internet: Play over the internet | `internet_play` | `false` | Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet) |
@@ -1452,6 +1452,12 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
+| MCP computer use: Allow MCP Computer Use | `mcp_computer_use_enabled` | `false` | Let local MCP clients request screen, keyboard, and mouse control on this PC. Leave off unless you actively use an MCP assistant. |
+| MCP computer use: Require approval per MCP session | `mcp_require_session_approval` | `true` | Require explicit human approval before an MCP client can send input. Leave on unless running trusted unattended local automation. |
+| MCP computer use: MCP panic takeover hotkey | `mcp_panic_hotkey` | `Ctrl+Alt+Esc` | Global shortcut that immediately kills MCP control and releases all held keys and buttons. Leave blank to restore Ctrl+Alt+Esc. |
+| MCP computer use: MCP human takeover cooldown | `mcp_human_takeover_cooldown_ms` | `5000` ms | Milliseconds to pause MCP control after local mouse or keyboard input preempts it (500 to 60000 ms). |
+| MCP computer use: MCP max actions per second | `mcp_max_actions_per_sec` | `10` | Maximum input actions per second an MCP client may execute (1 to 60). Lower values make agent actions easier to monitor and stop. |
+| MCP computer use: Prefer isolated Spectator virtual display for MCP | `mcp_spectator_virtual_display` | `true` | Prefer an isolated Spectator virtual display for MCP sessions so agents do not disturb your primary desktop monitor. |
 <!-- END GENERATED SETTINGS -->
 
 ## Further reference

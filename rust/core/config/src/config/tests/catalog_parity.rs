@@ -91,7 +91,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 249);
+    assert_eq!(toml_keys.len(), 255);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -142,4 +142,38 @@ fn generated_restart_keys_match_host_web_config() {
         })
         .collect();
     assert_eq!(RESTART_KEYS, web_keys.as_slice());
+}
+
+#[test]
+fn mcp_guard_settings_default_fail_closed_and_clamp_custom_values() {
+    let defaults = Config::default().mcp_guard_settings();
+    assert!(!defaults.enabled);
+    assert!(defaults.require_session_approval);
+    assert_eq!(defaults.panic_hotkey, DEFAULT_MCP_PANIC_HOTKEY);
+    assert_eq!(defaults.human_takeover_cooldown_ms, 5_000);
+    assert_eq!(defaults.max_actions_per_sec, 10);
+    assert_eq!(defaults.stuck_key_timeout_ms, 5_000);
+    assert!(defaults.prefer_spectator_virtual_display);
+
+    let custom = Config::parse(
+        "mcp_computer_use_enabled = true\n\
+         mcp_require_session_approval = false\n\
+         mcp_panic_hotkey = \"Ctrl+Shift+Esc\"\n\
+         mcp_human_takeover_cooldown_ms = 100\n\
+         mcp_max_actions_per_sec = 999\n\
+         mcp_spectator_virtual_display = false\n",
+    )
+    .unwrap()
+    .mcp_guard_settings();
+    assert!(custom.enabled);
+    assert!(!custom.require_session_approval);
+    assert_eq!(custom.panic_hotkey, "Ctrl+Shift+Esc");
+    assert_eq!(custom.human_takeover_cooldown_ms, 500);
+    assert_eq!(custom.max_actions_per_sec, 60);
+    assert!(!custom.prefer_spectator_virtual_display);
+
+    let blank_hotkey = Config::parse("mcp_panic_hotkey = \"   \"\n")
+        .unwrap()
+        .mcp_guard_settings();
+    assert_eq!(blank_hotkey.panic_hotkey, DEFAULT_MCP_PANIC_HOTKEY);
 }

@@ -32,7 +32,7 @@ test('every main key is a live schema setting, listed once', () => {
 test('the Settings home stays within its budget of 12 settings', () => {
   assert.equal(MAIN_BUDGET, 12);
   assert.ok(MAIN_KEYS.length <= MAIN_BUDGET, `${MAIN_KEYS.length} main settings`);
-  assert.deepEqual(MAIN_SECTIONS.map(section => section.title), ['This PC', 'Picture', 'Sound & controls', 'Games']);
+  assert.deepEqual(MAIN_SECTIONS.map(section => section.title), ['General', 'Picture', 'Audio', 'Network & access']);
   // The catalog groupings still describe the topics in All settings.
   for (const section of MAIN_SECTIONS) assert.equal(settingsGroup(section.id), section.id, section.id);
 });
@@ -40,9 +40,10 @@ test('the Settings home stays within its budget of 12 settings', () => {
 test('blanket defaults expose only everyday host controls and preserve catalog values', () => {
   const keys = hostSections.flatMap(section => section.keys);
   assert.deepEqual(keys, [
-    'sunshine_name', 'virtual_display_mode', 'dd_resolution_option', 'virtual_display_layout',
-    'stream_preset', 'stream_audio', 'stream_mic', 'enable_pairing',
+    'sunshine_name', 'stream_preset', 'virtual_display_mode', 'virtual_display_layout',
+    'stream_audio', 'enable_pairing',
   ]);
+  assert.deepEqual(keys, MAIN_KEYS);
   assert.ok(keys.length <= MAIN_BUDGET);
   for (const key of keys) {
     const original = settings.get(key);
@@ -106,11 +107,13 @@ test('the stream preset reads as a trade-off on the home, with plain outcomes', 
   const preset = onHome(settings.get('stream_preset'), 'balanced');
   assert.match(preset.description, /latency and picture quality/);
   assert.doesNotMatch(preset.description, /encoder settings|\bbelow\b/);
-  assert.deepEqual(preset.control.options.map(option => option.label), ['Lowest latency', 'Balanced (recommended)', 'Reference quality']);
+  assert.deepEqual(preset.control.options.map(option => option.label), ['Lowest latency', 'Balanced (recommended)', 'Reference quality', 'Workstation']);
   assert.equal(presetOutcome('balanced'), 'Default balance of low latency and crisp picture quality.');
   assert.equal(presetOutcome('lowest_latency'), 'Prioritizes lowest encoding delay at the cost of some picture quality.');
   assert.equal(presetOutcome('reference'),
     'Removes the keyframe size limit for fast, stable networks; uses more bandwidth on packet loss.');
+  assert.equal(presetOutcome('workstation'),
+    'Tuned for crisp text, UI, and steady desktop pacing without aggressive gaming frame caps.');
   // A preset added to the shared table without its own sentence fails here
   // instead of being labelled as Balanced on the home.
   for (const entry of presets) assert.ok(presetOutcome(entry.id), entry.id);

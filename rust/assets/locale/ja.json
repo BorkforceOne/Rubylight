@@ -1422,5 +1422,12 @@
     "reason_io_error": "クリップをクリップフォルダーに書き込めませんでした。フォルダーが存在し、そのドライブが接続されていることを確認してください。",
     "reason_not_streaming": "ストリーミング中ではありません。クリップはデバイスのストリーミング中に保存できます。",
     "reason_unknown": "現在クリップは利用できません。"
-  }
+  },
+  "stream_preset_workstation": "ワークステーション",
+  "mcp_computer_use_enabled": "MCP によるコンピューター操作を許可",
+  "mcp_require_session_approval": "MCP セッションごとに承認を要求",
+  "mcp_panic_hotkey": "MCP 緊急停止ホットキー",
+  "mcp_human_takeover_cooldown_ms": "MCP 人間操作後のクールダウン",
+  "mcp_max_actions_per_sec": "MCP 1 秒あたりの最大操作数",
+  "mcp_spectator_virtual_display": "MCP に独立した Spectator 仮想ディスプレイを優先"
 }

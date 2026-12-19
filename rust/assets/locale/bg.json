@@ -1422,5 +1422,12 @@
     "reason_io_error": "Клипът не можа да бъде записан в папката с клипове. Проверете дали папката съществува и дисъкът ѝ е свързан.",
     "reason_not_streaming": "Нищо не се стриймва. Клипове могат да се запазват, докато устройство стриймва.",
     "reason_unknown": "В момента клиповете не са достъпни."
-  }
+  },
+  "stream_preset_workstation": "Работна станция",
+  "mcp_computer_use_enabled": "Позволи използване на компютъра чрез MCP",
+  "mcp_require_session_approval": "Изисквай одобрение за всяка MCP сесия",
+  "mcp_panic_hotkey": "Клавишна комбинация за аварийно прекъсване на MCP",
+  "mcp_human_takeover_cooldown_ms": "Време за изчакване след намеса на потребителя при MCP",
+  "mcp_max_actions_per_sec": "Максимум MCP действия в секунда",
+  "mcp_spectator_virtual_display": "Предпочитай изолиран виртуален екран Spectator за MCP"
 }

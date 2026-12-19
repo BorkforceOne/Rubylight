@@ -1422,5 +1422,12 @@
     "reason_io_error": "Klip se nepodařilo zapsat do složky s klipy. Zkontrolujte, že složka existuje a její disk je připojený.",
     "reason_not_streaming": "Nic se nestreamuje. Klipy lze ukládat, když zařízení streamuje.",
     "reason_unknown": "Klipy teď nejsou k dispozici."
-  }
+  },
+  "stream_preset_workstation": "Pracovní stanice",
+  "mcp_computer_use_enabled": "Povolit ovládání počítače přes MCP",
+  "mcp_require_session_approval": "Vyžadovat schválení pro každou relaci MCP",
+  "mcp_panic_hotkey": "Nouzová klávesová zkratka pro převzetí od MCP",
+  "mcp_human_takeover_cooldown_ms": "Čekací doba po převzetí člověkem pro MCP",
+  "mcp_max_actions_per_sec": "Maximum akcí MCP za sekundu",
+  "mcp_spectator_virtual_display": "Upřednostnit izolovaný virtuální displej Spectator pro MCP"
 }

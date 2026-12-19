@@ -32,6 +32,13 @@
       "description": "Removes the size limit on recovery keyframes for fast, stable links. Uses more bandwidth during packet loss; rate control and quality presets stay at defaults.",
       "settings": {},
       "evidence": {}
+    },
+    {
+      "id": "workstation",
+      "label": "Workstation",
+      "description": "Tuned for crisp text, UI, and steady desktop pacing without aggressive gaming frame caps. Keeps encoder quality presets at their defaults and disables the automatic pace-based frame cap.",
+      "settings": {},
+      "evidence": {}
     }
   ]
 }

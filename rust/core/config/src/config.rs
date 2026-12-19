@@ -55,6 +55,38 @@ pub use values::{
     refused, unquote,
 };
 
+/// Default global panic kill-switch hotkey for MCP computer use.
+pub const DEFAULT_MCP_PANIC_HOTKEY: &str = "Ctrl+Alt+Esc";
+
+/// Fail-closed MCP computer-use guardrail settings read from [`Config`].
+///
+/// Mirrors `rubylight_native_api::mcp_ipc::AgentGuardConfig` without adding a
+/// dependency on `rubylight-native-api` to `butterpollo-config`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpGuardSettings {
+    pub enabled: bool,
+    pub require_session_approval: bool,
+    pub panic_hotkey: String,
+    pub human_takeover_cooldown_ms: u64,
+    pub max_actions_per_sec: u32,
+    pub stuck_key_timeout_ms: u64,
+    pub prefer_spectator_virtual_display: bool,
+}
+
+impl Default for McpGuardSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            require_session_approval: true,
+            panic_hotkey: DEFAULT_MCP_PANIC_HOTKEY.to_owned(),
+            human_takeover_cooldown_ms: 5_000,
+            max_actions_per_sec: 10,
+            stuck_key_timeout_ms: 5_000,
+            prefer_spectator_virtual_display: true,
+        }
+    }
+}
+
 /// Retain all keys, including extension keys a newer UI or client may write.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
@@ -594,6 +626,48 @@ impl Config {
             return default;
         }
         n as u16
+    }
+    /// Host-wide MCP computer-use safety guardrail settings.
+    ///
+    /// Defaults are fail-closed: disabled, explicit per-session approval,
+    /// `Ctrl+Alt+Esc` panic hotkey, 5000 ms human-takeover cooldown (clamped to
+    /// 500..=60000), 10 actions/s rate limit (clamped to 1..=60), and spectator
+    /// virtual display preferred.
+    pub fn mcp_guard_settings(&self) -> McpGuardSettings {
+        let defaults = McpGuardSettings::default();
+        let raw_hotkey = unquote(self.get("mcp_panic_hotkey", DEFAULT_MCP_PANIC_HOTKEY)).trim();
+        let panic_hotkey = if raw_hotkey.is_empty() {
+            defaults.panic_hotkey
+        } else {
+            raw_hotkey.to_owned()
+        };
+        let cooldown = self
+            .integer(
+                "mcp_human_takeover_cooldown_ms",
+                defaults.human_takeover_cooldown_ms as i64,
+            )
+            .clamp(500, 60_000) as u64;
+        let max_actions = self
+            .integer(
+                "mcp_max_actions_per_sec",
+                i64::from(defaults.max_actions_per_sec),
+            )
+            .clamp(1, 60) as u32;
+        McpGuardSettings {
+            enabled: self.boolean("mcp_computer_use_enabled", defaults.enabled),
+            require_session_approval: self.boolean(
+                "mcp_require_session_approval",
+                defaults.require_session_approval,
+            ),
+            panic_hotkey,
+            human_takeover_cooldown_ms: cooldown,
+            max_actions_per_sec: max_actions,
+            stuck_key_timeout_ms: defaults.stuck_key_timeout_ms,
+            prefer_spectator_virtual_display: self.boolean(
+                "mcp_spectator_virtual_display",
+                defaults.prefer_spectator_virtual_display,
+            ),
+        }
     }
     pub fn path(&self, key: &str, directory: &Path, default: &str) -> PathBuf {
         let p = PathBuf::from(self.get(key, default));

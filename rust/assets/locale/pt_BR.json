@@ -1422,5 +1422,12 @@
     "reason_io_error": "Não foi possível gravar o clipe na pasta de clipes. Verifique se a pasta existe e se a unidade está conectada.",
     "reason_not_streaming": "Nada está sendo transmitido. Os clipes podem ser salvos enquanto um dispositivo transmite.",
     "reason_unknown": "Os clipes não estão disponíveis no momento."
-  }
+  },
+  "stream_preset_workstation": "Estação de trabalho",
+  "mcp_computer_use_enabled": "Permitir uso do computador via MCP",
+  "mcp_require_session_approval": "Exigir aprovação por sessão MCP",
+  "mcp_panic_hotkey": "Atalho de emergência para retomar controle do MCP",
+  "mcp_human_takeover_cooldown_ms": "Tempo de espera após intervenção humana (MCP)",
+  "mcp_max_actions_per_sec": "Máximo de ações MCP por segundo",
+  "mcp_spectator_virtual_display": "Preferir tela virtual Spectator isolada para MCP"
 }

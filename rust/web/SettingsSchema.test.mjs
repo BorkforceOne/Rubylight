@@ -399,7 +399,10 @@ test('bitrate and pacing controllers say which one wins', () => {
 test('the still-picture resend rate is not named like a floor on game frame rate', () => {
   const setting = settings.get('minimum_fps_target');
   assert.equal(setting.label, 'Static screen refresh rate');
+  assert.equal(setting.default, '');
+  assert.equal(setting.defaultText, 'Match stream rate (20 fps on VRR)');
   assert.match(setting.description, /unchanged screen/);
+  assert.match(setting.description, /client's stream rate/);
 });
 
 test('activating a virtual display is offered only where it changes the stream', () => {
@@ -1064,7 +1067,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 234);
+  assert.equal(parts.length, 240);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {

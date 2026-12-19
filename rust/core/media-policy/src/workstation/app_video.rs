@@ -90,6 +90,7 @@ enum StreamPreset {
     #[default]
     Balanced,
     Reference,
+    Workstation,
 }
 
 impl StreamPreset {
@@ -105,6 +106,7 @@ impl StreamPreset {
             Some("lowest_latency") => Ok(Self::LowestLatency),
             Some("balanced") => Ok(Self::Balanced),
             Some("reference") => Ok(Self::Reference),
+            Some("workstation") => Ok(Self::Workstation),
             _ => bail!("unsupported stream_preset value"),
         }
     }
@@ -114,6 +116,7 @@ impl StreamPreset {
             Self::LowestLatency => Some("lowest_latency"),
             Self::Balanced => None,
             Self::Reference => Some("reference"),
+            Self::Workstation => Some("workstation"),
         }
     }
 }

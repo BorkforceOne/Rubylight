@@ -1422,5 +1422,12 @@
     "reason_io_error": "Не удалось записать клип в папку клипов. Убедитесь, что папка существует и её диск подключён.",
     "reason_not_streaming": "Сейчас ничего не транслируется. Клипы можно сохранять, пока устройство ведёт стрим.",
     "reason_unknown": "Клипы сейчас недоступны."
-  }
+  },
+  "stream_preset_workstation": "Рабочая станция",
+  "mcp_computer_use_enabled": "Разрешить управление компьютером через MCP",
+  "mcp_require_session_approval": "Запрашивать подтверждение для каждой сессии MCP",
+  "mcp_panic_hotkey": "Горячая клавиша экстренного перехвата MCP",
+  "mcp_human_takeover_cooldown_ms": "Пауза MCP после вмешательства пользователя",
+  "mcp_max_actions_per_sec": "Максимум действий MCP в секунду",
+  "mcp_spectator_virtual_display": "Предпочитать изолированный виртуальный экран Spectator для MCP"
 }

@@ -1422,5 +1422,12 @@
     "reason_io_error": "Klip, klip klasörüne yazılamadı. Klasörün var olduğunu ve sürücüsünün bağlı olduğunu kontrol edin.",
     "reason_not_streaming": "Şu anda yayın yok. Klipler bir cihaz yayın yaparken kaydedilebilir.",
     "reason_unknown": "Klipler şu anda kullanılamıyor."
-  }
+  },
+  "stream_preset_workstation": "İş istasyonu",
+  "mcp_computer_use_enabled": "MCP bilgisayar kullanımına izin ver",
+  "mcp_require_session_approval": "Her MCP oturumu için onay iste",
+  "mcp_panic_hotkey": "MCP acil devralma kısayolu",
+  "mcp_human_takeover_cooldown_ms": "MCP insan müdahalesi bekleme süresi",
+  "mcp_max_actions_per_sec": "Saniyede en fazla MCP eylemi",
+  "mcp_spectator_virtual_display": "MCP için yalıtılmış Spectator sanal ekranını tercih et"
 }

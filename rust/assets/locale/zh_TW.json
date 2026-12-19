@@ -1422,5 +1422,12 @@
     "reason_io_error": "無法將剪輯寫入剪輯資料夾。請檢查該資料夾是否存在，以及其所在磁碟機是否已連接。",
     "reason_not_streaming": "目前沒有串流。裝置串流時才能儲存剪輯。",
     "reason_unknown": "剪輯目前無法使用。"
-  }
+  },
+  "stream_preset_workstation": "工作站",
+  "mcp_computer_use_enabled": "允許 MCP 控制電腦",
+  "mcp_require_session_approval": "每個 MCP 工作階段都需要核准",
+  "mcp_panic_hotkey": "MCP 緊急接管快速鍵",
+  "mcp_human_takeover_cooldown_ms": "MCP 人工接管冷卻時間",
+  "mcp_max_actions_per_sec": "MCP 每秒最大操作數",
+  "mcp_spectator_virtual_display": "MCP 優先使用隔離的 Spectator 虛擬顯示器"
 }

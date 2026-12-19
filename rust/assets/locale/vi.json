@@ -1422,5 +1422,12 @@
     "reason_io_error": "Không thể ghi clip vào thư mục clip. Hãy kiểm tra thư mục có tồn tại và ổ đĩa của nó đã được kết nối.",
     "reason_not_streaming": "Không có gì đang stream. Có thể lưu clip khi một thiết bị đang stream.",
     "reason_unknown": "Hiện không dùng được clip."
-  }
+  },
+  "stream_preset_workstation": "Máy trạm",
+  "mcp_computer_use_enabled": "Cho phép sử dụng máy tính qua MCP",
+  "mcp_require_session_approval": "Yêu cầu phê duyệt cho mỗi phiên MCP",
+  "mcp_panic_hotkey": "Phím tắt khẩn cấp thu hồi quyền điều khiển MCP",
+  "mcp_human_takeover_cooldown_ms": "Thời gian chờ MCP sau khi người dùng tiếp quản",
+  "mcp_max_actions_per_sec": "Số thao tác MCP tối đa mỗi giây",
+  "mcp_spectator_virtual_display": "Ưu tiên màn hình ảo Spectator cách ly cho MCP"
 }

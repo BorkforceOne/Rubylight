@@ -1423,5 +1423,12 @@
     "reason_io_error": "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.",
     "reason_not_streaming": "Nothing is streaming. Clips can be saved while a device streams.",
     "reason_unknown": "Clips are not available right now."
-  }
+  },
+  "stream_preset_workstation": "Workstation",
+  "mcp_computer_use_enabled": "Allow MCP Computer Use",
+  "mcp_require_session_approval": "Require approval per MCP session",
+  "mcp_panic_hotkey": "MCP panic takeover hotkey",
+  "mcp_human_takeover_cooldown_ms": "MCP human takeover cooldown",
+  "mcp_max_actions_per_sec": "MCP max actions per second",
+  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP"
 }

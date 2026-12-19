@@ -1422,5 +1422,12 @@
     "reason_io_error": "无法将剪辑写入剪辑文件夹。请检查该文件夹是否存在以及其所在驱动器是否已连接。",
     "reason_not_streaming": "当前没有串流。设备串流时才能保存剪辑。",
     "reason_unknown": "剪辑当前不可用。"
-  }
+  },
+  "stream_preset_workstation": "工作站",
+  "mcp_computer_use_enabled": "允许 MCP 控制电脑",
+  "mcp_require_session_approval": "每个 MCP 会话都需要批准",
+  "mcp_panic_hotkey": "MCP 紧急接管快捷键",
+  "mcp_human_takeover_cooldown_ms": "MCP 人工接管冷却时间",
+  "mcp_max_actions_per_sec": "MCP 每秒最大操作数",
+  "mcp_spectator_virtual_display": "MCP 优先使用隔离的 Spectator 虚拟显示器"
 }

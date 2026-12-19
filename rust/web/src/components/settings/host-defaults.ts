@@ -1,15 +1,24 @@
-// The short list for everyday use. All settings and search still use the full catalog.
+// The short list for everyday use, derived from MAIN_SECTIONS (settings.toml).
+// All settings and search still use the full catalog.
+import type { IconName } from '../Icon.svelte';
 import type { Setting } from '../../lib/settings-types';
 import { SETTING as PRESET } from '../../lib/stream-presets';
-import { presetOutcome } from '../../lib/schema/main';
+import { MAIN_SECTIONS, presetOutcome } from '../../lib/schema/main';
 
-export const hostSections = [
-  { id: 'pc', title: 'General', short: 'PC', icon: 'drive', keys: ['sunshine_name'] },
-  { id: 'picture', title: 'Display', short: 'Display', icon: 'monitor', keys: ['virtual_display_mode', 'dd_resolution_option', 'virtual_display_layout'] },
-  { id: 'video', title: 'Video quality', short: 'Video', icon: 'film', keys: [PRESET] },
-  { id: 'sound', title: 'Audio', short: 'Audio', icon: 'sound', keys: ['stream_audio', 'stream_mic'] },
-  { id: 'network', title: 'Network & access', short: 'Access', icon: 'devices', keys: ['enable_pairing'] },
-] as const;
+const SECTION_META: Readonly<Record<string, { short: string; icon: IconName }>> = {
+  pc: { short: 'PC', icon: 'drive' },
+  picture: { short: 'Display', icon: 'monitor' },
+  sound: { short: 'Audio', icon: 'sound' },
+  network: { short: 'Access', icon: 'devices' },
+};
+
+export const hostSections = MAIN_SECTIONS.map((section) => ({
+  id: section.id,
+  title: section.title,
+  short: SECTION_META[section.id]?.short ?? section.title,
+  icon: SECTION_META[section.id]?.icon ?? 'settings',
+  keys: section.keys,
+}));
 
 // Keep the catalog controls, host-specific display advice and details. Describe
 // the effect once, beside the control, instead of adding notes below the row.

@@ -106,27 +106,27 @@ playnite = "Playnite"
 
 [[web.main_sections]]
 id = "pc"
-title = "This PC"
-description = "PC name, Wake-on-LAN, and updates."
-keys = ["sunshine_name", "updates"]
+title = "General"
+description = "PC name shown to paired devices."
+keys = ["sunshine_name"]
 
 [[web.main_sections]]
 id = "picture"
 title = "Picture"
-description = "Quality preset, resolution, and display behavior."
-keys = ["stream_preset", "virtual_display_mode", "dd_resolution_option", "virtual_display_layout"]
+description = "Quality preset and display behavior."
+keys = ["stream_preset", "virtual_display_mode", "virtual_display_layout"]
 
 [[web.main_sections]]
 id = "sound"
-title = "Sound & controls"
-description = "Audio, microphone, and controller access."
-keys = ["stream_audio", "stream_mic", "controller"]
+title = "Audio"
+description = "Stream audio to your device."
+keys = ["stream_audio"]
 
 [[web.main_sections]]
-id = "games"
-title = "Games"
-description = "App behavior when streaming ends."
-keys = ["terminate_on_pause"]
+id = "network"
+title = "Network & access"
+description = "Allow new devices to pair."
+keys = ["enable_pairing"]
 
 [web.shared_options]
 locales = [
@@ -501,6 +501,12 @@ keys = [
   "remember_me_refresh_token_ttl_seconds",
   "min_log_level",
   "log_path",
+  "mcp_computer_use_enabled",
+  "mcp_require_session_approval",
+  "mcp_panic_hotkey",
+  "mcp_human_takeover_cooldown_ms",
+  "mcp_max_actions_per_sec",
+  "mcp_spectator_virtual_display",
 ]
 
 
@@ -682,6 +688,7 @@ key = "enable_pairing"
 part = "basics_core"
 type = "bool"
 default = true
+tier = "home"
 category = "network"
 group = "Pairing"
 label = "Allow new pairings"
@@ -731,7 +738,6 @@ key = "updates"
 part = "basics_core"
 type = "enum"
 default = "tell_me"
-tier = "home"
 category = "general"
 group = "Updates"
 label = "Automatic updates"
@@ -945,6 +951,7 @@ inactive_hint = "Enable USB forwarding to use this setting."
 control = { kind = "number", min = 1, max = 16, step = 1 }
 visible_when = { on = "usb_forwarding", default = false }
 rust_accessor = { kind = "ranged_int", method = "usb_max_devices", ret = "u8", min = 1, max = 16, doc = "How many forwarded USB devices the host takes at once (`usb_max_devices`, 1 to 16, 4 by default)." }
+validate = { kind = "int_range", min = 1, max = 16, error = "usb_max_devices must be between 1 and 16" }
 
 [[setting]]
 key = "port"
@@ -1148,6 +1155,7 @@ inactive_hint = "Enable File transfer to use this setting."
 control = { kind = "number", min = 1, step = 1, unit = "MiB" }
 visible_when = { on = "file_transfer", default = false }
 rust_accessor = { kind = "mib_bytes", method = "file_transfer_max_bytes", min = 1, max_expr = "i64::MAX / (1024 * 1024)", doc = "The largest upload in bytes (`file_transfer_max_mb`, MiB, 4096 by default)." }
+validate = { kind = "int_range", min = 1, max = 8796093022207, error = "file_transfer_max_mb must be 1 or more" }
 
 [[setting]]
 key = "file_transfer_stream_mbps"
@@ -1161,6 +1169,7 @@ description = "Caps combined upload and download speed during active streams so 
 inactive_hint = "Enable File transfer to use this setting."
 control = { kind = "number", min = 0, step = 1, unit = "Mbit/s" }
 visible_when = { on = "file_transfer", default = false }
+validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "file_transfer_stream_mbps must be 0 or more" }
 
 [[setting]]
 key = "shared_folders"
@@ -1201,6 +1210,7 @@ inactive_hint = "Enable Clipboard images to use this setting."
 control = { kind = "number", min = 1, max = 64, step = 1, unit = "MiB" }
 visible_when = { on = "clipboard_image", default = true }
 rust_accessor = { kind = "mib_bytes", method = "clipboard_image_max_bytes", min = 1, max = 64, doc = "The largest clipboard image in bytes (`clipboard_image_max_mb`, MiB, 1 to 64, 16 by default)." }
+validate = { kind = "int_range", min = 1, max = 64, error = "clipboard_image_max_mb must be between 1 and 64" }
 
 [[setting]]
 key = "lan_encryption_mode"
@@ -1300,6 +1310,106 @@ label = "Remembered sign-in duration"
 description = "How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs."
 details = "Custom values range from 60 to 31622400 seconds."
 control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", presets = [{ value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }, { value = 2592000, label = "30 days" }, { value = 7776000, label = "90 days" }, { value = 31622400, label = "366 days" }] }
+
+[[setting]]
+key = "mcp_computer_use_enabled"
+part = "basics_core"
+type = "bool"
+default = false
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "MCP computer use"
+label = "Allow MCP Computer Use"
+description = "Let local MCP clients request screen, keyboard, and mouse control on this PC. Leave off unless you actively use an MCP assistant."
+details = "Disabled by default for safety. All control stays behind session approval, human takeover preemption, the panic hotkey, and action rate limits. Host-wide only."
+control = { kind = "toggle" }
+validate = { kind = "bool", error = "mcp_computer_use_enabled must be true or false" }
+
+[[setting]]
+key = "mcp_require_session_approval"
+part = "basics_core"
+type = "bool"
+default = true
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "MCP computer use"
+label = "Require approval per MCP session"
+description = "Require explicit human approval before an MCP client can send input. Leave on unless running trusted unattended local automation."
+inactive_hint = "Enable Allow MCP Computer Use to use this setting."
+control = { kind = "toggle" }
+visible_when = { on = "mcp_computer_use_enabled", default = false }
+validate = { kind = "bool", error = "mcp_require_session_approval must be true or false" }
+
+[[setting]]
+key = "mcp_panic_hotkey"
+part = "basics_core"
+type = "string"
+default = "Ctrl+Alt+Esc"
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "MCP computer use"
+label = "MCP panic takeover hotkey"
+description = "Global shortcut that immediately kills MCP control and releases all held keys and buttons. Leave blank to restore Ctrl+Alt+Esc."
+inactive_hint = "Enable Allow MCP Computer Use to use this setting."
+control = { kind = "text", placeholder = "Ctrl+Alt+Esc" }
+visible_when = { on = "mcp_computer_use_enabled", default = false }
+
+[[setting]]
+key = "mcp_human_takeover_cooldown_ms"
+part = "basics_core"
+type = "int"
+default = 5000
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "MCP computer use"
+label = "MCP human takeover cooldown"
+description = "Milliseconds to pause MCP control after local mouse or keyboard input preempts it (500 to 60000 ms)."
+inactive_hint = "Enable Allow MCP Computer Use to use this setting."
+control = { kind = "number", min = 500, max = 60000, step = 500, unit = "ms" }
+visible_when = { on = "mcp_computer_use_enabled", default = false }
+validate = { kind = "int_range", min = 500, max = 60000, error = "mcp_human_takeover_cooldown_ms must be between 500 and 60000" }
+
+[[setting]]
+key = "mcp_max_actions_per_sec"
+part = "basics_core"
+type = "int"
+default = 10
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "MCP computer use"
+label = "MCP max actions per second"
+description = "Maximum input actions per second an MCP client may execute (1 to 60). Lower values make agent actions easier to monitor and stop."
+inactive_hint = "Enable Allow MCP Computer Use to use this setting."
+control = { kind = "number", min = 1, max = 60, step = 1 }
+visible_when = { on = "mcp_computer_use_enabled", default = false }
+validate = { kind = "int_range", min = 1, max = 60, error = "mcp_max_actions_per_sec must be between 1 and 60" }
+
+[[setting]]
+key = "mcp_spectator_virtual_display"
+part = "basics_core"
+type = "bool"
+default = true
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "MCP computer use"
+label = "Prefer isolated Spectator virtual display for MCP"
+description = "Prefer an isolated Spectator virtual display for MCP sessions so agents do not disturb your primary desktop monitor."
+inactive_hint = "Enable Allow MCP Computer Use to use this setting."
+control = { kind = "toggle" }
+visible_when = { on = "mcp_computer_use_enabled", default = false }
+validate = { kind = "bool", error = "mcp_spectator_virtual_display must be true or false" }
 
 [[setting]]
 key = "stream_audio"
@@ -1482,7 +1592,6 @@ part = "basics_io"
 type = "bool"
 default = true
 override_allowed = true
-tier = "home"
 category = "audio"
 group = "Microphone"
 label = "Client microphone"
@@ -1520,7 +1629,6 @@ part = "basics_io"
 type = "bool"
 default = true
 override_allowed = true
-tier = "home"
 category = "input"
 group = "Input devices"
 label = "Controller input"
@@ -2130,8 +2238,8 @@ tier = "home"
 category = "video"
 group = "Preset"
 label = "Stream preset"
-description = "Choose between lowest latency, balanced defaults, or maximum keyframe quality. Any individual setting changed below overrides the preset."
-details = "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. The preset also fills the AMD quality and NVENC preset choices it covers when nobody set them; both already default to the fastest. Can be overridden per app or device."
+description = "Choose between lowest latency, balanced defaults, reference keyframes, or workstation pacing. Any setting changed below overrides the preset."
+details = "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. Workstation keeps quality presets at defaults and disables the automatic gaming pace-based frame cap for steady desktop text and UI pacing. Can be overridden per app or device."
 control = { kind = "select", options_ref = "stream_presets" }
 aliases = { match = "dash" }
 
@@ -2522,6 +2630,7 @@ inactive_hint = "Enable Instant replay & clips to use this setting."
 control = { kind = "number", min = 128, max = 2048, step = 64, unit = "MiB" }
 visible_when = { on = "dvr_enabled", default = false }
 rust_accessor = { kind = "clamped_int", method = "dvr_max_ram_mb", ret = "u32", min = 128, max = 2048, doc = "The replay buffer's memory ceiling in MiB (`dvr_max_ram_mb`, clamped to 128..=2048, 512 by default)." }
+validate = { kind = "int_range", min = 128, max = 2048, error = "dvr_max_ram_mb must be between 128 and 2048" }
 
 [[setting]]
 key = "dvr_quota_gb"
@@ -2802,7 +2911,6 @@ part = "display_screen"
 type = "enum"
 default = "auto"
 override_allowed = true
-tier = "home"
 category = "display"
 group = "Resolution and refresh rate"
 label = "Display resolution"
@@ -3256,7 +3364,6 @@ key = "terminate_on_pause"
 part = "library"
 type = "bool"
 default = false
-tier = "home"
 category = "library"
 group = "App behavior"
 label = "Close app on disconnect"
@@ -3278,6 +3385,7 @@ description = "Seconds an app gets to exit cleanly when you quit it before Rubyl
 details = "Range 0 to 300 seconds. Applies to manual quits for apps without a custom shutdown timeout; see Game exit grace delay for games exiting on their own."
 control = { kind = "number", min = 0, max = 300, step = 1, unit = "s" }
 caution_when = { when = { str_trim_eq = "exit_timeout", default = "", value = "0" }, message = "Apps will be force-closed immediately without time to save or shut down." }
+validate = { kind = "int_range", min = 0, max = 300, error = "exit_timeout must be between 0 and 300" }
 
 [[setting]]
 key = "game_exit_grace_secs"
@@ -3292,6 +3400,7 @@ description = "Seconds to wait after a tracked game exits on its own before endi
 details = "Range 0 to 60 seconds. Keeps the stream open if a launcher hands off to a game or a game restarts itself; raise it if streams end while a game restarts."
 control = { kind = "number", min = 0, max = 60, step = 1, unit = "s" }
 rust_accessor = { kind = "clamped_int", method = "game_exit_grace_secs", ret = "u64", min = 0, max = 60, doc = "Seconds to wait after a tracked game exits on its own before ending the stream (clamped to 0..=60, 5 by default)." }
+validate = { kind = "int_range", min = 0, max = 60, error = "game_exit_grace_secs must be between 0 and 60" }
 
 [[setting]]
 key = "quick_suspend"
@@ -3394,6 +3503,7 @@ description = "Maximum number of recently played games to import when Sync all i
 inactive_hint = "Turn off Sync all installed games to use this setting."
 control = { kind = "number", min = 0, max = 200, step = 1 }
 visible_when = { ref = "recent" }
+validate = { kind = "int_range", min = 0, max = 200, error = "library_recent_games must be between 0 and 200" }
 
 [[setting]]
 key = "library_recent_max_age_days"
@@ -3992,6 +4102,7 @@ label = "Max co-op players"
 description = "Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers."
 control = { kind = "number", min = 1, max = 4, step = 1 }
 rust_accessor = { kind = "ranged_int", method = "nucleus_coop_players", ret = "u32", min = 1, max = 4, doc = "The most players a co-op session gets (1 to 4, 4 by default)." }
+validate = { kind = "int_range", min = 1, max = 4, error = "nucleus_coop_players must be between 1 and 4" }
 
 [[setting]]
 key = "file_state"

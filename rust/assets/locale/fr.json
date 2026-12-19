@@ -1422,5 +1422,12 @@
     "reason_io_error": "Le clip n'a pas pu être écrit dans le dossier des clips. Vérifiez que le dossier existe et que son disque est connecté.",
     "reason_not_streaming": "Aucun stream en cours. Les clips peuvent être enregistrés pendant qu'un appareil streame.",
     "reason_unknown": "Les clips ne sont pas disponibles pour le moment."
-  }
+  },
+  "stream_preset_workstation": "Station de travail",
+  "mcp_computer_use_enabled": "Autoriser le contrôle de l’ordinateur via MCP",
+  "mcp_require_session_approval": "Exiger une approbation par session MCP",
+  "mcp_panic_hotkey": "Raccourci d’urgence pour reprendre la main à MCP",
+  "mcp_human_takeover_cooldown_ms": "Délai de pause après reprise humaine MCP",
+  "mcp_max_actions_per_sec": "Actions MCP maximales par seconde",
+  "mcp_spectator_virtual_display": "Préférer l’écran virtuel Spectator isolé pour MCP"
 }

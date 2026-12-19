@@ -144,10 +144,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             // Saving the host virtual display layout explicitly clears stale
             // auto-learned per-device layouts so the setting just saved takes
             // effect immediately (explicit user-picked device overrides stay).
+            let mut cleared_devices: Vec<String> = Vec::new();
             if object.contains_key("virtual_display_layout") {
                 let snapshot = {
                     let mut paired = h.paired.write().unwrap();
-                    let mut cleared = false;
                     for client in &mut paired.clients {
                         let learned = client
                             .extra
@@ -167,10 +167,14 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                             client
                                 .extra
                                 .remove(butterpollo_stream::display_session::LEARNED_OVER);
-                            cleared = true;
+                            cleared_devices.push(if client.name.is_empty() {
+                                client.uuid.clone()
+                            } else {
+                                client.name.clone()
+                            });
                         }
                     }
-                    cleared.then(|| paired.snapshot())
+                    (!cleared_devices.is_empty()).then(|| paired.snapshot())
                 };
                 if let Some(snapshot) = snapshot
                     && let Err(error) = snapshot.save(&h.paired_path)
@@ -191,7 +195,18 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             if object.keys().any(|key| key.starts_with("library_")) {
                 butterpollo_stream::library::invalidate(h);
             }
-            json!({"status":true,"restart_required":restart_required(object.keys()),"warning":warning})
+            let mut response = json!({
+                "status": true,
+                "restart_required": restart_required(object.keys()),
+                "warning": warning,
+            });
+            if !cleared_devices.is_empty() {
+                response["cleared_device_overrides"] = json!({
+                    "count": cleared_devices.len(),
+                    "devices": cleared_devices,
+                });
+            }
+            response
         }
         ("GET", "/api/configLocale") => {
             json!({"status":true,"locale":h.config.read().unwrap().get("locale","en")})

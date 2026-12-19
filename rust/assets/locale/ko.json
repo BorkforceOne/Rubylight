@@ -1422,5 +1422,12 @@
     "reason_io_error": "클립을 클립 폴더에 쓸 수 없습니다. 폴더가 있는지, 해당 드라이브가 연결되어 있는지 확인하세요.",
     "reason_not_streaming": "스트리밍 중이 아닙니다. 클립은 기기가 스트리밍하는 동안 저장할 수 있습니다.",
     "reason_unknown": "지금은 클립을 사용할 수 없습니다."
-  }
+  },
+  "stream_preset_workstation": "워크스테이션",
+  "mcp_computer_use_enabled": "MCP 컴퓨터 사용 허용",
+  "mcp_require_session_approval": "MCP 세션별 승인 필요",
+  "mcp_panic_hotkey": "MCP 긴급 제어 회수 단축키",
+  "mcp_human_takeover_cooldown_ms": "MCP 사용자 개입 후 대기 시간",
+  "mcp_max_actions_per_sec": "MCP 초당 최대 작업 수",
+  "mcp_spectator_virtual_display": "MCP에 격리된 Spectator 가상 디스플레이 우선 사용"
 }

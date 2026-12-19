@@ -215,6 +215,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             }
         }
     }
+    if changed("usb_max_devices")
+        && !parse_integer(&next.values["usb_max_devices"]).is_some_and(|n| (1..=16).contains(&n))
+    {
+        bail!("usb_max_devices must be between 1 and 16");
+    }
     if changed("port")
         && !parse_integer(&next.values["port"]).is_some_and(|n| (1029..=65514).contains(&n))
     {
@@ -230,6 +235,51 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             .is_some_and(|n| (1024..=65535).contains(&n))
     {
         bail!("webrtc_media_port must be between 1024 and 65535");
+    }
+    if changed("file_transfer_max_mb")
+        && !parse_integer(&next.values["file_transfer_max_mb"])
+            .is_some_and(|n| (1..=8796093022207).contains(&n))
+    {
+        bail!("file_transfer_max_mb must be 1 or more");
+    }
+    if changed("file_transfer_stream_mbps")
+        && !parse_integer(&next.values["file_transfer_stream_mbps"])
+            .is_some_and(|n| (0..=9223372036854775807).contains(&n))
+    {
+        bail!("file_transfer_stream_mbps must be 0 or more");
+    }
+    if changed("clipboard_image_max_mb")
+        && !parse_integer(&next.values["clipboard_image_max_mb"])
+            .is_some_and(|n| (1..=64).contains(&n))
+    {
+        bail!("clipboard_image_max_mb must be between 1 and 64");
+    }
+    if changed("mcp_computer_use_enabled")
+        && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
+    {
+        bail!("mcp_computer_use_enabled must be true or false");
+    }
+    if changed("mcp_require_session_approval")
+        && parse_boolean(&next.values["mcp_require_session_approval"]).is_none()
+    {
+        bail!("mcp_require_session_approval must be true or false");
+    }
+    if changed("mcp_human_takeover_cooldown_ms")
+        && !parse_integer(&next.values["mcp_human_takeover_cooldown_ms"])
+            .is_some_and(|n| (500..=60000).contains(&n))
+    {
+        bail!("mcp_human_takeover_cooldown_ms must be between 500 and 60000");
+    }
+    if changed("mcp_max_actions_per_sec")
+        && !parse_integer(&next.values["mcp_max_actions_per_sec"])
+            .is_some_and(|n| (1..=60).contains(&n))
+    {
+        bail!("mcp_max_actions_per_sec must be between 1 and 60");
+    }
+    if changed("mcp_spectator_virtual_display")
+        && parse_boolean(&next.values["mcp_spectator_virtual_display"]).is_none()
+    {
+        bail!("mcp_spectator_virtual_display must be true or false");
     }
     if changed("play_audio_on_pc") && parse_boolean(&next.values["play_audio_on_pc"]).is_none() {
         bail!("play_audio_on_pc must be true or false");
@@ -284,6 +334,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("pyrowave_critical_fec_percentage must be between 0 and 255");
     }
+    if changed("dvr_max_ram_mb")
+        && !parse_integer(&next.values["dvr_max_ram_mb"]).is_some_and(|n| (128..=2048).contains(&n))
+    {
+        bail!("dvr_max_ram_mb must be between 128 and 2048");
+    }
     if changed("hdr_peak_brightness")
         && !parse_integer(&next.values["hdr_peak_brightness"])
             .is_some_and(|n| (400..=2000).contains(&n))
@@ -317,14 +372,37 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed(MAX_STREAM_RESOLUTION) {
         parse_max_stream_resolution(&next.values[MAX_STREAM_RESOLUTION])?;
     }
+    if changed("exit_timeout")
+        && !parse_integer(&next.values["exit_timeout"]).is_some_and(|n| (0..=300).contains(&n))
+    {
+        bail!("exit_timeout must be between 0 and 300");
+    }
+    if changed("game_exit_grace_secs")
+        && !parse_integer(&next.values["game_exit_grace_secs"])
+            .is_some_and(|n| (0..=60).contains(&n))
+    {
+        bail!("game_exit_grace_secs must be between 0 and 60");
+    }
     if changed("steam_big_picture") && parse_boolean(&next.values["steam_big_picture"]).is_none() {
         bail!("steam_big_picture must be true or false");
+    }
+    if changed("library_recent_games")
+        && !parse_integer(&next.values["library_recent_games"])
+            .is_some_and(|n| (0..=200).contains(&n))
+    {
+        bail!("library_recent_games must be between 0 and 200");
     }
     if changed("touch_sensitivity")
         && !parse_integer(&next.values["touch_sensitivity"])
             .is_some_and(|n| (25..=400).contains(&n))
     {
         bail!("touch_sensitivity must be between 25 and 400");
+    }
+    if changed("nucleus_coop_players")
+        && !parse_integer(&next.values["nucleus_coop_players"])
+            .is_some_and(|n| (1..=4).contains(&n))
+    {
+        bail!("nucleus_coop_players must be between 1 and 4");
     }
     Ok(())
 }
