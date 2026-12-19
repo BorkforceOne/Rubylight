@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "rubylight": {
+      "command": "rubylight-mcp",
+      "args": ["--target", "auto"]
+    },
+    "rubylight-dev": {
+      "command": "rubylight-mcp",
+      "args": ["--target", "auto", "--dev"],
+      "disabled": true
+    }
+  }
+}

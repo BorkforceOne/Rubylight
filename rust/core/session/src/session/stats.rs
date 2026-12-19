@@ -131,6 +131,55 @@ impl Stats {
         drop(stutter);
         butterpollo_media_policy::performance::StutterWindow::new(totals, pictures)
     }
+
+    /// Reads live atomic counters into a [`rubylight_native_api::mcp_ipc::TelemetrySnapshot`]
+    /// without acquiring any encode, send, or stats mutex.
+    pub fn mcp_snapshot(
+        &self,
+        codec: &str,
+        bitrate_kbps: u32,
+        chroma_444: bool,
+        hdr: bool,
+    ) -> rubylight_native_api::mcp_ipc::TelemetrySnapshot {
+        let started = Instant::now();
+        let frames = self.frames.load(Ordering::Relaxed);
+        let packets = self.packets.load(Ordering::Relaxed);
+        let bytes = self.bytes.load(Ordering::Relaxed);
+        let idr_requests = self.idr_requests.load(Ordering::Relaxed);
+        let frames_lost_on_send = self.frames_lost_on_send.load(Ordering::Relaxed);
+        let frames_replaced = self.frames_replaced.load(Ordering::Relaxed);
+        let encode_ms = self.latency_us.load(Ordering::Relaxed) as f64 / 1_000.0;
+        let pipeline = self.pipeline.counts(frames);
+        let attempted = pipeline.output.saturating_add(frames_lost_on_send);
+        let packet_loss_pct = if attempted == 0 {
+            0.0
+        } else {
+            (frames_lost_on_send as f64 * 100.0) / (attempted as f64)
+        };
+        let elapsed_us = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+        rubylight_native_api::mcp_ipc::TelemetrySnapshot {
+            frames,
+            packets,
+            bytes,
+            idr_requests,
+            frames_lost_on_send,
+            frames_replaced,
+            fps: 0.0,
+            capture_ms: 0.0,
+            encode_ms,
+            network_ms: 0.0,
+            decode_ms: 0.0,
+            present_ms: 0.0,
+            pacing_variance_ms: 0.0,
+            jitter_buffer_ms: 0.0,
+            packet_loss_pct,
+            bitrate_kbps,
+            codec: codec.to_owned(),
+            chroma_444,
+            hdr,
+            mcp_idle_overhead_us: elapsed_us,
+        }
+    }
 }
 impl<P, A> Session<P, A> {
     /// Notes a new picture whose last packet was just handed to the socket: for a client
@@ -364,5 +413,41 @@ mod tests {
         let final_pictures = stats.stutter_window().report(period).pictures();
         assert_eq!(final_pictures, recorded.load(Ordering::Acquire));
         assert!(max_seen <= final_pictures);
+    }
+
+    #[test]
+    fn mcp_snapshot_reads_atomics_without_taking_stats_locks() {
+        let stats = Stats::default();
+        stats.frames.store(120, Ordering::Relaxed);
+        stats.packets.store(960, Ordering::Relaxed);
+        stats.bytes.store(2_400_000, Ordering::Relaxed);
+        stats.idr_requests.store(4, Ordering::Relaxed);
+        stats.frames_lost_on_send.store(3, Ordering::Relaxed);
+        stats.frames_replaced.store(7, Ordering::Relaxed);
+        stats.latency_us.store(3_250, Ordering::Relaxed);
+        stats.pipeline.captured(118, 125);
+        stats.pipeline.submitted(false);
+
+        // Hold every mutex on Stats while taking the snapshot to prove it is lock-free.
+        let _perf = stats.performance.lock().unwrap();
+        let _stutter = stats.stutter.lock().unwrap();
+        let _history = stats.stutter_history.lock().unwrap();
+        let _pipeline_console = stats.pipeline_console.lock().unwrap();
+        let _input_latency = stats.input_latency.lock().unwrap();
+
+        let snap = stats.mcp_snapshot("hevc", 45_000, true, false);
+        assert_eq!(snap.frames, 120);
+        assert_eq!(snap.packets, 960);
+        assert_eq!(snap.bytes, 2_400_000);
+        assert_eq!(snap.idr_requests, 4);
+        assert_eq!(snap.frames_lost_on_send, 3);
+        assert_eq!(snap.frames_replaced, 7);
+        assert!((snap.encode_ms - 3.25).abs() < 1e-6);
+        let expected_loss = (3.0 * 100.0) / 123.0;
+        assert!((snap.packet_loss_pct - expected_loss).abs() < 1e-6);
+        assert_eq!(snap.bitrate_kbps, 45_000);
+        assert_eq!(snap.codec, "hevc");
+        assert!(snap.chroma_444);
+        assert!(!snap.hdr);
     }
 }

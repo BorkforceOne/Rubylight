@@ -23,6 +23,7 @@ pub mod locale;
 pub mod logging;
 pub mod lossless;
 pub mod maintenance;
+pub mod mcp_bridge;
 pub mod mic;
 pub mod multiclient;
 pub mod network;

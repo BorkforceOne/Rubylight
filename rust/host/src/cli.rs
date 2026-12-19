@@ -112,6 +112,12 @@ pub struct Args {
     /// an elevation wrapper that drops caller env vars).
     #[arg(long, hide = true)]
     pub rust_log: Option<String>,
+    /// Enable the local MCP bridge (disabled by default).
+    #[arg(long)]
+    pub enable_mcp_bridge: bool,
+    /// Override the local MCP bridge IPC socket or pipe path.
+    #[arg(long, value_name = "PATH")]
+    pub mcp_socket: Option<PathBuf>,
 }
 
 pub fn run() -> Result<()> {

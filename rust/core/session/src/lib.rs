@@ -34,6 +34,7 @@ pub mod library;
 pub mod log_analysis;
 pub mod log_redact;
 pub mod logfile;
+pub mod mcp_bridge;
 pub mod mic;
 pub mod migration;
 pub mod multiclient;
