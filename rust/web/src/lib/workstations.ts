@@ -96,6 +96,20 @@ export interface WorkstationTelemetry {
   throttle_reason?: string | null;
 }
 
+export interface WorkstationAgentAction {
+  timestamp_ms: number;
+  tool: string;
+  summary: string;
+  outcome: string;
+}
+
+export interface WorkstationAgentState {
+  active: boolean;
+  paused: boolean;
+  hotkey: string;
+  recent_actions: WorkstationAgentAction[];
+}
+
 export interface WorkstationSession {
   generation: number;
   phase: WorkstationSessionPhase;
@@ -107,6 +121,7 @@ export interface WorkstationSession {
   affected_apps: string[];
   block_reason?: string | null;
   telemetry?: WorkstationTelemetry | null;
+  agent?: WorkstationAgentState | null;
 }
 
 export interface WorkstationProcess {
@@ -170,6 +185,7 @@ export interface WorkstationOverviewSummary {
     href?: string;
   } | null;
   emergency?: 'disconnecting' | 'approval_required' | null;
+  agent?: WorkstationAgentState | null;
 }
 
 export interface WorkstationGrant {
@@ -686,7 +702,7 @@ export const IDLE_MODE_OPTIONS: readonly {
   {
     id: 'idle_timeout',
     label: 'End workstation after idle timeout',
-    hint: 'Sign out the detached workstation session after the chosen idle window to reclaim host resources.',
+    hint: 'Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.',
   },
 ] as const;
 
@@ -1254,7 +1270,7 @@ export function idlePolicySummary(policy?: WorkstationIdlePolicy | null): string
       ? 'Preserve indefinitely'
       : normalized.mode === 'auto_detach'
         ? `Auto-detach after ${normalized.timeout_minutes ?? 30} min`
-        : `End after ${normalized.timeout_minutes ?? 30} min idle`;
+        : `End after ${normalized.timeout_minutes ?? 30} min disconnected`;
   return normalized.disconnect_on_lock ? `${base} · Disconnect on lock` : base;
 }
 
@@ -2102,7 +2118,7 @@ export function transitionalPollDelayMs(consecutiveErrors: number): number {
 }
 
 /**
- * Optional capability checks that remain `pending` in 8.0 (e.g. deferred microphone input when
+ * Optional capability checks that remain `pending` (e.g. microphone input when
  * `capabilities.microphone` is false) do not block an otherwise ready Workstation host (M2).
  */
 export function isOptionalWorkstationCheck(
@@ -2255,6 +2271,32 @@ function normalizeTelemetry(raw: unknown): WorkstationTelemetry | null {
   };
 }
 
+export function normalizeAgentState(raw: unknown): WorkstationAgentState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entry = raw as Record<string, unknown>;
+  const active = entry.active === true;
+  const paused = entry.paused === true;
+  const hotkey =
+    typeof entry.hotkey === 'string' && entry.hotkey.trim()
+      ? neutral(entry.hotkey.trim())
+      : 'Ctrl+Alt+Shift+A';
+  const recent_actions: WorkstationAgentAction[] = Array.isArray(entry.recent_actions)
+    ? entry.recent_actions
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+        .slice(-32)
+        .map((item) => ({
+          timestamp_ms:
+            typeof item.timestamp_ms === 'number' && Number.isFinite(item.timestamp_ms) && item.timestamp_ms > 0
+              ? Math.trunc(item.timestamp_ms)
+              : 0,
+          tool: typeof item.tool === 'string' && item.tool.trim() ? neutral(item.tool.trim()) : 'action',
+          summary: typeof item.summary === 'string' ? neutral(item.summary.trim()) : '',
+          outcome: typeof item.outcome === 'string' && item.outcome.trim() ? neutral(item.outcome.trim()) : 'ok',
+        }))
+    : [];
+  return { active, paused, hotkey, recent_actions };
+}
+
 export function normalizeSession(raw: unknown): WorkstationSession | null | undefined {
   if (raw === undefined) return undefined;
   if (raw === null) return null;
@@ -2303,6 +2345,10 @@ export function normalizeSession(raw: unknown): WorkstationSession | null | unde
   };
   if (typeof entry.started_at_ms === 'number' && Number.isFinite(entry.started_at_ms) && entry.started_at_ms > 0) {
     session.started_at_ms = Math.trunc(entry.started_at_ms);
+  }
+  const agent = normalizeAgentState(entry.agent);
+  if (agent !== undefined) {
+    session.agent = agent;
   }
   return session;
 }
@@ -2510,7 +2556,19 @@ export function extractWorkstationOverview(
   }
   const emergency =
     raw.emergency === 'disconnecting' || raw.emergency === 'approval_required' ? raw.emergency : null;
-  return { enabled, readiness, phase, controller, viewers, viewer_count, next_action, emergency };
+  const agent = normalizeAgentState(raw.agent);
+  const summary: WorkstationOverviewSummary = {
+    enabled,
+    readiness,
+    phase,
+    controller,
+    viewers,
+    viewer_count,
+    next_action,
+    emergency,
+  };
+  if (agent !== undefined) summary.agent = agent;
+  return summary;
 }
 
 function normalizeCheck(raw: Partial<WorkstationCheck>, index: number): WorkstationCheck {

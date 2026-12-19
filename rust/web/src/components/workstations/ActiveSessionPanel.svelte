@@ -25,6 +25,8 @@
     onemergencydisconnect,
     onrestart,
     onend,
+    onpauseagent,
+    ontakeoveragent,
   }: {
     session: WorkstationSession;
     disabled?: boolean;
@@ -35,6 +37,8 @@
     onemergencydisconnect: () => Promise<void> | void;
     onrestart: () => Promise<void> | void;
     onend: () => Promise<void> | void;
+    onpauseagent?: () => Promise<void> | void;
+    ontakeoveragent?: () => Promise<void> | void;
   } = $props();
 
   type ConfirmKind = 'emergency' | 'restart' | 'end' | null;
@@ -45,6 +49,8 @@
   const locked = $derived(disabled || busy);
   const started = $derived(session.started_at_ms ? formatActivityTime(session.started_at_ms) : null);
   const presentation = $derived(presentationLabel(session.presentation, session.presentation_label));
+  const agent = $derived(session.agent && (session.agent.active || session.agent.paused) ? session.agent : null);
+  const agentLastFive = $derived(agent ? agent.recent_actions.slice(-5) : []);
 
   const telemetryRows = $derived.by(() => {
     const t = session.telemetry;
@@ -102,6 +108,60 @@
     <Banner tone="danger" title="Workstation delivery blocked">
       {session.block_reason}
     </Banner>
+  {/if}
+
+  {#if agent}
+    <section class="agent-live-panel" class:paused={agent.paused} aria-label={agent.paused ? 'AI Agent Paused' : 'AI Agent Active'}>
+      <div class="agent-live-head">
+        <div class="agent-live-copy">
+          <h3>{agent.paused ? 'AI Agent Paused' : 'AI Agent Active'}</h3>
+          <p>
+            Press <kbd class="agent-hotkey">{agent.hotkey || 'Ctrl+Alt+Shift+A'}</kbd> at any time to take over control.
+          </p>
+        </div>
+        <div class="agent-live-actions">
+          {#if !agent.paused && onpauseagent}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={locked}
+              busy={busyAction === 'pause_agent'}
+              onclick={() => void onpauseagent()}
+            >
+              Pause agent
+            </Button>
+          {/if}
+          {#if ontakeoveragent}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={locked}
+              busy={busyAction === 'take_over_agent'}
+              onclick={() => void ontakeoveragent()}
+            >
+              Take over
+            </Button>
+          {/if}
+        </div>
+      </div>
+
+      {#if agentLastFive.length > 0}
+        <details class="agent-actions-details">
+          <summary>Recent agent actions ({agentLastFive.length})</summary>
+          <ol class="agent-actions-list" aria-label="Last 5 AI agent actions">
+            {#each agentLastFive as entry, index (`${entry.timestamp_ms}-${index}`)}
+              {@const stamped = entry.timestamp_ms > 0 ? formatActivityTime(entry.timestamp_ms) : null}
+              <li class="agent-action-row">
+                <span class="agent-action-time num">{stamped?.label ?? '–'}</span>
+                <strong class="agent-action-tool">{entry.tool}</strong>
+                <span class="agent-action-summary">{entry.summary}</span>
+                <span class="agent-action-outcome">{entry.outcome}</span>
+              </li>
+            {/each}
+          </ol>
+        </details>
+      {/if}
+    </section>
   {/if}
 
   <div class="members-grid">
@@ -352,6 +412,98 @@
     border-radius: var(--radius-lg);
     background: var(--panel);
     min-width: 0;
+  }
+  .agent-live-panel {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 2px solid var(--agent-active-rim);
+    border-radius: var(--radius);
+    background: var(--agent-active-fill);
+    color: var(--agent-active-ink);
+    box-shadow: none;
+    min-width: 0;
+  }
+  .agent-live-panel.paused {
+    border-color: var(--agent-paused-rim);
+    background: var(--agent-paused-fill);
+    color: var(--agent-paused-ink);
+  }
+  .agent-live-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+  }
+  .agent-live-copy {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .agent-live-copy h3 {
+    font-size: var(--text-md);
+    font-weight: var(--weight-bold);
+    color: inherit;
+  }
+  .agent-live-copy p {
+    font-size: var(--text-xs);
+    color: inherit;
+  }
+  .agent-hotkey {
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    padding: 1px var(--space-1-5);
+    border: 1px solid var(--agent-active-rim);
+    border-radius: var(--radius-xs);
+  }
+  .agent-live-panel.paused .agent-hotkey {
+    border-color: var(--agent-paused-rim);
+  }
+  .agent-live-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .agent-actions-details {
+    border-top: 1px solid var(--agent-active-rim);
+    padding-top: var(--space-2);
+  }
+  .agent-live-panel.paused .agent-actions-details {
+    border-top-color: var(--agent-paused-rim);
+  }
+  .agent-actions-details summary {
+    cursor: pointer;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    color: inherit;
+  }
+  .agent-actions-list {
+    list-style: none;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-1-5);
+    font-size: var(--text-xs);
+  }
+  .agent-action-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: var(--space-2);
+    align-items: baseline;
+  }
+  .agent-action-time {
+    font-family: var(--mono);
+  }
+  .agent-action-tool {
+    font-weight: var(--weight-semibold);
+  }
+  .agent-action-summary {
+    overflow-wrap: anywhere;
+  }
+  .agent-action-outcome {
+    font-weight: var(--weight-medium);
   }
   .session-head {
     display: grid;

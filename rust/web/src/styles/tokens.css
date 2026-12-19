@@ -136,6 +136,15 @@
   --danger-line: #f0b8ba;
   --live: #106e3a;
   --skeleton: #dfe3ea;
+  /* AI Agent Active / Paused: opaque, zero-blur autonomous teal/amber semantic hues. */
+  --agent-active-border: #0f766e;
+  --agent-active-fill: #042f2e;
+  --agent-active-rim: #14b8a6;
+  --agent-active-ink: #f0fdfa;
+  --agent-paused-border: #b45309;
+  --agent-paused-fill: #2d1b06;
+  --agent-paused-rim: #f59e0b;
+  --agent-paused-ink: #fef3c7;
   /* Depth: light planes cast soft shadows, dark planes carry a top-lit edge instead. */
   --edge: inset 0 0 0 0 transparent;
   --shadow: 0 1px 2px rgb(17 19 24 / 6%);
@@ -227,6 +236,14 @@
   --danger-line: #66282b;
   --live: #45e0a0;
   --skeleton: #1d212b;
+  --agent-active-border: #14b8a6;
+  --agent-active-fill: #042f2e;
+  --agent-active-rim: #2dd4bf;
+  --agent-active-ink: #f0fdfa;
+  --agent-paused-border: #f59e0b;
+  --agent-paused-fill: #2d1b06;
+  --agent-paused-rim: #fbbf24;
+  --agent-paused-ink: #fef3c7;
   --edge: inset 0 1px 0 rgb(255 255 255 / 5%);
   --shadow: 0 1px 2px rgb(0 0 0 / 40%);
   --shadow-raised: 0 8px 24px rgb(0 0 0 / 45%);
@@ -280,6 +297,14 @@
     --danger-line: #66282b;
     --live: #45e0a0;
     --skeleton: #1d212b;
+    --agent-active-border: #14b8a6;
+    --agent-active-fill: #042f2e;
+    --agent-active-rim: #2dd4bf;
+    --agent-active-ink: #f0fdfa;
+    --agent-paused-border: #f59e0b;
+    --agent-paused-fill: #2d1b06;
+    --agent-paused-rim: #fbbf24;
+    --agent-paused-ink: #fef3c7;
     --edge: inset 0 1px 0 rgb(255 255 255 / 5%);
     --shadow: 0 1px 2px rgb(0 0 0 / 40%);
     --shadow-raised: 0 8px 24px rgb(0 0 0 / 45%);
@@ -295,5 +320,18 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --agent-active-border: #ffffff;
+    --agent-active-fill: #000000;
+    --agent-active-rim: #ffffff;
+    --agent-active-ink: #ffffff;
+    --agent-paused-border: #ffffff;
+    --agent-paused-fill: #000000;
+    --agent-paused-rim: #ffffff;
+    --agent-paused-ink: #ffffff;
   }
 }

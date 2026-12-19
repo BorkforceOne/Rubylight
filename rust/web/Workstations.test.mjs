@@ -1650,3 +1650,90 @@ test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom hos
   assert.match(setupSource, /newFolderName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
   assert.match(setupSource, /newFolderPath\.trim\(\)[\s\S]*full-path-preview/);
 });
+
+test('additive agent summary stays absent for legacy hosts and renders live controls on ActiveSessionPanel', () => {
+  const legacySession = workstations.normalizeSession({
+    generation: 2,
+    phase: 'active',
+    presentation: 'desktop',
+    controller: { id: 'c1', name: 'Work Laptop', role: 'controller', path: 'lan' },
+    viewers: [],
+    affected_apps: [],
+  });
+  assert.equal('agent' in legacySession, false);
+  const legacyHtml = render(ActiveSessionPanel, {
+    props: {
+      session: legacySession,
+      ondisconnectcontroller: () => {},
+      onremoveviewer: () => {},
+      onrevokeviewer: () => {},
+      onemergencydisconnect: () => {},
+      onrestart: () => {},
+      onend: () => {},
+    },
+  }).body;
+  assert.doesNotMatch(legacyHtml, /AI Agent Active|AI Agent Paused|Pause agent/);
+
+  const actions = Array.from({ length: 7 }, (_, i) => ({
+    timestamp_ms: 1734360000000 + i * 1000,
+    tool: `tool_${i}`,
+    summary: `Action ${i}`,
+    outcome: 'ok',
+  }));
+  const withAgent = workstations.normalizeSession({
+    generation: 3,
+    phase: 'active',
+    presentation: 'desktop',
+    controller: { id: 'c1', name: 'Work Laptop', role: 'controller', path: 'lan' },
+    viewers: [],
+    affected_apps: [],
+    agent: {
+      active: true,
+      paused: false,
+      hotkey: 'Ctrl+Alt+Shift+P',
+      recent_actions: actions,
+    },
+  });
+  assert.equal(withAgent.agent.active, true);
+  assert.equal(withAgent.agent.hotkey, 'Ctrl+Alt+Shift+P');
+  assert.equal(withAgent.agent.recent_actions.length, 7);
+
+  const overview = workstations.extractWorkstationOverview({
+    host_name: 'PC',
+    workstation: {
+      enabled: true,
+      readiness: 'ready',
+      phase: 'active',
+      agent: {
+        active: true,
+        paused: false,
+        hotkey: 'Ctrl+Alt+Shift+P',
+        recent_actions: actions,
+      },
+    },
+  });
+  assert.equal(overview.agent.active, true);
+  assert.equal(overview.agent.hotkey, 'Ctrl+Alt+Shift+P');
+
+  const activeHtml = render(ActiveSessionPanel, {
+    props: {
+      session: withAgent,
+      ondisconnectcontroller: () => {},
+      onremoveviewer: () => {},
+      onrevokeviewer: () => {},
+      onemergencydisconnect: () => {},
+      onrestart: () => {},
+      onend: () => {},
+      onpauseagent: () => {},
+      ontakeoveragent: () => {},
+    },
+  }).body;
+  assert.match(activeHtml, /AI Agent Active/);
+  assert.match(activeHtml, /Ctrl\+Alt\+Shift\+P/);
+  assert.match(activeHtml, /Pause agent/);
+  assert.match(activeHtml, /Take over/);
+  assert.match(activeHtml, /Recent agent actions \(5\)/);
+  assert.doesNotMatch(activeHtml, /Action 0|Action 1/);
+  assert.match(activeHtml, /Action 2/);
+  assert.match(activeHtml, /Action 6/);
+});

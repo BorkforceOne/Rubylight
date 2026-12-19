@@ -297,7 +297,20 @@ test('the capsule’s numbers come from two looks at the browser’s own count',
   ]);
   // The first look has no rate yet.
   const first = statsLib.readStats(report(1_000_000, 100), null, 10_000);
-  assert.deepEqual(first.stats, { fps: null, mbps: null, rttMs: 4, codec: 'H265', width: 1920, height: 1080 });
+  assert.deepEqual(first.stats, {
+    fps: null,
+    mbps: null,
+    rttMs: 4,
+    codec: 'H265',
+    width: 1920,
+    height: 1080,
+    lossPercent: null,
+    jitterMs: null,
+    decodeMs: null,
+    framesDropped: null,
+    chroma: null,
+    refreshHz: null,
+  });
   // One second later: 60 frames and 2.5 MB more are 60 fps and 20 Mbit/s.
   const second = statsLib.readStats(report(3_500_000, 160), first.look, 11_000);
   assert.equal(second.stats.fps, 60);

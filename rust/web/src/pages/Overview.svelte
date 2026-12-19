@@ -232,6 +232,19 @@
   const browseGames = $derived(allowPair && checkAccess && access === 'ready' && apps?.length);
   const pcState = $derived(unavailable ? 'Status unavailable' : !metadata ? 'Checking…' : 'Online');
   const workOverview = $derived(extractWorkstationOverview(metadata, status));
+  const showOpenWork = $derived(
+    Boolean(
+      workOverview &&
+        (workOverview.readiness === 'ready' ||
+          workOverview.phase === 'active' ||
+          workOverview.phase === 'detached'),
+    ),
+  );
+  const workAgent = $derived(
+    workOverview?.agent && (workOverview.agent.active || workOverview.agent.paused)
+      ? workOverview.agent
+      : null,
+  );
   const workCard = $derived.by(() => {
     if (!workOverview) {
       return {
@@ -636,14 +649,31 @@
 <div class="tools">
   <nav aria-label="Quick links">
     <!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
-    <a class="work" href={workCard.href} use:link>
-      <span class="desktop"><WorkDesktops /></span>
-      <span class="work-copy">
-        <strong>Workstations <span class="mode" class:ok={workCard.tone === 'ok'} class:warn={workCard.tone === 'warn'} class:danger={workCard.tone === 'danger'}>{workCard.mode}</span></strong>
-        <span>{workCard.detail}</span>
-      </span>
-      <Icon name="chevron" />
-    </a>
+    <div class="work-row">
+      <a class="work" href={workCard.href} use:link>
+        <span class="desktop"><WorkDesktops /></span>
+        <span class="work-copy">
+          <strong>Workstations <span class="mode" class:ok={workCard.tone === 'ok'} class:warn={workCard.tone === 'warn'} class:danger={workCard.tone === 'danger'}>{workCard.mode}</span></strong>
+          <span>{workCard.detail}</span>
+        </span>
+        <Icon name="chevron" />
+      </a>
+      {#if showOpenWork || workAgent}
+        <div class="work-quick-actions">
+          {#if workAgent}
+            <span class="agent-pill" class:paused={workAgent.paused} role="status">
+              {workAgent.paused ? 'AI Agent Paused' : 'AI Agent Active'}
+            </span>
+            <a class="agent-quick-link" href="/workstations" use:link>Pause / Take over</a>
+          {/if}
+          {#if showOpenWork}
+            <a class="open-work-cta" href="/work">
+              <Icon name="external" size={16} /> Open Work
+            </a>
+          {/if}
+        </div>
+      {/if}
+    </div>
     {#if staged || browseGames || allowPair && (heroProblem?.fix || heroProblem?.href || heroProblem?.warning || nextStep)}
       <div class="shortcuts">
         {#if staged}<a href="/library" use:link><Icon name="gamepad" size={20} />Games</a>{/if}
@@ -804,6 +834,54 @@
   .pair .actions, .pair > p { margin-top: 0; }
   .tools { display: grid; gap: var(--space-3); }
   nav { border-block: 1px solid var(--line); }
+  .work-row {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .work-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: 0 var(--space-2) var(--space-3);
+  }
+  .agent-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px var(--space-3);
+    border: 1px solid var(--agent-active-rim);
+    border-radius: var(--radius-pill);
+    background: var(--agent-active-fill);
+    color: var(--agent-active-ink);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    box-shadow: none;
+  }
+  .agent-pill.paused {
+    border-color: var(--agent-paused-rim);
+    background: var(--agent-paused-fill);
+    color: var(--agent-paused-ink);
+  }
+  .agent-quick-link,
+  .open-work-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    color: var(--ink);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+  }
+  .agent-quick-link:hover,
+  .open-work-cta:hover {
+    background: var(--sunken);
+    color: var(--accent-text);
+  }
   .work {
     display: grid;
     grid-template-columns: var(--bar-height) minmax(0, 1fr) auto;

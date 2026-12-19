@@ -10,13 +10,27 @@
     onclose,
     onreleaseinput,
     onreauthorize,
+    onretrystream,
+    onfallbackhevc,
+    canFallbackHevc = true,
+    onresetdisplay,
+    canResetDisplay = true,
   }: {
     items: WorkDiagnosticItem[];
     stats?: StreamStats | null;
     onclose: () => void;
     onreleaseinput?: () => void;
     onreauthorize?: () => void;
+    onretrystream?: () => void;
+    onfallbackhevc?: () => void;
+    canFallbackHevc?: boolean;
+    onresetdisplay?: () => void;
+    canResetDisplay?: boolean;
   } = $props();
+
+  const showFallbackHevc = $derived(Boolean(onfallbackhevc && canFallbackHevc));
+  const showResetDisplay = $derived(Boolean(onresetdisplay && canResetDisplay));
+  const hasRecovery = $derived(Boolean(onretrystream || showFallbackHevc || showResetDisplay));
 
   function toneFor(state: WorkDiagnosticItem['state']): 'ok' | 'warn' | 'danger' | 'neutral' {
     switch (state) {
@@ -67,7 +81,12 @@
       </div>
       <div class="stat-box">
         <dt>Frame rate</dt>
-        <dd class="num">{statText(stats.fps, 0)} fps</dd>
+        <dd class="num">
+          {statText(stats.fps, 0)} fps
+          {#if stats.framesDropped !== null && stats.framesDropped > 0}
+            <span class="stat-meta">· {stats.framesDropped} dropped</span>
+          {/if}
+        </dd>
       </div>
       <div class="stat-box">
         <dt>Bitrate</dt>
@@ -75,7 +94,28 @@
       </div>
       <div class="stat-box">
         <dt>Round trip</dt>
-        <dd class="num">{statText(stats.rttMs, 0)} ms</dd>
+        <dd class="num">
+          {statText(stats.rttMs, 0)} ms
+          {#if stats.jitterMs !== null}
+            <span class="stat-meta">· {statText(stats.jitterMs, 1)} ms jitter</span>
+          {/if}
+        </dd>
+      </div>
+      <div class="stat-box">
+        <dt>Loss %</dt>
+        <dd class="num">{stats.lossPercent === null ? '–' : `${statText(stats.lossPercent, 1)}%`}</dd>
+      </div>
+      <div class="stat-box">
+        <dt>Decode/Render</dt>
+        <dd class="num">{stats.decodeMs === null ? '–' : `${statText(stats.decodeMs, 1)} ms`}</dd>
+      </div>
+      <div class="stat-box">
+        <dt>Chroma</dt>
+        <dd class="num">{stats.chroma ?? '–'}</dd>
+      </div>
+      <div class="stat-box">
+        <dt>Hz</dt>
+        <dd class="num">{stats.refreshHz === null ? '–' : `${statText(stats.refreshHz, 0)} Hz`}</dd>
       </div>
     </dl>
   {/if}
@@ -94,6 +134,20 @@
       </li>
     {/each}
   </ul>
+
+  {#if hasRecovery}
+    <section class="recovery-actions" aria-label="Stream recovery actions">
+      {#if onretrystream}
+        <button type="button" class="action-btn" onclick={onretrystream}>Retry stream</button>
+      {/if}
+      {#if showFallbackHevc && onfallbackhevc}
+        <button type="button" class="action-btn" onclick={onfallbackhevc}>Fallback to HEVC</button>
+      {/if}
+      {#if showResetDisplay && onresetdisplay}
+        <button type="button" class="action-btn" onclick={onresetdisplay}>Reset virtual display</button>
+      {/if}
+    </section>
+  {/if}
 
   {#if onreleaseinput || onreauthorize}
     <footer class="diag-actions">
@@ -176,6 +230,18 @@
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     color: var(--ink);
+  }
+  .stat-meta {
+    font-size: var(--text-xs);
+    font-weight: var(--weight-regular);
+    color: var(--muted);
+  }
+  .recovery-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line);
   }
   .diag-list {
     list-style: none;

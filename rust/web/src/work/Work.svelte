@@ -3,6 +3,7 @@
   // Uses explicit expiring authorization via /work/auth and signalling via /work/signal.
   import { onDestroy, onMount, tick } from 'svelte';
   import Dialog from '../components/Dialog.svelte';
+  import AgentActiveOverlay, { type WorkAgentState } from './AgentActiveOverlay.svelte';
   import WorkAudiencePanel from './WorkAudiencePanel.svelte';
   import WorkAuthCard from './WorkAuthCard.svelte';
   import WorkClipboardPanel from './WorkClipboardPanel.svelte';
@@ -137,6 +138,7 @@
 
   let browserCaps = $state<WorkBrowserCapabilities>(detectBrowserCapabilities());
   let stats = $state.raw<StreamStats | null>(null);
+  let agentState = $state<WorkAgentState | null>(null);
   let statsLook: Look | null = null;
   let statsTimer: ReturnType<typeof setTimeout> | undefined;
   let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -544,6 +546,7 @@
     barTimer = undefined;
     statsLook = null;
     stats = null;
+    agentState = null;
     closeConfirmDialog();
     applyingDisplay = false;
     displayError = '';
@@ -1109,6 +1112,45 @@
     phase = 'disconnected';
   }
 
+  function handlePauseAgent() {
+    if (!agentState) return;
+    releaseHeldInputOnly();
+    agentState = { ...agentState, active: false, paused: true };
+    notice = 'AI agent paused. Click Take over to resume local control.';
+  }
+
+  function handleTakeOverAgent() {
+    if (!agentState) return;
+    releaseLocalInput(true);
+    agentState = { ...agentState, active: false, paused: false };
+    notice = 'Took over workstation control from AI agent.';
+  }
+
+  function handleRetryStream() {
+    if (!grant) return;
+    const current = grant;
+    notice = 'Retrying workstation stream…';
+    void attachWorkstation(current);
+  }
+
+  function handleFallbackHevc() {
+    if (!grant) return;
+    const current = grant;
+    notice = 'Requesting HEVC stream fallback…';
+    void attachWorkstation(current);
+  }
+
+  function handleResetDisplay() {
+    if (!activeDisplay || grant?.role !== 'controller') return;
+    void handleConfigureDisplay({
+      displayId: activeDisplay.id,
+      width: activeDisplay.width,
+      height: activeDisplay.height,
+      scalePercent: activeDisplay.scalePercent ?? 100,
+      orientation: activeDisplay.orientation ?? 0,
+    });
+  }
+
   async function handleConfirmRestart() {
     if (!isAttachmentCurrent(confirmAttachmentId, activeAttachmentSignal)) {
       closeConfirmDialog();
@@ -1297,7 +1339,6 @@
   function handleToggleMic() {
     if (!effectiveCaps?.microphone) return;
     const next = !indicators.microphoneActive;
-    indicators = { ...indicators, microphoneActive: next };
     stream?.setMicrophoneEnabled(next);
   }
 
@@ -1829,6 +1870,12 @@
       aria-label="Browser workstation surface"
       onpointermove={onStagePointerMove}
     >
+      <AgentActiveOverlay
+        agent={agentState}
+        onpause={handlePauseAgent}
+        ontakeover={handleTakeOverAgent}
+      />
+
       <WorkToolbar
         visible={barVisible}
         pinned={barPinned}
@@ -2042,6 +2089,11 @@
               onclose={() => (activeDrawer = null)}
               onreleaseinput={() => releaseLocalInput()}
               onreauthorize={handleDisconnect}
+              onretrystream={handleRetryStream}
+              onfallbackhevc={handleFallbackHevc}
+              canFallbackHevc={Boolean(stats && stats.codec && stats.codec !== 'H265' && stats.codec !== 'HEVC')}
+              onresetdisplay={handleResetDisplay}
+              canResetDisplay={grant.role === 'controller' && Boolean(activeDisplay)}
             />
           {/if}
         </div>
