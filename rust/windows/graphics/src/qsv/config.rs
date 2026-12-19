@@ -168,7 +168,20 @@ pub(super) struct RateFields {
     pub(super) max_kbps: u16,
 }
 
-pub(super) fn rate_fields(bitrate_kbps: u32, fps_millihz: u32) -> RateFields {
+/// How many frames of CBR VBV buffer each stream preset requests:
+/// - `lowest_latency`: 1 frame (`frame_kb`) for tightest latency ceiling.
+/// - `reference`: 5 frames (`frame_kb * 5`, matching NVENC's `+400%` headroom) so
+///   complex keyframes keep detail without hitting a 2-frame cap.
+/// - `balanced` / `workstation` (default): 2 frames (`frame_kb * 2`).
+fn vbv_frames_for_preset(stream_preset: &str) -> u64 {
+    match stream_preset {
+        "lowest_latency" => 1,
+        "reference" => 5,
+        _ => 2,
+    }
+}
+
+pub(super) fn rate_fields(bitrate_kbps: u32, fps_millihz: u32, stream_preset: &str) -> RateFields {
     let bitrate = bitrate_kbps.max(1);
     let multiplier = bitrate.div_ceil(60_000).clamp(1, 65_535) as u16;
     let scale = u32::from(multiplier);
@@ -177,9 +190,9 @@ pub(super) fn rate_fields(bitrate_kbps: u32, fps_millihz: u32) -> RateFields {
     let field = (bitrate / scale).clamp(1, 65_535) as u16;
     let fps = u64::from(fps_millihz.max(1000));
     let frame_kb = ((u64::from(bitrate) * 1000).div_ceil(8 * fps)).max(1);
-    // Two frames of VBV: enough for a keyframe without adding lookahead delay.
+    let vbv_frames = vbv_frames_for_preset(stream_preset);
     let buffer_actual = frame_kb
-        .saturating_mul(2)
+        .saturating_mul(vbv_frames)
         .min(u64::from(u16::MAX) * u64::from(scale));
     let buffer_size_kb = (buffer_actual.div_ceil(u64::from(scale)) as u32).clamp(1, 65_535) as u16;
     let initial_delay_kb = (buffer_size_kb / 2).max(1);
@@ -316,10 +329,10 @@ impl ExtBuffers {
             ptrs[0] = &raw mut self.coding.Header;
             ptrs[1] = &raw mut self.coding2.Header;
             count = 2;
-            if coding3 {
-                ptrs[count] = &raw mut self.coding3.Header;
-                count += 1;
-            }
+        }
+        if coding3 {
+            ptrs[count] = &raw mut self.coding3.Header;
+            count += 1;
         }
         ptrs[count] = &raw mut self.signal.Header;
         count += 1;
@@ -343,8 +356,12 @@ pub(super) fn reset_option() -> mfxExtEncoderResetOption {
     }
 }
 
-pub(super) fn video_param(coded: &Negotiated, bitrate_kbps: u32) -> Result<mfxVideoParam> {
-    let rate = rate_fields(bitrate_kbps, coded.fps_millihz());
+pub(super) fn video_param(
+    coded: &Negotiated,
+    bitrate_kbps: u32,
+    stream_preset: &str,
+) -> Result<mfxVideoParam> {
+    let rate = rate_fields(bitrate_kbps, coded.fps_millihz(), stream_preset);
     let mut mfx: mfxInfoMFX = unsafe {
         // SAFETY: mfxInfoMFX is a C struct of integer fields and unions; zeroing initializes its
         // reserved fields and the unused decode/JPEG union members.
@@ -398,6 +415,7 @@ pub(super) fn validate_param(
     param: &mfxVideoParam,
     coded: &Negotiated,
     requested_kbps: u32,
+    stream_preset: &str,
 ) -> Result<u32> {
     // SAFETY: the caller passes the encoding variant of mfxVideoParam.
     let mfx = unsafe { param.__bindgen_anon_1.mfx };
@@ -468,7 +486,7 @@ pub(super) fn validate_param(
             u32::from(enc.__bindgen_anon_3.MaxKbps) * scale,
         )
     };
-    let rate = rate_fields(requested_kbps, coded.fps_millihz());
+    let rate = rate_fields(requested_kbps, coded.fps_millihz(), stream_preset);
     // A zero MaxKbps is unspecified in CBR. Any explicit maximum must
     // respect the wire budget, including when a driver changes the scale.
     ensure!(
@@ -486,8 +504,9 @@ pub(super) fn reset_param(
     base: &mfxVideoParam,
     coded: &Negotiated,
     bitrate_kbps: u32,
+    stream_preset: &str,
 ) -> Result<mfxVideoParam> {
-    let rate = rate_fields(bitrate_kbps, coded.fps_millihz());
+    let rate = rate_fields(bitrate_kbps, coded.fps_millihz(), stream_preset);
     let mut param = *base;
     param.ExtParam = std::ptr::null_mut();
     param.NumExtParam = 0;
@@ -539,14 +558,22 @@ mod tests {
 
     #[test]
     fn rate_fields_scale_high_bitrates_inside_16_bit_fields() {
-        let low = rate_fields(20_000, 60_000);
+        let low = rate_fields(20_000, 60_000, "balanced");
         assert_eq!(low.multiplier, 1);
         assert_eq!(low.target_kbps, 20_000);
         assert_eq!(low.max_kbps, 20_000);
         assert!(low.buffer_size_kb >= 80);
         assert!(low.initial_delay_kb <= low.buffer_size_kb);
 
-        let max = rate_fields(2_000_000, 60_000);
+        let lowest = rate_fields(20_000, 60_000, "lowest_latency");
+        let workstation = rate_fields(20_000, 60_000, "workstation");
+        let reference = rate_fields(20_000, 60_000, "reference");
+        assert_eq!(lowest.buffer_size_kb, 42);
+        assert_eq!(workstation.buffer_size_kb, low.buffer_size_kb);
+        assert_eq!(low.buffer_size_kb, 84);
+        assert_eq!(reference.buffer_size_kb, 210);
+
+        let max = rate_fields(2_000_000, 60_000, "balanced");
         assert!(max.multiplier > 1);
         let applied_max = u64::from(max.target_kbps) * u64::from(max.multiplier);
         assert!(applied_max <= 2_000_000 && 2_000_000 - applied_max < u64::from(max.multiplier));
@@ -556,8 +583,10 @@ mod tests {
         assert!(max.initial_delay_kb <= max.buffer_size_kb);
 
         // Low frame rates have a larger per-frame VBV and still fit the scaled field.
-        let slow = rate_fields(2_000_000, 1_000);
+        let slow = rate_fields(2_000_000, 1_000, "balanced");
         assert!(u64::from(slow.buffer_size_kb) * u64::from(slow.multiplier) >= 250_000);
+        let slow_ref = rate_fields(2_000_000, 1_000, "reference");
+        assert!(slow_ref.buffer_size_kb > slow.buffer_size_kb);
     }
 
     #[test]
@@ -589,7 +618,7 @@ mod tests {
     #[test]
     fn video_param_is_low_latency_cbr_with_per_frame_keyframes() {
         let coded = coded_config(&stream(1, false, false, 0)).unwrap();
-        let p = video_param(&coded, 20_000).unwrap();
+        let p = video_param(&coded, 20_000, "balanced").unwrap();
         // Read the active union member; `video_param` just wrote it.
         // SAFETY: the union was initialized with `mfx` above.
         let mfx = unsafe { p.__bindgen_anon_1.mfx };
@@ -619,7 +648,7 @@ mod tests {
         let mut coded = stream(1, true, false, 0);
         coded.references = 2;
         coded.rate_millihz = 59_940;
-        let mut param = video_param(&coded, 90_000).unwrap();
+        let mut param = video_param(&coded, 90_000, "balanced").unwrap();
         // SAFETY: video_param wrote the active encoding variant and CBR fields.
         unsafe {
             let mfx = &mut param.__bindgen_anon_1.mfx;
@@ -632,10 +661,13 @@ mod tests {
             enc.__bindgen_anon_2.TargetKbps = 30_000;
             enc.__bindgen_anon_3.MaxKbps = 30_000;
         }
-        assert_eq!(validate_param(&param, &coded, 90_000).unwrap(), 90_000);
+        assert_eq!(
+            validate_param(&param, &coded, 90_000, "balanced").unwrap(),
+            90_000
+        );
         let mut bad = param;
         bad.__bindgen_anon_1.mfx.FrameInfo.FrameRateExtD = 1_000;
-        assert!(validate_param(&bad, &coded, 90_000).is_err());
+        assert!(validate_param(&bad, &coded, 90_000, "balanced").is_err());
         bad = param;
         bad.__bindgen_anon_1
             .mfx
@@ -643,10 +675,10 @@ mod tests {
             .__bindgen_anon_1
             .__bindgen_anon_3
             .MaxKbps = 30_001;
-        assert!(validate_param(&bad, &coded, 90_000).is_err());
+        assert!(validate_param(&bad, &coded, 90_000, "balanced").is_err());
         bad = param;
         bad.AsyncDepth = 2;
-        assert!(validate_param(&bad, &coded, 90_000).is_err());
+        assert!(validate_param(&bad, &coded, 90_000, "balanced").is_err());
     }
 
     #[test]
@@ -654,8 +686,9 @@ mod tests {
         let coded = coded_config(&stream(2, true, false, 0)).unwrap();
         let mut ext = ExtBuffers::new(&coded);
         let (ptrs, count) = ext.pointers(coded.codec, true, false);
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
         assert!(ptrs[..count as usize].iter().all(|p| !p.is_null()));
+        assert_eq!(ext.pointers(coded.codec, false, false).1, 1);
         assert_eq!(ext.signal.ColourDescriptionPresent, 1);
         assert_eq!(ext.signal.ColourPrimaries, 9);
         assert_eq!(ext.signal.TransferCharacteristics, 16);

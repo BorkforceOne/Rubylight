@@ -446,6 +446,7 @@ fn block_pool_trims_oversized_gf16_burst_blocks_and_clears_on_finish() {
     // Slot::finish drops all recycled blocks immediately on stream teardown.
     let slot = Slot {
         state: Mutex::new(state),
+        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),

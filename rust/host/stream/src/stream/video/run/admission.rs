@@ -104,12 +104,11 @@ pub(super) fn check_admission(
         .is_none_or(|previous| !std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
     let pace_candidate =
         arrival_pacing && fresh && !rebuild_encoder && !s.idr.load(Ordering::Acquire);
-    // Read out first: the guard must not live through the wait
-    // below, or it blocks `request_invalidation` on the control
-    // thread.
-    let invalidation_clear = !pace_candidate || s.invalidation.lock().unwrap().is_none();
+    // Check the atomic mirror so clean steady-state frames skip the mutex.
+    let invalidation_clear = !pace_candidate || !s.invalidation_pending.load(Ordering::Acquire);
     let interval = pacing.picture_interval;
     let pace = if !pace_candidate || !invalidation_clear {
+        pacer.cancel_hybrid_claim();
         Pace::Claim
     } else if !desktop_updated
         && !s.config.vrr_low_latency
@@ -195,13 +194,14 @@ pub(super) fn check_admission(
         || s.idr.load(Ordering::Acquire)
         || s.dvr.keyframe_pending()
         || s.client_cursor.needs_frame()
-        || s.invalidation.lock().unwrap().is_some();
+        || s.invalidation_pending.load(Ordering::Acquire);
     // A still resend spends a claim's credit, so under arrival
     // pacing it waits as a claim would: on its slot grid a late
     // resend and an on-time one came closer than the spacing.
+    let now = Instant::now();
     let reencode_at = if !recovering {
         if arrival_pacing {
-            pacer.resend_at(repeat_due, Instant::now())
+            pacer.resend_at(repeat_due, now)
         } else {
             repeat_due
         }
@@ -214,11 +214,11 @@ pub(super) fn check_admission(
             repeat_due,
         )
     } else {
-        Instant::now()
+        now
     };
     let timed_repeat = !fresh
         && (s.config.vrr_low_latency || rates.limit_static_rate || arrival_pacing)
-        && Instant::now() < reencode_at;
+        && now < reencode_at;
     let busy_repeat = !fresh
         && !timed_repeat
         && encoder.as_ref().is_some_and(|active| {

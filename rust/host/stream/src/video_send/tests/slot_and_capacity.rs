@@ -692,6 +692,7 @@ fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
     };
     let slot = Arc::new(Slot {
         state: Mutex::new(empty_state()),
+        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),

@@ -482,6 +482,9 @@ impl Route {
                 hooks::mark_audio,
             )?;
             save(directory, &journal)?;
+            if journal.pending() {
+                hooks::mark_audio(true)?;
+            }
             Ok(())
         })();
         if let Err(error) = result {
@@ -638,6 +641,7 @@ fn set_channels_with(
         if let Some(shared) = active.as_mut() {
             shared.channels.insert(route_id, channels);
         }
+        format::align_speakers(policy, sink, &current);
         return Ok(current_channels);
     }
     let mut journal = read_journal(directory)?;

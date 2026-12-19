@@ -165,7 +165,7 @@ impl Session {
         let ten = self.stream.ten_bit();
         let depth = if ten { 10 } else { 8 };
         let chroma = if self.stream.yuv444 { 3 } else { 1 };
-        let metadata = self.stream.hdr && self.api >= ApiVersion(13, 0);
+        let metadata = self.stream.hdr && !self.stream.hlg() && self.api >= ApiVersion(13, 0);
         let cabac = !tuning.cavlc && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_CABAC);
         let slice_mode = self.subframe || tuning.slice_mode(self.stream.slices, self.api, split);
         let slices = if self.subframe {
@@ -173,7 +173,7 @@ impl Session {
         } else {
             self.stream.slices.max(1)
         };
-        if self.stream.hdr && !metadata {
+        if self.stream.hdr && !self.stream.hlg() && !metadata {
             tracing::warn!(
                 "NVENC driver API cannot embed HDR mastering metadata; only control-channel metadata is available. Update the NVIDIA driver if HDR tone mapping is wrong"
             );

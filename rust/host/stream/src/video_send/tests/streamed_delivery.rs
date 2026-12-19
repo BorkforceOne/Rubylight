@@ -707,6 +707,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
             error: Some("transport dead".into()),
             ..empty_state()
         }),
+        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),
@@ -765,6 +766,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
     // 2. Stop signaled while `enqueue` waits on a full `ready` slot aborts block 1.
     let slot_stop = Arc::new(Slot {
         state: Mutex::new(empty_state()),
+        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),

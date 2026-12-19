@@ -53,6 +53,8 @@ pub(super) struct Session {
     raw: mfxSession,
     initialized: bool,
     coded: Negotiated,
+    stream_preset: &'static str,
+    coding3_enabled: bool,
     reset_supported: Option<bool>,
     bitstream: AlignedBuffer,
     bitstream_limit: usize,
@@ -60,6 +62,7 @@ pub(super) struct Session {
     applied_bitrate_kbps: u32,
     bitrate_changed_at: Instant,
     frame_index: u64,
+    last_idr_frame: u64,
     force_idr: bool,
     submission: Box<Submission>,
     in_flight: bool,
@@ -71,7 +74,12 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub(super) fn open(coded: &Negotiated, bitrate_kbps: u32, device: &Device) -> Result<Self> {
+    pub(super) fn open(
+        coded: &Negotiated,
+        bitrate_kbps: u32,
+        device: &Device,
+        stream_preset: &'static str,
+    ) -> Result<Self> {
         let adapter = super::adapter::Adapter::resolve(device)?;
         let candidates = candidate_paths(&adapter)?;
         if candidates.is_empty() {
@@ -81,7 +89,14 @@ impl Session {
         }
         let mut errors = Vec::new();
         for path in candidates {
-            match Self::open_path(&path, coded, bitrate_kbps, device, adapter.index) {
+            match Self::open_path(
+                &path,
+                coded,
+                bitrate_kbps,
+                device,
+                adapter.index,
+                stream_preset,
+            ) {
                 Ok(session) => return Ok(session),
                 Err(error) => {
                     tracing::debug!(
@@ -105,8 +120,10 @@ impl Session {
         bitrate_kbps: u32,
         device: &Device,
         index: u32,
+        stream_preset: &'static str,
     ) -> Result<Self> {
         let mut session = Self::start(Runtime::load(path)?, path, index, coded)?;
+        session.stream_preset = stream_preset;
         session.verify_runtime(device)?;
         session.configure(coded, bitrate_kbps)?;
         tracing::debug!(
@@ -126,6 +143,8 @@ impl Session {
             raw,
             initialized: false,
             coded: coded.clone(),
+            stream_preset: "balanced",
+            coding3_enabled: api_version.0 == 2,
             reset_supported: None,
             bitstream,
             bitstream_limit: MAX_BITSTREAM_BYTES,
@@ -137,6 +156,7 @@ impl Session {
             applied_bitrate_kbps: 0,
             bitrate_changed_at: Instant::now(),
             frame_index: 0,
+            last_idr_frame: 0,
             force_idr: true,
             // SAFETY: both C descriptors consist of plain numeric values, unions
             // and nullable pointers. Reserved fields must start at zero.
@@ -186,26 +206,42 @@ impl Session {
             "AV1 encoding requires Intel VPL 2.x"
         );
         let mut ext = Box::new(ExtBuffers::new(coded));
-        let mut param = config::video_param(coded, bitrate_kbps)?;
-        let coding3 = self.uses_vpl();
-        let (mut ptrs, ext_count) = ext.pointers(coded.codec, coding3, false);
-        param.ExtParam = ptrs.as_mut_ptr();
-        param.NumExtParam = ext_count;
-
-        let mut query_in = param;
-        // Query may both read and update codec-specific options. Keep distinct
-        // buffer lists so a write cannot change a subsequent input read.
         let mut requested = Box::new(ExtBuffers::new(coded));
-        let (mut input_ptrs, _) = requested.pointers(coded.codec, coding3, false);
-        query_in.ExtParam = input_ptrs.as_mut_ptr();
-        let mut query_out = param;
-        // SAFETY: `query_in` and `query_out` are live, initialized mfxVideoParam structures
-        // whose extended buffers and pointer arrays live for the entire call.
-        let status = unsafe { (self.api.encode_query)(self.raw, &mut query_in, &mut query_out) };
-        self.check_status(status, "MFXVideoENCODE_Query")?;
+        let mut param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+        let mut coding3 = self.coding3_enabled;
+        let (mut ptrs, ext_count, mut query_out) = loop {
+            let (mut ptrs, ext_count) = ext.pointers(coded.codec, coding3, false);
+            param.ExtParam = ptrs.as_mut_ptr();
+            param.NumExtParam = ext_count;
+
+            let mut query_in = param;
+            // Query may both read and update codec-specific options. Keep distinct
+            // buffer lists so a write cannot change a subsequent input read.
+            let (mut input_ptrs, _) = requested.pointers(coded.codec, coding3, false);
+            query_in.ExtParam = input_ptrs.as_mut_ptr();
+            let mut query_out = param;
+            // SAFETY: `query_in` and `query_out` are live, initialized mfxVideoParam structures
+            // whose extended buffers and pointer arrays live for the entire call.
+            let status =
+                unsafe { (self.api.encode_query)(self.raw, &mut query_in, &mut query_out) };
+            if coded.codec == 2 && coding3 && coding3_refused(status) {
+                tracing::debug!(
+                    status = %status_name(status),
+                    "Intel Quick Sync AV1 rejected mfxExtCodingOption3; retrying without it"
+                );
+                coding3 = false;
+                self.coding3_enabled = false;
+                *ext = ExtBuffers::new(coded);
+                *requested = ExtBuffers::new(coded);
+                param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+                continue;
+            }
+            self.check_status(status, "MFXVideoENCODE_Query")?;
+            break (ptrs, ext_count, query_out);
+        };
         query_out.ExtParam = ptrs.as_mut_ptr();
         query_out.NumExtParam = ext_count;
-        config::validate_param(&query_out, coded, bitrate_kbps)?;
+        config::validate_param(&query_out, coded, bitrate_kbps, self.stream_preset)?;
 
         let mut request: mfxFrameAllocRequest = unsafe {
             // SAFETY: plain C struct; zeroing initializes reserved fields before QueryIOSurf
@@ -247,7 +283,8 @@ impl Session {
     }
 
     fn accept_parameters(&mut self, applied: mfxVideoParam, bitrate_kbps: u32) -> Result<()> {
-        let target = config::validate_param(&applied, &self.coded, bitrate_kbps)?;
+        let target =
+            config::validate_param(&applied, &self.coded, bitrate_kbps, self.stream_preset)?;
         // SAFETY: GetVideoParam initialized the active `mfx` union member.
         let applied_mfx = unsafe { applied.__bindgen_anon_1.mfx };
         // SAFETY: `applied_mfx` came from GetVideoParam with its encoding union initialized.
@@ -370,7 +407,18 @@ impl Session {
         headroom: usize,
     ) -> Result<RawFrame> {
         self.ready()?;
-        let effective_idr = idr || self.force_idr || self.frame_index == 0;
+        let frame = self.frame_index;
+        let rollover_idr = self.coded.codec == 1
+            && frame.saturating_sub(self.last_idr_frame)
+                >= butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES;
+        if rollover_idr && !idr && !self.force_idr {
+            tracing::info!(
+                frame,
+                last_idr_frame = self.last_idr_frame,
+                "forcing HEVC keyframe rollover before 2^15 picture order count"
+            );
+        }
+        let effective_idr = idr || self.force_idr || frame == 0 || rollover_idr;
         // A successful rate change can normalize the frame-rate fraction.
         // Refresh the descriptor only after the driver released this slot.
         ensure!(
@@ -475,6 +523,9 @@ impl Session {
         };
         self.in_flight = false;
         self.force_idr = false;
+        if idr {
+            self.last_idr_frame = frame;
+        }
         self.frame_index = self.frame_index.saturating_add(1);
         Ok(RawFrame {
             bytes,
@@ -540,8 +591,13 @@ impl Session {
             return self.reopen_encoder(bitrate_kbps);
         }
         let mut ext = Box::new(ExtBuffers::new(&self.coded));
-        let mut param = config::reset_param(&self.base_param, &self.coded, bitrate_kbps)?;
-        let (mut ptrs, count) = ext.pointers(self.coded.codec, self.uses_vpl(), true);
+        let mut param = config::reset_param(
+            &self.base_param,
+            &self.coded,
+            bitrate_kbps,
+            self.stream_preset,
+        )?;
+        let (mut ptrs, count) = ext.pointers(self.coded.codec, self.coding3_enabled, true);
         param.ExtParam = ptrs.as_mut_ptr();
         param.NumExtParam = count;
         // SAFETY: the initialized component has no in-flight work and all
@@ -571,7 +627,7 @@ impl Session {
         if bitrate_kbps == self.applied_bitrate_kbps {
             return true;
         }
-        let rate = config::rate_fields(bitrate_kbps, self.coded.fps_millihz());
+        let rate = config::rate_fields(bitrate_kbps, self.coded.fps_millihz(), self.stream_preset);
         u32::from(rate.target_kbps) * u32::from(rate.multiplier) == self.applied_bitrate_kbps
     }
 
@@ -605,6 +661,16 @@ impl Session {
             "Intel Quick Sync stall snapshot"
         );
     }
+}
+
+fn coding3_refused(status: mfxStatus) -> bool {
+    [
+        mfxStatus_MFX_ERR_UNSUPPORTED,
+        mfxStatus_MFX_ERR_NOT_IMPLEMENTED,
+        mfxStatus_MFX_ERR_INCOMPATIBLE_VIDEO_PARAM,
+        mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM,
+    ]
+    .contains(&status)
 }
 
 fn reset_refused(status: mfxStatus) -> bool {

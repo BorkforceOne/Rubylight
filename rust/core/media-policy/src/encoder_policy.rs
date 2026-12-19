@@ -195,7 +195,14 @@ pub fn amf_ltr_requested(stream: &Negotiated) -> usize {
 /// AMF keeps LTR anchors alongside the rolling short-term reference. The
 /// decoder's negotiated budget includes both; zero means it imposed no limit.
 pub fn amf_ltr_frames(stream: &Negotiated) -> usize {
-    if amf_intra_refresh(stream) {
+    amf_ltr_frames_for(stream, false)
+}
+
+/// Like [`amf_ltr_frames`], also disabling LTR anchors whenever AV1
+/// intra-refresh is explicitly forced on so 4 LTR anchors never run
+/// simultaneously with intra-refresh.
+pub fn amf_ltr_frames_for(stream: &Negotiated, av1_forced_intra_refresh: bool) -> usize {
+    if amf_intra_refresh(stream) || (stream.codec == 2 && av1_forced_intra_refresh) {
         return 0;
     }
     let requested = amf_ltr_requested(stream);
@@ -526,3 +533,27 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod av1_forced_ltr_tests {
+    use super::*;
+
+    #[test]
+    fn forced_av1_intra_refresh_disables_amf_ltr_anchors() {
+        let av1 = Negotiated {
+            codec: 2,
+            intra_refresh: true,
+            references: 0,
+            ..Default::default()
+        };
+        assert_eq!(amf_ltr_frames(&av1), 4);
+        assert_eq!(amf_ltr_frames_for(&av1, false), 4);
+        assert_eq!(amf_ltr_frames_for(&av1, true), 0);
+        let hevc = Negotiated {
+            codec: 1,
+            intra_refresh: false,
+            ..Default::default()
+        };
+        assert_eq!(amf_ltr_frames_for(&hevc, true), 4);
+    }
+}

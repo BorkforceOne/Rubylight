@@ -23,11 +23,14 @@ use butterpollo_media_policy::{
     rtsp::{MAX_BITRATE_KBPS, Negotiated},
 };
 use session::{RawFrame, Session};
-use std::time::Instant;
+use std::{
+    sync::{Arc, Weak},
+    time::Instant,
+};
 use surface::{Shape, SurfaceSlot};
 use windows::{
     Win32::Graphics::{
-        Direct3D11::ID3D11Multithread,
+        Direct3D11::{ID3D11Multithread, ID3D11Texture2D},
         Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010},
     },
     core::Interface,
@@ -38,6 +41,169 @@ use windows::{
 const MAX_SURFACES: usize = 8;
 /// Headroom for static HDR10 SEI/OBU insertion on a keyframe.
 const STATIC_HDR_HEADROOM: usize = 64;
+
+/// Cursor identity for repeat-frame staging reuse. Holds only a weak reference
+/// to the pixel buffer so the cache never retains old cursor shapes.
+struct CachedCursor {
+    pixels: Weak<[u8]>,
+    width: u32,
+    height: u32,
+    logic: bool,
+    position: [i32; 2],
+    sdr_white_nits: u16,
+}
+
+impl CachedCursor {
+    fn from_cursor(cursor: &crate::cursor::Cursor) -> Self {
+        Self {
+            pixels: Arc::downgrade(&cursor.pixels),
+            width: cursor.width,
+            height: cursor.height,
+            logic: cursor.logic,
+            position: cursor.position,
+            sdr_white_nits: crate::cursor::quantize_sdr_white_nits(cursor.sdr_white_nits),
+        }
+    }
+
+    fn matches(&self, cursor: &crate::cursor::Cursor) -> bool {
+        self.matches_parts(
+            &cursor.pixels,
+            cursor.width,
+            cursor.height,
+            cursor.logic,
+            cursor.position,
+            cursor.sdr_white_nits,
+        )
+    }
+
+    fn matches_parts(
+        &self,
+        pixels: &Arc<[u8]>,
+        width: u32,
+        height: u32,
+        logic: bool,
+        position: [i32; 2],
+        sdr_white_nits: Option<f32>,
+    ) -> bool {
+        self.width == width
+            && self.height == height
+            && self.logic == logic
+            && self.position == position
+            && self.sdr_white_nits == crate::cursor::quantize_sdr_white_nits(sdr_white_nits)
+            && self
+                .pixels
+                .upgrade()
+                .is_some_and(|cached| Arc::ptr_eq(&cached, pixels))
+    }
+}
+
+/// Conversion and encoder-surface inputs that determine the contents of the
+/// populated CPU staging surface for static desktop repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RepeatKey {
+    source: (u32, u32, Pixel),
+    acquired: Instant,
+    origin: u64,
+    luminance: [u32; 2],
+    display_in_hdr: Option<bool>,
+    hdr_max_nits: u16,
+    surface_width: u32,
+    surface_height: u32,
+    surface_format: u32,
+    hdr: bool,
+    tone_map: bool,
+}
+
+impl RepeatKey {
+    fn from_frame(
+        image: &GpuImage,
+        luminance: [f32; 2],
+        config: &Negotiated,
+        coded: &Negotiated,
+        surface_format: u32,
+    ) -> Self {
+        let tone_mapped = config.sdr_tone_map && !config.hdr;
+        Self {
+            source: (image.width, image.height, image.pixel),
+            acquired: image.acquired,
+            origin: image.origin,
+            luminance: [luminance[0].to_bits(), luminance[1].to_bits()],
+            display_in_hdr: image.gpu.display_in_hdr(),
+            hdr_max_nits: crate::gpu_color::source_max_nits(tone_mapped, image),
+            surface_width: coded.width,
+            surface_height: coded.height,
+            surface_format,
+            hdr: config.hdr,
+            tone_map: config.sdr_tone_map,
+        }
+    }
+
+    fn matches(&self, cached: &Self, desktop_updated: bool) -> bool {
+        self.source == cached.source
+            && (cached.acquired == self.acquired
+                || (!desktop_updated && cached.origin != 0 && cached.origin == self.origin))
+            && self.luminance == cached.luminance
+            && self.display_in_hdr == cached.display_in_hdr
+            && self.hdr_max_nits == cached.hdr_max_nits
+            && self.surface_width == cached.surface_width
+            && self.surface_height == cached.surface_height
+            && self.surface_format == cached.surface_format
+            && self.hdr == cached.hdr
+            && self.tone_map == cached.tone_map
+    }
+}
+
+/// Last converted and read-back CPU staging slot for unchanged repeat frames.
+/// Holds only weak references to capture and cursor buffers so pool slots are
+/// never pinned.
+struct CachedRepeat {
+    source_texture: Weak<ID3D11Texture2D>,
+    cursor: Option<CachedCursor>,
+    key: RepeatKey,
+    slot_index: usize,
+}
+
+impl CachedRepeat {
+    fn new(image: &GpuImage, key: RepeatKey, slot_index: usize) -> Self {
+        Self {
+            source_texture: Arc::downgrade(&image.texture),
+            cursor: image.cursor.as_ref().map(CachedCursor::from_cursor),
+            key,
+            slot_index,
+        }
+    }
+
+    fn matches(&self, image: &GpuImage, key: &RepeatKey, repeat: bool) -> bool {
+        let same_texture = self
+            .source_texture
+            .upgrade()
+            .is_some_and(|texture| Arc::ptr_eq(&texture, &image.texture));
+        let same_cursor = match (&self.cursor, &image.cursor) {
+            (None, None) => true,
+            (Some(cached), Some(cursor)) => cached.matches(cursor),
+            _ => false,
+        };
+        repeat_entry_matches(
+            repeat,
+            same_texture,
+            &self.key,
+            key,
+            image.desktop_updated,
+            same_cursor,
+        )
+    }
+}
+
+fn repeat_entry_matches(
+    repeat: bool,
+    same_texture: bool,
+    cached: &RepeatKey,
+    next: &RepeatKey,
+    desktop_updated: bool,
+    same_cursor: bool,
+) -> bool {
+    repeat && same_texture && same_cursor && next.matches(cached, desktop_updated)
+}
 
 pub struct Encoder {
     // Declared before the device so Drop closes the oneVPL session while the
@@ -54,6 +220,8 @@ pub struct Encoder {
     source: Option<(u32, u32, Pixel)>,
     luminance: [f32; 2],
     hdr_metadata: Metadata,
+    repeat: bool,
+    repeat_cache: Option<CachedRepeat>,
     /// The couch menu's panel, drawn into GPU frames by the conversion.
     pub(crate) overlay: Option<crate::overlay::Overlay>,
 }
@@ -73,7 +241,10 @@ impl Encoder {
         let coded = config::coded_config(&config)?;
         let shape = Shape::new(&coded)?;
         let bitrate = config.bitrate_kbps.clamp(1, MAX_BITRATE_KBPS);
-        let session = Session::open(&coded, bitrate, &device)?;
+        let stream_preset = butterpollo_media_policy::stream_preset::selected(tuning)
+            .id
+            .as_str();
+        let session = Session::open(&coded, bitrate, &device, stream_preset)?;
         let lock: ID3D11Multithread = device
             .context
             .cast()
@@ -92,6 +263,8 @@ impl Encoder {
             source: None,
             luminance: [100., 1.],
             hdr_metadata,
+            repeat: false,
+            repeat_cache: None,
             overlay: None,
         })
     }
@@ -105,10 +278,19 @@ impl Encoder {
     }
 
     pub fn set_luminance(&mut self, luminance: [f32; 2]) {
+        if [self.luminance[0].to_bits(), self.luminance[1].to_bits()]
+            != [luminance[0].to_bits(), luminance[1].to_bits()]
+        {
+            self.repeat_cache = None;
+        }
         self.luminance = luminance;
         if let Some(converter) = self.converter.as_mut() {
             converter.set_luminance(luminance);
         }
+    }
+
+    pub fn set_repeat(&mut self, repeat: bool) {
+        self.repeat = repeat;
     }
 
     /// Whether `image` lives on the same D3D11 device as this encoder.
@@ -177,6 +359,31 @@ impl Encoder {
 
     fn convert_frame(&mut self, image: &GpuImage) -> Result<usize> {
         let source = (image.width, image.height, image.pixel);
+        let format = if self.coded.ten_bit() {
+            DXGI_FORMAT_P010
+        } else {
+            DXGI_FORMAT_NV12
+        };
+        let key = RepeatKey::from_frame(
+            image,
+            self.luminance,
+            &self.config,
+            &self.coded,
+            format.0 as u32,
+        );
+        if self.overlay.is_none()
+            && self.source == Some(source)
+            && let Some(cached) = &self.repeat_cache
+            && cached.matches(image, &key, self.repeat)
+            && self
+                .surfaces
+                .get(cached.slot_index)
+                .is_some_and(SurfaceSlot::unlocked)
+        {
+            return Ok(cached.slot_index);
+        }
+        // Clear any stale repeat entry before modifying conversion or staging state.
+        self.repeat_cache = None;
         if self.converter.is_none() || self.source != Some(source) {
             let converter = crate::gpu_color::Converter::new(&self.gpu, &self.config, source)?;
             self.converter = Some(converter);
@@ -188,11 +395,6 @@ impl Encoder {
         converter.set_overlay(self.overlay.as_ref());
         let converted = converter.convert(image)?;
         let slot_index = self.acquire_surface()?;
-        let format = if self.coded.ten_bit() {
-            DXGI_FORMAT_P010
-        } else {
-            DXGI_FORMAT_NV12
-        };
         let slot = self
             .surfaces
             .get_mut(slot_index)
@@ -206,6 +408,9 @@ impl Encoder {
             self.shape,
             format,
         )?;
+        if self.overlay.is_none() {
+            self.repeat_cache = Some(CachedRepeat::new(image, key, slot_index));
+        }
         Ok(slot_index)
     }
 
@@ -301,4 +506,175 @@ fn ensure_static_hdr_frame(stream: &Negotiated, metadata: &Metadata, frame: &mut
         &mut frame.bytes,
         metadata,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn sample_key(now: Instant) -> RepeatKey {
+        RepeatKey {
+            source: (1920, 1080, Pixel::RgbaF16),
+            acquired: now,
+            origin: 42,
+            luminance: [100.0f32.to_bits(), 1.0f32.to_bits()],
+            display_in_hdr: Some(true),
+            hdr_max_nits: 1000,
+            surface_width: 1920,
+            surface_height: 1080,
+            surface_format: DXGI_FORMAT_P010.0 as u32,
+            hdr: true,
+            tone_map: false,
+        }
+    }
+
+    #[test]
+    fn repeat_cache_key_matches_only_identical_repeat_inputs() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_millis(16);
+        let base = sample_key(t0);
+
+        // Exact repeat matches.
+        assert!(repeat_entry_matches(true, true, &base, &base, true, true));
+
+        // Cursor-only static-desktop update with unchanged nonzero origin matches.
+        let mut cursor_only = base;
+        cursor_only.acquired = t1;
+        assert!(repeat_entry_matches(
+            true,
+            true,
+            &base,
+            &cursor_only,
+            false,
+            true
+        ));
+
+        // Flags and texture identity must match.
+        assert!(!repeat_entry_matches(false, true, &base, &base, true, true));
+        assert!(!repeat_entry_matches(true, false, &base, &base, true, true));
+        assert!(!repeat_entry_matches(true, true, &base, &base, true, false));
+
+        // Acquired mismatch with desktop_updated or zero/different origin invalidates.
+        assert!(!repeat_entry_matches(
+            true,
+            true,
+            &base,
+            &cursor_only,
+            true,
+            true
+        ));
+        let mut zero_origin = base;
+        zero_origin.origin = 0;
+        let mut zero_origin_later = zero_origin;
+        zero_origin_later.acquired = t1;
+        assert!(!repeat_entry_matches(
+            true,
+            true,
+            &zero_origin,
+            &zero_origin_later,
+            false,
+            true
+        ));
+        let mut different_origin = cursor_only;
+        different_origin.origin = 43;
+        assert!(!repeat_entry_matches(
+            true,
+            true,
+            &base,
+            &different_origin,
+            false,
+            true
+        ));
+
+        // Every remaining RepeatKey field invalidates the cache.
+        let mut changed = base;
+        changed.source = (1280, 720, Pixel::RgbaF16);
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.source = (1920, 1080, Pixel::Bgra8);
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.luminance[0] = 200.0f32.to_bits();
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.luminance[1] = 1.5f32.to_bits();
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.display_in_hdr = Some(false);
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.hdr_max_nits = 600;
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.surface_width = 1280;
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.surface_height = 720;
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.surface_format = DXGI_FORMAT_NV12.0 as u32;
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.hdr = false;
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+
+        changed = base;
+        changed.tone_map = true;
+        assert!(!repeat_entry_matches(
+            true, true, &base, &changed, true, true
+        ));
+    }
+
+    #[test]
+    fn repeat_cache_cursor_invalidates_on_any_cursor_change() {
+        let pixels_a: Arc<[u8]> = vec![1u8; 16 * 16 * 4].into();
+        let pixels_b: Arc<[u8]> = vec![1u8; 16 * 16 * 4].into();
+        let cached = CachedCursor {
+            pixels: Arc::downgrade(&pixels_a),
+            width: 16,
+            height: 16,
+            logic: false,
+            position: [10, 20],
+            sdr_white_nits: crate::cursor::quantize_sdr_white_nits(Some(120.0)),
+        };
+
+        assert!(cached.matches_parts(&pixels_a, 16, 16, false, [10, 20], Some(120.0)));
+        assert!(!cached.matches_parts(&pixels_a, 16, 16, false, [11, 20], Some(120.0)));
+        assert!(!cached.matches_parts(&pixels_a, 16, 16, false, [10, 20], Some(200.0)));
+        assert!(!cached.matches_parts(&pixels_a, 16, 16, false, [10, 20], None));
+        assert!(!cached.matches_parts(&pixels_a, 16, 16, true, [10, 20], Some(120.0)));
+        assert!(!cached.matches_parts(&pixels_a, 32, 16, false, [10, 20], Some(120.0)));
+        assert!(!cached.matches_parts(&pixels_a, 16, 32, false, [10, 20], Some(120.0)));
+        assert!(!cached.matches_parts(&pixels_b, 16, 16, false, [10, 20], Some(120.0)));
+    }
 }

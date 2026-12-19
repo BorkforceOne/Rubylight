@@ -352,6 +352,8 @@ pub struct AppVideo {
         skip_serializing_if = "is_default_nvenc_preset"
     )]
     nvenc_preset: u8,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nvenc_high_refresh: bool,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     nvenc_realtime_hags: bool,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
@@ -410,6 +412,7 @@ impl AppVideo {
         let amd_realtime_gpu_priority =
             parse_bool_setting(config, "amd_realtime_gpu_priority", false)?;
         let nvenc_preset = parse_nvenc_preset(config)?;
+        let nvenc_high_refresh = parse_bool_setting(config, "nvenc_high_refresh", false)?;
         let nvenc_realtime_hags = parse_bool_setting(config, "nvenc_realtime_hags", true)?;
         let hdr_dynamic_metadata = parse_bool_setting(config, "hdr_dynamic_metadata", true)?;
         let sdr_tone_map = parse_bool_setting(config, "hdr_sdr_tone_map", negotiated.sdr_tone_map)?;
@@ -440,6 +443,7 @@ impl AppVideo {
             amd_quality,
             amd_realtime_gpu_priority,
             nvenc_preset,
+            nvenc_high_refresh,
             nvenc_realtime_hags,
             hdr_dynamic_metadata,
         };
@@ -567,6 +571,11 @@ impl AppVideo {
                 .values
                 .insert("nvenc_preset".into(), self.nvenc_preset.to_string());
         }
+        if self.nvenc_high_refresh {
+            config
+                .values
+                .insert("nvenc_high_refresh".into(), "true".into());
+        }
         if !self.nvenc_realtime_hags {
             config
                 .values
@@ -619,6 +628,9 @@ mod tests {
             .values
             .insert("amd_realtime_gpu_priority".into(), "true".into());
         host_config.values.insert("nvenc_preset".into(), "5".into());
+        host_config
+            .values
+            .insert("nvenc_high_refresh".into(), "true".into());
         host_config
             .values
             .insert("nvenc_realtime_hags".into(), "false".into());
@@ -689,6 +701,7 @@ mod tests {
         assert_eq!(expanded_c.get("amd_quality", "speed"), "balanced");
         assert!(expanded_c.boolean("amd_realtime_gpu_priority", false));
         assert_eq!(expanded_c.integer("nvenc_preset", 1), 5);
+        assert!(expanded_c.boolean("nvenc_high_refresh", false));
         assert!(!expanded_c.boolean("nvenc_realtime_hags", true));
         assert!(!expanded_c.hdr_dynamic_metadata());
         assert!(expanded_c.hdr_sdr_tone_map());

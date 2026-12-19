@@ -18,11 +18,14 @@ fn microphone_journal_keeps_playback_restoration_out_of_recording_roles() -> Res
         microphone_pending(directory.path())?.unwrap().before,
         journal.before
     );
-    // A damaged journal must not authorize the older playback snapshot
-    // to overwrite the microphone choices it can no longer read.
+    // A corrupt JSON journal is quarantined to `.json.corrupt` instead of
+    // permanently wedging eCapture recovery.
     std::fs::write(microphone_path(directory.path()), b"{")?;
     assert!(microphone_pending(directory.path()).is_err());
-    assert!(microphone_owns_recording(directory.path()));
+    assert!(!microphone_owns_recording(directory.path()));
+    let mut corrupt = microphone_path(directory.path()).into_os_string();
+    corrupt.push(".corrupt");
+    assert!(std::path::PathBuf::from(corrupt).exists());
     std::fs::write(microphone_path(directory.path()), b"null")?;
     assert!(!microphone_owns_recording(directory.path()));
     Ok(())
@@ -692,5 +695,67 @@ fn apply_virtual_format_save_never_repersists_capture_before_after_microphone_cl
     save_with(&journal_file, &mic_active, dir_flag.path(), &prior)?;
     let saved_via_flag = pending(dir_flag.path()).expect("journal saved");
     assert_eq!(saved_via_flag.capture_before, [None, None, None]);
+    Ok(())
+}
+
+#[test]
+fn channel_mask_reads_extensible_masks_and_falls_back_to_standard_layouts() {
+    assert_eq!(
+        channel_mask(&virtual_format(8, Sample::Float32, false)),
+        Some(0x63f)
+    );
+    assert_eq!(
+        channel_mask(&virtual_format(6, Sample::Float32, true)),
+        Some(0x60f)
+    );
+    assert_eq!(
+        channel_mask(&virtual_format(12, Sample::Float32, false)),
+        Some(0x2d63f)
+    );
+    assert_eq!(
+        channel_mask(&virtual_format(2, Sample::Pcm16, false)),
+        Some(3)
+    );
+    // A mask that does not match the channel count uses the standard layout.
+    assert_eq!(
+        channel_mask(&device_format(8, 48_000, Sample::Float32, 0x3)),
+        Some(0x63f)
+    );
+    assert_eq!(channel_mask(&[0; 4]), None);
+}
+
+#[test]
+fn surround_format_aligns_the_virtual_sinks_speaker_layout_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let policy = FakeFormatPolicy::new(virtual_format(2, Sample::Pcm16, false), 8);
+    let mut journal = Journal::default();
+    // Steam's sink took a 7.1 mix format, but Windows' speaker setup stayed stereo (#299).
+    assert_eq!(
+        apply_virtual_format_with(
+            &policy,
+            "{virtual}",
+            8,
+            16,
+            dir.path(),
+            &mut journal,
+            |_| { Ok(()) }
+        )?,
+        8
+    );
+    assert_eq!(*policy.speaker_writes.borrow(), vec![0x63f]);
+    // Already matching: neither the format nor the speaker layout is written again.
+    align_speakers(&policy, "{virtual}", &policy.format("{virtual}")?);
+    assert_eq!(*policy.speaker_writes.borrow(), vec![0x63f]);
+    // Back to stereo: the layout follows.
+    apply_virtual_format_with(
+        &policy,
+        "{virtual}",
+        2,
+        16,
+        dir.path(),
+        &mut journal,
+        |_| Ok(()),
+    )?;
+    assert_eq!(*policy.speaker_writes.borrow(), vec![0x63f, 3]);
     Ok(())
 }

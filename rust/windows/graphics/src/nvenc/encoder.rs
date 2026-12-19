@@ -299,6 +299,9 @@ impl Encoder {
         let converter = if planned_av1_8_to_10 != actual_av1_8_to_10
             && let Some(compute) = compute
         {
+            // Release the previous converter's D3D12 descriptor heaps and YUV pools
+            // before allocating the rebuilt one so both are never live at once.
+            drop(converter);
             let mut rebuilt = crate::compute::Converter::new(
                 compute,
                 coded.width,
@@ -672,9 +675,21 @@ impl Encoder {
             bail!("NVENC capture device changed; recreate the encoder");
         }
         // Only the D3D12 queue opens NT handles. D3D11 conversion can skip
-        // the texture GetDesc call even when the RTX pool rotates surfaces.
+        // the texture GetDesc call even when the RTX pool rotates surfaces;
+        // static repeats of the exact cached texture also reuse its immutable
+        // shareability flag without calling GetDesc.
         let on_compute = self.compute.is_some();
-        let shareable = on_compute && crate::compute::shareable(&image.texture);
+        let shareable = if on_compute {
+            let cached = (repeat || !image.desktop_updated)
+                .then_some(self.last_converted.as_ref())
+                .flatten()
+                .and_then(|cached| cached.shareable_if_same(image));
+            super::cache::cached_shareable(cached.is_some(), cached.unwrap_or(false), || {
+                crate::compute::shareable(&image.texture)
+            })
+        } else {
+            false
+        };
         let pool_action = self.rtx_pool.evaluate(
             format_444_rtx::PoolSurfaceDesc::from_image(image, shareable),
             on_compute,
@@ -730,13 +745,16 @@ impl Encoder {
             }
         }
         self.session.enforce_pending_bound()?;
+        let conversion = self.session.conversion_config(&self.config);
+        let hdr_max_nits =
+            crate::gpu_color::source_max_nits(conversion.sdr_tone_map && !conversion.hdr, image);
         let focus_active = self.focus.settings.is_some() || self.focus.fixed.is_some();
         let format_changed = pool_action == format_444_rtx::PoolAction::DrainAndRebuildConverter;
         let cached_hit = if (repeat || !image.desktop_updated)
             && !focus_active
             && !format_changed
             && let Some(cached) = &self.last_converted
-            && cached.matches(image, self.luminance, self.overlay.as_ref())
+            && cached.matches(image, self.luminance, self.overlay.as_ref(), hdr_max_nits)
             && !self.session.slot_pending(cached.slot)
             && self.session.slot_has_key(cached.slot, cached.slot_key)
         {
@@ -823,6 +841,8 @@ impl Encoder {
                     image,
                     self.luminance,
                     self.overlay.as_ref(),
+                    hdr_max_nits,
+                    shareable,
                     slot,
                     slot_key,
                     kept,
@@ -881,6 +901,8 @@ impl Encoder {
                 image,
                 self.luminance,
                 self.overlay.as_ref(),
+                hdr_max_nits,
+                shareable,
                 slot,
                 slot_key,
                 kept,

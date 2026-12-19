@@ -31,7 +31,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -507,6 +507,7 @@ impl Sender {
                 wake_idle: false,
                 error: None,
             }),
+            recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
             slabs: SlabPool::default(),
             changed: Condvar::new(),
             ready_changed: Condvar::new(),
@@ -628,7 +629,7 @@ impl Sender {
     }
     pub fn claim_backlog(&self, recovery_lead: Option<Duration>) -> Result<usize> {
         let mut state = self.slot.state.lock().unwrap();
-        state.recovery_lead = recovery_lead;
+        self.slot.set_recovery_lead(&mut state, recovery_lead);
         state.claim_backlog(recovery_lead)
     }
     pub fn wait_for_capacity(
@@ -638,7 +639,7 @@ impl Sender {
         recovery_lead: Option<Duration>,
     ) -> Result<()> {
         let mut state = self.slot.state.lock().unwrap();
-        state.recovery_lead = recovery_lead;
+        self.slot.set_recovery_lead(&mut state, recovery_lead);
         let (state, _) = self
             .slot
             .changed

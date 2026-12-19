@@ -138,12 +138,32 @@ struct Route {
     streams: Vec<Stream>,
     // Empty for ordinary subscriptions, which allow independent windows.
     workspace_sources: Vec<(u64, Weak<AtomicBool>)>,
+    // Only paired viewers may renew these exact pins on their original TLS
+    // connection. Weak references never keep an old capture alive.
+    viewer_sources: Vec<Weak<AtomicBool>>,
 }
 
 impl Route {
     fn invalidate_layout(&mut self) {
         self.streams.clear();
         self.workspace_sources.clear();
+        self.viewer_sources.clear();
+    }
+
+    /// An independent window may have closed after the publisher left.
+    /// A keyframe renewal must include all remaining original pins in
+    /// order, and cannot add or substitute a new source.
+    fn matches_viewer_sources<S: WindowSource>(&self, feeds: &[&mut Feed<S>]) -> bool {
+        self.streams.len() == self.viewer_sources.len()
+            && self
+                .viewer_sources
+                .iter()
+                .filter(|pin| {
+                    pin.upgrade()
+                        .is_some_and(|live| live.load(Ordering::Acquire))
+                })
+                .map(Weak::as_ptr)
+                .eq(feeds.iter().map(|feed| Arc::as_ptr(&feed.surface.active)))
     }
 }
 
@@ -232,12 +252,68 @@ impl Routes {
     }
 }
 
+/// Reusable packet buffers owned by a [`Sender`] so steady-state Workstation
+/// video delivery allocates neither the outer `Vec` nor per-datagram `Vec<u8>`s.
+#[derive(Default)]
+struct PacketPool {
+    /// Finished contiguous frame slice passed to the transport callback.
+    packets: Vec<Vec<u8>>,
+    /// Working single-block buffer filled by `VideoPacketizer::conventional_blocks`.
+    scratch: Vec<Vec<u8>>,
+    /// Returned packet buffers waiting for reuse (popped from the back, O(1)).
+    spare: Vec<Vec<u8>>,
+}
+
+impl PacketPool {
+    /// Seals `payload` into `self.packets`, matching
+    /// `VideoPacketizer::encode(payload, idr, timestamp, 0)` byte-for-byte.
+    fn seal(
+        &mut self,
+        packetizer: &mut VideoPacketizer,
+        payload: &[u8],
+        idr: bool,
+        timestamp: u32,
+    ) -> Result<&[Vec<u8>], Error> {
+        self.reclaim();
+        let (total, mut next) = packetizer
+            .conventional_blocks(payload, idr, false, timestamp, 0)
+            .map_err(|_| Error::Unavailable)?;
+        self.packets.reserve(total);
+        let mut remaining = total;
+        loop {
+            let want = remaining.min(255);
+            while self.scratch.len() < want {
+                let Some(buf) = self.spare.pop() else {
+                    break;
+                };
+                self.scratch.push(buf);
+            }
+            let filled = next(&mut self.scratch).map_err(|_| Error::Unavailable)?;
+            if filled == 0 {
+                break;
+            }
+            remaining = remaining.saturating_sub(filled);
+            self.packets.extend(self.scratch.drain(..filled));
+        }
+        Ok(&self.packets)
+    }
+
+    fn as_slice(&self) -> &[Vec<u8>] {
+        &self.packets
+    }
+
+    fn reclaim(&mut self) {
+        self.spare.append(&mut self.packets);
+    }
+}
+
 /// A packet cursor without independent key material. Resolving a track
 /// requires both the original feed and the current coordinator subscription.
 pub struct Sender {
     receiver: Receiver,
     index: usize,
     packetizer: VideoPacketizer,
+    pool: PacketPool,
 }
 
 impl Sender {
@@ -577,11 +653,20 @@ where
             host.pin_controller(member, id)?;
         }
         check_subscription_route(&host, member.id, request.revision, connection.as_ref())?;
+        let renewing_viewer = member.role == Role::Viewer
+            && host.video.0.get(&member.id).is_some_and(|route| {
+                route.member == *member
+                    && route.connection.as_ref().is_some_and(|pinned| {
+                        pinned.strong_count() > 0
+                            && connection.as_ref().is_some_and(|id| pinned.ptr_eq(id))
+                    })
+                    && route.matches_viewer_sources(feeds)
+            });
         let mut tracks = Vec::with_capacity(feeds.len());
         let mut senders = Vec::with_capacity(feeds.len());
         for (index, (feed, format)) in feeds.iter_mut().zip(&formats).enumerate() {
             let receiver = feed
-                .subscribe(&mut host, member)
+                .subscribe_inner(&mut host, member, renewing_viewer)
                 .map_err(|_| Error::Denied)?;
             tracks.push(format.track(receiver.window_key(), receiver.floor));
             senders.push(Sender {
@@ -596,6 +681,7 @@ where
                     min_fec: 0,
                     key: None,
                 },
+                pool: PacketPool::default(),
             });
         }
         (tracks, senders)
@@ -673,6 +759,14 @@ where
                 connection,
                 revision: request.revision,
                 streams,
+                viewer_sources: if member.role == Role::Viewer {
+                    feeds
+                        .iter()
+                        .map(|feed| Arc::downgrade(&feed.surface.active))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
                 workspace_sources: feeds
                     .iter()
                     .zip(&apps)
@@ -762,7 +856,7 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
         let key = sender.window_key();
         let attachment = sender.receiver.attachment.clone();
         let index = sender.index;
-        let (route_revision, stream_base, stream_key, packets) = {
+        let (route_revision, stream_base, stream_key) = {
             let picture = self.ready.as_ref().ok_or(Error::Stale)?;
             let seq = picture.capture.sequence;
             if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source)
@@ -799,30 +893,38 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
             sender.packetizer.frame = number as u32;
             sender.packetizer.key = Some(*stream_key);
             let sealed = sender
-                .packetizer
-                .encode(&unit.bytes, unit.idr, timestamp, 0);
+                .pool
+                .seal(&mut sender.packetizer, &unit.bytes, unit.idr, timestamp)
+                .map(|_| ());
             sender.packetizer.key.zeroize();
-            let packets = sealed.map_err(|_| Error::Unavailable)?;
-            (route_revision, stream_base, stream_key, packets)
+            if sealed.is_err() {
+                sender.pool.reclaim();
+                return Err(Error::Unavailable);
+            }
+            (route_revision, stream_base, stream_key)
         };
-        self.deliver_unlocked_with(
-            &mut lock,
-            &mut sender.receiver,
-            |host| {
-                let (revision, stream) =
-                    stream_for_route(host, attachment.id, &attachment, index, key)
-                        .map_err(|_| super::stale())?;
-                if revision != route_revision
-                    || stream.track.base != stream_base
-                    || *stream.key != *stream_key
-                {
-                    return Err(super::stale());
-                }
-                Ok(())
-            },
-            |member, _, _| emit(member, key, &packets),
-        )
-        .map_err(|_| Error::Denied)
+        let packets = sender.pool.as_slice();
+        let result = self
+            .deliver_unlocked_with(
+                &mut lock,
+                &mut sender.receiver,
+                |host| {
+                    let (revision, stream) =
+                        stream_for_route(host, attachment.id, &attachment, index, key)
+                            .map_err(|_| super::stale())?;
+                    if revision != route_revision
+                        || stream.track.base != stream_base
+                        || *stream.key != *stream_key
+                    {
+                        return Err(super::stale());
+                    }
+                    Ok(())
+                },
+                |member, _, _| emit(member, key, packets),
+            )
+            .map_err(|_| Error::Denied);
+        sender.pool.reclaim();
+        result
     }
 }
 
@@ -941,5 +1043,66 @@ mod tests {
             assert!(window(&bad).is_err());
         }
         assert!(WindowFormat::from_negotiated(&n, (0, 0), (20, 20), u32::MAX).is_err());
+    }
+
+    #[test]
+    fn packet_pool_reuses_buffers_and_matches_encode_wire_bytes() {
+        let key = [0x42u8; 16];
+        let mut pool = PacketPool::default();
+        let mut pooled_pkt = VideoPacketizer {
+            sequence: 10,
+            iv_counter: 5,
+            frame: 1,
+            packet_size: PACKET_SIZE,
+            fec_percent: 20,
+            min_fec: 2,
+            key: Some(key),
+        };
+        let mut ref_pkt = pooled_pkt.clone();
+
+        // Multi-block payload (> 1 block at PACKET_SIZE) and single-block payload.
+        let big: Vec<u8> = (0..400_000usize).map(|i| (i * 31) as u8).collect();
+        let small: Vec<u8> = (0..4_000usize).map(|i| (i * 17) as u8).collect();
+
+        let expected1 = ref_pkt.encode(&big, true, 1000, 0).unwrap();
+        let actual1 = pool.seal(&mut pooled_pkt, &big, true, 1000).unwrap();
+        assert_eq!(actual1, expected1.as_slice());
+        let outer_ptr = actual1.as_ptr();
+        let inner_ptrs1: Vec<(*const u8, usize)> =
+            actual1.iter().map(|v| (v.as_ptr(), v.capacity())).collect();
+        let outer_cap = pool.packets.capacity();
+        pool.reclaim();
+
+        // Consecutive identical-sized frame must reuse both outer Vec and all inner Vec<u8>s.
+        pooled_pkt.frame = 2;
+        ref_pkt.frame = 2;
+        let expected2 = ref_pkt.encode(&big, false, 2000, 0).unwrap();
+        let actual2 = pool.seal(&mut pooled_pkt, &big, false, 2000).unwrap();
+        assert_eq!(actual2, expected2.as_slice());
+        assert_eq!(actual2.as_ptr(), outer_ptr);
+        let actual_ptrs2: Vec<(*const u8, usize)> =
+            actual2.iter().map(|v| (v.as_ptr(), v.capacity())).collect();
+        assert_eq!(pool.packets.capacity(), outer_cap);
+        assert_eq!(actual_ptrs2.len(), inner_ptrs1.len());
+        let set1: std::collections::BTreeSet<_> = inner_ptrs1.into_iter().collect();
+        for p in actual_ptrs2 {
+            assert!(
+                set1.contains(&p),
+                "expected inner buffer allocation to be reused"
+            );
+        }
+        pool.reclaim();
+
+        // Smaller single-block frame still reuses existing pool allocations with exact wire bytes.
+        pooled_pkt.frame = 3;
+        ref_pkt.frame = 3;
+        let expected3 = ref_pkt.encode(&small, false, 3000, 0).unwrap();
+        let actual3 = pool.seal(&mut pooled_pkt, &small, false, 3000).unwrap();
+        assert_eq!(actual3, expected3.as_slice());
+        assert_eq!(actual3.as_ptr(), outer_ptr);
+        for v in actual3 {
+            assert!(set1.contains(&(v.as_ptr(), v.capacity())));
+        }
+        pool.reclaim();
     }
 }

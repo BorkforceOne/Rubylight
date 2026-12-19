@@ -516,7 +516,11 @@ impl Encoder {
         // A packed 4:4:4 bitstream signals full-range BT.709 SDR: the device
         // unpacks it in its own shader and applies the control channel's
         // copy, so mastering SEI here would contradict the stream's VUI.
-        if !self.config.hdr || self.codec == 0 || self.config.chroma_packing != 0 {
+        if !self.config.hdr
+            || self.config.hlg()
+            || self.codec == 0
+            || self.config.chroma_packing != 0
+        {
             return;
         }
         let (context, component, codec) = (self.context, self.component, self.codec);

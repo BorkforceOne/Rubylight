@@ -658,13 +658,16 @@ impl Encoder {
                 e.property_raw(name, gpu::boolean(full))
             });
             let requested_ltr = butterpollo_media_policy::encoder_policy::amf_ltr_requested(config);
-            let ltr_count = butterpollo_media_policy::encoder_policy::amf_ltr_frames(config);
+            let av1_forced_ir = intra_refresh::av1_forced(config);
+            let ltr_count =
+                butterpollo_media_policy::encoder_policy::amf_ltr_frames_for(config, av1_forced_ir);
             if ltr_count < requested_ltr {
                 tracing::info!(
                     requested_ltr,
                     client_max_reference_frames = config.references,
                     effective_ltr_frames = ltr_count,
                     intra_refresh = config.intra_refresh,
+                    av1_forced_intra_refresh = av1_forced_ir,
                     "AMF LTR anchors limited by decoder reference budget or intra refresh"
                 );
             }

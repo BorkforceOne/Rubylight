@@ -135,6 +135,31 @@ impl Slot {
     /// crosses its recovery lead, not after every batch. Returns whether it
     /// did.
     pub(super) fn recovery_progress(&self, remaining: Option<Duration>) -> bool {
+        let mut last_open = None;
+        self.recovery_progress_locked(remaining, &mut last_open)
+    }
+
+    /// Hot-path variant of [`Self::recovery_progress`] that reads the atomic
+    /// `recovery_lead_nanos` mirror and skips `state.lock()` on every batch
+    /// where the open/closed state matches `last_open`.
+    pub(super) fn recovery_progress_cached(
+        &self,
+        remaining: Option<Duration>,
+        last_open: &mut Option<bool>,
+    ) -> bool {
+        let lead_nanos = self.recovery_lead_nanos.load(Ordering::Acquire);
+        let now_open = slot::lead_open(remaining, lead_nanos);
+        if *last_open == Some(now_open) {
+            return false;
+        }
+        self.recovery_progress_locked(remaining, last_open)
+    }
+
+    fn recovery_progress_locked(
+        &self,
+        remaining: Option<Duration>,
+        last_open: &mut Option<bool>,
+    ) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.transmitting_keyframe {
             let lead = state.recovery_lead;
@@ -143,13 +168,16 @@ impl Slot {
                     .zip(lead)
                     .is_some_and(|(remaining, lead)| remaining <= lead)
             };
-            let crossed = open(state.transmitting_remaining) != open(remaining);
+            let new_open = open(remaining);
+            let crossed = open(state.transmitting_remaining) != new_open;
             state.transmitting_remaining = remaining;
+            *last_open = Some(new_open);
             if crossed {
                 self.changed.notify_all();
             }
             return crossed;
         }
+        *last_open = Some(false);
         false
     }
 }
@@ -237,6 +265,10 @@ struct Sending {
     /// `remaining_wire_bytes` counted the whole frame with its first part.
     frame_wire_known: bool,
     recovery_overlap_safe: bool,
+    /// Last recovery-lead open/closed state observed for this keyframe so
+    /// per-batch progress checks avoid locking `state` when unchanged.
+    /// `None` forces one sync on the first batch of a continued whole frame.
+    recovery_last_open: Option<bool>,
     drops_before: BatchDrops,
     before: WritableWaits,
     pacing_wait: Duration,
@@ -387,6 +419,11 @@ impl Transport<'_> {
             remaining_wire_bytes: 0,
             frame_wire_known: false,
             recovery_overlap_safe: true,
+            recovery_last_open: if frame.continues_whole() {
+                None
+            } else {
+                Some(false)
+            },
             drops_before: self.batch.drops(),
             before: waits,
             pacing_wait: Duration::ZERO,
@@ -739,15 +776,17 @@ impl Transport<'_> {
                         && self.batch.waits.unwrap().count == cur.before.count
                         && finished.saturating_duration_since(send_started)
                             <= network_pacing::SEND_SLACK;
-                    self.shared
-                        .recovery_progress(cur.recovery_overlap_safe.then(|| {
+                    self.shared.recovery_progress_cached(
+                        cur.recovery_overlap_safe.then(|| {
                             recovery::recovery_remaining(
                                 finished,
                                 self.pacer.due(),
                                 cur.remaining_wire_bytes,
                                 bps,
                             )
-                        }));
+                        }),
+                        &mut cur.recovery_last_open,
+                    );
                 }
                 s.stats
                     .packets

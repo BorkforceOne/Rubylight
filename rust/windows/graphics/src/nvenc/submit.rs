@@ -112,10 +112,11 @@ impl Session {
             );
         }
         let metadata = self.encoded_metadata();
+        let metadata_changed = metadata != self.submitted_metadata;
         let rollover_idr = again.is_none()
             && !idr
             && !self.force_idr
-            && metadata == self.submitted_metadata
+            && !metadata_changed
             && self.needs_idr_rollover(frame);
         if rollover_idr {
             tracing::info!(
@@ -123,11 +124,7 @@ impl Session {
                 "forcing HEVC keyframe rollover before 2^15 picture order count"
             );
         }
-        let idr = if again.is_some() {
-            idr || self.force_idr || metadata != self.submitted_metadata
-        } else {
-            self.keyframe(idr)
-        };
+        let idr = idr || self.force_idr || metadata_changed || rollover_idr;
         // The session's picture parameters, zeroed once at open: this resets
         // the fields that change per frame and leaves the rest -- the
         // reserved areas NV_ENC_PIC_PARAMS requires to stay zero included --
@@ -155,7 +152,7 @@ impl Session {
         };
         self.picture.qpDeltaMap = ptr::null_mut();
         self.picture.qpDeltaMapSize = 0;
-        if self.stream.hdr && self.api >= ApiVersion(13, 0) {
+        if self.stream.hdr && !self.stream.hlg() && self.api >= ApiVersion(13, 0) {
             *self.slots[slot].metadata.mastering = *self.metadata.mastering;
             *self.slots[slot].metadata.light = *self.metadata.light;
             let mastering_ptr = if self.slots[slot].metadata.mastering.maxLuma != 0 {

@@ -145,13 +145,21 @@ fn build_polyphase_table(
     table.into_boxed_slice().try_into().unwrap()
 }
 
+const MAX_DRIFT_PPM: f64 = 200.0;
+const DRIFT_KP_PPM_PER_MS: f64 = 2.0;
+const DRIFT_KI_PPM_PER_MS: f64 = 0.2;
+const DRIFT_INTEGRAL_LIMIT_MS: f64 = MAX_DRIFT_PPM / DRIFT_KI_PPM_PER_MS;
+
 pub struct Resampler {
     queue: VecDeque<f32>,
     tail: Vec<f32>,
+    last_discarded: Vec<f32>,
     channels: usize,
     rate: u32,
     output_rate: u32,
     phase: f64,
+    drift_ppm: f64,
+    drift_integral_ms: f64,
     polyphase: Option<Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]>>,
 }
 impl Resampler {
@@ -177,17 +185,65 @@ impl Resampler {
         Ok(Self {
             queue: VecDeque::new(),
             tail: Vec::with_capacity(tail_capacity),
+            last_discarded: Vec::with_capacity(channels),
             channels,
             rate,
             output_rate,
             phase: 0.,
+            drift_ppm: 0.,
+            drift_integral_ms: 0.,
             polyphase,
         })
     }
     pub fn reset(&mut self) {
         self.queue.clear();
         self.tail.clear();
+        self.last_discarded.clear();
         self.phase = 0.;
+        self.drift_ppm = 0.;
+        self.drift_integral_ms = 0.;
+    }
+    /// Current fractional clock-drift trim in parts per million (bounded to ±200 ppm).
+    pub fn drift_ppm(&self) -> f64 {
+        self.drift_ppm
+    }
+    /// Sets the fractional ratio trim in parts per million (clamped to ±200 ppm;
+    /// non-finite values reset to 0). Positive values consume input slightly faster
+    /// to drain excess queue depth smoothly without hard trimming.
+    pub fn set_drift_ppm(&mut self, ppm: f64) {
+        let clamped = if ppm.is_finite() {
+            ppm.clamp(-MAX_DRIFT_PPM, MAX_DRIFT_PPM)
+        } else {
+            0.0
+        };
+        self.drift_ppm = clamped;
+        if clamped != 0.0 {
+            self.ensure_polyphase();
+        }
+    }
+    /// Updates the gentle PI clock-drift trim from the current queue depth relative
+    /// to `target_ms`, keeping the ratio within ±200 ppm with anti-windup clamping.
+    pub fn update_drift(&mut self, target_ms: u32) {
+        let target_frames = (f64::from(self.rate) * f64::from(target_ms) / 1000.0).max(1.0);
+        let error_ms = (self.queued() as f64 - target_frames) * 1000.0 / f64::from(self.rate);
+        let candidate_integral = (self.drift_integral_ms + error_ms)
+            .clamp(-DRIFT_INTEGRAL_LIMIT_MS, DRIFT_INTEGRAL_LIMIT_MS);
+        let raw_ppm = DRIFT_KP_PPM_PER_MS * error_ms + DRIFT_KI_PPM_PER_MS * candidate_integral;
+        // Anti-windup: only integrate while unsaturated or when error unwinds saturation.
+        if raw_ppm.abs() < MAX_DRIFT_PPM || (raw_ppm.signum() != error_ms.signum()) {
+            self.drift_integral_ms = candidate_integral;
+        }
+        let ppm = DRIFT_KP_PPM_PER_MS * error_ms + DRIFT_KI_PPM_PER_MS * self.drift_integral_ms;
+        self.set_drift_ppm(ppm);
+    }
+    fn ensure_polyphase(&mut self) {
+        if self.polyphase.is_none() {
+            self.polyphase = Some(build_polyphase_table(self.rate, self.output_rate));
+            let needed = POLYPHASE_CENTER_TAP * self.channels;
+            if self.tail.capacity() < needed {
+                self.tail.reserve(needed - self.tail.capacity());
+            }
+        }
     }
     /// Queues one frame, and returns how many frames of the oldest audio the 100 ms cap
     /// discarded to make room.
@@ -232,27 +288,78 @@ impl Resampler {
     fn cap(&mut self) -> usize {
         let limit = (self.rate as usize / 10).max(2) * self.channels;
         if self.queue.len() > limit {
-            let excess = self.queue.len() - limit;
-            self.queue.drain(..excess);
-            // Same 2 ms fade-in as `bound` at the trim boundary, so dropping
-            // the oldest audio here does not click either.
-            self.fade_head();
-            self.tail.clear();
-            self.phase = 0.;
-            return excess / self.channels;
+            let excess_frames = (self.queue.len() - limit) / self.channels;
+            self.trim_front(excess_frames);
+            return excess_frames;
         }
         0
     }
-    /// Fades the first 2 ms of the queue in from zero, over at most half of
-    /// what is queued.
-    fn fade_head(&mut self) {
+    /// Advances the polyphase pre-roll tail by `consumed_frames` from the front of `queue`.
+    fn advance_tail(&mut self, consumed_frames: usize) {
+        if consumed_frames == 0 {
+            return;
+        }
+        let tail_frames = self.tail.len() / self.channels;
+        let keep = POLYPHASE_CENTER_TAP;
+        let available = tail_frames + consumed_frames;
+        let kept = keep.min(available);
+        if kept > consumed_frames {
+            let from_old = kept - consumed_frames;
+            let old_start = (tail_frames - from_old) * self.channels;
+            self.tail.copy_within(old_start.., 0);
+            self.tail.truncate(from_old * self.channels);
+        } else {
+            self.tail.clear();
+        }
+        let from_queue = kept.min(consumed_frames);
+        let queue_start = (consumed_frames - from_queue) * self.channels;
+        let queue_end = consumed_frames * self.channels;
+        let (first, second) = self.queue.as_slices();
+        if queue_start < first.len() {
+            let first_end = queue_end.min(first.len());
+            self.tail.extend_from_slice(&first[queue_start..first_end]);
+        }
+        if queue_end > first.len() {
+            let second_start = queue_start.saturating_sub(first.len());
+            let second_end = queue_end - first.len();
+            self.tail
+                .extend_from_slice(&second[second_start..second_end]);
+        }
+    }
+    /// Drops the oldest `excess_frames`, preserving polyphase `tail`/`phase`
+    /// continuity and crossfading the first 2 ms from the last discarded frame
+    /// instead of dropping to zero silence.
+    fn trim_front(&mut self, excess_frames: usize) {
+        if excess_frames == 0 {
+            return;
+        }
+        let excess = excess_frames * self.channels;
+        let last_start = excess - self.channels;
+        self.last_discarded.clear();
+        for ch in 0..self.channels {
+            self.last_discarded.push(self.queue[last_start + ch]);
+        }
+        if self.polyphase.is_some() {
+            self.advance_tail(excess_frames);
+        }
+        self.queue.drain(..excess);
+        self.crossfade_head();
+    }
+    /// Crossfades the first 2 ms of the queue from `self.last_discarded` over
+    /// at most half of what is queued so hard trims do not dip to silence or click.
+    fn crossfade_head(&mut self) {
+        if self.last_discarded.len() != self.channels {
+            return;
+        }
         let remaining = self.queue.len() / self.channels;
         let fade_frames = ((self.rate as usize) / 500).min(remaining / 2);
         for frame in 0..fade_frames {
             let gain = frame as f32 / fade_frames as f32;
             let base = frame * self.channels;
             for ch in 0..self.channels {
-                self.queue[base + ch] *= gain;
+                let start = self.last_discarded[ch];
+                let dst = self.queue[base + ch];
+                self.queue[base + ch] = start + (dst - start) * gain;
             }
         }
     }
@@ -268,12 +375,7 @@ impl Resampler {
             return 0;
         }
         let excess = queued - frames(target_ms).min(queued);
-        self.queue.drain(..excess * self.channels);
-        // Apply a brief 2 ms fade-in at the trim boundary to avoid an audible click/pop
-        // when discarding buffered audio after a late tick or clock drift.
-        self.fade_head();
-        self.tail.clear();
-        self.phase = 0.;
+        self.trim_front(excess);
         excess
     }
     /// The frames queued and not yet read, at this resampler's input rate.
@@ -291,9 +393,9 @@ impl Resampler {
         if frames == 0 {
             return true;
         }
-        // Matching input/output rate with no fractional phase needs no interpolation:
-        // bulk-copy the ring's contiguous slices instead of draining element by element.
-        if self.rate == self.output_rate && self.phase == 0.0 {
+        // Matching input/output rate with no fractional phase or drift trim needs no
+        // interpolation: bulk-copy the ring's contiguous slices instead of draining element by element.
+        if self.rate == self.output_rate && self.phase == 0.0 && self.drift_ppm == 0.0 {
             let needed = frames * self.channels;
             if self.queue.len() < needed {
                 return false;
@@ -308,7 +410,8 @@ impl Resampler {
             self.queue.drain(..needed);
             return true;
         }
-        let ratio = f64::from(self.rate) / f64::from(self.output_rate);
+        let ratio =
+            (f64::from(self.rate) / f64::from(self.output_rate)) * (1.0 + self.drift_ppm * 1e-6);
         let last = self.phase + (frames - 1) as f64 * ratio;
         let consumed = self.phase + frames as f64 * ratio;
         let max_index = last.floor() as usize + POLYPHASE_HALF;
@@ -363,33 +466,7 @@ impl Resampler {
             }
         }
         let whole = consumed.floor() as usize;
-        if whole > 0 {
-            let keep = POLYPHASE_CENTER_TAP;
-            let available = tail_frames + whole;
-            let kept = keep.min(available);
-            if kept > whole {
-                let from_old = kept - whole;
-                let old_start = (tail_frames - from_old) * self.channels;
-                self.tail.copy_within(old_start.., 0);
-                self.tail.truncate(from_old * self.channels);
-            } else {
-                self.tail.clear();
-            }
-            let from_queue = kept.min(whole);
-            let queue_start = (whole - from_queue) * self.channels;
-            let queue_end = whole * self.channels;
-            let (first, second) = self.queue.as_slices();
-            if queue_start < first.len() {
-                let first_end = queue_end.min(first.len());
-                self.tail.extend_from_slice(&first[queue_start..first_end]);
-            }
-            if queue_end > first.len() {
-                let second_start = queue_start.saturating_sub(first.len());
-                let second_end = queue_end - first.len();
-                self.tail
-                    .extend_from_slice(&second[second_start..second_end]);
-            }
-        }
+        self.advance_tail(whole);
         self.phase = consumed - whole as f64;
         self.queue.drain(..whole * self.channels);
         true
@@ -762,3 +839,113 @@ pub fn mix_is_identity(matrix: &[Vec<f32>]) -> bool {
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod drift_tests {
+    use super::*;
+
+    #[test]
+    fn resampler_drift_ppm_is_clamped_and_pi_loop_converges() {
+        let mut r = Resampler::new(48_000, 2).unwrap();
+        r.set_drift_ppm(5_000.0);
+        assert_eq!(r.drift_ppm(), MAX_DRIFT_PPM);
+        r.set_drift_ppm(-5_000.0);
+        assert_eq!(r.drift_ppm(), -MAX_DRIFT_PPM);
+        r.set_drift_ppm(f64::NAN);
+        assert_eq!(r.drift_ppm(), 0.0);
+        r.reset();
+
+        // Simulate an input clock running +100 ppm fast (48004.8 Hz vs 48000 Hz output)
+        // for 20 seconds in 5 ms (240-frame) ticks; PI trim converges near +100 ppm and
+        // holds queue depth steady around target_ms without ever hitting bound/cap trims.
+        let target_ms = 20;
+        let mut acc = 0.0f64;
+        let mut out = Vec::new();
+        let mut max_queued = 0usize;
+        let mut min_queued = usize::MAX;
+        for _ in 0..target_ms * 48 {
+            r.push(&[0.25, -0.25]);
+        }
+        for tick in 0..4_000 {
+            acc += 240.0 * (1.0 + 100e-6);
+            let push_frames = acc.floor() as usize;
+            acc -= push_frames as f64;
+            for _ in 0..push_frames {
+                assert_eq!(r.push(&[0.25, -0.25]), 0);
+            }
+            if r.read_into(240, &mut out) {
+                assert_eq!(out.len(), 480);
+            }
+            if tick % 20 == 0 {
+                r.update_drift(target_ms);
+            }
+            assert!(r.drift_ppm().abs() <= MAX_DRIFT_PPM);
+            if tick > 1_000 {
+                let q = r.queued();
+                max_queued = max_queued.max(q);
+                min_queued = min_queued.min(q);
+            }
+        }
+        assert!(
+            (min_queued..=max_queued).contains(&((target_ms as usize * 48) - 240))
+                || max_queued < 48 * 35,
+            "queue drifted too far: min={min_queued} max={max_queued}"
+        );
+        assert!(
+            max_queued < 48 * 40 && min_queued > 48 * 5,
+            "PI loop should keep queue bounded near target: min={min_queued} max={max_queued}"
+        );
+        assert!(
+            r.drift_ppm() > 20.0 && r.drift_ppm() <= MAX_DRIFT_PPM,
+            "expected positive drift trim, got {} ppm",
+            r.drift_ppm()
+        );
+    }
+
+    #[test]
+    fn resampler_trim_crossfades_from_last_discarded_frame_and_preserves_phase() {
+        // Constant DC 1.0 must stay at 1.0 across a trim (no dip to zero silence).
+        let mut dc = Resampler::new(48_000, 2).unwrap();
+        for _ in 0..48 * 60 {
+            dc.push(&[1.0, -0.75]);
+        }
+        assert_eq!(dc.bound(40, 20), 48 * 40);
+        let out = dc.read(48 * 20).unwrap();
+        assert!(out.chunks(2).all(|f| (f[0] - 1.0).abs() < 1e-6));
+        assert!(out.chunks(2).all(|f| (f[1] + 0.75).abs() < 1e-6));
+
+        // Non-zero fractional phase and polyphase tail remain preserved across a trim,
+        // and the crossfade bridges smoothly from the last discarded frame with no click.
+        let mut r = Resampler::new(44_100, 2).unwrap();
+        let mut out = Vec::new();
+        for i in 0..4410 {
+            let s = (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 44_100.0).sin() as f32 * 0.8;
+            r.push(&[s, s]);
+        }
+        assert!(r.read_into(240, &mut out));
+        let phase_before = r.phase;
+        assert!(phase_before > 0.0);
+        let dropped = r.bound(60, 30);
+        assert!(dropped > 0);
+        assert_eq!(r.phase, phase_before, "trim must preserve fractional phase");
+        assert_eq!(
+            r.tail.len(),
+            POLYPHASE_CENTER_TAP * 2,
+            "trim must preserve populated polyphase tail"
+        );
+        let last_discarded = r.last_discarded[0];
+        let after = r.read(240).unwrap();
+        // First output sample stays close to the discarded boundary (never dips to 0 unless signal was 0).
+        let max_step = after
+            .chunks(2)
+            .map(|f| f[0])
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_step < 0.25,
+            "trim boundary must stay glitch-free: last_discarded={last_discarded} max_step={max_step}"
+        );
+    }
+}

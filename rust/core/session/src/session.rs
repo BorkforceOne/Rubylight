@@ -202,6 +202,9 @@ pub struct Session<P = (), A = ()> {
     pub source_checked: AtomicBool,
     pub idr: AtomicBool,
     pub invalidation: std::sync::Mutex<Option<(u64, u64)>>,
+    /// Lock-free mirror of `invalidation.is_some()`, set under the mutex when
+    /// pushed and cleared under the mutex when drained.
+    pub invalidation_pending: AtomicBool,
     /// The client's long-term reference confirmations (0x0350) and recent loss; the encode
     /// thread takes them when it plans a repair ([`butterpollo_media_policy::ltr::AckedRefs`]).
     pub ltr_acks: std::sync::Mutex<butterpollo_media_policy::ltr::AckedRefs>,
@@ -459,6 +462,7 @@ impl<P, A> Session<P, A> {
             source_checked: AtomicBool::new(false),
             idr: AtomicBool::new(true),
             invalidation: Default::default(),
+            invalidation_pending: AtomicBool::new(false),
             ltr_acks: Default::default(),
             recovery_wake: Default::default(),
             bitrate: AtomicU32::new(bitrate),

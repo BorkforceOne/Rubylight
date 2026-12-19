@@ -132,25 +132,39 @@ impl WireBudget {
             (payload + header).div_ceil(slice)
         };
         let packetizer = self.packetizer(fec);
+        let wire_packet = self.packet_size
+            + 16
+            + if self.encrypted { 32 } else { 0 }
+            + crate::network_pacing::overhead(true);
+        let secs = period.as_secs_f64().max(1e-6);
+        let max_packets = highest(4 * 255, &|p| {
+            (p as f64 * wire_packet as f64 * 8. / secs).ceil() as u64 <= video
+        }) as usize;
         while upper > 0 {
             let data = shards(upper);
             if data > 4 * 255 || fits(upper) {
                 return upper;
             }
             // All kbps in one shard bucket have the exact same wire cost.
-            // Find the highest affordable bucket, then invert only the
-            // monotone payload size. Recheck in case one kbps skips a bucket.
-            let Some(limit) = (1..data).rev().find(|&n| {
-                crate::network_pacing::video_frame_wire_rate_bps_for_header(
-                    &packetizer,
-                    (n * slice).saturating_sub(header).max(1),
-                    period,
-                    true,
-                    false,
-                    0,
-                    header,
-                ) <= video
-            }) else {
+            // Find the highest affordable bucket via segment binary search,
+            // then invert only the monotone payload size. Recheck in case one
+            // kbps skips a bucket.
+            let limit = if header < slice {
+                highest_gf8_data_shards(data - 1, fec, self.min_fec, max_packets)
+            } else {
+                (1..data).rev().find(|&n| {
+                    crate::network_pacing::video_frame_wire_rate_bps_for_header(
+                        &packetizer,
+                        (n * slice).saturating_sub(header).max(1),
+                        period,
+                        true,
+                        false,
+                        0,
+                        header,
+                    ) <= video
+                })
+            };
+            let Some(limit) = limit else {
                 break;
             };
             upper = highest(upper - 1, &|kbps| shards(kbps) <= limit);
@@ -257,5 +271,137 @@ impl BitrateBounds {
     }
 }
 
+/// Total GF(2^8) wire packets for `n` data shards under a fixed `(blocks, pct)` layout.
+fn gf8_layout_packets(n: usize, blocks: usize, pct: usize, min_fec: usize) -> usize {
+    let aligned = n.div_ceil(blocks);
+    let mut sum = 0;
+    for block in 0..blocks {
+        let d = n.saturating_sub(block * aligned).min(aligned);
+        if d > 0 {
+            sum += d + crate::pyrowave::fec_parameters(d, pct, min_fec).0;
+        }
+    }
+    sum
+}
+
+/// Exact highest data-shard count in `1..=max_data` whose GF(2^8) wire packet
+/// count does not exceed `max_packets`. Partitions `1..=max_data` from high to
+/// low into constant-`(blocks, pct)` segments and binary-searches each residue
+/// class `m = blocks * pb - r` (strictly increasing in `pb` once every block
+/// is above `min_fec`'s threshold).
+fn highest_gf8_data_shards(
+    max_data: usize,
+    fec: usize,
+    min_fec: usize,
+    max_packets: usize,
+) -> Option<usize> {
+    if max_data == 0 || max_packets == 0 {
+        return None;
+    }
+    let mut hi = max_data.min(max_packets);
+    while hi > 0 {
+        let (blocks, pct) = crate::packet::conventional_fec(hi, fec, min_fec);
+        // Binary search the lowest shard count sharing this exact `(blocks, pct)`.
+        let mut lo = 1usize;
+        let mut rhi = hi;
+        while lo < rhi {
+            let mid = lo + (rhi - lo) / 2;
+            if crate::packet::conventional_fec(mid, fec, min_fec) == (blocks, pct) {
+                rhi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        let seg_lo = lo;
+        if pct == 0 {
+            // Zero parity: total packets == data shards, so the top of this
+            // segment is immediately the highest affordable shard count.
+            return Some(hi);
+        }
+        if seg_lo <= max_packets {
+            let min_ok_data = if min_fec == 0 {
+                1
+            } else {
+                (100 * min_fec.saturating_sub(1)) / pct + 1
+            };
+            let mut best = 0usize;
+            for r in 0..blocks {
+                let pb_lo = (seg_lo + r).div_ceil(blocks).max(1);
+                let pb_hi = (hi + r) / blocks;
+                if pb_lo > pb_hi {
+                    continue;
+                }
+                let mono_lo = pb_lo.max(min_ok_data.saturating_add(r));
+                if mono_lo <= pb_hi {
+                    // For `pb >= min_ok_data + r`, every block is >= min_ok_data so
+                    // `gf8_layout_packets(blocks * pb - r, ...)` is strictly increasing.
+                    let first = blocks * mono_lo - r;
+                    if gf8_layout_packets(first, blocks, pct, min_fec) <= max_packets {
+                        let mut b_lo = mono_lo;
+                        let mut b_hi = pb_hi;
+                        while b_lo < b_hi {
+                            let mid = b_lo + (b_hi - b_lo).div_ceil(2);
+                            if gf8_layout_packets(blocks * mid - r, blocks, pct, min_fec)
+                                <= max_packets
+                            {
+                                b_lo = mid;
+                            } else {
+                                b_hi = mid - 1;
+                            }
+                        }
+                        best = best.max(blocks * b_lo - r);
+                    }
+                }
+                // Check the small prefix where `minimum_parity` can round down
+                // as `data` increases.
+                let prefix_hi = pb_hi.min(mono_lo.saturating_sub(1));
+                for pb in (pb_lo..=prefix_hi).rev() {
+                    let m = blocks * pb - r;
+                    if m <= best {
+                        break;
+                    }
+                    if gf8_layout_packets(m, blocks, pct, min_fec) <= max_packets {
+                        best = m;
+                        break;
+                    }
+                }
+            }
+            if best > 0 {
+                return Some(best);
+            }
+        }
+        hi = seg_lo - 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod gf8_search_tests {
+    use super::*;
+
+    #[test]
+    fn highest_gf8_data_shards_matches_linear_scan_exhaustively() {
+        for fec in [1, 5, 10, 15, 20, 25, 33, 50, 75, 90, 99, 100] {
+            for min_fec in [0, 1, 2, 4, 10, 20] {
+                let mut packets = [0usize; 4 * 255 + 1];
+                for (n, slot) in packets.iter_mut().enumerate().skip(1) {
+                    let (blocks, pct) = crate::packet::conventional_fec(n, fec, min_fec);
+                    *slot = gf8_layout_packets(n, blocks, pct, min_fec);
+                }
+                for max_data in [1, 17, 64, 255, 512, 1020] {
+                    for budget in [0, 1, 5, 12, 30, 71, 72, 200, 255, 500, 796, 1020] {
+                        let expected = (1..=max_data).rev().find(|&n| packets[n] <= budget);
+                        let actual = highest_gf8_data_shards(max_data, fec, min_fec, budget);
+                        assert_eq!(
+                            actual, expected,
+                            "fec={fec} min_fec={min_fec} max_data={max_data} budget={budget}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

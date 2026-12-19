@@ -308,8 +308,26 @@ impl State {
     }
 }
 
+pub(super) const NO_RECOVERY_LEAD: u64 = u64::MAX;
+
+pub(super) fn encode_recovery_lead(lead: Option<Duration>) -> u64 {
+    match lead {
+        Some(duration) => duration.as_nanos().min(u128::from(u64::MAX - 1)) as u64,
+        None => NO_RECOVERY_LEAD,
+    }
+}
+
+pub(super) fn lead_open(remaining: Option<Duration>, lead_nanos: u64) -> bool {
+    lead_nanos != NO_RECOVERY_LEAD
+        && remaining.is_some_and(|remaining| remaining.as_nanos() <= u128::from(lead_nanos))
+}
+
 pub(super) struct Slot {
     pub(super) state: Mutex<State>,
+    /// Lock-free mirror of `state.recovery_lead` in nanoseconds
+    /// ([`NO_RECOVERY_LEAD`] when unset) so per-batch IDR progress checks skip
+    /// `state.lock()` unless the open/closed state actually changes.
+    pub(super) recovery_lead_nanos: AtomicU64,
     /// Contiguous slabs the packetizer fills again for conventional whole
     /// frames, early blocks and GF(2^16) frames. The pool has its own lock, so
     /// trimming and freeing slabs never runs under the sender `state` mutex.
@@ -363,6 +381,12 @@ impl Drop for FinishOnDrop<'_> {
 }
 
 impl Slot {
+    pub(super) fn set_recovery_lead(&self, state: &mut State, lead: Option<Duration>) {
+        state.recovery_lead = lead;
+        self.recovery_lead_nanos
+            .store(encode_recovery_lead(lead), Ordering::Release);
+    }
+
     /// Takes a contiguous slab from the pool, or an empty one that allocates on use.
     pub(super) fn take_slab(&self) -> PacketSlab {
         self.slabs.take()
