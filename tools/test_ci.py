@@ -184,6 +184,7 @@ class Filters(unittest.TestCase):
 
         detect = next(s for s in changes['steps'] if s.get('id') == 'detect')
         script = detect['run'].split("python3 - <<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+        detect_code = compile(script, '<rust-windows-detect>', 'exec')
         with tempfile.TemporaryDirectory() as td:
             repo = pathlib.Path(td) / 'repo'
             repo.mkdir()
@@ -196,16 +197,28 @@ class Filters(unittest.TestCase):
             main_sha = _git(repo, 'rev-parse', 'HEAD')
             _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
 
-            def run_detect(event_name, pr_base='', push_before=''):
+            def run_detect(event_name, pr_base='', push_before='', via_subprocess=False):
                 out_file.write_text('', encoding='utf-8')
                 env = dict(os.environ, EVENT_NAME=event_name, PR_BASE=pr_base,
                            PUSH_BEFORE=push_before, GITHUB_OUTPUT=str(out_file))
-                res = subprocess.run([sys.executable, '-c', script], cwd=repo,
-                                     env=env, capture_output=True, text=True, check=True)
+                if via_subprocess:
+                    res = subprocess.run([sys.executable, '-c', script], cwd=repo,
+                                         env=env, capture_output=True, text=True, check=True)
+                    stdout = res.stdout
+                else:
+                    buf = io.StringIO()
+                    prev_cwd = pathlib.Path.cwd()
+                    try:
+                        os.chdir(repo)
+                        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(buf):
+                            exec(detect_code, {'__name__': '__main__'})
+                    finally:
+                        os.chdir(prev_cwd)
+                    stdout = buf.getvalue()
                 data = dict(line.split('=', 1) for line in out_file.read_text(encoding='utf-8').splitlines() if '=' in line)
-                return data['package'], res.stdout
+                return data['package'], stdout
 
-            # Code-only PR skips windows.
+            # Code-only PR skips windows (run one case via subprocess to verify script startup too).
             _git(repo, 'checkout', '-q', '-b', 'wip/code')
             for rel in ('rust/core/session/src/lib.rs', 'rust/host/src/app.rs',
                         'rust/web/src/App.tsx', 'client/protocol/core/src/lib.rs'):
@@ -215,7 +228,7 @@ class Filters(unittest.TestCase):
             _git(repo, 'add', '-A')
             _git(repo, 'commit', '-q', '-m', 'code only')
             code_sha = _git(repo, 'rev-parse', 'HEAD')
-            self.assertEqual(run_detect('pull_request', pr_base=main_sha)[0], 'false')
+            self.assertEqual(run_detect('pull_request', pr_base=main_sha, via_subprocess=True)[0], 'false')
             self.assertEqual(run_detect('push', push_before=main_sha)[0], 'false')
             # Brand-new wip branch (all-zero before SHA) falls back to origin/main merge-base.
             self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'false')
@@ -881,7 +894,7 @@ class NightjarAutomationScripts(unittest.TestCase):
         srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
         env = dict(os.environ, GITHUB_API_URL=f'http://127.0.0.1:{srv.server_address[1]}',
                    GITHUB_REPOSITORY='o/r', GITHUB_TOKEN='tok')
         res = subprocess.run(['node', str(ci.ROOT / 'client/.github/scripts/rc.mjs'), 'prune'],
@@ -931,7 +944,7 @@ class NightjarAutomationScripts(unittest.TestCase):
         srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
 
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)

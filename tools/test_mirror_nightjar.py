@@ -2,6 +2,7 @@
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -41,14 +42,33 @@ class Repo:
 
 
 class MirrorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_tmp = tempfile.TemporaryDirectory()
+        nj = Repo(os.path.join(cls._template_tmp.name, 'nj'))
+        nj.commit('app/a.txt', '1', 'nj one')
+        nj.commit('app/b.txt', '2', 'nj two')
+        mono = Repo(os.path.join(cls._template_tmp.name, 'mono'))
+        mono.commit('rust/r.txt', 'r', 'host one')
+        mono.git('subtree', 'add', '-q', '--prefix', 'client', nj.path, 'main')
+        cls._template_n = max(nj.n, mono.n)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._template_tmp.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.nj = Repo(os.path.join(self.tmp.name, 'nj'))
-        self.nj.commit('app/a.txt', '1', 'nj one')
-        self.nj.commit('app/b.txt', '2', 'nj two')
-        self.mono = Repo(os.path.join(self.tmp.name, 'mono'))
-        self.mono.commit('rust/r.txt', 'r', 'host one')
-        self.mono.git('subtree', 'add', '-q', '--prefix', 'client', self.nj.path, 'main')
+        shutil.copytree(os.path.join(self._template_tmp.name, 'nj'), os.path.join(self.tmp.name, 'nj'))
+        shutil.copytree(os.path.join(self._template_tmp.name, 'mono'), os.path.join(self.tmp.name, 'mono'))
+        self.nj = Repo.__new__(Repo)
+        self.nj.path = os.path.join(self.tmp.name, 'nj')
+        self.nj.n = self._template_n
+        self.mono = Repo.__new__(Repo)
+        self.mono.path = os.path.join(self.tmp.name, 'mono')
+        self.mono.n = self._template_n
+        self.nj.git('update-index', '-q', '--refresh')
+        self.mono.git('update-index', '-q', '--refresh')
         self.git = m.Git(self.mono.path)
 
     def tearDown(self):

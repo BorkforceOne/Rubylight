@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
 // Guests of the Stream page (docs/browser-guests.md): the owner's links and the guest page's client.
@@ -115,11 +115,20 @@ class FakeSocket {
   }
 }
 
+const activeStreams = [];
+after(() => {
+  for (const stream of activeStreams) {
+    clearTimeout(stream.joinTimer);
+    clearTimeout(stream.inputTimer);
+  }
+});
+
 function joining(probe = async () => 200) {
   let socket;
   const endings = [];
   const stream = guest.GuestStream.join(TOKEN, 'Sam', {}, () => assert.fail('no stream'), 'wss://pc/guest/signal', (url, protocols) => (socket = new FakeSocket(url, protocols)), probe);
   stream.onended = (why) => endings.push(why);
+  activeStreams.push(stream);
   return { stream, socket, endings };
 }
 

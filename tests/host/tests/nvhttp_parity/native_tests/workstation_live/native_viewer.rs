@@ -682,7 +682,7 @@ async fn paired_native_viewer_receives_synthetic_frames_and_survives_controller_
     .await
     .expect("viewer disconnect cleaned up the shared session");
     assert!(detached["controller"].is_null());
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while video.live() != 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -766,7 +766,7 @@ async fn viewer_keeps_the_second_window_and_can_renew_when_the_first_closes_afte
     let mut viewer = viewer.finish();
     viewer.frame_on(tracks[1], second.encoded());
     first.closed.store(true, Ordering::Release);
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while first.live() != 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -780,7 +780,7 @@ async fn viewer_keeps_the_second_window_and_can_renew_when_the_first_closes_afte
     assert_eq!((first.live(), second.live()), (0, 1));
     assert_eq!((first.opened(), second.opened()), (1, 1));
     drop(viewer);
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while second.live() != 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

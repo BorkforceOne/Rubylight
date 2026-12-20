@@ -219,11 +219,35 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    fn test_host() -> Identity {
+        Identity::from_pem(
+            include_str!("../testdata/test-host.pem").into(),
+            include_str!("../testdata/test-host.key").into(),
+        )
+        .unwrap()
+    }
+
+    fn test_client() -> Identity {
+        Identity::from_pem(
+            include_str!("../testdata/test-client.pem").into(),
+            include_str!("../testdata/test-client.key").into(),
+        )
+        .unwrap()
+    }
+
+    fn test_other() -> Identity {
+        Identity::from_pem(
+            include_str!("../testdata/test-other.pem").into(),
+            include_str!("../testdata/test-other.key").into(),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn real_rsa_certificates_pair_via_spake2_and_reject_wrong_pin_or_mitm() {
-        let host = Identity::generate().unwrap();
-        let client = Identity::generate().unwrap();
-        let mitm = Identity::generate().unwrap();
+        let host = test_host();
+        let client = test_client();
+        let mitm = test_other();
         let cfp = identity_fingerprint(&client);
         let hfp = identity_fingerprint(&host);
         let mitm_fp = identity_fingerprint(&mitm);
@@ -283,8 +307,8 @@ mod tests {
 
     #[test]
     fn host_invite_pin_and_exporter_context_cross_check_with_wire() {
-        let host = Identity::generate().unwrap();
-        let client = Identity::generate().unwrap();
+        let host = test_host();
+        let client = test_client();
         let pin = "0123456789abcdef0123456789ABCDEF";
         let mut sp = HostSpake2Pairing::for_invite(
             "guest-1".into(),

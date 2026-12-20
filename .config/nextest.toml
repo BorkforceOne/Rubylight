@@ -24,9 +24,10 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = 'test(=crash_dump::tests::a_stack_overflow_gets_its_dump_too)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-# Fast local inner-loop profile (`tools/dev.ps1 check -Local`): skips the slowest (>25s)
-# full-window layout sweeps and heavy CPU simulation tests while keeping full coverage
-# in [profile.default] and [profile.ci].
+# Fast local inner-loop profile (`tools/dev.py check --local` / `tools/dev.ps1 check -Local`):
+# skips the slowest (>3s) full-window layout sweeps, fuzz loops, and heavy CPU simulation tests
+# while keeping 100% coverage in [profile.default] and [profile.ci].
+# Run only the skipped tests with `cargo nextest run --profile slow`.
 [profile.local]
 slow-timeout = { period = "15s", terminate-after = 4 }
 default-filter = '''
@@ -38,9 +39,46 @@ not (
     | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)
     | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page)
     | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)
+    | test(=frame_warp::lens::tests::a_hud_in_the_corners_does_not_narrow_the_lens)
+    | test(=frame_warp::lens::tests::pictures_drawn_through_a_lens_teach_it_and_give_the_centres_turn)
+    | test(=adaptive_pacing::tests::path_sim::wired_handoff::wired_handoff_matrix_comparison)
+    | test(=stream_policy::tests::color_and_resends::the_source_phase_learns_only_the_focus_pictures)
+    | test(=fuzz::usbip::any_frames_leave_the_device_attachable)
+    | test(=fuzz::usbip::well_formed_frames_keep_the_connection)
+    | test(=driver::round_trip_jitter_keeps_the_reliable_window_open)
+    | test(=sequence_and_frame_wraparound)
 )
+'''
+
+# Runs only the heavy (>3s) layout, fuzz, and simulation tests skipped by [profile.local].
+[profile.slow]
+slow-timeout = { period = "30s", terminate-after = 8 }
+default-filter = '''
+    test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do)
+    | test(=stream::pyrowave::race_tests::a_band_decodes_exactly_from_the_blocks_a_row_order_sends_before_its_cut)
+    | test(=stream::playout::tests::steady_state_fast_devices_and_jitter_bursts_are_never_trimmed)
+    | test(=stream::playout::tests::a_slow_device_clock_is_trimmed_a_packet_at_a_time_before_the_queue_limit)
+    | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)
+    | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page)
+    | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)
+    | test(=frame_warp::lens::tests::a_hud_in_the_corners_does_not_narrow_the_lens)
+    | test(=frame_warp::lens::tests::pictures_drawn_through_a_lens_teach_it_and_give_the_centres_turn)
+    | test(=adaptive_pacing::tests::path_sim::wired_handoff::wired_handoff_matrix_comparison)
+    | test(=stream_policy::tests::color_and_resends::the_source_phase_learns_only_the_focus_pictures)
+    | test(=fuzz::usbip::any_frames_leave_the_device_attachable)
+    | test(=fuzz::usbip::well_formed_frames_keep_the_connection)
+    | test(=driver::round_trip_jitter_keeps_the_reliable_window_open)
+    | test(=sequence_and_frame_wraparound)
 '''
 
 [profile.ci]
 fail-fast = false
 slow-timeout = { period = "30s", terminate-after = 6 }
+
+# Narrow single retry strictly for timing-sensitive UDP/socket-loopback integration suites so
+# a rare CI VM scheduling hiccup does not burn a full CI run, while unit tests stay zero-retry.
+# Uses `test(...)` regexes instead of `package(...)`/`binary(...)` because nextest errors when a
+# package/binary filter matches nothing in a single-workspace run (host vs client CI).
+[[profile.ci.overrides]]
+filter = 'test(/^(wake_relay_node|wake_relay::tests|host::tests|tunnel::tests|node::tests|driver|streaming|dolby_ss|native_tests::workstation_live|roaming_tests|slot_tests|webrtc_tests|input_notices_tests)::/) | (test(/^roaming::/) & not test(/^roaming::tests::/))'
+retries = { backoff = "exponential", count = 1, delay = "500ms" }

@@ -175,9 +175,12 @@ test('the wake fix applies the listed changes, waits for the host’s result and
   ]);
   let after = null;
   const toastCount = toasts.length;
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (cb, ms, ...args) => realSetTimeout(cb, ms === 2000 ? 0 : ms, ...args);
   try {
     await applyFix(check, (power) => (after = power));
   } finally {
+    globalThis.setTimeout = realSetTimeout;
     restore();
   }
   // Fast Startup stays a choice of its own, in Wake settings.

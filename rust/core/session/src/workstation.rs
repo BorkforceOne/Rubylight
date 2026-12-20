@@ -3155,10 +3155,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rl-ws-viewer-current-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = access::AccessStore::new(&dir);
-        let id = butterpollo_crypto::crypto::Identity::generate().unwrap();
         let viewer_client = crate::state::Client {
             name: "Viewer".into(),
-            cert: id.certificate,
+            cert: crate::test_cert(0),
             uuid: "viewer-device".into(),
             perm: crate::native::VIEW,
             enabled: true,

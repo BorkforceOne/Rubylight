@@ -400,13 +400,13 @@ fn settings_backup_restored_pairings_need_fresh_work_approval_even_for_legacy_gr
         access::{self, AccessStore, Grant, Update},
     };
 
-    let identity = butterpollo_crypto::crypto::Identity::generate().unwrap();
+    let cert = crate::test_cert(0);
     for legacy in [true, false] {
         let host = profile();
         let root = host.path();
         let mut client = Client {
             name: "Phone".into(),
-            cert: identity.certificate.clone(),
+            cert: cert.clone(),
             uuid: "d1".into(),
             perm: PLAY_DEVICE_PERMISSION,
             enabled: true,

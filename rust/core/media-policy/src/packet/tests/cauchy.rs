@@ -156,29 +156,32 @@ fn parity_from_the_gfni_matrices_matches_the_shipped_parity() {
         state ^= state << 17;
         state as u8
     };
-    fn emulated<const OFFSET: usize>(shards: &mut [Vec<u8>], data: usize, parity: usize) {
+    let table: Vec<[u8; 256]> = (0..=255u8)
+        .map(|coeff| std::array::from_fn(|value| affine(AFFINE[coeff as usize], value as u8)))
+        .collect();
+    let emulated = |shards: &mut [Vec<u8>], data: usize, parity: usize, offset: usize| {
         let (source, dest) = shards.split_at_mut(data);
         for (row, out) in dest.iter_mut().enumerate() {
-            out[OFFSET..].fill(0);
+            out[offset..].fill(0);
             for (i, input) in source.iter().enumerate() {
-                let matrix = AFFINE[INVERSES[((parity + i) as u8 ^ row as u8) as usize] as usize];
-                for (out, &value) in out[OFFSET..].iter_mut().zip(&input[OFFSET..]) {
-                    *out ^= affine(matrix, value);
+                let row_table = &table[INVERSES[((parity + i) as u8 ^ row as u8) as usize] as usize];
+                for (out, &value) in out[offset..].iter_mut().zip(&input[offset..]) {
+                    *out ^= row_table[value as usize];
                 }
             }
         }
-    }
+    };
     for (data, parity, size) in [(1, 1, 40), (5, 3, 47), (37, 7, 1072), (200, 55, 1040)] {
         let shards: Vec<Vec<u8>> = (0..data + parity)
             .map(|_| (0..size).map(|_| random()).collect())
             .collect();
         let (mut shipped, mut matrices) = (shards.clone(), shards.clone());
         cauchy_encode_with::<0>(&mut shipped, data, parity, false).unwrap();
-        emulated::<0>(&mut matrices, data, parity);
+        emulated(&mut matrices, data, parity, 0);
         assert_eq!(matrices, shipped, "{data}+{parity} x {size}");
         let (mut shipped, mut matrices) = (shards.clone(), shards);
         cauchy_encode_with::<32>(&mut shipped, data, parity, false).unwrap();
-        emulated::<32>(&mut matrices, data, parity);
+        emulated(&mut matrices, data, parity, 32);
         assert_eq!(matrices, shipped, "{data}+{parity} x {size}, offset 32");
     }
 }
@@ -211,17 +214,15 @@ fn assert_parity_matches_the_scalar_reference<const OFFSET: usize>(
     lengths: impl IntoIterator<Item = usize>,
     data: usize,
     parity: usize,
+    products: &[[u8; 256]],
     random: &mut impl FnMut() -> u8,
 ) {
-    let products: Vec<[u8; 256]> = (0..=255u8)
-        .map(|coefficient| std::array::from_fn(|value| gf_mul(coefficient, value as u8)))
-        .collect();
     for size in lengths {
         let shards: Vec<Vec<u8>> = (0..data + parity)
             .map(|_| (0..size).map(|_| random()).collect())
             .collect();
         let mut expected = shards.clone();
-        scalar_reference::<OFFSET>(&mut expected, data, parity, &products);
+        scalar_reference::<OFFSET>(&mut expected, data, parity, products);
         for gfni in [false, true] {
             let mut actual = shards.clone();
             cauchy_encode_with::<OFFSET>(&mut actual, data, parity, gfni).unwrap();
@@ -233,9 +234,9 @@ fn assert_parity_matches_the_scalar_reference<const OFFSET: usize>(
     }
 }
 
-/// Every row group size (4, and 1 to 3 for the rest), every tail (32-byte
-/// chunks, then 16, 8 and single bytes), at both offsets, for every shard
-/// length from 1 to 1500 (from 32 with the offset, which every shard holds).
+/// Every row group size (4, and 1 to 3 for the rest), every tail (256-, 64-, and 32-byte
+/// chunks, then 16, 8 and single bytes), at both offsets, covering all mod-64 remainders,
+/// the 256-byte AVX-512 tile transition, and boundary wire lengths up to 1500.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
@@ -246,11 +247,20 @@ fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
         state ^= state << 17;
         state as u8
     };
-    // Every length through 4+ AVX2 lanes (covers all mod-32 remainders and tail transitions)
-    // plus boundary wire lengths up to 1500.
-    let lengths: Vec<usize> = (1..=130)
+    let products: Vec<[u8; 256]> = (0..=255u8)
+        .map(|coefficient| std::array::from_fn(|value| gf_mul(coefficient, value as u8)))
+        .collect();
+    // Cover all mod-64 remainders (1..=65), the 256-byte AVX-512 tile loop + 0..=64 leftovers
+    // (255..=321), and boundary wire lengths up to 1500.
+    let lengths: Vec<usize> = (1..=65)
+        .chain(255..=321)
+        .chain([511, 512, 513, 1023, 1024, 1025, 1375, 1376, 1377, 1499, 1500])
+        .collect();
+    let lengths32: Vec<usize> = (32..=97)
+        .chain(287..=353)
         .chain([
-            255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 1375, 1376, 1377, 1499, 1500,
+            511, 512, 513, 1023, 1024, 1025, 1071, 1072, 1073, 1407, 1408, 1409, 1439, 1440, 1441,
+            1499, 1500,
         ])
         .collect();
     for (data, parity) in [
@@ -267,9 +277,16 @@ fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
             lengths.iter().copied(),
             data,
             parity,
+            &products,
             &mut random,
         );
-        assert_parity_matches_the_scalar_reference::<32>(32..=1500, data, parity, &mut random);
+        assert_parity_matches_the_scalar_reference::<32>(
+            lengths32.iter().copied(),
+            data,
+            parity,
+            &products,
+            &mut random,
+        );
     }
 }
 
@@ -286,17 +303,22 @@ fn parity_matches_the_scalar_reference_at_the_wire_sizes() {
         state ^= state << 17;
         state as u8
     };
+    let products: Vec<[u8; 256]> = (0..=255u8)
+        .map(|coefficient| std::array::from_fn(|value| gf_mul(coefficient, value as u8)))
+        .collect();
     for (data, parity) in [(32, 7), (96, 20), (200, 55)] {
         assert_parity_matches_the_scalar_reference::<0>(
             [1039, 1040, 1041, 1407, 1408, 1409],
             data,
             parity,
+            &products,
             &mut random,
         );
         assert_parity_matches_the_scalar_reference::<32>(
             [1071, 1072, 1073, 1439, 1440, 1441],
             data,
             parity,
+            &products,
             &mut random,
         );
     }

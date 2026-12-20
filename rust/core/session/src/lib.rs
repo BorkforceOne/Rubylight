@@ -69,3 +69,23 @@ pub mod wake;
 pub mod webhook;
 pub mod webrtc;
 pub mod workstation;
+
+#[cfg(test)]
+pub(crate) fn test_cert(index: usize) -> String {
+    const CERTS: [&str; 4] = [
+        include_str!("../../crypto/testdata/test-client.pem"),
+        include_str!("../../crypto/testdata/test-other.pem"),
+        include_str!("../../crypto/testdata/test-host.pem"),
+        include_str!("../../crypto/testdata/moonlight-tv-client.pem"),
+    ];
+    CERTS[index % CERTS.len()].to_owned()
+}
+
+#[cfg(test)]
+pub(crate) fn test_identity() -> butterpollo_crypto::crypto::Identity {
+    butterpollo_crypto::crypto::Identity::from_pem(
+        include_str!("../../crypto/testdata/test-client.pem").to_owned(),
+        include_str!("../../crypto/testdata/test-client.key").to_owned(),
+    )
+    .unwrap()
+}

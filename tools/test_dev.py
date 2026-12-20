@@ -1,4 +1,4 @@
-import contextlib, io, json, os, pathlib, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, functools, io, json, os, pathlib, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -1418,6 +1418,24 @@ class HandRunCargo(unittest.TestCase):
         self.assertFalse(client_env_mock.call_args.kwargs['incremental'])
 
     def test_local_mode_narrows_python_tests_while_plumbing_and_ci_run_full_suites(self):
+        real_reverse = dev._python_reverse_imports
+        reverse_cache = {}
+        root_resolved = ROOT.resolve()
+
+        def cached_reverse(suite_path):
+            key = pathlib.Path(suite_path).resolve()
+            if key.parent == root_resolved:
+                if key not in reverse_cache:
+                    reverse_cache[key] = real_reverse(suite_path)
+                return reverse_cache[key]
+            return real_reverse(suite_path)
+
+        cached_workspace = functools.lru_cache(maxsize=None)(dev.workspace)
+        with mock.patch.object(dev, '_python_reverse_imports', side_effect=cached_reverse), \
+                mock.patch.object(dev, 'workspace', cached_workspace):
+            self._check_local_mode_narrowing()
+
+    def _check_local_mode_narrowing(self):
         # Single-module edits under tools/ narrow tools-py in --local mode.
         i18n_local, _ = dev.plan(['tools/i18n.py'], ROOT, local=True, platform='linux')
         tools_check = next(c for c in i18n_local if c.name == 'tools-py')
@@ -1566,6 +1584,11 @@ class HandRunCargo(unittest.TestCase):
 
 class LinuxTier0(unittest.TestCase):
     def test_workstation_loopback_is_portable_without_building_other_probes(self):
+        cached_workspace = functools.lru_cache(maxsize=None)(dev.workspace)
+        with mock.patch.object(dev, 'workspace', cached_workspace):
+            self._check_workstation_loopback()
+
+    def _check_workstation_loopback(self):
         for path in ('rust/probes/src/workstation/action_watch.rs',
                      'rust/probes/src/workstation/connect.rs',
                      'rust/probes/src/workstation/link.rs',

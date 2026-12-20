@@ -997,10 +997,13 @@ mod tests {
     use std::sync::Arc;
 
     fn client(uuid: &str, name: &str) -> Client {
-        let identity = crypto::Identity::generate().unwrap();
+        let cert = match uuid {
+            "peer-uuid" => crate::test_cert(1),
+            _ => crate::test_cert(0),
+        };
         Client {
             name: name.to_owned(),
-            cert: identity.certificate,
+            cert,
             uuid: uuid.to_owned(),
             perm: 0,
             enabled: true,
@@ -1352,7 +1355,7 @@ mod tests {
         let duplicate_same = vec![device.clone(), device.clone()];
         assert!(store.snapshot(&duplicate_same).unwrap().devices.is_empty());
         let mut same_uuid = device.clone();
-        same_uuid.cert = crypto::Identity::generate().unwrap().certificate;
+        same_uuid.cert = crate::test_cert(1);
         assert!(
             store
                 .snapshot(&[device.clone(), same_uuid])
@@ -1554,7 +1557,7 @@ mod tests {
 
         // Changing the certificate keeps the UUID but changes the digest and prunes the old id.
         let mut re_certified = device.clone();
-        re_certified.cert = crypto::Identity::generate().unwrap().certificate;
+        re_certified.cert = crate::test_cert(1);
         store
             .reconcile(std::slice::from_ref(&re_certified))
             .unwrap();

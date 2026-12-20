@@ -2871,9 +2871,7 @@ mod tests {
                     name: "Office".into(),
                     enabled: true,
                     perm: crate::native::VIEW,
-                    cert: butterpollo_crypto::crypto::Identity::generate()
-                        .unwrap()
-                        .certificate,
+                    cert: crate::test_cert(2),
                     extra: Default::default(),
                 },
             };

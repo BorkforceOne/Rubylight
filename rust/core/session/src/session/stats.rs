@@ -408,6 +408,7 @@ mod tests {
                 "stutter_window double-counted pictures: seen={seen}, upper_after={upper_after}"
             );
             max_seen = max_seen.max(seen);
+            std::thread::yield_now();
         }
         writer.join().unwrap();
         let final_pictures = stats.stutter_window().report(period).pictures();

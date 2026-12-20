@@ -162,9 +162,7 @@ mod tests {
     fn paired() -> Client {
         Client {
             uuid: "test-binding-marker".into(),
-            cert: butterpollo_crypto::crypto::Identity::generate()
-                .unwrap()
-                .certificate,
+            cert: crate::test_cert(0),
             name: "Original paired label".into(),
             perm: VIEW,
             enabled: true,

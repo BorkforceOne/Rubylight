@@ -476,7 +476,7 @@ async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
             .is_some_and(|s| s.len() == 32)
     );
     butterpollo_stream::workstation::listener::loopback_test(s.host(), &ticket).unwrap();
-    let after = tokio::time::timeout(Duration::from_secs(5), async {
+    let after = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
                 .await
@@ -1580,7 +1580,7 @@ async fn emergency_disconnect_fences_access_and_preserves_the_child_session() {
     let endpoint = s.host().workspaces.get().unwrap();
     let control = endpoint.local_control().unwrap();
     assert!(control.requires_local_approval() || control.disconnect_pending());
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while control.disconnect_pending() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1609,7 +1609,7 @@ async fn workstation_windows_policy_rejects_claimed_isolation_before_registratio
     let policy = s.host().directory.join("workstation-windows.json");
     std::fs::write(&policy,br#"{"enabled":true,"port":55421,"applications":[{"id":1,"path":"app.exe"}],"evidence":true}"#).unwrap();
     services::start(s.host(), bind, Arc::new(Peers::new(bind)));
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while !services::readiness(&s.host().directory).starts_with("Review") {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

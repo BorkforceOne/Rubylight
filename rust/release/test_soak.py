@@ -358,12 +358,13 @@ class SoakMeasurements(unittest.TestCase):
     def test_windows_detect_a_late_freeze_beyond_the_old_receiver_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / 'frames.csv'
-            with path.open('w', newline='') as stream:
-                writer = csv.writer(stream)
-                writer.writerow(['arrival_ms', 'assembled_us', 'picture_age_ms', 'render_frame', 'frame_type', 'decode_ms'])
-                for i in range(108001):
-                    writer.writerow([i * 1000 / 60, i * 1e6 / 60, 12 if i < 107000 else 200,
-                                     min(i + 1, 107000), 1 if i == 0 else 2, 4])
+            lines = ['arrival_ms,assembled_us,picture_age_ms,render_frame,frame_type,decode_ms\n']
+            for i in range(108001):
+                lines.append(
+                    f'{i * 1000 / 60},{i * 1e6 / 60},{12 if i < 107000 else 200},'
+                    f'{min(i + 1, 107000)},{1 if i == 0 else 2},4\n'
+                )
+            path.write_text(''.join(lines), encoding='utf-8')
             windows = video_windows(path, 60)
             self.assertGreater(windows[-1]['elapsed_seconds'], 1700)
             self.assertLess(windows[-1]['fresh_fps'], 1)

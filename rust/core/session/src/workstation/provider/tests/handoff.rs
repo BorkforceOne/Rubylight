@@ -15,18 +15,16 @@ pub(super) struct Desk {
 impl Desk {
     pub(super) fn new() -> Self {
         let device = Paired::new(true);
-        let peer = |id: &str, name: &str| Client {
+        let peer = |id: &str, name: &str, cert_index: usize| Client {
             uuid: id.into(),
             name: name.into(),
-            cert: butterpollo_crypto::crypto::Identity::generate()
-                .unwrap()
-                .certificate,
+            cert: crate::test_cert(cert_index),
             ..device.client.clone()
         };
         let clients = [
             device.client.clone(),
-            peer("tablet", "Tablet"),
-            peer("guest", "Guest"),
+            peer("tablet", "Tablet", 0),
+            peer("guest", "Guest", 1),
         ];
         let desk = Self { device, clients };
         desk.save(0);

@@ -1,4 +1,4 @@
-import json, pathlib, subprocess, sys, tempfile, unittest
+import io, json, pathlib, subprocess, sys, tempfile, unittest
 from unittest.mock import patch
 from e2e_result import active_clients, completed_motion_log, evaluate, host_frames, not_in_front, strip_behind
 from e2e_result import LAUNCH_CHECKS, PAIRING_CHECKS, WORKSTATION_CHECKS, protocol_passed, release_protocol_passed
@@ -193,23 +193,46 @@ class ReleaseMeasurements(unittest.TestCase):
                     case=name, codec='hevc', mode=f'2560x1440x{fps}', vrr=False, passed=True,
                     skipped=f'the display refreshes at 60 Hz, below the requested {fps} FPS')))
             fast = work / 'e2e-hevc-120'
-            command = [sys.executable, str(pathlib.Path(__file__).with_name('validation.py')), '--version', '7.9.5',
-                       '--package', str(package), '--work', str(work), '--out', str(root / 'VALIDATION.json')]
+            script = pathlib.Path(__file__).with_name('validation.py')
+            base_args = ['--version', '7.9.5', '--package', str(package), '--work', str(work),
+                         '--out', str(root / 'VALIDATION.json')]
+            command = [sys.executable, str(script), *base_args]
+            compiled = compile(script.read_text(encoding='utf-8'), str(script), 'exec')
+
+            def run_validation(extra=()):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                code = 0
+                with patch.object(sys, 'argv', [str(script), *base_args, *extra]), \
+                        patch('sys.stdout', stdout), patch('sys.stderr', stderr):
+                    try:
+                        exec(compiled, {'__name__': '__main__', '__file__': str(script)})
+                    except SystemExit as exc:
+                        if isinstance(exc.code, int):
+                            code = exc.code
+                        elif exc.code is not None:
+                            stderr.write(f'{exc.code}\n')
+                            code = 1
+                    except AssertionError as exc:
+                        stderr.write(f'AssertionError: {exc}\n')
+                        code = 1
+                return subprocess.CompletedProcess(command + list(extra), code, stdout.getvalue(), stderr.getvalue())
+
+            # Exercise one real subprocess invocation plus fast in-process runs for the matrix checks.
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             validation = json.loads((root / 'VALIDATION.json').read_text())['end_to_end']
             self.assertEqual([s['case'] for s in validation['skipped_for_display']], ['hevc-120', 'hevc-144', 'hevc-warp'])
             self.assertNotIn('hevc-120', [s.get('case') for s in validation['streams']])
             fast.rename(work / 'held-120')
-            run = subprocess.run(command, capture_output=True, text=True)
+            run = run_validation()
             self.assertNotEqual(run.returncode, 0)
             self.assertIn('120 FPS', run.stderr)
-            run = subprocess.run(command + ['--skipped', 'hevc-120'], capture_output=True, text=True)
+            run = run_validation(['--skipped', 'hevc-120'])
             self.assertEqual(run.returncode, 0, run.stderr)
             (work / 'held-120').rename(fast)
             warp = work / 'e2e-hevc-warp'
             warp.rename(work / 'held-warp')
-            run = subprocess.run(command, capture_output=True, text=True)
+            run = run_validation()
             self.assertNotEqual(run.returncode, 0)
             self.assertIn('Warp-style', run.stderr)
             (work / 'held-warp').rename(warp)
@@ -221,10 +244,10 @@ class ReleaseMeasurements(unittest.TestCase):
                 case='hevc-recovery', codec='hevc', mode='1920x1080x60', vrr=False, passed=False)))
             recovery = work / 'e2e-hevc-recovery'
             recovery.rename(work / 'held')
-            run = subprocess.run(command, capture_output=True, text=True)
+            run = run_validation()
             self.assertNotEqual(run.returncode, 0)
             self.assertIn('keyframe-request', run.stderr)
-            run = subprocess.run(command + ['--skipped', 'hevc-recovery'], capture_output=True, text=True)
+            run = run_validation(['--skipped', 'hevc-recovery'])
             self.assertEqual(run.returncode, 0, run.stderr)
             for p in stale_failed.iterdir():
                 p.unlink()
@@ -232,10 +255,10 @@ class ReleaseMeasurements(unittest.TestCase):
             (work / 'held').rename(recovery)
             # So is the stream with the strip behind a repainting window.
             behind.rename(work / 'held-behind')
-            run = subprocess.run(command, capture_output=True, text=True)
+            run = run_validation()
             self.assertNotEqual(run.returncode, 0)
             self.assertIn('repainting window', run.stderr)
-            run = subprocess.run(command + ['--skipped', 'hevc-behind'], capture_output=True, text=True)
+            run = run_validation(['--skipped', 'hevc-behind'])
             self.assertEqual(run.returncode, 0, run.stderr)
             (work / 'held-behind').rename(behind)
             for codec in ('pyrowave', 'pyrowave-hdr-444'):
@@ -246,7 +269,7 @@ class ReleaseMeasurements(unittest.TestCase):
                         result = json.loads(original)
                         result['mode'] = mode
                         path.write_text(json.dumps(result))
-                        run = subprocess.run(command, capture_output=True, text=True)
+                        run = run_validation()
                         self.assertNotEqual(run.returncode, 0)
                         self.assertIn('1080p60', run.stderr)
                 path.write_text(original)
