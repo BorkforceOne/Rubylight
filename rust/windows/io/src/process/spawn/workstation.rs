@@ -74,7 +74,7 @@ impl ApplicationJob {
 
     pub(crate) fn with_startup(
         &self,
-        create: impl FnOnce(&STARTUPINFOW) -> Result<()>,
+        create: impl FnOnce(*const STARTUPINFOW) -> Result<()>,
     ) -> Result<()> {
         let jobs = [raw(&self.0)];
         let mut attributes = AttributeList(Vec::new());
@@ -85,9 +85,11 @@ impl ApplicationJob {
             },
             lpAttributeList: attributes.initialize(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?,
         };
-        // STARTUPINFOEXW starts with STARTUPINFOW. Both the attribute
-        // buffer and its job handle array outlive the creation call.
-        create(&startup.StartupInfo)
+        // STARTUPINFOEXW starts with STARTUPINFOW; cast from the full struct so
+        // provenance covers `lpAttributeList` when `EXTENDED_STARTUPINFO_PRESENT`
+        // reads past `StartupInfo`. Both the attribute buffer and its job handle
+        // array outlive the creation call.
+        create((&raw const startup).cast::<STARTUPINFOW>())
     }
 
     pub(crate) fn process_ids(&self) -> Result<Vec<u32>> {

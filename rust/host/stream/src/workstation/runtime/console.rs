@@ -551,6 +551,12 @@ impl<D: ChildDesktop> Engine<D> {
                     viewer = Some(v.member.clone());
                 } else if !book.has_viewer(id) {
                     return Err(Conflict);
+                } else if let RevokeViewer {
+                    device_id: Some(_), ..
+                } = &op
+                {
+                    // Browser viewers have no paired device_id; reject unexpected filters.
+                    return Err(Conflict);
                 }
             }
             RevokePeripheral {

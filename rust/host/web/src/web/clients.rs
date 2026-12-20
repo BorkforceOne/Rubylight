@@ -223,10 +223,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     .remove(butterpollo_stream::display_session::LEARNED_OVER);
             }
             let revoked = data.get("enabled").and_then(Value::as_bool) == Some(false)
-                || data
-                    .get("perm")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|p| previous_perm & !(p as u32) != 0)
+                || previous_perm & !c.perm != 0
                 // USB forwarding, Join co-op and folder grants are permissions too:
                 // losing one, or write going back to read, ends what the device is doing.
                 || (previous_usb && !c.allows_usb())

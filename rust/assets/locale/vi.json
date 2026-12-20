@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Chế độ ban đêm",
       "audio_headphone_surround": "Âm thanh vòm tai nghe",
       "encoder_focus": "Trọng tâm bộ mã hóa",
-      "sleep_after_idle_minutes": "Ngủ khi không hoạt động"
-    }
+      "sleep_after_idle_minutes": "Ngủ khi không hoạt động",
+      "privacy_curtain": "Màn che riêng tư",
+      "save_clip": "Lưu clip"
+    },
+    "curtain_blank": "Màn hình đen",
+    "curtain_poster": "Áp phích"
   },
   "support": {
     "bundle_desc": "Gói hỗ trợ gồm nhật ký và thông tin chẩn đoán của máy chủ để khắc phục sự cố, trong đó địa chỉ, tên người dùng và thiết bị cùng tên trò chơi được thay bằng ký hiệu.",

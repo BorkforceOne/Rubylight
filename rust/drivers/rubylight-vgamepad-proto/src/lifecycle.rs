@@ -383,7 +383,9 @@ impl DeviceState {
         owner: OwnerToken,
         start_succeeded: bool,
     ) -> bool {
-        let slot = &mut self.slots[controller_id as usize];
+        let Some(slot) = self.slots.get_mut(controller_id as usize) else {
+            return false;
+        };
         if start_succeeded
             && !self.stopping
             && self.powered
@@ -393,9 +395,11 @@ impl DeviceState {
             slot.state = SlotState::Active;
             true
         } else {
-            slot.state = SlotState::Stopping;
-            slot.feedback_pending = false;
-            slot.vhf = None;
+            if slot.is_owned_by(owner) && slot.state == SlotState::Starting {
+                slot.state = SlotState::Stopping;
+                slot.feedback_pending = false;
+                slot.vhf = None;
+            }
             false
         }
     }

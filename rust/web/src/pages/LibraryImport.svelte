@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Badge from '../components/Badge.svelte';
@@ -30,9 +30,16 @@
         game.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
     ),
   );
+  const selectedSet = $derived(new Set(selected));
+  const sourceNames = $derived(new Map((catalog?.sources ?? []).map((item) => [item.source, item.name])));
+  const sourceCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const game of catalog?.games ?? []) counts.set(game.source, (counts.get(game.source) ?? 0) + 1);
+    return counts;
+  });
   const selectable = $derived(visible.filter(canAdd));
-  const allSelected = $derived(selectable.length > 0 && selectable.every((game) => selected.includes(key(game))));
-  const someSelected = $derived(selectable.some((game) => selected.includes(key(game))));
+  const allSelected = $derived(selectable.length > 0 && selectable.every((game) => selectedSet.has(key(game))));
+  const someSelected = $derived(selectable.some((game) => selectedSet.has(key(game))));
   /** The select-all box, showing the in-between state while only some shown games are chosen. */
   let selectAllBox = $state<HTMLInputElement>();
   $effect(() => {
@@ -43,7 +50,7 @@
   const failures = $derived(results.filter((result) => result.result === 'failed'));
   const scanned = $derived((catalog?.sources ?? []).filter((launcher) => launcher.state !== 'disabled'));
   function sourceState(launcher: LibraryDiscovery['sources'][number]): string {
-    const count = catalog?.games.filter((game) => game.source === launcher.source).length ?? 0;
+    const count = sourceCounts.get(launcher.source) ?? 0;
     if (launcher.state === 'disabled') {
       if (launcher.source === 'local') return 'No game folders chosen';
       if (launcher.source === 'rom') return 'No ROM folders configured';
@@ -60,28 +67,37 @@
     hideAdded = false;
   }
 
+  let alive = true;
+  let scanSeq = 0;
+
   async function scan() {
     if (scanning || importing) return;
+    const seq = ++scanSeq;
     scanning = true;
     error = '';
     results = [];
     try {
-      catalog = await api.library.discovery();
-      selected = selected.filter((id) => catalog!.games.some((game) => key(game) === id && canAdd(game)));
+      const next = await api.library.discovery();
+      if (!alive || seq !== scanSeq) return;
+      catalog = next;
+      const addableKeys = new Set(next.games.filter(canAdd).map(key));
+      selected = selected.filter((id) => addableKeys.has(id));
     } catch (reason) {
+      if (!alive || seq !== scanSeq) return;
       error = reason instanceof Error ? reason.message : String(reason);
       catalog = null;
       selected = [];
     } finally {
-      scanning = false;
+      if (alive && seq === scanSeq) scanning = false;
     }
   }
   function toggle(game: DiscoveredGame, checked: boolean) {
-    selected = checked ? [...selected, key(game)] : selected.filter((id) => id !== key(game));
+    const id = key(game);
+    selected = checked ? (selectedSet.has(id) ? selected : [...selected, id]) : selected.filter((item) => item !== id);
   }
   function toggleVisible(checked: boolean) {
-    const ids = selectable.map(key);
-    selected = checked ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.includes(id));
+    const ids = new Set(selectable.map(key));
+    selected = checked ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id));
   }
   async function importGames() {
     if (!catalog || importing || scanning || !selected.length) return;
@@ -89,24 +105,30 @@
     error = '';
     results = [];
     try {
+      const picked = new Set(selected);
       const reply = await api.library.import(
-        catalog.games.filter((game) => selected.includes(key(game))).map(({ source, id }) => ({ source, id })),
+        catalog.games.filter((game) => picked.has(key(game))).map(({ source, id }) => ({ source, id })),
       );
+      if (!alive) return;
       results = reply.results;
-      const complete = results.filter((result) => result.result !== 'failed').map(key);
+      const complete = new Set(results.filter((result) => result.result !== 'failed').map(key));
       catalog = {
         ...catalog,
-        games: catalog.games.map((game) => (complete.includes(key(game)) ? { ...game, already_added: true } : game)),
+        games: catalog.games.map((game) => (complete.has(key(game)) ? { ...game, already_added: true } : game)),
       };
-      selected = selected.filter((id) => !complete.includes(id));
+      selected = selected.filter((id) => !complete.has(id));
     } catch (reason) {
+      if (!alive) return;
       error = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      importing = false;
+      if (alive) importing = false;
     }
   }
   onMount(() => {
     void scan();
+  });
+  onDestroy(() => {
+    alive = false;
   });
 </script>
 
@@ -198,12 +220,13 @@
       </label>
       <ul class="games">
         {#each visible as game (key(game))}
-          {@const isPicked = selected.includes(key(game))}
+          {@const isPicked = selectedSet.has(key(game))}
+          {@const sourceName = sourceNames.get(game.source) ?? game.source}
           <li class:unavailable={Boolean(game.unavailable_reason)} class:added={game.already_added}>
             <label class="game" class:picked={isPicked}>
               <input
                 type="checkbox"
-                aria-label={'Add ' + game.name + ' from ' + (catalog.sources.find((item) => item.source === game.source)?.name ?? game.source)}
+                aria-label={'Add ' + game.name + ' from ' + sourceName}
                 checked={isPicked}
                 disabled={!canAdd(game) || importing}
                 onchange={(event) => toggle(game, event.currentTarget.checked)}
@@ -211,7 +234,7 @@
               <span class="cover"><AppCover name={game.name} uuid={game.uuid} path={game.has_cover ? 'installed' : ''} /></span>
               <span class="game-name">
                 <strong>{game.name}</strong>
-                <span class="muted">{catalog.sources.find((item) => item.source === game.source)?.name ?? game.source}</span>
+                <span class="muted">{sourceName}</span>
                 {#if game.unavailable_reason}<span class="error">{game.unavailable_reason}</span>{/if}
               </span>
               <span class="game-state">

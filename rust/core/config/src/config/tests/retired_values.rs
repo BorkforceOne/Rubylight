@@ -675,6 +675,8 @@ fn an_app_record_is_brought_to_the_current_names() {
     let mut app = serde_json::json!({
         "name": "Game",
         "frame-gen-limiter-fix": true,
+        "neural-anr": {"exe": "C:\\Games\\Game\\Game.exe", "release": "FG-V.B16"},
+        "neural-rendering": {"exe": "C:\\Games\\Game\\Game.exe", "release": "0.3.5.8R2"},
         "virtual-screen": "true",
         "gen1-framegen-fix": true,
         "config-overrides": {

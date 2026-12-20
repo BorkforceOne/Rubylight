@@ -3,16 +3,17 @@
 use super::{
     FollowStep, LeftWatch, Released, State, WakeEnd, active_ids, add_owner, applied_primary_for,
     apply, beside_the_streams, connected, disabled_original_displays, display_left,
-    displays_to_watch, first_baseline, first_layout, forget_saved_layout, joins_a_cut_watch,
-    lay_out_after_wake, layout_matches_current, left_as_applied, note_device, persist,
-    physical_displays, recall_to_undo, release_owner, remembered, remove_added_owner, repair_saves,
-    settle_layout, settled, start_left_watch, start_post_unplug_watch, start_wake_watch, state,
-    switch_off_strays, unchanged, undo_recall_after_departure, wake_follow,
+    displays_to_watch, ensure_desktop_origin, first_baseline, first_layout, forget_saved_layout,
+    joins_a_cut_watch, lay_out_after_wake, layout_matches_current, left_as_applied, note_device,
+    owner_target_slot, persist, physical_displays, recall_to_undo, release_owner, remembered,
+    remove_added_owner, repair_saves, settle_layout, settled, start_left_watch,
+    start_post_unplug_watch, start_wake_watch, state, switch_off_strays, unchanged,
+    undo_recall_after_departure, wake_follow,
 };
 use crate::display::{Snapshot, Topology};
 use anyhow::Result;
 use butterpollo_media_policy::display_policy::Arrangement;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Whether any stream currently holds a display arrangement lease.
 pub fn has_active_lease() -> bool {
@@ -21,8 +22,9 @@ pub fn has_active_lease() -> bool {
 
 pub struct Lease {
     pub(super) arrangement: Arrangement,
-    /// The streamed display; a recreated virtual display may change identity.
-    pub(super) target: Mutex<String>,
+    /// The streamed display; shared across sibling leases of the same owner
+    /// slot so recreating a virtual display updates every sibling atomically.
+    pub(super) target: Arc<Mutex<String>>,
     /// Why what Windows recalled when this stream's display arrived could not be put back.
     pub(super) repair_failure: Option<String>,
     /// What goes after the lease ([`Lease::end`]).
@@ -117,9 +119,10 @@ impl Lease {
                 }
                 state.owners[pos].1 += 1;
                 state.users += 1;
+                let target_slot = owner_target_slot(&mut state, &target_id);
                 return Ok(Self {
                     arrangement: effective,
-                    target: Mutex::new(target_id),
+                    target: target_slot,
                     repair_failure: None,
                     remains: Mutex::default(),
                     after_cut,
@@ -161,7 +164,7 @@ impl Lease {
                     state.persisted,
                     apply_arrangement,
                     &original.nodes,
-                    &Snapshot::capture()?.nodes,
+                    &Topology::query()?.nodes()?,
                     &connected()?,
                 )
             {
@@ -195,9 +198,10 @@ impl Lease {
                 return Err(error);
             }
             state.users += 1;
+            let target_slot = owner_target_slot(&mut state, &target_id);
             return Ok(Self {
                 arrangement: lease_arrangement,
-                target: Mutex::new(target_id),
+                target: target_slot,
                 repair_failure,
                 remains: Mutex::default(),
                 after_cut,
@@ -269,7 +273,7 @@ impl Lease {
                 }
             }
         }
-        let desired = first_layout(
+        let mut desired = first_layout(
             arrangement,
             &current.nodes,
             &target_id,
@@ -277,6 +281,21 @@ impl Lease {
             &before.nodes,
             virtual_target,
         )?;
+        let isolated_targets = if arrangement == Arrangement::Isolated {
+            vec![target_id.clone()]
+        } else {
+            Vec::new()
+        };
+        if !isolated_targets.is_empty() {
+            let connected_ids = connected().unwrap_or_default();
+            ensure_desktop_origin(
+                &mut desired,
+                Some(&before),
+                &connected_ids,
+                None,
+                &isolated_targets,
+            )?;
+        }
         crate::display_recovery::arrangement(Some((before.clone(), desired.clone())))?;
         let apply = (|| -> Result<bool> {
             if layout_matches_current(&current.nodes, &desired) {
@@ -314,11 +333,13 @@ impl Lease {
         state.users = 1;
         state.key = format!("{arrangement:?}:{target_id}");
         state.owners.clear();
+        state.owner_targets.clear();
         state.isolated_owners.clear();
         state.devices.retain(|t, _| *t == target_id);
         state.persists_for.clear();
         state.persisted = persist(arrangement, virtual_target);
         add_owner(&mut state, &target_id, virtual_target);
+        let target_slot = owner_target_slot(&mut state, &target_id);
         if arrangement == Arrangement::Isolated {
             state.isolated_owners.insert(target_id.clone());
         }
@@ -334,7 +355,7 @@ impl Lease {
         );
         Ok(Self {
             arrangement,
-            target: Mutex::new(target_id),
+            target: target_slot,
             repair_failure,
             remains: Mutex::default(),
             after_cut,
@@ -361,15 +382,17 @@ impl Lease {
             FollowStep::Nothing => Ok(false),
             FollowStep::SwitchOffStrays => {
                 let before = state.before.as_ref().map_or(&[][..], |b| &b.nodes);
-                let switched = Snapshot::capture().and_then(|current| {
-                    let (keep, arrives) = beside_the_streams(
-                        state,
-                        &current.nodes,
-                        &physical_displays()?,
-                        &crate::display::leased_displays(),
-                    );
-                    switch_off_strays(before, &keep, !arrives)
-                });
+                let switched = Topology::query()
+                    .and_then(|t| t.nodes())
+                    .and_then(|current| {
+                        let (keep, arrives) = beside_the_streams(
+                            state,
+                            &current,
+                            &physical_displays()?,
+                            &crate::display::leased_displays(),
+                        );
+                        switch_off_strays(before, &keep, !arrives)
+                    });
                 let follow = state.following.as_mut().expect("checked above");
                 if let Err(error) = switched
                     && !std::mem::replace(&mut follow.failed_strays, true)
@@ -434,6 +457,9 @@ impl Lease {
         if *owned != target.device_id {
             for owner in state.owners.iter_mut().filter(|(t, _)| *t == *owned) {
                 owner.0 = target.device_id.clone();
+            }
+            if let Some(slot) = state.owner_targets.remove(&*owned) {
+                state.owner_targets.insert(target.device_id.clone(), slot);
             }
             if let Some(device) = state.devices.remove(&*owned) {
                 state.devices.insert(target.device_id.clone(), device);
@@ -512,8 +538,9 @@ impl Lease {
     }
 }
 /// The last lease on a layout ended: put back the entry it `saved` and the user's layout.
-/// What to watch afterwards, in which case the journal entry stays for the watch to clear.
-fn end_layout(state: &State, target: &str, saved: bool) -> Result<Option<WakeEnd>> {
+/// Returns `(wake_end, should_restore)`, where `should_restore` is false when the user
+/// changed a non-exclusive layout and teardown deliberately left their change intact.
+fn end_layout(state: &State, target: &str, saved: bool) -> Result<(Option<WakeEnd>, bool)> {
     // Put the saved entry back even when the user changed the layout:
     // Windows recalls the entry for the remaining displays anyway once
     // the virtual display is removed.
@@ -524,7 +551,7 @@ fn end_layout(state: &State, target: &str, saved: bool) -> Result<Option<WakeEnd
         || settled(|| unchanged(&state.applied))?;
     let Some(before) = state.before.as_ref() else {
         crate::display_recovery::arrangement(None)?;
-        return Ok(None);
+        return Ok((None, false));
     };
     let woken = if saved {
         displays_to_watch(before, target)
@@ -551,12 +578,15 @@ fn end_layout(state: &State, target: &str, saved: bool) -> Result<Option<WakeEnd
             Ok(())
         };
         drop(trace);
-        return Ok(Some(WakeEnd {
-            woken,
+        return Ok((
+            Some(WakeEnd {
+                woken,
+                restore,
+                first,
+                restored,
+            }),
             restore,
-            first,
-            restored,
-        }));
+        ));
     }
     if saved {
         let entry = settled(|| forget_saved_layout(before, target, true));
@@ -577,7 +607,7 @@ fn end_layout(state: &State, target: &str, saved: bool) -> Result<Option<WakeEnd
     drop(trace);
     restored?;
     crate::display_recovery::arrangement(None)?;
-    Ok(None)
+    Ok((None, restore))
 }
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -586,11 +616,15 @@ impl Drop for Lease {
         let mut state = crate::lock_unpoisoned(state());
         let target = crate::lock_unpoisoned(&self.target).clone();
         state.users -= 1;
-        // One of a device's two screens leaves: keep how they are arranged now. Read
-        // under the lock like the rest of this layout work (`unchanged` and `apply` below), so
-        // no other stream's layout lands between the read and the owners it is kept for.
+        // One of a device's two screens leaves: keep how they are arranged now,
+        // unless either screen is isolated (dead-zone coords must not clobber
+        // saved adjacent layouts). Read under the lock like the rest of this
+        // layout work, so no other stream's layout lands in between.
         let targets: Vec<_> = state.owners.iter().map(|(t, _)| t.clone()).collect();
-        if targets.len() == 2
+        let has_isolated = state.arrangement == Some(Arrangement::Isolated)
+            || targets.iter().any(|t| state.isolated_owners.contains(t));
+        if !has_isolated
+            && targets.len() == 2
             && state.owners.iter().any(|(t, n)| *t == target && *n == 1)
             && let Ok(physical) = physical_displays()
             && remembered::kept_for(&targets, &state.devices, &physical)
@@ -602,6 +636,14 @@ impl Drop for Lease {
         if state.users != 0 {
             // Other streams continue: lay out their displays without this one.
             if left {
+                if !state.owners.is_empty()
+                    && state
+                        .owners
+                        .iter()
+                        .all(|(id, _)| state.isolated_owners.contains(id))
+                {
+                    state.arrangement = Some(Arrangement::Isolated);
+                }
                 let arrangement = state.arrangement.unwrap_or(self.arrangement);
                 let as_applied = left_as_applied(|| unchanged(&state.applied));
                 let result = display_left(&mut state, &target, as_applied, |state| {
@@ -613,7 +655,10 @@ impl Drop for Lease {
             }
             return;
         }
-        let ended = end_layout(&state, &target, saved);
+        let (ended, should_restore) = match end_layout(&state, &target, saved) {
+            Ok((wake_end, should_restore)) => (Ok(wake_end), should_restore),
+            Err(error) => (Err(error), true),
+        };
         let before = state.before.take();
         state.persisted = false;
         state.save_device_failed = false;
@@ -621,6 +666,7 @@ impl Drop for Lease {
         state.applied.clear();
         state.key.clear();
         state.owners.clear();
+        state.owner_targets.clear();
         state.isolated_owners.clear();
         state.devices.clear();
         state.arrangement = None;
@@ -640,9 +686,13 @@ impl Drop for Lease {
             EndLeaves::Nothing => {
                 // Unplug the stream's virtual display first so any Windows CCD
                 // database recall happens before we check for stray physical
-                // monitors that were disabled before the stream began.
+                // monitors that were disabled before the stream began, only when
+                // teardown actually restored `before` (not when preserving user edits).
                 let had_display = remains.take().is_some();
-                if had_display && let Some(before) = before {
+                if had_display
+                    && should_restore
+                    && let Some(before) = before
+                {
                     start_post_unplug_watch(before, baseline);
                 } else {
                     crate::display::end_trace::settle_later(baseline);

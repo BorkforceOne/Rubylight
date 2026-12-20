@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Nattläge",
       "audio_headphone_surround": "Surround i hörlurar",
       "encoder_focus": "Kodarfokus",
-      "sleep_after_idle_minutes": "Vila vid inaktivitet"
-    }
+      "sleep_after_idle_minutes": "Vila vid inaktivitet",
+      "privacy_curtain": "Insynsskydd",
+      "save_clip": "Spara klipp"
+    },
+    "curtain_blank": "Svart",
+    "curtain_poster": "Affisch"
   },
   "support": {
     "bundle_desc": "Supportpaketet innehåller värdens loggar och diagnostik för felsökning, med adresser, användar- och enhetsnamn och speltitlar ersatta av markörer.",

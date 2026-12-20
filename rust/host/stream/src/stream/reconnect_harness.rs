@@ -184,7 +184,7 @@ impl Harness {
                 ports.http
             ),
         )?;
-        let mut h = crate::state::Host::load(directory.clone(), directory.clone(), None)?;
+        let h = crate::state::Host::load(directory.clone(), directory.clone(), None)?;
         // Even a Nightjar handshake sends mouse moves to wake the display. Record input
         // before any peer connects so a packet cannot start a real Windows injector or
         // leave a USB/IP helper running after the loopback host shuts down.
@@ -192,7 +192,7 @@ impl Harness {
             record_inputs: AtomicBool::new(true),
             ..Fixture::default()
         });
-        Arc::get_mut(&mut h).unwrap().reconnect_fixture = Some(fixture.clone());
+        h.set_reconnect_fixture(fixture.clone());
         *h.probed_encoder.lock().unwrap() = "amf";
         h.codecs.store(1 | 0x200, Ordering::Release);
         h.startup_codecs.send_replace(true);

@@ -288,6 +288,8 @@ pub(crate) struct State {
     sdr_white_nits: Option<f32>,
     shapes: ShapeCache<Cursor>,
     shape_device: usize,
+    /// Reusable pointer-shape readback buffer to avoid per-shape heap churn on animated cursors.
+    scratch: Vec<u8>,
 }
 /// The pointer as last reported, carried into a capture made after a
 /// restart. Desktop Duplication reports a shape only when it changes, so a
@@ -431,23 +433,34 @@ impl State {
             if info.PointerShapeBufferSize > 8 * 1024 * 1024 {
                 bail!("desktop pointer buffer is too large");
             }
-            let mut bytes = vec![0; info.PointerShapeBufferSize as usize];
+            let needed = info.PointerShapeBufferSize as usize;
+            let mut scratch = std::mem::take(&mut self.scratch);
+            if scratch.len() < needed {
+                scratch.resize(needed, 0);
+            }
+            let bytes = &mut scratch[..needed];
             let mut shape = DXGI_OUTDUPL_POINTER_SHAPE_INFO::default();
             let mut required = 0;
             // SAFETY: `bytes` is writable for the length passed, and `required` and `shape` are
             // live locals.
-            unsafe {
+            let got = unsafe {
                 duplicate.GetFramePointerShape(
                     bytes.len() as u32,
                     bytes.as_mut_ptr().cast(),
                     &mut required,
                     &mut shape,
-                )?;
-            }
-            if required as usize > bytes.len() {
-                bail!("desktop pointer buffer changed size");
-            }
-            self.cursor = Some(self.shape(gpu, &shape, &bytes)?);
+                )
+            };
+            let cursor = (|| -> Result<Cursor> {
+                got?;
+                let required = required as usize;
+                if required > bytes.len() {
+                    bail!("desktop pointer buffer changed size");
+                }
+                self.shape(gpu, &shape, &bytes[..required])
+            })();
+            self.scratch = scratch;
+            self.cursor = Some(cursor?);
         }
         if info.LastMouseUpdateTime != 0 {
             self.position = [

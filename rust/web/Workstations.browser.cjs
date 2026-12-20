@@ -2,7 +2,7 @@
 // Uses the local Vite dev server and Chromium without contacting any external host.
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
-const { warmUp } = require('./browser-warmup.cjs');
+const { startViteServer, warmUp } = require('./browser-warmup.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 let server, browser, base;
@@ -15,16 +15,7 @@ const EMPTY_GRANT = {
 };
 
 before(async () => {
-  const { createServer } = await import('vite');
-  const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  server = await createServer({
-    root: __dirname,
-    configFile: false,
-    plugins: [svelte()],
-    server: { host: '127.0.0.1', port: 0, hmr: false },
-  });
-  await server.listen();
-  base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({
     headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
@@ -648,4 +639,76 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   assert.equal(saveRequests.length, 2);
   const addedApp = saveRequests[1].provisioning.applications.find((a) => a.name === 'AfterRemount');
   assert.ok(addedApp && addedApp.id >= 3, `H12: remounted SetupPanel must allocate ID >= 3 (got ${addedApp?.id}), never reusing removed ID 2`);
+});
+
+test('F3-6: Workstations allows emergency takeover_agent while stale and refreshes 401 session via api.workstations.agentAction', async (t) => {
+  const status = baseStatus({
+    enabled: true,
+    setup_state: 'ready',
+    setup_message: 'Workstation Mode is ready.',
+    provisioning: {
+      enabled: true,
+      port: 55421,
+      playback: true,
+      microphone: false,
+      presentation_default: 'apps',
+      applications: [{ id: 1, name: 'Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+      shared_folders: [],
+    },
+    agent: {
+      active: true,
+      paused: false,
+      awaiting_approval: false,
+      killed: false,
+      hotkey: 'Ctrl+Alt+Esc',
+      takeover_hotkey_registered: true,
+      recent_actions: [{ timestamp_ms: Date.now(), tool: 'click', summary: 'Clicked Run', outcome: 'ok' }],
+    },
+  });
+
+  let takeoverAttempts = 0;
+  let refreshCount = 0;
+  const page = await openFixture(t, {
+    api: (method, pathname, _url, req) => {
+      if (pathname === '/api/auth/refresh' && method === 'POST') {
+        refreshCount += 1;
+        return { status: 200, json: { csrf_token: 'csrf-refreshed-f3' } };
+      }
+      if (pathname !== '/api/workstations') return null;
+      if (method === 'GET') return { json: status };
+      const body = req.postDataJSON();
+      if (body.op === 'profile') {
+        // Trigger 409 conflict so page enters stale = true!
+        return { status: 409, json: { error: 'Workstation access settings changed in another session.' } };
+      }
+      if (body.action === 'takeover_agent') {
+        takeoverAttempts += 1;
+        if (takeoverAttempts === 1) {
+          return { status: 401, json: { error: 'Session expired' } };
+        }
+        status.agent = { ...status.agent, active: false, paused: false, killed: true };
+        return { status: 200, json: { agent: status.agent } };
+      }
+      return { json: status };
+    },
+  });
+
+  await page.goto(`${base}/workstations`);
+  const main = page.getByRole('main');
+  await main.getByRole('heading', { name: 'AI Agent Active' }).waitFor();
+
+  // Trigger 409 conflict via profile save so page becomes stale.
+  await main.locator('summary', { hasText: 'Resource preference' }).click();
+  await main.getByRole('radio', { name: /Protect local gaming/ }).click();
+  await main.getByRole('button', { name: 'Save preference' }).click();
+  await main.getByText('Review saved Work access').waitFor();
+
+  // Emergency Take over MUST stay visible & clickable even while stale, and recover cleanly across 401 refresh!
+  const takeoverBtn = main.getByRole('button', { name: 'Take over' });
+  await takeoverBtn.waitFor();
+  assert.equal(await takeoverBtn.isDisabled(), false, 'Take over must remain enabled even when page state is stale');
+  await takeoverBtn.click();
+  await main.getByRole('heading', { name: 'AI Agent Stopped' }).waitFor();
+  assert.equal(refreshCount, 1, 'api.workstations.agentAction must refresh expired 401 session automatically');
+  assert.equal(takeoverAttempts, 2, 'takeover_agent must retry once after 401 refresh');
 });

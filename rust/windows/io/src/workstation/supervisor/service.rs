@@ -122,6 +122,127 @@ pub(in crate::workstation) struct Envelope<T> {
     pub body: T,
 }
 
+type FenceCheck = Box<dyn Fn() -> bool>;
+
+thread_local! {
+    static ACTIVE_FENCE: std::cell::RefCell<Option<FenceCheck>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Scoped thread-local fence probe installed by the helper service loop while
+/// dispatching child commands so wait loops can detect worker cancellation
+/// without consuming IPC authorization exchanges.
+pub(super) struct FenceScope(Option<FenceCheck>);
+
+impl FenceScope {
+    pub(super) fn enter(check: impl Fn() -> bool + 'static) -> Self {
+        let prev = ACTIVE_FENCE.with(|slot| slot.borrow_mut().replace(Box::new(check)));
+        Self(prev)
+    }
+}
+
+impl Drop for FenceScope {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        ACTIVE_FENCE.with(|slot| *slot.borrow_mut() = prev);
+    }
+}
+
+/// Returns `true` if the active helper service dispatch has observed a worker
+/// fence/cancellation signal, without issuing an IPC authorization exchange.
+pub fn fenced() -> bool {
+    ACTIVE_FENCE.with(|slot| slot.borrow().as_ref().is_some_and(|check| check()))
+}
+
+fn authorization_limit(op: &Operation) -> usize {
+    match op {
+        Operation::Restart { .. } => 2 * MAX_APPLICATIONS,
+        // Initial and rebound browser input authorizes once before creating
+        // private input and a second time immediately before dispatching the event.
+        Operation::Browser { .. } => 2,
+        _ => 1,
+    }
+}
+
+trait CallChannel {
+    fn send_frame(&mut self, bytes: &[u8]) -> Result<()>;
+    fn recv_frame(&mut self) -> Result<Vec<u8>>;
+    fn send_payload(&mut self, data: &Payload) -> Result<()>;
+    fn recv_payload(&mut self, data: &mut Payload) -> Result<()>;
+}
+
+struct PipeCallChannel<'a> {
+    pipe: &'a WorkstationMedia,
+    until: Instant,
+}
+
+impl CallChannel for PipeCallChannel<'_> {
+    fn send_frame(&mut self, bytes: &[u8]) -> Result<()> {
+        ensure!(bytes.len() <= 65536 && self.pipe.try_send(bytes)?);
+        Ok(())
+    }
+
+    fn recv_frame(&mut self) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        read_into_adaptive(self.pipe, &mut bytes, self.until)?;
+        Ok(bytes)
+    }
+
+    fn send_payload(&mut self, data: &Payload) -> Result<()> {
+        data.send(self.pipe, self.until)
+    }
+
+    fn recv_payload(&mut self, data: &mut Payload) -> Result<()> {
+        data.receive(self.pipe, self.until)
+    }
+}
+
+fn drive_call_exchange(
+    channel: &mut impl CallChannel,
+    generation: u64,
+    seq: u64,
+    op: &Operation,
+    lost: &AtomicBool,
+    mut authorize: impl FnMut() -> Result<bool>,
+    mut recheck_pin: impl FnMut() -> Result<()>,
+) -> Result<Answer> {
+    let limit = authorization_limit(op);
+    let request = serde_json::to_vec(&Envelope {
+        generation,
+        sequence: seq,
+        body: op,
+    })?;
+    ensure!(request.len() <= 65536);
+    channel.send_frame(&request)?;
+    if let Operation::Write(_, data) = op {
+        channel.send_payload(data)?;
+    }
+    let mut asked = 0usize;
+    loop {
+        let raw = channel.recv_frame()?;
+        let mut r: Envelope<Answer> = serde_json::from_slice(&raw)?;
+        ensure!(r.sequence == seq && generation == r.generation);
+        if matches!(r.body, Answer::Authorize) {
+            ensure!(asked < limit);
+            asked += 1;
+            let authorized = !lost.load(Ordering::Acquire) && authorize()?;
+            let reply = serde_json::to_vec(&Envelope {
+                generation,
+                sequence: seq,
+                body: authorized,
+            })?;
+            ensure!(reply.len() <= 65536);
+            channel.send_frame(&reply)?;
+            continue;
+        }
+        if let Answer::Data(data) = &mut r.body {
+            channel.recv_payload(data)?;
+        }
+        recheck_pin()?;
+        ensure!(!lost.load(Ordering::Acquire));
+        return Ok(r.body);
+    }
+}
+
 pub(in crate::workstation) fn write<T: Serialize>(
     pipe: &WorkstationMedia,
     message: &T,
@@ -602,54 +723,29 @@ impl WorkerLink {
         } else {
             None
         };
-        let limit = if matches!(op, Operation::Restart { .. }) {
-            2 * MAX_APPLICATIONS
-        } else {
-            1
-        };
-        let result = (|| -> Result<Answer> {
-            write(
-                &p.pipe,
-                &Envelope {
-                    generation,
-                    sequence: seq,
-                    body: &op,
-                },
-            )?;
+        let result: Result<Answer> = {
             let until = Instant::now() + Duration::from_secs(12);
-            if let Operation::Write(_, data) = &op {
-                data.send(&p.pipe, until)?;
-            }
-            let mut asked = 0;
-            loop {
-                let mut r: Envelope<Answer> = read(&p.pipe, until)?;
-                ensure!(r.sequence == seq && generation == r.generation);
-                if matches!(r.body, Answer::Authorize) {
-                    ensure!(asked < limit);
-                    asked += 1;
-                    let mut authorized = !c.lost.load(Ordering::Acquire) && allowed();
+            let mut channel = PipeCallChannel {
+                pipe: &p.pipe,
+                until,
+            };
+            drive_call_exchange(
+                &mut channel,
+                generation,
+                seq,
+                &op,
+                &c.lost,
+                || {
+                    let mut authorized = allowed();
                     if authorized && let Some(size) = resize {
                         c.target.recheck()?;
                         authorized = self.resize(s, seq, size, allowed)?;
                     }
-                    write(
-                        &p.pipe,
-                        &Envelope {
-                            generation,
-                            sequence: seq,
-                            body: authorized,
-                        },
-                    )?;
-                    continue;
-                }
-                if let Answer::Data(data) = &mut r.body {
-                    data.receive(&p.pipe, until)?;
-                }
-                c.pin.recheck()?;
-                ensure!(!c.lost.load(Ordering::Acquire));
-                return Ok(r.body);
-            }
-        })();
+                    Ok(authorized)
+                },
+                || c.pin.recheck(),
+            )
+        };
         if result.is_err() {
             c.lost.store(true, Ordering::Release);
             let _ = c.fence.try_send(&[1]);
@@ -766,5 +862,310 @@ impl Client {
                 && account.matches(&id.account)
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    struct MemoryChannel {
+        tx: mpsc::Sender<Vec<u8>>,
+        rx: mpsc::Receiver<Vec<u8>>,
+    }
+
+    impl CallChannel for MemoryChannel {
+        fn send_frame(&mut self, bytes: &[u8]) -> Result<()> {
+            ensure!(bytes.len() <= 65536);
+            self.tx
+                .send(bytes.to_vec())
+                .map_err(|_| anyhow::anyhow!("peer disconnected"))
+        }
+
+        fn recv_frame(&mut self) -> Result<Vec<u8>> {
+            self.rx
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|_| anyhow::anyhow!("peer response timed out"))
+        }
+
+        fn send_payload(&mut self, _: &Payload) -> Result<()> {
+            bail!("unexpected bulk payload send")
+        }
+
+        fn recv_payload(&mut self, _: &mut Payload) -> Result<()> {
+            bail!("unexpected bulk payload receive")
+        }
+    }
+
+    fn ipc_pair() -> (MemoryChannel, MemoryChannel) {
+        let (sup_tx, worker_rx) = mpsc::channel();
+        let (worker_tx, sup_rx) = mpsc::channel();
+        (
+            MemoryChannel {
+                tx: sup_tx,
+                rx: sup_rx,
+            },
+            MemoryChannel {
+                tx: worker_tx,
+                rx: worker_rx,
+            },
+        )
+    }
+
+    #[test]
+    fn authorization_limits_match_operation_budgets() {
+        assert_eq!(
+            authorization_limit(&Operation::Browser {
+                visit: 1,
+                app: 10,
+                event: [0; 16],
+                wheel: None,
+            }),
+            2
+        );
+        assert_eq!(
+            authorization_limit(&Operation::Restart { generation: 1 }),
+            2 * MAX_APPLICATIONS
+        );
+        assert_eq!(
+            authorization_limit(&Operation::Close {
+                app: 10,
+                pid: 42,
+                created: 99,
+                wait: true,
+            }),
+            1
+        );
+        assert_eq!(authorization_limit(&Operation::First), 1);
+        assert_eq!(
+            authorization_limit(&Operation::Desktop {
+                app: 10,
+                generation: 1,
+            }),
+            1
+        );
+        assert_eq!(
+            authorization_limit(&Operation::Terminal {
+                app: 10,
+                generation: 1,
+            }),
+            1
+        );
+    }
+
+    #[test]
+    fn browser_input_initial_steady_and_rebind_ipc_exchanges_succeed_without_losing_worker()
+    -> Result<()> {
+        let generation = 7u64;
+        let (mut supervisor, worker_chan) = ipc_pair();
+
+        // Worker mirrors `child.rs::work_command` for `Operation::Browser`:
+        // initial input and route rebinding authorize once before creating
+        // private input and a second time immediately before dispatching;
+        // steady-state input on the same bound app authorizes once.
+        let worker = std::thread::spawn(move || -> Result<()> {
+            let mut active_route: Option<(u64, u64)> = None;
+            let request_auth = |tx: &mpsc::Sender<Vec<u8>>,
+                                rx: &mpsc::Receiver<Vec<u8>>,
+                                seq: u64|
+             -> Result<bool> {
+                tx.send(serde_json::to_vec(&Envelope {
+                    generation,
+                    sequence: seq,
+                    body: Answer::Authorize,
+                })?)?;
+                let raw = rx.recv_timeout(Duration::from_secs(2))?;
+                let reply: Envelope<bool> = serde_json::from_slice(&raw)?;
+                ensure!(reply.generation == generation && reply.sequence == seq);
+                Ok(reply.body)
+            };
+
+            for _ in 0..3 {
+                let raw = worker_chan.rx.recv_timeout(Duration::from_secs(2))?;
+                let req: Envelope<Operation> = serde_json::from_slice(&raw)?;
+                ensure!(req.generation == generation);
+                let Operation::Browser { visit, app, .. } = req.body else {
+                    bail!("expected browser operation");
+                };
+                if active_route.is_some_and(|(v, bound)| v == visit && bound != app) {
+                    active_route = None;
+                }
+                if active_route.is_none() {
+                    ensure!(request_auth(
+                        &worker_chan.tx,
+                        &worker_chan.rx,
+                        req.sequence
+                    )?);
+                    active_route = Some((visit, app));
+                }
+                ensure!(request_auth(
+                    &worker_chan.tx,
+                    &worker_chan.rx,
+                    req.sequence
+                )?);
+                worker_chan.tx.send(serde_json::to_vec(&Envelope {
+                    generation,
+                    sequence: req.sequence,
+                    body: Answer::Done,
+                })?)?;
+            }
+            Ok(())
+        });
+
+        let lost = AtomicBool::new(false);
+        for (seq, app, expected_auths) in [(1u64, 101u64, 2usize), (2, 101, 1), (3, 202, 2)] {
+            let mut auths = 0usize;
+            let op = Operation::Browser {
+                visit: 55,
+                app,
+                event: [1; 16],
+                wheel: None,
+            };
+            let answer = drive_call_exchange(
+                &mut supervisor,
+                generation,
+                seq,
+                &op,
+                &lost,
+                || {
+                    auths += 1;
+                    Ok(true)
+                },
+                || Ok(()),
+            )?;
+            assert!(matches!(answer, Answer::Done));
+            assert_eq!(auths, expected_auths, "seq {seq} app {app}");
+            assert!(!lost.load(Ordering::Acquire));
+        }
+
+        worker.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
+    fn excess_authorization_exchanges_fail_and_trip_lost_for_browser_and_single_auth_ops() {
+        let generation = 9u64;
+
+        // Browser allows at most 2 authorization exchanges; a 3rd must fail.
+        {
+            let (mut supervisor, worker_chan) = ipc_pair();
+            let worker = std::thread::spawn(move || {
+                let raw = worker_chan.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                let req: Envelope<Operation> = serde_json::from_slice(&raw).unwrap();
+                for _ in 0..3 {
+                    let _ = worker_chan.tx.send(
+                        serde_json::to_vec(&Envelope {
+                            generation,
+                            sequence: req.sequence,
+                            body: Answer::Authorize,
+                        })
+                        .unwrap(),
+                    );
+                    if worker_chan
+                        .rx
+                        .recv_timeout(Duration::from_millis(200))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            let lost = AtomicBool::new(false);
+            let mut auths = 0usize;
+            let op = Operation::Browser {
+                visit: 55,
+                app: 101,
+                event: [2; 16],
+                wheel: None,
+            };
+            let res = drive_call_exchange(
+                &mut supervisor,
+                generation,
+                1,
+                &op,
+                &lost,
+                || {
+                    auths += 1;
+                    Ok(true)
+                },
+                || Ok(()),
+            );
+            assert!(res.is_err(), "3rd browser authorization must be rejected");
+            assert_eq!(auths, 2);
+            drop(supervisor);
+            worker.join().unwrap();
+        }
+
+        // Non-browser single-auth operations (e.g. Close) still reject a 2nd exchange.
+        {
+            let (mut supervisor, worker_chan) = ipc_pair();
+            let worker = std::thread::spawn(move || {
+                let raw = worker_chan.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                let req: Envelope<Operation> = serde_json::from_slice(&raw).unwrap();
+                for _ in 0..2 {
+                    let _ = worker_chan.tx.send(
+                        serde_json::to_vec(&Envelope {
+                            generation,
+                            sequence: req.sequence,
+                            body: Answer::Authorize,
+                        })
+                        .unwrap(),
+                    );
+                    if worker_chan
+                        .rx
+                        .recv_timeout(Duration::from_millis(200))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            let lost = AtomicBool::new(false);
+            let mut auths = 0usize;
+            let op = Operation::Close {
+                app: 101,
+                pid: 42,
+                created: 1000,
+                wait: false,
+            };
+            let res = drive_call_exchange(
+                &mut supervisor,
+                generation,
+                1,
+                &op,
+                &lost,
+                || {
+                    auths += 1;
+                    Ok(true)
+                },
+                || Ok(()),
+            );
+            assert!(res.is_err(), "2nd Close authorization must be rejected");
+            assert_eq!(auths, 1);
+            drop(supervisor);
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn fence_scope_polls_non_ipc_cancellation_and_restores_on_drop() {
+        assert!(!fenced());
+        let tripped = Arc::new(AtomicBool::new(false));
+        let outer = FenceScope::enter({
+            let tripped = Arc::clone(&tripped);
+            move || tripped.load(Ordering::Acquire)
+        });
+        assert!(!fenced());
+        {
+            let inner = FenceScope::enter(|| true);
+            assert!(fenced());
+            drop(inner);
+        }
+        assert!(!fenced());
+        tripped.store(true, Ordering::Release);
+        assert!(fenced());
+        drop(outer);
+        assert!(!fenced());
     }
 }

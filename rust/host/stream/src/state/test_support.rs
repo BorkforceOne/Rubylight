@@ -46,7 +46,6 @@ impl Fixture {
         host.probing_codecs.store(false, Ordering::Release);
         host.startup_codecs.send_replace(true);
         host.startup_packed.send_replace(true);
-        host.neural.fake_hardware.store(true, Ordering::Release);
         Self { host }
     }
     pub fn client(&self, perm: u32) -> Client {

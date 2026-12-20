@@ -63,9 +63,14 @@ pub async fn apply(
                 format!("The body is not a Stream Doctor request: {error}."),
             )
         })?;
-    let snapshot = tokio::task::spawn_blocking(move || run(&h, &client, &request))
-        .await
-        .map_err(|error| Failure::internal("apply the stream doctor's remedy", error))??;
+    let snapshot = tokio::task::spawn_blocking(move || {
+        // Recheck live pairing and Launch permission right before applying a remedy.
+        let client = caller(&h, &c)?;
+        require(&client, LAUNCH, "Launch applications")?;
+        run(&h, &client, &request)
+    })
+    .await
+    .map_err(|error| Failure::internal("apply the stream doctor's remedy", error))??;
     Ok(json(StatusCode::OK, &snapshot))
 }
 

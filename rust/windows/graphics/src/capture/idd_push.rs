@@ -470,11 +470,18 @@ impl Session {
         let copied = fences
             .order_d3d11(seq)
             .and_then(|()| self.pool.copy(&self.gpu, &slot.texture, None));
+        let image = match copied {
+            Ok(image) => image,
+            Err(error) => {
+                // Never signal `released11` after a failed order/copy: a post-submit
+                // compute handoff failure may still be reading `slot.texture`.
+                fences.mark_ordering_failed();
+                return Err(error);
+            }
+        };
         // The copy is queued on this device (or ordered before it by the compute handoff),
         // so freeing now cannot let the driver overwrite pixels still being read.
-        let freed = fences.free(index, seq, false, false);
-        let image = copied?;
-        freed?;
+        fences.free(index, seq, false, false)?;
         let Some(mut image) = image else {
             return Ok(None);
         };

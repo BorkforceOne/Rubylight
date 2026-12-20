@@ -159,6 +159,7 @@ const replies = {
   '/api/session/console': { status: true, recovery: { session_id: 1, console_session_id: 1, can_reattach: false,
     reason: 'Rubylight already runs on the physical console.' } },
   '/api/display/golden_status': { status: true, exists: true, comparison_available: true, current_mismatch_reason: '' },
+  '/api/privacy-curtain': { status: true, mode: 'off', active: false, emergency_dismissed: false, can_toggle: false, monitors_covered: 0 },
   '/api/frame-limiter/status': { enabled: false, configured_provider: 'none', active_provider: 'none', resolved_path: '' },
   '/api/power': power(),
 };
@@ -263,6 +264,13 @@ if (home === 'streaming') {
   replies['/api/session/status'] = { activeSessions: 1, appRunning: true, appName: 'Skybound', paused: false, running: true,
     app: { name: 'Skybound', id: 3, uuid: 'steam-620' } };
   replies['/api/rtsp/sessions'] = { status: true, sessions: [liveStream()] };
+  replies['/api/privacy-curtain'] = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 1 };
+}
+if (replies['/api/config'].mcp_computer_use_enabled) {
+  replies['/api/workstations'].agent = {
+    active: false, paused: false, awaiting_approval: false, killed: false,
+    hotkey: 'Ctrl+Alt+Esc', takeover_hotkey_registered: true, cooldown_remaining_ms: 0, recent_actions: [],
+  };
 }
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming): the last 30 seconds had late pictures, as Stream Doctor reports them.
 if (process.env.SHOT_DOCTOR === 'late') {

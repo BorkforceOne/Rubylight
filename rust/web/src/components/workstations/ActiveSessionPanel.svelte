@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
@@ -31,6 +32,7 @@
     ontakeoveragent,
     onapproveagent,
     ondenyagent,
+    onresetagent,
     agentOverride = null,
   }: {
     session: WorkstationSession;
@@ -44,8 +46,9 @@
     onend: () => Promise<void> | void;
     onpauseagent?: () => Promise<void> | void;
     ontakeoveragent?: () => Promise<void> | void;
-    onapproveagent?: () => Promise<void> | void;
+    onapproveagent?: (requestId: string) => Promise<void> | void;
     ondenyagent?: () => Promise<void> | void;
+    onresetagent?: () => Promise<void> | void;
     agentOverride?: WorkstationAgentState | null;
   } = $props();
 
@@ -58,6 +61,11 @@
   const started = $derived(session.started_at_ms ? formatActivityTime(session.started_at_ms) : null);
   const presentation = $derived(presentationLabel(session.presentation, session.presentation_label));
   const agent = $derived(agentOverride ?? session.agent ?? null);
+  const approveRequestId = $derived(
+    agent?.awaiting_approval && typeof agent.pending_request_id === 'string'
+      ? agent.pending_request_id.trim()
+      : '',
+  );
 
   const telemetryRows = $derived.by(() => {
     const t = session.telemetry;
@@ -117,15 +125,20 @@
     </Banner>
   {/if}
 
-  <AgentControlPanel
-    {agent}
-    disabled={locked}
-    {busyAction}
-    {onpauseagent}
-    {ontakeoveragent}
-    {onapproveagent}
-    {ondenyagent}
-  />
+  {#key approveRequestId}
+    {@const boundRequestId = untrack(() => approveRequestId)}
+    <AgentControlPanel
+      {agent}
+      disabled={locked}
+      allowEmergency={true}
+      {busyAction}
+      {onpauseagent}
+      {ontakeoveragent}
+      onapproveagent={boundRequestId && onapproveagent ? () => onapproveagent(boundRequestId) : undefined}
+      {ondenyagent}
+      {onresetagent}
+    />
+  {/key}
 
   <div class="members-grid">
     <div class="member-box">
@@ -370,10 +383,11 @@
   .session-panel {
     display: grid;
     gap: var(--space-4);
-    padding: var(--space-4);
+    padding: var(--space-5);
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
     min-width: 0;
   }
   .session-head {

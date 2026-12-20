@@ -1376,8 +1376,12 @@
       "audio_night_mode": "야간 모드",
       "audio_headphone_surround": "헤드폰 서라운드",
       "encoder_focus": "인코더 포커스",
-      "sleep_after_idle_minutes": "유휴 시 절전"
-    }
+      "sleep_after_idle_minutes": "유휴 시 절전",
+      "privacy_curtain": "프라이버시 커튼",
+      "save_clip": "클립 저장"
+    },
+    "curtain_blank": "검은 화면",
+    "curtain_poster": "포스터"
   },
   "support": {
     "bundle_desc": "지원 번들에는 문제 해결을 위한 호스트 로그와 진단 정보가 들어 있으며, 주소, 사용자 및 기기 이름, 게임 제목은 표시로 바뀝니다.",

@@ -131,8 +131,8 @@ test('a partial removal names the apps kept and counts what went', () => {
     tone: 'ok',
   });
   assert.deepEqual(
-    removalMessage(3, '3 games', { deleted: 2, kept: [{ name: 'Mirage', error: 'Neural Rendering could not be removed' }] }),
-    { text: 'Removed 2 of 3 games. Kept Mirage: Neural Rendering could not be removed', tone: 'warn' },
+    removalMessage(3, '3 games', { deleted: 2, kept: [{ name: 'Mirage', error: 'the game is currently running' }] }),
+    { text: 'Removed 2 of 3 games. Kept Mirage: the game is currently running', tone: 'warn' },
   );
 });
 

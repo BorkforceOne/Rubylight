@@ -324,10 +324,10 @@ impl Core {
             self.summary.dropped += 1;
             return;
         }
-        self.last_owner_gamepad = Some(now);
         self.received = Some(now);
         match self.pads.handle_message(text, now) {
             Ok(outcome) => {
+                self.last_owner_gamepad = Some(now);
                 if !outcome.accepted && outcome.actions.is_empty() {
                     self.summary.gamepad_ignored += 1;
                 }
@@ -341,10 +341,10 @@ impl Core {
     /// One `input` channel message received at `now`.
     fn input(&mut self, text: &str, now: Instant) {
         self.summary.input_messages += 1;
-        self.last_owner_input = Some(now);
         self.received = Some(now);
         match butterpollo_session::webrtc::input::parse(text) {
             Ok(message) => {
+                self.last_owner_input = Some(now);
                 let events = self.channel.translate(message);
                 self.dispatch(events, now);
             }
@@ -994,7 +994,7 @@ pub fn spawn(h: Shared) -> Result<InputHandle> {
             return CoopSink::create(&h, session);
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = &h.reconnect_fixture {
+        if let Some(fixture) = h.reconnect_fixture() {
             let recorder = Recorder::for_fixture(fixture);
             return recorder.make();
         }

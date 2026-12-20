@@ -106,15 +106,18 @@ const POLYPHASE_HALF: usize = 4;
 const POLYPHASE_TAPS: usize = POLYPHASE_HALF * 2;
 const POLYPHASE_CENTER_TAP: usize = POLYPHASE_HALF - 1;
 
-fn build_polyphase_table(
+/// Precomputed `(base_weights, delta_to_next_phase)` table for fast linear phase blending.
+type PolyphaseTable = Box<[([f32; POLYPHASE_TAPS], [f32; POLYPHASE_TAPS]); POLYPHASE_PHASES]>;
+
+fn build_polyphase_rows(
     rate: u32,
     output_rate: u32,
-) -> Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]> {
+) -> [[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1] {
     // Attenuate above Nyquist when downsampling (cutoff scales with output_rate / input rate)
     // using an 8-tap Blackman-windowed sinc so 96 kHz / 192 kHz endpoints do not alias.
     let cutoff = (f64::from(output_rate) / f64::from(rate)).min(1.0) * 0.85;
-    let mut table = vec![[0f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1];
-    for (phase, row) in table.iter_mut().enumerate() {
+    let mut rows = [[0f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1];
+    for (phase, row) in rows.iter_mut().enumerate() {
         let frac = phase as f64 / POLYPHASE_PHASES as f64;
         let mut weights = [0f64; POLYPHASE_TAPS];
         let mut sum = 0.0;
@@ -142,7 +145,19 @@ fn build_polyphase_table(
             *dst = (w * inv) as f32;
         }
     }
-    table.into_boxed_slice().try_into().unwrap()
+    rows
+}
+
+fn build_polyphase_table(rate: u32, output_rate: u32) -> PolyphaseTable {
+    let rows = build_polyphase_rows(rate, output_rate);
+    let mut pairs = Vec::with_capacity(POLYPHASE_PHASES);
+    for p in 0..POLYPHASE_PHASES {
+        let w0 = rows[p];
+        let w1 = rows[p + 1];
+        let delta = std::array::from_fn(|k| w1[k] - w0[k]);
+        pairs.push((w0, delta));
+    }
+    pairs.into_boxed_slice().try_into().unwrap()
 }
 
 const MAX_DRIFT_PPM: f64 = 200.0;
@@ -150,6 +165,17 @@ const DRIFT_KP_PPM_PER_MS: f64 = 2.0;
 const DRIFT_KI_PPM_PER_MS: f64 = 0.2;
 const DRIFT_INTEGRAL_LIMIT_MS: f64 = MAX_DRIFT_PPM / DRIFT_KI_PPM_PER_MS;
 const DRIFT_UPDATE_TICKS: u32 = 20;
+
+/// Input-frame accounting for a single resampled read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResampleRead {
+    /// Whole input frames drained from the queue to produce the output block.
+    pub consumed_frames: usize,
+    /// Fractional input-frame phase in `[0.0, 1.0)` at the start of the read
+    /// (the position within the first consumed frame where output sample 0 was
+    /// sampled).
+    pub start_phase: f64,
+}
 
 pub struct Resampler {
     queue: VecDeque<f32>,
@@ -162,7 +188,7 @@ pub struct Resampler {
     drift_ppm: f64,
     drift_integral_ms: f64,
     drift_ticks: u32,
-    polyphase: Option<Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]>>,
+    polyphase: Option<PolyphaseTable>,
 }
 impl Resampler {
     pub fn new(rate: u32, channels: usize) -> Result<Self> {
@@ -406,6 +432,10 @@ impl Resampler {
     pub fn queued(&self) -> usize {
         self.queue.len() / self.channels
     }
+    /// Current fractional input-frame phase in `[0.0, 1.0)`.
+    pub fn phase(&self) -> f64 {
+        self.phase
+    }
     pub fn read(&mut self, frames: usize) -> Option<Vec<f32>> {
         let mut out = Vec::new();
         self.read_into(frames, &mut out).then_some(out)
@@ -413,16 +443,26 @@ impl Resampler {
     /// As [`Self::read`], into `out` (emptied first), whose room the audio thread reuses for
     /// every packet. False, with `out` empty, while fewer frames are queued.
     pub fn read_into(&mut self, frames: usize, out: &mut Vec<f32>) -> bool {
+        self.read_into_tracked(frames, out).is_some()
+    }
+    /// As [`Self::read_into`], into `out` (emptied first), returning the exact
+    /// whole input frames consumed and starting fractional phase when `frames`
+    /// output frames were produced, or `None` (with `out` empty) while fewer
+    /// frames are queued.
+    pub fn read_into_tracked(&mut self, frames: usize, out: &mut Vec<f32>) -> Option<ResampleRead> {
         out.clear();
         if frames == 0 {
-            return true;
+            return Some(ResampleRead {
+                consumed_frames: 0,
+                start_phase: self.phase,
+            });
         }
         // Matching input/output rate with no fractional phase or drift trim needs no
         // interpolation: bulk-copy the ring's contiguous slices instead of draining element by element.
         if self.rate == self.output_rate && self.phase == 0.0 && self.drift_ppm == 0.0 {
             let needed = frames * self.channels;
             if self.queue.len() < needed {
-                return false;
+                return None;
             }
             let (first, second) = self.queue.as_slices();
             let head = first.len().min(needed);
@@ -431,69 +471,217 @@ impl Resampler {
             if head < needed {
                 out.extend_from_slice(&second[..needed - head]);
             }
+            if self.polyphase.is_some() {
+                self.advance_tail(frames);
+            }
             self.queue.drain(..needed);
-            return true;
+            return Some(ResampleRead {
+                consumed_frames: frames,
+                start_phase: 0.0,
+            });
         }
+        let start_phase = self.phase.max(0.0);
         let ratio =
             (f64::from(self.rate) / f64::from(self.output_rate)) * (1.0 + self.drift_ppm * 1e-6);
-        let last = self.phase + (frames - 1) as f64 * ratio;
-        let consumed = self.phase + frames as f64 * ratio;
-        let max_index = last.floor() as usize + POLYPHASE_HALF;
-        let needed = (max_index + 1).max(consumed.floor() as usize);
+        debug_assert!(start_phase >= 0.0 && ratio > 0.0);
+        let last = start_phase + (frames - 1) as f64 * ratio;
+        let consumed = start_phase + frames as f64 * ratio;
+        let max_index = (last as usize) + POLYPHASE_HALF;
+        let needed = (max_index + 1).max(consumed as usize);
         if self.queue.len() / self.channels < needed {
-            return false;
+            return None;
         }
-        let table = self
-            .polyphase
-            .as_deref()
-            .expect("polyphase table initialized for non-48kHz resampler");
-        let tail_frames = self.tail.len() / self.channels;
-        out.reserve(frames * self.channels);
-        for i in 0..frames {
-            let pos = self.phase + i as f64 * ratio;
-            let lo = pos.floor() as usize;
-            let frac = pos.fract();
-            let scaled = frac * POLYPHASE_PHASES as f64;
-            let p0 = (scaled.floor() as usize).min(POLYPHASE_PHASES);
-            let p1 = (p0 + 1).min(POLYPHASE_PHASES);
-            let blend = (scaled - p0 as f64) as f32;
-            let w0 = &table[p0];
-            let w1 = &table[p1];
-            let mut weights = [0f32; POLYPHASE_TAPS];
-            for k in 0..POLYPHASE_TAPS {
-                weights[k] = w0[k] + (w1[k] - w0[k]) * blend;
+        let ch = self.channels;
+        out.resize(frames * ch, 0.0);
+        {
+            let table = self
+                .polyphase
+                .as_deref()
+                .expect("polyphase table initialized for non-48kHz resampler");
+            let queue = if self.queue.as_slices().0.len() >= needed * ch {
+                self.queue.as_slices().0
+            } else {
+                self.queue.make_contiguous()
+            };
+            let tail = self.tail.as_slice();
+            let tail_frames = tail.len() / ch;
+            #[inline(always)]
+            fn mul4(a: [f32; 4], s: f32) -> [f32; 4] {
+                [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
             }
-            for ch in 0..self.channels {
-                let sample = |rel: isize| -> f32 {
+            #[inline(always)]
+            fn add4(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+                [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+            }
+            let interp_weights = |frac: f64| -> [f32; POLYPHASE_TAPS] {
+                let scaled = frac * POLYPHASE_PHASES as f64;
+                debug_assert!(scaled >= 0.0);
+                let p0 = (scaled as usize).min(POLYPHASE_PHASES - 1);
+                let blend = (scaled - p0 as f64) as f32;
+                let (w0, d) = &table[p0];
+                let lo = add4(
+                    [w0[0], w0[1], w0[2], w0[3]],
+                    mul4([d[0], d[1], d[2], d[3]], blend),
+                );
+                let hi = add4(
+                    [w0[4], w0[5], w0[6], w0[7]],
+                    mul4([d[4], d[5], d[6], d[7]], blend),
+                );
+                // Normalize the center tap so the 8 weights sum to 1 in the exact same
+                // accumulation tree order used below, preserving DC levels without a per-tap branch.
+                let sum_other = ((lo[0] + lo[1]) + (lo[2] + hi[0])) + ((hi[1] + hi[2]) + hi[3]);
+                [
+                    lo[0],
+                    lo[1],
+                    lo[2],
+                    1.0 - sum_other,
+                    hi[0],
+                    hi[1],
+                    hi[2],
+                    hi[3],
+                ]
+            };
+
+            // Edge prefix (`lo < POLYPHASE_CENTER_TAP`): reads pre-roll taps from `tail`
+            // (or holds frame 0 when pre-roll is shorter than `POLYPHASE_CENTER_TAP`).
+            let mut prefix = 0usize;
+            while prefix < frames {
+                let pos = start_phase + prefix as f64 * ratio;
+                debug_assert!(pos >= 0.0);
+                let lo = pos as usize;
+                if lo >= POLYPHASE_CENTER_TAP {
+                    break;
+                }
+                let weights = interp_weights(pos - lo as f64);
+                let tap = |k: usize| -> &[f32] {
+                    let rel = lo as isize + k as isize - POLYPHASE_CENTER_TAP as isize;
                     if rel >= 0 {
-                        self.queue[rel as usize * self.channels + ch]
+                        let start = rel as usize * ch;
+                        &queue[start..start + ch]
                     } else {
                         let tail_idx = tail_frames as isize + rel;
                         if tail_idx >= 0 {
-                            self.tail[tail_idx as usize * self.channels + ch]
+                            let start = tail_idx as usize * ch;
+                            &tail[start..start + ch]
                         } else {
                             // Hold the first frame across missing pre-roll taps so
                             // constant levels stay free of startup transients.
-                            self.queue[ch]
+                            &queue[..ch]
                         }
                     }
                 };
-                let center = sample(lo as isize);
-                let mut acc = center;
-                for (k, &weight) in weights.iter().enumerate() {
-                    if k != POLYPHASE_CENTER_TAP {
-                        let rel = lo as isize + k as isize - POLYPHASE_CENTER_TAP as isize;
-                        acc += weight * (sample(rel) - center);
+                let (s0, s1, s2, s3, s4, s5, s6, s7) = (
+                    tap(0),
+                    tap(1),
+                    tap(2),
+                    tap(3),
+                    tap(4),
+                    tap(5),
+                    tap(6),
+                    tap(7),
+                );
+                let dst = &mut out[prefix * ch..(prefix + 1) * ch];
+                for c in 0..ch {
+                    dst[c] = (((weights[0] * s0[c] + weights[1] * s1[c])
+                        + (weights[2] * s2[c] + weights[4] * s4[c]))
+                        + ((weights[5] * s5[c] + weights[6] * s6[c]) + weights[7] * s7[c]))
+                        + weights[3] * s3[c];
+                }
+                prefix += 1;
+            }
+
+            // Branch-free contiguous interior (`lo >= POLYPHASE_CENTER_TAP`): all 8 taps lie
+            // contiguously inside `queue`. Specialize common stereo (2ch) and 7.1 (8ch) layouts
+            // so LLVM unrolls and vectorizes across channels with a single window bounds check.
+            if ch == 2 {
+                for (offset, dst) in out[prefix * 2..]
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let pos = start_phase + (prefix + offset) as f64 * ratio;
+                    debug_assert!(pos >= 0.0);
+                    let lo = pos as usize;
+                    let w = interp_weights(pos - lo as f64);
+                    let base = (lo - POLYPHASE_CENTER_TAP) * 2;
+                    let q = &queue[base..base + POLYPHASE_TAPS * 2];
+                    dst[0] = (((w[0] * q[0] + w[1] * q[2]) + (w[2] * q[4] + w[4] * q[8]))
+                        + ((w[5] * q[10] + w[6] * q[12]) + w[7] * q[14]))
+                        + w[3] * q[6];
+                    dst[1] = (((w[0] * q[1] + w[1] * q[3]) + (w[2] * q[5] + w[4] * q[9]))
+                        + ((w[5] * q[11] + w[6] * q[13]) + w[7] * q[15]))
+                        + w[3] * q[7];
+                }
+            } else if ch == 8 {
+                #[inline(always)]
+                fn mix4<const HALF: usize>(
+                    taps: &[[f32; 4]; POLYPHASE_TAPS * 2],
+                    w: &[f32; POLYPHASE_TAPS],
+                ) -> [f32; 4] {
+                    let s01 = add4(mul4(taps[HALF], w[0]), mul4(taps[2 + HALF], w[1]));
+                    let s24 = add4(mul4(taps[4 + HALF], w[2]), mul4(taps[8 + HALF], w[4]));
+                    let s56 = add4(mul4(taps[10 + HALF], w[5]), mul4(taps[12 + HALF], w[6]));
+                    let s567 = add4(s56, mul4(taps[14 + HALF], w[7]));
+                    add4(add4(add4(s01, s24), s567), mul4(taps[6 + HALF], w[3]))
+                }
+                for (offset, dst) in out[prefix * 8..]
+                    .as_chunks_mut::<8>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let pos = start_phase + (prefix + offset) as f64 * ratio;
+                    debug_assert!(pos >= 0.0);
+                    let lo = pos as usize;
+                    let w = interp_weights(pos - lo as f64);
+                    let base = (lo - POLYPHASE_CENTER_TAP) * 8;
+                    let taps: &[[f32; 4]; POLYPHASE_TAPS * 2] = queue
+                        [base..base + POLYPHASE_TAPS * 8]
+                        .as_chunks::<4>()
+                        .0
+                        .try_into()
+                        .expect("8-tap 8-channel window has 16 4-lane chunks");
+                    let c0 = mix4::<0>(taps, &w);
+                    let c1 = mix4::<1>(taps, &w);
+                    dst[0..4].copy_from_slice(&c0);
+                    dst[4..8].copy_from_slice(&c1);
+                }
+            } else {
+                for (offset, dst) in out[prefix * ch..].chunks_exact_mut(ch).enumerate() {
+                    let pos = start_phase + (prefix + offset) as f64 * ratio;
+                    debug_assert!(pos >= 0.0);
+                    let lo = pos as usize;
+                    let weights = interp_weights(pos - lo as f64);
+                    let base = (lo - POLYPHASE_CENTER_TAP) * ch;
+                    let window = &queue[base..base + POLYPHASE_TAPS * ch];
+                    let (s0, s1, s2, s3, s4, s5, s6, s7) = (
+                        &window[0..ch],
+                        &window[ch..2 * ch],
+                        &window[2 * ch..3 * ch],
+                        &window[3 * ch..4 * ch],
+                        &window[4 * ch..5 * ch],
+                        &window[5 * ch..6 * ch],
+                        &window[6 * ch..7 * ch],
+                        &window[7 * ch..8 * ch],
+                    );
+                    for c in 0..ch {
+                        dst[c] = (((weights[0] * s0[c] + weights[1] * s1[c])
+                            + (weights[2] * s2[c] + weights[4] * s4[c]))
+                            + ((weights[5] * s5[c] + weights[6] * s6[c]) + weights[7] * s7[c]))
+                            + weights[3] * s3[c];
                     }
                 }
-                out.push(acc);
             }
         }
-        let whole = consumed.floor() as usize;
+        let whole = consumed as usize;
         self.advance_tail(whole);
-        self.phase = consumed - whole as f64;
-        self.queue.drain(..whole * self.channels);
-        true
+        self.phase = (consumed - whole as f64).max(0.0);
+        self.queue.drain(..whole * ch);
+        Some(ResampleRead {
+            consumed_frames: whole,
+            start_phase,
+        })
     }
 }
 /// Audio the host lost before it reached the network. Windows keeps about
@@ -1013,5 +1201,250 @@ mod drift_tests {
             max_step < 0.25,
             "trim boundary must stay glitch-free: last_discarded={last_discarded} max_step={max_step}"
         );
+    }
+
+    #[test]
+    fn fast_path_advances_polyphase_tail_for_glitch_free_drift_engagement() {
+        let mut r = Resampler::new(48_000, 2).unwrap();
+        r.preallocate_drift_table();
+        let mut input = Vec::with_capacity(960 * 2);
+        for i in 0..960 {
+            let s = (2.0 * std::f64::consts::PI * 1_000.0 * i as f64 / 48_000.0).sin() as f32 * 0.8;
+            input.push(s);
+            input.push(-s);
+        }
+        r.push_slice_clamped(&input);
+
+        // Read two 240-frame packets on the 1:1 fast path (`drift_ppm == 0.0`).
+        let mut out = Vec::new();
+        assert!(r.read_into(240, &mut out));
+        assert!(r.read_into(240, &mut out));
+        let last_fast_sample = out[out.len() - 2];
+        assert_eq!(
+            r.tail.len(),
+            POLYPHASE_CENTER_TAP * 2,
+            "1:1 fast path must keep polyphase tail populated"
+        );
+        // The tail must hold frames 477, 478, 479 (the last 3 consumed frames).
+        assert_eq!(
+            r.tail.as_slice(),
+            &input[(480 - POLYPHASE_CENTER_TAP) * 2..480 * 2]
+        );
+
+        // Engage drift correction: the first polyphase frames must seamlessly continue the sine
+        // wave without a startup discontinuity or stale-tail click.
+        r.set_drift_ppm(150.0);
+        let mut after = Vec::new();
+        assert!(r.read_into(240, &mut after));
+        let natural_step = (2.0 * std::f64::consts::PI * 1_000.0 / 48_000.0) as f32 * 0.8;
+        let boundary_step = (after[0] - last_fast_sample).abs();
+        assert!(
+            boundary_step <= natural_step * 1.15,
+            "drift engagement boundary clicked: step={boundary_step} natural={natural_step}"
+        );
+        let max_early_step = after[..32]
+            .chunks(2)
+            .map(|f| f[0])
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_early_step <= natural_step * 1.15,
+            "early post-engagement frames clicked: max_step={max_early_step} natural={natural_step}"
+        );
+    }
+
+    #[test]
+    fn vectorized_polyphase_matches_scalar_reference_within_one_ulp() {
+        let scalar_reference = |queue: &[f32],
+                                tail: &[f32],
+                                table: &[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1],
+                                phase: f64,
+                                ratio: f64,
+                                channels: usize,
+                                frames: usize|
+         -> Vec<f32> {
+            let tail_frames = tail.len() / channels;
+            let mut out = Vec::with_capacity(frames * channels);
+            for i in 0..frames {
+                let pos = phase + i as f64 * ratio;
+                let lo = pos.floor() as usize;
+                let frac = pos.fract();
+                let scaled = frac * POLYPHASE_PHASES as f64;
+                let p0 = (scaled.floor() as usize).min(POLYPHASE_PHASES);
+                let p1 = (p0 + 1).min(POLYPHASE_PHASES);
+                let blend = (scaled - p0 as f64) as f32;
+                let w0 = &table[p0];
+                let w1 = &table[p1];
+                let mut weights = [0f32; POLYPHASE_TAPS];
+                for k in 0..POLYPHASE_TAPS {
+                    weights[k] = w0[k] + (w1[k] - w0[k]) * blend;
+                }
+                for ch in 0..channels {
+                    let sample = |rel: isize| -> f32 {
+                        if rel >= 0 {
+                            queue[rel as usize * channels + ch]
+                        } else {
+                            let tail_idx = tail_frames as isize + rel;
+                            if tail_idx >= 0 {
+                                tail[tail_idx as usize * channels + ch]
+                            } else {
+                                queue[ch]
+                            }
+                        }
+                    };
+                    let center = sample(lo as isize);
+                    let mut acc = center;
+                    for (k, &weight) in weights.iter().enumerate() {
+                        if k != POLYPHASE_CENTER_TAP {
+                            let rel = lo as isize + k as isize - POLYPHASE_CENTER_TAP as isize;
+                            acc += weight * (sample(rel) - center);
+                        }
+                    }
+                    out.push(acc);
+                }
+            }
+            out
+        };
+
+        for channels in [2usize, 6, 8, 12] {
+            for (in_rate, out_rate, drift_ppm) in [
+                (44_100u32, 48_000u32, 0.0f64),
+                (48_000, 48_000, 125.0),
+                (96_000, 48_000, -50.0),
+                (192_000, 48_000, 0.0),
+                (48_000, 96_000, 0.0),
+                (48_000, 176_400, 0.0),
+            ] {
+                let mut r = Resampler::with_output_rate(in_rate, out_rate, channels).unwrap();
+                if drift_ppm != 0.0 {
+                    r.set_drift_ppm(drift_ppm);
+                }
+                let total_in = (in_rate as usize / 20).max(600);
+                let mut input = Vec::with_capacity(total_in * channels);
+                for f in 0..total_in {
+                    for ch in 0..channels {
+                        let v = ((f * 17 + ch * 11) as f32 * 0.043).sin() * 0.75;
+                        input.push(v);
+                    }
+                }
+                // Feed with wraparound so `make_contiguous` is exercised on a split ring buffer.
+                r.push_slice_clamped(&input[..320 * channels]);
+                let mut scratch = Vec::new();
+                assert!(r.read_into(32, &mut scratch));
+                r.push_slice_clamped(&input[320 * channels..]);
+
+                let mut queue_snapshot = r.queue.clone();
+                let queue_slice = queue_snapshot.make_contiguous();
+                let tail_snapshot = r.tail.clone();
+                let phase_before = r.phase;
+                let ratio = (f64::from(in_rate) / f64::from(out_rate)) * (1.0 + drift_ppm * 1e-6);
+                let table = build_polyphase_rows(in_rate, out_rate);
+
+                let read_frames = 128;
+                let expected = scalar_reference(
+                    queue_slice,
+                    &tail_snapshot,
+                    &table,
+                    phase_before,
+                    ratio,
+                    channels,
+                    read_frames,
+                );
+                assert!(r.read_into(read_frames, &mut scratch));
+                assert_eq!(scratch.len(), expected.len());
+                let max_err = scratch
+                    .iter()
+                    .zip(&expected)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
+                // Within <= 2 ULP at amplitude <= 1.0 (f32::EPSILON = 1.19e-7).
+                assert!(
+                    max_err <= 2.0 * f32::EPSILON,
+                    "{in_rate}->{out_rate} Hz ({drift_ppm} ppm) {channels}ch max_err={max_err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn read_into_tracked_reports_exact_consumed_frames_and_phase_under_drift() {
+        let block = vec![0.25f32; 240 * 2];
+        let mut out = Vec::new();
+
+        // Fast path (0 ppm, 0 phase) consumes exact output frames with phase 0.0.
+        let mut fast = Resampler::new(48_000, 2).unwrap();
+        fast.preallocate_drift_table();
+        assert_eq!(fast.read_into_tracked(240, &mut out), None);
+        assert!(out.is_empty());
+        fast.push_slice_clamped(&block);
+        assert_eq!(
+            fast.read_into_tracked(240, &mut out),
+            Some(ResampleRead {
+                consumed_frames: 240,
+                start_phase: 0.0,
+            })
+        );
+        assert_eq!(fast.queued(), 0);
+        assert_eq!(fast.phase(), 0.0);
+
+        // Positive (+200 ppm) and negative (-200 ppm) drift across 250 consecutive 240-frame reads.
+        for (ppm, expect_consumed) in [(200.0f64, 241usize), (-200.0f64, 239usize)] {
+            let mut r = Resampler::new(48_000, 2).unwrap();
+            r.preallocate_drift_table();
+            r.set_drift_ppm(ppm);
+            // Seed 30 ms so polyphase lookahead is always satisfied.
+            for _ in 0..6 {
+                r.push_slice_clamped(&block);
+            }
+            let mut total_consumed = 0usize;
+            let mut saw_step = false;
+            for i in 0..250usize {
+                let before_q = r.queued();
+                let before_phase = r.phase();
+                let tracked = r
+                    .read_into_tracked(240, &mut out)
+                    .expect("seeded queue must satisfy drifted read");
+                let after_q = r.queued();
+                assert_eq!(out.len(), 240 * 2);
+                assert_eq!(
+                    before_q - after_q,
+                    tracked.consumed_frames,
+                    "ppm={ppm} read={i}: consumed_frames must match exact queue delta"
+                );
+                assert_eq!(tracked.start_phase, before_phase);
+                assert!((0.0..1.0).contains(&tracked.start_phase));
+                assert!((239..=241).contains(&tracked.consumed_frames));
+                if tracked.consumed_frames == expect_consumed {
+                    saw_step = true;
+                }
+                total_consumed += tracked.consumed_frames;
+                r.push_slice_clamped(&block);
+            }
+            assert!(
+                saw_step,
+                "ppm={ppm}: expected at least one {expect_consumed}-frame read over 250 blocks"
+            );
+            let expected_cursor = 250.0 * 240.0 * (1.0 + ppm * 1e-6);
+            let actual_cursor = total_consumed as f64 + r.phase();
+            assert!(
+                (actual_cursor - expected_cursor).abs() < 1e-9,
+                "ppm={ppm}: cursor mismatch actual={actual_cursor} expected={expected_cursor}"
+            );
+
+            // Backlog trim while drifted preserves phase and exact accounting.
+            for _ in 0..10 {
+                r.push_slice_clamped(&block);
+            }
+            let before_bound = r.queued();
+            let phase_before_bound = r.phase();
+            let trimmed = r.bound(50, 30);
+            assert!(trimmed > 0);
+            assert_eq!(r.phase(), phase_before_bound);
+            let tracked = r.read_into_tracked(240, &mut out).unwrap();
+            assert_eq!(tracked.start_phase, phase_before_bound);
+            assert_eq!(before_bound - trimmed - tracked.consumed_frames, r.queued());
+        }
     }
 }

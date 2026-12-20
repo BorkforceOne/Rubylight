@@ -412,3 +412,150 @@ fn update_is_transactional_and_rejects_injection() {
         .is_err()
     );
 }
+
+#[test]
+fn quoted_paths_virtual_display_mode_log_level_and_case_insensitive_enums_parse_cleanly() {
+    let dir = std::path::Path::new("/var/lib/rubylight");
+    let c = Config::parse(concat!(
+        "log_path = \"/tmp/Logs #1/host.log\"\n",
+        "file_state = \"state/host.json\"\n",
+        "virtual_display_mode = \"disabled\"\n",
+        "min_log_level = \"debug\"\n",
+        "touch_mode = \"Trackpad\"\n",
+        "dd_rotation_option = \"Auto\"\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        c.path("log_path", dir, "logs/butterpollo.log"),
+        std::path::PathBuf::from("/tmp/Logs #1/host.log")
+    );
+    assert_eq!(
+        c.path("file_state", dir, "state.json"),
+        dir.join("state/host.json")
+    );
+    assert_eq!(c.virtual_display_mode(true), "disabled");
+    assert_eq!(c.log_level(), "debug");
+    assert_eq!(c.touch_mode(), TouchMode::Trackpad);
+    assert_eq!(c.dd_rotation_option(), DisplayAdjust::Auto);
+}
+
+#[test]
+fn pyrowave_fec_invalid_update_is_rejected_without_erasing_saved_value() {
+    let mut cfg = Config::parse("pyrowave_critical_fec_percentage = 40\n").unwrap();
+    assert!(
+        cfg.update(
+            serde_json::json!({"pyrowave_critical_fec_percentage": "not-a-number"})
+                .as_object()
+                .unwrap()
+        )
+        .is_err()
+    );
+    assert_eq!(cfg.pyrowave_fec_percentage(), 40);
+
+    // Valid value equal to fec_percentage still deduplicates after validation.
+    cfg.update(
+        serde_json::json!({"pyrowave_critical_fec_percentage": 20})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!cfg.values.contains_key("pyrowave_critical_fec_percentage"));
+    assert_eq!(cfg.pyrowave_fec_percentage(), 20);
+}
+
+#[test]
+fn null_or_empty_override_layers_do_not_clobber_inherited_settings() {
+    // Finding #3: null retired pacing key must not clobber host packet_pacing = off.
+    let mut cfg = Config::parse("packet_pacing = off\n").unwrap();
+    cfg.update(
+        serde_json::json!({"wireless_adaptive_pacing": null})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cfg.packet_pacing(), PacketPacing::Off);
+    let mut layer = serde_json::json!({"pacing_max_bitrate_kbps": null})
+        .as_object()
+        .unwrap()
+        .clone();
+    cfg.fold_layer(&mut layer);
+    assert!(!layer.contains_key("packet_pacing"));
+
+    // Finding #6: migrate_overrides must not treat null/"" as concrete values.
+    let mut hdr = serde_json::json!({"dd_hdr_option": "", "dd_hdr_request_override": "force_on"})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(!migrate_overrides(&mut hdr));
+    assert_eq!(hdr["dd_hdr_request_override"], "force_on");
+
+    let mut fec =
+        serde_json::json!({"fec_percentage": null, "pyrowave_critical_fec_percentage": 20})
+            .as_object()
+            .unwrap()
+            .clone();
+    assert!(!migrate_overrides(&mut fec));
+    assert_eq!(fec["pyrowave_critical_fec_percentage"], 20);
+
+    let mut bitrate =
+        serde_json::json!({"link_rate_adaptation": false, "congestion_control": null})
+            .as_object()
+            .unwrap()
+            .clone();
+    assert!(!migrate_overrides(&mut bitrate));
+    assert_eq!(bitrate["link_rate_adaptation"], false);
+
+    let mut remote = serde_json::json!({
+        "remote_monitor_disconnect_on_stream_end": false,
+        "remote_monitor_disconnect_on_client_disconnect": ""
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    assert!(!migrate_overrides(&mut remote));
+    assert_eq!(remote["remote_monitor_disconnect_on_stream_end"], false);
+
+    // Finding #9: fold_updates returns true when it inserts updates="tell_me".
+    let mut updates = serde_json::json!({"update_check_interval": 86400})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(fold_updates(&mut updates, "off"));
+    assert_eq!(updates["updates"], "tell_me");
+}
+
+#[test]
+fn removed_pre_7_0_keys_still_trigger_pre_7_0_library_sync_migration() {
+    for marker in [
+        "nvenc_enable_min_qp = false",
+        "nvenc_force_split_encode = true",
+        "experimental_packed_444 = true",
+    ] {
+        let text = format!("{marker}\nlibrary_auto_sync = false\n");
+        let cfg = Config::parse(&text).unwrap();
+        assert!(cfg.boolean("steam_auto_sync", false), "{marker}");
+        assert!(cfg.boolean("playnite_auto_sync", false), "{marker}");
+    }
+}
+
+#[test]
+fn multiline_parse_rejects_continuation_nuls_and_handles_many_unclosed_lines_linearly() {
+    // NUL inside continuation line must reject the multiline value.
+    let cfg = Config::parse("global_prep_cmd = [\n  \"a\0b\"\n]\nport = 48123\n").unwrap();
+    assert!(!cfg.values.contains_key("global_prep_cmd"));
+    assert_eq!(cfg.port().unwrap(), 48123);
+
+    // Many repeated unclosed brackets followed by a valid key finish instantaneously.
+    let mut hostile = "k = [\n".repeat(10_000);
+    hostile.push_str("port = 48123\n");
+    let cfg = Config::parse(&hostile).unwrap();
+    assert!(!cfg.values.contains_key("k"));
+    assert_eq!(cfg.port().unwrap(), 48123);
+
+    // Adversarial unclosed brackets followed by closing brackets on last line.
+    let mut hostile2 = "k = [\n".repeat(5_000);
+    hostile2.push_str(&"]".repeat(5_001));
+    hostile2.push_str("\nport = 48124\n");
+    let cfg = Config::parse(&hostile2).unwrap();
+    assert_eq!(cfg.port().unwrap(), 48124);
+}

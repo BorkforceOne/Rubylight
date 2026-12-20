@@ -2,17 +2,12 @@
 // Uses the optional Playwright runtime like Console.browser.cjs; no host involved.
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
-const { warmUp } = require('./browser-warmup.cjs');
+const { startViteServer, warmUp } = require('./browser-warmup.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 let server, browser, base;
 before(async () => {
-  const { createServer } = await import('vite');
-  const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  server = await createServer({ root: __dirname, configFile: false, plugins: [svelte()],
-    server: { host: '127.0.0.1', port: 0, hmr: false } });
-  await server.listen();
-  base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({ headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   await warmUp(browser, base, ['/design.html']);

@@ -220,6 +220,7 @@ pub struct Encoder {
     source: Option<(u32, u32, Pixel)>,
     luminance: [f32; 2],
     hdr_metadata: Metadata,
+    pending_hdr_idr: bool,
     repeat: bool,
     repeat_cache: Option<CachedRepeat>,
     /// The couch menu's panel, drawn into GPU frames by the conversion.
@@ -263,6 +264,7 @@ impl Encoder {
             source: None,
             luminance: [100., 1.],
             hdr_metadata,
+            pending_hdr_idr: false,
             repeat: false,
             repeat_cache: None,
             overlay: None,
@@ -274,6 +276,9 @@ impl Encoder {
     }
 
     pub fn set_hdr_metadata(&mut self, metadata: Metadata) {
+        if should_request_hdr_idr(&self.config, &self.hdr_metadata, &metadata) {
+            self.pending_hdr_idr = true;
+        }
         self.hdr_metadata = metadata;
     }
 
@@ -435,9 +440,10 @@ impl Encoder {
         self.apply_bitrate(bitrate)?;
         let slot_index = self.convert_frame(image)?;
         let headroom = static_hdr_headroom(&self.config);
+        let force_idr = consume_idr_request(idr, &mut self.pending_hdr_idr);
         let raw = self.session.submit(
             &mut self.surfaces[slot_index],
-            idr,
+            force_idr,
             image.captured,
             started,
             headroom,
@@ -489,6 +495,20 @@ fn static_hdr_headroom(stream: &Negotiated) -> usize {
     } else {
         0
     }
+}
+
+/// Whether changing static HDR10 metadata requires forcing an IDR frame so
+/// `ensure_static_hdr_frame` delivers the updated SEI/OBU promptly.
+fn should_request_hdr_idr(stream: &Negotiated, previous: &Metadata, next: &Metadata) -> bool {
+    previous != next && static_hdr_headroom(stream) > 0
+}
+
+/// Consumes any pending HDR-metadata IDR request unconditionally before combining with
+/// `idr` so an already-requested IDR does not short-circuit and force a duplicate IDR on
+/// the next frame.
+fn consume_idr_request(idr: bool, pending_hdr_idr: &mut bool) -> bool {
+    let hdr_idr = std::mem::take(pending_hdr_idr);
+    idr || hdr_idr
 }
 
 /// Ensures HDR10 PQ keyframes carry static mastering-display and content-light
@@ -676,5 +696,88 @@ mod tests {
         assert!(!cached.matches_parts(&pixels_a, 32, 16, false, [10, 20], Some(120.0)));
         assert!(!cached.matches_parts(&pixels_a, 16, 32, false, [10, 20], Some(120.0)));
         assert!(!cached.matches_parts(&pixels_b, 16, 16, false, [10, 20], Some(120.0)));
+    }
+
+    #[test]
+    fn hdr_metadata_change_requests_idr_only_when_static_hdr_headroom_applies() {
+        let initial = Metadata::default();
+        let updated = Metadata {
+            maximum_nits: 1000,
+            max_cll: 800,
+            ..initial
+        };
+        let hevc_hdr = Negotiated {
+            hdr: true,
+            codec: 1,
+            ..Default::default()
+        };
+        let av1_hdr = Negotiated {
+            hdr: true,
+            codec: 2,
+            ..Default::default()
+        };
+        assert!(should_request_hdr_idr(&hevc_hdr, &initial, &updated));
+        assert!(should_request_hdr_idr(&av1_hdr, &initial, &updated));
+        assert!(
+            !should_request_hdr_idr(&hevc_hdr, &updated, &updated),
+            "identical metadata must not force an IDR"
+        );
+
+        let sdr = Negotiated {
+            hdr: false,
+            codec: 1,
+            ..Default::default()
+        };
+        let sdr_10bit = Negotiated {
+            hdr: true,
+            sdr_10bit: true,
+            codec: 1,
+            ..Default::default()
+        };
+        let h264_hdr = Negotiated {
+            hdr: true,
+            codec: 0,
+            ..Default::default()
+        };
+        let packed_444 = Negotiated {
+            hdr: true,
+            codec: 1,
+            chroma_packing: 1,
+            ..Default::default()
+        };
+        let hlg = Negotiated {
+            hdr: true,
+            codec: 1,
+            hdr_format: rubylight_protocol::hdr::HLG,
+            ..Default::default()
+        };
+        for stream in [sdr, sdr_10bit, h264_hdr, packed_444, hlg] {
+            assert!(
+                !should_request_hdr_idr(&stream, &initial, &updated),
+                "no static HDR headroom for {stream:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn consume_idr_request_clears_pending_hdr_idr_even_when_idr_already_requested() {
+        let mut pending = true;
+        assert!(consume_idr_request(true, &mut pending));
+        assert!(
+            !pending,
+            "an explicit IDR already satisfies the pending HDR IDR and must clear it"
+        );
+        assert!(
+            !consume_idr_request(false, &mut pending),
+            "following frame must not force a duplicate IDR"
+        );
+
+        pending = true;
+        assert!(consume_idr_request(false, &mut pending));
+        assert!(!pending);
+
+        assert!(consume_idr_request(true, &mut pending));
+        assert!(!pending);
+        assert!(!consume_idr_request(false, &mut pending));
     }
 }

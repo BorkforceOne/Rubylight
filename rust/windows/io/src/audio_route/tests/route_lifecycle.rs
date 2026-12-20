@@ -16,9 +16,13 @@ fn capture_only_route_preserves_pending_recovery_journal_and_skips_restore_on_dr
             id: "{virtual}".into(),
             before: vec![1, 2],
             applied: vec![3, 4],
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: [Some("{mic}".into()), None, None],
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &pending)?;
     let before_bytes = std::fs::read(path(dir.path()))?;
@@ -118,6 +122,8 @@ fn apply_acquire_defaults_skips_redundant_set_default_calls_while_saving_journal
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
 
     // 1. All 3 roles already on `{steam}` (reconnect with pending journal):
@@ -182,6 +188,8 @@ fn apply_acquire_defaults_skips_redundant_set_default_calls_while_saving_journal
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     let all_phys = std::array::from_fn(|_| Some("{hdmi-tv}".into()));
     switches.clear();
@@ -455,6 +463,8 @@ fn failed_format_acquire_locks_active_and_restore_reads_journal_under_journal_fi
             format: None,
             capture_before: Default::default(),
             reenabled_endpoint: None,
+            had_no_playback_endpoints: false,
+            ..Journal::default()
         };
         butterpollo_session::state::write_json(&path(dir.path()), &valid_journal)?;
         drop(journal_guard);

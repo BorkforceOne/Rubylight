@@ -303,6 +303,54 @@ test('ActiveSessionPanel renders paused agent state cleanly without pause button
   assert.match(overviewSrc, /workOverview\.readiness === 'ready'/);
   assert.match(overviewSrc, /workOverview\.phase === 'active'/);
   assert.match(overviewSrc, /workOverview\.phase === 'detached'/);
+  assert.match(overviewSrc, /workOverview\.agent\.awaiting_approval/);
+  assert.match(overviewSrc, /AI Agent Awaiting Approval/);
+  assert.match(overviewSrc, /Approve \/ Deny/);
   assert.match(overviewSrc, /AI Agent Active/);
   assert.match(overviewSrc, /Pause \/ Take over/);
+});
+
+test('Overview renders AI Agent Awaiting Approval status and Approve / Deny link when awaiting_approval is true', async () => {
+  const sessionMod = await server.ssrLoadModule('/src/lib/session.svelte.ts');
+  const Overview = (await server.ssrLoadModule('/src/pages/Overview.svelte')).default;
+  const previous = sessionMod.session.metadata;
+  try {
+    sessionMod.session.metadata = {
+      version: '8.0.0',
+      host_name: 'Studio PC',
+      pc_address: '127.0.0.1',
+      pc_addresses: [],
+      paired_devices: 1,
+      enable_pairing: false,
+      warnings: [],
+      encoder_status: { state: 'ready', h264: true },
+      capture_status: { displays: [{ display_name: 'DISPLAY1' }], virtual_display_configured: true },
+      virtual_display: { capable: true, ready: true },
+      audio_enabled: true,
+      features: {},
+      workstation: {
+        enabled: true,
+        readiness: 'ready',
+        phase: 'active',
+        controller: 'Work Laptop',
+        viewers: [],
+        viewer_count: 0,
+        agent: {
+          active: false,
+          paused: false,
+          awaiting_approval: true,
+          killed: false,
+          hotkey: 'Ctrl+Alt+Esc',
+          takeover_hotkey_registered: true,
+          recent_actions: [],
+        },
+      },
+    };
+    const html = render(Overview).body;
+    assert.match(html, /AI Agent Awaiting Approval/);
+    assert.match(html, /Approve \/ Deny/);
+    assert.match(html, /agent-pill[^>]*paused/);
+  } finally {
+    sessionMod.session.metadata = previous;
+  }
 });

@@ -1778,8 +1778,10 @@ mod tests {
             assert_eq!(parsed.channels, 1);
 
             let ext = make_ext(rate, 2, 22, 16, KSDATAFORMAT_SUBTYPE_PCM);
-            // SAFETY: `ext` contains a complete `WAVEFORMATEX` plus 22-byte extension.
-            let parsed = unsafe { parse_wave_format(&ext.base) }.unwrap();
+            // SAFETY: `ext` contains a complete `WAVEFORMATEX` plus 22-byte extension;
+            // cast from the full struct so provenance covers the trailing extension bytes.
+            let parsed =
+                unsafe { parse_wave_format((&raw const ext).cast::<WAVEFORMATEX>()) }.unwrap();
             assert_eq!(parsed.rate, rate);
             assert_eq!(parsed.channels, 2);
             assert_eq!(parsed.block_align, 4);
@@ -1793,17 +1795,23 @@ mod tests {
 
         let short_cb = make_ext(48_000, 1, 21, 16, KSDATAFORMAT_SUBTYPE_PCM);
         // SAFETY: `short_cb` is a live `Extensible` struct.
-        assert!(unsafe { parse_wave_format(&short_cb.base) }.is_none());
+        let parsed_short_cb =
+            unsafe { parse_wave_format((&raw const short_cb).cast::<WAVEFORMATEX>()) };
+        assert!(parsed_short_cb.is_none());
 
         let bad_bits = make_ext(48_000, 1, 22, 24, KSDATAFORMAT_SUBTYPE_PCM);
         // SAFETY: `bad_bits` is a live `Extensible` struct.
-        assert!(unsafe { parse_wave_format(&bad_bits.base) }.is_none());
+        let parsed_bad_bits =
+            unsafe { parse_wave_format((&raw const bad_bits).cast::<WAVEFORMATEX>()) };
+        assert!(parsed_bad_bits.is_none());
 
         let mut ieee_float = KSDATAFORMAT_SUBTYPE_PCM;
         ieee_float[0] = 0x03;
         let bad_sub = make_ext(48_000, 1, 22, 16, ieee_float);
         // SAFETY: `bad_sub` is a live `Extensible` struct.
-        assert!(unsafe { parse_wave_format(&bad_sub.base) }.is_none());
+        let parsed_bad_sub =
+            unsafe { parse_wave_format((&raw const bad_sub).cast::<WAVEFORMATEX>()) };
+        assert!(parsed_bad_sub.is_none());
     }
 
     #[test]

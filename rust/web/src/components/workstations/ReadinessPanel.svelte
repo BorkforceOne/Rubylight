@@ -254,6 +254,8 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
+    background-image: var(--wash);
+    box-shadow: var(--edge), var(--shadow);
   }
   .lead {
     display: grid;
@@ -278,8 +280,12 @@
   .finding {
     display: grid;
     justify-items: start;
-    gap: var(--space-1);
+    gap: var(--space-1-5);
     margin-top: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--sunken);
   }
   p { color: var(--ink-2); line-height: var(--leading); max-width: 75ch; }
   a {
@@ -368,13 +374,13 @@
     summary::after { grid-column: 3; }
   }
   @container (max-width: 560px) {
-    .lead { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); padding-block: 0 var(--space-2); }
-    .art { width: clamp(70px, 22cqw, 104px); }
-    .copy { display: contents; }
-    .copy > p, .finding, .lead-links, .repair-box { grid-column: 1 / -1; margin-top: 0; }
+    .lead { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-block: 0 var(--space-3); }
+    .art { grid-column: 1; grid-row: 1; width: clamp(104px, 38cqw, 148px); }
+    .copy { grid-column: 1; grid-row: 2; display: grid; gap: var(--space-2); }
+    .copy > p, .finding, .lead-links, .repair-box { margin-top: 0; }
     .copy > p { font-size: var(--text-sm); }
-    .finding { margin-block-start: var(--space-1); }
-    .lead-links { margin-block-start: var(--space-2); }
+    .finding { margin-block-start: var(--space-1); padding: var(--space-3); }
+    .lead-links { margin-block-start: var(--space-1); }
     .counts { grid-column: 1; justify-self: start; font-size: var(--text-xs); }
     summary::after { grid-row: 1 / span 2; }
     li { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }

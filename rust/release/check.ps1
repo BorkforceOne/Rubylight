@@ -106,10 +106,24 @@ if (-not (Test-Path $installer) -and (Test-Path "$out\rubylight-rc-setup-$Versio
     $installer = "$out\butterpollo-setup-$Version.exe"
     $zip = "$out\butterpollo-rust-$Version-windows-x64.zip"
 }
-foreach ($line in Get-Content "$out\SHA256SUMS") {
-    $hash, $name = $line -split '\s+', 2
-    if ((Get-FileHash "$out\$name" -Algorithm SHA256).Hash -ne $hash) { throw "$name does not match SHA256SUMS" }
+function Assert-ReleaseHashes([string] $Manifest, [string[]] $Artifacts) {
+    $entries = @{}
+    foreach ($line in Get-Content -LiteralPath $Manifest) {
+        if (-not $line.Trim()) { continue }
+        if ($line.Trim() -notmatch '^([a-f0-9]{64})\s+\*?(.+)$') { throw 'Malformed SHA256SUMS entry' }
+        $hash, $name = $Matches[1], $Matches[2]
+        if ($entries.ContainsKey($name)) { throw "Duplicate SHA256SUMS entry for $name" }
+        $entries[$name] = $hash
+    }
+    foreach ($path in $Artifacts) {
+        $name = Split-Path -Leaf $path
+        if (-not $entries.ContainsKey($name)) { throw "Missing SHA256SUMS entry for $name" }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $entries[$name]) {
+            throw "$name does not match SHA256SUMS"
+        }
+    }
 }
+Assert-ReleaseHashes "$out\SHA256SUMS" @($installer, $zip)
 Expand-Archive $zip -DestinationPath $out
 
 # Gone with this process if the check stops early: build-lock.ps1 checks the pid.
@@ -141,6 +155,7 @@ function Get-CheckPrimaryDisplayId {
     ($diagnostics.monitors | Where-Object primary | Select-Object -First 1).device_id
 }
 
+$streamEvidence = @()
 foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120', 'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444') {
     if ($SkipStreams -contains $case) { Write-Warning "stream $case skipped (-SkipStreams); recorded in VALIDATION.json"; continue }
     $codec = $case -replace '-(vrr|recovery|behind|120|144|warp)$'
@@ -179,6 +194,8 @@ foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behi
     }
     Step "stream $case"
     Invoke-StreamCase $case $stream $run
+    $streamEvidence += @('--stream', $case)
+    if ($script:CheckRetried) { $streamEvidence += @('--retried', $case) }
     if ($VirtualHdr -and $case -eq 'pyrowave-hdr-444') {
         # The virtual display can still be primary after its test process exits. Otherwise
         # protocol.py can bind its host to a monitor which vanishes before /launch.
@@ -211,31 +228,34 @@ if (-not $NoInstall) {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
     # The install resets Windows' last-input time: that is this check's, not the user's.
     $ours = (& $python "$tools\user_idle.py" begin) -split ' '
-    $arguments = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tools\elevated.ps1`"",
-        '-Package', "`"$package`"", '-Installer', "`"$installer`"", '-Version', $Version, '-Work', "`"$run`""
-    if ($admin) {
-        Step 'display self-test as SYSTEM and install'
-        # Started from here, Windows PowerShell inherits PowerShell 7's module
-        # path and cannot load Get-FileHash; give it its own.
-        $modulePath = $env:PSModulePath
-        $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
-        try { Start-Process powershell -WindowStyle Hidden -ArgumentList $arguments }
-        finally { $env:PSModulePath = $modulePath }
-    } elseif ($current) {
-        Step 'display self-test as SYSTEM and install'
-        @{ version = $Version } | ConvertTo-Json | Set-Content (Join-Path $Work 'request.json')
-        schtasks /Run /TN ButterpolloReleaseElevated | Out-Null
-    } else {
-        if ($task) { Write-Warning 'The release elevation task is out of date; run rust/release/elevation.ps1 as administrator again.' }
-        Step 'display self-test as SYSTEM and install (UAC prompt)'
-        Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments
+    try {
+        $arguments = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tools\elevated.ps1`"",
+            '-Package', "`"$package`"", '-Installer', "`"$installer`"", '-Version', $Version, '-Work', "`"$run`""
+        if ($admin) {
+            Step 'display self-test as SYSTEM and install'
+            # Started from here, Windows PowerShell inherits PowerShell 7's module
+            # path and cannot load Get-FileHash; give it its own.
+            $modulePath = $env:PSModulePath
+            $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+            try { Start-Process powershell -WindowStyle Hidden -ArgumentList $arguments }
+            finally { $env:PSModulePath = $modulePath }
+        } elseif ($current) {
+            Step 'display self-test as SYSTEM and install'
+            @{ version = $Version } | ConvertTo-Json | Set-Content (Join-Path $Work 'request.json')
+            schtasks /Run /TN ButterpolloReleaseElevated | Out-Null
+        } else {
+            if ($task) { Write-Warning 'The release elevation task is out of date; run rust/release/elevation.ps1 as administrator again.' }
+            Step 'display self-test as SYSTEM and install (UAC prompt)'
+            Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments
+        }
+        $deadline = (Get-Date).AddMinutes(15)
+        while (-not (Test-Path "$run\elevated\done.txt")) {
+            if ((Get-Date) -gt $deadline) { throw 'The elevated step did not finish; was the UAC prompt declined?' }
+            Start-Sleep -Seconds 2
+        }
+    } finally {
+        if ($ours.Count -eq 2) { & $python "$tools\user_idle.py" end @ours }
     }
-    $deadline = (Get-Date).AddMinutes(15)
-    while (-not (Test-Path "$run\elevated\done.txt")) {
-        if ((Get-Date) -gt $deadline) { throw 'The elevated step did not finish; was the UAC prompt declined?' }
-        Start-Sleep -Seconds 2
-    }
-    if ($ours.Count -eq 2) { & $python "$tools\user_idle.py" end @ours }
     if (-not (Test-Path "$run\elevated\installed.json")) { throw "The install did not finish; see $run\elevated\transcript.txt" }
     if (-not (Test-Path "$run\elevated\display-self-test.json")) {
         Write-Warning "The display self-test wrote no report; see $run\elevated\transcript.txt"
@@ -251,6 +271,7 @@ $record = @('--version', $Version, '--package', $package, '--work', $run, '--out
 $record += @('--seconds', [int]((Get-Date) - $started).TotalSeconds)
 if ($RealClient) { $record += @('--real-client', $RealClient) }
 if (-not $NoInstall) { $record += '--installed' }
+$record += $streamEvidence
 foreach ($skip in $SkipStreams) { $record += @('--skipped', $skip) }
 & $python "$tools\validation.py" @record
 if ($NoUpload) {
@@ -261,9 +282,9 @@ gh release upload $tag -R $repo --clobber "$run\VALIDATION.json"
 # gh writes UTF-8; read in the console's code page, every non-ASCII
 # character in the release text came back garbled (rc.23).
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$body = gh release view $tag -R $repo --json body --jq .body
+$body = (gh release view $tag -R $repo --json body --jq .body) -join "`n"
 if ($body -notmatch 'VALIDATION\.json') {
-    $body = ($body -join "`n").TrimEnd() +
+    $body = $body.TrimEnd() +
         " · [Host validation](https://github.com/$repo/releases/download/$tag/VALIDATION.json)`n"
     [IO.File]::WriteAllText("$run\body.md", $body, [Text.UTF8Encoding]::new($false))
     gh release edit $tag -R $repo --notes-file "$run\body.md"

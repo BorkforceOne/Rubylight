@@ -7,6 +7,30 @@ use anyhow::{Context, Result};
 use butterpollo_session::state::{App, PrepCommand};
 use std::collections::{BTreeMap, HashMap};
 
+/// Sanitizes an application display name before placing it in `SUNSHINE_APP_NAME` /
+/// `APOLLO_APP_NAME`, which `expand()` substitutes into `cmd.exe` command templates.
+/// Matches `butterpollo_crypto::pairing::command_device_name` by replacing shell
+/// metacharacters (`&`, `|`, `"`, `(`, `)`, `%`, `^`, `<`, `>`, `;`, `\r`, `\n`, etc.)
+/// while keeping normal letters, digits, spaces, and benign punctuation intact.
+fn command_app_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | ':') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Sanitizes an application UUID before placing it in `APOLLO_APP_UUID`.
+fn command_app_uuid(uuid: &str) -> String {
+    uuid.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect()
+}
+
 /// Whether starting the app runs any command, which needs the user's
 /// environment and token.
 fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
@@ -117,6 +141,13 @@ pub(super) fn launch_with_environment(
             placeholder.prep.clear();
             placeholder.extra.remove("detached");
             placeholder.extra.remove("state-cmd");
+            placeholder.extra.remove("steam-id");
+            placeholder.extra.remove("steam-install-dir");
+            placeholder.extra.remove("launcher-install-dir");
+            placeholder.extra.remove("launcher-launch");
+            placeholder.extra.remove("launcher-command");
+            placeholder.extra.remove("playnite-id");
+            placeholder.extra.remove("playnite-fullscreen");
             placeholder
                 .extra
                 .insert("exclude-global-prep-cmd".into(), true.into());
@@ -147,8 +178,6 @@ pub(super) fn launch_with_environment(
             return Ok(running);
         }
     };
-    // A broken or outdated mod install fails the launch here, loudly.
-    crate::neural::before_launch(h, app)?;
     let mut app = app.clone();
     let document = h.app_document.read().unwrap();
     if let Some(values) = document.get("env").and_then(serde_json::Value::as_object) {
@@ -203,7 +232,7 @@ pub(super) fn launch_with_environment(
     );
     for (name, value) in [
         ("SUNSHINE_APP_ID", app.id().to_string()),
-        ("SUNSHINE_APP_NAME", app.name.clone()),
+        ("SUNSHINE_APP_NAME", command_app_name(&app.name)),
         ("SUNSHINE_CLIENT_WIDTH", render_width.to_string()),
         ("SUNSHINE_CLIENT_HEIGHT", render_height.to_string()),
         (
@@ -273,11 +302,12 @@ pub(super) fn launch_with_environment(
     for (name, value) in [
         (
             "APOLLO_APP_UUID",
-            app.extra
-                .get("uuid")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            command_app_uuid(
+                app.extra
+                    .get("uuid")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default(),
+            ),
         ),
         (
             "APOLLO_CLIENT_RENDER_WIDTH",

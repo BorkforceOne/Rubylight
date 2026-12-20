@@ -320,3 +320,107 @@ fn ntstatus_codes_and_keepalive_parking_and_pid_playing_match_contract() {
         crate::profiles::steam_controller::BATTERY_REPORT_ID
     );
 }
+
+#[test]
+fn lifecycle_guards_reject_unpowered_out_of_range_and_unowned_commit_and_clamped_feedback() {
+    let mut dev = DeviceState::new();
+    dev.powered = true;
+    let owner = 11;
+    let other = 22;
+    let create = CreateControllerRequest::new(0, Profile::DualSense as u16);
+    let (_, g) = dev.check_create_preflight(owner, &create).unwrap();
+    let _ = dev.begin_create(owner, &create, g, false).unwrap();
+    dev.publish_vhf(0, 0xA11CE);
+    assert!(dev.commit_start(0, owner, true));
+
+    // Unowned or already-active commit_start must not clobber the active slot.
+    assert!(!dev.commit_start(0, other, false));
+    assert!(!dev.commit_start(0, owner, false));
+    assert_eq!(dev.slots[0].state, SlotState::Active);
+    assert_eq!(dev.slots[0].vhf, Some(0xA11CE));
+
+    // Out-of-range controller_id never panics across DeviceState VHF/pump APIs.
+    let bad = MAX_CONTROLLERS + 5;
+    assert!(!dev.commit_start(bad, owner, true));
+    assert_eq!(
+        dev.pump_enqueue_and_take(bad, None, 0, false),
+        Err(DriverStatus::InvalidParameter)
+    );
+    assert_eq!(dev.on_vhf_ready_for_next_report(bad, 0), (None, false));
+    let mut buf = [0u8; 64];
+    assert_eq!(
+        dev.on_get_input_report(bad, 0, &mut buf, 0),
+        Err(DriverStatus::InvalidParameter)
+    );
+    assert_eq!(
+        dev.on_get_feature(bad, 0x05, &mut buf),
+        Err(DriverStatus::InvalidParameter)
+    );
+    assert_eq!(
+        dev.on_set_feature(bad, 0x08, &buf),
+        DriverStatus::InvalidParameter
+    );
+    assert_eq!(
+        dev.on_write_report(bad, 0x02, &buf, 0),
+        (DriverStatus::InvalidParameter, None, false)
+    );
+
+    // PlayStation on_get_feature distinguishes short buffers from unknown IDs.
+    let mut short = [0u8; 4];
+    assert_eq!(
+        dev.on_get_feature(0, dualsense::FEATURE_CALIBRATION_ID, &mut short),
+        Err(DriverStatus::BufferTooSmall)
+    );
+    assert_eq!(
+        dev.on_get_feature(0, 0xFE, &mut short),
+        Err(DriverStatus::InvalidDeviceRequest)
+    );
+
+    // Unpowered submit_input_state rejects without mutating slot state.
+    dev.powered = false;
+    let input = InputStateRequest {
+        controller_id: 0,
+        buttons: 0x1234,
+        ..Default::default()
+    };
+    assert_eq!(
+        dev.submit_input_state(owner, &input, 100, true),
+        Err(DriverStatus::DeviceNotReady)
+    );
+    assert!(!dev.slots[0].have_last_input);
+
+    // FeedbackEvent::new clamps payload_size to the 32-byte wire payload capacity.
+    let oversized = [0xABu8; 64];
+    let ev = FeedbackEvent::new(
+        0,
+        crate::protocol::FeedbackType::RawOutputReport,
+        &oversized,
+    );
+    assert_eq!(ev.payload_size, 32);
+    assert_eq!(ev.payload, [0xABu8; 32]);
+
+    // PID envelope fade with huge elapsed_ms after shortening duration_ms does not overflow or invert.
+    let mut pid = pid_ff::PidEngine::new();
+    assert!(pid.create_new_effect(&[pid_ff::PID_CREATE_NEW_EFFECT_REPORT_ID, 1, 0, 0]));
+    let mut se = [0u8; 16];
+    se[0] = pid_ff::PID_SET_EFFECT_REPORT_ID;
+    se[1] = 1;
+    se[2] = pid_ff::PidEffectType::ConstantForce as u8;
+    se[9] = 255;
+    assert!(pid.set_effect(&se));
+    let mut env = [0u8; 10];
+    env[0] = pid_ff::PID_SET_ENVELOPE_REPORT_ID;
+    env[1] = 1;
+    env[8..10].copy_from_slice(&1u16.to_le_bytes()); // fade_ms = 1, fade_level = 0
+    assert!(pid.set_envelope(&env));
+    let mut cf = [0u8; 4];
+    cf[0] = pid_ff::PID_SET_CONSTANT_FORCE_REPORT_ID;
+    cf[1] = 1;
+    cf[2..4].copy_from_slice(&(pid_ff::PID_NOMINAL_MAX as i16).to_le_bytes());
+    assert!(pid.set_constant_force(&cf));
+    assert!(pid.effect_operation(&[pid_ff::PID_EFFECT_OPERATION_REPORT_ID, 1, 1, 1]));
+    pid.advance(240_000);
+    se[3..5].copy_from_slice(&100u16.to_le_bytes());
+    assert!(pid.set_effect(&se));
+    assert_eq!(pid.rumble().low_frequency, 0);
+}

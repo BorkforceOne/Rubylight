@@ -122,6 +122,7 @@ class ChurnRunner(unittest.TestCase):
                     (cwd / 'config/sunshine.conf').write_text('capture = wgc\n')
                     (cwd / 'config/logs/butterpollo.log').write_text('encoder capability probe completed')
                 elif command[1].endswith('interop.py'):
+                    process.poll.return_value = 0
                     (folder / 'pairing.json').write_text('{"uuid":"test","appid":1}')
                 elif command[0].endswith('client.exe'):
                     with (cwd / 'config/logs/butterpollo.log').open('a') as host_log:
@@ -182,7 +183,7 @@ class ChurnRunner(unittest.TestCase):
                   patch('soak.requests.Session', side_effect=[admin, client]), patch('soak.time') as clock,
                   patch('soak.Guard') as guard, patch('builtins.print')):
                 processes.Popen.side_effect = spawn
-                guard.return_value.check.return_value = 'encoder stalled' if hang else None
+                guard.return_value.check.side_effect = lambda: 'encoder stalled' if hang and 'launch' in endpoints else None
                 clock.monotonic.side_effect = lambda: now
                 clock.perf_counter.side_effect = lambda: now
                 clock.sleep.side_effect = tick

@@ -433,8 +433,6 @@ fn expected(feature: Feature) -> Availability {
         Feature::ContinueHere => Supported,
         // Gaming permissions do not establish a live, separately granted Work controller.
         Feature::WorkstationControl | Feature::WorkstationWorkspaces => Unsupported(None),
-        // Listed always; reading needs View streams, which every permission includes.
-        Feature::NeuralFrameGeneration => Supported,
         // Restart/shutdown and pairing approval are offered, but this client has no grant.
         Feature::PcRestart | Feature::PcShutdown => {
             Unsupported(Some(Reason::RestartShutdownPermission))
@@ -466,7 +464,11 @@ fn expected(feature: Feature) -> Availability {
         | Feature::AckedLtr
         | Feature::HdrCalibration
         | Feature::GamepadOverride
-        | Feature::WifiKeepAwake => Supported,
+        | Feature::WifiKeepAwake
+        | Feature::PrivacyCurtain
+        | Feature::MonitorSwitch
+        | Feature::DvrDownload
+        | Feature::WorkstationAgent => Supported,
     }
 }
 
@@ -477,13 +479,6 @@ fn expected(feature: Feature) -> Availability {
 async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
     let h = Harness::configured_with(10_000, 1, "", Some(butterpollo_web::native_api::router()))
         .await?;
-    // Seed an AMD GPU so GPU-less CI runners exercise host neural frame generation advertisement.
-    *h.h.neural.adapters.lock().unwrap() = Some(vec![butterpollo_session::neural::Adapter {
-        name: "AMD Radeon 780M Graphics".into(),
-        luid: 1,
-        vendor: butterpollo_session::neural::AMD,
-        device: 0x1900,
-    }]);
     let suspends = Arc::new(Suspends::default());
     h.h.power.set_backend(suspends.clone());
     let client = device(&h, u32::MAX, &[("allow_sleep", true)])?;

@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Modo nocturno",
       "audio_headphone_surround": "Sonido envolvente",
       "encoder_focus": "Enfoque del codificador",
-      "sleep_after_idle_minutes": "Suspender en reposo"
-    }
+      "sleep_after_idle_minutes": "Suspender en reposo",
+      "privacy_curtain": "Cortina de privacidad",
+      "save_clip": "Guardar clip"
+    },
+    "curtain_blank": "Negro",
+    "curtain_poster": "Póster"
   },
   "support": {
     "bundle_desc": "El paquete de soporte incluye los registros y diagnósticos del host para resolver problemas, con las direcciones, los nombres de usuarios y dispositivos y los títulos de juegos sustituidos por marcas.",

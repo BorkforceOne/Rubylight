@@ -1,6 +1,6 @@
 //! MMDevice endpoint enumeration and undocumented `IPolicyConfig` COM bindings.
 use anyhow::{Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use windows::{
     Win32::{
@@ -45,6 +45,23 @@ const SPEAKER_LOW_FREQUENCY: u32 = 0x8;
 /// Full-range speaker mask matching `mask`: every speaker except LFE.
 pub(super) fn full_range_mask(mask: u32) -> u32 {
     mask & !SPEAKER_LOW_FREQUENCY
+}
+
+/// The endpoint's configured speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`) and
+/// full-range speaker mask (`PKEY_AudioEndpoint_FullRangeSpeakers`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SpeakerLayout {
+    #[serde(default)]
+    pub(super) physical: Option<u32>,
+    #[serde(default)]
+    pub(super) full_range: Option<u32>,
+}
+
+impl SpeakerLayout {
+    /// Whether both `PhysicalSpeakers` and `FullRangeSpeakers` match `mask`.
+    pub(super) fn matches(self, mask: u32) -> bool {
+        self.physical == Some(mask) && self.full_range == Some(full_range_mask(mask))
+    }
 }
 
 /// The render or capture endpoint `id`. COM must be initialised on this thread.
@@ -243,44 +260,101 @@ impl Policy {
         }
         Ok(())
     }
-    /// The endpoint's configured speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`), or
-    /// None when Windows has none stored.
-    pub(super) fn speakers(&self, id: &str) -> Result<Option<u32>> {
-        // SAFETY: COM is initialised by the caller; the PROPVARIANT GetValue returns is
-        // cleared once after it is read.
-        unsafe {
-            let store = endpoint(id)?.OpenPropertyStore(STGM_READ)?;
-            let mut value = store.GetValue(&PHYSICAL_SPEAKERS)?;
-            let mask = PropVariantToUInt32(&value).ok();
-            let _ = PropVariantClear(&mut value);
-            Ok(mask)
-        }
-    }
-    /// Sets the endpoint's speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`) and full-range
-    /// mask (`PKEY_AudioEndpoint_FullRangeSpeakers`) to match `mask`, as "Configure speakers" does.
-    pub(super) fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
-        let ui4 = |value: u32| PROPVARIANT {
-            Anonymous: PROPVARIANT_0 {
-                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
-                    vt: windows::Win32::System::Variant::VT_UI4,
-                    wReserved1: 0,
-                    wReserved2: 0,
-                    wReserved3: 0,
-                    Anonymous: PROPVARIANT_0_0_0 { ulVal: value },
-                }),
-            },
+    /// Reads the endpoint's configured speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`)
+    /// and full-range speaker mask (`PKEY_AudioEndpoint_FullRangeSpeakers`), returning `None`
+    /// for either key when Windows has none stored (`VT_EMPTY`).
+    pub(super) fn speaker_layout(&self, id: &str) -> Result<SpeakerLayout> {
+        let device = endpoint(id)?;
+        // SAFETY: COM is initialised by the caller, `device` is a live IMMDevice, and each
+        // returned `PROPVARIANT` clears itself via `Drop` (`PropVariantClear`).
+        let (physical_value, full_range_value) = unsafe {
+            let store = device.OpenPropertyStore(STGM_READ)?;
+            (
+                store.GetValue(&PHYSICAL_SPEAKERS)?,
+                store.GetValue(&FULL_RANGE_SPEAKERS)?,
+            )
         };
-        let physical = ui4(mask);
-        let full_range = ui4(full_range_mask(mask));
-        // SAFETY: COM is initialised by the caller; both VT_UI4 PROPVARIANTs own no memory and
-        // outlive SetValue, which copies them.
+        let physical = propvariant_u32(&physical_value)?;
+        let full_range = propvariant_u32(&full_range_value)?;
+        Ok(SpeakerLayout {
+            physical,
+            full_range,
+        })
+    }
+    /// Restores both `PKEY_AudioEndpoint_PhysicalSpeakers` and
+    /// `PKEY_AudioEndpoint_FullRangeSpeakers` to their exact prior states: `Some(v)` writes
+    /// `VT_UI4(v)`, and `None` writes `VT_EMPTY` to delete the property key.
+    pub(super) fn restore_speaker_layout(&self, id: &str, layout: SpeakerLayout) -> Result<()> {
+        let physical = speaker_propvariant(layout.physical);
+        let full_range = speaker_propvariant(layout.full_range);
+        let device = endpoint(id)?;
+        // SAFETY: COM is initialised by the caller; VT_UI4 and VT_EMPTY PROPVARIANTs own no
+        // heap memory and outlive SetValue, which copies them.
         unsafe {
-            let store = endpoint(id)?.OpenPropertyStore(STGM_READWRITE)?;
+            let store = device.OpenPropertyStore(STGM_READWRITE)?;
             store.SetValue(&PHYSICAL_SPEAKERS, &physical)?;
             store.SetValue(&FULL_RANGE_SPEAKERS, &full_range)?;
             store.Commit()?;
         }
         Ok(())
+    }
+    /// Sets the endpoint's speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`) and full-range
+    /// mask (`PKEY_AudioEndpoint_FullRangeSpeakers`) to match `mask`, as "Configure speakers" does.
+    pub(super) fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
+        self.restore_speaker_layout(
+            id,
+            SpeakerLayout {
+                physical: Some(mask),
+                full_range: Some(full_range_mask(mask)),
+            },
+        )
+    }
+}
+
+/// Builds a `VT_UI4(v)` or `VT_EMPTY` `PROPVARIANT` for audio endpoint speaker keys.
+fn speaker_propvariant(value: Option<u32>) -> PROPVARIANT {
+    use windows::Win32::System::Variant::{VT_EMPTY, VT_UI4};
+    match value {
+        Some(v) => PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_UI4,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { ulVal: v },
+                }),
+            },
+        },
+        None => PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_EMPTY,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { ulVal: 0 },
+                }),
+            },
+        },
+    }
+}
+
+/// Extracts an optional `u32` speaker mask from a `PROPVARIANT` without calling
+/// `PropVariantToUInt32` (which coerces `VT_EMPTY` to `Ok(0)`, corrupting unset speaker
+/// keys into `Some(0)`). Returns `Ok(None)` for `VT_EMPTY`, `Ok(Some(v))` for `VT_UI4(v)`,
+/// and an error for any unexpected variant type.
+fn propvariant_u32(prop: &PROPVARIANT) -> Result<Option<u32>> {
+    use windows::Win32::System::Variant::{VT_EMPTY, VT_UI4};
+    // SAFETY: `PROPVARIANT` always carries a valid `vt` discriminant, and `ulVal` is read
+    // only after confirming `vt == VT_UI4`.
+    unsafe {
+        let inner = &*prop.Anonymous.Anonymous;
+        match inner.vt {
+            VT_EMPTY => Ok(None),
+            VT_UI4 => Ok(Some(inner.Anonymous.ulVal)),
+            other => bail!("unexpected audio speaker property variant type {}", other.0),
+        }
     }
 }
 
@@ -375,4 +449,34 @@ pub(crate) fn find<'a>(endpoints: &'a [Endpoint], requested: &str) -> Option<&'a
             .iter()
             .find(|endpoint| field(endpoint).eq_ignore_ascii_case(requested))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Variant::VT_I4;
+
+    #[test]
+    fn propvariant_u32_distinguishes_vt_empty_from_vt_ui4_zero_and_masks() -> Result<()> {
+        assert_eq!(propvariant_u32(&speaker_propvariant(None))?, None);
+        assert_eq!(propvariant_u32(&PROPVARIANT::default())?, None);
+        assert_eq!(propvariant_u32(&speaker_propvariant(Some(0)))?, Some(0));
+        assert_eq!(
+            propvariant_u32(&speaker_propvariant(Some(0x63f)))?,
+            Some(0x63f)
+        );
+        let unexpected = PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_I4,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { lVal: 3 },
+                }),
+            },
+        };
+        assert!(propvariant_u32(&unexpected).is_err());
+        Ok(())
+    }
 }

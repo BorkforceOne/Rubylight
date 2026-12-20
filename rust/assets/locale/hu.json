@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Éjszakai mód",
       "audio_headphone_surround": "Fejhallgató surround",
       "encoder_focus": "Kódoló fókusza",
-      "sleep_after_idle_minutes": "Alvás tétlenségnél"
-    }
+      "sleep_after_idle_minutes": "Alvás tétlenségnél",
+      "privacy_curtain": "Adatvédelmi függöny",
+      "save_clip": "Klip mentése"
+    },
+    "curtain_blank": "Fekete",
+    "curtain_poster": "Poszter"
   },
   "support": {
     "bundle_desc": "A támogatási csomag a gazdagép naplóit és diagnosztikai adatait tartalmazza a hibakereséshez; a címeket, a felhasználó- és eszközneveket és a játékcímeket jelölők helyettesítik.",

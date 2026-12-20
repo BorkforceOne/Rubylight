@@ -1220,10 +1220,9 @@ impl<D: ChildDesktop> Engine<D> {
                                 .visits
                                 .iter()
                                 .filter(|v| !v.fenced && v.member.role == Role::Viewer);
-                            let active_browser = book
-                                .grants
-                                .iter()
-                                .filter(|g| g.visit != visit && g.connected && active(g));
+                            let active_browser = book.grants.iter().filter(|g| {
+                                g.visit != visit && !g.control && g.connected && active(g)
+                            });
                             let audience: std::collections::BTreeSet<_> = live_viewers
                                 .clone()
                                 .map(|v| v.visit.to_string())

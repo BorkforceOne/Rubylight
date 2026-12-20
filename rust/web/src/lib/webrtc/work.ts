@@ -319,6 +319,252 @@ export function isInputReleaseShortcut(event: Pick<KeyboardEvent, 'ctrlKey' | 'a
   return Boolean(event.ctrlKey && event.altKey && event.shiftKey && (event.code === 'KeyR' || event.code === 'KeyZ'));
 }
 
+export interface ParsedAgentHotkey {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+  code: string;
+  key: string;
+}
+
+const NAMED_HOTKEY_CODES: Readonly<Record<string, string>> = {
+  esc: 'Escape',
+  escape: 'Escape',
+  space: 'Space',
+  spacebar: 'Space',
+  pause: 'Pause',
+  break: 'Pause',
+  tab: 'Tab',
+  enter: 'Enter',
+  return: 'Enter',
+  backspace: 'Backspace',
+  bksp: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  insert: 'Insert',
+  ins: 'Insert',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pgup: 'PageUp',
+  pagedown: 'PageDown',
+  pgdn: 'PageDown',
+  left: 'ArrowLeft',
+  arrowleft: 'ArrowLeft',
+  right: 'ArrowRight',
+  arrowright: 'ArrowRight',
+  up: 'ArrowUp',
+  arrowup: 'ArrowUp',
+  down: 'ArrowDown',
+  arrowdown: 'ArrowDown',
+  capslock: 'CapsLock',
+  caps: 'CapsLock',
+  printscreen: 'PrintScreen',
+  prtsc: 'PrintScreen',
+};
+
+/** Parses a configured panic hotkey string such as `"Ctrl+Alt+Esc"` or `"Ctrl+Alt+Shift+K"`. */
+export function parseAgentHotkey(spec: string | null | undefined): ParsedAgentHotkey | null {
+  const raw = (spec ?? '').trim();
+  if (!raw) return null;
+  const parts = raw
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  let ctrl = false;
+  let alt = false;
+  let shift = false;
+  let meta = false;
+  let mainToken = '';
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (lower === 'ctrl' || lower === 'control') ctrl = true;
+    else if (lower === 'alt' || lower === 'option' || lower === 'menu') alt = true;
+    else if (lower === 'shift') shift = true;
+    else if (lower === 'meta' || lower === 'win' || lower === 'super' || lower === 'cmd' || lower === 'command') meta = true;
+    else if (!mainToken) mainToken = part;
+    else return null;
+  }
+  if (!mainToken) return null;
+  const lower = mainToken.toLowerCase();
+  if (lower in NAMED_HOTKEY_CODES) {
+    const code = NAMED_HOTKEY_CODES[lower]!;
+    return {
+      ctrl,
+      alt,
+      shift,
+      meta,
+      code,
+      key: code === 'Space' ? ' ' : code.toLowerCase(),
+    };
+  }
+  if (/^[a-z]$/i.test(mainToken)) {
+    return { ctrl, alt, shift, meta, code: `Key${mainToken.toUpperCase()}`, key: lower };
+  }
+  if (/^[0-9]$/.test(mainToken)) {
+    return { ctrl, alt, shift, meta, code: `Digit${mainToken}`, key: mainToken };
+  }
+  if (/^f([1-9]|1[0-9]|2[0-4])$/i.test(mainToken)) {
+    const fn = mainToken.toUpperCase();
+    return { ctrl, alt, shift, meta, code: fn, key: fn.toLowerCase() };
+  }
+  return { ctrl, alt, shift, meta, code: mainToken, key: lower };
+}
+
+interface CachedAgentHotkey {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+  codeLower: string;
+  key: string;
+}
+
+function toCachedHotkey(parsed: ParsedAgentHotkey | null): CachedAgentHotkey | null {
+  if (!parsed) return null;
+  return {
+    ctrl: parsed.ctrl,
+    alt: parsed.alt,
+    shift: parsed.shift,
+    meta: parsed.meta,
+    codeLower: parsed.code.toLowerCase(),
+    key: parsed.key,
+  };
+}
+
+const DEFAULT_PANIC_HOTKEY = toCachedHotkey(parseAgentHotkey('Ctrl+Alt+Esc'))!;
+let cachedHotkeySpec: string | null | undefined = undefined;
+let cachedHotkeyValue: CachedAgentHotkey | null = null;
+
+function resolveCachedHotkey(spec: string | null | undefined): CachedAgentHotkey | null {
+  if (spec === cachedHotkeySpec) return cachedHotkeyValue;
+  cachedHotkeySpec = spec;
+  cachedHotkeyValue = toCachedHotkey(parseAgentHotkey(spec));
+  return cachedHotkeyValue;
+}
+
+function matchesCachedHotkey(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code' | 'key'>,
+  parsed: CachedAgentHotkey,
+): boolean {
+  if (
+    Boolean(event.ctrlKey) !== parsed.ctrl ||
+    Boolean(event.altKey) !== parsed.alt ||
+    Boolean(event.shiftKey) !== parsed.shift ||
+    Boolean(event.metaKey) !== parsed.meta
+  ) {
+    return false;
+  }
+  const eventCode = event.code ? event.code.trim() : '';
+  if (eventCode && eventCode.toLowerCase() === parsed.codeLower) return true;
+  const eventKey = event.key ? event.key.toLowerCase() : '';
+  if (eventKey && eventKey === parsed.key) return true;
+  return false;
+}
+
+/** Checks whether a keyboard event matches a parsed hotkey specification. */
+export function matchesHotkeySpec(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code' | 'key'>,
+  spec: string | null | undefined,
+): boolean {
+  const parsed = resolveCachedHotkey(spec);
+  return parsed !== null && matchesCachedHotkey(event, parsed);
+}
+
+export type WorkUploadDestination =
+  | {
+      allowed: true;
+      target: 'share';
+      shareId: number;
+      shareName: string;
+      path: string;
+    }
+  | {
+      allowed: true;
+      target: 'clipboard';
+      shareId: null;
+      path: '';
+    }
+  | {
+      allowed: false;
+      code: 'files-write-denied' | 'share-read-only' | 'clipboard-write-denied';
+      reason: string;
+    };
+
+/**
+ * Mirrors host `upload_target` (`rust/host/stream/src/workstation/services/files/browser.rs`):
+ * uploading to a shared folder requires `filesWrite` + a writable share; uploading without an
+ * active share targets the workstation clipboard and additionally requires `clipboardWrite` and an
+ * empty folder path.
+ */
+export function resolveWorkUploadDestination(params: {
+  filesWrite: boolean;
+  clipboardWrite: boolean;
+  activeShare: WorkSharedFolder | null;
+  path?: string;
+  hasWritableShare?: boolean;
+}): WorkUploadDestination {
+  if (!params.filesWrite) {
+    return {
+      allowed: false,
+      code: 'files-write-denied',
+      reason: 'File uploads are not granted for this workstation session.',
+    };
+  }
+  if (params.activeShare) {
+    if (!params.activeShare.readOnly) {
+      return {
+        allowed: true,
+        target: 'share',
+        shareId: params.activeShare.id,
+        shareName: params.activeShare.name,
+        path: params.path ?? '',
+      };
+    }
+    return {
+      allowed: false,
+      code: 'share-read-only',
+      reason: params.hasWritableShare
+        ? `${params.activeShare.name} is read-only. Select a writable shared folder to upload files.`
+        : params.clipboardWrite
+          ? `${params.activeShare.name} is read-only. No writable shared folder is currently configured.`
+          : `${params.activeShare.name} is read-only. No writable shared folder is available, and clipboard uploads require Write clipboard permission.`,
+    };
+  }
+  if (params.clipboardWrite) {
+    return {
+      allowed: true,
+      target: 'clipboard',
+      shareId: null,
+      path: '',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'clipboard-write-denied',
+    reason:
+      'No writable shared folder is available, and clipboard file uploads require Write clipboard permission. Add a writable shared folder or grant Write clipboard access in Workstations.',
+  };
+}
+
+/**
+ * Local emergency-takeover shortcut matcher for `/work/`: always intercepts `Ctrl+Alt+Esc`
+ * and also matches `agentHotkey` when a custom hotkey is configured on the host.
+ */
+export function isAgentPanicShortcut(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code' | 'key'>,
+  agentHotkey?: string | null,
+): boolean {
+  if (matchesCachedHotkey(event, DEFAULT_PANIC_HOTKEY)) return true;
+  if (agentHotkey) {
+    const parsed = resolveCachedHotkey(agentHotkey);
+    if (parsed !== null && matchesCachedHotkey(event, parsed)) return true;
+  }
+  return false;
+}
+
 /** Detect what integrations this browser and context genuinely support. */
 export function detectBrowserCapabilities(env: {
   isSecureContext?: boolean;
@@ -1824,6 +2070,7 @@ export class WorkStream implements SurfaceInputStream {
   private iceDisconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private videoStream: MediaStream | null = null;
   private audioStream: MediaStream | null = null;
+  private cursorChannel: RTCDataChannel | null = null;
   private videoTracks = new Set<MediaStreamTrack>();
   private audioTracks = new Set<MediaStreamTrack>();
   private audioPlaybackEnabled = true;
@@ -1879,6 +2126,25 @@ export class WorkStream implements SurfaceInputStream {
       this.controlReady &&
       this.control?.readyState === 'open'
     );
+  }
+
+  /** Whether the workstation signalling WebSocket is still open. */
+  isSignallingLive(): boolean {
+    return !this.closed && this.sig !== null && !this.sig.closed;
+  }
+
+  /**
+   * Requests a fresh IDR keyframe over the live `work-control` channel without tearing down
+   * the single-use grant. Permitted for both controller and viewer sessions.
+   */
+  requestKeyframe(): boolean {
+    if (!this.isSignallingLive() || this.control?.readyState !== 'open') return false;
+    try {
+      this.control.send(JSON.stringify({ type: 'request-keyframe' }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   getPolicyRevision(): number | undefined {
@@ -2036,9 +2302,13 @@ export class WorkStream implements SurfaceInputStream {
       stream.connecting = false;
       return stream;
     } catch (error) {
+      const terminal = stream.pendingTermination;
       stream.teardown();
       if (signal?.aborted) {
         throw abortSignalError(signal.reason);
+      }
+      if (terminal) {
+        throw terminal;
       }
       if (error instanceof SignallingError && !error.code) {
         if (isApprovalExpired(stream.grant, nowFn())) {
@@ -3304,9 +3574,31 @@ export class WorkStream implements SurfaceInputStream {
       if (channel.label === WORK_CONTROL_LABEL) {
         this.pinControlChannel(channel);
       } else if (channel.label === 'cursor') {
+        if (this.cursorChannel && this.cursorChannel !== channel) {
+          this.cursorChannel.onmessage = null;
+          try {
+            this.cursorChannel.close();
+          } catch {
+            // Ignore close errors.
+          }
+        }
+        this.cursorChannel = channel;
         channel.binaryType = 'arraybuffer';
         channel.onmessage = (msg) => {
-          if (msg.data instanceof ArrayBuffer) this.callbacks.onCursor?.(msg.data);
+          if (this.closed || this.cursorChannel !== channel) return;
+          if (msg.data instanceof ArrayBuffer) {
+            this.callbacks.onCursor?.(msg.data);
+          } else if (ArrayBuffer.isView(msg.data)) {
+            const view = msg.data;
+            this.callbacks.onCursor?.(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer);
+          } else if (typeof Blob !== 'undefined' && msg.data instanceof Blob) {
+            void msg.data
+              .arrayBuffer()
+              .then((buf) => {
+                if (!this.closed && this.cursorChannel === channel) this.callbacks.onCursor?.(buf);
+              })
+              .catch(() => {});
+          }
         };
       }
     };
@@ -3328,8 +3620,17 @@ export class WorkStream implements SurfaceInputStream {
       };
     }
 
+    const ensureOpen = () => {
+      if (this.pendingTermination) {
+        throw this.pendingTermination;
+      }
+      if (this.closed || this.pc !== pc || !this.sig || this.sig.closed) {
+        throw new SignallingError('Workstation session closed.', 'session-closed');
+      }
+    };
     let offerMsg = preOffer;
     if (!offerMsg) {
+      ensureOpen();
       const offerTimeoutMs = computeWaitTimeoutMs(this.grant.approvalPending);
       if (offerTimeoutMs <= 0) {
         const code = isApprovalExpired(this.grant, nowFn()) ? 'approval-expired' : 'expired-grant';
@@ -3355,9 +3656,13 @@ export class WorkStream implements SurfaceInputStream {
         this.callbacks.onApproved?.(patch);
       }
     }
+    ensureOpen();
     await pc.setRemoteDescription({ type: 'offer', sdp: String(offerMsg.sdp ?? '') });
+    ensureOpen();
     const answer = await pc.createAnswer();
+    ensureOpen();
     await pc.setLocalDescription(answer);
+    ensureOpen();
     this.sig!.send('answer', { sdp: answer.sdp });
   }
 
@@ -3655,12 +3960,17 @@ export class WorkStream implements SurfaceInputStream {
 
   async requestHandoff(timeoutMs = DEFAULT_TERMINAL_ACK_TIMEOUT_MS): Promise<WorkTerminalCommandResult> {
     if (this.closed) return { confirmed: false, message: 'Workstation session is already closed.' };
-    this.suspendMediaAndInput();
+    const isController = this.grant.role === 'controller';
+    if (isController) {
+      this.suspendMediaAndInput();
+    }
     if (!this.sig || this.sig.closed) {
-      if (this.grant.role === 'controller') this.teardown();
+      if (isController) this.teardown();
       return { confirmed: false };
     }
-    this.pendingTerminalCommand = 'handoff';
+    if (isController) {
+      this.pendingTerminalCommand = 'handoff';
+    }
     try {
       const reply = await this.sig.request(
         'work-handoff',
@@ -3671,16 +3981,18 @@ export class WorkStream implements SurfaceInputStream {
       );
       if (reply.type === 'work-error' || reply.type === 'error') {
         const message = typeof reply.message === 'string' ? neutral(reply.message.trim()) : 'Handoff was refused.';
-        if (this.grant.role === 'controller') this.teardown();
+        if (isController) this.teardown();
         return { confirmed: false, rejected: true, message };
       }
-      if (this.grant.role === 'controller') this.teardown();
+      if (isController) this.teardown();
       return { confirmed: true };
     } catch {
-      if (this.grant.role === 'controller') this.teardown();
+      if (isController) this.teardown();
       return { confirmed: false };
     } finally {
-      this.pendingTerminalCommand = null;
+      if (isController) {
+        this.pendingTerminalCommand = null;
+      }
     }
   }
 
@@ -4047,6 +4359,20 @@ export class WorkStream implements SurfaceInputStream {
     if (this.grant.role !== 'controller' || !this.grant.permissions.filesWrite) {
       throw new SignallingError('File uploads are not granted for this workstation session.', 'files-write-denied');
     }
+    const hasShareId =
+      options?.shareId !== undefined && Number.isSafeInteger(options.shareId) && options.shareId > 0;
+    if (!hasShareId && !this.grant.permissions.clipboardWrite) {
+      throw new SignallingError(
+        'No writable shared folder is selected, and clipboard file uploads require Write clipboard permission.',
+        'clipboard-write-denied',
+      );
+    }
+    if (!hasShareId && options?.path && options.path.trim().length > 0) {
+      throw new SignallingError('Clipboard file uploads cannot target a folder path.', 'invalid-file-path');
+    }
+    if (hasShareId && options?.path !== undefined && options.path !== '' && !isSafeWorkRelativePath(options.path)) {
+      throw new SignallingError('Shared folder upload path is invalid.', 'invalid-file-path');
+    }
     const channel = this.ensureControlReady();
     if (!Number.isFinite(file.size) || file.size < 0 || file.size > WORK_FILE_MAX_BYTES) {
       throw new SignallingError('Selected file exceeds the workstation transfer size limit.', 'file-too-large');
@@ -4091,11 +4417,11 @@ export class WorkStream implements SurfaceInputStream {
       chunk_size: effectiveChunkBytes,
       total_chunks: totalChunks,
     };
-    if (options?.shareId !== undefined && Number.isSafeInteger(options.shareId) && options.shareId > 0) {
-      startFrame.share_id = options.shareId;
-    }
-    if (options?.path && isSafeWorkRelativePath(options.path)) {
-      startFrame.path = options.path;
+    if (hasShareId) {
+      startFrame.share_id = options!.shareId;
+      if (options?.path && isSafeWorkRelativePath(options.path)) {
+        startFrame.path = options.path;
+      }
     }
     channel.send(JSON.stringify(startFrame));
 
@@ -4349,6 +4675,7 @@ export class WorkStream implements SurfaceInputStream {
   teardown() {
     if (this.closed) return;
     this.releaseAll();
+    this.moves.clear();
     this.closed = true;
     this.controlReady = false;
     this.transportSuspended = true;
@@ -4376,6 +4703,15 @@ export class WorkStream implements SurfaceInputStream {
         // Ignore close errors.
       }
     }
+    if (this.cursorChannel) {
+      this.cursorChannel.onmessage = null;
+      try {
+        this.cursorChannel.close();
+      } catch {
+        // Ignore close errors.
+      }
+    }
+    this.cursorChannel = null;
     for (const track of this.videoTracks) {
       try {
         track.enabled = false;

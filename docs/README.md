@@ -36,7 +36,7 @@ Start with the [everyday use guide](everyday-use.md). **Home** shows live stream
 | See the game's cover instead of the desktop while a game starts | [Launch curtain](configuration.md#launch-curtain) |
 | Open a menu inside the stream from any client | [Couch menu](configuration.md#couch-menu) |
 | Decide what each device may do | [Devices and permissions](everyday-use.md#devices-and-permissions) · [Host control](configuration.md#host-control-for-a-device) |
-| Keep each device's own in-game settings, or add frame generation to a game | [Managed game files](configuration.md#managed-game-files) · [Neural Rendering](configuration.md#neural-rendering) |
+| Keep each device's own in-game settings | [Managed game files](configuration.md#managed-game-files) |
 | Wake or sleep the PC from a device | [Sleep and wake](everyday-use.md#sleep-and-wake) |
 | Share the clipboard, files, folders or USB devices | [Sharing with a device](everyday-use.md#sharing-with-a-device) · [USB forwarding](usb-forwarding.md) |
 | Back up or move my settings | [Settings backup and restore](configuration.md#settings-backup-and-restore) |
@@ -191,3 +191,5 @@ Working documents from the project's development: plans, designs, investigations
 | [Project history](butterpollo-cpp.md) | The C++ fork that preceded the Rust host, and the [archived C++ references](https://github.com/RamazanKara/Rubylight/blob/2.0.0-rc.23/docs/legacy/README.md). |
 | [Contributors](../CONTRIBUTORS.md) | Everyone who helped, with their GitHub names. |
 | [License](../LICENSE) and [credits](../NOTICE) | GPL-3.0-only, and the projects Rubylight builds on. |
+
+Optional support for development: [Buy Me a Coffee](https://buymeacoffee.com/RamazanKara).

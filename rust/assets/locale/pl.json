@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Tryb nocny",
       "audio_headphone_surround": "Dźwięk przestrzenny w słuchawkach",
       "encoder_focus": "Focus kodera",
-      "sleep_after_idle_minutes": "Uśpij przy bezczynności"
-    }
+      "sleep_after_idle_minutes": "Uśpij przy bezczynności",
+      "privacy_curtain": "Kurtyna prywatności",
+      "save_clip": "Zapisz klip"
+    },
+    "curtain_blank": "Czarny",
+    "curtain_poster": "Plakat"
   },
   "support": {
     "bundle_desc": "Pakiet pomocy zawiera dzienniki i diagnostykę hosta do rozwiązywania problemów; adresy, nazwy użytkowników i urządzeń oraz tytuły gier są zastąpione znacznikami.",

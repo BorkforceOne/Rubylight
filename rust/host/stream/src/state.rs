@@ -72,7 +72,7 @@ pub type Sessions = butterpollo_session::session::Sessions<
 
 pub struct Host {
     #[cfg(any(test, feature = "test-support"))]
-    pub reconnect_fixture: Option<Arc<crate::stream::reconnect_harness::Fixture>>,
+    reconnect_fixture: std::sync::OnceLock<Arc<crate::stream::reconnect_harness::Fixture>>,
     pub directory: PathBuf,
     pub config_path: PathBuf,
     pub paired_path: PathBuf,
@@ -258,8 +258,6 @@ pub struct Host {
     pub webhooks: crate::webhooks::Webhooks,
     /// Nucleus Co-op: its install, the co-op entries and the session it runs.
     pub nucleus: crate::nucleus::Registry,
-    /// Neural Rendering: the GPU check, and each app's install or removal.
-    pub neural: crate::neural::Neural,
     /// The NVIDIA component's download, removal and last failure.
     pub nvidia_component: crate::nvidia_component::NvidiaComponent,
     pub assets: PathBuf,
@@ -343,9 +341,22 @@ impl Host {
 
     /// Probe whether the installed Rubylight virtual display driver advertises
     /// `CAP_HARDWARE_CURSOR` and publish the result for protocol offers.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reconnect_fixture(&self) -> Option<&Arc<crate::stream::reconnect_harness::Fixture>> {
+        self.reconnect_fixture.get()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_reconnect_fixture(&self, fixture: Arc<crate::stream::reconnect_harness::Fixture>) {
+        assert!(
+            self.reconnect_fixture.set(fixture).is_ok(),
+            "reconnect_fixture already set on host"
+        );
+    }
+
     pub fn refresh_vdisplay_hardware_cursor(&self) {
         #[cfg(any(test, feature = "test-support"))]
-        if self.reconnect_fixture.is_some() {
+        if self.reconnect_fixture().is_some() {
             return;
         }
         let supported =

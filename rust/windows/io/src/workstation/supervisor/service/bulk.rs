@@ -140,7 +140,7 @@ impl Payload {
                 if pipe.try_send(part)? {
                     break;
                 }
-                std::thread::sleep(Duration::from_micros(500));
+                super::super::wait_for_pipe(Duration::from_micros(250));
             }
         }
         Ok(())
@@ -153,14 +153,15 @@ impl Payload {
         self.check()?;
         ensure!(self.data.0.is_empty());
         self.data.0.reserve_exact(self.size);
+        let mut part = Bytes(Vec::with_capacity(PART.min(self.size)));
         while self.data.0.len() < self.size {
             ensure!(Instant::now() < until);
-            if let Some(part) = pipe.try_receive()? {
-                let part = Bytes(part);
+            if pipe.try_receive_into(&mut part.0)? {
                 ensure!(part.0.len() == PART.min(self.size - self.data.0.len()));
                 self.data.0.extend_from_slice(&part.0);
+                wipe(&mut part.0);
             } else {
-                std::thread::sleep(Duration::from_micros(500));
+                super::super::wait_for_pipe(Duration::from_micros(250));
             }
         }
         Ok(())

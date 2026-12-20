@@ -24,8 +24,9 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::image_util::{
-    DecodedFrame, capture_encoded_payload, crop_and_resize, current_unix_ms,
-    decode_capture_to_rgba_with_ts, encode_image, is_blank_frame, pixel_diff_pct, sha256_hex,
+    DecodedFrame, crop_and_resize, crop_and_resize_cow, current_unix_ms,
+    decode_capture_to_rgba_with_meta, decode_encoded_bytes_to_rgba_with_ts, encode_image,
+    is_blank_frame, pixel_diff_pct, take_capture_encoded_payload,
 };
 use crate::ipc::{McpClientError, McpIpcClient};
 use crate::process::{ManagedProcess, ProcessAction, ProcessManager};
@@ -59,7 +60,7 @@ pub fn poll_interval_for_rate_limit(max_actions_per_sec: Option<u32>) -> Duratio
 pub struct RubylightMcpServer {
     ipc: Arc<McpIpcClient>,
     dev_enabled: bool,
-    last_frame: Arc<Mutex<Option<DecodedFrame>>>,
+    last_frame: Arc<Mutex<Option<Arc<DecodedFrame>>>>,
     process_manager: Arc<ProcessManager>,
     max_actions_per_sec: Arc<Mutex<Option<u32>>>,
     bridge_capabilities: Arc<Mutex<Vec<String>>>,
@@ -184,13 +185,15 @@ impl RubylightMcpServer {
         crop: Option<CaptureCrop>,
         max_width: Option<u32>,
         format: Option<WireCaptureFormat>,
-    ) -> Result<(FrameCaptureResult, DecodedFrame, u64), McpClientError> {
+    ) -> Result<(FrameCaptureResult, Arc<DecodedFrame>, u64), McpClientError> {
         let (capture, frame_seq, timestamp_ms) = self
             .capture_bounded_frame(crop, max_width, format, false)
             .await?;
-        let decoded = decode_capture_to_rgba_with_ts(&capture, timestamp_ms)
-            .map_err(McpClientError::Protocol)?;
-        *self.last_frame.lock().await = Some(decoded.clone());
+        let decoded = Arc::new(
+            decode_capture_to_rgba_with_meta(&capture, timestamp_ms, crop, max_width)
+                .map_err(McpClientError::Protocol)?,
+        );
+        *self.last_frame.lock().await = Some(Arc::clone(&decoded));
         Ok((capture, decoded, frame_seq))
     }
 }
@@ -262,6 +265,42 @@ fn matches_expected_hash(expected: &str, sha256_hash: &str, frame_hash: u64) -> 
         return parsed == frame_hash;
     }
     false
+}
+
+fn align_cached_baseline(
+    cached: &Arc<DecodedFrame>,
+    target_w: u32,
+    target_h: u32,
+    region: Option<CaptureCrop>,
+    max_width: Option<u32>,
+) -> Option<Arc<DecodedFrame>> {
+    if cached.image.width() == target_w
+        && cached.image.height() == target_h
+        && cached.crop == region
+        && cached.max_width == max_width
+    {
+        return Some(Arc::clone(cached));
+    }
+    // Only crop or resize from an uncropped, unscaled full frame so `region`
+    // coordinates always match the cached pixel grid.
+    if cached.crop.is_some() || cached.max_width.is_some() {
+        return None;
+    }
+    let local_crop = effective_diff_region(cached.image.width(), cached.image.height(), region);
+    if let Ok(adjusted) = crop_and_resize(&cached.image, local_crop, max_width)
+        && adjusted.width() == target_w
+        && adjusted.height() == target_h
+    {
+        return Some(Arc::new(DecodedFrame {
+            image: adjusted,
+            frame_hash: cached.frame_hash,
+            seq: cached.seq,
+            timestamp_ms: cached.timestamp_ms,
+            crop: region,
+            max_width,
+        }));
+    }
+    None
 }
 
 fn effective_diff_region(
@@ -678,7 +717,7 @@ impl RubylightMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let format: WireCaptureFormat = params.format.unwrap_or_default().into();
         let crop = params.crop.map(CaptureCrop::from);
-        let (capture, frame_seq, timestamp_ms) = match self
+        let (mut capture, frame_seq, timestamp_ms) = match self
             .capture_bounded_frame(crop, params.max_width, Some(format), false)
             .await
         {
@@ -694,12 +733,17 @@ impl RubylightMcpServer {
             (None, None) => true,
         };
         if bridge_matches_size
-            && let Some((pre_enc, raw_bytes)) = capture_encoded_payload(&capture)
-            && pre_enc.format == format
+            && let Some((pre_enc, raw_bytes)) = take_capture_encoded_payload(&mut capture, format)
         {
-            let sha256_hash = sha256_hex(&raw_bytes);
-            if let Ok(decoded) = decode_capture_to_rgba_with_ts(&capture, timestamp_ms) {
-                *self.last_frame.lock().await = Some(decoded);
+            if let Ok(decoded) = decode_encoded_bytes_to_rgba_with_ts(
+                &raw_bytes,
+                capture.frame_hash,
+                capture.seq,
+                timestamp_ms,
+                crop,
+                params.max_width,
+            ) {
+                *self.last_frame.lock().await = Some(Arc::new(decoded));
             }
             let meta = serde_json::json!({
                 "width": pre_enc.width,
@@ -713,7 +757,7 @@ impl RubylightMcpServer {
                 "frame_seq": frame_seq,
                 "timestamp_ms": timestamp_ms,
                 "frame_hash": capture.frame_hash,
-                "sha256_hash": sha256_hash,
+                "sha256_hash": pre_enc.sha256_hash,
                 "format": pre_enc.format,
             });
             let meta_text = serde_json::to_string(&meta)
@@ -724,27 +768,25 @@ impl RubylightMcpServer {
             ]));
         }
 
-        let decoded = match decode_capture_to_rgba_with_ts(&capture, timestamp_ms) {
-            Ok(d) => d,
+        let decoded = match decode_capture_to_rgba_with_meta(
+            &capture,
+            timestamp_ms,
+            crop,
+            params.max_width,
+        ) {
+            Ok(d) => Arc::new(d),
             Err(msg) => return tool_err(msg),
         };
-        *self.last_frame.lock().await = Some(decoded.clone());
+        *self.last_frame.lock().await = Some(Arc::clone(&decoded));
 
         let local_crop = effective_diff_region(decoded.image.width(), decoded.image.height(), crop);
-        let processed = match crop_and_resize(&decoded.image, local_crop, params.max_width) {
+        let processed = match crop_and_resize_cow(&decoded.image, local_crop, params.max_width) {
             Ok(img) => img,
             Err(msg) => return tool_err(msg),
         };
         let encoded = match encode_image(&processed, format) {
             Ok(enc) => enc,
             Err(msg) => return tool_err(msg),
-        };
-        let sha256_hash = match base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            &encoded.base64_data,
-        ) {
-            Ok(bytes) => sha256_hex(&bytes),
-            Err(_) => sha256_hex(processed.as_raw()),
         };
 
         let meta = serde_json::json!({
@@ -759,7 +801,7 @@ impl RubylightMcpServer {
             "frame_seq": frame_seq,
             "timestamp_ms": timestamp_ms,
             "frame_hash": capture.frame_hash,
-            "sha256_hash": sha256_hash,
+            "sha256_hash": encoded.sha256_hash,
             "format": encoded.format,
         });
         let meta_text = serde_json::to_string(&meta)
@@ -810,7 +852,7 @@ impl RubylightMcpServer {
                 guard
                     .as_ref()
                     .filter(|f| f.frame_hash == target_hash)
-                    .cloned()
+                    .map(Arc::clone)
             }
             None => None,
         };
@@ -839,7 +881,17 @@ impl RubylightMcpServer {
             }
         };
 
-        let baseline = if let Some(cached) = cached_baseline {
+        let aligned_cached = cached_baseline.as_ref().and_then(|cached| {
+            align_cached_baseline(
+                cached,
+                initial_decoded.image.width(),
+                initial_decoded.image.height(),
+                region,
+                params.max_width,
+            )
+        });
+
+        let baseline = if let Some(cached) = aligned_cached {
             let eff_region = effective_diff_region(
                 initial_decoded.image.width(),
                 initial_decoded.image.height(),
@@ -867,25 +919,31 @@ impl RubylightMcpServer {
             }
             cached
         } else if let Some(since_hash) = params.since_hash {
-            // Honest baseline: never fabricate diff_pct: 100.0 when no baseline pixels exist.
-            return build_change_result(ChangeResponse {
-                changed: initial_capture.frame_hash != since_hash,
-                baseline_available: false,
-                diff_pct: None,
-                elapsed_ms: start.elapsed().as_millis() as u64,
-                frame_hash: initial_capture.frame_hash,
-                frame_seq: initial_seq,
-                timestamp_ms: initial_decoded.timestamp_ms,
-                decoded: &initial_decoded,
-                region,
-                max_width: params.max_width,
-                format,
-                note: Some(
-                    "uncached baseline hash; returning fresh frame without fabricated diff_pct",
-                ),
-            });
+            if initial_capture.frame_hash == since_hash {
+                // Hash matches the caller's baseline: adopt the freshly decoded pixels
+                // and keep polling until a change arrives or timeout_ms expires.
+                Arc::clone(&initial_decoded)
+            } else {
+                // Honest baseline: never fabricate diff_pct: 100.0 when no baseline pixels exist.
+                return build_change_result(ChangeResponse {
+                    changed: true,
+                    baseline_available: false,
+                    diff_pct: None,
+                    elapsed_ms: start.elapsed().as_millis() as u64,
+                    frame_hash: initial_capture.frame_hash,
+                    frame_seq: initial_seq,
+                    timestamp_ms: initial_decoded.timestamp_ms,
+                    decoded: &initial_decoded,
+                    region,
+                    max_width: params.max_width,
+                    format,
+                    note: Some(
+                        "uncached baseline hash; returning fresh frame without fabricated diff_pct",
+                    ),
+                });
+            }
         } else {
-            initial_decoded.clone()
+            Arc::clone(&initial_decoded)
         };
 
         let mut last_diff = 0.0;
@@ -1316,10 +1374,10 @@ impl RubylightMcpServer {
         }
     }
 
-    /// Injects or clears synthetic streaming faults for resilience testing.
+    /// Injects or clears diagnostic streaming faults for resilience testing.
     #[tool(
         name = "dev_fault_inject",
-        description = "DEV ONLY: injects synthetic faults (idr_request, packet_loss_pct, jitter_ms, bandwidth_cap_kbps, disconnect_reconnect, clear_all)."
+        description = "DEV ONLY: injects or clears host diagnostic faults (idr_request, bandwidth_cap_kbps with optional duration_ms auto-expiry, clear_all; unimplemented transport faults return Unsupported)."
     )]
     async fn dev_fault_inject(
         &self,
@@ -1473,7 +1531,7 @@ impl RubylightMcpServer {
         };
 
         let local_crop = effective_diff_region(decoded.image.width(), decoded.image.height(), crop);
-        let processed = match crop_and_resize(&decoded.image, local_crop, params.max_width) {
+        let processed = match crop_and_resize_cow(&decoded.image, local_crop, params.max_width) {
             Ok(img) => img,
             Err(msg) => return tool_err(msg),
         };
@@ -1481,13 +1539,7 @@ impl RubylightMcpServer {
             Ok(enc) => enc,
             Err(msg) => return tool_err(msg),
         };
-        let sha256_hash = match base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            &encoded.base64_data,
-        ) {
-            Ok(bytes) => sha256_hex(&bytes),
-            Err(_) => sha256_hex(processed.as_raw()),
-        };
+        let sha256_hash = encoded.sha256_hash;
 
         let blank = is_blank_frame(&processed);
         let expect_non_blank = params.expect_non_blank.unwrap_or(true);
@@ -1584,20 +1636,13 @@ fn build_change_result(resp: ChangeResponse<'_>) -> Result<CallToolResult, Error
         resp.decoded.image.height(),
         resp.region,
     );
-    let processed = match crop_and_resize(&resp.decoded.image, local_crop, resp.max_width) {
+    let processed = match crop_and_resize_cow(&resp.decoded.image, local_crop, resp.max_width) {
         Ok(img) => img,
         Err(msg) => return tool_err(msg),
     };
     let encoded = match encode_image(&processed, resp.format) {
         Ok(enc) => enc,
         Err(msg) => return tool_err(msg),
-    };
-    let sha256_hash = match base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        &encoded.base64_data,
-    ) {
-        Ok(bytes) => sha256_hex(&bytes),
-        Err(_) => sha256_hex(processed.as_raw()),
     };
     let mut summary = serde_json::json!({
         "changed": resp.changed,
@@ -1607,7 +1652,7 @@ fn build_change_result(resp: ChangeResponse<'_>) -> Result<CallToolResult, Error
         "frame_seq": resp.frame_seq,
         "timestamp_ms": resp.timestamp_ms,
         "frame_hash": resp.frame_hash,
-        "sha256_hash": sha256_hash,
+        "sha256_hash": encoded.sha256_hash,
         "width": encoded.width,
         "height": encoded.height,
         "format": encoded.format,
@@ -1668,5 +1713,124 @@ mod tests {
         assert!(matches_expected_hash("42", "abcdef", 42));
         assert!(matches_expected_hash("0x2a", "abcdef", 42));
         assert!(!matches_expected_hash("43", "abcdef", 42));
+    }
+
+    #[test]
+    fn align_cached_baseline_crops_and_resizes_or_rejects_mismatched_dimensions() {
+        let full = Arc::new(DecodedFrame {
+            image: image::RgbaImage::from_pixel(64, 36, image::Rgba([10, 20, 30, 255])),
+            frame_hash: 1,
+            seq: 1,
+            timestamp_ms: 100,
+            crop: None,
+            max_width: None,
+        });
+        let same = align_cached_baseline(&full, 64, 36, None, None).expect("exact match");
+        assert_eq!(same.image.dimensions(), (64, 36));
+        assert!(
+            Arc::ptr_eq(&same, &full),
+            "exact-size baseline alignment must share Arc without cloning RGBA pixels"
+        );
+
+        let crop = CaptureCrop {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 18,
+        };
+        let cropped_scaled =
+            align_cached_baseline(&full, 16, 9, Some(crop), Some(16)).expect("cropped+scaled");
+        assert_eq!(cropped_scaled.image.dimensions(), (16, 9));
+        assert!(!Arc::ptr_eq(&cropped_scaled, &full));
+
+        // Smaller cached crop cannot be stretched to a larger target frame.
+        let small = Arc::new(DecodedFrame {
+            image: image::RgbaImage::from_pixel(16, 9, image::Rgba([10, 20, 30, 255])),
+            frame_hash: 2,
+            seq: 2,
+            timestamp_ms: 101,
+            crop: None,
+            max_width: None,
+        });
+        assert!(align_cached_baseline(&small, 64, 36, None, None).is_none());
+
+        // A previously cropped/downscaled frame must not be re-cropped in the wrong coordinate space.
+        let scaled = Arc::new(DecodedFrame {
+            image: image::RgbaImage::from_pixel(32, 18, image::Rgba([10, 20, 30, 255])),
+            frame_hash: 3,
+            seq: 3,
+            timestamp_ms: 102,
+            crop: None,
+            max_width: Some(32),
+        });
+        let sub = CaptureCrop {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 9,
+        };
+        assert!(align_cached_baseline(&scaled, 16, 9, Some(sub), None).is_none());
+        assert!(align_cached_baseline(&scaled, 32, 18, None, Some(32)).is_some());
+    }
+
+    #[test]
+    fn align_cached_baseline_has_zero_diff_against_bridge_on_static_checkerboard_and_text() {
+        // Static high-frequency 1px checkerboard + crisp 1px monochrome text lines.
+        let (w, h) = (160u32, 90u32);
+        let mut full_img = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 255, 255, 255]));
+        for y in 0..h {
+            for x in 0..80 {
+                let c = if (x + y) % 2 == 0 { 0 } else { 255 };
+                full_img.put_pixel(x, y, image::Rgba([c, c, c, 255]));
+            }
+        }
+        // Crisp 1px glyphs in the right half.
+        for y in 12..78 {
+            for &x in &[92u32, 100, 108, 116, 124, 132, 140, 148] {
+                full_img.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        for x in 92..150 {
+            for &y in &[16u32, 44, 72] {
+                full_img.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+
+        let cached = Arc::new(DecodedFrame {
+            image: full_img.clone(),
+            frame_hash: 77,
+            seq: 1,
+            timestamp_ms: 1000,
+            crop: None,
+            max_width: None,
+        });
+
+        let region = Some(CaptureCrop {
+            x: 8,
+            y: 6,
+            width: 144,
+            height: 78,
+        });
+        let max_width = Some(72);
+
+        // Simulate capture bridge scaling the exact same static frame with `crop_and_scale_rgba`.
+        let (bridge_rgba, bw, bh) = rubylight_native_api::mcp_ipc::crop_and_scale_rgba(
+            full_img.as_raw(),
+            w,
+            h,
+            region,
+            max_width,
+            None,
+        )
+        .expect("bridge crop_and_scale_rgba");
+        let bridge_frame = image::RgbaImage::from_raw(bw, bh, bridge_rgba).expect("RgbaImage");
+
+        let aligned = align_cached_baseline(&cached, bw, bh, region, max_width)
+            .expect("cached baseline must align to bridge output dimensions");
+        let diff = pixel_diff_pct(&aligned.image, &bridge_frame, None).expect("diff");
+        assert_eq!(
+            diff, 0.0,
+            "static checkerboard and crisp text must never false-trigger wait_for_visual_change"
+        );
     }
 }

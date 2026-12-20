@@ -52,7 +52,7 @@ fn a_lease_that_ends_beside_others_drops_what_remains_of_it_without_its_lock() {
     let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lease = Lease {
         arrangement: Arrangement::Exclusive,
-        target: Mutex::new("a".to_owned()),
+        target: Arc::new(Mutex::new("a".to_owned())),
         repair_failure: None,
         remains: Mutex::default(),
         after_cut: false,

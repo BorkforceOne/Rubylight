@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
   import Button from '../components/Button.svelte';
@@ -20,6 +20,7 @@
   import { api, ApiError } from '../lib/api';
   import { errorMessage } from '../lib/errors';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
+  import { marked } from '../lib/format';
   import { guardNavigation, link } from '../lib/router.svelte';
   import {
     DEFAULT_CUSTOM_PROFILE,
@@ -29,7 +30,6 @@
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORKSTATION_PROVISIONING,
     GRANT_META,
-    MAX_TRANSITIONAL_POLL_ERRORS,
     cloneProvisioning,
     customProfilesEqual,
     deviceDisplayName,
@@ -111,18 +111,7 @@
   let terminatingPid = $state<number | null>(null);
   let peripheralBusyKey = $state('');
   let repairing = $state(false);
-  interface LiveAgentHud {
-    active: boolean;
-    paused: boolean;
-    awaiting_approval: boolean;
-    killed: boolean;
-    hotkey: string;
-    takeover_hotkey_registered: boolean;
-    cooldown_remaining_ms: number;
-    recent_actions: { timestamp_ms: number; tool: string; summary: string; outcome: string }[];
-  }
-  let liveAgent = $state<LiveAgentHud | null>(null);
-  let cachedCsrfToken = '';
+  let liveAgent = $state<WorkstationAgentState | null | undefined>(undefined);
   let pendingRepair = $state<WorkstationRepairAction | null>(null);
   let repairNotice = $state<{
     message: string;
@@ -140,14 +129,25 @@
   let latestLoad = 0;
 
   const devices = $derived(status?.access.devices ?? []);
-  const activeSession = $derived(status?.session && status.session.phase !== 'idle' ? status.session : null);
+  const activeSession = $derived.by(() => {
+    const session = status?.session;
+    if (!session || session.phase === 'idle') return null;
+    return liveAgent === undefined ? session : { ...session, agent: liveAgent };
+  });
   const activeAgent = $derived.by(() => {
-    const candidate = liveAgent ?? status?.agent ?? initialAgent ?? null;
+    const candidate = liveAgent === undefined
+      ? status?.agent ?? status?.session?.agent ?? initialAgent
+      : liveAgent;
     if (!candidate) return null;
     return candidate.active || candidate.paused || candidate.awaiting_approval || candidate.killed
       ? candidate
       : null;
   });
+  const activeApproveRequestId = $derived(
+    activeAgent?.awaiting_approval && typeof activeAgent.pending_request_id === 'string'
+      ? activeAgent.pending_request_id.trim()
+      : '',
+  );
   const savedCustomProfile = $derived(normalizeCustomProfile(status?.access.custom_profile));
   const savedIdlePolicy = $derived(normalizeIdlePolicy(status?.access.idle_policy) ?? DEFAULT_IDLE_POLICY);
   const savedProvisioning = $derived(status?.provisioning ?? DEFAULT_WORKSTATION_PROVISIONING);
@@ -288,19 +288,7 @@
       !discard && !options.syncProvisioning && (provisioningDirty || setupComposerDirty || setupPortDirty);
 
     loadedStatus = next;
-    const nextAgent = next.agent ?? next.session?.agent ?? null;
-    liveAgent = nextAgent
-      ? {
-          active: nextAgent.active,
-          paused: nextAgent.paused,
-          awaiting_approval: nextAgent.awaiting_approval === true,
-          killed: nextAgent.killed === true,
-          hotkey: nextAgent.hotkey,
-          takeover_hotkey_registered: nextAgent.takeover_hotkey_registered === true,
-          cooldown_remaining_ms: nextAgent.cooldown_remaining_ms ?? 0,
-          recent_actions: nextAgent.recent_actions.slice(-5),
-        }
-      : null;
+    liveAgent = next.agent ?? next.session?.agent ?? null;
     if (!keepProfile) {
       profileDraft = next.access.profile;
       customProfileDraft = normalizeCustomProfile(next.access.custom_profile);
@@ -379,7 +367,7 @@
     }
 
     const firstLoad = status === null;
-    if (options.background && manualRefreshInFlight > 0) return;
+    if (options.background && (manualRefreshInFlight > 0 || mutating)) return;
     const requestId = ++latestLoad;
     const isManualRefresh = manual && !options.background;
     if (isManualRefresh) {
@@ -390,7 +378,16 @@
     }
     try {
       const next = await api.workstations.status();
-      if (requestId !== latestLoad || unmounted) return;
+      if (requestId !== latestLoad || unmounted || (options.background && mutating)) return;
+      // An agent refresh must never advance a draft's base revision or dismiss
+      // an access conflict. Only setup transitions need a full background reload.
+      if (options.background && (stale || !isTransitionalSetupState(status?.setup_state))) {
+        liveAgent = next.agent ?? next.session?.agent ?? null;
+        pollErrorCount = 0;
+        pollError = '';
+        pollTick += 1;
+        return;
+      }
       applyStatusSnapshot(next, {
         firstLoad,
         discardDrafts: !options.preserveDirty && !options.background,
@@ -405,8 +402,7 @@
     } catch (error) {
       if (requestId === latestLoad && !unmounted) {
         if (options.background) {
-          // M2: Record transitional polling error without stopping retries abruptly;
-          // increment pollTick so the polling effect reschedules with bounded backoff.
+          // Reschedule transient failures with bounded backoff.
           pollErrorCount += 1;
           pollError = errorMessage(error);
           pollTick += 1;
@@ -425,7 +421,14 @@
   }
 
   onMount(() => {
-    void load(false);
+    const initialLoad = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', initialLoad);
+      void load(false);
+    };
+    if (document.hidden) document.addEventListener('visibilitychange', initialLoad);
+    else initialLoad();
+    return () => document.removeEventListener('visibilitychange', initialLoad);
   });
 
   onDestroy(() => {
@@ -434,33 +437,34 @@
     pollTimer = undefined;
   });
 
-  // M2: Poll host status automatically while setup_state is transitional (checking/starting/repairing),
-  // preserving any dirty user drafts and retrying transient HTTP/network errors with bounded backoff.
-  // Suspend background polling while a manual refresh is in flight so `refreshing` never stalls.
+  // The same snapshot carries agent approvals and takeovers even when setup is idle.
+  // Use one timer and preserve drafts. Never let a poll race a write or manual refresh.
   $effect(() => {
-    clearTimeout(pollTimer);
-    pollTimer = undefined;
     void pollTick;
-    if (
-      unmounted ||
-      !status ||
-      stale ||
-      refreshing ||
-      !isTransitionalSetupState(status.setup_state) ||
-      pollErrorCount > MAX_TRANSITIONAL_POLL_ERRORS
-    ) {
-      return;
-    }
-    const delay = transitionalPollDelayMs(pollErrorCount);
-    pollTimer = setTimeout(() => {
+    if (unmounted || !status || refreshing || mutating) return;
+    const transitioning = !stale && isTransitionalSetupState(status.setup_state);
+    const delay = Math.max(transitioning ? 0 : 3000, transitionalPollDelayMs(pollErrorCount));
+    let pending = false;
+    const refresh = () => {
+      clearTimeout(pollTimer);
       pollTimer = undefined;
-      if (!unmounted && !refreshing) {
-        void load(false, { preserveDirty: true, background: true });
-      }
-    }, delay);
+      if (document.hidden || pending || unmounted || refreshing || mutating) return;
+      pending = true;
+      void marked(() => load(false, { preserveDirty: true, background: true })).finally(() => {
+        pending = false;
+      });
+    };
+    const onVisibility = () => {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+      if (!document.hidden) refresh();
+    };
+    if (!document.hidden) pollTimer = setTimeout(refresh, delay);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearTimeout(pollTimer);
       pollTimer = undefined;
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   });
 
@@ -603,102 +607,45 @@
     );
   }
 
-  async function fetchAgentCsrf(): Promise<string> {
-    const res = await fetch('/api/csrf-token', { credentials: 'same-origin' });
-    if (!res.ok) throw new ApiError(res.status, 'Could not fetch CSRF token.');
-    const body = (await res.json()) as { csrf_token?: string };
-    if (!body.csrf_token) throw new ApiError(500, 'Host did not return a CSRF token.');
-    cachedCsrfToken = body.csrf_token;
-    return cachedCsrfToken;
-  }
+  const EMERGENCY_AGENT_ACTIONS = new Set<'pause_agent' | 'takeover_agent' | 'deny_agent'>([
+    'takeover_agent',
+    'pause_agent',
+    'deny_agent',
+  ]);
 
-  function parseLiveAgent(raw: unknown): LiveAgentHud | null {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const obj = raw as Record<string, unknown>;
-    const candidate =
-      obj.agent && typeof obj.agent === 'object' && !Array.isArray(obj.agent)
-        ? (obj.agent as Record<string, unknown>)
-        : obj.session &&
-            typeof obj.session === 'object' &&
-            !Array.isArray(obj.session) &&
-            (obj.session as Record<string, unknown>).agent &&
-            typeof (obj.session as Record<string, unknown>).agent === 'object'
-          ? ((obj.session as Record<string, unknown>).agent as Record<string, unknown>)
-          : null;
-    if (!candidate) return null;
-    const actions = Array.isArray(candidate.recent_actions)
-      ? candidate.recent_actions
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
-          .slice(-5)
-          .map((item) => ({
-            timestamp_ms: typeof item.timestamp_ms === 'number' && Number.isFinite(item.timestamp_ms) ? Math.trunc(item.timestamp_ms) : 0,
-            tool: typeof item.tool === 'string' && item.tool.trim() ? item.tool.trim() : 'action',
-            summary: typeof item.summary === 'string' ? item.summary.trim() : '',
-            outcome: typeof item.outcome === 'string' && item.outcome.trim() ? item.outcome.trim() : 'ok',
-          }))
-      : [];
-    return {
-      active: candidate.active === true,
-      paused: candidate.paused === true,
-      awaiting_approval: candidate.awaiting_approval === true,
-      killed: candidate.killed === true,
-      hotkey: typeof candidate.hotkey === 'string' && candidate.hotkey.trim() ? candidate.hotkey.trim() : 'Ctrl+Alt+Esc',
-      takeover_hotkey_registered: candidate.takeover_hotkey_registered === true,
-      cooldown_remaining_ms:
-        typeof candidate.cooldown_remaining_ms === 'number' && Number.isFinite(candidate.cooldown_remaining_ms)
-          ? Math.max(0, Math.trunc(candidate.cooldown_remaining_ms))
-          : 0,
-      recent_actions: actions,
-    };
-  }
+  let agentActionSeq = 0;
 
   async function postAgentAction(
-    action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent',
+    action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent',
     busyKey: string,
     label: string,
     successMessage: string,
-    retried = false,
+    requestId?: string,
   ): Promise<void> {
-    if (actionsLocked && !retried) return;
+    const isEmergency = EMERGENCY_AGENT_ACTIONS.has(
+      action as 'pause_agent' | 'takeover_agent' | 'deny_agent',
+    );
+    if (isEmergency) {
+      if (sessionBusyAction === busyKey) return;
+      if (action !== 'takeover_agent' && sessionBusyAction !== '') return;
+    } else if (actionsLocked) {
+      return;
+    }
+    const seq = ++agentActionSeq;
     sessionBusyAction = busyKey;
     try {
-      const token = cachedCsrfToken || (await fetchAgentCsrf());
-      const res = await fetch('/api/workstations', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': token,
-        },
-        body: JSON.stringify({ action }),
-      });
-      const text = await res.text();
-      if (res.status === 400 && !retried && text.includes('CSRF token required')) {
-        cachedCsrfToken = '';
-        await fetchAgentCsrf();
-        return postAgentAction(action, busyKey, label, successMessage, true);
-      }
-      if (!res.ok) {
-        let message = text || `${res.status} ${res.statusText}`;
-        try {
-          const parsed = JSON.parse(text) as { error?: string };
-          if (parsed.error) message = parsed.error;
-        } catch {
-          // Keep plain-text error body.
-        }
-        throw new ApiError(res.status, message);
-      }
-      try {
-        liveAgent = parseLiveAgent(text ? (JSON.parse(text) as unknown) : null);
-      } catch {
-        // Refresh full status below if payload could not be parsed.
-      }
+      const reply = await api.workstations.agentAction(action, requestId);
+      if (unmounted || seq !== agentActionSeq) return;
+      liveAgent = reply.agent;
       await load(false, { preserveDirty: true });
+      if (unmounted || seq !== agentActionSeq) return;
       notify(successMessage, 'ok');
     } catch (error) {
-      saveFailed(`${label} failed`, error);
+      if (!unmounted && seq === agentActionSeq) saveFailed(`${label} failed`, error);
     } finally {
-      if (!retried) sessionBusyAction = '';
+      if (!unmounted && seq === agentActionSeq && sessionBusyAction === busyKey) {
+        sessionBusyAction = '';
+      }
     }
   }
 
@@ -720,12 +667,28 @@
     );
   }
 
-  async function handleApproveAgent() {
+  async function handleApproveAgent(boundRequestId: string) {
+    const requestId = boundRequestId.trim();
+    if (!requestId) {
+      saveFailed(
+        'Approving AI agent session failed',
+        new Error('Approval request is no longer pending. Refresh and try again.'),
+      );
+      return;
+    }
+    if (!activeAgent?.awaiting_approval || activeAgent.pending_request_id?.trim() !== requestId) {
+      saveFailed(
+        'Approving AI agent session failed',
+        new Error('Approval request changed before confirmation. Refresh and try again.'),
+      );
+      return;
+    }
     await postAgentAction(
       'approve_agent',
       'approve_agent',
       'Approving AI agent session',
       'AI agent session approved.',
+      requestId,
     );
   }
 
@@ -735,6 +698,15 @@
       'deny_agent',
       'Denying AI agent session',
       'AI agent session denied and held inputs released.',
+    );
+  }
+
+  async function handleResetAgent() {
+    await postAgentAction(
+      'reset_agent',
+      'reset_agent',
+      'Resetting AI agent stop',
+      'AI agent emergency stop cleared.',
     );
   }
 
@@ -977,19 +949,13 @@
       <LoadState error={loadError} what="workstation setup" stale onretry={() => load(true)} />
     {/if}
 
-    {#if pollError && !stale && isTransitionalSetupState(status.setup_state)}
+    {#if pollError && !stale}
       <Banner
         tone="warn"
         live
-        title={pollErrorCount > MAX_TRANSITIONAL_POLL_ERRORS
-          ? 'Automatic status checks paused'
-          : 'Could not refresh Workstation status'}
+        title={isTransitionalSetupState(status.setup_state) ? 'Could not refresh Workstation status' : 'Could not refresh AI agent status'}
       >
-        {#if pollErrorCount > MAX_TRANSITIONAL_POLL_ERRORS}
-          Could not reach this PC after {MAX_TRANSITIONAL_POLL_ERRORS} retries ({pollError}). Use Re-check PC to try again without discarding your edits.
-        {:else}
-          {pollError.replace(/\.+$/, '')}. Retrying automatically (attempt {pollErrorCount} of {MAX_TRANSITIONAL_POLL_ERRORS})…
-        {/if}
+        {pollError.replace(/\.+$/, '')}. Retrying automatically…
         {#snippet actions()}
           <Button
             size="sm"
@@ -1022,16 +988,21 @@
       </Banner>
     {/if}
 
-    {#if activeAgent && !activeSession && !stale}
-      <AgentControlPanel
-        agent={activeAgent}
-        disabled={actionsLocked}
-        busyAction={sessionBusyAction}
-        onpauseagent={handlePauseAgent}
-        ontakeoveragent={handleTakeOverAgent}
-        onapproveagent={handleApproveAgent}
-        ondenyagent={handleDenyAgent}
-      />
+    {#if activeAgent && (!activeSession || stale)}
+      {#key activeApproveRequestId}
+        {@const boundRequestId = untrack(() => activeApproveRequestId)}
+        <AgentControlPanel
+          agent={activeAgent}
+          disabled={actionsLocked}
+          allowEmergency={true}
+          busyAction={sessionBusyAction}
+          onpauseagent={handlePauseAgent}
+          ontakeoveragent={handleTakeOverAgent}
+          onapproveagent={boundRequestId ? () => handleApproveAgent(boundRequestId) : undefined}
+          ondenyagent={handleDenyAgent}
+          onresetagent={handleResetAgent}
+        />
+      {/key}
     {/if}
 
     <ReadinessPanel
@@ -1070,6 +1041,7 @@
         ontakeoveragent={handleTakeOverAgent}
         onapproveagent={handleApproveAgent}
         ondenyagent={handleDenyAgent}
+        onresetagent={handleResetAgent}
       />
     {/if}
 
@@ -1380,13 +1352,16 @@
     min-height: var(--control-height);
   }
   .preferences {
+    display: grid;
+    gap: var(--space-4);
     min-width: 0;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--line);
-    background: var(--panel);
   }
   #device-access {
     padding: var(--inset);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
     scroll-margin-block-start: calc(var(--bar-height) + var(--space-3));
   }
   #device-access:has(.device-list) { padding-bottom: 0; }
@@ -1396,7 +1371,17 @@
     margin-block: var(--space-2) var(--space-4);
     color: var(--ink-2);
   }
-  .options { margin-inline: var(--inset); }
+  .options {
+    min-width: 0;
+    padding-inline: var(--inset);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+  }
+  .options > :global(:first-child) {
+    border-top: 0;
+  }
   @container (max-width: 560px) {
     h1 { font-size: min(var(--text-xl), 14cqw); }
     .refresh { flex-direction: column-reverse; align-items: end; }

@@ -13,7 +13,7 @@ This guide covers each feature's settings by topic. [All settings](#all-settings
 | Network | [Adaptive bitrate](#adaptive-bitrate) · [Error correction chosen by the device](#error-correction-chosen-by-the-device) · [Roaming](#roaming) |
 | Sound | [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
 | Input | [Keyboard, touch, pen and cursor](#keyboard-touch-pen-and-cursor) · [Controllers](#controllers) · [MoonDeck](#moondeck) · [Couch menu](#couch-menu) |
-| Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Neural Rendering](#neural-rendering) · [Background streaming](#background-streaming) |
+| Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Background streaming](#background-streaming) |
 | Apps and devices | [Settings for one app or device](#settings-for-one-app-or-device) · [Host control, session actions and Radeon settings](#host-control-session-actions-and-radeon-settings) |
 | Sharing and browsers | [Clipboard, files and USB](#clipboard-files-and-usb) · [File transfer](#file-transfer) · [Shared folders](#shared-folders) · [WebRTC server](#webrtc-server) |
 | Running the host | [Multiple instances](#multiple-instances) · [Updates](#updates) · [Settings backup and restore](#settings-backup-and-restore) |
@@ -742,13 +742,13 @@ The table is `rust/core/media-policy/src/radeon_profiles.json`. The app stores t
 
 ## Managed game files
 
-Some games and mods keep a frame limit or similar setting in an `.ini` file of their own: OptiScaler's `FramerateLimit`, for example. An app can have the host set such keys for a stream and put them back when the session ends. On the app's page in **Games**, the **Managed game files** panel lists them as rows of file, section, key and value. A device can have its own rows in the **Per device** panel ([one game on one device](#one-game-on-one-device)).
+Some games and third-party graphics configs keep a frame limit or similar setting in an `.ini` file of their own: a `FramerateLimit` key in `dxgi.ini` or `game.ini`, for example. An app can have the host set such keys for a stream and put them back when the session ends. On the app's page in **Games**, the **Managed game files** panel lists them as rows of file, section, key and value. A device can have its own rows in the **Per device** panel ([one game on one device](#one-game-on-one-device)).
 
 The app stores them in `game-files`, a list of up to 32 entries:
 
 ```json
 "game-files": [
-  { "path": "OptiScaler.ini", "section": "Framerate", "key": "FramerateLimit", "value": "{stream_fps-1}" }
+  { "path": "dxgi.ini", "section": "Framerate", "key": "FramerateLimit", "value": "{stream_fps-1}" }
 ]
 ```
 
@@ -808,19 +808,6 @@ A game's own settings files, such as its resolution and quality, can be kept for
 - **Where the copies live.** The PC's files and every device's copies are kept in the `game-settings` folder of the host's config folder, with a journal that lets the host finish a swap a crash interrupted. A device's previous copy stays beside its new one, and the last three PC files put back stay as backups. The panel shows which devices have a copy.
 
 The host reads and writes the files as the signed-in Windows user, as for managed game files.
-
-## Neural Rendering
-
-**Neural Rendering** is a game's **Frame generation** switch on its page in **Games**, and on a paired Nightjar device (Android's game menu, the desktop game page) whose device has **Host control**. It puts a third-party frame generation mod into the game's folder and takes it out again: turn on DLSS frame generation in the game, and the mod takes its place, also on GPUs without NVIDIA's own frame generation. Its effect on frame rate and delay is not measured. Final Fantasy XVI's first launch after turning it on spent about 10 minutes compiling its shaders; that launch also followed a driver update, so how much of the wait comes from frame generation is not measured. It is off for every game. Leave it off for online games: one may treat a mod as cheating.
-
-- **Requirements.** AMD Radeon RX 5000 and newer graphics (RDNA, the Radeon 780M among them) or NVIDIA GeForce GTX 16, RTX 20 and newer, and the Microsoft Visual C++ 2015-2022 Redistributable (x64), in Windows or beside the game's program; the switch sees it as soon as it is installed. The GPU Rubylight streams with counts first. When only another GPU of the PC qualifies, such as a laptop's NVIDIA card beside the integrated graphics that drive its display, the switch names that GPU and says frame generation runs when the game renders on it: Rubylight can't tell which GPU a game renders on. When Rubylight can't find the GPU it streams with, the PC's other GPUs still count, without that note. When Rubylight can't identify a GPU, the switch says so instead of guessing. Intel graphics are not offered. Without the Visual C++ runtime, the switch and the devices say to install it on the PC.
-- **Games.** Only games that ship DLSS frame generation: `nvngx_dlssg.dll` or Streamline's `sl.dlss_g.dll` in the install or beside the game's program. Games with a known anti-cheat in their install, games Steam lists Valve Anti-Cheat for, and games that carry another upscaler or frame generation mod are refused. The game page and a Nightjar device say so, and grey out the switch, before you turn it on.
-- **First use.** A notice explains that the mod is not made or endorsed by AMD or NVIDIA and that an online game may still treat a mod as cheating; **Cancel** is the default. The switch turns on and off only while nothing is streaming: a streamed game may hold the mod loaded.
-- **First launch.** Final Fantasy XVI's first launch after turning it on once spent about 10 minutes compiling its shaders before the title screen, on a Radeon RX 7900 XT, right after a driver update; a later first launch after turning it on again compiled for 16 seconds. How much of a long wait comes from frame generation (the mod presents the GPU to the game differently) is not measured.
-- **Download.** The host downloads one pinned release from its authors' GitHub release, about 14 MB, and checks it against the pinned and the published checksums. It never updates by itself. [Privacy](privacy.md#third-party-services) lists what GitHub receives.
-- **Where it goes.** Beside the game's own program, never a launcher's. When the host cannot tell which program is the game, the page asks for the game's `.exe`, and a device says to choose it in the console. A game that already has OptiScaler, installed by the user, gets only the frame generation add-on, and the three `[FrameGen]` values it changes in `OptiScaler.ini` are put back exactly on removal. A game that uses only Vulkan loads it as `winmm.dll` or `version.dll`, never `dxgi.dll`. It never overwrites a file.
-- **Removal.** Turning the switch off, or deleting or uninstalling the game, removes the files Rubylight put there and what frame generation writes into its own folder while a game runs (its logs and its copy of the Vulkan loader); the settings files it put there go however they were changed. A file changed since, anything someone else put in a folder Rubylight made, and a folder Rubylight made that a program still holds open are left, and the page names them. Turning the switch on again over such a folder takes it over when only frame generation's own files and its settings are in it, and otherwise names what is in the way, saying which files an earlier install left. Settings it finds there are yours: frame generation uses them as they are, and turning it off leaves them, with the folders around them, and names them. A folder on a drive that is not connected is retried every 10 minutes. A game that is running holds frame generation's files: turning it off then changes nothing in the game's folder and says to close the game.
-- **The earlier neural upscaling.** Rubylight 3.0's neural upscaling is no longer offered. A game that still has it shows it on its page with **Remove**, which takes out only the earlier upscaling and leaves frame generation as it is; turning frame generation on removes it first, once the game has passed every check frame generation's install makes: a game that is refused keeps the earlier upscaling as it was. When its removal would leave something in the game's folder (a file of it that changed since, or anything else in its folders), turning frame generation on changes nothing and names it: move it out and turn it on again. The host deletes that upscaling's own download (about 1 GB) when it starts; game folders keep their copies until you remove them.
 
 ## Background streaming
 
@@ -967,7 +954,7 @@ The app stores them in `device-overrides`, an object keyed by the device's id (i
   "0123abcd-...": {
     "config-overrides": { "stream_preset": "reference", "frame_limiter_fps_limit": 60 },
     "radeon-profile": "smoothness",
-    "game-files": [ { "path": "OptiScaler.ini", "section": "Framerate", "key": "FramerateLimit", "value": 60 } ]
+    "game-files": [ { "path": "game.ini", "section": "Framerate", "key": "FramerateLimit", "value": 60 } ]
   }
 }
 ```

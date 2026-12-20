@@ -534,3 +534,22 @@ fn uac_volume_cache_and_chunked_iso_zero_alloc_paths_preserve_samples() {
     assert!(muted_spk.len() >= 2);
     assert!(muted_spk.last().unwrap().samples.iter().all(|&b| b == 0));
 }
+
+#[test]
+fn sensor_timestamp_advances_at_3_mhz() {
+    let mut pad = DualSense::new(0, 0);
+    let r1 = pad.input_report();
+    let t1 = u32::from_le_bytes(r1[28..32].try_into().unwrap());
+    let before = Instant::now();
+    std::thread::sleep(Duration::from_millis(10));
+    let elapsed_us = before.elapsed().as_micros();
+    let r2 = pad.input_report();
+    let t2 = u32::from_le_bytes(r2[28..32].try_into().unwrap());
+    let delta_ticks = t2.wrapping_sub(t1);
+    // At 3 MHz (3 ticks/us), >= 10 ms produces >= 30_000 ticks (previously /3 gave ~3_333).
+    assert!(
+        u128::from(delta_ticks) >= elapsed_us * 2,
+        "expected ~3 ticks/us ({} us elapsed), got {delta_ticks} ticks",
+        elapsed_us
+    );
+}

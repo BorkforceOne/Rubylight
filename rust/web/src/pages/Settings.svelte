@@ -5,6 +5,7 @@
   import PageHeader from '../components/PageHeader.svelte';
   import Panel from '../components/Panel.svelte';
   import GameSourcesPanel from '../components/settings/GameSourcesPanel.svelte';
+  import McpSetupCard from '../components/settings/McpSetupCard.svelte';
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
   import SettingRow from '../components/settings/SettingRow.svelte';
@@ -39,6 +40,7 @@
     tabLayout, tabOf, topicGroup, type LayoutGroup, type SettingsTab,
   } from '../lib/settings-schema';
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
+  import { on as flagOn } from '../lib/schema/rules.gen';
   import { GAMES_PAGE_KEY_SET } from '../lib/schema/tiers';
   import { SETTING as PRESET, covered, presetById, presetId, presetNotice, withPreset } from '../lib/stream-presets';
   import type { Setting } from '../lib/settings-types';
@@ -445,6 +447,9 @@
   {#if setting.key === PRESET && (presetProblem || handSet.length || preset.id !== 'balanced')}
     <PresetNote description={preset.description} problem={presetProblem} {handSet} />
   {/if}
+  {#if setting.key === 'mcp_computer_use_enabled' && flagOn(values, 'mcp_computer_use_enabled', false)}
+    <McpSetupCard unsaved={pending.has('mcp_computer_use_enabled')} />
+  {/if}
 {/snippet}
 
 {#snippet rows(group: Group)}
@@ -752,7 +757,8 @@
   .load-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .placeholder { padding: var(--space-5); font-size: var(--text-sm); }
   .rows { display: grid; }
-  .rows > :global(.setting + .setting) { border-top: 1px solid var(--line); }
+  .rows > :global(.setting + .setting),
+  .rows > :global([data-mcp-setup] + .setting) { border-top: 1px solid var(--line); }
   .integration-panels { display: grid; gap: var(--space-4); min-width: 0; }
   .show-keys {
     display: inline-flex;

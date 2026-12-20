@@ -350,26 +350,42 @@ enum SetupCommand {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum AgentCommandKind {
     Pause,
     Takeover,
-    Approve,
+    Approve { request_id: Option<String> },
     Deny,
+    Reset,
 }
 
 fn parse_agent_command(body: &[u8]) -> Option<AgentCommandKind> {
     let val: Value = serde_json::from_slice(body).ok()?;
     let obj = val.as_object()?;
+    let raw = match (obj.get("action"), obj.get("op")) {
+        (Some(v), None) | (None, Some(v)) => v.as_str()?,
+        _ => return None,
+    };
+    if raw == "approve_agent" {
+        let request_id = match obj.len() {
+            1 => None,
+            2 => match obj.get("request_id")? {
+                Value::Null => None,
+                Value::String(s) => Some(s.clone()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        return Some(AgentCommandKind::Approve { request_id });
+    }
     if obj.len() != 1 {
         return None;
     }
-    let raw = obj.get("action").or_else(|| obj.get("op"))?.as_str()?;
     match raw {
         "pause_agent" => Some(AgentCommandKind::Pause),
         "takeover_agent" => Some(AgentCommandKind::Takeover),
-        "approve_agent" => Some(AgentCommandKind::Approve),
         "deny_agent" => Some(AgentCommandKind::Deny),
+        "reset_agent" => Some(AgentCommandKind::Reset),
         _ => None,
     }
 }
@@ -378,7 +394,8 @@ fn agent_hud_json(h: &Shared) -> Option<Value> {
     use butterpollo_session::mcp_bridge::unix_time_ms;
     use rubylight_native_api::mcp_ipc::AgentState;
     let bridge = butterpollo_stream::mcp_bridge::active_bridge(h)?;
-    let hud = bridge.hud_snapshot(unix_time_ms());
+    let snap = bridge.dispatcher().effective_session_status(unix_time_ms());
+    let hud = snap.hud;
     let len = hud.recent_actions.len();
     let tail_start = len.saturating_sub(5);
     let recent: Vec<Value> = hud.recent_actions[tail_start..]
@@ -392,7 +409,7 @@ fn agent_hud_json(h: &Shared) -> Option<Value> {
             })
         })
         .collect();
-    Some(json!({
+    let mut payload = json!({
         "enabled": hud.enabled,
         "active": hud.active,
         "paused": hud.paused,
@@ -403,7 +420,11 @@ fn agent_hud_json(h: &Shared) -> Option<Value> {
         "takeover_hotkey_registered": bridge.panic_hotkey_registered(),
         "cooldown_remaining_ms": hud.cooldown_remaining_ms,
         "recent_actions": recent,
-    }))
+    });
+    if let Some(req_id) = snap.pending_request_id {
+        payload["pending_request_id"] = json!(req_id);
+    }
+    Some(payload)
 }
 
 fn attach_agent_hud(h: &Shared, value: &mut Value) {
@@ -573,13 +594,29 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             AgentCommandKind::Takeover => {
                 let _ = bridge.human_takeover(now_ms);
             }
-            AgentCommandKind::Approve => {
-                if let Err(err) = bridge.approve_local(now_ms) {
-                    return error(StatusCode::CONFLICT, &err.message);
+            AgentCommandKind::Approve { request_id } => {
+                use butterpollo_session::mcp_bridge::AgentActionError;
+                if let Err(err) = bridge
+                    .dispatcher()
+                    .approve_local_for_request(request_id.as_deref().unwrap_or(""), now_ms)
+                {
+                    return match err {
+                        AgentActionError::Disabled => error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Host AI agent control is disabled.",
+                        ),
+                        AgentActionError::Conflict(msg) => error(StatusCode::CONFLICT, &msg),
+                        AgentActionError::Internal(msg) => {
+                            error(StatusCode::SERVICE_UNAVAILABLE, &msg)
+                        }
+                    };
                 }
             }
             AgentCommandKind::Deny => {
                 let _ = bridge.deny_local(now_ms);
+            }
+            AgentCommandKind::Reset => {
+                bridge.reset_kill_local();
             }
         }
         method = Method::GET;
@@ -946,11 +983,33 @@ mod tests {
         );
         assert_eq!(
             parse_agent_command(br#"{"action":"approve_agent"}"#),
-            Some(AgentCommandKind::Approve)
+            Some(AgentCommandKind::Approve { request_id: None })
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"action":"approve_agent","request_id":"req-4"}"#),
+            Some(AgentCommandKind::Approve {
+                request_id: Some("req-4".to_owned())
+            })
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"action":"approve_agent","extra":true}"#),
+            None
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"action":"approve_agent","request_id":123}"#),
+            None
         );
         assert_eq!(
             parse_agent_command(br#"{"action":"deny_agent"}"#),
             Some(AgentCommandKind::Deny)
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"action":"reset_agent"}"#),
+            Some(AgentCommandKind::Reset)
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"op":"reset_agent"}"#),
+            Some(AgentCommandKind::Reset)
         );
         assert_eq!(parse_agent_command(br#"{"action":"unknown"}"#), None);
         assert_eq!(
@@ -1008,6 +1067,7 @@ mod tests {
             enabled: true,
             require_session_approval: true,
             panic_hotkey: "Ctrl+Alt+Esc".to_owned(),
+            prefer_spectator_virtual_display: false,
             ..Default::default()
         };
         let bridge = Arc::new(StreamMcpBridge::new(Arc::clone(&f.host), cfg, false));
@@ -1030,7 +1090,8 @@ mod tests {
             assert!(resp.ok);
         };
 
-        // 1. Awaiting approval with Work unconfigured & no session -> GET returns top-level agent.
+        // 1. Awaiting approval with Work unconfigured & no session -> GET returns top-level agent
+        //    with a unique monotonic pending_request_id.
         request_control(1);
         let initial = crate::test_support::value(
             handle(Arc::clone(&f.host), Method::GET, Bytes::new()).await,
@@ -1041,13 +1102,34 @@ mod tests {
         assert!(initial.get("session").is_none() || initial["session"].is_null());
         assert_eq!(initial["agent"]["awaiting_approval"], json!(true));
         assert_eq!(initial["agent"]["takeover_hotkey_registered"], json!(false));
+        let req_id = initial["agent"]["pending_request_id"]
+            .as_str()
+            .expect("pending_request_id present while awaiting approval")
+            .to_owned();
+        assert!(req_id.starts_with("req-") && req_id.len() > 8);
 
-        // 2. Approve, Pause, and Take over all succeed via POST without an active Work session.
+        // Unbound or stale Approve returns 409 Conflict without approving.
+        for bad_approve in [
+            Bytes::from_static(br#"{"action":"approve_agent"}"#),
+            Bytes::from_static(br#"{"action":"approve_agent","request_id":"req-999"}"#),
+        ] {
+            let resp = handle(Arc::clone(&f.host), Method::POST, bad_approve).await;
+            assert_eq!(resp.status(), StatusCode::CONFLICT);
+        }
+
+        // 2. Approve (with matching request_id), Pause, and Take over all succeed via POST
+        //    without an active Work session.
         let approved = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
                 Method::POST,
-                Bytes::from_static(br#"{"action":"approve_agent"}"#),
+                Bytes::from(
+                    serde_json::to_vec(&json!({
+                        "action": "approve_agent",
+                        "request_id": req_id,
+                    }))
+                    .unwrap(),
+                ),
             )
             .await,
             StatusCode::OK,
@@ -1055,6 +1137,7 @@ mod tests {
         .await;
         assert_eq!(approved["agent"]["active"], json!(true));
         assert_eq!(approved["agent"]["awaiting_approval"], json!(false));
+        assert!(approved["agent"].get("pending_request_id").is_none());
 
         let paused = crate::test_support::value(
             handle(
@@ -1080,8 +1163,20 @@ mod tests {
         .await;
         assert_eq!(killed["agent"]["killed"], json!(true));
 
-        // 3. Deny also works without an active Work session.
-        bridge.reset_kill_local();
+        // 3. Reset kill switch via POST {"action":"reset_agent"} and verify Deny works without a Work session.
+        let reset = crate::test_support::value(
+            handle(
+                Arc::clone(&f.host),
+                Method::POST,
+                Bytes::from_static(br#"{"action":"reset_agent"}"#),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(reset["agent"]["killed"], json!(false));
+        assert_eq!(reset["agent"]["state"], json!("idle"));
+
         request_control(2);
         let denied = crate::test_support::value(
             handle(

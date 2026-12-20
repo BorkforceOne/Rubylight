@@ -29,7 +29,7 @@
   import SuspendedGameBanner from '../components/session/SuspendedGameBanner.svelte';
   import { heroGame, pairedCopy, readyCopy } from '../components/overview/now-playing';
   import {
-    api, ApiError, PERM, type App, type Client, type CoopSessions, type GuestInvites, type PowerStatus, type QuickSuspendStatus, type SessionGuestsStatus, type SessionStatus,
+    api, ApiError, PERM, type App, type Client, type CoopSessions, type GuestInvites, type PowerStatus, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionGuestsStatus, type SessionStatus,
     type StreamSession,
   } from '../lib/api';
   import { shown as guestsShown } from '../lib/session-guests';
@@ -46,6 +46,8 @@
   let status = $state<SessionStatus | null>(null);
   /** Quick Suspend's state; null while unknown or when the host did not answer. */
   let quick = $state<QuickSuspendStatus | null>(null);
+  /** Live physical monitor privacy curtain state; null while unknown or on older hosts. */
+  let curtain = $state<PrivacyCurtainStatus | null>(null);
   let sessionsError = $state<string | null>(null);
   let statusError = $state<string | null>(null);
   let metadataError = $state<string | null>(null);
@@ -56,9 +58,18 @@
   let appsError = $state('');
   let access = $state<GameAccess | null>(null);
   let idleConnected = $state<number>();
+  let latestGames = 0;
   async function loadGames() {
-    try { apps = (await api.apps.list()).apps; appsError = ''; }
-    catch (error) { appsError = reason(error); }
+    const id = ++latestGames;
+    try {
+      const next = (await api.apps.list()).apps;
+      if (!mounted || id !== latestGames) return;
+      apps = next;
+      appsError = '';
+    } catch (error) {
+      if (!mounted || id !== latestGames) return;
+      appsError = reason(error);
+    }
   }
   /** uuid of the device being disconnected. */
   let disconnecting = $state<string | null>(null);
@@ -71,11 +82,16 @@
   /** Why wake-on-LAN could not be read; without it the wake check silently vanished. */
   let powerError = $state<string | null>(null);
   let powerAsked = false;
+  let latestPower = 0;
   async function loadPower() {
+    const id = ++latestPower;
     try {
-      power = checkPowerStatus(await api.power.status());
+      const next = checkPowerStatus(await api.power.status());
+      if (!mounted || id !== latestPower) return;
+      power = next;
       powerError = null;
     } catch (error) {
+      if (!mounted || id !== latestPower) return;
       power = null;
       powerError = reason(error);
     }
@@ -91,22 +107,31 @@
   const coopEnded = $derived(lastEnded(coop));
   /** The ended session whose banner was dismissed. */
   let coopDismissed = $state<number | null>(null);
+  let latestCoop = 0;
   async function refreshCoop() {
+    const id = ++latestCoop;
+    let next: CoopSessions;
     try {
-      coop = await api.coop.sessions();
+      next = await api.coop.sessions();
+      if (!mounted || id !== latestCoop) return;
+      coop = next;
       coopAt = Date.now();
       coopError = '';
     } catch (error) {
+      if (!mounted || id !== latestCoop) return;
       // A host without co-op answers nothing to show; a card already shown says it is stale.
       coopError = reason(error);
       return;
     }
-    if (!liveCoop(coop).length) return;
+    if (!liveCoop(next).length) return;
     try {
       // After the status's await, so marked here: the poll's own mark covers only its first request.
-      coopClients = (await marked(() => api.clients.list())).clients;
+      const list = (await marked(() => api.clients.list())).clients;
+      if (!mounted || id !== latestCoop) return;
+      coopClients = list;
       coopClientsError = '';
     } catch (error) {
+      if (!mounted || id !== latestCoop) return;
       coopClientsError = reason(error);
     }
   }
@@ -241,7 +266,8 @@
     ),
   );
   const workAgent = $derived(
-    workOverview?.agent && (workOverview.agent.active || workOverview.agent.paused)
+    workOverview?.agent &&
+      (workOverview.agent.active || workOverview.agent.paused || workOverview.agent.awaiting_approval)
       ? workOverview.agent
       : null,
   );
@@ -340,9 +366,15 @@
   let latestSessions = 0;
   async function refreshSessions() {
     const id = ++latestSessions;
-    const [list, current, paused] = await Promise.allSettled([api.sessions.streams(), fetchSessionStatus(), api.sessions.suspendStatus()]);
+    const [list, current, paused, curtainReply] = await Promise.allSettled([
+      api.sessions.streams(),
+      fetchSessionStatus(),
+      api.sessions.suspendStatus(),
+      api.privacyCurtain.status(),
+    ]);
     if (id !== latestSessions) return;
     quick = paused.status === 'fulfilled' ? paused.value : null;
+    curtain = curtainReply.status === 'fulfilled' ? curtainReply.value : null;
     if (list.status === 'fulfilled') {
       sessions = list.value.sessions ?? [];
       if (live) welcomed = undefined;
@@ -440,25 +472,39 @@
   let deviceGuests = $state<SessionGuestsStatus | null>(null);
   // Invites to play over the internet: the links waiting and the devices paired from one.
   let invites = $state<GuestInvites | null>(null);
+  let latestGuests = 0;
+  let latestInvites = 0;
   function syncDeviceGuests(next: SessionGuestsStatus | null) {
+    latestGuests++;
     deviceGuests = next;
     session.guestStatus = next;
   }
+  function syncInvites(next: GuestInvites | null) {
+    latestInvites++;
+    invites = next;
+  }
   async function refreshDeviceGuests() {
+    const guestId = ++latestGuests;
     try {
-      syncDeviceGuests(await api.sessionGuests.status());
+      const next = await api.sessionGuests.status();
+      if (mounted && guestId === latestGuests) syncDeviceGuests(next);
     } catch {
       // A host without guests answers nothing to show.
-      syncDeviceGuests(null);
+      if (mounted && guestId === latestGuests) syncDeviceGuests(null);
     }
+    if (!mounted) return;
+    const inviteId = ++latestInvites;
     try {
       // Asked after the status's await, past the poll's own mark: unmarked, it would count as someone using the
       // console every two seconds and keep the PC from sleeping while this page is open.
-      invites = await marked(() => api.sessionGuests.invites());
+      const nextInvites = await marked(() => api.sessionGuests.invites());
+      if (mounted && inviteId === latestInvites) invites = nextInvites;
     } catch (error) {
       // A missed answer keeps the last one: taking the card away would lose a link it shows only once. A refusal
       // (this account may no longer invite, or the host has no invites) has nothing to show.
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) invites = null;
+      if (mounted && inviteId === latestInvites && error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        invites = null;
+      }
     }
   }
 
@@ -617,7 +663,7 @@
 {/snippet}
 
 {#if staged}
-  <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} {quick} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
+  <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
 {#if staleParts.length}
@@ -661,10 +707,20 @@
       {#if showOpenWork || workAgent}
         <div class="work-quick-actions">
           {#if workAgent}
-            <span class="agent-pill" class:paused={workAgent.paused} role="status">
-              {workAgent.paused ? 'AI Agent Paused' : 'AI Agent Active'}
+            <span
+              class="agent-pill"
+              class:paused={workAgent.paused || workAgent.awaiting_approval}
+              role="status"
+            >
+              {workAgent.awaiting_approval
+                ? 'AI Agent Awaiting Approval'
+                : workAgent.paused
+                  ? 'AI Agent Paused'
+                  : 'AI Agent Active'}
             </span>
-            <a class="agent-quick-link" href="/workstations" use:link>Pause / Take over</a>
+            <a class="agent-quick-link" href="/workstations" use:link>
+              {workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}
+            </a>
           {/if}
           {#if showOpenWork}
             <a class="open-work-cta" href="/work">
@@ -714,7 +770,7 @@
     {/if}
   {/if}
   {#if invites && paired}
-    <InviteCard {invites} onchange={(next) => (invites = next)} />
+    <InviteCard {invites} onchange={syncInvites} />
   {/if}
 </div>
 
@@ -774,20 +830,35 @@
   .dot.online { background: var(--ok); }
   .dot.warn { background: var(--warn); }
   .details { animation: console-enter var(--duration-base) var(--ease-enter); display: grid; gap: var(--space-4); margin-block: var(--space-3); }
-  .counts { gap: 0 var(--space-5); flex-wrap: wrap; }
+  .counts { gap: var(--space-2); flex-wrap: wrap; }
   .counts a {
     min-height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--panel);
     text-decoration: none;
     color: var(--muted);
+    font-size: var(--text-sm);
+    transition:
+      border-color var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
   }
-  .counts strong { font-size: var(--text-md); color: var(--ink); }
+  .counts a:hover {
+    border-color: var(--line-strong);
+    background: var(--sunken);
+  }
+  .counts strong { font-size: var(--text); font-variant-numeric: tabular-nums; color: var(--ink); }
   .details-link:hover, .counts a:hover, .game:hover strong, .work:hover strong { color: var(--accent-text); }
   .guide {
     margin-block-start: var(--space-3);
     padding: var(--space-5);
     border-radius: var(--radius-lg);
     background: var(--panel);
+    background-image: var(--wash);
     border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
   }
   .guide.illustrated {
     display: grid;
@@ -832,18 +903,29 @@
   .help[aria-expanded='true'] :global(svg:last-child) { transform: rotate(90deg); }
   .pair { display: grid; gap: var(--space-4); margin-block-start: var(--space-4); }
   .pair .actions, .pair > p { margin-top: 0; }
-  .tools { display: grid; gap: var(--space-3); }
-  nav { border-block: 1px solid var(--line); }
+  .tools { display: grid; gap: var(--space-4); }
+  nav { display: grid; gap: var(--space-3); }
   .work-row {
     display: grid;
     gap: var(--space-1);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+    overflow: hidden;
+    transition: border-color var(--duration-fast) var(--ease-standard);
+  }
+  .work-row:hover {
+    border-color: var(--line-strong);
   }
   .work-quick-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-3);
-    padding: 0 var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+    border-top: 1px solid var(--line);
+    background: var(--sunken);
   }
   .agent-pill {
     display: inline-flex;
@@ -887,11 +969,27 @@
     grid-template-columns: var(--bar-height) minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-4);
-    padding: var(--space-4) var(--space-2);
+    padding: var(--space-4) var(--space-5);
     text-decoration: none;
-    border-radius: var(--radius);
   }
-  .work, .game { transition: background-color var(--duration-fast), translate var(--duration-fast) var(--ease-standard); }
+  .work :global(svg:last-child) {
+    color: var(--muted);
+    transition:
+      transform var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .work:hover :global(svg:last-child) {
+      transform: translateX(3px);
+      color: var(--accent-text);
+    }
+  }
+  .work, .game {
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      translate var(--duration-fast) var(--ease-standard);
+  }
   .work:hover, .game:hover { background: var(--sunken); }
   @media (prefers-reduced-motion: no-preference) {
     .game:active { translate: 0 1px; }
@@ -908,39 +1006,64 @@
     letter-spacing: var(--tracking-tight);
   }
   .mode {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px var(--space-2);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
     color: var(--accent-text);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0;
   }
-  .mode.ok { color: var(--ok); }
-  .mode.warn { color: var(--warn); }
-  .mode.danger { color: var(--danger); }
+  .mode.ok { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
+  .mode.warn { border-color: var(--warn-line); background: var(--warn-soft); color: var(--warn); }
+  .mode.danger { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger); }
   .shortcuts {
-    gap: var(--space-2) var(--space-5);
+    gap: var(--space-2);
     flex-wrap: wrap;
-    border-top: 1px solid var(--line);
-    padding-block: var(--space-1);
+  }
+  .shortcuts a {
+    padding: 0 var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    text-decoration: none;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard);
+  }
+  .shortcuts a:hover {
+    background: var(--sunken);
+    border-color: var(--line-strong);
+    text-decoration: none;
   }
   .games-heading { margin-top: var(--space-1); }
   .shelf {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-    gap: var(--space-2) var(--space-4);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+    gap: var(--space-3);
   }
   .game {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
     text-decoration: none;
-    border-radius: var(--radius);
+  }
+  .game:hover {
+    border-color: var(--line-strong);
   }
   .game:focus-visible { outline-offset: -3px; }
   .game strong { font-weight: var(--weight-semibold); }
   .thumbnail {
     flex: none;
-    width: 36px;
+    width: 42px;
     --radius: var(--radius-sm);
   }
   small {
@@ -948,21 +1071,21 @@
     font-size: var(--text-xs);
     color: var(--muted);
   }
-  .recent { color: var(--accent-text); }
+  .recent { color: var(--accent-text); font-weight: var(--weight-medium); }
   .games-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .empty { color: var(--ink-2); }
   @container (max-width: 760px) {
-    .readiness { gap: 0; }
+    .readiness { gap: var(--space-2); }
     .guide { margin-block-start: var(--space-2); padding: var(--space-4); }
     .guide.illustrated { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
     .illustrated h2 { font-size: clamp(var(--text-xl), 9.4cqw, var(--text-2xl)); }
     .start p { margin-block-start: var(--space-2); font-size: var(--text); }
     .landscape { max-width: 340px; }
-    .counts { gap: 0 var(--space-4); font-size: var(--text-xs); }
+    .counts { gap: var(--space-2); font-size: var(--text-xs); }
     .machine { font-size: var(--text-xl); }
     .identity { width: 100%; }
-    .counts strong { font-size: var(--text); }
-    .work { grid-template-columns: var(--space-7) minmax(0, 1fr) auto; gap: var(--space-3); padding-inline: 0; }
+    .counts strong { font-size: var(--text-sm); }
+    .work { grid-template-columns: var(--space-7) minmax(0, 1fr) auto; gap: var(--space-3); padding: var(--space-4); }
     .work-copy span { font-size: var(--text-xs); }
   }
 </style>

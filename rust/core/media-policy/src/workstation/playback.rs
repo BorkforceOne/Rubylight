@@ -2,6 +2,7 @@
 //! process loopback. The PCM queue is 48 kHz end to end. A gap between packets
 //! is not elapsed sample time.
 
+use crate::audio::ResampleRead;
 use std::{
     collections::VecDeque,
     sync::{
@@ -130,7 +131,10 @@ impl<T> PlaybackGate<T> {
         if epoch == 0 || self.inner.valid_epoch.load(Ordering::Acquire) != epoch {
             return false;
         }
-        self.age_within(now, bound)
+        // Re-check `epoch` after reading `verified_ms` so an invalidation plus
+        // a later epoch's `publish()` updating `verified_ms` cannot make an
+        // expired and invalidated epoch appear valid.
+        self.age_within(now, bound) && self.inner.epoch.load(Ordering::Acquire) == epoch
     }
 
     fn age_within(&self, now: Instant, bound: Duration) -> bool {
@@ -150,9 +154,7 @@ impl<T> PlaybackGate<T> {
     /// successful full check is at least `interval` old.
     #[must_use]
     pub fn verify_due(&self, now: Instant, interval: Duration) -> bool {
-        let epoch = self.inner.epoch.load(Ordering::Acquire);
-        let valid = self.inner.valid_epoch.load(Ordering::Acquire);
-        epoch == 0 || valid == 0 || valid != epoch || !self.age_within(now, interval)
+        !self.is_valid_within(now, interval)
     }
 
     /// Publish a successful full verification from `epoch`. Returns false if
@@ -206,13 +208,16 @@ impl<T> PlaybackGate<T> {
         if epoch == 0 || self.inner.valid_epoch.load(Ordering::Acquire) != epoch {
             return None;
         }
-        if !self.age_within(now, bound) {
+        if !self.age_within(now, bound) || self.inner.epoch.load(Ordering::Acquire) != epoch {
             return None;
         }
         let state = match self.inner.state.lock() {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
+        if self.inner.epoch.load(Ordering::Acquire) != epoch {
+            return None;
+        }
         state
             .as_ref()
             .filter(|(state_epoch, _)| *state_epoch == epoch)
@@ -229,6 +234,18 @@ pub fn first_frame(observed: Instant, counter_100ns: u64, packet_100ns: u64) -> 
     }
     let age = counter_100ns.checked_sub(packet_100ns)?.checked_mul(100)?;
     observed.checked_sub(Duration::from_nanos(age))
+}
+
+/// Convert an integer 48 kHz frame offset plus a fractional phase in
+/// `[0.0, 1.0)` into a `Duration`, rounding down toward older timestamps so
+/// sub-frame interpolation never makes a captured sample appear younger.
+fn sample_offset(frames: u32, phase: f64) -> Duration {
+    // 1 frame at 48 kHz = 1_000_000_000 / 48_000 ns = 62_500 / 3 ns.
+    let total_thirds = u64::from(frames) * 62_500;
+    let whole_ns = total_thirds / 3;
+    let rem_thirds = total_thirds % 3;
+    let frac_ns = ((rem_thirds as f64 + phase * 62_500.0) / 3.0).floor() as u64;
+    Duration::from_nanos(whole_ns + frac_ns)
 }
 
 struct Packet {
@@ -268,23 +285,81 @@ impl CaptureTimes {
         self.consume(frames)
     }
 
+    /// Match a bounded, potentially drift-resampled read with exact input-frame
+    /// accounting.
+    ///
+    /// First accounts for `trimmed_frames` dropped by a backlog trim right
+    /// before the read, then checks that `remaining + consumed_frames +
+    /// trimmed_frames` equals the tracked queue depth (failing closed by
+    /// clearing all retained timestamps on any divergence or invalid phase),
+    /// and advances by `consumed_frames` while applying the sub-frame
+    /// `start_phase` offset to the block's first sample timestamp.
+    ///
+    /// Pass `read = None` when no output block was produced; any backlog trim
+    /// is still applied and valid retained timestamps remain intact.
+    pub fn read_resampled(
+        &mut self,
+        trimmed_frames: usize,
+        read: Option<ResampleRead>,
+        remaining: usize,
+    ) -> Option<Instant> {
+        let consumed = match read {
+            Some(r) => {
+                if !r.start_phase.is_finite() || !(0.0..1.0).contains(&r.start_phase) {
+                    self.clear();
+                    return None;
+                }
+                r.consumed_frames
+            }
+            None => 0,
+        };
+        let expected = remaining
+            .checked_add(consumed)
+            .and_then(|n| n.checked_add(trimmed_frames));
+        if expected != Some(self.retained) {
+            self.clear();
+            return None;
+        }
+        if trimmed_frames != 0 {
+            let _ = self.consume_with_phase(trimmed_frames, 0.0);
+        }
+        let read = read?;
+        if read.consumed_frames == 0 {
+            let packet = self.packets.front()?;
+            return packet
+                .first
+                .and_then(|t| t.checked_add(sample_offset(packet.offset, read.start_phase)));
+        }
+        self.consume_with_phase(read.consumed_frames, read.start_phase)
+    }
+
+    fn clear(&mut self) {
+        self.packets.clear();
+        self.retained = 0;
+    }
+
     fn trim_to(&mut self, queued: usize) {
         if self.retained < queued {
             // Timing and PCM have diverged. No retained sample can be dated.
-            self.packets.clear();
-            self.retained = 0;
+            self.clear();
         } else {
             self.consume(self.retained - queued);
         }
     }
 
-    fn consume(&mut self, mut count: usize) -> Option<Instant> {
+    fn consume(&mut self, count: usize) -> Option<Instant> {
+        self.consume_with_phase(count, 0.0)
+    }
+
+    fn consume_with_phase(&mut self, mut count: usize, start_phase: f64) -> Option<Instant> {
         let mut oldest = None;
         let mut dated = true;
+        let mut phase = start_phase;
         while count != 0 {
             let packet = self.packets.front_mut()?;
             let n = count.min(packet.frames as usize);
-            let offset = Duration::from_nanos(u64::from(packet.offset) * 1_000_000_000 / 48_000);
+            let offset = sample_offset(packet.offset, phase);
+            phase = 0.0;
             if let Some(at) = packet.first.and_then(|t| t.checked_add(offset)) {
                 oldest = Some(oldest.map_or(at, |prior: Instant| prior.min(at)));
             } else {
@@ -442,5 +517,355 @@ mod tests {
             Some(newest + Duration::from_millis(5))
         );
         assert_eq!(times.retained, 0);
+    }
+
+    #[test]
+    fn capture_times_tracks_250_drifted_reads_under_positive_and_negative_drift() {
+        let block = vec![0.125f32; 240 * 2];
+        let mut out = Vec::new();
+
+        for (ppm, expected_step_ns, expect_consumed) in [
+            (200.0f64, 5_001_000u64, 241usize),
+            (-200.0f64, 4_999_000u64, 239usize),
+        ] {
+            let mut pcm = Resampler::new(48_000, 2).unwrap();
+            pcm.preallocate_drift_table();
+            pcm.set_drift_ppm(ppm);
+            let mut times = CaptureTimes::default();
+            let start = Instant::now();
+            let mut pushed_blocks = 0u64;
+
+            // Seed 30 ms so polyphase lookahead is always available.
+            for _ in 0..6 {
+                pcm.push_slice_clamped(&block);
+                times.push(
+                    240,
+                    Some(start + Duration::from_millis(pushed_blocks * 5)),
+                    pcm.queued(),
+                );
+                pushed_blocks += 1;
+            }
+
+            let mut prev = None;
+            let mut saw_step = false;
+            for i in 0..250u64 {
+                let tracked = pcm
+                    .read_into_tracked(240, &mut out)
+                    .expect("seeded queue must satisfy drifted read");
+                if tracked.consumed_frames == expect_consumed {
+                    saw_step = true;
+                }
+                let stamp = times
+                    .read_resampled(0, Some(tracked), pcm.queued())
+                    .unwrap_or_else(|| {
+                        panic!("ppm={ppm} read={i}: timestamp must never be cleared under drift")
+                    });
+                assert_eq!(times.retained, pcm.queued());
+                let expected = start + Duration::from_nanos(i * expected_step_ns);
+                // Conservative floor toward older instants + IEEE-754 f64 ratio
+                // representation stays within 1 ns of the analytical cursor across
+                // all 250 reads (never rounding younger and never drifting).
+                assert!(
+                    stamp <= expected
+                        && expected.saturating_duration_since(stamp) <= Duration::from_nanos(1),
+                    "ppm={ppm} read={i}: sub-frame timestamp drifted (got {stamp:?}, expected {expected:?})"
+                );
+                if let Some(prev_at) = prev {
+                    assert!(
+                        stamp > prev_at,
+                        "ppm={ppm} read={i}: timestamps must advance monotonically"
+                    );
+                }
+                prev = Some(stamp);
+
+                pcm.push_slice_clamped(&block);
+                times.push(
+                    240,
+                    Some(start + Duration::from_millis(pushed_blocks * 5)),
+                    pcm.queued(),
+                );
+                pushed_blocks += 1;
+            }
+            assert!(
+                saw_step,
+                "ppm={ppm}: expected at least one {expect_consumed}-frame read"
+            );
+        }
+    }
+
+    #[test]
+    fn capture_times_tracks_pi_drift_with_backlog_trim_and_sign_reversal() {
+        let mut pcm = Resampler::new(48_000, 2).unwrap();
+        pcm.preallocate_drift_table();
+        let mut times = CaptureTimes::default();
+        let start = Instant::now();
+        let block = vec![0.25f32; 240 * 2];
+        let mut out = Vec::new();
+        let mut pushed_frames = 0u64;
+        let mut cursor_frames = 0u64;
+
+        let push_block =
+            |pcm: &mut Resampler, times: &mut CaptureTimes, pushed: &mut u64, cursor: &mut u64| {
+                let at = start + Duration::from_nanos(*pushed * 1_000_000_000 / 48_000);
+                let capped = pcm.push_slice_clamped(&block);
+                *cursor += capped as u64;
+                times.push(240, Some(at), pcm.queued());
+                *pushed += 240;
+            };
+
+        // Seed 45 ms (> 30 ms target, < 50 ms bound) so PI controller engages positive drift.
+        for _ in 0..9 {
+            push_block(&mut pcm, &mut times, &mut pushed_frames, &mut cursor_frames);
+        }
+
+        let mut prev = None;
+        let mut saw_positive_drift = false;
+        let mut saw_negative_drift = false;
+        let mut saw_241 = false;
+        let mut saw_239 = false;
+
+        let mut step_read = |pcm: &mut Resampler,
+                             times: &mut CaptureTimes,
+                             cursor: &mut u64,
+                             prev: &mut Option<Instant>| {
+            let trimmed = pcm.bound(50, 30);
+            let tracked = pcm.read_into_tracked(240, &mut out);
+            if tracked.is_some() {
+                pcm.step_drift(30);
+            }
+            let r = tracked.expect("read must succeed");
+            let stamp = times
+                .read_resampled(trimmed, Some(r), pcm.queued())
+                .expect("timestamp must never be dropped");
+            assert_eq!(times.retained, pcm.queued());
+
+            *cursor += trimmed as u64;
+            let expected = start + sample_offset(*cursor as u32, r.start_phase);
+            assert_eq!(
+                stamp, expected,
+                "timestamp must match exact continuous input cursor"
+            );
+            if let Some(prior) = *prev {
+                assert!(stamp > prior, "timestamps must advance strictly");
+            }
+            *prev = Some(stamp);
+            *cursor += r.consumed_frames as u64;
+            (trimmed, r.consumed_frames)
+        };
+
+        // Phase 1: 200 reads above target -> positive PI drift and 241-frame consumption.
+        for _ in 0..200 {
+            let (trimmed, consumed) =
+                step_read(&mut pcm, &mut times, &mut cursor_frames, &mut prev);
+            assert_eq!(trimmed, 0);
+            saw_positive_drift |= pcm.drift_ppm() > 0.0;
+            saw_241 |= consumed == 241;
+            push_block(&mut pcm, &mut times, &mut pushed_frames, &mut cursor_frames);
+        }
+
+        // Phase 2: inject a 60 ms burst (> 50 ms limit) while drifted & non-zero phase.
+        for _ in 0..12 {
+            push_block(&mut pcm, &mut times, &mut pushed_frames, &mut cursor_frames);
+        }
+        let (trimmed, _) = step_read(&mut pcm, &mut times, &mut cursor_frames, &mut prev);
+        assert!(trimmed > 0, "burst must trigger backlog trim");
+
+        // Phase 3: drain below 30 ms target (down to 10 ms) so PI controller steers negative.
+        for _ in 0..3 {
+            step_read(&mut pcm, &mut times, &mut cursor_frames, &mut prev);
+        }
+        for _ in 0..160 {
+            let (trimmed, consumed) =
+                step_read(&mut pcm, &mut times, &mut cursor_frames, &mut prev);
+            assert_eq!(trimmed, 0);
+            saw_negative_drift |= pcm.drift_ppm() < 0.0;
+            saw_239 |= consumed == 239;
+            push_block(&mut pcm, &mut times, &mut pushed_frames, &mut cursor_frames);
+        }
+
+        assert!(saw_positive_drift, "expected positive PI drift");
+        assert!(saw_241, "expected 241-frame read under positive drift");
+        assert!(saw_negative_drift, "expected negative PI drift");
+        assert!(saw_239, "expected 239-frame read under negative drift");
+    }
+
+    #[test]
+    fn capture_times_read_resampled_fails_closed_on_divergence_bad_phase_and_undated_packets() {
+        let now = Instant::now();
+
+        // 1. Over-reported remaining+consumed+trimmed -> clears timestamps and returns None.
+        let mut times = CaptureTimes::default();
+        times.push(480, Some(now), 480);
+        assert_eq!(
+            times.read_resampled(
+                0,
+                Some(ResampleRead {
+                    consumed_frames: 240,
+                    start_phase: 0.0,
+                }),
+                241,
+            ),
+            None
+        );
+        assert_eq!(times.retained, 0);
+        assert!(times.packets.is_empty());
+
+        // 2. Under-reported remaining+consumed+trimmed (unaccounted frame drop) -> fails closed.
+        let mut times = CaptureTimes::default();
+        times.push(480, Some(now), 480);
+        assert_eq!(
+            times.read_resampled(
+                0,
+                Some(ResampleRead {
+                    consumed_frames: 240,
+                    start_phase: 0.0,
+                }),
+                239,
+            ),
+            None
+        );
+        assert_eq!(times.retained, 0);
+        assert!(times.packets.is_empty());
+
+        // 3. Invalid start_phase values -> fail closed.
+        for bad_phase in [f64::NAN, f64::INFINITY, -0.01, 1.0, 1.5] {
+            let mut times = CaptureTimes::default();
+            times.push(480, Some(now), 480);
+            assert_eq!(
+                times.read_resampled(
+                    0,
+                    Some(ResampleRead {
+                        consumed_frames: 240,
+                        start_phase: bad_phase,
+                    }),
+                    240,
+                ),
+                None
+            );
+            assert_eq!(times.retained, 0);
+        }
+
+        // 4. Undated packet during drift invalidates only blocks touching it, not later packets.
+        let mut times = CaptureTimes::default();
+        times.push(120, Some(now), 120);
+        times.push(240, None, 360);
+        times.push(360, Some(now + Duration::from_millis(10)), 720);
+        assert_eq!(
+            times.read_resampled(
+                0,
+                Some(ResampleRead {
+                    consumed_frames: 241,
+                    start_phase: 0.25,
+                }),
+                479,
+            ),
+            None
+        );
+        assert_eq!(
+            times.read_resampled(
+                0,
+                Some(ResampleRead {
+                    consumed_frames: 239,
+                    start_phase: 0.5,
+                }),
+                240,
+            ),
+            None
+        );
+        assert_eq!(
+            times.read_resampled(
+                0,
+                Some(ResampleRead {
+                    consumed_frames: 240,
+                    start_phase: 0.0,
+                }),
+                0,
+            ),
+            Some(now + Duration::from_millis(10) + Duration::from_micros(2500))
+        );
+
+        // 5. `read = None` (e.g. waiting for polyphase lookahead) keeps valid timestamps intact.
+        let mut times = CaptureTimes::default();
+        times.push(242, Some(now), 242);
+        assert_eq!(times.read_resampled(0, None, 242), None);
+        assert_eq!(times.retained, 242);
+        times.push(
+            240,
+            Some(now + Duration::from_nanos(242 * 1_000_000_000 / 48_000)),
+            482,
+        );
+        assert_eq!(
+            times.read_resampled(
+                0,
+                Some(ResampleRead {
+                    consumed_frames: 241,
+                    start_phase: 0.5,
+                }),
+                241,
+            ),
+            Some(now + sample_offset(0, 0.5))
+        );
+        assert_eq!(times.retained, 241);
+
+        // 6. 1-frame read under negative drift that consumes 0 whole frames still dates cleanly.
+        let mut pcm = Resampler::new(48_000, 2).unwrap();
+        pcm.preallocate_drift_table();
+        pcm.set_drift_ppm(-200.0);
+        let mut times = CaptureTimes::default();
+        pcm.push_slice_clamped(&[0.1; 16 * 2]);
+        times.push(16, Some(now), pcm.queued());
+        let mut out = Vec::new();
+        let first = pcm.read_into_tracked(1, &mut out).unwrap();
+        assert_eq!(first.consumed_frames, 0);
+        assert_eq!(
+            times.read_resampled(0, Some(first), pcm.queued()),
+            Some(now)
+        );
+        assert_eq!(times.retained, 16);
+        let second = pcm.read_into_tracked(1, &mut out).unwrap();
+        assert_eq!(second.consumed_frames, 1);
+        assert_eq!(
+            times.read_resampled(0, Some(second), pcm.queued()),
+            Some(now + sample_offset(0, second.start_phase))
+        );
+        assert_eq!(times.retained, 15);
+    }
+
+    #[test]
+    fn playback_gate_rechecks_epoch_after_verified_ms_and_under_snapshot_lock() {
+        let origin = Instant::now();
+        let gate = PlaybackGate::new(origin);
+        let e1 = gate.begin_verify();
+        assert!(gate.publish(e1, 101u32, origin));
+
+        let expired_now = origin + Duration::from_millis(300);
+        let bound = PLAYBACK_FENCE_BOUND;
+        assert!(!gate.is_valid_within(expired_now, bound));
+        assert!(gate.verify_due(expired_now, bound));
+        assert_eq!(gate.snapshot_within(expired_now, bound), None);
+
+        // Simulate the exact TOCTOU window: epoch 1 is invalidated and a newer
+        // publish writes a fresh `verified_ms` before failing/invalidating again.
+        gate.invalidate();
+        gate.inner.verified_ms.store(295, Ordering::Release);
+        gate.invalidate();
+        // `valid_epoch` is still `e1`, `verified_ms` is fresh (age = 5 ms < 250 ms),
+        // and `epoch` moved past `e1`: all checks must fail closed.
+        assert!(!gate.is_valid_within(expired_now, bound));
+        assert!(gate.verify_due(expired_now, bound));
+        assert_eq!(gate.snapshot_within(expired_now, bound), None);
+
+        // Verify valid epoch re-published cleanly works and invalidation closes
+        // snapshot_within even while `state` still holds the previous epoch's value.
+        let e_fresh = gate.begin_verify();
+        assert!(gate.publish(e_fresh, 202u32, origin + Duration::from_millis(295)));
+        assert!(gate.is_valid_within(expired_now, bound));
+        assert!(!gate.verify_due(expired_now, bound));
+        assert_eq!(gate.snapshot_within(expired_now, bound), Some(202u32));
+
+        gate.invalidate();
+        assert!(!gate.is_valid_within(expired_now, bound));
+        assert!(gate.verify_due(expired_now, bound));
+        assert_eq!(gate.snapshot_within(expired_now, bound), None);
     }
 }

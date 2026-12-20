@@ -492,27 +492,32 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
         let h = h.clone();
         tokio::spawn(async move {
             let result = download(&h, &id, &candidate).await;
-            let mut state = h.updates.lock().unwrap();
-            if state["download_id"] != id {
-                drop(state);
-                if let Ok(path) = result {
-                    remove_download(path.parent().unwrap());
-                }
-                return;
-            }
-            finish_download(&mut state, result);
-            // A failure that keeps its version attempted (an installer that does not match its
-            // release) is not downloaded again automatically: the console says so.
-            if state["phase"] == "failed"
-                && state["automatic"] == true
-                && let Some(version) = state["attempted_version"].as_str()
             {
-                let (version, reason) = (
-                    version.to_owned(),
-                    state["error"].as_str().unwrap_or_default().to_owned(),
-                );
-                drop(state);
-                raise_failed_install(&h, &version, &reason);
+                let mut state = h.updates.lock().unwrap();
+                if state["download_id"] == id {
+                    finish_download(&mut state, result);
+                    // A failure that keeps its version attempted (an installer that does not match its
+                    // release) is not downloaded again automatically: the console says so.
+                    if state["phase"] == "failed"
+                        && state["automatic"] == true
+                        && let Some(version) = state["attempted_version"].as_str()
+                    {
+                        let (version, reason) = (
+                            version.to_owned(),
+                            state["error"].as_str().unwrap_or_default().to_owned(),
+                        );
+                        drop(state);
+                        raise_failed_install(&h, &version, &reason);
+                    }
+                    return;
+                }
+            }
+            // A superseded download owns only its staging directory. Never
+            // hold the update state while waiting for disk cleanup.
+            if let Ok(path) = result
+                && let Some(dir) = path.parent().map(Path::to_path_buf)
+            {
+                let _ = tokio::task::spawn_blocking(move || remove_download(&dir)).await;
             }
         });
     } else {
@@ -543,9 +548,10 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             (None, None) => None,
         };
         // Serialize and re-check right before spawning setup so an automatic update
-        // can never interrupt a racing Work start, startup measurement, detached
-        // session, or pending cleanup.
-        let work_runtime = (!install_now).then(|| h.work_runtime.get()).flatten();
+        // or device-initiated Install now can never interrupt a racing Work start,
+        // startup measurement, detached session, or pending cleanup.
+        let respect_work = !install_now || !state["now_by"].is_null();
+        let work_runtime = respect_work.then(|| h.work_runtime.get()).flatten();
         let _work_admission = if let Some(runtime) = &work_runtime {
             let Ok(guard) = runtime.admission.try_lock() else {
                 state["idle_since"] = json!(0);
@@ -557,7 +563,7 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             }
             Some(guard)
         } else {
-            if !install_now && h.workstation_busy() {
+            if respect_work && h.workstation_busy() {
                 state["idle_since"] = json!(0);
                 return;
             }

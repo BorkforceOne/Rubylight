@@ -41,8 +41,12 @@ mod continue_here;
 mod coop;
 #[path = "native_tests/couch_menu.rs"]
 mod couch_menu;
+#[path = "native_tests/displays.rs"]
+mod displays;
 #[path = "native_tests/doctor.rs"]
 mod doctor;
+#[path = "native_tests/dvr.rs"]
+mod dvr;
 #[path = "native_tests/files.rs"]
 mod files;
 #[path = "native_tests/folders.rs"]
@@ -55,8 +59,6 @@ mod hub;
 mod invites;
 #[path = "native_tests/launcher.rs"]
 mod launcher;
-#[path = "native_tests/neural.rs"]
-mod neural;
 #[path = "native_tests/pairing.rs"]
 mod pairing;
 #[path = "native_tests/party_audio.rs"]
@@ -77,6 +79,8 @@ mod wake;
 mod wake_relay;
 #[path = "native_tests/workstation.rs"]
 mod workstation;
+#[path = "native_tests/workstation_agent.rs"]
+mod workstation_agent;
 #[path = "native_tests/workstation_workspaces.rs"]
 mod workstation_workspaces;
 

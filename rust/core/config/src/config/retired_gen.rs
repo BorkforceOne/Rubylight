@@ -172,7 +172,7 @@ pub const FOLDED_KEYS: &[&str] = &[
 ];
 
 /// App record keys Rubylight no longer reads.
-pub const REMOVED_APP_KEYS: &[&str] = &["frame-gen-limiter-fix"];
+pub const REMOVED_APP_KEYS: &[&str] = &["frame-gen-limiter-fix", "neural-anr", "neural-rendering"];
 
 /// App switches saved under an earlier name.
 pub const RENAMED_APP_SWITCHES: &[(&str, &str)] = &[("virtual-screen", "virtual-display")];

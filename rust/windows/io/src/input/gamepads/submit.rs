@@ -115,6 +115,9 @@ impl Gamepads {
         self.feedback_failures.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
+        if id < 16 {
+            self.motion_seen &= !(1 << id);
+        }
         if self.guide_override == Some(id) {
             self.guide_override = None;
         }

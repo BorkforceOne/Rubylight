@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Modo noturno",
       "audio_headphone_surround": "Som surround auscultadores",
       "encoder_focus": "Foco do codificador",
-      "sleep_after_idle_minutes": "Suspender quando inativo"
-    }
+      "sleep_after_idle_minutes": "Suspender quando inativo",
+      "privacy_curtain": "Cortina de privacidade",
+      "save_clip": "Guardar clipe"
+    },
+    "curtain_blank": "Preto",
+    "curtain_poster": "Póster"
   },
   "support": {
     "bundle_desc": "O pacote de suporte inclui os registos e diagnósticos do anfitrião para resolução de problemas, com endereços, nomes de utilizadores e dispositivos e títulos de jogos substituídos por marcas.",

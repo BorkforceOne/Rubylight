@@ -19,7 +19,7 @@ use rubylight_wire::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Geometry and encoder parameters observed on the pinned worker. These
@@ -252,20 +252,159 @@ impl Routes {
     }
 }
 
+/// Maximum number of reusable outer packet batch shells retained per [`Sender`].
+const MAX_POOLED_BATCHES: usize = 4;
+/// Maximum number of reusable encrypted datagram buffers retained per [`Sender`].
+const MAX_POOLED_PACKETS: usize = 1024;
+/// Upper bound on pooled outer batch capacity so an anomalous spike is not pinned forever.
+const MAX_POOLED_BATCH_CAPACITY: usize = 2048;
+/// Upper bound on pooled single-packet buffer capacity.
+const MAX_POOLED_PACKET_CAPACITY: usize = 4096;
+
+#[derive(Default)]
+struct SparePool {
+    batches: Vec<Vec<Vec<u8>>>,
+    packets: Vec<Vec<u8>>,
+}
+
+impl SparePool {
+    fn take_batch(&mut self, min_packets: usize) -> Vec<Vec<u8>> {
+        let mut batch = self.batches.pop().unwrap_or_default();
+        batch.clear();
+        batch.reserve(min_packets);
+        batch
+    }
+
+    fn take_packets_into(&mut self, dst: &mut Vec<Vec<u8>>, target: usize) {
+        while dst.len() < target {
+            let Some(buf) = self.packets.pop() else {
+                break;
+            };
+            dst.push(buf);
+        }
+    }
+
+    fn reclaim_packets(&mut self, packets: impl Iterator<Item = Vec<u8>>) {
+        for mut packet in packets {
+            let cap = packet.capacity();
+            if self.packets.len() < MAX_POOLED_PACKETS
+                && cap > 0
+                && cap <= MAX_POOLED_PACKET_CAPACITY
+            {
+                packet.clear();
+                self.packets.push(packet);
+            }
+        }
+    }
+
+    fn reclaim_batch(&mut self, mut batch: Vec<Vec<u8>>) {
+        self.reclaim_packets(batch.drain(..));
+        let cap = batch.capacity();
+        if self.batches.len() < MAX_POOLED_BATCHES && cap > 0 && cap <= MAX_POOLED_BATCH_CAPACITY {
+            self.batches.push(batch);
+        }
+    }
+}
+
+/// Owned batch of sealed video packets leased from a [`Sender`]'s bounded
+/// packet pool.
+///
+/// Moving a [`PacketLease`] out of [`Feed::deliver_video_leased_unlocked`] lets
+/// transport code write every packet strictly outside the coordinator lock with
+/// zero packet copies. Dropping the lease returns both the outer `Vec` and its
+/// inner `Vec<u8>` buffers to the originating bounded pool (or frees them if
+/// the sender has already been dropped or the pool is at capacity).
+pub struct PacketLease {
+    packets: Vec<Vec<u8>>,
+    pool: Weak<Mutex<SparePool>>,
+}
+
+impl PacketLease {
+    pub fn as_slice(&self) -> &[Vec<u8>] {
+        &self.packets
+    }
+
+    pub fn len(&self) -> usize {
+        self.packets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.packets.is_empty()
+    }
+}
+
+impl From<Vec<Vec<u8>>> for PacketLease {
+    fn from(packets: Vec<Vec<u8>>) -> Self {
+        Self {
+            packets,
+            pool: Weak::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for PacketLease {
+    type Target = [Vec<u8>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.packets
+    }
+}
+
+impl AsRef<[Vec<u8>]> for PacketLease {
+    fn as_ref(&self) -> &[Vec<u8>] {
+        &self.packets
+    }
+}
+
+impl std::fmt::Debug for PacketLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PacketLease")
+            .field("packets", &self.packets.len())
+            .finish()
+    }
+}
+
+impl Drop for PacketLease {
+    fn drop(&mut self) {
+        let packets = std::mem::take(&mut self.packets);
+        if packets.is_empty() && packets.capacity() == 0 {
+            return;
+        }
+        if let Some(pool) = self.pool.upgrade() {
+            let mut guard = pool.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.reclaim_batch(packets);
+        }
+    }
+}
+
+struct ScratchReclaim<'a> {
+    scratch: &'a mut Vec<Vec<u8>>,
+    spare: &'a Arc<Mutex<SparePool>>,
+}
+
+impl Drop for ScratchReclaim<'_> {
+    fn drop(&mut self) {
+        if !self.scratch.is_empty() {
+            let mut guard = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.reclaim_packets(self.scratch.drain(..));
+        }
+    }
+}
+
 /// Reusable packet buffers owned by a [`Sender`] so steady-state Workstation
-/// video delivery allocates neither the outer `Vec` nor per-datagram `Vec<u8>`s.
+/// video delivery allocates neither the outer `Vec` nor per-datagram `Vec<u8>`s
+/// and hands out zero-copy [`PacketLease`]s for out-of-lock socket writes.
 #[derive(Default)]
 struct PacketPool {
-    /// Finished contiguous frame slice passed to the transport callback.
-    packets: Vec<Vec<u8>>,
     /// Working single-block buffer filled by `VideoPacketizer::conventional_blocks`.
     scratch: Vec<Vec<u8>>,
-    /// Returned packet buffers waiting for reuse (popped from the back, O(1)).
-    spare: Vec<Vec<u8>>,
+    /// Bounded pool of spare outer batches and inner packet buffers returned
+    /// when leased [`PacketLease`]s drop.
+    spare: Arc<Mutex<SparePool>>,
 }
 
 impl PacketPool {
-    /// Seals `payload` into `self.packets`, matching
+    /// Seals `payload` into a leased [`PacketLease`], matching
     /// `VideoPacketizer::encode(payload, idr, timestamp, 0)` byte-for-byte.
     fn seal(
         &mut self,
@@ -273,37 +412,32 @@ impl PacketPool {
         payload: &[u8],
         idr: bool,
         timestamp: u32,
-    ) -> Result<&[Vec<u8>], Error> {
-        self.reclaim();
+    ) -> Result<PacketLease, Error> {
         let (total, mut next) = packetizer
             .conventional_blocks(payload, idr, false, timestamp, 0)
             .map_err(|_| Error::Unavailable)?;
-        self.packets.reserve(total);
-        let mut remaining = total;
+        let batch = {
+            let mut guard = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+            let batch = guard.take_batch(total);
+            guard.take_packets_into(&mut self.scratch, total);
+            batch
+        };
+        let mut lease = PacketLease {
+            packets: batch,
+            pool: Arc::downgrade(&self.spare),
+        };
+        let reclaim = ScratchReclaim {
+            scratch: &mut self.scratch,
+            spare: &self.spare,
+        };
         loop {
-            let want = remaining.min(255);
-            while self.scratch.len() < want {
-                let Some(buf) = self.spare.pop() else {
-                    break;
-                };
-                self.scratch.push(buf);
-            }
-            let filled = next(&mut self.scratch).map_err(|_| Error::Unavailable)?;
+            let filled = next(reclaim.scratch).map_err(|_| Error::Unavailable)?;
             if filled == 0 {
                 break;
             }
-            remaining = remaining.saturating_sub(filled);
-            self.packets.extend(self.scratch.drain(..filled));
+            lease.packets.extend(reclaim.scratch.drain(..filled));
         }
-        Ok(&self.packets)
-    }
-
-    fn as_slice(&self) -> &[Vec<u8>] {
-        &self.packets
-    }
-
-    fn reclaim(&mut self) {
-        self.spare.append(&mut self.packets);
+        Ok(lease)
     }
 }
 
@@ -848,15 +982,47 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
     /// revalidating the exact route, key, and attachment authority on reentry.
     pub fn deliver_video_unlocked<P: WorkstationProvider, L: super::CoordinatorLock<P>>(
         &mut self,
-        mut lock: L,
+        lock: L,
         sender: &mut Sender,
         timestamp: u32,
         emit: impl FnOnce(&Attachment, (u64, u64), &[Vec<u8>]) -> bool,
     ) -> Result<bool, Error> {
+        // Hold the lease until `deliver_video_leased_unlocked` releases the
+        // coordinator lock so pool reclamation never locks `SparePool` under it.
+        let mut reclaim_after_lock = None;
+        let result =
+            self.deliver_video_leased_unlocked(lock, sender, timestamp, |member, key, lease| {
+                let sent = emit(member, key, lease.as_slice());
+                reclaim_after_lock = Some(lease);
+                sent
+            });
+        drop(reclaim_after_lock);
+        result
+    }
+
+    /// Seal and hand ownership of a pooled [`PacketLease`] to `emit` without
+    /// copying packet bytes, releasing the coordinator lock across packetization
+    /// and `WindowSource::recheck()` and revalidating the exact route, key, and
+    /// attachment authority on reentry. Callers may move the [`PacketLease`] out
+    /// of `emit` and write packets to the socket strictly outside the
+    /// coordinator lock; dropping the lease automatically returns its buffers to
+    /// the sender's bounded pool on success, rejection, cancellation, or error.
+    pub fn deliver_video_leased_unlocked<P: WorkstationProvider, L: super::CoordinatorLock<P>>(
+        &mut self,
+        mut lock: L,
+        sender: &mut Sender,
+        timestamp: u32,
+        emit: impl FnOnce(&Attachment, (u64, u64), PacketLease) -> bool,
+    ) -> Result<bool, Error> {
         let key = sender.window_key();
-        let attachment = sender.receiver.attachment.clone();
+        let attachment_id = sender.receiver.attachment.id;
+        let attachment_role = sender.receiver.attachment.role;
+        let attachment_path = sender.receiver.attachment.path;
+        let attachment_presentation = sender.receiver.attachment.presentation;
+        let attachment_generation = sender.receiver.attachment.generation;
+        let attachment_input_generation = sender.receiver.attachment.input_generation;
         let index = sender.index;
-        let (route_revision, stream_base, stream_key) = {
+        let (route_revision, stream_base, stream_key, lease) = {
             let picture = self.ready.as_ref().ok_or(Error::Stale)?;
             let seq = picture.capture.sequence;
             if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source)
@@ -866,8 +1032,13 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
             }
             let (route_revision, number, stream_base, stream_key) = {
                 let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
-                let (revision, stream) =
-                    stream_for_route(&mut host, attachment.id, &attachment, index, key)?;
+                let (revision, stream) = stream_for_route(
+                    &mut host,
+                    attachment_id,
+                    &sender.receiver.attachment,
+                    index,
+                    key,
+                )?;
                 let number = seq
                     .checked_sub(stream.track.base)
                     .filter(|n| (1..=0x7fff_ffff).contains(n))
@@ -894,36 +1065,56 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
             sender.packetizer.key = Some(*stream_key);
             let sealed = sender
                 .pool
-                .seal(&mut sender.packetizer, &unit.bytes, unit.idr, timestamp)
-                .map(|_| ());
+                .seal(&mut sender.packetizer, &unit.bytes, unit.idr, timestamp);
             sender.packetizer.key.zeroize();
-            if sealed.is_err() {
-                sender.pool.reclaim();
-                return Err(Error::Unavailable);
-            }
-            (route_revision, stream_base, stream_key)
+            let lease = sealed?;
+            (route_revision, stream_base, stream_key, lease)
         };
-        let packets = sender.pool.as_slice();
+        let mut lease = Some(lease);
         let result = self
             .deliver_unlocked_with(
                 &mut lock,
                 &mut sender.receiver,
                 |host| {
-                    let (revision, stream) =
-                        stream_for_route(host, attachment.id, &attachment, index, key)
-                            .map_err(|_| super::stale())?;
-                    if revision != route_revision
-                        || stream.track.base != stream_base
-                        || *stream.key != *stream_key
-                    {
+                    // Revalidate the exact route without cloning `Attachment` (`device: String`):
+                    // full equality (`&r.member == &sender.receiver.attachment`) was verified above
+                    // and `route.revision` increases strictly on every route replacement.
+                    host.reap_connections().map_err(|_| super::stale())?;
+                    retire_incomplete(host, attachment_id);
+                    let route = host
+                        .video
+                        .0
+                        .get(&attachment_id)
+                        .filter(|r| {
+                            r.revision == route_revision
+                                && r.member.id == attachment_id
+                                && r.member.role == attachment_role
+                                && r.member.path == attachment_path
+                                && r.member.presentation == attachment_presentation
+                                && r.member.generation == attachment_generation
+                                && r.member.input_generation == attachment_input_generation
+                                && r.member.viewer_current()
+                        })
+                        .ok_or_else(super::stale)?;
+                    let stream = route
+                        .streams
+                        .get(index)
+                        .filter(|s| (s.track.window, s.track.incarnation) == key)
+                        .ok_or_else(super::stale)?;
+                    if stream.track.base != stream_base || *stream.key != *stream_key {
                         return Err(super::stale());
                     }
                     Ok(())
                 },
-                |member, _, _| emit(member, key, packets),
+                |member, _, _| {
+                    let packets = lease.take().expect("single delivery callback");
+                    emit(member, key, packets)
+                },
             )
             .map_err(|_| Error::Denied);
-        sender.pool.reclaim();
+        // Any undelivered lease (non-IDR skip or failed validation) drops here,
+        // strictly after `deliver_unlocked_with` has released `CoordinatorLock`.
+        drop(lease);
         result
     }
 }
@@ -1065,24 +1256,35 @@ mod tests {
         let small: Vec<u8> = (0..4_000usize).map(|i| (i * 17) as u8).collect();
 
         let expected1 = ref_pkt.encode(&big, true, 1000, 0).unwrap();
-        let actual1 = pool.seal(&mut pooled_pkt, &big, true, 1000).unwrap();
-        assert_eq!(actual1, expected1.as_slice());
-        let outer_ptr = actual1.as_ptr();
-        let inner_ptrs1: Vec<(*const u8, usize)> =
-            actual1.iter().map(|v| (v.as_ptr(), v.capacity())).collect();
-        let outer_cap = pool.packets.capacity();
-        pool.reclaim();
+        let lease1 = pool.seal(&mut pooled_pkt, &big, true, 1000).unwrap();
+        assert_eq!(lease1.as_slice(), expected1.as_slice());
+        let outer_ptr = lease1.packets.as_ptr();
+        let outer_cap = lease1.packets.capacity();
+        let inner_ptrs1: Vec<(*const u8, usize)> = lease1
+            .as_slice()
+            .iter()
+            .map(|v| (v.as_ptr(), v.capacity()))
+            .collect();
+        drop(lease1);
+        {
+            let spare = pool.spare.lock().unwrap();
+            assert_eq!(spare.batches.len(), 1);
+            assert_eq!(spare.packets.len(), inner_ptrs1.len());
+        }
 
         // Consecutive identical-sized frame must reuse both outer Vec and all inner Vec<u8>s.
         pooled_pkt.frame = 2;
         ref_pkt.frame = 2;
         let expected2 = ref_pkt.encode(&big, false, 2000, 0).unwrap();
-        let actual2 = pool.seal(&mut pooled_pkt, &big, false, 2000).unwrap();
-        assert_eq!(actual2, expected2.as_slice());
-        assert_eq!(actual2.as_ptr(), outer_ptr);
-        let actual_ptrs2: Vec<(*const u8, usize)> =
-            actual2.iter().map(|v| (v.as_ptr(), v.capacity())).collect();
-        assert_eq!(pool.packets.capacity(), outer_cap);
+        let lease2 = pool.seal(&mut pooled_pkt, &big, false, 2000).unwrap();
+        assert_eq!(lease2.as_slice(), expected2.as_slice());
+        assert_eq!(lease2.packets.as_ptr(), outer_ptr);
+        assert_eq!(lease2.packets.capacity(), outer_cap);
+        let actual_ptrs2: Vec<(*const u8, usize)> = lease2
+            .as_slice()
+            .iter()
+            .map(|v| (v.as_ptr(), v.capacity()))
+            .collect();
         assert_eq!(actual_ptrs2.len(), inner_ptrs1.len());
         let set1: std::collections::BTreeSet<_> = inner_ptrs1.into_iter().collect();
         for p in actual_ptrs2 {
@@ -1091,18 +1293,531 @@ mod tests {
                 "expected inner buffer allocation to be reused"
             );
         }
-        pool.reclaim();
+        drop(lease2);
 
         // Smaller single-block frame still reuses existing pool allocations with exact wire bytes.
         pooled_pkt.frame = 3;
         ref_pkt.frame = 3;
         let expected3 = ref_pkt.encode(&small, false, 3000, 0).unwrap();
-        let actual3 = pool.seal(&mut pooled_pkt, &small, false, 3000).unwrap();
-        assert_eq!(actual3, expected3.as_slice());
-        assert_eq!(actual3.as_ptr(), outer_ptr);
-        for v in actual3 {
+        let lease3 = pool.seal(&mut pooled_pkt, &small, false, 3000).unwrap();
+        assert_eq!(lease3.as_slice(), expected3.as_slice());
+        assert_eq!(lease3.packets.as_ptr(), outer_ptr);
+        for v in lease3.as_slice() {
             assert!(set1.contains(&(v.as_ptr(), v.capacity())));
         }
-        pool.reclaim();
+        drop(lease3);
+    }
+
+    mod lease_tests {
+        use super::*;
+        use crate::workstation::{
+            AccessPath, LockPolicy, Permissions, PresentationId, SessionIdentity,
+            presentation::{
+                Surface,
+                feed::{Output, WindowSource},
+            },
+            provider::{AttachRequest, DeviceSession, StartRequest},
+            test_provider::FakeProvider,
+        };
+        use std::{
+            collections::{BTreeSet, VecDeque},
+            sync::{Barrier, mpsc},
+            time::{Duration, Instant},
+        };
+
+        struct ScriptedSource {
+            format: StreamFormat,
+            frames: VecDeque<(Instant, AccessUnit)>,
+            fail_recheck: Arc<AtomicBool>,
+        }
+
+        impl WindowSource for ScriptedSource {
+            type Image = AccessUnit;
+            type Encoded = AccessUnit;
+
+            fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
+                Ok(self.format)
+            }
+
+            fn recheck(&mut self) -> Result<(), ProviderError> {
+                if self.fail_recheck.load(Ordering::Acquire) {
+                    Err(ProviderError::Unavailable)
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
+                Ok(self.frames.pop_front())
+            }
+
+            fn encode(
+                &mut self,
+                image: Self::Image,
+                _: bool,
+                _: u32,
+            ) -> Result<Output<Self::Encoded>, ProviderError> {
+                let independent = image.idr;
+                Ok(Output::Whole {
+                    data: image,
+                    independent,
+                })
+            }
+
+            fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
+                Ok(Output::Pending)
+            }
+        }
+
+        fn test_provider() -> FakeProvider {
+            FakeProvider::new()
+                .with_identity(SessionIdentity {
+                    provider: "test".into(),
+                    session_id: 2,
+                    account: "S-1-5-21-1000".into(),
+                    logon_id: 7,
+                    desktop: "WinSta0\\Default".into(),
+                    worker_pid: 42,
+                    worker_created: 99,
+                })
+                .with_simple_leases()
+        }
+
+        fn video_format() -> StreamFormat {
+            let negotiated = Negotiated {
+                whole_frames: true,
+                codec: 0,
+                ..Default::default()
+            };
+            StreamFormat::new(60_000, 6000, false)
+                .unwrap()
+                .with_window(
+                    WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap(),
+                )
+                .unwrap()
+        }
+
+        struct MultiRecipientHarness {
+            host: Arc<Mutex<Coordinator<FakeProvider>>>,
+            feed: Feed<ScriptedSource>,
+            fail_recheck: Arc<AtomicBool>,
+            owner: Attachment,
+            owner_sender: Sender,
+            viewers: Vec<(Attachment, Sender)>,
+        }
+
+        fn setup_multi_recipient() -> MultiRecipientHarness {
+            let pres = PresentationId::new();
+            let mut host = Coordinator::new(test_provider());
+            let owner = host
+                .start(StartRequest {
+                    device: DeviceSession::new("ctrl", true, true),
+                    role: Role::Control,
+                    path: AccessPath::Lan,
+                    presentation: pres,
+                    grant: Permissions {
+                        viewer: Some(pres),
+                        control: true,
+                        ..Default::default()
+                    },
+                    lock_policy: LockPolicy::DisconnectOnLock,
+                })
+                .unwrap()
+                .attachment;
+            let mut viewers = Vec::new();
+            for dev in ["viewer-1", "viewer-2"] {
+                host.grant(
+                    dev,
+                    Permissions {
+                        viewer: Some(pres),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let viewer = host
+                    .admit(AttachRequest {
+                        device: DeviceSession::new(dev, true, true),
+                        role: Role::Viewer,
+                        path: AccessPath::Lan,
+                        presentation: pres,
+                    })
+                    .unwrap();
+                viewers.push(viewer);
+            }
+
+            let format = video_format();
+            let fail_recheck = Arc::new(AtomicBool::new(false));
+            let surface = Surface::open(&mut host, &owner, pres).unwrap();
+            let mut feed = Feed::paced(
+                surface,
+                ScriptedSource {
+                    format,
+                    frames: VecDeque::new(),
+                    fail_recheck: fail_recheck.clone(),
+                },
+                format,
+            );
+            let (mut owner_senders, _) = subscribe(
+                &mut host,
+                &owner,
+                Request {
+                    challenge: [1; 16],
+                    selection: 1,
+                    presentation: 2,
+                    revision: 1,
+                    viewer: false,
+                },
+                &mut [&mut feed],
+            )
+            .unwrap();
+            let mut viewer_pairs = Vec::new();
+            for (idx, viewer) in viewers.into_iter().enumerate() {
+                let (mut senders, _) = subscribe(
+                    &mut host,
+                    &viewer,
+                    Request {
+                        challenge: [(idx + 2) as u8; 16],
+                        selection: 1,
+                        presentation: 2,
+                        revision: 1,
+                        viewer: true,
+                    },
+                    &mut [&mut feed],
+                )
+                .unwrap();
+                viewer_pairs.push((viewer, senders.remove(0)));
+            }
+            MultiRecipientHarness {
+                host: Arc::new(Mutex::new(host)),
+                feed,
+                fail_recheck,
+                owner,
+                owner_sender: owner_senders.remove(0),
+                viewers: viewer_pairs,
+            }
+        }
+
+        fn push_and_advance(
+            feed: &mut Feed<ScriptedSource>,
+            host: &Mutex<Coordinator<FakeProvider>>,
+            bytes: Vec<u8>,
+            idr: bool,
+        ) {
+            std::thread::sleep(Duration::from_millis(1));
+            let captured = Instant::now();
+            feed.source
+                .as_mut()
+                .unwrap()
+                .frames
+                .push_back((captured, AccessUnit { bytes, idr }));
+            let mut lock = host;
+            assert_eq!(feed.drive_unlocked(&mut lock, 6000), Ok(true));
+        }
+
+        #[test]
+        fn deliver_video_leased_multi_recipient_zero_copy_and_out_of_lock_delivery() {
+            let MultiRecipientHarness {
+                host,
+                mut feed,
+                fail_recheck: _,
+                owner,
+                mut owner_sender,
+                mut viewers,
+            } = setup_multi_recipient();
+
+            // Frame 1 (IDR): deliver to controller + both viewers via zero-copy lease handoff.
+            let payload1: Vec<u8> = (0..18_000usize).map(|i| (i * 13) as u8).collect();
+            push_and_advance(&mut feed, &host, payload1, true);
+
+            let stage = |feed: &mut Feed<ScriptedSource>,
+                         sender: &mut Sender,
+                         expected_member: &Attachment,
+                         ts: u32| {
+                let expected_key = sender.window_key();
+                let mut cb_outer = None;
+                let mut cb_inners = Vec::new();
+                let mut staged = None;
+                let ready = feed
+                    .deliver_video_leased_unlocked(&*host, sender, ts, |member, track, lease| {
+                        assert_eq!(member, expected_member);
+                        assert_eq!(track, expected_key);
+                        cb_outer = Some((lease.packets.as_ptr(), lease.packets.capacity()));
+                        cb_inners = lease
+                            .as_slice()
+                            .iter()
+                            .map(|p| (p.as_ptr(), p.capacity()))
+                            .collect();
+                        staged = Some(lease);
+                        true
+                    })
+                    .unwrap();
+                assert!(ready);
+                let lease = staged.expect("leased batch staged");
+                // Zero-copy guarantee: moving `PacketLease` out of the callback preserves
+                // the exact outer Vec pointer and every inner packet buffer pointer.
+                assert_eq!(
+                    Some((lease.packets.as_ptr(), lease.packets.capacity())),
+                    cb_outer
+                );
+                let moved_inners: Vec<_> = lease
+                    .as_slice()
+                    .iter()
+                    .map(|p| (p.as_ptr(), p.capacity()))
+                    .collect();
+                assert_eq!(moved_inners, cb_inners);
+                (lease, cb_outer.unwrap(), cb_inners)
+            };
+
+            let (v1_member, mut v1_sender) = viewers.remove(0);
+            let (v2_member, mut v2_sender) = viewers.remove(0);
+
+            let (ctrl_lease1, ctrl_outer1, ctrl_inners1) =
+                stage(&mut feed, &mut owner_sender, &owner, 1000);
+            let (v1_lease1, v1_outer1, v1_inners1) =
+                stage(&mut feed, &mut v1_sender, &v1_member, 1000);
+            let (v2_lease1, v2_outer1, v2_inners1) =
+                stage(&mut feed, &mut v2_sender, &v2_member, 1000);
+
+            // Each recipient has its own encrypted stream key, so ciphertext differs while
+            // packet counts match and every lease is readable completely outside `host` lock.
+            assert_eq!(ctrl_lease1.len(), v1_lease1.len());
+            assert_eq!(ctrl_lease1.len(), v2_lease1.len());
+            assert_ne!(ctrl_lease1.as_slice(), v1_lease1.as_slice());
+            assert_ne!(v1_lease1.as_slice(), v2_lease1.as_slice());
+
+            // Prove `host` mutex is completely free while holding and transmitting all 3 leases.
+            let host_clone = host.clone();
+            let lock_probe = std::thread::spawn(move || {
+                let guard = host_clone
+                    .try_lock()
+                    .expect("coordinator lock must be free");
+                guard.workstation().is_some()
+            });
+            assert!(lock_probe.join().unwrap());
+
+            // Dropping all 3 leases returns buffers to each sender's own bounded pool.
+            drop(ctrl_lease1);
+            drop(v1_lease1);
+            drop(v2_lease1);
+
+            // Frame 2 (P-frame): every recipient must reuse its exact outer + inner allocations.
+            let payload2: Vec<u8> = (0..18_000usize).map(|i| (i * 29 + 3) as u8).collect();
+            push_and_advance(&mut feed, &host, payload2, false);
+
+            let (ctrl_lease2, ctrl_outer2, ctrl_inners2) =
+                stage(&mut feed, &mut owner_sender, &owner, 2000);
+            let (v1_lease2, v1_outer2, v1_inners2) =
+                stage(&mut feed, &mut v1_sender, &v1_member, 2000);
+            let (v2_lease2, v2_outer2, v2_inners2) =
+                stage(&mut feed, &mut v2_sender, &v2_member, 2000);
+
+            for (label, outer1, inners1, outer2, inners2) in [
+                (
+                    "controller",
+                    ctrl_outer1,
+                    ctrl_inners1,
+                    ctrl_outer2,
+                    ctrl_inners2,
+                ),
+                ("viewer-1", v1_outer1, v1_inners1, v1_outer2, v1_inners2),
+                ("viewer-2", v2_outer1, v2_inners1, v2_outer2, v2_inners2),
+            ] {
+                assert_eq!(outer2, outer1, "{label} must reuse outer Vec");
+                let set1: BTreeSet<_> = inners1.into_iter().collect();
+                assert!(!inners2.is_empty());
+                for ptr in inners2 {
+                    assert!(
+                        set1.contains(&ptr),
+                        "{label} must reuse pooled inner packet buffer"
+                    );
+                }
+            }
+            drop(ctrl_lease2);
+            drop(v1_lease2);
+            drop(v2_lease2);
+        }
+
+        #[test]
+        fn packet_lease_reclaims_buffers_on_non_idr_skip_rejection_error_and_sender_drop() {
+            let MultiRecipientHarness {
+                host,
+                mut feed,
+                fail_recheck,
+                owner,
+                mut owner_sender,
+                mut viewers,
+            } = setup_multi_recipient();
+            let (viewer1, mut viewer1_sender) = viewers.remove(0);
+
+            // 1. Non-IDR frame while `needs_keyframe == true`: sealed before `deliver_unlocked_with`,
+            //    not delivered (`Ok(false)`), and all buffers must still reclaim to the pool.
+            let p_payload = vec![0x5Au8; 10_000];
+            push_and_advance(&mut feed, &host, p_payload, false);
+            let mut called = false;
+            let delivered = feed
+                .deliver_video_leased_unlocked(&*host, &mut owner_sender, 1000, |_, _, _| {
+                    called = true;
+                    true
+                })
+                .unwrap();
+            assert!(!delivered);
+            assert!(!called);
+            {
+                let spare = owner_sender.pool.spare.lock().unwrap();
+                assert_eq!(
+                    spare.batches.len(),
+                    1,
+                    "undelivered non-IDR batch must return to pool"
+                );
+                assert!(
+                    !spare.packets.is_empty(),
+                    "undelivered non-IDR packet buffers must return to pool"
+                );
+            }
+
+            // 2. Callback returns `false` (cancelled/rejected send): dropping lease reclaims buffers.
+            let idr_payload = vec![0xA5u8; 10_000];
+            push_and_advance(&mut feed, &host, idr_payload, true);
+            let delivered = feed
+                .deliver_video_leased_unlocked(&*host, &mut owner_sender, 2000, |_, _, lease| {
+                    assert!(!lease.is_empty());
+                    false
+                })
+                .unwrap();
+            assert!(!delivered);
+            {
+                let spare = owner_sender.pool.spare.lock().unwrap();
+                assert_eq!(spare.batches.len(), 1);
+                assert!(!spare.packets.is_empty());
+            }
+
+            // 3. Viewer succeeds and holds a live lease while the Sender is dropped; the lease
+            //    must remain readable and drop cleanly without panicking.
+            let mut held_lease = None;
+            let delivered = feed
+                .deliver_video_leased_unlocked(&*host, &mut viewer1_sender, 2000, |m, _, lease| {
+                    assert_eq!(m, &viewer1);
+                    held_lease = Some(lease);
+                    true
+                })
+                .unwrap();
+            assert!(delivered);
+            let held_lease = held_lease.expect("viewer lease");
+            let snapshot = held_lease.as_slice().to_vec();
+            drop(viewer1_sender);
+            assert_eq!(held_lease.as_slice(), snapshot.as_slice());
+            drop(held_lease);
+
+            // 4. Error during `deliver_unlocked_with` (source.recheck failure) returns Err(Denied)
+            //    and reclaims the pre-sealed batch back into the sender's pool.
+            let idr2 = vec![0x3Cu8; 10_000];
+            push_and_advance(&mut feed, &host, idr2, true);
+            fail_recheck.store(true, Ordering::Release);
+            let err =
+                feed.deliver_video_leased_unlocked(&*host, &mut owner_sender, 3000, |m, _, _| {
+                    assert_eq!(m, &owner);
+                    true
+                });
+            assert_eq!(err, Err(Error::Denied));
+            {
+                let spare = owner_sender.pool.spare.lock().unwrap();
+                assert_eq!(
+                    spare.batches.len(),
+                    1,
+                    "failed delivery must reclaim pre-sealed outer batch"
+                );
+                assert!(
+                    !spare.packets.is_empty(),
+                    "failed delivery must reclaim pre-sealed packet buffers"
+                );
+            }
+        }
+
+        #[test]
+        fn packet_lease_concurrent_recycling_preserves_bytes_and_bounds_pool() {
+            let key = [0x77u8; 16];
+            let mut pool = PacketPool::default();
+            let mut packetizer = VideoPacketizer {
+                sequence: 1,
+                iv_counter: 1,
+                frame: 1,
+                packet_size: PACKET_SIZE,
+                fec_percent: 20,
+                min_fec: 2,
+                key: Some(key),
+            };
+            let mut reference = packetizer.clone();
+
+            // 1. Steady-state producer -> writer channel recycling across threads.
+            let (tx, rx) = mpsc::sync_channel::<(PacketLease, Vec<Vec<u8>>)>(2);
+            let writer = std::thread::spawn(move || {
+                let mut seen = 0usize;
+                while let Ok((lease, expected)) = rx.recv() {
+                    assert_eq!(lease.as_slice(), expected.as_slice());
+                    seen += 1;
+                    drop(lease);
+                }
+                seen
+            });
+            for frame in 1..=24u32 {
+                let payload: Vec<u8> = (0..24_000usize)
+                    .map(|i| (i.wrapping_mul(frame as usize + 5)) as u8)
+                    .collect();
+                packetizer.frame = frame;
+                reference.frame = frame;
+                let expected = reference
+                    .encode(&payload, frame == 1, frame * 1500, 0)
+                    .unwrap();
+                let lease = pool
+                    .seal(&mut packetizer, &payload, frame == 1, frame * 1500)
+                    .unwrap();
+                tx.send((lease, expected)).unwrap();
+            }
+            drop(tx);
+            assert_eq!(writer.join().unwrap(), 24);
+
+            // 2. Concurrent burst exceeding pool bounds: dropping many in-flight leases
+            //    simultaneously across threads must never exceed MAX_POOLED_BATCHES/PACKETS.
+            let burst_count = MAX_POOLED_BATCHES + 6;
+            let big_payload = vec![0xEEu8; 300_000];
+            let mut leases = Vec::with_capacity(burst_count);
+            for frame in 100..(100 + burst_count as u32) {
+                packetizer.frame = frame;
+                leases.push(
+                    pool.seal(&mut packetizer, &big_payload, true, frame * 1500)
+                        .unwrap(),
+                );
+            }
+            let barrier = Arc::new(Barrier::new(burst_count));
+            let handles: Vec<_> = leases
+                .into_iter()
+                .map(|lease| {
+                    let barrier = barrier.clone();
+                    std::thread::spawn(move || {
+                        assert!(!lease.is_empty());
+                        barrier.wait();
+                        drop(lease);
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+            let spare = pool.spare.lock().unwrap();
+            assert!(
+                spare.batches.len() <= MAX_POOLED_BATCHES,
+                "pooled batches {} exceeded bound {}",
+                spare.batches.len(),
+                MAX_POOLED_BATCHES
+            );
+            assert!(
+                spare.packets.len() <= MAX_POOLED_PACKETS,
+                "pooled packets {} exceeded bound {}",
+                spare.packets.len(),
+                MAX_POOLED_PACKETS
+            );
+            assert_eq!(spare.batches.len(), MAX_POOLED_BATCHES);
+            assert_eq!(spare.packets.len(), MAX_POOLED_PACKETS);
+        }
     }
 }

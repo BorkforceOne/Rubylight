@@ -57,7 +57,12 @@ function install({ state, pad, stress = '' }) {
       ? 'リビングゲーム配信サーバー'
       : 'Gaming PC';
   const CAPABILITIES = {
-    videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264', 'hevc', 'av1'], defaultBitrateKbps: 20000 }],
+    videoModes: [
+      { width: 1280, height: 720, frameRates: [30, 60, 120], codecs: ['h264', 'hevc', 'av1'], defaultBitrateKbps: 10000 },
+      { width: 1920, height: 1080, frameRates: [30, 60, 120], codecs: ['h264', 'hevc', 'av1'], defaultBitrateKbps: 20000 },
+      { width: 2560, height: 1440, frameRates: [30, 60, 120], codecs: ['h264', 'hevc', 'av1'], defaultBitrateKbps: 35000 },
+      { width: 3840, height: 2160, frameRates: [30, 60], codecs: ['hevc', 'av1'], defaultBitrateKbps: 60000 },
+    ],
     extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } },
   };
 
@@ -202,6 +207,7 @@ function install({ state, pad, stress = '' }) {
     localStorage.setItem('rubylight.play.device', JSON.stringify({ clientId: '00112233445566778899aabbccddeeff', secret: '0f'.repeat(32) }));
   }
   localStorage.setItem('rubylight.play.stats', '1');
+  localStorage.setItem('rubylight.guest.stats', '1');
   if (state !== 'name') {
     localStorage.setItem('rubylight.guest.name', stress === 'de' ? 'Maximilian-Alexander' : stress === 'cjk' ? '田中太郎（ゲスト）' : 'Sam');
   }

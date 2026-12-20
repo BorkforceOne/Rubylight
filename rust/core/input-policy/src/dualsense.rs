@@ -386,7 +386,8 @@ impl DualSense {
     }
     fn input_report(&mut self) -> Vec<u8> {
         self.input[7] = self.input[7].wrapping_add(1);
-        let ticks = (self.epoch.elapsed().as_micros() / 3) as u32;
+        // DualSense rgucSensorTimestamp ticks at 3 MHz (3 ticks per microsecond).
+        let ticks = self.epoch.elapsed().as_micros().wrapping_mul(3) as u32;
         self.input[28..32].copy_from_slice(&ticks.to_le_bytes());
         self.input.to_vec()
     }
@@ -715,8 +716,14 @@ impl Device for DualSense {
             audio_volume(&mut samples, self.volume_gains[1], false);
             return Some(samples);
         }
-        if self.audio_flags & controller_audio::PLAYBACK != 0 {
-            let now = Instant::now();
+        let need_playback = self.audio_flags & controller_audio::PLAYBACK != 0;
+        let now = if need_playback || self.waveform {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if need_playback {
+            let now = now.unwrap();
             let frames = data.as_chunks::<8>().0;
             let mut packetizer = std::mem::take(&mut self.speaker_packetizer);
             if frames.is_empty() {
@@ -736,7 +743,7 @@ impl Device for DualSense {
         if self.waveform {
             // Windows/game audio already applies volume. Preserve only the two
             // actuator channels byte-for-byte; speaker sound travels separately.
-            let now = Instant::now();
+            let now = now.unwrap();
             let frames = data.as_chunks::<8>().0;
             let mut packetizer = std::mem::take(&mut self.packetizer);
             if frames.is_empty() {
@@ -773,19 +780,38 @@ fn volume_gains(volume: &[i16; 5]) -> [f32; 2] {
     })
 }
 
+#[inline(always)]
+fn scale_s16(sample: i16, gain: f32) -> i16 {
+    let scaled = f32::from(sample) * gain;
+    if scaled >= 32767. {
+        32767
+    } else if scaled <= -32768. {
+        -32768
+    } else {
+        let v = f64::from(scaled);
+        (v + 0.5_f64.copysign(v)) as i16
+    }
+}
+
 fn audio_volume(samples: &mut [u8], gains: [f32; 2], muted: bool) {
     if muted {
         samples.fill(0);
         return;
     }
-    for (channel, gain) in gains.into_iter().enumerate() {
-        if gain == 1.0 {
-            continue;
-        }
+    let [gl, gr] = gains;
+    if gl == 1.0 && gr == 1.0 {
+        return;
+    }
+    if gl != 1.0 && gr != 1.0 {
         for frame in samples.as_chunks_mut::<4>().0 {
-            let at = channel * 2;
-            let sample = i16::from_le_bytes([frame[at], frame[at + 1]]);
-            let scaled = (f32::from(sample) * gain).round().clamp(-32768., 32767.) as i16;
+            let l = scale_s16(i16::from_le_bytes([frame[0], frame[1]]), gl).to_le_bytes();
+            let r = scale_s16(i16::from_le_bytes([frame[2], frame[3]]), gr).to_le_bytes();
+            *frame = [l[0], l[1], r[0], r[1]];
+        }
+    } else {
+        let (at, gain) = if gl != 1.0 { (0, gl) } else { (2, gr) };
+        for frame in samples.as_chunks_mut::<4>().0 {
+            let scaled = scale_s16(i16::from_le_bytes([frame[at], frame[at + 1]]), gain);
             frame[at..at + 2].copy_from_slice(&scaled.to_le_bytes());
         }
     }

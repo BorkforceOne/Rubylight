@@ -720,3 +720,18 @@ fn a_qr_code_renders_as_dark_squares_on_white() {
     );
     assert!(svg.matches('M').count() > 50);
 }
+
+#[test]
+fn update_treats_masked_legacy_perm_bits_as_revoked() {
+    let f = Fixture::new();
+    let client = f.client(PERM | 0x1);
+    let updated = handle(
+        &f.host,
+        "POST",
+        "/api/clients/update",
+        &json!({"uuid": client.uuid, "perm": PERM | 0x1}),
+    )
+    .unwrap();
+    assert_eq!(updated["disconnected"], true);
+    assert_eq!(f.host.paired.read().unwrap().clients[0].perm, PERM);
+}

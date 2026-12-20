@@ -31,6 +31,8 @@ struct GridPhase {
     /// shifted alongside every `due` slew so entries stay in the active grid's
     /// frame of reference.
     samples: [i64; Self::WINDOW],
+    /// Sorted mirror of the active `0..len` samples for O(1) percentile/IQR reads.
+    sorted: [i64; Self::WINDOW],
     head: usize,
     len: usize,
     last_fresh: Option<Instant>,
@@ -49,6 +51,7 @@ impl GridPhase {
     fn new() -> Self {
         Self {
             samples: [0; Self::WINDOW],
+            sorted: [0; Self::WINDOW],
             head: 0,
             len: 0,
             last_fresh: None,
@@ -108,35 +111,81 @@ impl GridPhase {
     }
 
     fn push(&mut self, slack_ns: i64) {
-        self.samples[self.head] = slack_ns;
-        self.head = (self.head + 1) % Self::WINDOW;
-        if self.len < Self::WINDOW {
+        if self.len == Self::WINDOW {
+            let old = self.samples[self.head];
+            let old_pos = self.sorted.partition_point(|&v| v < old);
+            if slack_ns >= old {
+                let rel = self.sorted[old_pos + 1..].partition_point(|&v| v < slack_ns);
+                let target = old_pos + rel;
+                if target > old_pos {
+                    self.sorted.copy_within(old_pos + 1..target + 1, old_pos);
+                }
+                self.sorted[target] = slack_ns;
+            } else {
+                let target = self.sorted[..old_pos].partition_point(|&v| v < slack_ns);
+                if target < old_pos {
+                    self.sorted.copy_within(target..old_pos, target + 1);
+                }
+                self.sorted[target] = slack_ns;
+            }
+        } else {
+            let target = self.sorted[..self.len].partition_point(|&v| v < slack_ns);
+            if target < self.len {
+                self.sorted.copy_within(target..self.len, target + 1);
+            }
+            self.sorted[target] = slack_ns;
             self.len += 1;
         }
+        self.samples[self.head] = slack_ns;
+        self.head = (self.head + 1) & (Self::WINDOW - 1);
     }
 
     fn shift_samples(&mut self, delta_ns: i64) {
         if delta_ns == 0 {
             return;
         }
-        let start = (self.head + Self::WINDOW - self.len) % Self::WINDOW;
+        let start = (self.head + Self::WINDOW - self.len) & (Self::WINDOW - 1);
         for i in 0..self.len {
-            let idx = (start + i) % Self::WINDOW;
+            let idx = (start + i) & (Self::WINDOW - 1);
             self.samples[idx] = self.samples[idx].saturating_add(delta_ns);
+        }
+        for v in &mut self.sorted[..self.len] {
+            *v = v.saturating_add(delta_ns);
         }
     }
 
     fn last_sample(&self) -> Option<i64> {
-        (self.len > 0).then(|| self.samples[(self.head + Self::WINDOW - 1) % Self::WINDOW])
+        (self.len > 0).then(|| self.samples[(self.head + Self::WINDOW - 1) & (Self::WINDOW - 1)])
     }
 
     fn ordered(&self) -> ([i64; Self::WINDOW], usize) {
         let mut out = [0i64; Self::WINDOW];
-        let start = (self.head + Self::WINDOW - self.len) % Self::WINDOW;
-        for (i, slot) in out.iter_mut().take(self.len).enumerate() {
-            *slot = self.samples[(start + i) % Self::WINDOW];
+        let start = (self.head + Self::WINDOW - self.len) & (Self::WINDOW - 1);
+        let first_len = self.len.min(Self::WINDOW - start);
+        out[..first_len].copy_from_slice(&self.samples[start..start + first_len]);
+        let rest = self.len - first_len;
+        if rest > 0 {
+            out[first_len..self.len].copy_from_slice(&self.samples[..rest]);
         }
         (out, self.len)
+    }
+
+    fn half_drift_ring_ns(&self) -> i64 {
+        let n = self.len;
+        let half = n / 2;
+        if half == 0 {
+            return 0;
+        }
+        let start = (self.head + Self::WINDOW - n) & (Self::WINDOW - 1);
+        let second_start = (start + n - half) & (Self::WINDOW - 1);
+        let mut first_sum = 0i128;
+        let mut second_sum = 0i128;
+        for i in 0..half {
+            first_sum += i128::from(self.samples[(start + i) & (Self::WINDOW - 1)]);
+            second_sum += i128::from(self.samples[(second_start + i) & (Self::WINDOW - 1)]);
+        }
+        let diff = first_sum.abs_diff(second_sum) / half as u128;
+        diff.min(i64::MAX as u128) as i64
     }
 
     fn half_drift_ns(chron: &[i64]) -> i64 {
@@ -157,17 +206,32 @@ impl GridPhase {
     /// source rate rather than a locked/harmonic source (even one straddling
     /// its availability edge).
     fn is_unlocked_sweep(&self, period_ns: i64) -> bool {
-        if self.len < 4 {
+        let n = self.len;
+        if n < 4 {
             return false;
         }
-        let (chron, n) = self.ordered();
-        let half_drift_ns = Self::half_drift_ns(&chron[..n]);
+        let half_drift_ns = self.half_drift_ring_ns();
         if half_drift_ns > Self::max_half_drift_ns(period_ns) {
             return true;
         }
-        let mut sorted = chron;
-        sorted[..n].sort_unstable();
-        let iqr_ns = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
+        let iqr_ns = self.sorted[(n * 3) / 4].saturating_sub(self.sorted[n / 4]);
+        self.is_unlocked_sweep_with_ring(iqr_ns, half_drift_ns, period_ns)
+    }
+
+    fn is_unlocked_sweep_with_ring(&self, iqr_ns: i64, half_drift_ns: i64, period_ns: i64) -> bool {
+        let n = self.len;
+        if n < 4 {
+            return false;
+        }
+        let max_drift = Self::max_half_drift_ns(period_ns);
+        let max_iqr = Self::max_iqr_ns(period_ns);
+        if iqr_ns <= max_iqr && half_drift_ns <= max_drift {
+            return false;
+        }
+        if half_drift_ns > max_drift {
+            return true;
+        }
+        let (chron, _) = self.ordered();
         Self::is_unlocked_sweep_with(&chron, n, iqr_ns, half_drift_ns, period_ns)
     }
 
@@ -193,6 +257,8 @@ impl GridPhase {
         // straddling the availability edge (alternating near 0 and period or
         // period/2).
         let half_p = period_ns / 2;
+        let q1 = n / 4;
+        let q3 = (n * 3) / 4;
         let mut folded1 = *chron;
         for sample in &mut folded1[..n] {
             if *sample >= half_p {
@@ -200,9 +266,10 @@ impl GridPhase {
             }
         }
         if Self::half_drift_ns(&folded1[..n]) <= max_drift {
-            folded1[..n].sort_unstable();
-            let iqr1 = folded1[(n * 3) / 4].saturating_sub(folded1[n / 4]);
-            if iqr1 <= max_iqr {
+            let (_, hi, _) = folded1[..n].select_nth_unstable(q3);
+            let q3_val = *hi;
+            let (_, lo, _) = folded1[..q3].select_nth_unstable(q1);
+            if q3_val.saturating_sub(*lo) <= max_iqr {
                 return false;
             }
         }
@@ -215,9 +282,10 @@ impl GridPhase {
                 }
             }
             if Self::half_drift_ns(&folded2[..n]) <= max_drift {
-                folded2[..n].sort_unstable();
-                let iqr2 = folded2[(n * 3) / 4].saturating_sub(folded2[n / 4]);
-                if iqr2 <= max_iqr.min(period_ns / 8) {
+                let (_, hi, _) = folded2[..n].select_nth_unstable(q3);
+                let q3_val = *hi;
+                let (_, lo, _) = folded2[..q3].select_nth_unstable(q1);
+                if q3_val.saturating_sub(*lo) <= max_iqr.min(period_ns / 8) {
                     return false;
                 }
             }
@@ -244,6 +312,22 @@ impl Cadence {
     }
     pub fn deadline(&self) -> Instant {
         self.due
+    }
+    /// Bounded repeat-deadline grace for an unchanged, non-recovery Fixed Grid
+    /// picture when a near-stream-rate source (`|source_interval - period| <= period / 8`)
+    /// is expected imminently.
+    ///
+    /// Anchored strictly to `self.due` (never `now` or a previously deferred
+    /// deadline), so repeated polls return the exact same cap and Grid phase
+    /// never drifts. Returns `self.due` immediately for genuinely static screens,
+    /// slow or faster-than-stream sources outside the near-rate band, or stale
+    /// captures whose predicted next frame has already passed.
+    pub fn repeat_deadline(
+        &self,
+        presented: Instant,
+        source_interval: Option<Duration>,
+    ) -> Instant {
+        grid_repeat_deadline(self.due, self.period, presented, source_interval)
     }
     /// Clears learned phase-alignment state so cadence re-settles cleanly after
     /// capture recovery or when leaving client Phase Lock.
@@ -338,17 +422,17 @@ impl Cadence {
             return;
         }
 
-        let (chron, n) = self.phase.ordered();
-        let half_drift_ns = GridPhase::half_drift_ns(&chron[..n]);
-        let mut sorted = chron;
-        sorted[..n].sort_unstable();
-        let min_slack_ns = sorted[0];
-        let max_slack_ns = sorted[n - 1];
-        let p05_slack_ns = sorted[n / 20];
-        let iqr_ns = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
+        let n = self.phase.len;
+        let half_drift_ns = self.phase.half_drift_ring_ns();
+        let min_slack_ns = self.phase.sorted[0];
+        let max_slack_ns = self.phase.sorted[n - 1];
+        let p05_slack_ns = self.phase.sorted[n / 20];
+        let iqr_ns = self.phase.sorted[(n * 3) / 4].saturating_sub(self.phase.sorted[n / 4]);
 
         if p05_slack_ns < target_ns - GridPhase::late_deadband_ns(period_ns)
-            && !GridPhase::is_unlocked_sweep_with(&chron, n, iqr_ns, half_drift_ns, period_ns)
+            && !self
+                .phase
+                .is_unlocked_sweep_with_ring(iqr_ns, half_drift_ns, period_ns)
         {
             self.phase.pulling_early = false;
             let need_ns = target_ns.saturating_sub(p05_slack_ns);
@@ -500,6 +584,10 @@ pub struct Pacer {
     /// until `claimed_capture` confirms the claim so backpressure, sheds, or
     /// cursor-only skips never advance the slot or drop a stream period.
     hybrid_due: Option<Instant>,
+    /// Active Fixed Grid slot deadline and period recorded after the most recent
+    /// grid submission, used to anchor bounded Grid repeat grace to the original
+    /// grid deadline without drifting Grid phase.
+    grid_slot: Option<(Instant, Duration)>,
     /// The source's mean frame interval, when the capture knows it.
     source_rate: Option<Duration>,
     /// When the source's latest picture was first captured.
@@ -563,6 +651,7 @@ impl Pacer {
             hybrid: false,
             hybrid_slot: None,
             hybrid_due: None,
+            grid_slot: None,
             source_rate: None,
             picture: None,
             late_picture: None,
@@ -714,9 +803,15 @@ impl Pacer {
     pub fn reset_source_phase(&mut self) {
         self.hybrid_slot = None;
         self.hybrid_due = None;
+        self.grid_slot = None;
         if self.source_phase.is_some() {
             self.source_phase = Some(SourcePhase::new(self.nominal_period));
         }
+    }
+    /// Records the Fixed Grid's next slot deadline and period so admission can
+    /// anchor bounded near-rate repeat grace to the original Grid deadline.
+    pub fn observe_grid_slot(&mut self, due: Instant, period: Duration) {
+        self.grid_slot = Some((due, period));
     }
     /// Credit refills slightly faster than the stream rate. A source at exactly
     /// the stream rate refills what each claim spends, so a deficit left by a
@@ -835,15 +930,25 @@ impl Pacer {
         else {
             return due;
         };
-        let next = presented + interval;
-        let detection = self.period / 4;
-        let latest = due + detection + Duration::from_micros(500);
-        let detected = next + detection;
-        if detected > due && next <= latest {
-            detected.min(latest)
-        } else {
-            due
-        }
+        bounded_repeat_deadline(due, self.period, presented, interval)
+    }
+    /// Bounded repeat-deadline grace for an unchanged, non-recovery Fixed Grid
+    /// picture using the most recently observed Grid slot (`observe_grid_slot`).
+    /// Returns `None` before any Grid slot has been recorded (or immediately
+    /// after recovery/rate reset), and returns the original Grid `due` with zero
+    /// added wait whenever no near-stream-rate source is expected imminently.
+    pub fn grid_repeat_deadline(
+        &self,
+        presented: Instant,
+        source_interval: Option<Duration>,
+    ) -> Option<Instant> {
+        let (due, period) = self.grid_slot?;
+        Some(grid_repeat_deadline(
+            due,
+            period,
+            presented,
+            source_interval,
+        ))
     }
     /// The first capture of the picture `presented` belongs to, and when the
     /// next picture is due at the latest, by the late interval at most a
@@ -1441,6 +1546,41 @@ impl Pacer {
         );
     }
 }
+/// Shared bounded repeat grace: gives an imminent fresh capture at `presented + interval`
+/// up to `period / 4` (+ 500 µs cap past `due`) to arrive before repeating an unchanged picture.
+/// Always anchored to the original `due` so repeated checks return the same cap.
+fn bounded_repeat_deadline(
+    due: Instant,
+    period: Duration,
+    presented: Instant,
+    interval: Duration,
+) -> Instant {
+    let next = presented + interval;
+    let detection = period / 4;
+    let latest = due + detection + Duration::from_micros(500);
+    let detected = next + detection;
+    if detected > due && next <= latest {
+        detected.min(latest)
+    } else {
+        due
+    }
+}
+
+/// Bounded repeat grace for Fixed Grid streams when a near-stream-rate source
+/// (`|source_interval - period| <= period / 8`) is expected imminently.
+fn grid_repeat_deadline(
+    due: Instant,
+    period: Duration,
+    presented: Instant,
+    source_interval: Option<Duration>,
+) -> Instant {
+    let Some(interval) = source_interval.filter(|interval| interval.abs_diff(period) <= period / 8)
+    else {
+        return due;
+    };
+    bounded_repeat_deadline(due, period, presented, interval)
+}
+
 /// When arrival pacing encodes an unchanged picture again. A static repeat
 /// is due at `repeat_due`. For a keyframe or reference invalidation the
 /// client asked for (`recovery`), a moving source's next new picture carries

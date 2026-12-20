@@ -217,7 +217,7 @@ class TestMcpE2e(unittest.TestCase):
         bad_port = dict(base, ports={'http': 47989})
         self.assertTrue(any('collides' in e for e in mcp_e2e.validate_manifest(bad_port)))
 
-        for prod_port in (47984, 47985, 47990, 48010):
+        for prod_port in (47984, 47985, 47990, 47991, 48010):
             bad_prod = dict(base, ports={'http': prod_port})
             self.assertTrue(
                 any('collides' in e for e in mcp_e2e.validate_manifest(bad_prod)),
@@ -230,6 +230,37 @@ class TestMcpE2e(unittest.TestCase):
                 any('outside the isolated port range' in e for e in mcp_e2e.validate_manifest(bad_oob)),
                 f'expected out-of-range port {oob_port} to be rejected',
             )
+
+        # Verify default isolated ports match `Ports::from_base(48523)` in types.rs 100%.
+        self.assertEqual(
+            mcp_e2e.DEFAULT_ISOLATED_PORTS,
+            {
+                'https': 48518,
+                'http': 48523,
+                'web': 48524,
+                'guest': 48525,
+                'video': 48532,
+                'control': 48533,
+                'audio': 48534,
+                'mic': 48536,
+                'rtsp': 48544,
+            },
+        )
+
+        # Inconsistent offsets (like old wrong rtsp=48525, control=48534, audio=48535) must fail.
+        for bad_name, bad_val in (('rtsp', 48525), ('control', 48534), ('audio', 48535), ('web', 48530)):
+            bad_offsets = dict(base, ports={'http': 48523, bad_name: bad_val})
+            errs = mcp_e2e.validate_manifest(bad_offsets)
+            self.assertTrue(
+                any('inconsistent' in e for e in errs),
+                f'expected inconsistent {bad_name}={bad_val} to be rejected, got {errs}',
+            )
+
+        # Base port whose derived rtsp (base + 21) exceeds 48599 must be rejected; 48578 (rtsp=48599) passes.
+        bad_derived = dict(base, ports={'http': 48579})
+        self.assertTrue(any('outside the isolated port range' in e for e in mcp_e2e.validate_manifest(bad_derived)))
+        max_base_ok = dict(base, ports=mcp_e2e.derive_host_ports(48578))
+        self.assertEqual(mcp_e2e.validate_manifest(max_base_ok), [])
 
         boundary_ok = dict(base, ports={'https': 48518, 'extra': 48599})
         self.assertEqual(mcp_e2e.validate_manifest(boundary_ok), [])

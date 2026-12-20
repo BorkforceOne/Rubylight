@@ -1,20 +1,13 @@
 // Uses the optional Playwright runtime from PathPicker.browser.cjs, without a host process.
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
-const { warmUp } = require('./browser-warmup.cjs');
+const { startViteServer, warmUp } = require('./browser-warmup.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 
 let server, browser, base;
 before(async () => {
-  const { createServer } = await import('vite');
-  const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  server = await createServer({
-    root: __dirname, configFile: false, plugins: [svelte()],
-    server: { host: '127.0.0.1', port: 0, hmr: false },
-  });
-  await server.listen();
-  base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({ headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
   });

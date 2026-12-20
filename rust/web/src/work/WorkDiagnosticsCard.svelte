@@ -12,7 +12,7 @@
     onreauthorize,
     onretrystream,
     onfallbackhevc,
-    canFallbackHevc = true,
+    canFallbackHevc = false,
     onresetdisplay,
     canResetDisplay = true,
   }: {

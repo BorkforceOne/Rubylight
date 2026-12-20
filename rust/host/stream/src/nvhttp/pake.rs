@@ -317,15 +317,11 @@ pub(super) async fn pake_start(
                 )),
             )
         } else {
-            // Count every issued SPAKE2 challenge against the peer's attempt budget immediately so
-            // abandoned /start attempts (e.g. client detects wrong PIN locally and skips /finish)
-            // still trigger the 5-attempt lockout. Cleared on successful /finish.
-            let (_, more) = store.record_attempt(peer);
-            abandoned.extend(more);
-            store
+            let replacing = store
                 .sessions
-                .retain(|_, s| !(s.pairing_id == pid && s.client_fp == client_fp));
-            if store.sessions.len() >= MAX_SESSIONS {
+                .values()
+                .any(|s| s.pairing_id == pid && s.client_fp == client_fp);
+            if !replacing && store.sessions.len() >= MAX_SESSIONS {
                 (
                     abandoned,
                     Some((
@@ -334,6 +330,14 @@ pub(super) async fn pake_start(
                     )),
                 )
             } else {
+                // Count every issued SPAKE2 challenge against the peer's attempt budget immediately so
+                // abandoned /start attempts (e.g. client detects wrong PIN locally and skips /finish)
+                // still trigger the 5-attempt lockout. Cleared on successful /finish.
+                let (_, more) = store.record_attempt(peer);
+                abandoned.extend(more);
+                store
+                    .sessions
+                    .retain(|_, s| !(s.pairing_id == pid && s.client_fp == client_fp));
                 store.sessions.insert(
                     session_id.clone(),
                     ActivePake {
@@ -387,23 +391,41 @@ pub(super) async fn pake_finish(
         }
         _ => return json_error(StatusCode::BAD_REQUEST, "invalid client_confirm_hex"),
     };
-    let (active, locked, abandoned) = {
+    let (active, mismatch, locked, abandoned) = {
         let mut store = h.pake_sessions.lock().unwrap();
         let mut abandoned = store.expire();
-        // Gate lockout only when no already-issued session exists: the 5th attempt's
-        // `/pake/start` incremented the counter to `PAKE_MAX_ATTEMPTS` before issuing
-        // `session_id`, so rejecting here would brick a valid 5th pairing.
-        let active = store.sessions.remove(&req.session_id);
-        let locked = if active.is_none() {
-            let (locked, more) = store.locked_out(peer);
-            abandoned.extend(more);
-            locked
-        } else {
-            false
-        };
-        (active, locked, abandoned)
+        // Verify peer/certificate identity before removing so a mismatched caller cannot
+        // destroy another client's in-flight session. Gate lockout only when no session
+        // matched: the 5th attempt's `/pake/start` incremented the counter to
+        // `PAKE_MAX_ATTEMPTS` before issuing `session_id`, so rejecting here would brick
+        // a valid 5th pairing.
+        let identity_ok = store
+            .sessions
+            .get(&req.session_id)
+            .map(|entry| entry.client_fp == client_fp && pairing::is_same_peer(entry.peer, peer));
+        match identity_ok {
+            Some(false) => {
+                let (_, more) = store.record_attempt(peer);
+                abandoned.extend(more);
+                (None, true, false, abandoned)
+            }
+            Some(true) => (
+                store.sessions.remove(&req.session_id),
+                false,
+                false,
+                abandoned,
+            ),
+            None => {
+                let (locked, more) = store.locked_out(peer);
+                abandoned.extend(more);
+                (None, false, locked, abandoned)
+            }
+        }
     };
     strike_abandoned_approvals(&h, abandoned);
+    if mismatch {
+        return json_error(StatusCode::FORBIDDEN, "SPAKE2 session identity mismatch");
+    }
     let Some(mut active) = active else {
         if locked {
             return json_error(
@@ -413,11 +435,6 @@ pub(super) async fn pake_finish(
         }
         return json_error(StatusCode::NOT_FOUND, "unknown or expired SPAKE2 session");
     };
-    if active.client_fp != client_fp || !pairing::is_same_peer(active.peer, peer) {
-        let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
-        strike_abandoned_approvals(&h, abandoned);
-        return json_error(StatusCode::FORBIDDEN, "SPAKE2 session identity mismatch");
-    }
     tokio::task::spawn_blocking(move || {
         if let Err(e) = active.pake.finish(&confirm_bytes) {
             // Attempt was already counted at /start; do not double-count here.
@@ -727,5 +744,118 @@ mod tests {
         )
         .await;
         assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn pake_start_session_cap_does_not_lock_out_peer_and_mismatched_finish_preserves_session()
+    {
+        let f = crate::state::test_support::Fixture::new();
+        let owner_id = crypto::Identity::generate().unwrap();
+        let other_id = crypto::Identity::generate().unwrap();
+        let owner_fp = cert_fingerprint_der(&owner_id.der);
+        let host_fp = identity_fingerprint(&f.host.identity);
+        let peer: SocketAddr = "192.168.1.70:55555".parse().unwrap();
+        let owner_conn = test_connection(peer, owner_id.der.clone());
+        let other_conn = test_connection(peer, other_id.der.clone());
+        let salt_hex = "0102030405060708090a0b0c0d0e0f10";
+
+        // Start one valid session for `owner_id`.
+        set_otp(&f.host, "1234", "pass");
+        let (_, client_msg) = ClientPairing::begin("1234", &owner_fp, &host_fp).unwrap();
+        let start_resp = pake_start(
+            State(f.host.clone()),
+            Extension(owner_conn.clone()),
+            Json(StartRequest {
+                unique_id: "owner-dev".into(),
+                name: Some("Phone".into()),
+                client_msg_hex: hex::encode(&client_msg),
+                otp_auth: Some(otp_auth_hex("1234", salt_hex, "pass")),
+                salt_hex: Some(salt_hex.into()),
+            }),
+        )
+        .await;
+        assert_eq!(start_resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(start_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let started: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let session_id = started["session_id"].as_str().unwrap().to_owned();
+
+        // A mismatched certificate calling `/pake/finish` must fail with 403 without evicting
+        // the owner's in-flight session.
+        let mismatch_resp = pake_finish(
+            State(f.host.clone()),
+            Extension(other_conn),
+            Json(FinishRequest {
+                session_id: session_id.clone(),
+                client_confirm_hex: hex::encode([0u8; CONFIRM_LEN]),
+            }),
+        )
+        .await;
+        assert_eq!(mismatch_resp.status(), StatusCode::FORBIDDEN);
+        assert!(
+            f.host
+                .pake_sessions
+                .lock()
+                .unwrap()
+                .sessions
+                .contains_key(&session_id),
+            "mismatched /pake/finish must not delete another client's session"
+        );
+
+        // Fill the remaining slots up to MAX_SESSIONS with unrelated peers.
+        {
+            let mut store = f.host.pake_sessions.lock().unwrap();
+            let mut idx = 0u32;
+            while store.sessions.len() < MAX_SESSIONS {
+                let pake = HostSpake2Pairing::from_fingerprints(
+                    format!("filler-{idx}"),
+                    "Filler".into(),
+                    [idx as u8; FINGERPRINT_LEN],
+                    host_fp,
+                    "1234",
+                    None,
+                )
+                .unwrap();
+                store.sessions.insert(
+                    format!("filler-sid-{idx}"),
+                    ActivePake {
+                        pake,
+                        pairing_id: format!("filler-{idx}"),
+                        cert_pem: String::new(),
+                        peer: "192.168.2.1".parse().unwrap(),
+                        client_fp: [idx as u8; FINGERPRINT_LEN],
+                        permission: None,
+                        approver: None,
+                        created: Instant::now(),
+                    },
+                );
+                idx += 1;
+            }
+        }
+
+        // A fresh peer rejected for global MAX_SESSIONS saturation must not burn its attempt budget.
+        let fresh_id = crypto::Identity::generate().unwrap();
+        let fresh_fp = cert_fingerprint_der(&fresh_id.der);
+        let fresh_peer: SocketAddr = "192.168.1.99:55555".parse().unwrap();
+        let fresh_conn = test_connection(fresh_peer, fresh_id.der.clone());
+        set_otp(&f.host, "5678", "pass");
+        let (_, fresh_msg) = ClientPairing::begin("5678", &fresh_fp, &host_fp).unwrap();
+        let cap_resp = pake_start(
+            State(f.host.clone()),
+            Extension(fresh_conn),
+            Json(StartRequest {
+                unique_id: "fresh-dev".into(),
+                name: Some("Tablet".into()),
+                client_msg_hex: hex::encode(&fresh_msg),
+                otp_auth: Some(otp_auth_hex("5678", salt_hex, "pass")),
+                salt_hex: Some(salt_hex.into()),
+            }),
+        )
+        .await;
+        assert_eq!(cap_resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        let mut store = f.host.pake_sessions.lock().unwrap();
+        assert!(!store.attempts.contains_key(&fresh_peer.ip()));
+        assert!(!store.locked_out(fresh_peer.ip()).0);
     }
 }

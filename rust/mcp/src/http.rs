@@ -41,7 +41,9 @@ pub struct HttpServerConfig {
     pub bearer_token: String,
     /// Whether Profile B (`dev_*`) diagnostic tools are registered.
     pub dev_enabled: bool,
-    /// Shared localhost IPC client passed to each MCP session handler.
+    /// Template localhost IPC client configuration cloned into a dedicated,
+    /// disconnected [`McpIpcClient`] per authenticated HTTP MCP session so each
+    /// session receives its own bridge `conn_id` and independent lease cleanup.
     pub ipc: Arc<McpIpcClient>,
     /// Cancellation token used to gracefully stop the HTTP service.
     pub cancellation_token: CancellationToken,
@@ -96,19 +98,20 @@ pub fn build_http_router_with_process_manager(
     };
 
     let mut rmcp_config = StreamableHttpServerConfig::default();
-    rmcp_config.legacy_session_mode = false;
+    rmcp_config.legacy_session_mode = true;
     rmcp_config.json_response = true;
     rmcp_config.allowed_hosts = allowed_hosts;
     rmcp_config.max_request_body_bytes = DEFAULT_MAX_HTTP_BODY_BYTES;
     rmcp_config.cancellation_token = cfg.cancellation_token;
 
-    let ipc = cfg.ipc;
+    let ipc_template = cfg.ipc;
     let dev_enabled = cfg.dev_enabled;
     let service: StreamableHttpService<RubylightMcpServer, LocalSessionManager> =
         StreamableHttpService::new(
             move || {
+                let session_ipc = Arc::new(ipc_template.spawn_session_client());
                 Ok(RubylightMcpServer::new_with_process_manager(
-                    Arc::clone(&ipc),
+                    session_ipc,
                     dev_enabled,
                     Arc::clone(&process_manager),
                 ))

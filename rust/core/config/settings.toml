@@ -652,7 +652,7 @@ folded = [
   "dd_config_revert_on_disconnect",
   "auto_update",
 ]
-removed_app_keys = ["frame-gen-limiter-fix"]
+removed_app_keys = ["frame-gen-limiter-fix", "neural-anr", "neural-rendering"]
 renamed_app_switches = [
   { old = "virtual-screen", current = "virtual-display" },
 ]
@@ -3962,7 +3962,7 @@ label = "Touch input mode"
 description = "Send client touch input directly to Windows, or emulate a mouse or trackpad for games that lack touch support. Requires Native pen and touch."
 details = "Mouse mode moves the cursor and holds left-click on touch. Trackpad mode swipes to move and taps to click. Ignored when Native pen and touch is off."
 control = { kind = "select", options = [{ value = "client", label = "Native touch" }, { value = "mouse", label = "Mouse" }, { value = "trackpad", label = "Trackpad" }] }
-rust_accessor = { kind = "enum_exact", method = "touch_mode", ret = "TouchMode", variants = [["client", "TouchMode::Client"], ["mouse", "TouchMode::Mouse"], ["trackpad", "TouchMode::Trackpad"]], doc = "`touch_mode`: `client` (the default), `mouse` or `trackpad`." }
+rust_accessor = { kind = "enum_ci", method = "touch_mode", ret = "TouchMode", variants = [["client", "TouchMode::Client"], ["mouse", "TouchMode::Mouse"], ["trackpad", "TouchMode::Trackpad"]], doc = "`touch_mode`: `client` (the default), `mouse` or `trackpad`." }
 
 [[setting]]
 key = "touch_sensitivity"
@@ -4040,7 +4040,7 @@ label = "Display rotation"
 description = "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming."
 details = "Creates portrait/landscape virtual displays automatically or rotates physical monitors (requires Windows Graphics Capture while rotated)."
 control = { kind = "select", fixed = { value = "manual", key = "dd_manual_rotation" }, options_ref = "adjust" }
-rust_accessor = { kind = "enum_exact", method = "dd_rotation_option", ret = "DisplayAdjust", variants = [["disabled", "DisplayAdjust::Disabled"], ["auto", "DisplayAdjust::Auto"], ["manual", "DisplayAdjust::Manual"]], doc = "`dd_rotation_option`: `disabled` (the default), `auto` or `manual`." }
+rust_accessor = { kind = "enum_ci", method = "dd_rotation_option", ret = "DisplayAdjust", variants = [["disabled", "DisplayAdjust::Disabled"], ["auto", "DisplayAdjust::Auto"], ["manual", "DisplayAdjust::Manual"]], doc = "`dd_rotation_option`: `disabled` (the default), `auto` or `manual`." }
 
 [[setting]]
 key = "dd_manual_rotation"

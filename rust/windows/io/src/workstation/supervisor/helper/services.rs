@@ -9,6 +9,10 @@ use crate::workstation::{
     identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
 use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
@@ -263,7 +267,7 @@ impl PlaybackService {
 
 pub(super) struct Server {
     pipe: WorkstationMedia,
-    fence: WorkstationMedia,
+    fence: Arc<WorkstationMedia>,
     playback: PlaybackService,
     sequence: u64,
     routes: Option<Routes>,
@@ -278,7 +282,7 @@ impl Server {
     ) -> Result<Self> {
         Ok(Self {
             pipe: WorkstationMedia::client(&ids.0, host)?,
-            fence: WorkstationMedia::client(&ids.1, host)?,
+            fence: Arc::new(WorkstationMedia::client(&ids.1, host)?),
             playback: PlaybackService::new(
                 playback,
                 Some(WorkstationMedia::client(&ids.2, host)?),
@@ -346,7 +350,29 @@ impl Server {
             }
             Ok::<_, anyhow::Error>(())
         };
-        let cancelled = std::cell::Cell::new(false);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let auth_failed = std::cell::Cell::new(false);
+        let fence_tripped = {
+            let fence = Arc::clone(&self.fence);
+            let cancelled = Arc::clone(&cancelled);
+            move || -> bool {
+                if cancelled.load(Ordering::Acquire) {
+                    return true;
+                }
+                match fence.try_receive() {
+                    Ok(Some(_)) => {
+                        while matches!(fence.try_receive(), Ok(Some(_))) {}
+                        cancelled.store(true, Ordering::Release);
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(_) => {
+                        cancelled.store(true, Ordering::Release);
+                        true
+                    }
+                }
+            }
+        };
         let allowed = || -> bool {
             let confirm = || -> Result<bool> {
                 send(Answer::Authorize)?;
@@ -354,12 +380,20 @@ impl Server {
                     service::read(&self.pipe, Instant::now() + Duration::from_secs(3))?;
                 ensure!(response.generation == generation && response.sequence == sequence);
                 if self.fence.try_receive()?.is_some() {
-                    cancelled.set(true);
+                    while matches!(self.fence.try_receive(), Ok(Some(_))) {}
+                    cancelled.store(true, Ordering::Release);
                 }
-                Ok(response.body && !cancelled.get())
+                Ok(response.body && !cancelled.load(Ordering::Acquire))
             };
-            confirm().unwrap_or(false)
+            match confirm() {
+                Ok(allowed) => allowed,
+                Err(_) => {
+                    auth_failed.set(true);
+                    false
+                }
+            }
         };
+        let _fence_scope = service::FenceScope::enter(fence_tripped);
         if let Operation::Release { input, media } = request.body {
             if media {
                 self.playback.stop_all();
@@ -506,6 +540,7 @@ impl Server {
                         video.factory.dispatch(&worker.identity, op, &allowed),
                         Ok(Answer::Done)
                     ) {
+                        ensure!(!auth_failed.get(), "workstation authorization channel lost");
                         routes.check(worker)?;
                         send(Answer::Denied)?;
                         return Ok(true);
@@ -568,11 +603,12 @@ impl Server {
             ensure!(routes.devices.unchanged());
             result
         };
+        ensure!(!auth_failed.get(), "workstation authorization channel lost");
         if observing {
             self.playback
                 .verify(self.routes.is_some(), worker, generation, video)?;
         }
-        if cancelled.get() {
+        if cancelled.load(Ordering::Acquire) {
             video.fence()?;
             self.playback.stop_all();
         }

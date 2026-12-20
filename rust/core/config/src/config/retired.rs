@@ -19,7 +19,8 @@ pub use fold::{
     fold_updates, folded_bitrate_adaptation, folded_bitrate_adaptation_below,
     folded_disconnect_behavior, folded_hdr, folded_in_layer, folded_packet_pacing,
     folded_packet_pacing_below, folded_remove_remote_monitor, folded_remove_remote_monitor_below,
-    folded_updates, holds_retired_settings, predates_7_0_migrations, pyrowave_fec_is_default,
+    folded_updates, holds_retired_settings, is_pre_7_0_retired_key, predates_7_0_migrations,
+    pyrowave_fec_is_default,
 };
 
 /// Settings whose values select features Rubylight removed. A value of
@@ -63,20 +64,24 @@ pub fn retired_encoder(name: &str) -> bool {
     )
 }
 
-fn normalize_limiter_value(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+fn eq_alnum_ignore_ascii_case(value: &str, target: &str) -> bool {
+    let mut filtered = value
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|b| b.to_ascii_lowercase());
+    for expected in target.bytes() {
+        if filtered.next() != Some(expected) {
+            return false;
+        }
+    }
+    filtered.next().is_none()
 }
 
 /// An app's frame generation naming the NVIDIA driver's Smooth Motion.
 pub fn retired_frame_generation(value: &str) -> bool {
-    matches!(
-        normalize_limiter_value(value).as_str(),
-        "nvidia" | "smoothmotion" | "nvidiasmoothmotion"
-    )
+    eq_alnum_ignore_ascii_case(value, "nvidia")
+        || eq_alnum_ignore_ascii_case(value, "smoothmotion")
+        || eq_alnum_ignore_ascii_case(value, "nvidiasmoothmotion")
 }
 
 /// Whether `value` is a background mode an earlier build wrote (trimmed,
@@ -84,8 +89,11 @@ pub fn retired_frame_generation(value: &str) -> bool {
 pub fn retired_background_mode(value: &str) -> bool {
     // Older versions automatically saved "nucleus" when migrating the
     // other three values. Only "coop_helper" records an explicit choice.
-    ["auto", "child_session", "virtual_display", "nucleus"]
-        .contains(&value.trim().to_ascii_lowercase().as_str())
+    let v = value.trim();
+    v.eq_ignore_ascii_case("auto")
+        || v.eq_ignore_ascii_case("child_session")
+        || v.eq_ignore_ascii_case("virtual_display")
+        || v.eq_ignore_ascii_case("nucleus")
 }
 
 pub const RETIRED_SETTINGS: &[RetiredSetting] = &[
@@ -146,10 +154,18 @@ pub fn retired_warning(retired: &[Retired]) -> Option<String> {
     })
 }
 
+static REMOVED_KEYS_SORTED: std::sync::LazyLock<Box<[&'static str]>> =
+    std::sync::LazyLock::new(|| {
+        let mut keys: Vec<&'static str> = REMOVED_KEYS.to_vec();
+        keys.sort_unstable();
+        keys.into_boxed_slice()
+    });
+
 /// Whether `key` belongs to a removed feature (`REMOVED_KEYS`,
 /// `REMOVED_PREFIXES`).
 pub fn removed(key: &str) -> bool {
-    REMOVED_KEYS.contains(&key) || REMOVED_PREFIXES.iter().any(|p| key.starts_with(p))
+    REMOVED_KEYS_SORTED.binary_search(&key).is_ok()
+        || REMOVED_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
 /// Whether `key` is a name the host no longer reads: a removed setting, or
@@ -174,6 +190,7 @@ pub fn migrate_overrides(overrides: &mut serde_json::Map<String, serde_json::Val
     if let Some(option) = overrides
         .get(HDR_OPTION)
         .and_then(serde_json::Value::as_str)
+        .filter(|s| !unquote(s.trim()).trim().is_empty())
         .map(str::to_owned)
         && let Some(request) = overrides.remove(HDR_REQUEST)
     {

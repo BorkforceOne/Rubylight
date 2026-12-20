@@ -90,9 +90,16 @@ impl BrowserPeers for Peers {
                 ready: ready.clone(),
                 need_idr: need_idr.clone(),
             };
+            let (commit_tx, commit_rx) = mpsc::sync_channel::<bool>(1);
             std::thread::Builder::new()
                 .name("work-webrtc".into())
                 .spawn(move || {
+                    // Wait until this visit wins insertion in `self.visits` so a
+                    // losing concurrent `work-attach` never runs integrations or
+                    // invokes `session.release()` on the winning visit.
+                    if commit_rx.recv() != Ok(true) {
+                        return;
+                    }
                     let _ = driver.run(&session, rx, frames, &ready, &need_idr);
                     session.connected.store(false, Ordering::Release);
                     (session.release)();
@@ -103,6 +110,7 @@ impl BrowserPeers for Peers {
                 .map_err(|_| anyhow::anyhow!("peer registry unavailable"))?;
             ensure!(visits.len() < 32 && !visits.contains_key(&visit) && (peer.session.current)());
             visits.insert(visit, peer);
+            let _ = commit_tx.send(true);
             return Ok(Some(json!({"type":"offer","sdp":offer})));
         }
         let peer = visits.get(&visit).context("unknown Work visit")?;
@@ -675,7 +683,13 @@ impl Driver {
                             match msg["type"].as_str() {
                                 Some("request-keyframe") => key.store(true, Ordering::Release),
                                 Some("release-input") if s.control => {
-                                    ensure!((s.input)(Key::Release, None))
+                                    deliver_input_event(
+                                        Key::Release,
+                                        None,
+                                        &*s.current,
+                                        &*s.input,
+                                        &*s.release,
+                                    )?;
                                 }
                                 _ if s.control => {
                                     let channel = integrations
@@ -715,55 +729,105 @@ impl Driver {
         Ok(())
     }
     fn input(&mut self, s: &BrowserSession, size: (u32, u32), text: &str) -> Result<()> {
-        use butterpollo_session::webrtc::input::{InputMessage as Msg, parse};
-        let (w, h) = (size.0.saturating_sub(1), size.1.saturating_sub(1));
-        let (x, y) = self.cursor;
-        let event = match parse(text)? {
-            Msg::Key { code, down } => Key::Key {
-                code: usage(&code).context("unsupported key")?,
-                down,
-            },
-            Msg::MouseMove { dx, dy } => {
-                self.cursor = (
-                    (f64::from(x) + dx).round().clamp(0., w.into()) as u32,
-                    (f64::from(y) + dy).round().clamp(0., h.into()) as u32,
-                );
-                Key::Move {
-                    x: self.cursor.0,
-                    y: self.cursor.1,
-                }
-            }
-            Msg::MousePosition { x, y } => {
-                ensure!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y));
-                self.cursor = (
-                    (x * f64::from(w)).round() as u32,
-                    (y * f64::from(h)).round() as u32,
-                );
-                Key::Move {
-                    x: self.cursor.0,
-                    y: self.cursor.1,
-                }
-            }
-            Msg::MouseButton { button, down } => Key::Button {
-                x,
-                y,
-                button: button as u16 + 1,
-                down,
-            },
-            Msg::Wheel { dx, dy } => {
-                for (delta, horizontal) in [(dx, true), (-dy, false)] {
-                    let delta = delta.round().clamp(-32767., 32767.) as i16;
-                    if delta != 0 {
-                        ensure!((s.input)(Key::Move { x, y }, Some((delta, horizontal))));
-                    }
-                }
-                return Ok(());
-            }
-            Msg::Text { .. } => bail!("text injection unavailable"),
-        };
-        ensure!((s.input)(event, None));
-        Ok(())
+        dispatch_input_message(
+            &mut self.cursor,
+            size,
+            text,
+            &*s.current,
+            &*s.input,
+            &*s.release,
+        )
     }
+}
+
+fn is_release_event(event: Key) -> bool {
+    matches!(
+        event,
+        Key::Key { down: false, .. }
+            | Key::Button { down: false, .. }
+            | Key::Release
+            | Key::Pen { buttons: 0, .. }
+    )
+}
+
+fn deliver_input_event(
+    event: Key,
+    wheel: Option<(i16, bool)>,
+    current: &dyn Fn() -> bool,
+    send: &dyn Fn(Key, Option<(i16, bool)>) -> bool,
+    release: &dyn Fn(),
+) -> Result<()> {
+    if send(event, wheel) {
+        return Ok(());
+    }
+    if is_release_event(event) {
+        // Reconcile held inputs on the worker before accepting any further
+        // input so transient delivery rejections can never leave keys or
+        // buttons stuck held.
+        release();
+    }
+    ensure!(current());
+    Ok(())
+}
+
+fn dispatch_input_message(
+    cursor: &mut (u32, u32),
+    size: (u32, u32),
+    text: &str,
+    current: &dyn Fn() -> bool,
+    send: &dyn Fn(Key, Option<(i16, bool)>) -> bool,
+    release: &dyn Fn(),
+) -> Result<()> {
+    use butterpollo_session::webrtc::input::{InputMessage as Msg, parse};
+    let (w, h) = (size.0.saturating_sub(1), size.1.saturating_sub(1));
+    let (x, y) = *cursor;
+    let event = match parse(text)? {
+        Msg::Key { code, down } => {
+            let Some(code) = usage(&code) else {
+                return Ok(());
+            };
+            Key::Key { code, down }
+        }
+        Msg::MouseMove { dx, dy } => {
+            *cursor = (
+                (f64::from(x) + dx).round().clamp(0., w.into()) as u32,
+                (f64::from(y) + dy).round().clamp(0., h.into()) as u32,
+            );
+            Key::Move {
+                x: cursor.0,
+                y: cursor.1,
+            }
+        }
+        Msg::MousePosition { x, y } => {
+            ensure!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y));
+            *cursor = (
+                (x * f64::from(w)).round() as u32,
+                (y * f64::from(h)).round() as u32,
+            );
+            Key::Move {
+                x: cursor.0,
+                y: cursor.1,
+            }
+        }
+        Msg::MouseButton { button, down } => Key::Button {
+            x,
+            y,
+            button: button as u16 + 1,
+            down,
+        },
+        Msg::Wheel { dx, dy } => {
+            for (delta, horizontal) in [(dx, true), (-dy, false)] {
+                let delta = delta.round().clamp(-32767., 32767.) as i16;
+                if delta != 0 && !send(Key::Move { x, y }, Some((delta, horizontal))) {
+                    ensure!(current());
+                    return Ok(());
+                }
+            }
+            return Ok(());
+        }
+        Msg::Text { .. } => return Ok(()),
+    };
+    deliver_input_event(event, None, current, send, release)
 }
 
 type VideoFrame = (u64, bool, Arc<[u8]>);
@@ -833,6 +897,11 @@ impl VideoFrameSelector {
 }
 
 fn usage(code: &str) -> Option<u16> {
+    match code {
+        "IntlBackslash" => return Some(0x64),
+        "IntlHash" => return Some(0x32),
+        _ => {}
+    }
     use butterpollo_input_policy::hid_keymap::{HidKey, resolve};
     let (vk, ext) = butterpollo_session::webrtc::input::virtual_key(code)?;
     if let Some(HidKey::Keyboard(k)) = resolve(vk, 0, ext) {
@@ -967,8 +1036,238 @@ mod tests {
     fn workstation_input_is_keyboard_page_only() {
         assert_eq!(usage("KeyA"), Some(4));
         assert_eq!(usage("Digit1"), Some(30));
+        assert_eq!(usage("IntlBackslash"), Some(0x64));
+        assert_eq!(usage("IntlHash"), Some(0x32));
         assert_eq!(usage("AudioVolumeMute"), None);
         assert_eq!(usage("Unknown"), None);
+    }
+
+    #[test]
+    fn browser_input_ignores_unmapped_keys_text_and_transient_declines_while_live() {
+        let mut cursor = (10, 20);
+        let size = (1280, 720);
+        let delivered = Mutex::new(Vec::new());
+        let accept = AtomicBool::new(true);
+        let live = AtomicBool::new(true);
+        let releases = std::sync::atomic::AtomicUsize::new(0);
+        let send = |ev: Key, wheel: Option<(i16, bool)>| {
+            if !accept.load(Ordering::Acquire) {
+                return false;
+            }
+            delivered.lock().unwrap().push((ev, wheel));
+            true
+        };
+        let current = || live.load(Ordering::Acquire);
+        let release = || {
+            releases.fetch_add(1, Ordering::AcqRel);
+        };
+
+        // ISO keys map directly to USB HID usages 0x64 and 0x32.
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"key","code":"IntlBackslash","down":true}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"key","code":"IntlHash","down":false}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        assert!(
+            *delivered.lock().unwrap()
+                == vec![
+                    (
+                        Key::Key {
+                            code: 0x64,
+                            down: true
+                        },
+                        None
+                    ),
+                    (
+                        Key::Key {
+                            code: 0x32,
+                            down: false
+                        },
+                        None
+                    ),
+                ]
+        );
+        delivered.lock().unwrap().clear();
+
+        // Unmapped keys and text injection events are cleanly ignored instead of closing WebRTC.
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"key","code":"AudioVolumeMute","down":true}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"text","text":"äöü"}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        assert!(delivered.lock().unwrap().is_empty());
+
+        // Transient input decline for non-release events while session stays current does not kill WebRTC or force release.
+        accept.store(false, Ordering::Release);
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"key","code":"KeyA","down":true}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"mouse-move","dx":5,"dy":-3}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"wheel","dx":0,"dy":120}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        assert_eq!(releases.load(Ordering::Acquire), 0);
+
+        // Once the session is no longer current, an input decline terminates WebRTC.
+        live.store(false, Ordering::Release);
+        assert!(
+            dispatch_input_message(
+                &mut cursor,
+                size,
+                r#"{"v":1,"type":"key","code":"KeyA","down":true}"#,
+                &current,
+                &send,
+                &release,
+            )
+            .is_err()
+        );
+        assert!(
+            dispatch_input_message(
+                &mut cursor,
+                size,
+                r#"{"v":1,"type":"wheel","dx":0,"dy":120}"#,
+                &current,
+                &send,
+                &release,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejected_release_events_trigger_session_release_reconciliation() {
+        let mut cursor = (10, 20);
+        let size = (1280, 720);
+        let accept = AtomicBool::new(false);
+        let live = AtomicBool::new(true);
+        let releases = std::sync::atomic::AtomicUsize::new(0);
+        let send = |_ev: Key, _wheel: Option<(i16, bool)>| accept.load(Ordering::Acquire);
+        let current = || live.load(Ordering::Acquire);
+        let release = || {
+            releases.fetch_add(1, Ordering::AcqRel);
+        };
+
+        // Rejected key-up must invoke session release reconciliation before returning Ok.
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"key","code":"KeyA","down":false}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        assert_eq!(releases.load(Ordering::Acquire), 1);
+
+        // Rejected mouse button-up must invoke session release reconciliation.
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"mouse-button","button":0,"down":false}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        assert_eq!(releases.load(Ordering::Acquire), 2);
+
+        // Rejected explicit release-all (work-control "release-input") must invoke session release.
+        deliver_input_event(Key::Release, None, &current, &send, &release).unwrap();
+        assert_eq!(releases.load(Ordering::Acquire), 3);
+
+        // Rejected pen button-up (buttons: 0) must invoke session release reconciliation.
+        deliver_input_event(
+            Key::Pen {
+                x: 10,
+                y: 20,
+                pressure: 0,
+                tilt_x: 0,
+                tilt_y: 0,
+                buttons: 0,
+                flags: 0,
+            },
+            None,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        assert_eq!(releases.load(Ordering::Acquire), 4);
+
+        // Accepted release events do NOT trigger redundant full-session release.
+        accept.store(true, Ordering::Release);
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"key","code":"KeyA","down":false}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        dispatch_input_message(
+            &mut cursor,
+            size,
+            r#"{"v":1,"type":"mouse-button","button":0,"down":false}"#,
+            &current,
+            &send,
+            &release,
+        )
+        .unwrap();
+        deliver_input_event(Key::Release, None, &current, &send, &release).unwrap();
+        assert_eq!(releases.load(Ordering::Acquire), 4);
+
+        // Rejected release event when session is no longer current both reconciles and returns Err.
+        accept.store(false, Ordering::Release);
+        live.store(false, Ordering::Release);
+        assert!(deliver_input_event(Key::Release, None, &current, &send, &release).is_err());
+        assert_eq!(releases.load(Ordering::Acquire), 5);
     }
 
     #[test]

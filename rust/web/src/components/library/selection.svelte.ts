@@ -157,7 +157,7 @@ export function restoreMessage(restored: number, synced: boolean): { text: strin
   return { text: `Restored ${games}: the installed ones are back in your library.`, tone: 'ok' };
 }
 
-/** The host's answer to a bulk remove: apps kept because Neural Rendering stayed in their folder. */
+/** The host's answer to a bulk remove, including any apps kept by the host. */
 export interface Removal {
   deleted: number;
   kept?: { name: string; error: string }[];

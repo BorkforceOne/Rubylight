@@ -143,12 +143,30 @@ impl Loopback {
             if format.0.is_null() {
                 bail!("empty WASAPI mix format");
             }
+            const SUBFORMAT_PCM: windows::core::GUID =
+                windows::core::GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+            const SUBFORMAT_IEEE_FLOAT: windows::core::GUID =
+                windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
             let f = *format.0;
-            let float = f.wFormatTag == 3
-                || (f.wFormatTag == 65534
-                    && f.cbSize >= 22
-                    && (*(format.0 as *const WAVEFORMATEXTENSIBLE)).SubFormat.data1 == 3);
-            if !matches!(f.wBitsPerSample, 16 | 24 | 32) || (float && f.wBitsPerSample != 32) {
+            let float = match f.wFormatTag {
+                1 => false,
+                3 => true,
+                65534 if f.cbSize >= 22 => {
+                    let subformat = (*(format.0 as *const WAVEFORMATEXTENSIBLE)).SubFormat;
+                    if subformat == SUBFORMAT_IEEE_FLOAT {
+                        true
+                    } else if subformat == SUBFORMAT_PCM {
+                        false
+                    } else {
+                        bail!("unsupported WASAPI extensible sample subformat");
+                    }
+                }
+                tag => bail!("unsupported WASAPI sample format tag {tag}"),
+            };
+            if !matches!(f.wBitsPerSample, 16 | 24 | 32)
+                || (float && f.wBitsPerSample != 32)
+                || f.nBlockAlign != f.nChannels.saturating_mul(f.wBitsPerSample / 8)
+            {
                 bail!("unsupported WASAPI sample format");
             }
             let mask = if f.wFormatTag == 65534 && f.cbSize >= 22 {
@@ -223,6 +241,9 @@ impl Loopback {
                 None
             };
             result?;
+            // Rebind `client` after `ready` so reverse local drop order on any
+            // subsequent error releases `IAudioClient` before closing the event.
+            let client = client;
             // Unknown when Windows will not say; loss is then not estimated.
             let rate = f.nSamplesPerSec.max(1);
             let buffer = client
@@ -280,7 +301,7 @@ impl Loopback {
         output_channels: usize,
         output_rate: u32,
         process: crate::process::AudioProcess,
-        client: IAudioClient,
+        raw_client: IAudioClient,
     ) -> Result<Self> {
         anyhow::ensure!(
             process.alive(),
@@ -298,6 +319,16 @@ impl Loopback {
             wBitsPerSample: 32,
             cbSize: 0,
         };
+        // Build matrix and resampler before touching `raw_client`, and create `ready`
+        // before binding `client`, so any error drops `IAudioClient` before
+        // `OwnedHandle` closes the event registered via `SetEventHandle`.
+        let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, output_channels)?;
+        let mut resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+            48_000,
+            output_rate,
+            output_channels,
+        )?;
+        resampler.preallocate_drift_table();
         // SAFETY: COM is initialized by the caller; the format lives through
         // Initialize, and the owned event outlives the client capture.
         unsafe {
@@ -308,6 +339,7 @@ impl Loopback {
                 windows::core::PCWSTR::null(),
             )?;
             let ready = OwnedHandle::from_raw_handle(event.0);
+            let client = raw_client;
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_LOOPBACK
@@ -325,13 +357,6 @@ impl Loopback {
                     std::time::Duration::from_secs_f64(f64::from(n) / 48_000.)
                 });
             let capture = client.GetService()?;
-            let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, output_channels)?;
-            let mut resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
-                48_000,
-                output_rate,
-                output_channels,
-            )?;
-            resampler.preallocate_drift_table();
             client.Start()?;
             let started = std::time::Instant::now();
             Ok(Self {
@@ -581,27 +606,41 @@ impl CaptureSamples {
         let limit_ms = (frames as u64).saturating_mul(3000).div_ceil(rate).max(30) as u32;
         let target_ms = (frames as u64).saturating_mul(2000).div_ceil(rate).max(1) as u32;
         self.read_bounded(frames, out, limit_ms, target_ms, true)
+            .read
+            .is_some()
     }
 
-    pub(super) fn read_bounded(
+    fn read_bounded(
         &mut self,
         frames: usize,
         out: &mut Vec<f32>,
         limit_ms: u32,
         target_ms: u32,
         adjust_drift: bool,
-    ) -> bool {
-        let dropped = self.resampler.bound(limit_ms, target_ms);
-        if dropped > 0 {
-            self.trimmed += dropped as u64;
+    ) -> BoundedRead {
+        let trimmed_frames = self.resampler.bound(limit_ms, target_ms);
+        if trimmed_frames > 0 {
+            self.trimmed += trimmed_frames as u64;
             tracing::debug!("audio capture backlog dropped");
         }
-        let ok = self.resampler.read_into(frames, out);
-        if ok && adjust_drift {
+        let read = self.resampler.read_into_tracked(frames, out);
+        if read.is_some() && adjust_drift {
             self.resampler.step_drift(target_ms);
         }
-        ok
+        BoundedRead {
+            trimmed_frames,
+            read,
+        }
     }
+}
+
+/// Exact input-frame accounting from [`CaptureSamples::read_bounded`] so timed
+/// loopback capture keeps `CaptureTimes` aligned across backlog trims and PI
+/// clock-drift resampling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BoundedRead {
+    trimmed_frames: usize,
+    read: Option<butterpollo_media_policy::audio::ResampleRead>,
 }
 #[inline]
 fn clamp_sample(v: f32) -> f32 {

@@ -611,6 +611,22 @@ impl McpIpcClient {
         }
     }
 
+    /// Creates an independent [`McpIpcClient`] sharing this client's immutable
+    /// endpoint candidates, manifest, and override policy, with a fresh
+    /// disconnected IPC socket/pipe slot and request-id counter.
+    ///
+    /// Used by Streamable HTTP so every authenticated MCP session owns its own
+    /// localhost IPC connection, bridge `conn_id`, and disconnect lease cleanup.
+    pub fn spawn_session_client(&self) -> Self {
+        Self {
+            candidates: self.candidates.clone(),
+            manifest: self.manifest.clone(),
+            override_rejection: self.override_rejection.clone(),
+            next_id: AtomicU64::new(1),
+            conn: Mutex::new(None),
+        }
+    }
+
     /// Returns the ordered socket/pipe candidate list this client will try.
     pub fn candidates(&self) -> &[PathBuf] {
         &self.candidates
@@ -670,7 +686,7 @@ impl McpIpcClient {
 
         match decode_response_with_raw(&line, id) {
             Ok(pair) => Ok(pair),
-            Err(err @ IpcError::Protocol(_)) => {
+            Err(err @ (IpcError::Protocol(_) | IpcError::Framing(_))) => {
                 *guard = None;
                 Err(err)
             }
@@ -879,7 +895,22 @@ fn encode_request(id: u64, profile: McpProfile, op: McpOp) -> Result<Vec<u8>, Ip
 fn decode_response_with_raw(line: &[u8], expected_id: u64) -> Result<(McpResult, Value), IpcError> {
     let raw_val: Value = serde_json::from_slice(line)
         .map_err(|err| IpcError::Framing(format!("invalid response JSON: {err}")))?;
-    let resp: McpIpcResponse = serde_json::from_value(raw_val.clone())
+    // Copy only small metadata fields out before moving the full DOM (which may
+    // hold a multi-megabyte base64 frame) into typed deserialization.
+    let raw_result = match raw_val.get("result").and_then(Value::as_object) {
+        Some(obj) => {
+            let mut meta = serde_json::Map::with_capacity(obj.len().min(8));
+            for (k, v) in obj {
+                if matches!(k.as_str(), "rgba_base64" | "encoded_base64") {
+                    continue;
+                }
+                meta.insert(k.clone(), v.clone());
+            }
+            Value::Object(meta)
+        }
+        None => Value::Null,
+    };
+    let resp: McpIpcResponse = serde_json::from_value(raw_val)
         .map_err(|err| IpcError::Framing(format!("invalid response JSON: {err}")))?;
     if resp.id != expected_id {
         return Err(IpcError::Protocol(format!(
@@ -899,7 +930,6 @@ fn decode_response_with_raw(line: &[u8], expected_id: u64) -> Result<(McpResult,
     let result = resp.result.ok_or_else(|| {
         IpcError::Protocol("bridge returned ok=true without a result payload".to_owned())
     })?;
-    let raw_result = raw_val.get("result").cloned().unwrap_or(Value::Null);
     Ok((result, raw_result))
 }
 

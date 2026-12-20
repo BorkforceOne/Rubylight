@@ -130,8 +130,9 @@ mod tests {
     #[test]
     fn bounded_burst_is_identical_across_buffers_and_cannot_loop() {
         let mix = mix();
-        // SAFETY: full base and extension are live.
-        let mut burst = unsafe { Burst::prepare(&raw const mix.Format) }.unwrap();
+        // SAFETY: full base and extension are live; cast from the full struct so provenance
+        // covers the trailing `WAVEFORMATEXTENSIBLE` fields.
+        let mut burst = unsafe { Burst::prepare((&raw const mix).cast::<WAVEFORMATEX>()) }.unwrap();
         assert_eq!(burst.bytes.len(), 14400 * 8);
         assert!(burst.check_buffer(12001).is_err());
         let mut out = vec![255; 8 * 511 * 31];
@@ -159,8 +160,9 @@ mod tests {
     #[test]
     fn reject_ambiguous_format_before_playback() {
         let check = |m: WAVEFORMATEXTENSIBLE| {
-            // SAFETY: all test headers reference a complete format.
-            unsafe { Burst::prepare(&raw const m.Format) }
+            // SAFETY: all test headers reference a complete format; cast from the full struct
+            // so provenance covers the trailing `WAVEFORMATEXTENSIBLE` fields.
+            unsafe { Burst::prepare((&raw const m).cast::<WAVEFORMATEX>()) }
         };
         let edits: [fn(&mut WAVEFORMATEXTENSIBLE); 8] = [
             |m: &mut WAVEFORMATEXTENSIBLE| m.Format.cbSize = 21,

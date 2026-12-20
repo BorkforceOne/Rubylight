@@ -737,14 +737,19 @@ fn observe_pipe_security(handle: HANDLE) -> Result<PipeSecurityEvidence> {
                         usize::from(header.AceSize) >= size_of::<ACCESS_ALLOWED_ACE>(),
                         "workstation pipe DACL entry is truncated"
                     );
-                    let allowed = &*raw_ace.cast::<ACCESS_ALLOWED_ACE>();
-                    let ace_sid = PSID((&raw const allowed.SidStart).cast_mut().cast());
+                    let ace_mask = (&raw const (*raw_ace.cast::<ACCESS_ALLOWED_ACE>()).Mask).read();
+                    let ace_sid = PSID(
+                        raw_ace
+                            .cast::<u8>()
+                            .add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart))
+                            .cast(),
+                    );
                     ensure!(
                         !ace_sid.is_invalid() && IsValidSid(ace_sid).as_bool(),
                         "workstation pipe DACL SID is invalid"
                     );
                     (
-                        allowed.Mask,
+                        ace_mask,
                         sid_text(ace_sid)?,
                         IsWellKnownSid(ace_sid, WinLocalSystemSid).as_bool(),
                     )

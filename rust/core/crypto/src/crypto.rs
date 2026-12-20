@@ -69,9 +69,10 @@ pub fn matches_hash(input: &[u8], stored: &str) -> bool {
     digest_matches(&hash(input), stored)
 }
 pub fn pin_key(salt: &[u8; 16], pin: &str) -> [u8; 16] {
-    let mut b = salt.to_vec();
-    b.extend_from_slice(pin.as_bytes());
-    hash(&b)[..16].try_into().unwrap()
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(pin.as_bytes());
+    hasher.finalize()[..16].try_into().unwrap()
 }
 pub fn ecb(key: &[u8; 16], data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     if data.is_empty() || !data.len().is_multiple_of(16) {

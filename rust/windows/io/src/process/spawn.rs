@@ -554,6 +554,7 @@ impl Process {
                 Win32(windows::core::Error),
                 Impersonate(std::io::Error),
             }
+            let startup_ptr = (&raw const startup).cast::<STARTUPINFOW>();
             let mut create =
                 |flags: PROCESS_CREATION_FLAGS| -> std::result::Result<(), CreateError> {
                     if let Some(token) = &token
@@ -570,7 +571,7 @@ impl Process {
                             PROCESS_CREATION_FLAGS(flags.0 & !CREATE_BREAKAWAY_FROM_JOB.0),
                             Some(env.as_ptr().cast()),
                             current,
-                            &startup.StartupInfo,
+                            startup_ptr,
                             &mut info,
                         )
                         .map_err(CreateError::Win32)?;
@@ -591,7 +592,7 @@ impl Process {
                             flags,
                             Some(env.as_ptr().cast()),
                             current,
-                            &startup.StartupInfo,
+                            startup_ptr,
                             &mut info,
                         )
                         .map_err(CreateError::Win32)?;
@@ -605,7 +606,7 @@ impl Process {
                             flags,
                             Some(env.as_ptr().cast()),
                             current,
-                            &startup.StartupInfo,
+                            startup_ptr,
                             &mut info,
                         )
                         .map_err(CreateError::Win32)?;

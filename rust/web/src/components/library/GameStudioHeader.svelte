@@ -58,15 +58,21 @@
 <style>
   .studio {
     display: grid;
-    grid-template-columns: 72px minmax(0, 1fr) auto;
+    grid-template-columns: 92px minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-4);
+    gap: var(--space-5);
     min-width: 0;
-    padding-bottom: var(--space-5);
-    border-bottom: 1px solid var(--line);
+    padding: var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    background: var(--panel);
+    background-image: var(--wash-accent);
+    box-shadow: var(--edge), var(--shadow);
   }
   .art {
-    --radius: var(--radius-sm);
+    --radius: var(--radius);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-raised);
   }
   .what {
     display: grid;
@@ -118,22 +124,25 @@
   }
   @media (max-width: 1060px) {
     .studio {
-      grid-template-columns: 64px minmax(0, 1fr);
+      grid-template-columns: 76px minmax(0, 1fr);
     }
     .aside {
       grid-column: 1 / -1;
       justify-content: flex-start;
       max-width: none;
+      padding-top: var(--space-3);
+      border-top: 1px solid var(--line);
     }
   }
   /* On a phone a small cover sits beside the launcher, and the name takes the full width below it:
      a long title keeps whole words. The actions follow under the name. */
   @media (max-width: 600px) {
     .studio {
-      grid-template-columns: 48px minmax(0, 1fr);
+      grid-template-columns: 56px minmax(0, 1fr);
       align-items: center;
       gap: var(--space-3) var(--space-4);
-      padding-bottom: var(--space-4);
+      padding: var(--space-4);
+      border-radius: var(--radius-lg);
     }
     .what {
       display: contents;

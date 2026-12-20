@@ -249,21 +249,32 @@ pub(super) fn restore_install_defaults(
     owned: impl Fn(&str) -> bool,
 ) -> Result<bool> {
     let moved = audio.defaults()?;
-    let mut switched = false;
+    let mut attempted = [false; 3];
     for (index, role) in ROLES.into_iter().enumerate() {
         let (Some(wanted), Some(current)) = (&before[index], &moved[index]) else {
             continue;
         };
-        if !owned(current) || wanted == current {
+        if !owned(current) || wanted.eq_ignore_ascii_case(current) {
             continue;
         }
         let _ = audio.set_default(wanted, role);
-        if audio.defaults()?[index].as_ref() != Some(wanted) {
+        attempted[index] = true;
+    }
+    if !attempted.iter().any(|&tried| tried) {
+        return Ok(false);
+    }
+    let after = audio.defaults()?;
+    for index in 0..ROLES.len() {
+        if attempted[index]
+            && let Some(wanted) = &before[index]
+            && !after[index]
+                .as_deref()
+                .is_some_and(|cur| cur.eq_ignore_ascii_case(wanted))
+        {
             bail!("the audio defaults a Steam speakers install moved could not be put back");
         }
-        switched = true;
     }
-    Ok(switched)
+    Ok(true)
 }
 
 /// Run `restore` only when no live audio route is active (and hold `active`
@@ -368,6 +379,17 @@ pub(super) fn steam_speakers_without_active(
     .map(|_| ())
 }
 
+/// Whether `config` would use Steam Streaming Speakers (either default auto
+/// virtual sink or an explicit Steam Streaming Speakers `virtual_sink`), rather
+/// than an explicit third-party `virtual_sink`.
+fn wants_steam_speakers(config: &Config) -> bool {
+    let sink = config.get("virtual_sink", "").trim();
+    sink.is_empty()
+        || sink
+            .to_ascii_lowercase()
+            .contains("steam streaming speakers")
+}
+
 pub(super) fn needs_steam_speakers_install_with(
     last: Option<&SteamInstall>,
     directory: &Path,
@@ -380,7 +402,8 @@ pub(super) fn needs_steam_speakers_install_with(
         Some(SteamInstall::Unrestored { directory: left, .. }) if left == directory
     );
     unrestored
-        || (!available.iter().any(|endpoint| endpoint.virtual_sink)
+        || (wants_steam_speakers(config)
+            && !available.iter().any(|endpoint| endpoint.virtual_sink)
             && config.boolean("install_steam_audio_drivers", true)
             && has_inf)
 }
@@ -519,6 +542,7 @@ pub(super) fn wants_virtual_speakers(config: &Config) -> bool {
         && config.get("audio_capture_mode", "system") == "system"
         && !config.boolean("play_audio_on_pc", false)
         && !desired_capture_only(config, false)
+        && wants_steam_speakers(config)
 }
 
 /// Install Steam Streaming Speakers at host start when Steam provides them and no

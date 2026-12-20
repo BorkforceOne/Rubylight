@@ -391,6 +391,12 @@ impl Host {
             *epoch = epoch.wrapping_add(1);
         }
         drop((agents, state, epochs));
+        // A damaged wake-relay file must never stop unpairing a device.
+        if !removed.is_empty()
+            && let Err(error) = crate::wake_relay::reconcile_paired(self, true)
+        {
+            tracing::warn!(%error, "Could not update wake relays after unpairing");
+        }
         if let Some(live) = self.workspaces.get()
             && !live.invalidate(client_id)
         {

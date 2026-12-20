@@ -6,7 +6,7 @@ use axum::{
     extract::{Request, State},
     http::StatusCode,
 };
-use butterpollo_session::{native::VIEW, state::Client};
+use butterpollo_session::native::VIEW;
 use butterpollo_stream::{
     state::Shared,
     tls::Connection,
@@ -48,7 +48,7 @@ fn failure(code: ErrorCode) -> Failure {
     Failure::new(code, message)
 }
 
-async fn gate(h: &Shared, c: &Connection) -> Result<Client, Failure> {
+async fn gate(h: &Shared, c: &Connection) -> Result<(), Failure> {
     let client = caller(h, c)?;
     require(&client, VIEW, "View streams")?;
     if c.second_screen || h.work_runtime.get().is_none() {
@@ -61,7 +61,7 @@ async fn gate(h: &Shared, c: &Connection) -> Result<Client, Failure> {
     {
         return Err(failure(ErrorCode::PermissionRequired));
     }
-    Ok(client)
+    Ok(())
 }
 
 struct Cancellation(Arc<AtomicBool>);
@@ -70,7 +70,7 @@ impl Drop for Cancellation {
         self.0.store(true, Ordering::Release)
     }
 }
-async fn dispatch(h: Shared, c: Connection, client: Client, r: Operation) -> Reply {
+async fn dispatch(h: Shared, c: Connection, r: Operation) -> Reply {
     if let Operation::Displays(wire::DisplaysRequest {
         operation: wire::DisplaysOperation::Apply { displays, .. },
         ..
@@ -81,18 +81,28 @@ async fn dispatch(h: Shared, c: Connection, client: Client, r: Operation) -> Rep
     }
     let cancel = Cancellation(Arc::default());
     let flag = cancel.0.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let runtime = h.work_runtime.get().ok_or(ErrorCode::PermissionRequired)?;
-        runtime.request(&h, &client, access_path(c.peer), r, &flag)
+    let result = tokio::task::spawn_blocking(move || -> Result<_, Failure> {
+        // Recheck live pairing and View permission right before executing.
+        let client = caller(&h, &c)?;
+        require(&client, VIEW, "View streams")?;
+        if c.second_screen {
+            return Err(failure(ErrorCode::PermissionRequired));
+        }
+        let runtime = h
+            .work_runtime
+            .get()
+            .ok_or_else(|| failure(ErrorCode::PermissionRequired))?;
+        runtime
+            .request(&h, &client, access_path(c.peer), r, &flag)
+            .map_err(failure)
     })
     .await
-    .map_err(|_| failure(ErrorCode::Internal))?
-    .map_err(failure)?;
+    .map_err(|_| failure(ErrorCode::Internal))??;
     Ok(json(StatusCode::OK, &result))
 }
 pub(super) async fn status(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
-    let client = gate(&h, &c).await?;
-    dispatch(h, c, client, Operation::Status).await
+    gate(&h, &c).await?;
+    dispatch(h, c, Operation::Status).await
 }
 macro_rules! route {
     ($name:ident,$op:ident) => {
@@ -101,12 +111,12 @@ macro_rules! route {
             Extension(c): Extension<Connection>,
             request: Request,
         ) -> Reply {
-            let client = gate(&h, &c).await?;
+            gate(&h, &c).await?;
             let bytes = read_body_limit(request, wire::MAX_REQUEST_BYTES).await?;
             let op = Operation::$op(
                 serde_json::from_slice(&bytes).map_err(|_| failure(ErrorCode::InvalidRequest))?,
             );
-            dispatch(h, c, client, op).await
+            dispatch(h, c, op).await
         }
     };
 }

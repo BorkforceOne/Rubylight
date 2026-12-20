@@ -24,9 +24,15 @@ use rubylight_wire::work_bind::{self, transport::ServerTransport};
 use rubylight_wire::work_webauthn::CancelReason;
 use rustls::{ServerConnection, StreamOwned};
 use std::{
+    cell::Cell,
     collections::VecDeque,
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex, atomic::Ordering, mpsc},
+    os::windows::io::AsRawSocket,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -34,9 +40,20 @@ const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONTROL_BURST: usize = 16;
 const MAX_DEFERRED_INPUT: usize = 64;
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const LISTENER_POLL_MAX: Duration = Duration::from_millis(50);
 /// Cumulative wall-clock budget for writing all `RWVD` records of one picture
 /// so a slow/stalled peer cannot renew a fresh 15 s socket timeout per fragment.
 const VIDEO_PICTURE_SEND_BUDGET: Duration = Duration::from_secs(2);
+
+fn listener_poll_timeout_ms(now: Instant, next_tick: Instant) -> i32 {
+    let remaining = next_tick
+        .saturating_duration_since(now)
+        .min(LISTENER_POLL_MAX);
+    if remaining.is_zero() {
+        return 0;
+    }
+    (remaining.as_nanos().div_ceil(1_000_000) as i32).clamp(1, 50)
+}
 
 pub(super) type Stream = StreamOwned<ServerConnection, TcpStream>;
 
@@ -107,7 +124,16 @@ pub(super) fn prepare(
                             });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        butterpollo_win_graphics::timing::wait(Duration::from_millis(5))
+                        let wait_ms = listener_poll_timeout_ms(Instant::now(), next);
+                        if wait_ms > 0
+                            && butterpollo_win_io::net::wait_readable(
+                                socket.as_raw_socket(),
+                                wait_ms,
+                            )
+                            .is_err()
+                        {
+                            butterpollo_win_graphics::timing::wait(Duration::from_millis(50));
+                        }
                     }
                     Err(_) => butterpollo_win_graphics::timing::wait(Duration::from_millis(50)),
                 }
@@ -831,7 +857,72 @@ pub(super) fn supervised<
 pub(super) mod fixture;
 
 type Error = work_bind::Error;
-type StagedVideo = (Attachment, (u64, u64), Vec<Vec<u8>>);
+type StagedVideo = (Attachment, (u64, u64));
+
+/// Zero-copy staging holder for an active pooled [`video::PacketLease`].
+///
+/// Adopting a lease transfers packet ownership out of the coordinator delivery
+/// callback without copying packet bytes; clearing or dropping `PacketScratch`
+/// returns the buffers to the originating sender's bounded pool.
+#[derive(Default)]
+pub(super) struct PacketScratch {
+    lease: Option<video::PacketLease>,
+}
+
+impl PacketScratch {
+    fn adopt(&mut self, lease: video::PacketLease) {
+        self.lease = Some(lease);
+    }
+
+    pub(super) fn as_slice(&self) -> &[Vec<u8>] {
+        self.lease.as_deref().unwrap_or(&[])
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.lease = None;
+    }
+}
+
+/// Lock-free authorization gate for per-packet video delivery. Snapshots
+/// `auth_epoch` before the coordinator check in `stage_video_packets_unlocked`;
+/// in steady state avoids locking `engine.live` on every packet and falls back
+/// to the coordinator lock whenever `auth_epoch` advances or the controller's
+/// live grant watch retires.
+pub(super) struct VideoAuthGate<'a> {
+    auth_epoch: &'a AtomicU64,
+    verified_epoch: Cell<u64>,
+    grant_watch: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
+}
+
+impl<'a> VideoAuthGate<'a> {
+    pub(super) fn snapshot(
+        auth_epoch: &'a AtomicU64,
+        grant_watch: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
+    ) -> Self {
+        Self {
+            auth_epoch,
+            verified_epoch: Cell::new(auth_epoch.load(Ordering::Acquire)),
+            grant_watch,
+        }
+    }
+
+    pub(super) fn allow(&self, recheck_locked: impl FnOnce() -> bool) -> bool {
+        let current = self.auth_epoch.load(Ordering::Acquire);
+        if current == self.verified_epoch.get() && self.grant_watch.is_none_or(|watch| watch()) {
+            return true;
+        }
+        if recheck_locked() {
+            self.verified_epoch.set(current);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn should_clear_deferred_input(input_window: Option<(u64, u64)>, retired_key: (u64, u64)) -> bool {
+    input_window == Some(retired_key)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClipboardEvent {
@@ -924,13 +1015,22 @@ fn stage_video_packets_unlocked<D: ChildDesktop, S: WindowSource<Encoded = Acces
     live: &std::sync::Mutex<Live<D>>,
     sender: &mut video::Sender,
     ts: u32,
+    scratch: &mut PacketScratch,
 ) -> Result<Option<StagedVideo>, video::Error> {
+    // Release any previous lease outside the coordinator lock so this sender's
+    // bounded pool can immediately reuse its own outer and inner packet buffers.
+    scratch.clear();
     let mut staged = None;
-    let ready = feed.deliver_video_unlocked(live, sender, ts, |owner, track, packets| {
-        staged = Some((owner.clone(), track, packets.to_vec()));
+    let ready = feed.deliver_video_leased_unlocked(live, sender, ts, |owner, track, lease| {
+        scratch.adopt(lease);
+        staged = Some((owner.clone(), track));
         true
     })?;
-    Ok(ready.then_some(staged).flatten())
+    if !ready {
+        scratch.clear();
+        return Ok(None);
+    }
+    Ok(staged)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1052,10 +1152,15 @@ fn serve<
     let mut browser = None;
     let mut browser_feed = None;
     let mut browser_member = None;
+    let owner_grant = {
+        let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+        engine.watch_owner_grant(h, &live, &m)
+    };
     let result = serve_loop(
         engine,
         h,
         m.clone(),
+        owner_grant.as_deref(),
         socket,
         open,
         incoming,
@@ -1074,7 +1179,9 @@ fn serve<
     // Otherwise the first viewer poll would reap the dead connection
     // during feed revalidation and retire a still-shared surface.
     let surface_live = engine.live.lock().is_ok_and(|mut live| {
-        live.member_lost(&connection).is_ok() && live.publisher_surface_live(&m)
+        let ok = live.member_lost(&connection).is_ok() && live.publisher_surface_live(&m);
+        engine.bump_auth_epoch();
+        ok
     });
     let needs_browser = !stopping
         && surface_live
@@ -1095,13 +1202,23 @@ fn serve<
         && let Some(token) = claim.handoff()
     {
         let coordinator = engine.live.clone();
+        let auth_epoch = engine.auth_epoch.clone();
         let h = h.clone();
         let owner = m.clone();
         let thread_services = services.clone();
         let spawned = std::thread::Builder::new()
             .name("work-viewer-cont".into())
             .spawn(move || {
-                continue_viewers(coordinator, thread_services, h, owner, token, shared);
+                continue_viewers(
+                    coordinator,
+                    auth_epoch,
+                    owner_grant,
+                    thread_services,
+                    h,
+                    owner,
+                    token,
+                    shared,
+                );
             })
             .is_ok();
         if !spawned {
@@ -1339,21 +1456,70 @@ fn with_ready_feeds<S: WindowSource<Encoded = AccessUnit> + Send + 'static, R>(
     result
 }
 
-fn drain_workers<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
+fn drain_worker_slots_until<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
     workers: &mut Vec<FeedWorker<S>>,
-    out: &mut Vec<Feed<S>>,
-) {
+    deadline: Instant,
+) -> Vec<Option<Feed<S>>> {
     // Signal every idle/advancing worker up front so they unwind in parallel
-    // under one shared teardown deadline.
+    // under one shared teardown deadline while preserving slot indices.
     for worker in workers.iter_mut() {
         drop(worker.req_tx.take());
     }
-    let deadline = Instant::now() + WORKER_TEARDOWN_TIMEOUT;
-    out.extend(
-        workers
-            .drain(..)
-            .filter_map(|worker| worker.into_feed_until(deadline)),
-    );
+    workers
+        .drain(..)
+        .map(|worker| worker.into_feed_until(deadline))
+        .collect()
+}
+
+/// Reconcile drained worker slots with `ids` and per-viewer sender lists in
+/// lockstep. Any worker that missed teardown drops its own app ID and viewer
+/// sender slot while surviving feeds keep their exact ID and encrypted sender
+/// mapping. Returns `true` if any worker stalled or slot counts diverged.
+fn collect_drained_slots<T, V, O>(
+    slots: Vec<Option<T>>,
+    out: &mut Vec<T>,
+    ids: &mut Vec<u64>,
+    members: &mut [(V, Vec<O>)],
+) -> bool {
+    let old_ids = std::mem::take(ids);
+    let mut stalled = slots.len() != old_ids.len();
+    let mut keep_indices = Vec::with_capacity(slots.len());
+    for ((index, slot), id) in slots.into_iter().enumerate().zip(old_ids) {
+        match slot {
+            Some(feed) => {
+                out.push(feed);
+                ids.push(id);
+                keep_indices.push(index);
+            }
+            None => {
+                stalled = true;
+            }
+        }
+    }
+    if stalled {
+        for (_, outputs) in members.iter_mut() {
+            if outputs.is_empty() {
+                continue;
+            }
+            let mut indexed: Vec<Option<O>> = outputs.drain(..).map(Some).collect();
+            for &keep in &keep_indices {
+                if let Some(sender) = indexed.get_mut(keep).and_then(Option::take) {
+                    outputs.push(sender);
+                }
+            }
+        }
+    }
+    stalled
+}
+
+fn drain_workers<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
+    workers: &mut Vec<FeedWorker<S>>,
+    out: &mut Vec<Feed<S>>,
+    ids: &mut Vec<u64>,
+    members: &mut [(Viewer, Vec<video::Sender>)],
+) -> bool {
+    let slots = drain_worker_slots_until(workers, Instant::now() + WORKER_TEARDOWN_TIMEOUT);
+    collect_drained_slots(slots, out, ids, members)
 }
 
 fn retire_worker<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
@@ -1373,6 +1539,55 @@ fn retire_worker<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct WorkerTickBatch {
+    completed: Vec<usize>,
+    failed: Vec<usize>,
+}
+
+impl WorkerTickBatch {
+    fn collect<E>(
+        len: usize,
+        next_feed: usize,
+        must_sync_workers: bool,
+        mut poll_worker: impl FnMut(usize, bool) -> Option<Result<(bool, Duration), E>>,
+        mut on_elapsed: impl FnMut(usize, Duration),
+        mut on_error: impl FnMut(usize, E),
+    ) -> Self {
+        let mut batch = Self::default();
+        for offset in 0..len {
+            let i = (next_feed + offset) % len;
+            let Some(result) = poll_worker(i, must_sync_workers) else {
+                continue;
+            };
+            match result {
+                Ok((ready, elapsed)) => {
+                    on_elapsed(i, elapsed);
+                    if ready {
+                        batch.completed.push(i);
+                        if !must_sync_workers {
+                            break;
+                        }
+                    }
+                }
+                Err(error) => {
+                    on_error(i, error);
+                    batch.failed.push(i);
+                    if !must_sync_workers {
+                        break;
+                    }
+                }
+            }
+        }
+        batch
+    }
+}
+
+fn sort_retirement_indices(failed: &mut Vec<usize>) {
+    failed.sort_unstable_by(|a, b| b.cmp(a));
+    failed.dedup();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn serve_loop<
     D: ChildDesktop + Send + 'static,
@@ -1381,6 +1596,7 @@ fn serve_loop<
     engine: &Engine<D>,
     h: &Shared,
     m: Attachment,
+    owner_grant: Option<&(dyn Fn() -> bool + Send + Sync)>,
     socket: ServerTransport,
     open: impl Fn(
         &mut Live<D>,
@@ -1394,11 +1610,13 @@ fn serve_loop<
     browser_feed: &mut Option<usize>,
     browser_member: &mut Option<Attachment>,
 ) -> Result<(), Error> {
+    let m_pin = m.clone();
     let mut workers: Vec<FeedWorker<S>> = feeds.drain(..).map(FeedWorker::new).collect();
     let result = serve_loop_inner(
         engine,
         h,
         m,
+        owner_grant,
         socket,
         open,
         incoming,
@@ -1410,8 +1628,15 @@ fn serve_loop<
         browser_member,
     );
     // Unconditionally join all background feed workers and return every live
-    // feed before returning, including on error paths.
-    drain_workers(&mut workers, feeds);
+    // feed before returning, including on error paths. Any stalled worker's
+    // app ID and viewer sender slot are retired in lockstep so handoff cannot
+    // desync or panic.
+    if drain_workers(&mut workers, feeds, ids, &mut viewers.members) {
+        *browser = None;
+        *browser_feed = None;
+        *browser_member = None;
+        engine.resources.services.publisher_pinned(&m_pin, ids);
+    }
     result
 }
 
@@ -1423,6 +1648,7 @@ fn serve_loop_inner<
     engine: &Engine<D>,
     h: &Shared,
     m: Attachment,
+    owner_grant: Option<&(dyn Fn() -> bool + Send + Sync)>,
     socket: ServerTransport,
     open: impl Fn(
         &mut Live<D>,
@@ -1457,6 +1683,7 @@ fn serve_loop_inner<
     let start = viewers.started;
     let mut senders = Vec::<video::Sender>::new();
     let mut live_keys = Vec::<(u64, u64)>::new();
+    let mut video_scratch = PacketScratch::default();
     let mut deferred_input: VecDeque<(Route, Vec<u8>)> = VecDeque::new();
     let mut pending_input_bind = false;
     let mut transfer = None;
@@ -1653,7 +1880,12 @@ fn serve_loop_inner<
                         // Drop engine.live before joining background feed workers.
                         drop(live.take());
                         let mut feeds = Vec::with_capacity(workers.len());
-                        drain_workers(workers, &mut feeds);
+                        let stalled = drain_workers(workers, &mut feeds, ids, audience);
+                        if stalled {
+                            *browser = None;
+                            *browser_feed = None;
+                            *browser_member = None;
+                        }
                         let (_, apps) = engine.windows(&m).ok_or(Error::Denied)?;
                         let next = apps.iter().map(|app| app.id).collect::<Vec<_>>();
                         if next != *ids {
@@ -1675,13 +1907,32 @@ fn serve_loop_inner<
                                 });
                             }
                             drop(re_live);
-                            if !retained.is_empty() || !senders.is_empty() {
+                            let removed_any = !retained.is_empty();
+                            for mut retired in retained.into_values() {
+                                retired.retire();
+                            }
+                            if removed_any || !senders.is_empty() || stalled {
                                 // A viewer must explicitly subscribe to the new layout.
                                 audience.clear();
                                 *browser = None;
+                                *browser_feed = None;
                                 *browser_member = None;
                             }
                             *ids = next;
+                            if let Some(p) = engine
+                                .publisher
+                                .lock()
+                                .map_err(|_| Error::Unavailable)?
+                                .as_mut()
+                                && p.owner == m
+                            {
+                                p.apps.clone_from(&*ids);
+                            }
+                        } else if stalled {
+                            // A stalled worker was retired and the new layout already matches
+                            // the surviving feeds; drop viewers so they resubscribe cleanly
+                            // to the updated track indices and sync publisher state.
+                            audience.clear();
                             if let Some(p) = engine
                                 .publisher
                                 .lock()
@@ -1956,61 +2207,43 @@ fn serve_loop_inner<
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
         let must_sync_workers = pending_input_bind || deferred_input.len() >= MAX_DEFERRED_INPUT;
         let mut video_work = false;
-        let mut completed_index: Option<usize> = None;
-        let mut failed_index: Option<usize> = None;
         let len = workers.len().min(senders.len());
-        for offset in 0..len {
-            let i = (next_feed + offset) % len;
-            let polled = if must_sync_workers && workers[i].is_advancing() {
-                workers[i].finish_advance()
-            } else {
-                workers[i].poll_advance()
-            };
-            let Some(result) = polled else {
-                continue;
-            };
-            match result {
-                Ok((ready, elapsed)) => {
-                    if tracing::enabled!(tracing::Level::DEBUG)
-                        && elapsed >= Duration::from_millis(100)
-                    {
-                        tracing::debug!(feed = i, ?elapsed, "slow workstation video advance");
-                    }
-                    if ready {
-                        if completed_index.is_none() {
-                            completed_index = Some(i);
-                        }
-                        if !must_sync_workers {
-                            break;
-                        }
-                    }
+        let mut tick = WorkerTickBatch::collect(
+            len,
+            next_feed,
+            must_sync_workers,
+            |i, must_sync| {
+                if must_sync && workers[i].is_advancing() {
+                    workers[i].finish_advance()
+                } else {
+                    workers[i].poll_advance()
                 }
-                Err(error) => {
-                    let reason = match error {
-                        CoordinatorError::Provider(_) => "provider",
-                        CoordinatorError::CleanupFailed(_) => "cleanup",
-                        CoordinatorError::Isolation(_) => "isolation",
-                        CoordinatorError::Policy(_) => "policy",
-                        _ => "session",
-                    };
-                    tracing::debug!(
-                        feed = i,
-                        app_id = ids[i],
-                        reason,
-                        "workstation feed advance failed"
-                    );
-                    if failed_index.is_none() {
-                        failed_index = Some(i);
-                    }
-                    if !must_sync_workers {
-                        break;
-                    }
+            },
+            |i, elapsed| {
+                if tracing::enabled!(tracing::Level::DEBUG) && elapsed >= Duration::from_millis(100)
+                {
+                    tracing::debug!(feed = i, ?elapsed, "slow workstation video advance");
                 }
-            }
-        }
+            },
+            |i, error| {
+                let reason = match error {
+                    CoordinatorError::Provider(_) => "provider",
+                    CoordinatorError::CleanupFailed(_) => "cleanup",
+                    CoordinatorError::Isolation(_) => "isolation",
+                    CoordinatorError::Policy(_) => "policy",
+                    _ => "session",
+                };
+                tracing::debug!(
+                    feed = i,
+                    app_id = ids[i],
+                    reason,
+                    "workstation feed advance failed"
+                );
+            },
+        );
         if pending_input_bind
             && !workers.iter().any(FeedWorker::is_advancing)
-            && failed_index.is_none()
+            && tick.failed.is_empty()
             && !h.stop.load(Ordering::Acquire)
             && !h.restart.load(Ordering::Acquire)
             && !h.work_access.disconnect_pending()
@@ -2037,8 +2270,8 @@ fn serve_loop_inner<
             }
             pending_input_bind = false;
         }
-        if completed_index.is_none()
-            && failed_index.is_none()
+        if tick.completed.is_empty()
+            && tick.failed.is_empty()
             && !workers.iter().any(FeedWorker::is_advancing)
         {
             with_ready_feeds(workers, |ready_feeds| {
@@ -2047,7 +2280,13 @@ fn serve_loop_inner<
                 });
             });
         }
-        if let Some(i) = completed_index {
+        for i in tick.completed {
+            if h.stop.load(Ordering::Acquire)
+                || h.restart.load(Ordering::Acquire)
+                || h.work_access.disconnect_pending()
+            {
+                break;
+            }
             let services = &engine.resources.services;
             let browser_index = if m.role == Role::Control && !ids.is_empty() {
                 browser_track(ids, services.browser_video_app())
@@ -2099,18 +2338,21 @@ fn serve_loop_inner<
             let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
             let relay = ViewerRelay {
                 live: &engine.live,
+                auth_epoch: engine.auth_epoch.as_ref(),
+                owner_grant,
                 h,
                 services: services.as_ref(),
                 publisher: &m,
             };
             if let Some(feed) = workers[i].feed_mut()
-                && let Err(error) = relay.deliver(audience, feed, i, ts)
+                && let Err(error) = relay.deliver(audience, feed, i, ts, &mut video_scratch)
             {
                 if let Some(member) = member.as_mut() {
                     keys.stop(member.transport(), CancelReason::Disconnected)?;
                 }
                 return Err(error);
             }
+            let auth_gate = VideoAuthGate::snapshot(engine.auth_epoch.as_ref(), owner_grant);
             {
                 let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
                 if !live
@@ -2124,13 +2366,17 @@ fn serve_loop_inner<
                 }
             }
             let main_staged = match workers[i].feed_mut() {
-                Some(feed) => {
-                    stage_video_packets_unlocked(feed, &*engine.live, &mut senders[i], ts)
-                }
+                Some(feed) => stage_video_packets_unlocked(
+                    feed,
+                    &*engine.live,
+                    &mut senders[i],
+                    ts,
+                    &mut video_scratch,
+                ),
                 None => Ok(None),
             };
             match main_staged {
-                Ok(Some((owner, track, packets))) => {
+                Ok(Some((owner, track))) => {
                     let socket = if let Some(member) = member.as_mut() {
                         member.transport()
                     } else {
@@ -2144,21 +2390,25 @@ fn serve_loop_inner<
                         {
                             return false;
                         }
-                        engine
-                            .live
-                            .lock()
-                            .is_ok_and(|live| live.allows_video_packet(&m, track))
+                        auth_gate.allow(|| {
+                            engine
+                                .live
+                                .lock()
+                                .is_ok_and(|live| live.allows_video_packet(&m, track))
+                        })
                     };
-                    if let Err(error) = deliver_staged_video(
+                    let delivered = deliver_staged_video(
                         services.as_ref(),
                         still_authorized,
                         &m,
                         &owner,
                         track,
-                        &packets,
+                        video_scratch.as_slice(),
                         deadline,
                         |record, limit| socket.send_until(record, limit),
-                    ) {
+                    );
+                    video_scratch.clear();
+                    if let Err(error) = delivered {
                         if let Some(member) = member.as_mut() {
                             let _ = keys.stop(member.transport(), CancelReason::Disconnected);
                         }
@@ -2188,11 +2438,11 @@ fn serve_loop_inner<
                         }
                         return Err(Error::Denied);
                     }
-                    failed_index = Some(i);
+                    tick.failed.push(i);
                 }
             }
         }
-        if let Some(i) = failed_index {
+        if !tick.failed.is_empty() {
             // Only terminate mTLS on verified loss of session isolation or
             // attachment; a single-window capture error retires only that
             // track while keeping RWIP/RWCL and healthy sibling tracks up.
@@ -2210,9 +2460,21 @@ fn serve_loop_inner<
                 }
                 return Err(Error::Unavailable);
             }
-            deferred_input.clear();
-            retire_worker(workers, ids, audience, i);
-            senders.remove(i);
+            sort_retirement_indices(&mut tick.failed);
+            let mut last_retired = 0usize;
+            for i in tick.failed {
+                let retired_key = senders[i].window_key();
+                if should_clear_deferred_input(
+                    member.as_ref().and_then(|m| m.input_window()),
+                    retired_key,
+                ) {
+                    deferred_input.clear();
+                }
+                retire_worker(workers, ids, audience, i);
+                senders.remove(i);
+                last_retired = i;
+            }
+            engine.bump_auth_epoch();
             engine.resources.services.publisher_pinned(&m, ids);
             *browser = None;
             *browser_member = None;
@@ -2228,7 +2490,7 @@ fn serve_loop_inner<
             next_feed = if workers.is_empty() {
                 0
             } else {
-                i % workers.len()
+                last_retired % workers.len()
             };
             video_work = true;
         }
@@ -2923,5 +3185,322 @@ mod tests {
             sent, 1,
             "remaining packets must never reach an independently disconnected viewer"
         );
+    }
+
+    #[test]
+    fn deferred_input_clears_only_when_focused_window_retires() {
+        assert!(should_clear_deferred_input(Some((10, 2)), (10, 2)));
+        assert!(!should_clear_deferred_input(Some((10, 2)), (10, 3)));
+        assert!(!should_clear_deferred_input(Some((10, 2)), (20, 2)));
+        assert!(!should_clear_deferred_input(None, (10, 2)));
+    }
+
+    #[test]
+    fn listener_poll_timeout_bounds_wait_and_wakes_immediately_on_connect() {
+        let now = Instant::now();
+        assert_eq!(listener_poll_timeout_ms(now, now), 0);
+        assert_eq!(
+            listener_poll_timeout_ms(now, now + Duration::from_micros(200)),
+            1
+        );
+        assert_eq!(
+            listener_poll_timeout_ms(now, now + Duration::from_millis(12)),
+            12
+        );
+        assert_eq!(
+            listener_poll_timeout_ms(now, now + Duration::from_millis(50)),
+            50
+        );
+        assert_eq!(
+            listener_poll_timeout_ms(now, now + Duration::from_millis(250)),
+            50
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert!(
+            !butterpollo_win_io::net::wait_readable(listener.as_raw_socket(), 0).unwrap(),
+            "idle listener must not report readable before a client connects"
+        );
+        let _client = TcpStream::connect(addr).unwrap();
+        assert!(
+            butterpollo_win_io::net::wait_readable(listener.as_raw_socket(), 50).unwrap(),
+            "WSAPoll must wake immediately on incoming loopback connection"
+        );
+        let _ = listener.accept().unwrap();
+    }
+
+    #[test]
+    fn packet_scratch_adopts_leased_batches_without_copying() {
+        let mut scratch = PacketScratch::default();
+        assert!(scratch.as_slice().is_empty());
+
+        let frame1 = vec![vec![1u8; 1200], vec![2u8; 1300], vec![3u8; 1400]];
+        let outer_ptr1 = frame1.as_ptr();
+        let inner_ptrs1: Vec<(*const u8, usize)> =
+            frame1.iter().map(|p| (p.as_ptr(), p.capacity())).collect();
+        scratch.adopt(video::PacketLease::from(frame1));
+        assert_eq!(scratch.as_slice().len(), 3);
+        assert_eq!(scratch.as_slice().as_ptr(), outer_ptr1);
+        for (slot, expected_ptr) in scratch.as_slice().iter().zip(&inner_ptrs1) {
+            assert_eq!((slot.as_ptr(), slot.capacity()), *expected_ptr);
+        }
+
+        // Adopting a new lease replaces the previous one without copying either frame.
+        let frame2 = vec![vec![9u8; 800], vec![8u8; 900]];
+        let outer_ptr2 = frame2.as_ptr();
+        let inner_ptrs2: Vec<(*const u8, usize)> =
+            frame2.iter().map(|p| (p.as_ptr(), p.capacity())).collect();
+        scratch.adopt(video::PacketLease::from(frame2));
+        assert_eq!(scratch.as_slice().len(), 2);
+        assert_eq!(scratch.as_slice().as_ptr(), outer_ptr2);
+        for (slot, expected_ptr) in scratch.as_slice().iter().zip(&inner_ptrs2) {
+            assert_eq!((slot.as_ptr(), slot.capacity()), *expected_ptr);
+        }
+
+        scratch.clear();
+        assert!(scratch.as_slice().is_empty());
+    }
+
+    #[test]
+    fn video_auth_gate_is_lock_free_in_steady_state_and_rechecks_on_epoch_or_grant_change() {
+        let epoch = AtomicU64::new(5);
+        let grant_live = AtomicBool::new(true);
+        let watch = || grant_live.load(Ordering::Acquire);
+        let gate = VideoAuthGate::snapshot(&epoch, Some(&watch));
+        let lock_calls = std::sync::atomic::AtomicUsize::new(0);
+
+        // Steady state: never invokes the locked recheck closure.
+        for _ in 0..8 {
+            assert!(gate.allow(|| {
+                lock_calls.fetch_add(1, Ordering::AcqRel);
+                true
+            }));
+        }
+        assert_eq!(lock_calls.load(Ordering::Acquire), 0);
+
+        // Unrelated epoch bump triggers one locked recheck, then returns to lock-free steady state.
+        epoch.fetch_add(1, Ordering::AcqRel);
+        assert!(gate.allow(|| {
+            lock_calls.fetch_add(1, Ordering::AcqRel);
+            true
+        }));
+        assert_eq!(lock_calls.load(Ordering::Acquire), 1);
+        assert!(gate.allow(|| {
+            lock_calls.fetch_add(1, Ordering::AcqRel);
+            true
+        }));
+        assert_eq!(lock_calls.load(Ordering::Acquire), 1);
+
+        // Revocation epoch bump immediately rejects via locked recheck.
+        epoch.fetch_add(1, Ordering::AcqRel);
+        assert!(!gate.allow(|| {
+            lock_calls.fetch_add(1, Ordering::AcqRel);
+            false
+        }));
+        assert_eq!(lock_calls.load(Ordering::Acquire), 2);
+
+        // Controller grant watch retiring triggers locked recheck even before an epoch bump.
+        let gate2 = VideoAuthGate::snapshot(&epoch, Some(&watch));
+        grant_live.store(false, Ordering::Release);
+        assert!(!gate2.allow(|| {
+            lock_calls.fetch_add(1, Ordering::AcqRel);
+            false
+        }));
+        assert_eq!(lock_calls.load(Ordering::Acquire), 3);
+    }
+
+    #[test]
+    fn must_sync_workers_delivers_all_ready_feeds_and_retires_failures_descending() {
+        // Simulate 4 active app feeds where feeds 1 & 3 BOTH produce encoded frames
+        // and feeds 0 & 2 BOTH fail on a `must_sync_workers == true` tick starting
+        // from `next_feed = 1`.
+        let mut ready_frames: Vec<Option<u64>> = vec![None, Some(101), None, Some(303)];
+        let outcomes: [Option<Result<(bool, Duration), &'static str>>; 4] = [
+            Some(Err("capture-0")),
+            Some(Ok((true, Duration::from_millis(2)))),
+            Some(Err("capture-2")),
+            Some(Ok((true, Duration::from_millis(3)))),
+        ];
+        let mut polled = Vec::new();
+        let mut tick = WorkerTickBatch::collect(
+            outcomes.len(),
+            1,
+            true,
+            |i, must_sync| {
+                assert!(must_sync);
+                polled.push(i);
+                outcomes[i]
+            },
+            |_, _| {},
+            |_, _| {},
+        );
+        assert_eq!(polled, vec![1, 2, 3, 0]);
+        assert_eq!(
+            tick.completed,
+            vec![1, 3],
+            "every ready feed under must_sync_workers must be collected for delivery"
+        );
+        assert_eq!(tick.failed, vec![2, 0]);
+
+        // Deliver every collected ready feed before any subsequent start_advance clears `ready`.
+        let mut delivered = Vec::new();
+        for i in tick.completed {
+            delivered.push((i, ready_frames[i].take().expect("ready frame present")));
+        }
+        assert_eq!(delivered, vec![(1, 101), (3, 303)]);
+        assert!(
+            ready_frames.iter().all(Option::is_none),
+            "no encoded frame may be left undelivered and overwritten on next start_advance"
+        );
+
+        // Include a duplicate index (e.g., if staging also failed) and verify descending retirement
+        // removes exact failed tracks without shifting lower indices.
+        tick.failed.push(0);
+        sort_retirement_indices(&mut tick.failed);
+        assert_eq!(tick.failed, vec![2, 0]);
+
+        let mut app_ids = vec![10u64, 20, 30, 40];
+        let mut viewer_senders = vec![100u64, 200, 300, 400];
+        for i in tick.failed {
+            app_ids.remove(i);
+            viewer_senders.remove(i);
+        }
+        assert_eq!(app_ids, vec![20, 40]);
+        assert_eq!(viewer_senders, vec![200, 400]);
+
+        // Under `must_sync_workers == false`, single-feed pacing stops after the first ready feed.
+        let mut non_sync_polled = Vec::new();
+        let non_sync = WorkerTickBatch::collect(
+            outcomes.len(),
+            1,
+            false,
+            |i, must_sync| {
+                assert!(!must_sync);
+                non_sync_polled.push(i);
+                outcomes[i]
+            },
+            |_, _| {},
+            |_, _| {},
+        );
+        assert_eq!(non_sync_polled, vec![1]);
+        assert_eq!(non_sync.completed, vec![1]);
+        assert!(non_sync.failed.is_empty());
+    }
+
+    #[test]
+    fn stalled_worker_teardown_retires_stalled_slot_and_preserves_surviving_app_and_viewer_mapping()
+    {
+        // Two active apps [A=101, B=202]: worker A stalls on teardown (returns None),
+        // worker B returns its feed cleanly.
+        let mut feeds = Vec::new();
+        let mut ids = vec![101u64, 202];
+        let mut members = vec![
+            ("viewer-subscribed", vec!["sender_A", "sender_B"]),
+            ("viewer-pending", Vec::new()),
+        ];
+        let stalled = collect_drained_slots(
+            vec![None, Some("feed_B")],
+            &mut feeds,
+            &mut ids,
+            &mut members,
+        );
+        assert!(stalled);
+        assert_eq!(feeds, vec!["feed_B"]);
+        assert_eq!(ids, vec![202]);
+        assert_eq!(
+            members[0].1,
+            vec!["sender_B"],
+            "surviving feed B must keep its exact encrypted viewer sender"
+        );
+        assert!(members[1].1.is_empty());
+
+        // Layout reconfiguration for [A=101, B=202] must keep feed_B bound strictly to
+        // app 202 and reopen app 101 rather than zipping feed_B onto app 101.
+        let mut retained = std::mem::take(&mut ids)
+            .into_iter()
+            .zip(std::mem::take(&mut feeds))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut reconfigured = Vec::new();
+        for app_id in [101u64, 202] {
+            reconfigured.push(retained.remove(&app_id).unwrap_or(if app_id == 101 {
+                "feed_A_new"
+            } else {
+                "bad"
+            }));
+        }
+        assert!(retained.is_empty());
+        assert_eq!(reconfigured, vec!["feed_A_new", "feed_B"]);
+
+        // Three apps [A, B, C] where A and C both stall: only B survives with exact mapping.
+        let mut feeds = Vec::new();
+        let mut ids = vec![10u64, 20, 30];
+        let mut members = vec![("v1", vec!["s10", "s20", "s30"])];
+        assert!(collect_drained_slots(
+            vec![None, Some("feed_20"), None],
+            &mut feeds,
+            &mut ids,
+            &mut members,
+        ));
+        assert_eq!(feeds, vec!["feed_20"]);
+        assert_eq!(ids, vec![20]);
+        assert_eq!(members[0].1, vec!["s20"]);
+
+        // Sole worker stalling empties feeds, ids, and viewer senders cleanly.
+        let mut feeds: Vec<&str> = Vec::new();
+        let mut ids = vec![10u64];
+        let mut members = vec![("v1", vec!["s10"])];
+        assert!(collect_drained_slots(
+            vec![None],
+            &mut feeds,
+            &mut ids,
+            &mut members,
+        ));
+        assert!(feeds.is_empty());
+        assert!(ids.is_empty());
+        assert!(members[0].1.is_empty());
+
+        // Healthy teardown leaves all feeds, ids, and viewer senders untouched.
+        let mut feeds = Vec::new();
+        let mut ids = vec![101u64, 202];
+        let mut members = vec![("v1", vec!["sender_A", "sender_B"])];
+        assert!(!collect_drained_slots(
+            vec![Some("feed_A"), Some("feed_B")],
+            &mut feeds,
+            &mut ids,
+            &mut members,
+        ));
+        assert_eq!(feeds, vec!["feed_A", "feed_B"]);
+        assert_eq!(ids, vec![101, 202]);
+        assert_eq!(members[0].1, vec!["sender_A", "sender_B"]);
+
+        // Surplus worker slot (2 healthy slots, 1 ID) must report stalled and trim extra sender.
+        let mut feeds = Vec::new();
+        let mut ids = vec![101u64];
+        let mut members = vec![("v1", vec!["sender_A", "sender_B"])];
+        assert!(collect_drained_slots(
+            vec![Some("feed_A"), Some("feed_B")],
+            &mut feeds,
+            &mut ids,
+            &mut members,
+        ));
+        assert_eq!(feeds, vec!["feed_A"]);
+        assert_eq!(ids, vec![101]);
+        assert_eq!(members[0].1, vec!["sender_A"]);
+
+        // Surplus ID (1 healthy slot, 2 IDs) must report stalled and trim extra sender.
+        let mut feeds = Vec::new();
+        let mut ids = vec![101u64, 202];
+        let mut members = vec![("v1", vec!["sender_A", "sender_B"])];
+        assert!(collect_drained_slots(
+            vec![Some("feed_A")],
+            &mut feeds,
+            &mut ids,
+            &mut members,
+        ));
+        assert_eq!(feeds, vec!["feed_A"]);
+        assert_eq!(ids, vec![101]);
+        assert_eq!(members[0].1, vec!["sender_A"]);
     }
 }

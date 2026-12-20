@@ -316,7 +316,7 @@
         {@const open = editing === client.uuid}
         <li class:open>
           <div class="device">
-            <span class="avatar" aria-hidden="true">{initial(client.name)}</span>
+            <span class="avatar" class:connected={client.enabled && client.connected} aria-hidden="true">{initial(client.name)}</span>
             <div class="identity">
               <div class="title">
                 <span class="name">{client.name}</span>
@@ -454,8 +454,8 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     border-radius: var(--radius);
     background: var(--sunken);
     border: 1px solid var(--line);
@@ -463,6 +463,15 @@
     font-family: var(--font-display);
     font-size: var(--text-md);
     font-weight: var(--weight-bold);
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+  .avatar.connected {
+    background: var(--ok-soft);
+    border-color: var(--ok-line);
+    color: var(--ok);
   }
   .open .avatar { background: var(--panel); }
   .network-memory {
@@ -503,20 +512,22 @@
   }
   .device {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
     flex-wrap: wrap;
     padding: var(--space-4) var(--space-5);
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
-  .device { transition: background-color var(--duration-fast); }
-  .device:focus-within, .open .device {
+  .device:hover,
+  .device:focus-within,
+  .open .device {
     background: var(--sunken);
   }
   .identity {
     display: grid;
-    gap: 2px;
-    flex: 1 1 220px;
+    gap: var(--space-1);
+    flex: 1 1 260px;
     min-width: 0;
   }
   .title {
@@ -531,22 +542,33 @@
     overflow-wrap: anywhere;
   }
   .meta {
-    display: flex;
-    gap: 0 var(--space-4);
-    flex-wrap: wrap;
+    display: grid;
+    gap: var(--space-1);
     font-size: var(--text-sm);
-    align-items: baseline;
   }
   .access-details summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    padding-block: 0;
     cursor: pointer;
+    color: var(--accent-text);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+  }
+  .access-details span {
+    display: block;
     color: var(--ink-2);
-    font-weight: var(--weight-medium);
+    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
+    padding-bottom: var(--space-1);
   }
   .actions {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     margin-left: auto;
+    align-self: center;
   }
   @media (max-width: 520px) {
     .work-link { padding-inline: var(--space-4); }

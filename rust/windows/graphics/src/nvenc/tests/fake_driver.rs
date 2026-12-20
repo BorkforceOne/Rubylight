@@ -301,10 +301,18 @@ unsafe extern "C" fn map(
 }
 unsafe extern "C" fn unmap(_: *mut c_void, resource: NV_ENC_INPUT_PTR) -> NVENCSTATUS {
     state(|d| {
-        assert!(d.mapped.remove(&(resource as usize)));
+        assert!(d.mapped.contains(&(resource as usize)));
         d.calls.push("unmap input");
-    });
-    SUCCESS
+        if d.reject_unmap {
+            if d.reject_unmap_skip > 0 {
+                d.reject_unmap_skip -= 1;
+            } else {
+                return _NVENCSTATUS_NV_ENC_ERR_GENERIC;
+            }
+        }
+        assert!(d.mapped.remove(&(resource as usize)));
+        SUCCESS
+    })
 }
 unsafe extern "C" fn output(
     raw: *mut c_void,

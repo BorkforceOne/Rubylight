@@ -5,22 +5,29 @@
   let {
     agent = null,
     disabled = false,
+    allowEmergency = false,
     busyAction = '',
     onpauseagent,
     ontakeoveragent,
     onapproveagent,
     ondenyagent,
+    onresetagent,
   }: {
     agent?: WorkstationAgentState | null;
     disabled?: boolean;
+    /** Keeps emergency Deny / Pause / Take over enabled even while page state is stale. */
+    allowEmergency?: boolean;
     busyAction?: string;
     onpauseagent?: () => Promise<void> | void;
     ontakeoveragent?: () => Promise<void> | void;
     onapproveagent?: () => Promise<void> | void;
     ondenyagent?: () => Promise<void> | void;
+    onresetagent?: () => Promise<void> | void;
   } = $props();
 
   const locked = $derived(disabled || busyAction !== '');
+  const emergencyLocked = $derived(allowEmergency ? busyAction !== '' : locked);
+  const takeoverLocked = $derived(allowEmergency ? busyAction === 'take_over_agent' : locked);
   const visibleAgent = $derived(
     agent && (agent.active || agent.paused || agent.awaiting_approval || agent.killed)
       ? agent
@@ -80,11 +87,23 @@
             <Button
               size="sm"
               variant="danger"
-              disabled={locked}
+              disabled={emergencyLocked}
               busy={busyAction === 'deny_agent'}
               onclick={() => void ondenyagent()}
             >
               Deny
+            </Button>
+          {/if}
+        {:else if visibleAgent.killed}
+          {#if onresetagent}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={locked}
+              busy={busyAction === 'reset_agent'}
+              onclick={() => void onresetagent()}
+            >
+              Reset
             </Button>
           {/if}
         {:else}
@@ -92,18 +111,18 @@
             <Button
               size="sm"
               variant="secondary"
-              disabled={locked}
+              disabled={emergencyLocked}
               busy={busyAction === 'pause_agent'}
               onclick={() => void onpauseagent()}
             >
               Pause agent
             </Button>
           {/if}
-          {#if !visibleAgent.killed && ontakeoveragent}
+          {#if ontakeoveragent}
             <Button
               size="sm"
               variant="primary"
-              disabled={locked}
+              disabled={takeoverLocked}
               busy={busyAction === 'take_over_agent'}
               onclick={() => void ontakeoveragent()}
             >

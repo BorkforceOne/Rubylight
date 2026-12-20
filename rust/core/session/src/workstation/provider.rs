@@ -2008,14 +2008,13 @@ impl<P: WorkstationProvider> Coordinator<P> {
     pub fn recheck_isolation(&mut self) -> Result<(), CoordinatorError> {
         self.ensure_clean()?;
         self.reap_connections()?;
-        let session = self
-            .provider_session
-            .clone()
-            .ok_or(CoordinatorError::NotOwned)?;
+        let Some(session) = self.provider_session.as_ref() else {
+            return Err(CoordinatorError::NotOwned);
+        };
         if self.policy.is_none() {
             return Err(CoordinatorError::Policy(Refusal::NotActive));
         }
-        let evidence = match self.provider.observe(&session) {
+        let evidence = match self.provider.observe(session) {
             Ok(evidence) => evidence,
             Err(error) => {
                 self.block_current()?;

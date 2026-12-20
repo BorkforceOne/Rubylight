@@ -100,6 +100,8 @@ fn restore_keeps_journal_when_windows_ignores_set_default_for_unplugged_device()
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 
@@ -183,6 +185,8 @@ fn restore_does_not_call_set_default_for_an_absent_target() -> Result<()> {
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
     let backend = FakeRestoreBackend {
@@ -254,6 +258,8 @@ fn restore_attempts_targets_when_enumeration_came_back_empty() -> Result<()> {
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
     let backend = FakeRestoreBackend {
@@ -315,6 +321,8 @@ fn restore_clears_journal_without_hijacking_when_user_manually_picks_another_spe
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 
@@ -484,9 +492,13 @@ fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> R
             id: "{vb-cable}".into(),
             before: stereo_48k.clone(),
             applied: stereo_48k.clone(),
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 
@@ -585,9 +597,13 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
             id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: std::array::from_fn(|_| Some("{usb-mic}".into())),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 
@@ -658,9 +674,13 @@ fn restore_retains_mix_format_on_host_owned_virtual_sink_to_avoid_teardown_stall
             id: "{steam}".into(),
             before: stereo_44k,
             applied: surround_48k.clone(),
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 
@@ -728,9 +748,13 @@ fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() 
             id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 
@@ -787,9 +811,13 @@ fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() 
             id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &headless_journal)?;
     *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{vb-cable}".into()));
@@ -814,9 +842,13 @@ fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() 
             id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: Default::default(),
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &partial_journal)?;
     *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{vb-cable}".into()));
@@ -846,9 +878,13 @@ fn clear_pending_capture_before_preserves_playback_and_format_journal() -> Resul
             id: "{virtual}".into(),
             before: vec![1, 2],
             applied: vec![3, 4],
+            speakers_before: None,
+            speaker_rollback_pending: false,
         }),
         capture_before: [Some("{mic}".into()), Some("{mic}".into()), None],
         reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
     clear_pending_capture_before(dir.path())?;
@@ -925,6 +961,8 @@ fn restore_redisables_temporarily_reenabled_virtual_sink_after_defaults_leave_it
         format: None,
         capture_before: Default::default(),
         reenabled_endpoint: Some("{steam}".into()),
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     save(dir.path(), &journal)?;
 

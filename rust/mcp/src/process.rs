@@ -33,6 +33,26 @@ pub const ISOLATED_PORT_MIN: u16 = 48_518;
 /// Highest isolated loopback test port allowed in a [`RunManifest`].
 pub const ISOLATED_PORT_MAX: u16 = 48_599;
 
+/// Canonical Rubylight host port offsets relative to `--port` (`http`),
+/// matching `butterpollo_config::config::Ports::from_base` exactly.
+pub const HOST_PORT_OFFSETS: &[(&str, i32)] = &[
+    ("https", -5),
+    ("http", 0),
+    ("web", 1),
+    ("guest", 2),
+    ("video", 9),
+    ("control", 10),
+    ("audio", 11),
+    ("mic", 13),
+    ("rtsp", 21),
+];
+
+fn host_port_offset(name: &str) -> Option<i32> {
+    HOST_PORT_OFFSETS
+        .iter()
+        .find_map(|&(key, offset)| (key == name).then_some(offset))
+}
+
 /// OS-verified process identity combining full executable path and creation time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessIdentity {
@@ -115,6 +135,21 @@ impl RunManifest {
                 profile_dir.display()
             ));
         }
+        self.validate_ports()?;
+        Ok(())
+    }
+
+    /// Validates that `self.ports` is non-empty, stays strictly inside
+    /// `ISOLATED_PORT_MIN..=ISOLATED_PORT_MAX` off all installed default ports,
+    /// and that any declared Rubylight host service ports match the exact
+    /// `Ports::from_base` offsets (`https = base - 5`, `http = base`,
+    /// `web = base + 1`, `guest = base + 2`, `video = base + 9`,
+    /// `control = base + 10`, `audio = base + 11`, `mic = base + 13`,
+    /// `rtsp = base + 21`).
+    ///
+    /// Returns the inferred host base port (`--port`) when any known host
+    /// service port is declared.
+    pub fn validate_ports(&self) -> Result<Option<u16>, String> {
         if self.ports.is_empty() {
             return Err(format!(
                 "manifest \"ports\" must be non-empty with ports in {ISOLATED_PORT_MIN}..={ISOLATED_PORT_MAX}"
@@ -135,7 +170,56 @@ impl RunManifest {
                 ));
             }
         }
-        Ok(())
+
+        let inferred_base: Option<i32> = if let Some(&http_port) = self.ports.get("http") {
+            Some(i32::from(http_port))
+        } else {
+            self.ports.iter().find_map(|(name, &port)| {
+                host_port_offset(name).map(|offset| i32::from(port) - offset)
+            })
+        };
+
+        if let Some(base) = inferred_base {
+            for &(svc, offset) in HOST_PORT_OFFSETS {
+                let derived = base + offset;
+                let Ok(derived_u16) = u16::try_from(derived) else {
+                    return Err(format!(
+                        "manifest host base port {base} derives out-of-range '{svc}' port {derived}"
+                    ));
+                };
+                if is_installed_default_port(derived_u16) {
+                    return Err(format!(
+                        "manifest host base port {base} derives '{svc}'={derived_u16} which collides with installed Rubylight default service port"
+                    ));
+                }
+                if !(ISOLATED_PORT_MIN..=ISOLATED_PORT_MAX).contains(&derived_u16) {
+                    return Err(format!(
+                        "manifest host base port {base} derives '{svc}'={derived_u16} outside the isolated port range {ISOLATED_PORT_MIN}..={ISOLATED_PORT_MAX}"
+                    ));
+                }
+                if let Some(&actual) = self.ports.get(svc)
+                    && actual != derived_u16
+                {
+                    return Err(format!(
+                        "manifest port '{svc}'={actual} is inconsistent with host base port {base} (expected {derived_u16} = base {offset:+})"
+                    ));
+                }
+            }
+            return Ok(Some(base as u16));
+        }
+
+        Ok(None)
+    }
+
+    /// Returns the validated isolated host `--port` base port declared by this
+    /// manifest, failing closed if no host service port is declared or offsets
+    /// are inconsistent.
+    pub fn host_base_port(&self) -> Result<u16, String> {
+        self.validate_ports()?.ok_or_else(|| {
+            format!(
+                "manifest \"ports\" must declare an isolated host 'http' base port (deriving {ISOLATED_PORT_MIN}..={ISOLATED_PORT_MAX})"
+            )
+        })
     }
 
     /// Loads and validates a JSON run manifest from disk.
@@ -479,7 +563,40 @@ impl ProcessManager {
             ManagedProcess::Butterpollo => {
                 if args.is_empty() {
                     return Err(format!(
-                        "refusing to launch or restart {} bare: manifest '{field_name}' is empty; explicit isolated launch_args with --config-dir and --mcp-pipe/--mcp-socket matching the manifest are required (or use tools/mcp_e2e.py)",
+                        "refusing to launch or restart {} bare: manifest '{field_name}' is empty; explicit isolated launch_args with --config-dir, --port, and --mcp-pipe/--mcp-socket matching the manifest are required (or use tools/mcp_e2e.py)",
+                        target.executable()
+                    ));
+                }
+
+                let expected_port = manifest.host_base_port().map_err(|err| {
+                    format!(
+                        "refusing to launch or restart {}: {err}",
+                        target.executable()
+                    )
+                })?;
+
+                let arg_port_raw = extract_unique_cli_flag_value(args, &["--port"])
+                    .map_err(|err| {
+                        format!(
+                            "refusing to launch or restart {}: manifest '{field_name}' has invalid --port: {err}",
+                            target.executable()
+                        )
+                    })?
+                    .ok_or_else(|| {
+                        format!(
+                            "refusing to launch or restart {}: manifest '{field_name}' must pass --port {expected_port} matching the manifest's isolated HTTP/base port (or use tools/mcp_e2e.py)",
+                            target.executable()
+                        )
+                    })?;
+                let arg_port: u16 = arg_port_raw.trim().parse().map_err(|_| {
+                    format!(
+                        "refusing to launch or restart {}: launch_args --port '{arg_port_raw}' is not a valid port number (expected {expected_port})",
+                        target.executable()
+                    )
+                })?;
+                if is_installed_default_port(arg_port) || arg_port != expected_port {
+                    return Err(format!(
+                        "refusing to launch or restart {}: launch_args --port {arg_port} does not match isolated manifest host base port {expected_port}",
                         target.executable()
                     ));
                 }
@@ -631,14 +748,17 @@ impl ProcessManager {
     fn partition_pids(&self, target: ManagedProcess) -> (Vec<u32>, Vec<u32>) {
         let mut candidates = find_pids(target);
         if let Ok(mut guard) = self.owned.lock() {
-            for (&pid, entry) in guard.iter_mut() {
-                if let Some(child) = entry.child.as_mut() {
-                    let _ = child.try_wait();
+            guard.retain(|&pid, entry| {
+                if let Some(child) = entry.child.as_mut()
+                    && matches!(child.try_wait(), Ok(Some(_)))
+                {
+                    return false;
                 }
                 if entry.target == target && is_pid_alive(pid) && !candidates.contains(&pid) {
                     candidates.push(pid);
                 }
-            }
+                true
+            });
         }
         if let Some(manifest) = &self.manifest
             && let Some(mpid) = manifest.pid_for(target)
@@ -744,51 +864,59 @@ impl ProcessManager {
             }
             ProcessAction::Stop => self.stop_owned(target, false, action).await,
             ProcessAction::ForceKill => self.stop_owned(target, true, action).await,
-            ProcessAction::Restart => {
-                // Validate isolated launch config BEFORE stopping anything so bare/invalid
-                // manifests fail closed without disrupting any running process.
-                let (exe_path, launch_args, profile_dir) = self.validate_isolated_launch(target)?;
-                let (owned_pids, unowned_pids) = self.partition_pids(target);
-                if owned_pids.is_empty() && !unowned_pids.is_empty() {
-                    return Err(self.refusal_reason(target, &unowned_pids));
-                }
-                if !owned_pids.is_empty() {
-                    signal_pids(&owned_pids, false)?;
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    self.reap_owned(&owned_pids);
-                    let still_alive: Vec<u32> = owned_pids
-                        .iter()
-                        .copied()
-                        .filter(|&pid| is_pid_alive(pid) && self.is_verified_owned(target, pid))
-                        .collect();
-                    if !still_alive.is_empty() {
-                        signal_pids(&still_alive, true)?;
-                        tokio::time::sleep(Duration::from_millis(150)).await;
-                        self.reap_owned(&still_alive);
-                    }
-                    for pid in &owned_pids {
-                        self.unregister_owned(*pid);
-                    }
-                }
-                let run_id = self.manifest.as_ref().and_then(|m| m.run_id.as_deref());
-                let (child, resolved_exe) =
-                    launch_process(&exe_path, &launch_args, &profile_dir, run_id, target)?;
-                let pid = self.register_owned_child(target, child, resolved_exe.clone());
-                let mut pids = vec![pid];
-                pids.extend_from_slice(&unowned_pids);
-                pids.sort_unstable();
-                Ok(ProcessResult {
-                    process: target,
-                    action,
-                    running: true,
-                    owned: true,
-                    pids,
-                    owned_pids: vec![pid],
-                    unowned_pids,
-                    detail: format!("restarted owned {} (pid {pid})", resolved_exe.display()),
-                })
-            }
+            ProcessAction::Restart => self.restart_owned(target, signal_pids).await,
         }
+    }
+
+    async fn restart_owned<FSignal>(
+        &self,
+        target: ManagedProcess,
+        signal: FSignal,
+    ) -> Result<ProcessResult, String>
+    where
+        FSignal: FnMut(&[u32], bool) -> Result<(), String>,
+    {
+        // Validate isolated launch config BEFORE stopping anything so bare/invalid
+        // manifests fail closed without disrupting any running process.
+        let (exe_path, launch_args, profile_dir) = self.validate_isolated_launch(target)?;
+        let (owned_pids, unowned_pids) = self.partition_pids(target);
+        if owned_pids.is_empty() && !unowned_pids.is_empty() {
+            return Err(self.refusal_reason(target, &unowned_pids));
+        }
+        if !owned_pids.is_empty() {
+            let stop_res = restart_stop_sequence(
+                &owned_pids,
+                signal,
+                |pids| self.reap_owned(pids),
+                |pid| is_pid_alive(pid) && self.is_verified_owned(target, pid),
+                Duration::from_millis(300),
+                Duration::from_millis(150),
+            )
+            .await;
+            for &pid in &owned_pids {
+                if !(is_pid_alive(pid) && self.is_verified_owned(target, pid)) {
+                    self.unregister_owned(pid);
+                }
+            }
+            stop_res?;
+        }
+        let run_id = self.manifest.as_ref().and_then(|m| m.run_id.as_deref());
+        let (child, resolved_exe) =
+            launch_process(&exe_path, &launch_args, &profile_dir, run_id, target)?;
+        let pid = self.register_owned_child(target, child, resolved_exe.clone());
+        let mut pids = vec![pid];
+        pids.extend_from_slice(&unowned_pids);
+        pids.sort_unstable();
+        Ok(ProcessResult {
+            process: target,
+            action: ProcessAction::Restart,
+            running: true,
+            owned: true,
+            pids,
+            owned_pids: vec![pid],
+            unowned_pids,
+            detail: format!("restarted owned {} (pid {pid})", resolved_exe.display()),
+        })
     }
 
     async fn stop_owned(
@@ -831,7 +959,7 @@ impl ProcessManager {
         let remaining_owned: Vec<u32> = verified
             .iter()
             .copied()
-            .filter(|&pid| is_pid_alive(pid))
+            .filter(|&pid| is_pid_alive(pid) && self.is_verified_owned(target, pid))
             .collect();
         for &pid in &verified {
             if !remaining_owned.contains(&pid) {
@@ -898,18 +1026,24 @@ fn launch_process(
 }
 
 fn has_cli_flag(args: &[String], names: &[&str]) -> bool {
-    args.iter().any(|arg| {
-        names.iter().any(|&flag| {
+    for arg in args {
+        if arg == "--" {
+            break;
+        }
+        if names.iter().any(|&flag| {
             arg == flag
                 || arg
                     .strip_prefix(flag)
                     .is_some_and(|rest| rest.starts_with('='))
-        })
-    })
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_installed_default_port(port: u16) -> bool {
-    (47_984..=47_990).contains(&port) || matches!(port, 47_998 | 47_999 | 48_000 | 48_002 | 48_010)
+    (47_984..=47_991).contains(&port) || matches!(port, 47_998 | 47_999 | 48_000 | 48_002 | 48_010)
 }
 
 fn extract_unique_cli_flag_value<'a>(
@@ -919,6 +1053,9 @@ fn extract_unique_cli_flag_value<'a>(
     let mut found: Option<&'a str> = None;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
         for &flag in names {
             if arg == flag {
                 let val = iter
@@ -1086,27 +1223,22 @@ fn is_full_abs_path(path: &Path, windows_semantics: bool) -> bool {
 }
 
 fn isolated_paths_equivalent(a: &Path, b: &Path, windows_semantics: bool) -> bool {
-    let a_canon = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
-    let b_canon = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    let a_canon = resolve_filesystem_path(a);
+    let b_canon = resolve_filesystem_path(b);
+    let a_norm = lexical_normalize_forward(&a_canon.to_string_lossy());
+    let b_norm = lexical_normalize_forward(&b_canon.to_string_lossy());
     if windows_semantics {
         if let (Some(na), Some(nb)) = (
-            normalize_windows_abs_path(&a_canon),
-            normalize_windows_abs_path(&b_canon),
+            normalize_windows_abs_path(Path::new(&a_norm)),
+            normalize_windows_abs_path(Path::new(&b_norm)),
         ) {
             return na == nb;
         }
-        return a_canon
-            .to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .eq_ignore_ascii_case(
-                b_canon
-                    .to_string_lossy()
-                    .replace('/', "\\")
-                    .trim_end_matches('\\'),
-            );
+        return a_norm
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(b_norm.trim_end_matches('/'));
     }
-    a_canon == b_canon
+    a_norm == b_norm
 }
 
 fn isolated_endpoints_equivalent(a: &Path, b: &Path, windows_semantics: bool) -> bool {
@@ -1570,10 +1702,68 @@ fn find_pids(target: ManagedProcess) -> Vec<u32> {
     pids
 }
 
+/// Graceful-then-forced stop sequence used by `ProcessAction::Restart`.
+///
+/// Treats non-forced graceful signal errors (such as Windows `taskkill` without `/F`
+/// refusing a windowless process) as non-fatal while PIDs stay alive, falling through
+/// to the grace wait and forced `/F` kill. Already-exited PIDs are skipped cleanly.
+async fn restart_stop_sequence<FSignal, FReap, FAlive>(
+    owned_pids: &[u32],
+    mut signal: FSignal,
+    mut reap: FReap,
+    mut still_owned_alive: FAlive,
+    grace_wait: Duration,
+    force_wait: Duration,
+) -> Result<(), String>
+where
+    FSignal: FnMut(&[u32], bool) -> Result<(), String>,
+    FReap: FnMut(&[u32]),
+    FAlive: FnMut(u32) -> bool,
+{
+    let live_initial: Vec<u32> = owned_pids
+        .iter()
+        .copied()
+        .filter(|&pid| still_owned_alive(pid))
+        .collect();
+    if live_initial.is_empty() {
+        reap(owned_pids);
+        return Ok(());
+    }
+    // Non-forced signal errors are non-fatal for Restart (on Windows, `taskkill` without
+    // `/F` fails for windowless/console processes); fall through to grace wait + forced kill.
+    let _ = signal(&live_initial, false);
+    tokio::time::sleep(grace_wait).await;
+    reap(&live_initial);
+    let still_alive: Vec<u32> = live_initial
+        .iter()
+        .copied()
+        .filter(|&pid| still_owned_alive(pid))
+        .collect();
+    if !still_alive.is_empty() {
+        signal(&still_alive, true)?;
+        tokio::time::sleep(force_wait).await;
+        reap(&still_alive);
+        let survivors: Vec<u32> = still_alive
+            .iter()
+            .copied()
+            .filter(|&pid| still_owned_alive(pid))
+            .collect();
+        if !survivors.is_empty() {
+            return Err(format!(
+                "refusing to restart: owned process(es) {survivors:?} survived forced termination"
+            ));
+        }
+    }
+    Ok(())
+}
+
 // Windows taskkill invocation for verified owned PIDs without invoking a shell.
 #[cfg(windows)]
 fn signal_pids(pids: &[u32], force: bool) -> Result<(), String> {
     for &pid in pids {
+        if !is_pid_alive(pid) {
+            continue;
+        }
         let mut cmd = std::process::Command::new("taskkill");
         cmd.args(["/PID", &pid.to_string()]);
         if force {
@@ -1586,6 +1776,9 @@ fn signal_pids(pids: &[u32], force: bool) -> Result<(), String> {
             .status()
             .map_err(|err| format!("failed to run taskkill for pid {pid}: {err}"))?;
         if !status.success() {
+            if !is_pid_alive(pid) {
+                continue;
+            }
             return Err(format!("taskkill exited with {status} for pid {pid}"));
         }
     }
@@ -2063,15 +2256,140 @@ mod tests {
             "error should explain --mcp-pipe rejection: {err_pipe_nj}"
         );
 
-        // Duplicate --mcp-pipe/--mcp-socket or --config-dir on Butterpollo MUST BE REJECTED too.
+        // Duplicate --mcp-pipe/--mcp-socket, duplicate --port, missing --port, or wrong --port on Butterpollo MUST BE REJECTED.
+        let mut isolated_ports = BTreeMap::new();
+        isolated_ports.insert("https".to_owned(), 48_518);
+        isolated_ports.insert("http".to_owned(), 48_523);
+        isolated_ports.insert("web".to_owned(), 48_524);
+        isolated_ports.insert("guest".to_owned(), 48_525);
+        isolated_ports.insert("video".to_owned(), 48_532);
+        isolated_ports.insert("control".to_owned(), 48_533);
+        isolated_ports.insert("audio".to_owned(), 48_534);
+        isolated_ports.insert("mic".to_owned(), 48_536);
+        isolated_ports.insert("rtsp".to_owned(), 48_544);
+
+        let host_missing_port = ProcessManager::new(Some(RunManifest {
+            isolated: Some(true),
+            profile_dir: Some(profile.clone()),
+            host_exe: Some(dir.path().join("butterpollo")),
+            host_pipe: Some(dir.path().join("host.sock")),
+            ports: isolated_ports.clone(),
+            host_launch_args: vec![
+                "--config-dir".to_owned(),
+                profile.to_string_lossy().into_owned(),
+                "--mcp-socket".to_owned(),
+                dir.path().join("host.sock").to_string_lossy().into_owned(),
+            ],
+            ..RunManifest::default()
+        }));
+        let err_missing_port = host_missing_port
+            .validate_isolated_launch(ManagedProcess::Butterpollo)
+            .expect_err("Butterpollo launch without --port must fail");
+        assert!(err_missing_port.contains("--port"));
+
+        let host_dup_port = ProcessManager::new(Some(RunManifest {
+            isolated: Some(true),
+            profile_dir: Some(profile.clone()),
+            host_exe: Some(dir.path().join("butterpollo")),
+            host_pipe: Some(dir.path().join("host.sock")),
+            ports: isolated_ports.clone(),
+            host_launch_args: vec![
+                "--config-dir".to_owned(),
+                profile.to_string_lossy().into_owned(),
+                "--port".to_owned(),
+                "48523".to_owned(),
+                "--port=47989".to_owned(),
+                "--mcp-socket".to_owned(),
+                dir.path().join("host.sock").to_string_lossy().into_owned(),
+            ],
+            ..RunManifest::default()
+        }));
+        let err_dup_port = host_dup_port
+            .validate_isolated_launch(ManagedProcess::Butterpollo)
+            .expect_err("duplicate --port must fail");
+        assert!(err_dup_port.contains("duplicate"));
+
+        let host_wrong_port = ProcessManager::new(Some(RunManifest {
+            isolated: Some(true),
+            profile_dir: Some(profile.clone()),
+            host_exe: Some(dir.path().join("butterpollo")),
+            host_pipe: Some(dir.path().join("host.sock")),
+            ports: isolated_ports.clone(),
+            host_launch_args: vec![
+                "--config-dir".to_owned(),
+                profile.to_string_lossy().into_owned(),
+                "--port".to_owned(),
+                "48530".to_owned(),
+                "--mcp-socket".to_owned(),
+                dir.path().join("host.sock").to_string_lossy().into_owned(),
+            ],
+            ..RunManifest::default()
+        }));
+        let err_wrong_port = host_wrong_port
+            .validate_isolated_launch(ManagedProcess::Butterpollo)
+            .expect_err("mismatched --port must fail");
+        assert!(err_wrong_port.contains("48523"));
+
+        let host_prod_port = ProcessManager::new(Some(RunManifest {
+            isolated: Some(true),
+            profile_dir: Some(profile.clone()),
+            host_exe: Some(dir.path().join("butterpollo")),
+            host_pipe: Some(dir.path().join("host.sock")),
+            ports: isolated_ports.clone(),
+            host_launch_args: vec![
+                "--config-dir".to_owned(),
+                profile.to_string_lossy().into_owned(),
+                "--port".to_owned(),
+                "47989".to_owned(),
+                "--mcp-socket".to_owned(),
+                dir.path().join("host.sock").to_string_lossy().into_owned(),
+            ],
+            ..RunManifest::default()
+        }));
+        assert!(
+            host_prod_port
+                .validate_isolated_launch(ManagedProcess::Butterpollo)
+                .is_err()
+        );
+
+        // Inconsistent manifest port offsets (e.g. old wrong rtsp=48525 instead of 48544) MUST fail.
+        let mut inconsistent_ports = isolated_ports.clone();
+        inconsistent_ports.insert("rtsp".to_owned(), 48_525);
+        let host_bad_offsets = ProcessManager::new(Some(RunManifest {
+            isolated: Some(true),
+            run_id: Some("bad-offsets".to_owned()),
+            profile_dir: Some(profile.clone()),
+            host_exe: Some(dir.path().join("butterpollo")),
+            host_pipe: Some(dir.path().join("host.sock")),
+            ports: inconsistent_ports,
+            host_launch_args: vec![
+                "--config-dir".to_owned(),
+                profile.to_string_lossy().into_owned(),
+                "--port=48523".to_owned(),
+                "--mcp-socket".to_owned(),
+                dir.path().join("host.sock").to_string_lossy().into_owned(),
+            ],
+            ..RunManifest::default()
+        }));
+        let err_offsets = host_bad_offsets
+            .validate_isolated_launch(ManagedProcess::Butterpollo)
+            .expect_err("inconsistent manifest port offsets must fail");
+        assert!(
+            err_offsets.contains("48544"),
+            "unexpected error: {err_offsets}"
+        );
+
         let host_dup_pipe = ProcessManager::new(Some(RunManifest {
             isolated: Some(true),
             profile_dir: Some(profile.clone()),
             host_exe: Some(dir.path().join("butterpollo")),
             host_pipe: Some(dir.path().join("host.sock")),
+            ports: isolated_ports.clone(),
             host_launch_args: vec![
                 "--config-dir".to_owned(),
                 profile.to_string_lossy().into_owned(),
+                "--port".to_owned(),
+                "48523".to_owned(),
                 "--mcp-socket".to_owned(),
                 dir.path().join("host.sock").to_string_lossy().into_owned(),
                 "--mcp-pipe=/tmp/other.sock".to_owned(),
@@ -2136,15 +2454,18 @@ mod tests {
                 .is_err()
         );
 
-        // 5. Validated isolated launch_args for Butterpollo and Nightjar -> accepted.
+        // 5. Validated isolated launch_args for Butterpollo (including --port) and Nightjar -> accepted.
         let valid_host = ProcessManager::new(Some(RunManifest {
             isolated: Some(true),
             profile_dir: Some(profile.clone()),
             host_exe: Some(dir.path().join("butterpollo")),
             host_pipe: Some(dir.path().join("host.sock")),
+            ports: isolated_ports,
             host_launch_args: vec![
                 "--config-dir".to_owned(),
                 profile.to_string_lossy().into_owned(),
+                "--port".to_owned(),
+                "48523".to_owned(),
                 "--mcp-socket".to_owned(),
                 dir.path().join("host.sock").to_string_lossy().into_owned(),
                 "--enable-mcp-bridge".to_owned(),
@@ -2156,7 +2477,7 @@ mod tests {
             .expect("valid isolated host launch args");
         assert_eq!(exe, dir.path().join("butterpollo"));
         assert_eq!(pdir, profile);
-        assert_eq!(args.len(), 5);
+        assert_eq!(args.len(), 7);
 
         let valid_nightjar = ProcessManager::new(Some(RunManifest {
             isolated: Some(true),
@@ -2412,5 +2733,232 @@ mod tests {
             .await
             .expect("force kill owned child");
         assert!(!stopped.owned);
+    }
+
+    #[tokio::test]
+    async fn restart_stop_sequence_falls_through_to_force_when_graceful_fails_and_skips_exited() {
+        let mut calls: Vec<(Vec<u32>, bool)> = Vec::new();
+        let alive = std::cell::RefCell::new(std::collections::BTreeSet::from([101u32]));
+        // PID 102 is already exited; PID 101 fails graceful taskkill and dies only on /F.
+        restart_stop_sequence(
+            &[101, 102],
+            |pids, force| {
+                calls.push((pids.to_vec(), force));
+                if !force {
+                    Err("taskkill exited with status 1 (windowless process)".to_owned())
+                } else {
+                    let mut set = alive.borrow_mut();
+                    for p in pids {
+                        set.remove(p);
+                    }
+                    Ok(())
+                }
+            },
+            |_pids| {},
+            |pid| alive.borrow().contains(&pid),
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+        )
+        .await
+        .expect("graceful failure must fall through to forced kill");
+
+        assert_eq!(calls, vec![(vec![101], false), (vec![101], true)]);
+        assert!(alive.borrow().is_empty());
+
+        // When all PIDs have already exited, neither graceful nor forced signal runs.
+        let mut no_calls = 0usize;
+        restart_stop_sequence(
+            &[201, 202],
+            |_pids, _force| {
+                no_calls += 1;
+                Ok(())
+            },
+            |_pids| {},
+            |_pid| false,
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+        )
+        .await
+        .expect("already-exited PIDs must succeed cleanly");
+        assert_eq!(no_calls, 0);
+
+        // Forced signal failure still propagates an error.
+        let err = restart_stop_sequence(
+            &[301],
+            |_pids, force| {
+                if force {
+                    Err("access denied".to_owned())
+                } else {
+                    Err("windowless".to_owned())
+                }
+            },
+            |_pids| {},
+            |_pid| true,
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("access denied"));
+    }
+
+    #[tokio::test]
+    async fn restart_stop_sequence_errors_when_target_survives_forced_termination() {
+        // When a process survives even after forced kill + bounded wait, restart MUST fail
+        // so the caller never unregisters a live process or launches a duplicate on top of it.
+        let alive = std::cell::RefCell::new(std::collections::BTreeSet::from([401u32, 402u32]));
+        let mut calls: Vec<(Vec<u32>, bool)> = Vec::new();
+        let err = restart_stop_sequence(
+            &[401, 402],
+            |pids, force| {
+                calls.push((pids.to_vec(), force));
+                if force {
+                    // Simulate PID 401 exiting on forced kill while PID 402 survives.
+                    alive.borrow_mut().remove(&401);
+                }
+                Ok(())
+            },
+            |_pids| {},
+            |pid| alive.borrow().contains(&pid),
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+        )
+        .await
+        .expect_err("surviving PID after forced termination must fail restart");
+
+        assert_eq!(calls, vec![(vec![401, 402], false), (vec![401, 402], true)]);
+        assert!(
+            err.contains("402") && !err.contains("401"),
+            "error must report exact surviving PID: {err}"
+        );
+    }
+
+    // Unix regression test proving `restart_owned` keeps a surviving process registered
+    // and never spawns a replacement on top of it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restart_refuses_to_unregister_survivor_or_launch_replacement() {
+        let Some(python_path) = ["/usr/bin/python3", "/bin/python3"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+        else {
+            return;
+        };
+        let python_canon = std::fs::canonicalize(&python_path).unwrap_or(python_path);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let profile = dir.path().join("profile");
+        let sock = dir.path().join("nightjar.sock");
+        let launches = dir.path().join("launches.log");
+        let script = format!(
+            "import os, pathlib, time; \
+             p = pathlib.Path({:?}); \
+             p.write_text((p.read_text() if p.exists() else '') + f'{{os.getpid()}}\\n'); \
+             time.sleep(30)",
+            launches.to_string_lossy()
+        );
+
+        let mgr = ProcessManager::new(Some(RunManifest {
+            isolated: Some(true),
+            run_id: Some("survivor-run-1".to_owned()),
+            profile_dir: Some(profile),
+            client_exe: Some(python_canon),
+            client_pipe: Some(sock.clone()),
+            client_launch_args: vec![
+                "-c".to_owned(),
+                script,
+                "--enable-mcp-bridge".to_owned(),
+                "--mcp-socket".to_owned(),
+                sock.to_string_lossy().into_owned(),
+            ],
+            ..RunManifest::default()
+        }));
+
+        let launched = mgr
+            .execute(ManagedProcess::Nightjar, ProcessAction::Launch)
+            .await
+            .expect("launch initial owned process");
+        assert_eq!(launched.owned_pids.len(), 1);
+        let pid1 = launched.owned_pids[0];
+        assert!(mgr.is_verified_owned(ManagedProcess::Nightjar, pid1));
+
+        // Simulate forced termination returning Ok while the process stays alive past force_wait.
+        let err = mgr
+            .restart_owned(ManagedProcess::Nightjar, |_pids, _force| Ok(()))
+            .await
+            .expect_err("restart must fail when owned process survives forced termination");
+        assert!(
+            err.contains(&pid1.to_string()),
+            "restart error must name surviving pid {pid1}: {err}"
+        );
+
+        // Survivor must remain registered as owned, and NO replacement process may be spawned.
+        assert!(is_pid_alive(pid1));
+        assert!(mgr.is_verified_owned(ManagedProcess::Nightjar, pid1));
+        let status = mgr
+            .execute(ManagedProcess::Nightjar, ProcessAction::Status)
+            .await
+            .expect("status after failed restart");
+        assert_eq!(status.owned_pids, vec![pid1]);
+
+        // Wait briefly to confirm only the single original launch ever happened.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Ok(contents) = std::fs::read_to_string(&launches) {
+            assert_eq!(
+                contents.lines().count(),
+                1,
+                "no replacement process should have been launched: {contents:?}"
+            );
+        }
+
+        // Clean up the live child cleanly.
+        let stopped = mgr
+            .execute(ManagedProcess::Nightjar, ProcessAction::ForceKill)
+            .await
+            .expect("cleanup force kill");
+        assert!(!stopped.owned);
+    }
+
+    #[test]
+    fn cli_flag_validation_stops_at_double_dash() {
+        let args = vec![
+            "--flag-before=yes".to_owned(),
+            "--".to_owned(),
+            "--config-dir".to_owned(),
+            "/tmp/fake".to_owned(),
+            "--mcp-socket=/tmp/fake.sock".to_owned(),
+            "--dev".to_owned(),
+        ];
+        assert!(has_cli_flag(&args, &["--flag-before"]));
+        assert!(!has_cli_flag(&args, &["--dev"]));
+        assert_eq!(
+            extract_unique_cli_flag_value(&args, &["--flag-before"]).unwrap(),
+            Some("yes")
+        );
+        assert_eq!(
+            extract_unique_cli_flag_value(&args, &["--config-dir"]).unwrap(),
+            None
+        );
+        assert_eq!(
+            extract_unique_cli_flag_value(&args, &["--mcp-socket"]).unwrap(),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_signal_pids_ignores_already_exited_pid() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/C", "exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn short-lived cmd");
+        let pid = child.id();
+        let _ = child.wait();
+        assert!(!is_pid_alive(pid));
+        assert!(signal_pids(&[pid], false).is_ok());
+        assert!(signal_pids(&[pid], true).is_ok());
     }
 }

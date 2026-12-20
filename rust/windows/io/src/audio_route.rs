@@ -24,14 +24,19 @@ mod tests;
 mod watch;
 pub mod workstation;
 
+#[cfg(test)]
+use format::align_speakers_and_reload;
 use format::{
-    FormatPolicy, align_speakers_and_reload, apply_virtual_format, apply_virtual_format_with,
-    sample_layout, valid_bits,
+    FormatPolicy, apply_virtual_format, apply_virtual_format_with, channel_mask, sample_layout,
+    set_speakers_logged, valid_bits,
 };
 pub use format::{restore_sink_format, set_sink_channels};
+#[cfg(test)]
+use journal::inherit_pending_format;
 use journal::{
-    FormatChange, Journal, clear_pending_capture_before, has_pending_playback, pending,
-    read_journal, restore, restore_inner_report, save,
+    FormatChange, Journal, clear_pending_capture_before, has_pending_playback,
+    partition_pending_formats, pending, preserve_pending_formats, read_journal, restore,
+    restore_inner_report, save,
 };
 use microphone::microphone_owns_recording;
 pub use microphone::{
@@ -41,15 +46,15 @@ pub use microphone::{
 pub use policy::{Endpoint, endpoints};
 use policy::{
     Policy, ROLES, all_endpoints, all_endpoints_with_render, defaults_for, device_names,
-    disabled_endpoints, host_owned,
+    disabled_endpoints, endpoints_for, host_owned,
 };
 pub(crate) use policy::{defaults, device_id, find};
 pub(crate) use snapshot::verify_active_sink;
 pub use snapshot::{PreDisplayDefaults, pre_stream_physical_endpoint, snapshot_before_display};
 use snapshot::{
-    desired_capture_only, desired_sink_name, disabled_virtual_sink_candidate, merge_capture_before,
-    prefer_pre_display, seed_capture_before, select_acquire_sink, snapshot_defaults,
-    virtual_sink_warning,
+    desired_capture_only, desired_sink_name, disabled_virtual_sink_candidate,
+    has_active_virtual_sink, merge_capture_before, prefer_pre_display, seed_capture_before,
+    select_acquire_sink, snapshot_defaults, virtual_sink_warning,
 };
 #[cfg(test)]
 use snapshot::{select_fallback_default, select_physical_speaker};
@@ -178,6 +183,42 @@ impl AudioPreparation<Route> for Arc<Route> {
     fn route(&self) -> Arc<Route> {
         self.clone()
     }
+}
+
+/// Seeds `journal.format` and `journal.retired_formats` from `pending_before` before route
+/// acquisition overwrites `audio-recovery.json`, even when `managed_virtual == false` (e.g.
+/// reconnecting with `host_audio = true`), so pending speaker or format recovery on the target
+/// endpoint or any previously targeted endpoint is never lost (#299).
+fn seed_acquire_formats(
+    pending_before: Option<&Journal>,
+    selected_id: &str,
+    current_format: impl FnOnce() -> Option<Vec<u8>>,
+) -> (Option<FormatChange>, Vec<FormatChange>) {
+    let Some(journal) = pending_before else {
+        return (None, Vec::new());
+    };
+    let targets_selected = journal
+        .format
+        .iter()
+        .chain(journal.retired_formats.iter())
+        .any(|fmt| fmt.id.eq_ignore_ascii_case(selected_id));
+    if targets_selected {
+        let current = current_format();
+        preserve_pending_formats(pending_before, selected_id, current.as_deref())
+    } else {
+        let (_, mut others) = preserve_pending_formats(pending_before, selected_id, None);
+        let format = others.pop();
+        (format, others)
+    }
+}
+
+#[cfg(test)]
+fn seed_acquire_format(
+    pending_before: Option<&Journal>,
+    selected_id: &str,
+    current_format: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<FormatChange> {
+    seed_acquire_formats(pending_before, selected_id, current_format).0
 }
 
 /// Persist the recovery journal, arm the audio crash-recovery hook, and switch
@@ -309,36 +350,39 @@ impl Route {
             {
                 return Ok(route);
             }
-            if !host_audio && !capture_only {
-                let available = endpoints()?;
-                let disabled = disabled_endpoints().unwrap_or_default();
-                let has_disabled_candidate =
-                    disabled_virtual_sink_candidate(&available, &disabled, config).is_some();
-                if !has_disabled_candidate
-                    && needs_steam_speakers_install(directory, config, &available)
-                {
-                    let pending = pending(directory);
-                    let before = {
-                        let install = STEAM_INSTALL.lock().unwrap();
-                        let all = all_endpoints_with_render(&available);
-                        let current_defaults = defaults()?;
-                        prefer_pre_display(
-                            snapshot_defaults(
-                                current_defaults,
-                                pending.as_ref(),
-                                &all,
-                                install.as_ref(),
-                            ),
-                            pre_display.map(|s| &s.playback),
-                        )
-                    };
-                    drop(active);
-                    // Run Steam Streaming Speakers install + PnP endpoint wait outside `ACTIVE`
-                    // (and outside `PLAYBACK_SETUP`) so mic toggles and snapshots never stall.
-                    steam_speakers_without_active(directory, config, &before, available)?;
-                } else if available.iter().any(|endpoint| endpoint.virtual_sink) {
-                    clear_futile_install(directory);
-                }
+        }
+        if !host_audio && !capture_only {
+            let available = endpoints()?;
+            let has_disabled_candidate = !has_active_virtual_sink(&available, config)
+                && disabled_virtual_sink_candidate(
+                    &available,
+                    &disabled_endpoints().unwrap_or_default(),
+                    config,
+                )
+                .is_some();
+            if !has_disabled_candidate
+                && needs_steam_speakers_install(directory, config, &available)
+            {
+                let pending = pending(directory);
+                let before = {
+                    let install = STEAM_INSTALL.lock().unwrap();
+                    let all = all_endpoints_with_render(&available);
+                    let current_defaults = defaults()?;
+                    prefer_pre_display(
+                        snapshot_defaults(
+                            current_defaults,
+                            pending.as_ref(),
+                            &all,
+                            install.as_ref(),
+                        ),
+                        pre_display.map(|s| &s.playback),
+                    )
+                };
+                // Run Steam Streaming Speakers install + PnP endpoint wait outside `ACTIVE`
+                // (and outside `PLAYBACK_SETUP`) so mic toggles and snapshots never stall.
+                steam_speakers_without_active(directory, config, &before, available)?;
+            } else if available.iter().any(|endpoint| endpoint.virtual_sink) {
+                clear_futile_install(directory);
             }
         }
         let setup = PLAYBACK_SETUP.lock().unwrap();
@@ -365,7 +409,14 @@ impl Route {
         // setup/recovery while keeping `ACTIVE` free across slow `SetDeviceFormat` calls.
         let pending_before = pending(directory);
         let policy = Policy::new()?;
-        let (before, selected, default, managed_virtual, reenabled_endpoint) = {
+        let (
+            before,
+            selected,
+            default,
+            managed_virtual,
+            reenabled_endpoint,
+            had_no_playback_endpoints,
+        ) = {
             let install = STEAM_INSTALL.lock().unwrap();
             let mut available = endpoints()?;
             let all = all_endpoints_with_render(&available);
@@ -383,7 +434,11 @@ impl Route {
             let mut reenabled_endpoint = pending_before
                 .as_ref()
                 .and_then(|j| j.reenabled_endpoint.clone());
-            if !host_audio && !capture_only {
+            let mut had_no_playback_endpoints = pending_before
+                .as_ref()
+                .is_some_and(|j| j.had_no_playback_endpoints);
+            let mut journal_armed_by_reenable = false;
+            if !host_audio && !capture_only && !has_active_virtual_sink(&available, config) {
                 let disabled = disabled_endpoints().unwrap_or_default();
                 if let Some(candidate) =
                     disabled_virtual_sink_candidate(&available, &disabled, config).cloned()
@@ -392,12 +447,18 @@ impl Route {
                         pending_before.as_ref(),
                         microphone_owns_recording(directory),
                     );
+                    // Only record a verified headless baseline when pre-enable `endpoints()?`
+                    // confirmed zero active playback endpoints AND no saved physical playback
+                    // defaults exist in `before` (e.g. from `pre_display` or a pending journal).
+                    let headless_baseline = had_no_playback_endpoints
+                        || (available.is_empty() && before.iter().all(Option::is_none));
                     match try_reenable_disabled_virtual_sink_with(
                         directory,
                         &candidate,
                         pending_before.as_ref(),
                         &before,
                         capture_before,
+                        headless_baseline,
                         hooks::mark_audio,
                         |id, visible| policy.set_visibility(id, visible),
                         endpoints,
@@ -410,6 +471,8 @@ impl Route {
                             );
                             available = updated;
                             reenabled_endpoint = Some(candidate.id);
+                            had_no_playback_endpoints = headless_baseline;
+                            journal_armed_by_reenable = true;
                             clear_futile_install(directory);
                         }
                         Err(err) => {
@@ -419,8 +482,10 @@ impl Route {
                                     error = %format!("{:#}", err.error),
                                     "disabled virtual audio sink could not be re-enabled; keeping armed recovery journal"
                                 );
+                                journal_armed_by_reenable = true;
                                 if reenabled_endpoint.is_none() {
                                     reenabled_endpoint = Some(candidate.id);
+                                    had_no_playback_endpoints = headless_baseline;
                                 }
                             } else {
                                 tracing::warn!(
@@ -434,25 +499,51 @@ impl Route {
                 }
             }
             let (selected, default, managed_virtual) =
-                select_acquire_sink(&available, config, host_audio, capture_only, &before)?;
+                match select_acquire_sink(&available, config, host_audio, capture_only, &before) {
+                    Ok(picked) => picked,
+                    Err(error) => {
+                        if journal_armed_by_reenable || reenabled_endpoint.is_some() {
+                            return cleanup_failed_format_acquire_with(
+                                &ACTIVE,
+                                setup,
+                                || restore(directory),
+                                || hooks::mark_audio(false),
+                                watch::arm_pending_restore,
+                                watch::notify_restore_resolved,
+                                error,
+                            );
+                        }
+                        return Err(error);
+                    }
+                };
             (
                 before,
                 selected.clone(),
                 default.clone(),
                 managed_virtual,
                 reenabled_endpoint,
+                had_no_playback_endpoints,
             )
         };
         let requested_sink = desired_sink_name(config, host_audio).to_owned();
+        let (seeded_format, seeded_retired) = if managed_virtual {
+            (None, Vec::new())
+        } else {
+            seed_acquire_formats(pending_before.as_ref(), &selected.id, || {
+                policy.format(&selected.id).ok()
+            })
+        };
         let mut journal = Journal {
             before,
             applied: selected.id.clone(),
-            format: None,
+            format: seeded_format,
+            retired_formats: seeded_retired,
             capture_before: seed_capture_before(
                 pending_before.as_ref(),
                 microphone_owns_recording(directory),
             ),
             reenabled_endpoint,
+            had_no_playback_endpoints,
         };
         if let Some(message) = virtual_sink_warning(host_audio, capture_only, managed_virtual) {
             tracing::warn!("{message}");
@@ -466,12 +557,13 @@ impl Route {
             let format_result = (|| -> Result<()> {
                 let current = policy.format(&selected.id)?;
                 // A pending restore's original format wins over the one this
-                // host left, as for the default devices.
-                journal.format = pending_before
-                    .as_ref()
-                    .and_then(|j| j.format.as_ref())
-                    .filter(|format| format.id == selected.id && format.applied == current)
-                    .cloned();
+                // host left, as for the default devices. Also preserve a pending
+                // speaker-layout rollback when format already returned to `before`,
+                // and move any unfinished format/speaker recoveries on other
+                // endpoints into `retired_formats` so negotiating this sink never
+                // overwrites them (#299).
+                (journal.format, journal.retired_formats) =
+                    preserve_pending_formats(pending_before.as_ref(), &selected.id, Some(&current));
                 let default_format = policy.format(&default.id)?;
                 let bits = valid_bits(&default_format);
                 match apply_virtual_format(
@@ -532,9 +624,9 @@ impl Route {
             journal.capture_before = if microphone_owns_recording(directory) {
                 Default::default()
             } else {
-                let all = all_endpoints();
+                let capture = endpoints_for(eCapture).unwrap_or_default();
                 merge_capture_before(
-                    &all,
+                    &capture,
                     defaults_for(eCapture)?,
                     pending_now.as_ref(),
                     pending_before.as_ref(),
@@ -735,6 +827,7 @@ fn try_reenable_disabled_virtual_sink_with(
     pending_before: Option<&Journal>,
     before: &[Option<String>; 3],
     capture_before: [Option<String>; 3],
+    had_no_playback_endpoints: bool,
     mark_audio: impl FnOnce(bool) -> Result<()>,
     set_visibility: impl FnMut(&str, bool) -> Result<()>,
     refresh: impl FnMut() -> Result<Vec<Endpoint>>,
@@ -752,12 +845,25 @@ fn try_reenable_disabled_virtual_sink_with(
             journal_must_remain_armed: true,
         });
     }
-    let mut pre_journal = pending_before.cloned().unwrap_or_else(|| Journal {
-        before: before.clone(),
-        capture_before,
-        ..Journal::default()
-    });
+    let mut pre_journal = match pending_before {
+        Some(prev) => {
+            let mut next = prev.clone();
+            next.before =
+                std::array::from_fn(|i| before[i].clone().or_else(|| next.before[i].clone()));
+            if next.capture_before.iter().all(Option::is_none) {
+                next.capture_before = capture_before;
+            }
+            next
+        }
+        None => Journal {
+            before: before.clone(),
+            capture_before,
+            ..Journal::default()
+        },
+    };
     pre_journal.reenabled_endpoint = Some(candidate.id.clone());
+    pre_journal.had_no_playback_endpoints =
+        pre_journal.had_no_playback_endpoints || had_no_playback_endpoints;
     match reenable_disabled_virtual_sink_with(
         candidate,
         || {
@@ -830,7 +936,7 @@ fn set_channels_with(
         if let Some(shared) = active.as_mut() {
             shared.channels.insert(route_id, channels);
         }
-        align_speakers_and_reload(policy, sink, &current);
+        align_matching_channel_speakers_with(sink, &current, directory, policy, mark_audio);
         return Ok(current_channels);
     }
     let mut journal = read_journal(directory)?;
@@ -850,6 +956,96 @@ fn set_channels_with(
         shared.channels.insert(route_id, applied.min(channels));
     }
     Ok(applied)
+}
+
+/// Journals `speakers_before` and arms `mark_audio(true)` BEFORE mutating speakers on the
+/// matching-channel `set_channels_with` fast path, then reloads `set_format` so Windows' audio
+/// engine applies the new speaker layout (#299). Skips speaker mutation cleanly if reading the
+/// layout, reading/writing the journal, or arming recovery fails, and keeps the pending rollback
+/// journal intact if `set_speakers` or the `set_format` reload fails after journaling.
+fn align_matching_channel_speakers_with(
+    sink: &str,
+    current: &[u8],
+    directory: &Path,
+    policy: &dyn FormatPolicy,
+    mark_audio: impl Fn(bool) -> Result<()>,
+) {
+    let Some(mask) = channel_mask(current) else {
+        return;
+    };
+    let layout = match policy.speaker_layout(sink) {
+        Ok(layout) if layout.matches(mask) => return,
+        Ok(layout) => layout,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "could not read audio sink speaker layout; skipping speaker layout mutation"
+            );
+            return;
+        }
+    };
+    let prev_journal = match read_journal(directory) {
+        Ok(journal) => journal,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "could not read audio recovery journal before speaker layout alignment; skipping speaker layout mutation"
+            );
+            return;
+        }
+    };
+    let mut journal = prev_journal.clone();
+    if let Some(fmt) = &journal.format
+        && !fmt.id.eq_ignore_ascii_case(sink)
+    {
+        tracing::warn!(
+            tracked = %fmt.id,
+            sink,
+            "audio recovery journal tracks another endpoint's format; skipping speaker layout mutation"
+        );
+        return;
+    }
+    let (promoted, remaining) =
+        partition_pending_formats(&journal.retired_formats, journal.format.as_ref(), sink);
+    journal.retired_formats = remaining;
+    journal.format = Some(match promoted {
+        Some(mut fmt) => {
+            if fmt.speakers_before.is_none() {
+                fmt.speakers_before = Some(layout);
+            }
+            fmt
+        }
+        None => FormatChange {
+            id: sink.to_owned(),
+            before: current.to_vec(),
+            applied: current.to_vec(),
+            speakers_before: Some(layout),
+            speaker_rollback_pending: false,
+        },
+    });
+    if let Err(error) = save(directory, &journal) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "could not persist audio recovery journal before speaker layout alignment; skipping speaker layout mutation"
+        );
+        return;
+    }
+    if let Err(error) = mark_audio(true) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "could not arm audio recovery hook before speaker layout alignment; skipping speaker layout mutation"
+        );
+        let _ = save(directory, &prev_journal);
+        return;
+    }
+    if set_speakers_logged(policy, sink, layout, mask)
+        && let Err(error) = policy.set_format(sink, current)
+    {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "could not reload virtual audio sink format after updating its speaker layout"
+        );
+    }
 }
 
 pub(super) enum ReleaseOutcome {

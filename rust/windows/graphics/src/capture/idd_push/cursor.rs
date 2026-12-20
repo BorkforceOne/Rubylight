@@ -138,6 +138,27 @@ impl CursorSection {
         Header::new(words).expect("cursor section holds a full header")
     }
 
+    /// Atomic 64-bit word view over ping-pong pixel slot `slot` (`0` or `1`).
+    fn slot_words(&self, slot: usize) -> &[AtomicU64] {
+        assert!(slot < cursor::SHAPE_SLOTS);
+        let offset = cursor::slot_pixel_offset(slot);
+        // SAFETY: `self.base` maps page-aligned `cursor::SECTION_BYTES` read-write, `offset`
+        // (`HEADER_BYTES + slot * SLOT_BYTES`) is page-aligned (8-byte aligned), and
+        // `offset + cursor::SLOT_BYTES <= cursor::SECTION_BYTES`. Using `AtomicU64` accesses
+        // matches the driver's `write_slot_atomic` and prevents non-atomic data-race UB when
+        // the driver concurrently overwrites a slot.
+        unsafe {
+            #[allow(clippy::cast_ptr_alignment)]
+            let ptr = self
+                .base
+                .cast::<u8>()
+                .add(offset)
+                .cast::<AtomicU64>()
+                .cast_const();
+            std::slice::from_raw_parts(ptr, cursor::SLOT_DATA_WORDS)
+        }
+    }
+
     /// Copy shape `seq`'s pixel payload into `dst`, returning its metadata only if the slot
     /// stayed committed at `seq` across the entire read.
     pub(super) fn read_shape_into(&self, seq: u64, dst: &mut Vec<u8>) -> Option<ShapeMeta> {
@@ -148,14 +169,7 @@ impl CursorSection {
             return None;
         }
         dst.resize(len, 0);
-        let offset = cursor::slot_pixel_offset(slot);
-        // SAFETY: `self.base` maps `cursor::SECTION_BYTES` bytes and `offset + len <=
-        // SECTION_BYTES`. Any concurrent overwrite by the driver is caught by
-        // `finish_shape_read` below before the caller uses `dst`.
-        unsafe {
-            let src = self.base.cast::<u8>().add(offset);
-            std::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), len);
-        }
+        cursor::read_slot_atomic(self.slot_words(slot), dst);
         if !header.finish_shape_read(slot, seq) {
             return None;
         }
@@ -531,14 +545,7 @@ mod tests {
         let seq = header.next_shape_seq();
         let slot = header.begin_shape_write(seq);
         let pixels: [u8; 8] = [10, 20, 30, 255, 40, 50, 60, 128];
-        // SAFETY: test owns the single `CursorSection` mapping; offset + len fits `SECTION_BYTES`.
-        unsafe {
-            let dst = section
-                .base
-                .cast::<u8>()
-                .add(cursor::slot_pixel_offset(slot));
-            std::ptr::copy_nonoverlapping(pixels.as_ptr(), dst, pixels.len());
-        }
+        cursor::write_slot_atomic(section.slot_words(slot), &pixels);
         let meta = ShapeMeta {
             seq,
             shape_id: 7,
@@ -593,14 +600,7 @@ mod tests {
         let seq = header.next_shape_seq();
         let slot = header.begin_shape_write(seq);
         let pixels = [pixel, pixel.wrapping_add(1), pixel.wrapping_add(2), 255];
-        // SAFETY: test owns the single `CursorSection` mapping; offset + len fits `SECTION_BYTES`.
-        unsafe {
-            let dst = section
-                .base
-                .cast::<u8>()
-                .add(cursor::slot_pixel_offset(slot));
-            std::ptr::copy_nonoverlapping(pixels.as_ptr(), dst, pixels.len());
-        }
+        cursor::write_slot_atomic(section.slot_words(slot), &pixels);
         let meta = ShapeMeta {
             seq,
             shape_id,
@@ -704,6 +704,77 @@ mod tests {
         assert_eq!(got_meta, meta3);
         assert_eq!(buf, pixels3);
         assert!(section.read_latest_shape_into(seq3, &mut buf).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn atomic_slot_reader_handles_unaligned_lengths_and_concurrent_overwrites() -> Result<()> {
+        let section = std::sync::Arc::new(CursorSection::new()?);
+        section.header().init_host(29);
+
+        // Non-8-byte-aligned monochrome payload (12 bytes = 6 rows * 2-byte pitch).
+        let header = section.header();
+        let seq = header.next_shape_seq();
+        let slot = header.begin_shape_write(seq);
+        let mono: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        cursor::write_slot_atomic(section.slot_words(slot), &mono);
+        let mono_meta = ShapeMeta {
+            seq,
+            shape_id: 99,
+            shape_type: ShapeType::Monochrome,
+            width: 10,
+            height: 6,
+            pitch: 2,
+            data_bytes: mono.len() as u32,
+            hotspot_x: 1,
+            hotspot_y: 2,
+        };
+        header.commit_shape_write(slot, mono_meta);
+        let mut buf = Vec::new();
+        assert_eq!(section.read_shape_into(seq, &mut buf), Some(mono_meta));
+        assert_eq!(buf, mono);
+
+        // Concurrent atomic writer overwriting both ping-pong slots while reader validates
+        // that every accepted snapshot is tear-free.
+        let writer_section = std::sync::Arc::clone(&section);
+        let writer = std::thread::spawn(move || {
+            let header = writer_section.header();
+            for round in 1u32..=256 {
+                let seq = header.next_shape_seq();
+                let slot = header.begin_shape_write(seq);
+                let fill = (round & 0xff) as u8;
+                let payload = [fill; 64];
+                cursor::write_slot_atomic(writer_section.slot_words(slot), &payload);
+                header.commit_shape_write(
+                    slot,
+                    ShapeMeta {
+                        seq,
+                        shape_id: round,
+                        shape_type: ShapeType::Alpha,
+                        width: 4,
+                        height: 4,
+                        pitch: 16,
+                        data_bytes: 64,
+                        hotspot_x: 0,
+                        hotspot_y: 0,
+                    },
+                );
+            }
+        });
+        let mut seen = seq;
+        while !writer.is_finished() {
+            if let Some((got_seq, got_meta)) = section.read_latest_shape_into(seen, &mut buf) {
+                let expected = (got_meta.shape_id & 0xff) as u8;
+                assert_eq!(buf.len(), 64);
+                assert!(
+                    buf.iter().all(|&b| b == expected),
+                    "torn shape read for seq={got_seq} shape_id={}",
+                    got_meta.shape_id
+                );
+                seen = got_seq;
+            }
+        }
+        writer.join().expect("writer thread finished cleanly");
         Ok(())
     }
 }

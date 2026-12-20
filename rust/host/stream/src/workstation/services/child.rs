@@ -11,7 +11,7 @@ use butterpollo_session::workstation::{
 use butterpollo_win_graphics::{capture::ExactWindow, encoder::Encoder};
 use butterpollo_win_io::workstation::{
     identity::{BoundProcess, BoundWindow, WindowInput, WorkerIdentity},
-    supervisor::service::{Answer, Operation, Process},
+    supervisor::service::{self, Answer, Operation, Process},
 };
 use std::{
     rc::{Rc, Weak},
@@ -321,13 +321,14 @@ impl WindowOffers {
                     ensure!(allowed());
                     window.request_close()?;
                 }
-                for (_, process) in &pins {
-                    while !process.exited()? {
-                        ensure!(allowed(), "workstation restart revoked");
-                        ensure!(Instant::now() < until);
-                        butterpollo_win_graphics::timing::wait(Duration::from_millis(5));
-                    }
-                }
+                wait_for_restart_exits(
+                    pins.len(),
+                    until,
+                    |index| pins[index].1.exited(),
+                    service::fenced,
+                    Instant::now,
+                    butterpollo_win_graphics::timing::wait,
+                )?;
                 self.prune_exited();
                 for app in apps {
                     let prepared = self
@@ -382,12 +383,28 @@ impl WindowOffers {
                     .context("capture retired")?;
                 pin.check_worker(w)?;
                 let event = Event::decode(&event).map_err(|_| anyhow::anyhow!("invalid input"))?;
+                let target_pin = Rc::downgrade(&pin);
+                if should_rebind_browser_input(
+                    self.local
+                        .input
+                        .as_ref()
+                        .map(|(active, capture, _)| (*active, capture)),
+                    visit,
+                    &target_pin,
+                ) {
+                    self.stop_routes(false)?;
+                }
                 if self.local.input.is_none() {
-                    self.local.input = Some((visit, Rc::downgrade(&pin), pin.private_input()?));
+                    ensure!(allowed());
+                    if matches!(event, Event::Release) {
+                        pin.check()?;
+                        return Ok(Answer::Done);
+                    }
+                    self.local.input = Some((visit, target_pin.clone(), pin.private_input()?));
                 }
                 let (active, capture, input) =
                     self.local.input.as_mut().context("input retired")?;
-                ensure!(*active == visit && capture.ptr_eq(&Rc::downgrade(&pin)) && allowed());
+                ensure!(*active == visit && capture.ptr_eq(&target_pin) && allowed());
                 if let Some((delta, horizontal)) = wheel {
                     let Event::Move { x, y } = event else {
                         bail!("invalid wheel")
@@ -439,5 +456,191 @@ impl WindowOffers {
             input.release()?;
         }
         Ok(())
+    }
+}
+
+fn wait_for_restart_exits(
+    count: usize,
+    until: Instant,
+    mut exited: impl FnMut(usize) -> Result<bool>,
+    mut fenced: impl FnMut() -> bool,
+    mut now: impl FnMut() -> Instant,
+    mut sleep: impl FnMut(Duration),
+) -> Result<()> {
+    for index in 0..count {
+        loop {
+            ensure!(!fenced(), "workstation restart revoked");
+            if exited(index)? {
+                break;
+            }
+            ensure!(now() < until, "application did not exit before restart");
+            sleep(Duration::from_millis(5));
+        }
+    }
+    ensure!(!fenced(), "workstation restart revoked");
+    Ok(())
+}
+
+fn should_rebind_browser_input<T>(
+    current: Option<(u64, &Weak<T>)>,
+    visit: u64,
+    target: &Weak<T>,
+) -> bool {
+    current.is_some_and(|(active, capture)| {
+        active == visit && (capture.strong_count() == 0 || !capture.ptr_eq(target))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_input_rebinds_only_same_visit_on_target_switch_or_stale_pin() {
+        let pin_a = Rc::new(1u64);
+        let pin_b = Rc::new(2u64);
+        let weak_a = Rc::downgrade(&pin_a);
+        let weak_b = Rc::downgrade(&pin_b);
+
+        // No active route needs no teardown before bind.
+        assert!(!should_rebind_browser_input(None, 42, &weak_a));
+        // Same visit + same live pin reuses the existing WindowInput.
+        assert!(!should_rebind_browser_input(
+            Some((42, &weak_a)),
+            42,
+            &weak_a
+        ));
+        // Same visit switched to a different app's capture pin must release and rebind.
+        assert!(should_rebind_browser_input(
+            Some((42, &weak_a)),
+            42,
+            &weak_b
+        ));
+        // A different visit must never release or steal another visit's active route.
+        assert!(!should_rebind_browser_input(
+            Some((42, &weak_a)),
+            99,
+            &weak_b
+        ));
+        // Same visit whose old capture pin was dropped must also release and rebind.
+        drop(pin_a);
+        assert!(should_rebind_browser_input(
+            Some((42, &weak_a)),
+            42,
+            &weak_b
+        ));
+        assert!(!should_rebind_browser_input(
+            Some((42, &weak_a)),
+            99,
+            &weak_b
+        ));
+    }
+
+    #[test]
+    fn restart_exit_wait_survives_multi_second_shutdown_without_auth_exchanges_and_cancels_on_fence()
+     {
+        use std::cell::Cell;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        // 1) Multi-second wait across two slow-closing apps (600 ticks = 3.0 s,
+        // nearly 10x the 64-exchange budget) completes cleanly while consuming IPC
+        // authorization exchanges only for close (2) and relaunch (2) mutations.
+        let start = Instant::now();
+        let until = start + Duration::from_secs(5);
+        let clock = Cell::new(start);
+        let auth_exchanges = AtomicUsize::new(0);
+        let authorize = || {
+            auth_exchanges.fetch_add(1, Ordering::AcqRel);
+            true
+        };
+        let fence_tripped = AtomicBool::new(false);
+        let ticks = Cell::new(0usize);
+        // Close phase: 1 authorization per app.
+        for _ in 0..2 {
+            assert!(authorize());
+        }
+        assert_eq!(auth_exchanges.load(Ordering::Acquire), 2);
+        let result = wait_for_restart_exits(
+            2,
+            until,
+            |index| {
+                let threshold = if index == 0 { 200 } else { 600 };
+                Ok(ticks.get() >= threshold)
+            },
+            || fence_tripped.load(Ordering::Acquire),
+            || clock.get(),
+            |step| {
+                assert_eq!(step, Duration::from_millis(5));
+                ticks.set(ticks.get() + 1);
+                clock.set(clock.get() + step);
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "3-second shutdown should succeed: {result:?}"
+        );
+        assert_eq!(ticks.get(), 600);
+        assert_eq!(
+            auth_exchanges.load(Ordering::Acquire),
+            2,
+            "600 exit-wait ticks must consume zero IPC authorization exchanges"
+        );
+        // Relaunch phase: 1 authorization per app.
+        for _ in 0..2 {
+            assert!(authorize());
+        }
+        assert_eq!(auth_exchanges.load(Ordering::Acquire), 4);
+
+        // 2) Tripping the worker fence cancels immediately on the next tick
+        // without waiting out the 5-second timeout or issuing IPC auth exchanges.
+        let clock = Cell::new(start);
+        let fence_tripped = AtomicBool::new(false);
+        let ticks = Cell::new(0usize);
+        let err = wait_for_restart_exits(
+            2,
+            until,
+            |_| Ok(false),
+            || fence_tripped.load(Ordering::Acquire),
+            || clock.get(),
+            |step| {
+                let next_ticks = ticks.get() + 1;
+                ticks.set(next_ticks);
+                clock.set(clock.get() + step);
+                if next_ticks == 120 {
+                    fence_tripped.store(true, Ordering::Release);
+                }
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("workstation restart revoked"),
+            "{err:#}"
+        );
+        assert_eq!(ticks.get(), 120, "fence cancellation must stop immediately");
+        assert_eq!(auth_exchanges.load(Ordering::Acquire), 4);
+
+        // 3) An app that never exits (e.g. unsaved-changes dialog) still hits the
+        // 5-second timeout cleanly with 0 additional authorization exchanges consumed.
+        let clock = Cell::new(start);
+        let ticks = Cell::new(0usize);
+        let err = wait_for_restart_exits(
+            1,
+            until,
+            |_| Ok(false),
+            || false,
+            || clock.get(),
+            |step| {
+                ticks.set(ticks.get() + 1);
+                clock.set(clock.get() + step);
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("application did not exit before restart"),
+            "{err:#}"
+        );
+        assert_eq!(ticks.get(), 1000);
+        assert_eq!(auth_exchanges.load(Ordering::Acquire), 4);
     }
 }

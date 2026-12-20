@@ -376,6 +376,8 @@ impl Congestion {
         let mut loss_lost = if admit_loss { skipped } else { 0 };
         let mut received_bytes = 0;
         let mut sent_bytes = 0;
+        let mut seg_ready = self.base_delay.in_current_segment(now_us);
+        let (mut seg_cur_min, mut seg_min_other) = self.base_delay.cached_mins();
         let mut last_send = 0;
         let mut least_queue = u64::MAX;
         let mut last_arrival = None;
@@ -405,18 +407,40 @@ impl Congestion {
             received_bytes += u64::from(p.wire_bytes) * stride;
             last_arrival = Some(last_arrival.map_or(arrival, |a: u64| a.max(arrival)));
             // Queueing delay: one-way delay over the window's lowest.
-            let owd = (i128::from(arrival) - i128::from(p.sent_us))
-                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
-            let base = self.base_delay.add(now_us, owd);
+            let owd = if arrival >= p.sent_us {
+                (arrival - p.sent_us).min(i64::MAX as u64) as i64
+            } else {
+                let diff = p.sent_us - arrival;
+                if diff > i64::MAX as u64 {
+                    i64::MIN
+                } else {
+                    -(diff as i64)
+                }
+            };
+            let base = if seg_ready {
+                if owd < seg_cur_min {
+                    seg_cur_min = owd;
+                }
+                seg_cur_min.min(seg_min_other)
+            } else {
+                let base = self.base_delay.add_slow(now_us, owd);
+                seg_ready = self.base_delay.in_current_segment(now_us);
+                (seg_cur_min, seg_min_other) = self.base_delay.cached_mins();
+                base
+            };
             let queued = owd.saturating_sub(base).max(0) as u64;
             least_queue = least_queue.min(queued);
-            self.window_delay.add(queued);
-            self.stream_delay.add(queued);
+            let bucket = DelayHistogram::bucket(queued);
+            self.window_delay.add_bucket(bucket);
+            self.stream_delay.add_bucket(bucket);
             if let Some(deltas) = self.inter.add(p, arrival) {
                 self.bottleneck_sample(now_us, &deltas.group, stride);
                 let usage = self.trend.update(&deltas);
                 self.on_usage(usage);
             }
+        }
+        if seg_ready {
+            self.base_delay.commit_cur_min(seg_cur_min);
         }
         self.counters.packets += packets;
         self.counters.lost += lost;

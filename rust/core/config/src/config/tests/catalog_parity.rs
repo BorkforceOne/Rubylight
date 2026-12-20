@@ -120,7 +120,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     assert_eq!(REMOVED_KEYS.len(), 107);
     assert_eq!(REMOVED_PREFIXES.len(), 2);
     assert_eq!(FOLDED_KEYS.len(), 10);
-    assert_eq!(REMOVED_APP_KEYS.len(), 1);
+    assert_eq!(REMOVED_APP_KEYS.len(), 3);
     assert_eq!(RENAMED_APP_SWITCHES.len(), 1);
 }
 

@@ -19,33 +19,53 @@
     return { maxTop, viewTop, start, end };
   }
 
+  const widthCache = new WeakMap<LogLine, number>();
+
   /** Estimated character columns: tabs count as 4, and CJK, symbols/dingbats, and emoji take ~2ch. */
   export function displayWidth(text: string): number {
     if (!WIDE_OR_TAB.test(text)) return text.length;
+    const len = text.length;
     let width = 0;
-    for (const ch of text) {
-      const cp = ch.codePointAt(0) ?? 0;
-      if (cp === 0x09) {
-        width += 4;
+    for (let i = 0; i < len; i++) {
+      const code = text.charCodeAt(i);
+      if (code < 0x1100) {
+        width += code === 0x09 ? 4 : 1;
         continue;
       }
+      let cp = code;
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const low = text.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = ((code - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+          i++;
+        }
+      }
       width +=
-        cp >= 0x1100 &&
-        (cp <= 0x115f ||
-          cp === 0x2329 ||
-          cp === 0x232a ||
-          (cp >= 0x2600 && cp <= 0x27bf) ||
-          (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
-          (cp >= 0xac00 && cp <= 0xd7a3) ||
-          (cp >= 0xf900 && cp <= 0xfaff) ||
-          (cp >= 0xfe10 && cp <= 0xfe19) ||
-          (cp >= 0xfe30 && cp <= 0xfe6f) ||
-          (cp >= 0xff00 && cp <= 0xff60) ||
-          (cp >= 0xffe0 && cp <= 0xffe6) ||
-          (cp >= 0x1f000 && cp <= 0x1ffff) ||
-          (cp >= 0x20000 && cp <= 0x3fffd))
+        cp <= 0x115f ||
+        cp === 0x2329 ||
+        cp === 0x232a ||
+        (cp >= 0x2600 && cp <= 0x27bf) ||
+        (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+        (cp >= 0xac00 && cp <= 0xd7a3) ||
+        (cp >= 0xf900 && cp <= 0xfaff) ||
+        (cp >= 0xfe10 && cp <= 0xfe19) ||
+        (cp >= 0xfe30 && cp <= 0xfe6f) ||
+        (cp >= 0xff00 && cp <= 0xff60) ||
+        (cp >= 0xffe0 && cp <= 0xffe6) ||
+        (cp >= 0x1f000 && cp <= 0x1ffff) ||
+        (cp >= 0x20000 && cp <= 0x3fffd)
           ? 2
           : 1;
+    }
+    return width;
+  }
+
+  /** Cached column width per immutable `LogLine` so 1s log polls avoid rescanning unchanged history. */
+  export function lineDisplayWidth(line: LogLine): number {
+    let width = widthCache.get(line);
+    if (width === undefined) {
+      width = displayWidth(line.text);
+      widthCache.set(line, width);
     }
     return width;
   }
@@ -109,7 +129,14 @@
   const drawn = $derived(wraps ? lines : lines.slice(start, end));
 
   /** The longest line in estimated character columns: CJK, symbols/dingbats, and emoji take ~2ch so min-width does not clip them. */
-  const widest = $derived(lines.reduce((most, line) => Math.max(most, displayWidth(line.text)), 0));
+  const widest = $derived.by(() => {
+    let most = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const width = lineDisplayWidth(lines[i]!);
+      if (width > most) most = width;
+    }
+    return most;
+  });
 
   function measure() {
     const line = scroller?.querySelector<HTMLElement>('.line');

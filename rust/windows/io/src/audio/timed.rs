@@ -47,8 +47,9 @@ pub struct TimedProcessLoopback {
 }
 
 impl TimedProcessLoopback {
-    /// Matching rates make input and output frame positions interchangeable.
-    /// Never adopt samples that were queued before timing began.
+    /// Capture timestamps track exact 48 kHz input-frame offsets across
+    /// matching rates and PI clock-drift trimming. Never adopt samples that
+    /// were queued before timing began.
     pub fn new(capture: Loopback) -> Result<Self> {
         ensure!(capture.process_identity().is_some());
         ensure!(capture.rate == 48_000 && capture.samples.output_rate == capture.rate);
@@ -83,20 +84,28 @@ impl TimedProcessLoopback {
             };
             self.times.push(count, first, queued);
         })?;
-        let ready = self.capture.samples.read_playback(frames, out);
+        let result = self.capture.samples.read_playback(frames, out);
         let remaining = self.capture.samples.resampler.queued();
         self.capture.take_trimmed();
-        Ok(self.times.read(if ready { frames } else { 0 }, remaining))
+        let read = result.read.filter(|_| frames != 0);
+        Ok(self
+            .times
+            .read_resampled(result.trimmed_frames, read, remaining))
     }
 }
 
 impl super::CaptureSamples {
-    pub(super) fn read_playback(&mut self, frames: usize, out: &mut Vec<f32>) -> bool {
+    pub(super) fn read_playback(
+        &mut self,
+        frames: usize,
+        out: &mut Vec<f32>,
+    ) -> super::BoundedRead {
         // A Work pull drains up to six 5 ms blocks. Preserve the tail of a
         // short stall for the next pull. Beyond the playback deadline keep
         // a single batch, still subject to each block's original timestamp.
-        // Disable PI drift correction so CaptureTimes stays strictly 1:1 with
-        // 240 input frames per 240-frame output block and never clears timestamps.
-        self.read_bounded(frames, out, 50, 30, false)
+        // PI clock-drift correction stays enabled; `BoundedRead` reports the
+        // exact trimmed and consumed input frames plus starting fractional
+        // phase so `CaptureTimes` stays aligned without clearing timestamps.
+        self.read_bounded(frames, out, 50, 30, true)
     }
 }

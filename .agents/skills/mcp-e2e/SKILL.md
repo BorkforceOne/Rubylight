@@ -9,7 +9,7 @@ Use this skill when testing Rubylight Host or Nightjar Desktop through the stand
 
 ## Critical safety rules
 
-1. **Always isolate from the installed host.** Build and test with an isolated `RunManifest` (`tools/mcp_e2e.py`) pointing to a temp profile directory and named isolated ports within `48518..=48599` (default `48518-48535`, never `47984..=47990` or `48010`). Never edit, stop, or restart the installed Rubylight service.
+1. **Always isolate from the installed host.** Build and test with an isolated `RunManifest` (`tools/mcp_e2e.py`) pointing to a temp profile directory and named isolated ports within `48518..=48599` matching `Ports::from_base` (default base `48523`: `48518..=48544`, never `47984..=47991`, `47998..=48000`, `48002`, or `48010`). Never edit, stop, or restart the installed Rubylight service.
 2. **Installed host must be idle** on Windows before GPU/stream tests: run `python3 tools/mcp_e2e.py check-idle` (delegates to `rust/release/e2e_host.installed_idle()`).
 3. **Exit code 3 = AMD video-engine hang — STOP, DO NOT RETRY.** `tools/mcp_e2e.py smoke` preserves exit code `3` verbatim and stops immediately without retrying. Inspect logs and check Device Manager for Code 31 before running anything else.
 4. **Never leave private `target/` caches.** Build exclusively via `python3 tools/mcp.py build` (which delegates to `python3 tools/dev.py cargo --incremental -- build ... -p rubylight-mcp`).
@@ -37,10 +37,10 @@ Use this skill when testing Rubylight Host or Nightjar Desktop through the stand
          <work>/bin/nightjar --enable-mcp-bridge --mcp-socket <work>/client.sock
      ```
      (Add `--mcp-allow-control` for input leases; `dev_process` sets `NIGHTJAR_CONFIG_DIR`, `RUBYLIGHT_RUN_ID`, and `NIGHTJAR_MCP_RUN_ID` automatically when launching from a manifest.)
-   - **Rubylight Host** (isolates via `--config-dir` and `RUBYLIGHT_RUN_ID`):
+   - **Rubylight Host** (isolates via `--config-dir`, `--port <base_port>`, and `RUBYLIGHT_RUN_ID`):
      ```bash
      RUBYLIGHT_RUN_ID=<run_id> \
-         <work>/bin/butterpollo --config-dir <work>/config --enable-mcp-bridge --mcp-socket <work>/host.sock
+         <work>/bin/butterpollo --config-dir <work>/config --port 48523 --enable-mcp-bridge --mcp-socket <work>/host.sock
      ```
      (Add `--mcp-allow-control`, `--mcp-allow-dev` only for isolated diagnostics; `--mcp-pipe <path>` is accepted on Windows.)
 
@@ -54,7 +54,7 @@ Use this skill when testing Rubylight Host or Nightjar Desktop through the stand
        --host-pipe <work>/host.sock \
        --client-pid <client-pid> --client-exe <work>/bin/nightjar \
        --client-pipe <work>/client.sock \
-       --port https=48518 --port http=48523 --port web=48524
+       --port http=48523
    python3 tools/mcp_e2e.py manifest validate <work>/run-manifest.json
    ```
    `manifest create` automatically probes `host_started_unix_ms` and `client_started_unix_ms` for live PIDs (required by `dev_process` before any destructive `stop` / `restart` / `force_kill`).
@@ -82,7 +82,7 @@ Use this skill when testing Rubylight Host or Nightjar Desktop through the stand
   (human-only actions `approve_session`, `deny_session`, and `reset_kill_switch` are never exposed).
 - **Profile B (`diagnostics`, `--dev` only, 8 tools):**
   `dev_process`, `dev_telemetry`, `dev_logs`, `dev_config`, `dev_fault_inject`, `dev_watchdogs`, `dev_wait_for_state`, `dev_assert_frame`.
-  Destructive `dev_process` actions (`stop`, `restart`, `force_kill`) verify PID ownership strictly against full canonical executable paths and a required non-zero OS process creation timestamp (`host_started_unix_ms` / `client_started_unix_ms`, fail closed); `launch` and `restart` refuse bare executables, propagate `RUBYLIGHT_RUN_ID` (and `NIGHTJAR_MCP_RUN_ID` + `NIGHTJAR_CONFIG_DIR` for Nightjar), and require validated isolated `launch_args` (`--config-dir` + `--mcp-pipe`/`--mcp-socket` for `butterpollo`; `--enable-mcp-bridge` + `--mcp-socket` without `--config-dir`/`--profile-dir` for `nightjar`).
+  Destructive `dev_process` actions (`stop`, `restart`, `force_kill`) verify PID ownership strictly against full canonical executable paths and a required non-zero OS process creation timestamp (`host_started_unix_ms` / `client_started_unix_ms`, fail closed); `launch` and `restart` refuse bare executables, propagate `RUBYLIGHT_RUN_ID` (and `NIGHTJAR_MCP_RUN_ID` + `NIGHTJAR_CONFIG_DIR` for Nightjar), enforce consistent `Ports::from_base` manifest offsets, and require validated isolated `launch_args` (`--config-dir` + `--port <base_port>` + `--mcp-pipe`/`--mcp-socket` for `butterpollo`; `--enable-mcp-bridge` + `--mcp-socket` without `--config-dir`/`--profile-dir` for `nightjar`).
 
 ## Windows worker workflow
 

@@ -50,9 +50,18 @@ impl Drop for Following {
         self.followers.remove(self.id);
         self.input.cursor_unwatch(self.id);
         if let Some(handle) = self.handle.take() {
+            let followers = self.followers.clone();
+            let id = self.id;
             match tokio::runtime::Handle::try_current() {
-                Ok(runtime) => drop(runtime.spawn_blocking(move || drop(handle))),
-                Err(_) => drop(handle),
+                Ok(runtime) => drop(runtime.spawn_blocking(move || {
+                    drop(handle);
+                    // Purge any final BWE note emitted while `webrtc-media` was joining.
+                    followers.remove(id);
+                })),
+                Err(_) => {
+                    drop(handle);
+                    followers.remove(id);
+                }
             }
         }
     }

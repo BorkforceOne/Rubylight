@@ -72,13 +72,43 @@ impl Status {
 }
 
 /// The badge's circle in a `size` px icon: diameter, outer hairline and dark ring widths.
-/// About 45% of the icon, at least 8 px so the colour still reads at 16 px, and a whole
+/// About 48% of the icon, at least 8 px so the colour still reads at 16 px, and a whole
 /// number of pixels so its centre sits on the pixel grid.
 pub fn badge_geometry(size: usize) -> (f32, f32, f32) {
-    let diameter = ((size as f32 * 0.45).round()).max(8.0).min(size as f32);
-    let light = (size as f32 / 32.0).max(0.75);
-    let dark = (size as f32 / 20.0).max(1.0);
+    let diameter = ((size as f32 * 0.48).round()).max(8.0).min(size as f32);
+    let light = (size as f32 / 32.0).max(0.70);
+    let dark = (size as f32 / 22.0).max(0.85);
     (diameter, light, dark)
+}
+
+/// Exact Euclidean signed distance to a convex polygon (negative inside).
+fn polygon_sdf(px: f32, py: f32, points: &[[f32; 2]]) -> f32 {
+    let mut nearest = f32::MAX;
+    let mut positive = false;
+    let mut negative = false;
+    let count = points.len();
+    for i in 0..count {
+        let a = points[i];
+        let b = points[(i + 1) % count];
+        let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
+        let len_sq = (vx * vx + vy * vy).max(f32::EPSILON);
+        let t = (((px - a[0]) * vx + (py - a[1]) * vy) / len_sq).clamp(0.0, 1.0);
+        let dist = (px - (a[0] + t * vx)).hypot(py - (a[1] + t * vy));
+        if dist < nearest {
+            nearest = dist;
+        }
+        let cross = (px - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (py - b[1]);
+        if cross > 0.0 {
+            positive = true;
+        } else if cross < 0.0 {
+            negative = true;
+        }
+    }
+    if !(positive && negative) {
+        -nearest
+    } else {
+        nearest
+    }
 }
 
 /// Draw the status's badge in the bottom-right corner of a `width`×`height`
@@ -94,41 +124,43 @@ pub fn composite(pixels: &mut [u8], width: usize, height: usize, status: Status)
         return false;
     }
     let size = width.min(height);
-    let (diameter, light, dark) = badge_geometry(size);
+    let (diameter, base_light, base_dark) = badge_geometry(size);
+    // Keep ring widths crisp for circles while slightly tightening polygon rings
+    // so the triangle and diamond preserve a vivid pure colour core even at 16 px.
+    let (light, dark) = match status {
+        Status::Attention => (
+            (size as f32 / 38.0).max(0.55),
+            (size as f32 / 28.0).max(0.65),
+        ),
+        Status::Error => (
+            (size as f32 / 34.0).max(0.65),
+            (size as f32 / 24.0).max(0.80),
+        ),
+        _ => (base_light, base_dark),
+    };
     let radius = diameter / 2.0;
     let (cx, cy) = (width as f32 - radius, height as f32 - radius);
     let fill = status.color();
+    let triangle = [
+        [cx, cy - radius],
+        [cx - radius, cy + radius * 0.92],
+        [cx + radius, cy + radius * 0.92],
+    ];
+    let diamond = [
+        [cx, cy - radius],
+        [cx + radius, cy],
+        [cx, cy + radius],
+        [cx - radius, cy],
+    ];
     // The badge's shape differs per status, so colour is not the only
     // signal: Streaming a circle, Attention a triangle, Error a diamond.
-    // `signed` is the distance to the shape's edge, negative inside.
+    // All shapes fit strictly within `[width - diameter, width)` ×
+    // `[height - diameter, height)` so no vertex ever clips off the canvas.
     let signed = |px: f32, py: f32| -> f32 {
-        let (dx, dy) = (px - cx, py - cy);
         match status {
-            Status::Streaming => dx.hypot(dy) - radius,
-            Status::Error => (dx.abs() + dy.abs()) * std::f32::consts::FRAC_1_SQRT_2 - radius,
-            _ => {
-                // Triangle: apex up, base below the centre.
-                let apex = [cx, cy - radius];
-                let left = [cx - radius * 0.9, cy + radius * 0.8];
-                let right = [cx + radius * 0.9, cy + radius * 0.8];
-                let edge = |a: [f32; 2], b: [f32; 2]| {
-                    let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
-                    let t = (((px - a[0]) * vx + (py - a[1]) * vy) / (vx * vx + vy * vy))
-                        .clamp(0.0, 1.0);
-                    ((px - (a[0] + t * vx)).powi(2) + (py - (a[1] + t * vy)).powi(2)).sqrt()
-                };
-                let inside = {
-                    let sign = |a: [f32; 2], b: [f32; 2]| {
-                        (px - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (py - b[1])
-                    };
-                    let (d1, d2, d3) = (sign(apex, left), sign(left, right), sign(right, apex));
-                    (d1 >= 0.0) == (d2 >= 0.0) && (d2 >= 0.0) == (d3 >= 0.0)
-                };
-                let nearest = edge(apex, left)
-                    .min(edge(left, right))
-                    .min(edge(right, apex));
-                if inside { -nearest } else { nearest }
-            }
+            Status::Streaming => (px - cx).hypot(py - cy) - radius,
+            Status::Error => polygon_sdf(px, py, &diamond),
+            _ => polygon_sdf(px, py, &triangle),
         }
     };
     // Fraction of the pixel at signed distance `s` from the edge: a

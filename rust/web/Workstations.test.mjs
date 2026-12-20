@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { compile, parse } from 'svelte/compiler';
+import ts from 'typescript';
 import { createTestServer } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
@@ -1833,8 +1836,33 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
   assert.match(activeUnregisteredHtml, /Pause agent/);
   assert.match(activeUnregisteredHtml, /Take over/);
 
-  // 3. Awaiting approval MCP agent with session: null -> Approve and Deny buttons render standalone.
+  // 3. Awaiting approval MCP agent with session: null -> Approve and Deny buttons render standalone
+  //    when pending_request_id is present; missing pending_request_id hides Approve (fail closed).
   const awaitingApprovalStatus = workstations.normalizeStatus({
+    ...baseStatus,
+    agent: {
+      active: false,
+      paused: false,
+      awaiting_approval: true,
+      pending_request_id: 'req-standalone-1',
+      killed: false,
+      hotkey: 'Ctrl+Alt+Esc',
+      takeover_hotkey_registered: false,
+      recent_actions: [],
+    },
+  });
+  assert.equal(awaitingApprovalStatus.agent?.awaiting_approval, true);
+  assert.equal(awaitingApprovalStatus.agent?.pending_request_id, 'req-standalone-1');
+  const approvalHtml = render(WorkstationsPage, {
+    props: { initialStatus: awaitingApprovalStatus },
+  }).body;
+  assert.match(approvalHtml, /AI Agent Requesting Approval/);
+  assert.match(approvalHtml, /Approve to allow autonomous control, or deny to block it\./);
+  assert.match(approvalHtml, />Approve</);
+  assert.match(approvalHtml, />Deny</);
+  assert.doesNotMatch(approvalHtml, /Pause agent/);
+
+  const awaitingWithoutIdStatus = workstations.normalizeStatus({
     ...baseStatus,
     agent: {
       active: false,
@@ -1846,15 +1874,11 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
       recent_actions: [],
     },
   });
-  assert.equal(awaitingApprovalStatus.agent?.awaiting_approval, true);
-  const approvalHtml = render(WorkstationsPage, {
-    props: { initialStatus: awaitingApprovalStatus },
+  const missingIdHtml = render(WorkstationsPage, {
+    props: { initialStatus: awaitingWithoutIdStatus },
   }).body;
-  assert.match(approvalHtml, /AI Agent Requesting Approval/);
-  assert.match(approvalHtml, /Approve to allow autonomous control, or deny to block it\./);
-  assert.match(approvalHtml, />Approve</);
-  assert.match(approvalHtml, />Deny</);
-  assert.doesNotMatch(approvalHtml, /Pause agent/);
+  assert.doesNotMatch(missingIdHtml, />Approve</);
+  assert.match(missingIdHtml, />Deny</);
 
   // 4. Paused & Killed states when Work session is idle (phase: 'idle', not null).
   const idlePausedStatus = workstations.normalizeStatus({
@@ -1930,4 +1954,515 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
   const withSessionHtml = render(WorkstationsPage, { props: { initialStatus: withActiveSession } }).body;
   assert.match(withSessionHtml, /Active workstation session/);
   assert.equal((withSessionHtml.match(/AI Agent Active/g) ?? []).length, 2); // aria-label + h3 for ONE panel
+});
+
+test('Workstations.svelte delegates agent actions to api.workstations.agentAction with 401/CSRF retry and allows emergency actions while stale', async (t) => {
+  const pageSrc = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
+  assert.match(pageSrc, /api\.workstations\.agentAction\(action,\s*requestId\)/);
+  assert.match(pageSrc, /\{#key activeApproveRequestId\}/);
+  assert.match(pageSrc, /boundRequestId = untrack\(\(\) => activeApproveRequestId\)/);
+  assert.match(pageSrc, /onapproveagent=\{boundRequestId \? \(\) => handleApproveAgent\(boundRequestId\) : undefined\}/);
+  assert.match(pageSrc, /async function handleApproveAgent\(boundRequestId:\s*string\)/);
+  assert.match(pageSrc, /activeAgent\.pending_request_id\?\.trim\(\)\s*!==\s*requestId/);
+  assert.doesNotMatch(pageSrc, /fetchAgentCsrf|parseLiveAgent|cachedCsrfToken|fetch\('\/api\/workstations'/);
+  assert.match(pageSrc, /EMERGENCY_AGENT_ACTIONS/);
+  assert.match(pageSrc, /activeAgent && \(!activeSession \|\| stale\)/);
+
+  // AgentControlPanel with allowEmergency=true keeps emergency controls enabled while disabled/stale,
+  // while Approve and Reset remain locked.
+  const staleActiveHtml = render(AgentControlPanel, {
+    props: {
+      agent: {
+        active: true,
+        paused: false,
+        awaiting_approval: false,
+        killed: false,
+        hotkey: 'Ctrl+Alt+Esc',
+        takeover_hotkey_registered: true,
+        recent_actions: [],
+      },
+      disabled: true,
+      allowEmergency: true,
+      onpauseagent: () => {},
+      ontakeoveragent: () => {},
+    },
+  }).body;
+  assert.match(staleActiveHtml, /<button[^>]*>(?:(?!<\/button>)[\s\S])*?Pause agent(?:(?!<\/button>)[\s\S])*?<\/button>/);
+  assert.doesNotMatch(staleActiveHtml, /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Pause agent/);
+  assert.doesNotMatch(staleActiveHtml, /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Take over/);
+
+  const staleApprovalHtml = render(AgentControlPanel, {
+    props: {
+      agent: {
+        active: false,
+        paused: false,
+        awaiting_approval: true,
+        killed: false,
+        hotkey: 'Ctrl+Alt+Esc',
+        takeover_hotkey_registered: true,
+        recent_actions: [],
+      },
+      disabled: true,
+      allowEmergency: true,
+      onapproveagent: () => {},
+      ondenyagent: () => {},
+    },
+  }).body;
+  assert.match(staleApprovalHtml, /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Approve/);
+  assert.doesNotMatch(staleApprovalHtml, /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Deny/);
+
+  // api.workstations.agentAction automatically refreshes expired 401 session + CSRF and normalizes reply.
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; setCsrfToken(''); });
+  setCsrfToken('stale-csrf');
+  let postAttempts = 0;
+  let refreshed = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url === '/api/auth/refresh') {
+      refreshed += 1;
+      return new Response(JSON.stringify({ csrf_token: 'fresh-csrf' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === '/api/workstations' && init.method === 'POST') {
+      postAttempts += 1;
+      if (postAttempts === 1) {
+        return new Response(JSON.stringify({ error: 'Expired' }), { status: 401 });
+      }
+      assert.equal(init.headers['X-CSRF-Token'], 'fresh-csrf');
+      return new Response(
+        JSON.stringify({
+          agent: {
+            active: false,
+            paused: false,
+            awaiting_approval: false,
+            killed: true,
+            hotkey: 'Ctrl+Alt+Esc',
+            takeover_hotkey_registered: true,
+            recent_actions: [],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+  const reply = await api.workstations.agentAction('takeover_agent');
+  assert.equal(refreshed, 1);
+  assert.equal(postAttempts, 2);
+  assert.equal(reply.agent?.killed, true);
+  assert.equal(reply.agent?.takeover_hotkey_registered, true);
+
+  // approve_agent sends bound request_id and normalizes pending_request_id only while awaiting approval.
+  let capturedApproveBody = null;
+  globalThis.fetch = async (input, init = {}) => {
+    if (String(input) === '/api/workstations' && init.method === 'POST') {
+      capturedApproveBody = JSON.parse(String(init.body));
+      return new Response(
+        JSON.stringify({
+          agent: {
+            active: true,
+            paused: false,
+            awaiting_approval: false,
+            pending_request_id: 'req-stale',
+            killed: false,
+            hotkey: 'Ctrl+Alt+Esc',
+            recent_actions: [],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+  const approved = await api.workstations.agentAction('approve_agent', 'req-7');
+  assert.deepEqual(capturedApproveBody, { action: 'approve_agent', request_id: 'req-7' });
+  assert.equal(approved.agent?.active, true);
+  assert.equal(approved.agent?.pending_request_id, undefined);
+});
+
+test('Workstations and ActiveSessionPanel remount Approve button across pending_request_id changes and send exact bound requestId', async (t) => {
+  // Minimal DOM supporting Svelte 5 client mount/update/unmount & delegated clicks.
+  class MiniNode {
+    constructor(nodeType) {
+      this.nodeType = nodeType;
+      this.parentNode = null;
+      this.childNodes = [];
+      this._listeners = new Map();
+    }
+    get ownerDocument() { return doc; }
+    get firstChild() { return this.childNodes[0] ?? null; }
+    get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.childNodes.indexOf(this);
+      return i >= 0 ? (this.parentNode.childNodes[i + 1] ?? null) : null;
+    }
+    get previousSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.childNodes.indexOf(this);
+      return i > 0 ? this.parentNode.childNodes[i - 1] : null;
+    }
+    get isConnected() {
+      let n = this;
+      while (n.parentNode) n = n.parentNode;
+      return n === doc.body || n === doc.documentElement;
+    }
+    appendChild(child) { return this.insertBefore(child, null); }
+    insertBefore(child, ref) {
+      if (child.nodeType === 11) {
+        for (const c of [...child.childNodes]) this.insertBefore(c, ref);
+        return child;
+      }
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, child);
+      else this.childNodes.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    remove() { this.parentNode?.removeChild(this); }
+    before(node) { this.parentNode?.insertBefore(node, this); }
+    after(node) { this.parentNode?.insertBefore(node, this.nextSibling); }
+    append(...nodes) { for (const n of nodes) this.appendChild(n); }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this._listeners.get(type)?.delete(fn); }
+    dispatchEvent(ev) {
+      ev.target = this;
+      ev.composedPath = () => {
+        const path = [];
+        for (let n = this; n; n = n.parentNode) path.push(n);
+        if (this.isConnected) path.push(doc, win);
+        return path;
+      };
+      for (const n of ev.composedPath()) {
+        ev.currentTarget = n;
+        for (const fn of n._listeners?.get(ev.type) ?? []) fn.call(n, ev);
+      }
+      return true;
+    }
+    get textContent() { return this.childNodes.map((c) => c.textContent).join(''); }
+    set textContent(v) {
+      for (const c of [...this.childNodes]) this.removeChild(c);
+      if (v) this.appendChild(new MiniText(String(v)));
+    }
+  }
+  class MiniText extends MiniNode {
+    constructor(data) { super(3); this.data = String(data); }
+    get nodeValue() { return this.data; }
+    set nodeValue(v) { this.data = String(v); }
+    get textContent() { return this.data; }
+    set textContent(v) { this.data = String(v); }
+    cloneNode() { return new MiniText(this.data); }
+  }
+  class MiniComment extends MiniNode {
+    constructor(data = '') { super(8); this.data = String(data); }
+    get textContent() { return ''; }
+    cloneNode() { return new MiniComment(this.data); }
+  }
+  class MiniFragment extends MiniNode {
+    constructor() { super(11); }
+    cloneNode(deep) {
+      const f = new MiniFragment();
+      if (deep) for (const c of this.childNodes) f.appendChild(c.cloneNode(true));
+      return f;
+    }
+  }
+  class MiniElement extends MiniNode {
+    constructor(tag) {
+      super(1);
+      this.tagName = tag.toUpperCase();
+      this.nodeName = this.tagName;
+      this.attributes = new Map();
+      this.classList = {
+        toggle: (cls, force) => {
+          const set = new Set((this.className || '').split(/\s+/).filter(Boolean));
+          if (force === undefined ? !set.has(cls) : force) set.add(cls); else set.delete(cls);
+          this.className = [...set].join(' ');
+        },
+        add: (...cs) => cs.forEach((c) => this.classList.toggle(c, true)),
+        remove: (...cs) => cs.forEach((c) => this.classList.toggle(c, false)),
+        contains: (c) => (this.className || '').split(/\s+/).includes(c),
+      };
+    }
+    get className() { return this.attributes.get('class') ?? ''; }
+    set className(v) { this.attributes.set('class', String(v)); }
+    getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    removeAttribute(k) { this.attributes.delete(k); }
+    cloneNode(deep) {
+      const el = new MiniElement(this.tagName);
+      for (const [k, v] of this.attributes) el.attributes.set(k, v);
+      if (deep) for (const c of this.childNodes) el.appendChild(c.cloneNode(true));
+      return el;
+    }
+    querySelectorAll(tag) {
+      const out = [];
+      const want = tag.toUpperCase();
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 1 && c.tagName === want) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    click() { this.dispatchEvent({ type: 'click', bubbles: true, cancelable: true }); }
+  }
+  function parseHtmlToFragment(html) {
+    const root = new MiniFragment();
+    const stack = [root];
+    const re = /<!--([\s\S]*?)-->|<!>|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)([^>]*?)(\/?)>|([^<]+)/g;
+    let m;
+    while ((m = re.exec(html))) {
+      const cur = stack[stack.length - 1];
+      if (m[1] !== undefined) cur.appendChild(new MiniComment(m[1]));
+      else if (m[0] === '<!>') cur.appendChild(new MiniComment(''));
+      else if (m[2]) { if (stack.length > 1) stack.pop(); }
+      else if (m[3]) {
+        const el = new MiniElement(m[3]);
+        const attrRe = /([a-zA-Z0-9_:-]+)(?:="([^"]*)")?/g;
+        let am;
+        while ((am = attrRe.exec(m[4] || ''))) el.setAttribute(am[1], am[2] ?? '');
+        cur.appendChild(el);
+        if (!m[5] && !['INPUT', 'IMG', 'BR', 'HR'].includes(el.tagName)) stack.push(el);
+      } else if (m[6]) cur.appendChild(new MiniText(m[6]));
+    }
+    return root;
+  }
+  class MiniTemplate extends MiniElement {
+    constructor() { super('template'); this.content = new MiniFragment(); }
+    set innerHTML(v) { this.content = parseHtmlToFragment(v); }
+  }
+  const doc = Object.assign(new MiniNode(9), {
+    documentElement: new MiniElement('html'),
+    body: new MiniElement('body'),
+    createElement: (tag) => (tag.toLowerCase() === 'template' ? new MiniTemplate() : new MiniElement(tag)),
+    createTextNode: (text) => new MiniText(text),
+    createComment: (text) => new MiniComment(text),
+    createDocumentFragment: () => new MiniFragment(),
+    importNode: (n, deep) => n.cloneNode(deep),
+  });
+  doc.documentElement.appendChild(doc.body);
+  const win = Object.assign(new MiniNode(0), { document: doc });
+
+  const prevGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    Node: globalThis.Node,
+    Element: globalThis.Element,
+    HTMLElement: globalThis.HTMLElement,
+    Text: globalThis.Text,
+    Comment: globalThis.Comment,
+    DocumentFragment: globalThis.DocumentFragment,
+  };
+  Object.assign(globalThis, {
+    document: doc,
+    window: win,
+    Node: MiniNode,
+    Element: MiniElement,
+    HTMLElement: MiniElement,
+    Text: MiniText,
+    Comment: MiniComment,
+    DocumentFragment: MiniFragment,
+  });
+  t.after(() => Object.assign(globalThis, prevGlobals));
+
+  function compileClientSvelte(relPath, importMap) {
+    const raw = readFileSync(new URL(relPath, import.meta.url), 'utf8');
+    let code = compile(raw, { filename: relPath, generate: 'client' }).js.code;
+    for (const [spec, target] of Object.entries(importMap)) {
+      code = code.replaceAll(`'${spec}'`, JSON.stringify(target)).replaceAll(`"${spec}"`, JSON.stringify(target));
+    }
+    return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+  }
+
+  const internalUrl = new URL('./node_modules/svelte/src/internal/client/index.js', import.meta.url).href;
+  const discloseUrl = new URL('./node_modules/svelte/src/internal/disclose-version.js', import.meta.url).href;
+  const svelteUrl = new URL('./node_modules/svelte/src/index-client.js', import.meta.url).href;
+  const noopUrl = `data:text/javascript;base64,${Buffer.from('export default function Noop() {}').toString('base64')}`;
+  const wsLibStubUrl = `data:text/javascript;base64,${Buffer.from(
+    'export const activityPathMeta = () => null; export const formatActivityTime = () => ({ label: "12:00", iso: "" }); export const presentationLabel = () => "Desktop"; export const sessionPhaseLabel = () => "Active"; export const sessionPhasePill = () => "ready";',
+  ).toString('base64')}`;
+  const baseMap = {
+    'svelte/internal/client': internalUrl,
+    'svelte/internal/disclose-version': discloseUrl,
+    svelte: svelteUrl,
+  };
+  const buttonUrl = compileClientSvelte('./src/components/Button.svelte', {
+    ...baseMap,
+    './Icon.svelte': noopUrl,
+    '../lib/router.svelte': `data:text/javascript;base64,${Buffer.from('export function link() {}').toString('base64')}`,
+  });
+  const agentPanelUrl = compileClientSvelte('./src/components/workstations/AgentControlPanel.svelte', {
+    ...baseMap,
+    '../Button.svelte': buttonUrl,
+    '../../lib/workstations': wsLibStubUrl,
+  });
+  const activePanelUrl = compileClientSvelte('./src/components/workstations/ActiveSessionPanel.svelte', {
+    ...baseMap,
+    '../Badge.svelte': noopUrl,
+    '../Banner.svelte': noopUrl,
+    '../Button.svelte': buttonUrl,
+    '../Dialog.svelte': noopUrl,
+    '../StatusPill.svelte': noopUrl,
+    './AgentControlPanel.svelte': agentPanelUrl,
+    '../../lib/workstations': wsLibStubUrl,
+  });
+
+  const { default: ClientActiveSessionPanel } = await import(activePanelUrl);
+  const svelte = await import(svelteUrl);
+  const $ = await import(internalUrl);
+
+  // Wire ActiveSessionPanel.onapproveagent through Workstations.svelte's actual handleApproveAgent
+  // directly into api.workstations.agentAction (with mocked fetch) to verify end-to-end binding.
+  const pageSrc = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
+  const approveDecl = parse(pageSrc, { modern: true }).instance.content.body.find(
+    (n) => n.type === 'FunctionDeclaration' && n.id?.name === 'handleApproveAgent',
+  );
+  assert.ok(approveDecl, 'handleApproveAgent found in Workstations.svelte');
+  const approveJs = ts.transpileModule(pageSrc.slice(approveDecl.start, approveDecl.end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const postedBodies = [];
+  const failures = [];
+  const prevFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = prevFetch; setCsrfToken(''); });
+  setCsrfToken('csrf-live');
+  globalThis.fetch = async (input, init = {}) => {
+    if (String(input) === '/api/workstations' && init.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      postedBodies.push(body);
+      return new Response(
+        JSON.stringify({
+          agent: { active: true, paused: false, awaiting_approval: false, killed: false, hotkey: 'Ctrl+Alt+Esc', recent_actions: [] },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  const state = $.proxy({
+    agent: {
+      active: false,
+      paused: false,
+      awaiting_approval: true,
+      pending_request_id: 'req-a',
+      hotkey: 'Ctrl+Alt+Esc',
+      takeover_hotkey_registered: true,
+      recent_actions: [],
+    },
+  });
+
+  const runWorkstationsApprove = Function(
+    'getActiveAgent',
+    'saveFailed',
+    'postAgentAction',
+    `return async (boundRequestId) => {
+       const activeAgent = getActiveAgent();
+       ${approveJs}
+       await handleApproveAgent(boundRequestId);
+     };`,
+  )(
+    () => state.agent,
+    (title, err) => failures.push({ title, message: err instanceof Error ? err.message : String(err) }),
+    async (action, _busy, _label, _ok, requestId) => {
+      await api.workstations.agentAction(action, requestId);
+    },
+  );
+
+  const receivedIds = [];
+  const host = new MiniElement('div');
+  doc.body.appendChild(host);
+  const inst = svelte.mount(ClientActiveSessionPanel, {
+    target: host,
+    props: {
+      session: {
+        generation: 2,
+        phase: 'active',
+        presentation: 'desktop',
+        controller: null,
+        viewers: [],
+        affected_apps: [],
+      },
+      get agentOverride() { return state.agent; },
+      ondisconnectcontroller: () => {},
+      onremoveviewer: () => {},
+      onrevokeviewer: () => {},
+      onemergencydisconnect: () => {},
+      onrestart: () => {},
+      onend: () => {},
+      onapproveagent: async (requestId) => {
+        receivedIds.push(requestId);
+        await runWorkstationsApprove(requestId);
+      },
+      ondenyagent: () => {},
+    },
+  });
+
+  try {
+    const findApproveBtn = () => host.querySelectorAll('button').find((b) => b.textContent.trim() === 'Approve');
+
+    // 1. Clicking Approve for requester A sends { action: 'approve_agent', request_id: 'req-a' }.
+    const btnA = findApproveBtn();
+    assert.ok(btnA, 'Approve button renders when pending_request_id is req-a');
+    btnA.click();
+    await Promise.resolve();
+    assert.deepEqual(receivedIds, ['req-a']);
+    assert.deepEqual(postedBodies, [{ action: 'approve_agent', request_id: 'req-a' }]);
+
+    // 2. Polling switches pending_request_id from req-a -> req-b: Approve DOM button MUST remount.
+    state.agent = { ...state.agent, pending_request_id: 'req-b' };
+    svelte.flushSync();
+    const btnB = findApproveBtn();
+    assert.ok(btnB, 'Approve button renders for replacement requester B');
+    assert.notEqual(btnA, btnB, 'Approve DOM button must remount when pending_request_id changes');
+    assert.equal(btnA.isConnected, false, 'old Approve button for req-a is detached, cancelling mid-click gesture');
+    assert.equal(btnB.isConnected, true);
+
+    // Clicking detached btnA never fires, and even programmatically invoking btnA's raw handler
+    // STILL passes req-a (which handleApproveAgent rejects without approving req-b!).
+    btnA.click();
+    await Promise.resolve();
+    assert.deepEqual(receivedIds, ['req-a']);
+    const eventsSym = Object.getOwnPropertySymbols(btnA).find((s) => s.description === 'events');
+    assert.ok(eventsSym && typeof btnA[eventsSym]?.click === 'function');
+    btnA[eventsSym].click();
+    await Promise.resolve();
+    assert.deepEqual(receivedIds, ['req-a', 'req-a']);
+    assert.deepEqual(postedBodies, [{ action: 'approve_agent', request_id: 'req-a' }]);
+    assert.equal(failures.length, 1);
+    assert.match(failures[0].message, /changed before confirmation/i);
+
+    // 3. Clicking live btnB approves req-b via api.workstations.agentAction.
+    btnB.click();
+    await Promise.resolve();
+    assert.deepEqual(receivedIds, ['req-a', 'req-a', 'req-b']);
+    assert.deepEqual(postedBodies, [
+      { action: 'approve_agent', request_id: 'req-a' },
+      { action: 'approve_agent', request_id: 'req-b' },
+    ]);
+
+    // 4. Clearing pending_request_id removes the Approve button while keeping Deny mounted.
+    state.agent = { ...state.agent, pending_request_id: '' };
+    svelte.flushSync();
+    assert.equal(findApproveBtn(), undefined);
+    assert.ok(host.querySelectorAll('button').find((b) => b.textContent.trim() === 'Deny'));
+  } finally {
+    svelte.unmount(inst);
+  }
 });

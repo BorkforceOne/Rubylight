@@ -107,6 +107,7 @@ export interface WorkstationAgentState {
   active: boolean;
   paused: boolean;
   awaiting_approval?: boolean;
+  pending_request_id?: string | null;
   killed?: boolean;
   hotkey: string;
   takeover_hotkey_registered?: boolean;
@@ -2285,7 +2286,6 @@ export function normalizeAgentState(raw: unknown): WorkstationAgentState | undef
     typeof entry.hotkey === 'string' && entry.hotkey.trim()
       ? neutral(entry.hotkey.trim())
       : 'Ctrl+Alt+Esc';
-  const takeover_hotkey_registered = entry.takeover_hotkey_registered === true;
   const recent_actions: WorkstationAgentAction[] = Array.isArray(entry.recent_actions)
     ? entry.recent_actions
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
@@ -2300,9 +2300,19 @@ export function normalizeAgentState(raw: unknown): WorkstationAgentState | undef
           outcome: typeof item.outcome === 'string' && item.outcome.trim() ? neutral(item.outcome.trim()) : 'ok',
         }))
     : [];
-  const state: WorkstationAgentState = { active, paused, hotkey, takeover_hotkey_registered, recent_actions };
+  const state: WorkstationAgentState = { active, paused, hotkey, recent_actions };
+  if (typeof entry.takeover_hotkey_registered === 'boolean') {
+    state.takeover_hotkey_registered = entry.takeover_hotkey_registered;
+  }
   if (typeof entry.awaiting_approval === 'boolean') {
     state.awaiting_approval = entry.awaiting_approval;
+  }
+  if (
+    entry.awaiting_approval === true &&
+    typeof entry.pending_request_id === 'string' &&
+    entry.pending_request_id.trim()
+  ) {
+    state.pending_request_id = entry.pending_request_id.trim();
   }
   if (typeof entry.killed === 'boolean') {
     state.killed = entry.killed;
@@ -2919,5 +2929,24 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           repair_id: repairId,
         }),
       ),
+    agentAction: async (
+      action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent',
+      requestId?: string,
+    ): Promise<{ agent: WorkstationAgentState | null }> => {
+      const payload: Record<string, string> = { action };
+      if (action === 'approve_agent' && typeof requestId === 'string' && requestId.trim()) {
+        payload.request_id = requestId.trim();
+      }
+      const raw = await call<unknown>('POST', '/api/workstations', payload);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { agent: null };
+      const record = raw as Record<string, unknown>;
+      const session =
+        record.session && typeof record.session === 'object' && !Array.isArray(record.session)
+          ? (record.session as Record<string, unknown>)
+          : null;
+      return {
+        agent: normalizeAgentState(record.agent ?? session?.agent) ?? null,
+      };
+    },
   };
 }

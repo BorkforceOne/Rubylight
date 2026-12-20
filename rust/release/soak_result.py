@@ -67,7 +67,8 @@ def video_windows(path, fps, warmup=3, *, observed_end_ms=None):
         row['interval_ms'] = (row['assembled_us'] - previous) / 1000 if previous is not None else 0
         previous = row['assembled_us']
         row['fresh'] = row['render_frame'] != 0 and row['render_frame'] != last_picture
-        last_picture = row['render_frame']
+        if row['render_frame'] != 0:
+            last_picture = row['render_frame']
         if row['arrival_ms'] < start + warmup * 1000:
             continue
         if bucket and row['arrival_ms'] - bucket[0]['arrival_ms'] >= 10000:

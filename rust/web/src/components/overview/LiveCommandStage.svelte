@@ -3,12 +3,14 @@
   // A single stream opens in place. With several, open the relevant device row.
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
+  import PrivacyCurtainControl from './PrivacyCurtainControl.svelte';
   import SessionDisplay from './SessionDisplay.svelte';
   import StreamCard from './StreamCard.svelte';
   import SuspendButton from '../session/SuspendButton.svelte';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { diagnosticsText, leadStream, pipelinePhases, specPills, stageTitle, traces, worstHealth } from './studio-telemetry';
-  import { api, type App, type QuickSuspendStatus, type SessionStatus, type StreamSession, type StutterStageId } from '../../lib/api';
+  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, specPills, stageTitle, traces, worstHealth } from './studio-telemetry';
+  import { api, type App, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionStatus, type StreamSession, type StutterStageId } from '../../lib/api';
+  import { copyText } from '../../lib/clipboard';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { duration, ms } from '../../lib/format';
   import { link } from '../../lib/router.svelte';
@@ -22,6 +24,8 @@
     status?: SessionStatus | null;
     /** Quick Suspend's state: Suspend game shows when the host can pause the game now. */
     quick?: QuickSuspendStatus | null;
+    /** Live physical monitor privacy curtain snapshot when the host supports it. */
+    curtain?: PrivacyCurtainStatus | null;
     /** The last poll went unanswered: the figures stay, marked as old. */
     stale?: boolean;
     /** The region's name. */
@@ -32,20 +36,24 @@
     /** After the game was quit. */
     onchange?: () => void;
   }
-  let { streams, game = null, status = null, quick = null, stale = false, label = 'Live stream', disconnecting = null, ondisconnect, onchange }: Props = $props();
+  let { streams, game = null, status = null, quick = null, curtain = null, stale = false, label = 'Live stream', disconnecting = null, ondisconnect, onchange }: Props = $props();
 
   const lead = $derived(leadStream(streams) as StreamSession);
   const health = $derived(worstHealth(streams));
   const measured = $derived(lead.performance.sample_frames > 0);
-  const readings = $derived(traces(lead));
-  const pills = $derived(specPills(lead));
-  const title = $derived(stageTitle(streams, game?.name ?? null));
-  const appName = $derived(status?.app?.name || status?.appName || game?.name || 'the game');
   const single = $derived(streams.length === 1 ? lead : null);
-  const presentToSent = $derived(measured && lead.performance.stages && lead.performance.stages.frames > 0 ? lead.performance.stages.present_to_sent : null);
-  const stutter = $derived(lead.stutter_recent ?? lead.stutter ?? null);
+  let rows = $state<HTMLElement>();
+  const detailsId = $props.id();
+  let detailsOpen = $state(false);
+  let actionsOpen = $state(false);
+  const readings = $derived(single && detailsOpen ? traces(lead) : []);
+  const pills = $derived(single && detailsOpen ? specPills(lead) : []);
+  const title = $derived(single && detailsOpen ? stageTitle(streams, game?.name ?? null) : '');
+  const appName = $derived(status?.app?.name || status?.appName || game?.name || 'the game');
+  const presentToSent = $derived(single && detailsOpen && measured && lead.performance.stages && lead.performance.stages.frames > 0 ? lead.performance.stages.present_to_sent : null);
+  const stutter = $derived(single && detailsOpen ? (lead.stutter_recent ?? lead.stutter ?? null) : null);
   const lostStage = $derived(stutter?.stages.find((stage) => stage.id === stutter?.dominant) ?? null);
-  const pipeline = $derived(lead.pipeline_rates ?? null);
+  const pipeline = $derived(single && detailsOpen ? (lead.pipeline_rates ?? null) : null);
   const timing = (value: number) => (measured ? ms(value) : '–');
   const hz = (mhz: number | null) => (mhz == null ? '–' : (mhz / 1000).toFixed(mhz < 100_000 ? 1 : 0));
   const stageWords: Record<StutterStageId, string> = {
@@ -56,11 +64,7 @@
     send: 'sending',
   };
 
-  let rows = $state<HTMLElement>();
-  const detailsId = $props.id();
-  let detailsOpen = $state(false);
-  let actionsOpen = $state(false);
-  const network = $derived(readings.find((trace) => trace.id === 'network'));
+  const network = $derived(networkSummary(lead));
   const otherCount = $derived(streams.filter((item) => item.state === 'RUNNING' && item !== lead).length);
   const device = $derived(lead.device_name || 'a device');
   const name = $derived(game?.name || status?.app?.name || status?.appName || 'Live stream');
@@ -85,7 +89,7 @@
   async function copyDiagnostics() {
     const text = streams.map((stream) => diagnosticsText(stream, game?.name ?? null)).join('\n\n');
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       copied = true;
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => (copied = false), 1500);
@@ -165,11 +169,12 @@
       </button>
       {#if stale}
         <p class="old" role="status">Waiting for this PC. These figures are a few seconds old.</p>
-      {:else if health && health.level !== 'healthy'}
-        <p class="notice {health.level === 'action' ? 'danger' : 'warn'}" role="status">
+      {:else if health?.level === 'action'}
+        <p class="notice danger" role="status">
           {health.cause} <a href="/troubleshoot" use:link>Troubleshoot</a>
         </p>
       {/if}
+      <PrivacyCurtainControl {curtain} {onchange} />
       <div class="deck" id="{detailsId}-actions" hidden={!actionsOpen}>
         <Button size="sm" icon={copied ? 'check' : 'copy'} onclick={copyDiagnostics}>
           <span role="status">{#key copied}<span class="copy-label">{copied ? 'Copied' : 'Copy diagnostics'}</span>{/key}</span>
@@ -194,7 +199,11 @@
           {#each pills as pill (pill)}<li>{pill}</li>{/each}
           {#if lead.uptime_seconds}<li>{duration(lead.uptime_seconds)}</li>{/if}
         </ul>
-        {#if !stale && health?.level === 'healthy'}<p>{health.cause}</p>{/if}
+        {#if !stale && health && health.level !== 'action'}
+          <p>
+            {health.cause}{#if health.level === 'attention'} <a href="/troubleshoot" use:link>Troubleshoot</a>{/if}
+          </p>
+        {/if}
       </div>
       <TelemetrySparklines traces={readings} phases={pipelinePhases(lead.performance.stages, measured)} {stale} />
       <dl class="metrics">
@@ -269,8 +278,10 @@
   .stage {
     padding: var(--space-5);
     background: var(--panel);
+    background-image: var(--wash-accent);
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
+    box-shadow: var(--edge), var(--shadow);
     container-type: inline-size;
     min-width: 0;
   }
@@ -303,12 +314,15 @@
     margin-block: var(--space-1) var(--space-2);
   }
   .more, .quality {
-    transition: background-color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      translate var(--duration-fast) var(--ease-standard);
     min-height: var(--control-height);
     padding: 0;
-    border: 0;
+    border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: none;
+    background: var(--sunken);
     cursor: pointer;
     color: var(--ink);
   }
@@ -318,13 +332,18 @@
     display: grid;
     place-items: center;
   }
-  .more:hover, .more[aria-expanded='true'], .quality:hover { background: var(--sunken); }
+  .more:hover, .more[aria-expanded='true'], .quality:hover {
+    border-color: var(--line-strong);
+    background: var(--panel-raised);
+  }
+  .more[aria-expanded='true'] {
+    border-color: var(--accent-line);
+    color: var(--accent-text);
+  }
   .quality {
     width: 100%;
     margin-top: var(--space-4);
-    padding: var(--space-3) 0;
-    border-radius: 0;
-    border-top: 1px solid var(--line);
+    padding: var(--space-2) var(--space-4);
     flex-wrap: wrap;
     row-gap: var(--space-1);
     font-size: var(--text-sm);
@@ -335,7 +354,7 @@
   .attention .signal { color: var(--warn); }
   .action .signal { color: var(--danger); }
   .values { flex-wrap: wrap; row-gap: 0; font-variant-numeric: tabular-nums; }
-  .values strong { font-weight: var(--weight-medium); }
+  .values strong { font-weight: var(--weight-semibold); color: var(--ink); }
   .values > span { white-space: nowrap; }
   .values > span::before { content: '·'; margin-inline-end: var(--space-3); }
   .detail-label { color: var(--accent-text); margin-inline-start: auto; font-weight: var(--weight-semibold); }
@@ -345,9 +364,27 @@
   .copy-label { animation: console-fade var(--duration-fast) var(--ease-enter); }
   .deck { flex-wrap: wrap; gap: var(--space-2); padding-block-start: var(--space-3); }
   .old { color: var(--warn); }
-  .spec { display: grid; gap: var(--space-1); }
-  .spec p, .format { color: var(--muted); font-size: var(--text-sm); }
-  .format { flex-wrap: wrap; row-gap: 0; padding: 0; list-style: none; }
+  .spec { display: grid; gap: var(--space-2); }
+  .spec p { color: var(--muted); font-size: var(--text-sm); }
+  .format {
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .format li {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--sunken);
+    color: var(--ink-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    font-variant-numeric: tabular-nums;
+  }
   .rows > :global(*) { border-top: 1px solid var(--line); }
   .drawer {
     display: grid;
@@ -394,7 +431,7 @@
   @container (max-width: 435px) {
     .detail-label { display: none; }
     .arrow { margin-inline-start: auto; }
-    .quality { margin-top: var(--space-2); padding-block-end: 0; }
+    .quality { margin-top: var(--space-2); padding-inline: var(--space-3); }
   }
   @container (max-width: 520px) {
     .metrics {

@@ -370,16 +370,26 @@ fn setup_reg_strings(
 
 fn inspect_gamepad_device() -> Option<GamepadDeviceSnapshot> {
     use windows::{
-        Win32::Devices::DeviceAndDriverInstallation::{
-            CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_Status, CM_PROB, CM_PROB_DISABLED,
-            CM_PROB_DISABLED_SERVICE, CM_PROB_NEED_RESTART, CR_SUCCESS, DI_NEEDREBOOT,
-            DI_NEEDRESTART, DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, DN_STARTED, HDEVINFO,
-            SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W, SPDRP_DRIVER, SPDRP_HARDWAREID,
-            SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
-            SetupDiGetDeviceInstallParamsW, SetupDiGetDeviceInstanceIdW,
+        Win32::{
+            Devices::DeviceAndDriverInstallation::{
+                CM_DEVNODE_STATUS_FLAGS, CM_PROB, CM_PROB_DISABLED, CM_PROB_DISABLED_SERVICE,
+                CM_PROB_NEED_RESTART, CONFIGRET, CR_FAILURE, CR_SUCCESS, DI_NEEDREBOOT,
+                DI_NEEDRESTART, DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, DN_STARTED,
+                HDEVINFO, SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W, SPDRP_DRIVER, SPDRP_HARDWAREID,
+                SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+                SetupDiGetDeviceInstallParamsW, SetupDiGetDeviceInstanceIdW,
+            },
+            Foundation::FreeLibrary,
+            System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
         },
-        core::w,
+        core::{s, w},
     };
+    type GetDevNodeStatus = unsafe extern "system" fn(
+        *mut CM_DEVNODE_STATUS_FLAGS,
+        *mut CM_PROB,
+        u32,
+        u32,
+    ) -> CONFIGRET;
     struct DevSet(HDEVINFO);
     impl Drop for DevSet {
         fn drop(&mut self) {
@@ -425,8 +435,30 @@ fn inspect_gamepad_device() -> Option<GamepadDeviceSnapshot> {
             .and_then(|mut values| values.drain(..).next());
         let mut status = CM_DEVNODE_STATUS_FLAGS::default();
         let mut problem = CM_PROB::default();
-        // SAFETY: `device.DevInst` comes from this present device set.
-        let cr = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) };
+        // Load `cfgmgr32.dll` strictly from System32 so a planted DLL beside setup.exe in
+        // Downloads is never loaded elevated (`cfgmgr32.dll` is not a KnownDLL).
+        // SAFETY: `cfgmgr32.dll` is loaded from System32, `device.DevInst` belongs to `set`,
+        // and the module handle is freed before returning.
+        let cr = unsafe {
+            if let Ok(cfgmgr) =
+                LoadLibraryExW(w!("cfgmgr32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+            {
+                let res = match GetProcAddress(cfgmgr, s!("CM_Get_DevNode_Status")) {
+                    Some(proc) => {
+                        let get_status = std::mem::transmute::<
+                            unsafe extern "system" fn() -> isize,
+                            GetDevNodeStatus,
+                        >(proc);
+                        get_status(&mut status, &mut problem, device.DevInst, 0)
+                    }
+                    None => CR_FAILURE,
+                };
+                let _ = FreeLibrary(cfgmgr);
+                res
+            } else {
+                CR_FAILURE
+            }
+        };
         let mut install = SP_DEVINSTALL_PARAMS_W {
             cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
             ..Default::default()

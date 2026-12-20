@@ -214,9 +214,9 @@ impl Backend {
         matches!(self, Self::Vhf(_))
     }
     /// Whether the driver removes a client's pads as its handle closes, as
-    /// ViGEmBus does.
+    /// ViGEmBus and the first-party VHF driver (`EvtFileCleanup`) do.
     pub(super) fn frees_pads_on_close(&self) -> bool {
-        matches!(self, Self::Vigem(_))
+        matches!(self, Self::Vigem(_) | Self::Vhf(Some(_)))
     }
     /// Returns the profiles the installed driver offers, as a bit per profile.
     pub(super) fn open(profile: u16) -> Result<(Self, u32)> {
@@ -435,6 +435,14 @@ impl Backend {
             Self::Vhf(_) => false,
             #[cfg(test)]
             Self::Fake(_) => false,
+        }
+    }
+    /// Resets per-slot feedback deduplication state (such as ViGEm DS4 lightbar cache)
+    /// when controllers are released/parked so identical re-sent feedback after reconnect
+    /// is not suppressed.
+    pub(super) fn reset_feedback_state(&mut self) {
+        if let Self::Vigem(client) = self {
+            client.reset_feedback_state();
         }
     }
     /// Keeps a ViGEmBus DualShock 4's report flowing; VHF pads need nothing.

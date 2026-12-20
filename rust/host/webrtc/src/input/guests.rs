@@ -147,10 +147,12 @@ impl Core {
             self.summary.dropped += 1;
             return;
         }
-        guest.last_input_at = Some(now);
         let mask = guest.permission.input_mask();
         let events = match butterpollo_session::webrtc::input::parse(text) {
-            Ok(message) => guest.channel.translate(message),
+            Ok(message) => {
+                guest.last_input_at = Some(now);
+                guest.channel.translate(message)
+            }
             Err(error) => return self.invalid("input", &error),
         };
         let mut allowed = Vec::with_capacity(events.len());

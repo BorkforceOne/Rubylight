@@ -176,11 +176,47 @@ fn adapter(description: &str, matching_id: &str) -> Option<Adapter> {
 }
 
 /// Enumerate display adapters via DXGI (`CreateDXGIFactory1` -> `EnumAdapters1`).
+/// Loads `dxgi.dll` strictly from System32 so a planted DLL beside setup.exe in
+/// Downloads is never loaded elevated (`dxgi.dll` is not a KnownDLL).
 fn enumerate_dxgi() -> Result<Vec<Adapter>> {
-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ERROR_NOT_FOUND, IDXGIFactory1};
-    // SAFETY: `CreateDXGIFactory1` has no preconditions beyond loading `dxgi.dll`.
-    let factory: IDXGIFactory1 =
-        unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1 failed")?;
+    use windows::{
+        Win32::{
+            Foundation::{FreeLibrary, HMODULE},
+            Graphics::Dxgi::{DXGI_ERROR_NOT_FOUND, IDXGIFactory1},
+            System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+        },
+        core::{GUID, HRESULT, Interface, s, w},
+    };
+    type CreateFactory1 =
+        unsafe extern "system" fn(*const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
+    struct Library(HMODULE);
+    impl Drop for Library {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` was loaded by `LoadLibraryExW` and is freed once after COM objects drop.
+            let _ = unsafe { FreeLibrary(self.0) };
+        }
+    }
+    // SAFETY: `dxgi.dll` is loaded from System32 and stays loaded until after `factory` drops.
+    let _dxgi = Library(
+        unsafe { LoadLibraryExW(w!("dxgi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+            .context("loading dxgi.dll from System32 failed")?,
+    );
+    // SAFETY: `_dxgi.0` is live and `CreateDXGIFactory1` matches the DXGI C ABI.
+    let create: CreateFactory1 = unsafe {
+        let proc = GetProcAddress(_dxgi.0, s!("CreateDXGIFactory1"))
+            .context("CreateDXGIFactory1 export missing from dxgi.dll")?;
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateFactory1>(proc)
+    };
+    let mut raw_factory: *mut std::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: `IDXGIFactory1::IID` is static and `raw_factory` receives a COM reference on `Ok`.
+    unsafe { create(&IDXGIFactory1::IID, &mut raw_factory) }
+        .ok()
+        .context("CreateDXGIFactory1 failed")?;
+    if raw_factory.is_null() {
+        anyhow::bail!("CreateDXGIFactory1 returned a null factory");
+    }
+    // SAFETY: `CreateDXGIFactory1` succeeded and transferred one `IDXGIFactory1` reference.
+    let factory = unsafe { IDXGIFactory1::from_raw(raw_factory) };
     let mut raw = Vec::new();
     for index in 0.. {
         // SAFETY: `factory` is a valid live COM interface.
@@ -214,6 +250,7 @@ fn enumerate_dxgi() -> Result<Vec<Adapter>> {
             flags: desc.Flags,
         });
     }
+    drop(factory);
     Ok(filter_dxgi_adapters(&raw))
 }
 

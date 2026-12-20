@@ -173,30 +173,32 @@ class ReleaseMeasurements(unittest.TestCase):
             cases = [('h264', False, 0), ('hevc', False, 0), ('av1', False, 0), ('hevc', True, 0),
                      ('hevc', False, 16), ('pyrowave', False, 0), ('pyrowave-hdr-444', False, 0)]
             for codec, vrr, recovery in cases:
-                case = work / f'e2e-{codec}-{vrr}-{recovery}'
+                name = codec + ('-vrr' if vrr else '-recovery' if recovery else '')
+                case = work / f'e2e-{name}'
                 case.mkdir()
                 text = PYROWAVE.replace('hdr_frames=0', 'hdr_frames=1800') if '-hdr' in codec else PYROWAVE
                 text = RECOVERY if recovery else text
                 (case / 'result.json').write_text(json.dumps(
-                    evaluate(text, 0, codec, '1920x1080x60', vrr, recovery=recovery, host_log=CLAIMS)))
+                    dict(case=name, **evaluate(text, 0, codec, '1920x1080x60', vrr, recovery=recovery, host_log=CLAIMS))))
             behind = work / 'e2e-hevc-behind'
             behind.mkdir()
             (behind / 'result.json').write_text(json.dumps(dict(
                 case='hevc-behind', repainted='520:3:16', **evaluate(GOOD, 0, 'hevc', '1920x1080x60'))))
-            # The 120 FPS cases on a 60 Hz release monitor: recorded, not failed.
-            for name in ('hevc-120', 'hevc-warp'):
+            # High-rate cases on a 60 Hz release monitor are recorded as display skips.
+            for name in ('hevc-120', 'hevc-144', 'hevc-warp'):
+                fps = 144 if name == 'hevc-144' else 120
                 skipped = work / f'e2e-{name}'
                 skipped.mkdir()
                 (skipped / 'result.json').write_text(json.dumps(dict(
-                    case=name, codec='hevc', mode='2560x1440x120', vrr=False, passed=True,
-                    skipped='the display refreshes at 60 Hz, below the requested 120 FPS')))
+                    case=name, codec='hevc', mode=f'2560x1440x{fps}', vrr=False, passed=True,
+                    skipped=f'the display refreshes at 60 Hz, below the requested {fps} FPS')))
             fast = work / 'e2e-hevc-120'
             command = [sys.executable, str(pathlib.Path(__file__).with_name('validation.py')), '--version', '7.9.5',
                        '--package', str(package), '--work', str(work), '--out', str(root / 'VALIDATION.json')]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             validation = json.loads((root / 'VALIDATION.json').read_text())['end_to_end']
-            self.assertEqual([s['case'] for s in validation['skipped_for_display']], ['hevc-120', 'hevc-warp'])
+            self.assertEqual([s['case'] for s in validation['skipped_for_display']], ['hevc-120', 'hevc-144', 'hevc-warp'])
             self.assertNotIn('hevc-120', [s.get('case') for s in validation['streams']])
             fast.rename(work / 'held-120')
             run = subprocess.run(command, capture_output=True, text=True)
@@ -217,7 +219,7 @@ class ReleaseMeasurements(unittest.TestCase):
             stale_failed.mkdir()
             (stale_failed / 'result.json').write_text(json.dumps(dict(
                 case='hevc-recovery', codec='hevc', mode='1920x1080x60', vrr=False, passed=False)))
-            recovery = work / 'e2e-hevc-False-16'
+            recovery = work / 'e2e-hevc-recovery'
             recovery.rename(work / 'held')
             run = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(run.returncode, 0)
@@ -237,7 +239,7 @@ class ReleaseMeasurements(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             (work / 'held-behind').rename(behind)
             for codec in ('pyrowave', 'pyrowave-hdr-444'):
-                path = work / f'e2e-{codec}-False-0' / 'result.json'
+                path = work / f'e2e-{codec}' / 'result.json'
                 original = path.read_text()
                 for mode in ('1280x720x60', '1920x1080x30'):
                     with self.subTest(codec=codec, mode=mode):
@@ -421,6 +423,136 @@ class ReleaseMeasurements(unittest.TestCase):
         # Only e2e.py samples the host; soak runs and other codecs are unaffected.
         self.assertTrue(evaluate(PYROWAVE, 0, 'pyrowave', '1920x1080x60')['passed'])
         self.assertTrue(evaluate(GOOD, 0, 'hevc', '1280x720x60', host_frames=(None, None))['passed'])
+
+    def test_e2e_receiver_timeout_with_unreadable_host_log_and_watchdog_dump_exits_3(self):
+        import runpy
+        from unittest.mock import Mock
+        from gpu_hang import EXIT_GPU_HANG, Guard
+        try:
+            import requests
+        except ModuleNotFoundError:
+            self.skipTest('requires requests')
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            case = root / 'e2e-hevc'
+            log = case / 'config/logs/butterpollo.log'
+            reports = root / 'reports'
+            (reports / 'WATCHDOG').mkdir(parents=True)
+            argv = ['e2e.py', '--package', directory, '--work', directory, '--client', 'client.exe',
+                    '--mode', '1920x1080x60', '--codec', 'hevc']
+            deny_log = False
+            real_open = pathlib.Path.open
+
+            def prepare(*args, **kwargs):
+                log.parent.mkdir(parents=True)
+                (case / 'config/sunshine.conf').write_text('capture=wgc')
+                log.write_text('encoder capability probe completed\n')
+                return {}, dict(display_name='test', refresh_hz=60), dict(id='test', warning=None)
+
+            def guarded_open(path_self, *args, **kwargs):
+                if deny_log and path_self == log:
+                    raise PermissionError(13, 'permission denied reading host log', str(path_self))
+                return real_open(path_self, *args, **kwargs)
+
+            def spawn(command, **kwargs):
+                process = Mock()
+                process.poll.return_value = None
+                if 'hevc' in command:
+                    def timeout():
+                        nonlocal deny_log
+                        process.poll.side_effect = None
+                        deny_log = True
+                        (reports / 'WATCHDOG' / 'WATCHDOG-20261220-0404.dmp').write_bytes(b'wd')
+                        raise subprocess.TimeoutExpired(command, 120)
+                    process.poll.side_effect = timeout
+                return process
+
+            with (patch.dict(sys.modules, demo_content=Mock()), patch('sys.argv', argv),
+                  patch('user_idle.mark_this_process'), patch('e2e_host.installed_idle'),
+                  patch('e2e_host.prepare', side_effect=prepare), patch('e2e_host.receiver_environment', return_value={}),
+                  patch('requests.Session'), patch('subprocess.Popen', side_effect=spawn),
+                  patch('subprocess.CREATE_NO_WINDOW', 0, create=True), patch('time.sleep'),
+                  patch('machine_load.snapshot'), patch('builtins.print'),
+                  patch.object(pathlib.Path, 'open', guarded_open),
+                  patch('gpu_hang.Guard', side_effect=lambda path: Guard(path, reports)),
+                  self.assertRaises(SystemExit) as stopped):
+                runpy.run_path(str(pathlib.Path(__file__).with_name('e2e.py')))
+            self.assertEqual(stopped.exception.code, EXIT_GPU_HANG)
+            result = json.loads((case / 'result.json').read_text())
+            self.assertFalse(result['passed'])
+            self.assertIn('WATCHDOG-20261220-0404.dmp', result['gpu_hang'])
+            self.assertIn('PermissionError', result['host_log_error'])
+
+    def test_e2e_broken_stdout_and_stderr_pipes_preserve_exit_code_3_in_subprocess(self):
+        import os
+        try:
+            import requests  # noqa: F401
+        except ModuleNotFoundError:
+            self.skipTest('requires requests')
+        release_dir = str(pathlib.Path(__file__).resolve().parent)
+        e2e_path = str(pathlib.Path(__file__).with_name('e2e.py'))
+        driver = (
+            "import os, pathlib, runpy, subprocess, sys\n"
+            "from unittest.mock import Mock, patch\n"
+            f"sys.path.insert(0, {release_dir!r})\n"
+            "from gpu_hang import Guard\n"
+            "mode, directory = sys.argv[1], sys.argv[2]\n"
+            "root = pathlib.Path(directory)\n"
+            "case = root / 'e2e-hevc'\n"
+            "log = case / 'config/logs/butterpollo.log'\n"
+            "reports = root / 'reports'\n"
+            "(reports / 'WATCHDOG').mkdir(parents=True, exist_ok=True)\n"
+            "argv = ['e2e.py', '--package', directory, '--work', directory, '--client', 'client.exe',\n"
+            "        '--mode', '1920x1080x60', '--codec', 'hevc']\n"
+            "deny_log = [False]\n"
+            "real_open = pathlib.Path.open\n"
+            "def prepare(*a, **kw):\n"
+            "    log.parent.mkdir(parents=True)\n"
+            "    (case / 'config/sunshine.conf').write_text('capture=wgc')\n"
+            "    log.write_text('encoder capability probe completed\\n')\n"
+            "    return {}, dict(display_name='test', refresh_hz=60), dict(id='test', warning=None)\n"
+            "def guarded_open(path_self, *a, **kw):\n"
+            "    if deny_log[0] and path_self == log:\n"
+            "        raise PermissionError(13, 'denied', str(path_self))\n"
+            "    return real_open(path_self, *a, **kw)\n"
+            "def spawn(command, **kw):\n"
+            "    p = Mock(); p.poll.return_value = None\n"
+            "    if 'hevc' in command:\n"
+            "        def timeout():\n"
+            "            p.poll.side_effect = None; deny_log[0] = True\n"
+            "            (reports / 'WATCHDOG' / 'WATCHDOG-20261220-0505.dmp').write_bytes(b'wd')\n"
+            "            raise subprocess.TimeoutExpired(command, 120)\n"
+            "        p.poll.side_effect = timeout\n"
+            "    return p\n"
+            "real_write = pathlib.Path.write_text\n"
+            "def maybe_fail_report(path_self, *a, **kw):\n"
+            "    if mode == 'stderr' and path_self.name == 'result.json':\n"
+            "        raise OSError('disk full')\n"
+            "    return real_write(path_self, *a, **kw)\n"
+            "with (patch.dict(sys.modules, demo_content=Mock()), patch('sys.argv', argv),\n"
+            "      patch('user_idle.mark_this_process'), patch('e2e_host.installed_idle'),\n"
+            "      patch('e2e_host.prepare', side_effect=prepare), patch('e2e_host.receiver_environment', return_value={}),\n"
+            "      patch('requests.Session'), patch('subprocess.Popen', side_effect=spawn),\n"
+            "      patch('subprocess.CREATE_NO_WINDOW', 0, create=True), patch('time.sleep'),\n"
+            "      patch('machine_load.snapshot'),\n"
+            "      patch.object(pathlib.Path, 'open', guarded_open),\n"
+            "      patch.object(pathlib.Path, 'write_text', maybe_fail_report),\n"
+            "      patch('gpu_hang.Guard', side_effect=lambda path: Guard(path, reports))):\n"
+            f"    runpy.run_path({e2e_path!r}, run_name='__main__')\n"
+        )
+        for mode in ('stdout', 'stderr'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                read_fd, write_fd = os.pipe()
+                os.close(read_fd)
+                try:
+                    kwargs = {'stdout': write_fd} if mode == 'stdout' else {'stderr': write_fd}
+                    proc = subprocess.run(
+                        [sys.executable, '-c', driver, mode, directory],
+                        **kwargs,
+                    )
+                finally:
+                    os.close(write_fd)
+                self.assertEqual(proc.returncode, 3)
 
 
 if __name__ == '__main__':

@@ -40,24 +40,30 @@
   const pattern = $derived(searchPattern(query));
   const hits = $derived.by(() => {
     const list: { id: number; first: number; count: number }[] = [];
+    const matched = new Set<number>();
+    const byId = new Map<number, { id: number; first: number; count: number }>();
     let total = 0;
     if (pattern) {
-      for (const line of visible) {
+      for (let i = 0; i < visible.length; i++) {
+        const line = visible[i]!;
         const count = countMatches(line.text, pattern);
         if (count) {
-          list.push({ id: line.id, first: total, count });
+          const entry = { id: line.id, first: total, count };
+          list.push(entry);
+          matched.add(line.id);
+          byId.set(line.id, entry);
           total += count;
         }
       }
     }
-    return { list, total };
+    return { list, matched, byId, total };
   });
-  const matched = $derived(new Set(hits.list.map((hit) => hit.id)));
+  const matched = $derived(hits.matched);
   /** 1-based position of the current match, or 0. */
   const position = $derived.by(() => {
     const at = current;
     if (!at) return 0;
-    const entry = hits.list.find((hit) => hit.id === at.id);
+    const entry = hits.byId.get(at.id);
     return entry && at.n < entry.count ? entry.first + at.n + 1 : 0;
   });
   const matchLabel = $derived(
@@ -132,7 +138,20 @@
     const total = hits.total;
     if (!total) return;
     const index = position ? (position - 1 + step + total) % total : step > 0 ? 0 : total - 1;
-    const entry = hits.list.find((hit) => index >= hit.first && index < hit.first + hit.count);
+    const list = hits.list;
+    let lo = 0;
+    let hi = list.length - 1;
+    let entry: { id: number; first: number; count: number } | undefined;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const item = list[mid]!;
+      if (index < item.first) hi = mid - 1;
+      else if (index >= item.first + item.count) lo = mid + 1;
+      else {
+        entry = item;
+        break;
+      }
+    }
     if (!entry) return;
     follow = false;
     current = { id: entry.id, n: index - entry.first };

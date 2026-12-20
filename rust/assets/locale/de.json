@@ -1379,8 +1379,12 @@
       "audio_night_mode": "Nachtmodus",
       "audio_headphone_surround": "Kopfhörer-Surround",
       "encoder_focus": "Encoder-Fokus",
-      "sleep_after_idle_minutes": "Ruhezustand bei Inaktivität"
-    }
+      "sleep_after_idle_minutes": "Ruhezustand bei Inaktivität",
+      "privacy_curtain": "Sichtschutz",
+      "save_clip": "Clip speichern"
+    },
+    "curtain_blank": "Schwarz",
+    "curtain_poster": "Poster"
   },
   "support": {
     "bundle_desc": "Das Support-Paket enthält die Protokolle und Diagnosedaten des Hosts zur Fehlersuche; Adressen, Benutzer- und Gerätenamen sowie Spieltitel sind durch Platzhalter ersetzt.",

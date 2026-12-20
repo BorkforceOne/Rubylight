@@ -43,6 +43,23 @@
   } = $props();
 
   const uid = $props.id();
+  const VIEW_KEY = 'rubylight.library.view';
+  function savedView(): 'grid' | 'list' {
+    try {
+      return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  }
+  let view = $state<'grid' | 'list'>(savedView());
+  function setView(next: 'grid' | 'list') {
+    view = next;
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  }
   let query = $state('');
   let filter = $state<LibraryFilter>('all');
   let sort = $state<LibrarySort>('order');
@@ -264,6 +281,30 @@
     </div>
     {#if !selecting}
       <span class="push">
+        <div class="view-switch" role="group" aria-label="Library layout">
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'grid'}
+            aria-pressed={view === 'grid'}
+            aria-label="Cover grid"
+            title="Cover grid"
+            onclick={() => setView('grid')}
+          >
+            <Icon name="library" size={16} />
+          </button>
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'list'}
+            aria-pressed={view === 'list'}
+            aria-label="Compact list"
+            title="Compact list"
+            onclick={() => setView('list')}
+          >
+            <Icon name="menu" size={16} />
+          </button>
+        </div>
         <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}>Select</Button>
       </span>
     {/if}
@@ -334,7 +375,7 @@
       <Button size="sm" onclick={clearFilters}>Clear filters</Button>
     </div>
   {:else}
-    <ul class="grid" aria-label="Games" {@attach sortable}>
+    <ul class="grid" class:covers-grid={view === 'grid'} aria-label="Games" {@attach sortable}>
       {#each shown as app (app.uuid ?? app)}
         {@const isRunning = isRunningApp(status, app)}
         {@const launcher = launcherOf(app)}
@@ -501,6 +542,15 @@
     .sort .select { width: 100%; }
     .toolbar:not(:has(.push)) .search { grid-column: 1 / -1; }
   }
+  @container (max-width: 520px) {
+    .toolbar .search { grid-column: 1 / -1; grid-row: 1; }
+    .toolbar .push {
+      grid-column: 1 / -1;
+      grid-row: 3;
+      justify-content: space-between;
+      margin-inline-start: 0;
+    }
+  }
   @container (max-width: 330px) {
     .filters { grid-auto-flow: row; }
   }
@@ -534,8 +584,41 @@
   .push {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-2);
     margin-inline-start: auto;
+  }
+  .view-switch {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    overflow: hidden;
+  }
+  .view-btn {
+    display: inline-grid;
+    place-items: center;
+    min-width: var(--control-height);
+    min-height: var(--control-height);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+  .view-btn + .view-btn {
+    border-inline-start: 1px solid var(--line);
+  }
+  .view-btn:hover:not(.active) {
+    background: var(--sunken);
+    color: var(--ink);
+  }
+  .view-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent-text);
   }
   .summary-row {
     min-height: var(--control-height);
@@ -589,6 +672,7 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
+    box-shadow: var(--edge), var(--shadow);
     list-style: none;
   }
   .card {
@@ -694,15 +778,115 @@
   .actions { grid-column: 3; display: flex; }
   .actions:empty { display: none; }
   @container (max-width: 610px) {
-    .card { column-gap: var(--space-2); padding-inline: var(--space-3); }
-    .card:has(.overrides) {
+    .grid:not(.covers-grid) .card { column-gap: var(--space-2); padding-inline: var(--space-3); }
+    .grid:not(.covers-grid) .card:has(.overrides) {
       grid-template-columns: minmax(0, 1fr) var(--control-height);
       grid-template-rows: auto auto;
     }
-    .card:has(.overrides) .open { align-items: end; padding-inline-start: calc(44px + var(--space-3)); }
-    .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--space-3); top: 50%; transform: translateY(-50%); }
-    .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); font-size: var(--text-xs); justify-self: start; }
-    .card:has(.overrides) .actions { grid-column: 2; grid-row: 1 / span 2; }
+    .grid:not(.covers-grid) .card:has(.overrides) .open { align-items: end; padding-inline-start: calc(44px + var(--space-3)); }
+    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--space-3); top: 50%; transform: translateY(-50%); }
+    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); font-size: var(--text-xs); justify-self: start; }
+    .grid:not(.covers-grid) .card:has(.overrides) .actions { grid-column: 2; grid-row: 1 / span 2; }
+  }
+  /* Cover-lit poster grid: 2:3 game art leads, with crisp console cards and hover Play FAB. */
+  .grid.covers-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+    gap: var(--space-4);
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .covers-grid .card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+    overflow: hidden;
+    transition:
+      border-color var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard);
+  }
+  .covers-grid .card + .card {
+    border-top: 1px solid var(--line);
+  }
+  .covers-grid .card:first-child,
+  .covers-grid .card:last-child {
+    border-radius: var(--radius-lg);
+  }
+  .covers-grid .card:is(:hover, :focus-within) {
+    background: var(--panel);
+    border-color: var(--line-strong);
+    box-shadow: var(--edge), var(--shadow-raised);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .covers-grid .card:is(:hover, :focus-within) {
+      transform: translateY(-2px);
+    }
+  }
+  .covers-grid .open {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    border-radius: 0;
+  }
+  .covers-grid .art {
+    position: relative;
+    width: 100%;
+    --radius: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .covers-grid .title {
+    padding: var(--space-3) var(--space-3) var(--space-2);
+  }
+  .covers-grid .name {
+    font-size: var(--text-sm);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .covers-grid .overrides {
+    padding: 0 var(--space-3);
+    min-height: var(--control-height);
+    font-size: var(--text-xs);
+    border-top: 1px solid var(--line);
+    justify-content: space-between;
+  }
+  .covers-grid .actions {
+    position: absolute;
+    top: var(--space-2);
+    inset-inline-end: var(--space-2);
+    z-index: var(--z-raised);
+    grid-column: auto;
+  }
+  .covers-grid .fab {
+    box-shadow: var(--shadow-raised);
+  }
+  .covers-grid .pick {
+    position: relative;
+    padding-inline-end: 0;
+  }
+  .covers-grid .tick {
+    position: absolute;
+    top: var(--space-3);
+    inset-inline-end: var(--space-3);
+    z-index: var(--z-raised);
+  }
+  @container (max-width: 520px) {
+    .grid.covers-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-3);
+    }
   }
   .fab {
     display: grid;
@@ -776,10 +960,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    @media (max-width: 860px) {
-    .reveal { opacity: 1; pointer-events: auto; }
-  }
-  .spinner {
+    .spinner {
       animation: none;
       border-right-color: currentColor;
       opacity: 0.6;

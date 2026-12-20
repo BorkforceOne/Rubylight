@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Gece modu",
       "audio_headphone_surround": "Kulaklık surround",
       "encoder_focus": "Kodlayıcı odağı",
-      "sleep_after_idle_minutes": "Boştayken uyu"
-    }
+      "sleep_after_idle_minutes": "Boştayken uyu",
+      "privacy_curtain": "Gizlilik perdesi",
+      "save_clip": "Klibi kaydet"
+    },
+    "curtain_blank": "Siyah",
+    "curtain_poster": "Poster"
   },
   "support": {
     "bundle_desc": "Destek paketi, sorun giderme için ana bilgisayarın günlüklerini ve tanılama bilgilerini içerir; adresler, kullanıcı ve cihaz adları ve oyun adları işaretlerle değiştirilir.",

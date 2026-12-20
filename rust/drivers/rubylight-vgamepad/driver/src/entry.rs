@@ -91,7 +91,6 @@ unsafe extern "C" fn evt_driver_device_add(
         EvtFileClose: Some(evt_file_close),
         AutoForwardCleanupClose: wdk_sys::_WDF_TRI_STATE::WdfFalse,
         FileObjectClass: wdk_sys::_WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
-        ..Default::default()
     };
     let mut file_attr = wdf_object_attributes_init();
     file_attr.ExecutionLevel = wdk_sys::_WDF_EXECUTION_LEVEL::WdfExecutionLevelPassive;

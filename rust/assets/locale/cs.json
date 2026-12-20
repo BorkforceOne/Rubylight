@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Noční režim",
       "audio_headphone_surround": "Sluchátkový surround",
       "encoder_focus": "Fokus kodéru",
-      "sleep_after_idle_minutes": "Spánek při nečinnosti"
-    }
+      "sleep_after_idle_minutes": "Spánek při nečinnosti",
+      "privacy_curtain": "Clona soukromí",
+      "save_clip": "Uložit klip"
+    },
+    "curtain_blank": "Černá",
+    "curtain_poster": "Plakát"
   },
   "support": {
     "bundle_desc": "Balíček podpory obsahuje protokoly a diagnostiku hostitele pro řešení problémů; adresy, jména uživatelů a zařízení a názvy her jsou nahrazeny značkami.",

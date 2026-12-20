@@ -238,6 +238,17 @@ pub(super) fn desired_sink_name(config: &Config, host_audio: bool) -> &str {
 /// Picks a disabled virtual audio sink to temporarily re-enable for a stream when no
 /// matching active virtual sink is available (`!host_audio && !capture_only`, #322).
 ///
+/// Whether `active` already contains the virtual sink `config` would use, so
+/// callers can skip enumerating disabled endpoints.
+pub(super) fn has_active_virtual_sink(active: &[Endpoint], config: &Config) -> bool {
+    let configured = config.get("virtual_sink", "").trim();
+    if !configured.is_empty() {
+        find(active, configured).is_some()
+    } else {
+        active.iter().any(|endpoint| endpoint.virtual_sink)
+    }
+}
+
 /// If the user explicitly configured `virtual_sink`, looks up that endpoint in `disabled`
 /// only when it is missing from `active`. Otherwise looks for a disabled host virtual sink
 /// (`endpoint.virtual_sink`, e.g. Steam Streaming Speakers disabled for SoundSwitch) only

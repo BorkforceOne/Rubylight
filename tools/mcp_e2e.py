@@ -42,18 +42,32 @@ EXIT_GPU_HANG = 3
 ISOLATED_PORT_MIN = 48518
 ISOLATED_PORT_MAX = 48599
 
-DEFAULT_ISOLATED_PORTS: dict[str, int] = {
-    'https': 48518,
-    'http': 48523,
-    'web': 48524,
-    'rtsp': 48525,
-    'video': 48532,
-    'control': 48534,
-    'audio': 48535,
+# Canonical Rubylight host port offsets relative to `--port` (`http`),
+# matching `butterpollo_config::config::Ports::from_base` in `rust/core/config/src/config/types.rs`.
+HOST_PORT_OFFSETS: dict[str, int] = {
+    'https': -5,
+    'http': 0,
+    'web': 1,
+    'guest': 2,
+    'video': 9,
+    'control': 10,
+    'audio': 11,
+    'mic': 13,
+    'rtsp': 21,
 }
 
-# Ports owned by an installed Rubylight/Sunshine service. Isolated manifests must never bind these.
-INSTALLED_DEFAULT_PORTS = frozenset(range(47984, 47991)) | frozenset({47998, 47999, 48000, 48002, 48010})
+DEFAULT_ISOLATED_BASE_PORT = 48523
+
+
+def derive_host_ports(base_port: int) -> dict[str, int]:
+    """Derive all Rubylight host service ports from `--port` (`http`) matching `Ports::from_base`."""
+    return {name: base_port + offset for name, offset in HOST_PORT_OFFSETS.items()}
+
+
+DEFAULT_ISOLATED_PORTS: dict[str, int] = derive_host_ports(DEFAULT_ISOLATED_BASE_PORT)
+
+# Ports owned by an installed Rubylight/Sunshine service (base 47989). Isolated manifests must never bind these.
+INSTALLED_DEFAULT_PORTS = frozenset(range(47984, 47992)) | frozenset({47998, 47999, 48000, 48002, 48010})
 
 REQUIRED_MANIFEST_FIELDS = (
     'run_id',
@@ -186,6 +200,7 @@ def validate_manifest(data: object) -> list[str]:
     if not isinstance(ports, dict) or not ports:
         errors.append('field "ports" must be a non-empty object mapping service names to ports')
     else:
+        valid_ports: dict[str, int] = {}
         for name, port in ports.items():
             if not isinstance(name, str) or not name.strip():
                 errors.append(f'port entry name must be a non-empty string: {name!r}')
@@ -201,6 +216,36 @@ def validate_manifest(data: object) -> list[str]:
                     f'port "{name}"={port} is outside the isolated port range '
                     f'{ISOLATED_PORT_MIN}..={ISOLATED_PORT_MAX}'
                 )
+                continue
+            valid_ports[name] = port
+
+        inferred_base: int | None = None
+        if 'http' in valid_ports:
+            inferred_base = valid_ports['http']
+        else:
+            for svc, offset in HOST_PORT_OFFSETS.items():
+                if svc in valid_ports:
+                    inferred_base = valid_ports[svc] - offset
+                    break
+
+        if inferred_base is not None:
+            for svc, offset in HOST_PORT_OFFSETS.items():
+                derived = inferred_base + offset
+                if derived in INSTALLED_DEFAULT_PORTS:
+                    errors.append(
+                        f'host base port {inferred_base} derives "{svc}"={derived} which collides '
+                        'with installed Rubylight default service port'
+                    )
+                elif not (ISOLATED_PORT_MIN <= derived <= ISOLATED_PORT_MAX):
+                    errors.append(
+                        f'host base port {inferred_base} derives "{svc}"={derived} outside the '
+                        f'isolated port range {ISOLATED_PORT_MIN}..={ISOLATED_PORT_MAX}'
+                    )
+                if svc in valid_ports and valid_ports[svc] != derived:
+                    errors.append(
+                        f'port "{svc}"={valid_ports[svc]} is inconsistent with host base port '
+                        f'{inferred_base} (expected {derived} = base {offset:+d})'
+                    )
 
     return errors
 
@@ -594,7 +639,7 @@ def run_smoke(
 def _parse_port_overrides(items: list[str] | None) -> dict[str, int] | None:
     if not items:
         return None
-    ports = dict(DEFAULT_ISOLATED_PORTS)
+    overrides: dict[str, int] = {}
     for item in items:
         if '=' not in item:
             raise ValueError(f'invalid --port value "{item}" (expected NAME=PORT)')
@@ -604,7 +649,10 @@ def _parse_port_overrides(items: list[str] | None) -> dict[str, int] | None:
             port = int(raw_port.strip())
         except ValueError as exc:
             raise ValueError(f'invalid port number in "{item}"') from exc
-        ports[name] = port
+        overrides[name] = port
+    base = overrides.get('http', DEFAULT_ISOLATED_BASE_PORT)
+    ports = derive_host_ports(base)
+    ports.update(overrides)
     return ports
 
 

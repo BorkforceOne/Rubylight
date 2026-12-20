@@ -3,6 +3,7 @@
   import Icon from '../components/Icon.svelte';
   import {
     formatTransferBytes,
+    resolveWorkUploadDestination,
     type EffectiveWorkCapabilities,
     type WorkFileOffer,
     type WorkFileTransferState,
@@ -71,6 +72,7 @@
   const activeShare = $derived(
     sharedFolders.find((folder) => folder.id === activeShareId) ?? sharedFolders[0] ?? null,
   );
+  const hasWritableShare = $derived(sharedFolders.some((folder) => !folder.readOnly));
   const currentPath = $derived(
     listing && activeShare && listing.shareId === activeShare.id ? listing.path : '',
   );
@@ -79,9 +81,16 @@
     const idx = currentPath.lastIndexOf('/');
     return idx < 0 ? '' : currentPath.slice(0, idx);
   });
-  const canUploadHere = $derived(
-    capabilities.filesWrite && (!activeShare || !activeShare.readOnly),
+  const uploadDestination = $derived(
+    resolveWorkUploadDestination({
+      filesWrite: capabilities.filesWrite,
+      clipboardWrite: capabilities.clipboardWrite,
+      activeShare,
+      path: currentPath,
+      hasWritableShare,
+    }),
   );
+  const canUploadHere = $derived(uploadDestination.allowed);
 
   function percentFor(record: WorkTransferRecord): number {
     if (record.state === 'completed') return 100;
@@ -136,8 +145,8 @@
     const input = event.currentTarget;
     const files = input.files ? Array.from(input.files) : [];
     input.value = '';
-    if (!files.length || !canUploadHere) return;
-    onuploadfiles(files, activeShare?.id ?? null, currentPath);
+    if (!files.length || !uploadDestination.allowed) return;
+    onuploadfiles(files, uploadDestination.shareId, uploadDestination.path);
   }
 
   function handleDragOver(event: DragEvent) {
@@ -153,10 +162,10 @@
   function handleDrop(event: DragEvent) {
     event.preventDefault();
     dragActive = false;
-    if (!canUploadHere) return;
+    if (!uploadDestination.allowed) return;
     const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
     if (files.length) {
-      onuploadfiles(files, activeShare?.id ?? null, currentPath);
+      onuploadfiles(files, uploadDestination.shareId, uploadDestination.path);
     }
   }
 </script>
@@ -307,9 +316,18 @@
   {#if capabilities.filesWrite}
     <section class="section" aria-labelledby="{uid}-upload">
       <h3 id="{uid}-upload">Upload files</h3>
-      {#if activeShare?.readOnly}
-        <p class="empty">
-          <strong>{activeShare.name}</strong> is read-only. Select a writable shared folder to upload files.
+      {#if !uploadDestination.allowed}
+        <p class="empty" role="status">
+          {#if activeShare?.readOnly}
+            <strong>{activeShare.name}</strong> is read-only.
+            {hasWritableShare
+              ? 'Select a writable shared folder to upload files.'
+              : capabilities.clipboardWrite
+                ? 'No writable shared folder is currently configured.'
+                : 'No writable shared folder is available, and clipboard uploads require Write clipboard permission.'}
+          {:else}
+            {uploadDestination.reason}
+          {/if}
         </p>
       {:else}
         <div
@@ -323,7 +341,11 @@
         >
           <Icon name="upload" size={20} />
           <p class="drop-copy">
-            Drag and drop files here{activeShare ? ` to upload to ${activeShare.name}` : ''}, or pick from your device.
+            {#if uploadDestination.target === 'share'}
+              Drag and drop files here to upload to {uploadDestination.shareName}, or pick from your device.
+            {:else}
+              Drag and drop files here to upload to the workstation clipboard, or pick from your device.
+            {/if}
           </p>
           <button type="button" class="action-btn primary" onclick={() => fileInput?.click()}>
             <Icon name="upload" size={15} />

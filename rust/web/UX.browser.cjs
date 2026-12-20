@@ -1,18 +1,13 @@
 // Optional Playwright runtime, with every API request isolated from a real host.
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
-const { warmUp } = require('./browser-warmup.cjs');
+const { startViteServer, warmUp } = require('./browser-warmup.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 
 let server, browser, base;
 before(async () => {
-  const { createServer } = await import('vite');
-  const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  server = await createServer({ root: __dirname, configFile: false, plugins: [svelte()],
-    server: { host: '127.0.0.1', port: 0, hmr: false } });
-  await server.listen();
-  base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({ headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   await warmUp(browser, base, ['/', '/library', '/troubleshoot']);
@@ -516,9 +511,9 @@ test('the Settings home shows the main settings as outcomes, saves only changed 
   await page.goto(base + '/settings');
   await page.getByRole('heading', { name: 'Blanket host defaults', exact: true, level: 1 }).waitFor();
   assert.deepEqual(await page.locator('main').getByRole('heading', { level: 2 }).allInnerTexts(),
-    ['General', 'Display', 'Video quality', 'Audio', 'Network & access']);
+    ['General', 'Picture', 'Audio', 'Network & access']);
   await page.locator('[data-setting="sunshine_name"]').waitFor();
-  assert.equal(await page.locator('main [data-setting]:visible').count(), 8);
+  assert.equal(await page.locator('main [data-setting]:visible').count(), 6);
   assert.equal(await page.locator('[data-wake]').isVisible(), false);
   assert.equal(await page.locator('main [data-setting="enable_pairing"]').isVisible(), true);
   assert.equal(await page.getByRole('heading', { name: 'Sign-in and security' }).count(), 0);

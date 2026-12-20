@@ -736,30 +736,27 @@ impl DeviceContext {
             request.complete(st);
             return;
         }
-        let (bytes, len) = match request.input_bytes(ControllerIdRequest::WIRE_SIZE) {
-            Ok(v) => v,
-            Err(st) => {
-                request.complete(st);
-                return;
+        let resp = match request.with_input_bytes(|bytes| {
+            if bytes.len() == QueryInfoRequest::WIRE_SIZE {
+                let Some(_req) = QueryInfoRequest::from_bytes(bytes) else {
+                    return Err(DriverStatus::InvalidBufferSize.ntstatus());
+                };
+                let state = self.state_lock.lock().unwrap();
+                Ok(state.fill_query_info())
+            } else if bytes.len() == ControllerIdRequest::WIRE_SIZE {
+                let Some(req) = ControllerIdRequest::from_bytes(bytes) else {
+                    return Err(DriverStatus::InvalidBufferSize.ntstatus());
+                };
+                let state = self.state_lock.lock().unwrap();
+                state
+                    .query_controller_info(owner, &req)
+                    .map_err(DriverStatus::ntstatus)
+            } else {
+                Err(DriverStatus::InvalidBufferSize.ntstatus())
             }
-        };
-        let resp = if len == QueryInfoRequest::WIRE_SIZE {
-            let Some(_req) = QueryInfoRequest::from_bytes(&bytes) else {
-                request.complete(DriverStatus::InvalidBufferSize.ntstatus());
-                return;
-            };
-            let state = self.state_lock.lock().unwrap();
-            Ok(state.fill_query_info())
-        } else if len == ControllerIdRequest::WIRE_SIZE {
-            let Some(req) = ControllerIdRequest::from_bytes(&bytes) else {
-                request.complete(DriverStatus::InvalidBufferSize.ntstatus());
-                return;
-            };
-            let state = self.state_lock.lock().unwrap();
-            state.query_controller_info(owner, &req)
-        } else {
-            request.complete(DriverStatus::InvalidBufferSize.ntstatus());
-            return;
+        }) {
+            Ok(inner) => inner,
+            Err(st) => Err(st),
         };
 
         match resp {
@@ -767,7 +764,7 @@ impl DeviceContext {
                 Ok(written) => request.complete_with_info(STATUS_SUCCESS, written),
                 Err(st) => request.complete(st),
             },
-            Err(ds) => request.complete(ds.ntstatus()),
+            Err(st) => request.complete(st),
         }
     }
 
@@ -1299,11 +1296,12 @@ fn read_exact<T>(
     size: usize,
     decode: impl FnOnce(&[u8]) -> Option<T>,
 ) -> Result<T, NTSTATUS> {
-    let (bytes, len) = request.input_bytes(size)?;
-    if len != size {
-        return Err(DriverStatus::InvalidBufferSize.ntstatus());
-    }
-    decode(&bytes).ok_or_else(|| DriverStatus::InvalidBufferSize.ntstatus())
+    request.with_input_bytes(|bytes| {
+        if bytes.len() != size {
+            return Err(DriverStatus::InvalidBufferSize.ntstatus());
+        }
+        decode(bytes).ok_or_else(|| DriverStatus::InvalidBufferSize.ntstatus())
+    })?
 }
 
 fn cm_child_exists_for_slot(controller_id: u32) -> bool {

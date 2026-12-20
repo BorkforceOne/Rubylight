@@ -602,9 +602,33 @@ fn login(s: &Setup) -> (String, String) {
     (format!("__Host-apollo_session={cookie}"), csrf)
 }
 
+/// Resolve Windows 8.3 short names in `%TEMP%` (e.g. `C:\Users\RUNNER~1\...`
+/// on GitHub Actions `windows-2022`) so `pin_directories` / `policy_exists`
+/// matches `GetFinalPathNameByHandleW`.
+fn canonical_profile() -> std::path::PathBuf {
+    let raw = Fixture::profile();
+    let canonical = raw.canonicalize().unwrap_or(raw);
+    let text = canonical.to_string_lossy();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => std::path::PathBuf::from(format!(r"\\{rest}")),
+        None => std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text)),
+    }
+}
+
+fn canonical_setup(perm: u32) -> Setup {
+    let f = Fixture::load(canonical_profile());
+    let client = f.client(perm);
+    let connection = f.connection(true);
+    Setup {
+        f,
+        client,
+        connection,
+    }
+}
+
 #[tokio::test]
 async fn console_setup_has_a_stable_contract_before_and_after_registration() {
-    let s = Setup::with(VIEW_BIT);
+    let s = canonical_setup(VIEW_BIT);
     let auth = login(&s);
     for registered in [false, true] {
         if registered {
@@ -684,7 +708,7 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
 #[tokio::test]
 async fn setup_reports_effective_host_port_and_rejects_all_advertised_reservations() {
     use butterpollo_stream::state::Host;
-    let directory = Fixture::profile();
+    let directory = canonical_profile();
     let f = Fixture {
         host: Host::load(directory.clone(), directory.join("assets"), Some(51234)).unwrap(),
     };
@@ -740,7 +764,7 @@ async fn setup_reports_effective_host_port_and_rejects_all_advertised_reservatio
 #[tokio::test]
 async fn stale_concurrent_setup_saves_leave_persisted_policy_intact() {
     use butterpollo_session::workstation::setup;
-    let s = Setup::with(VIEW_BIT);
+    let s = canonical_setup(VIEW_BIT);
     let auth = login(&s);
     let directory = &s.host().directory;
     let saved = setup::WorkstationProvisioning {
@@ -804,7 +828,7 @@ async fn stale_concurrent_setup_saves_leave_persisted_policy_intact() {
 #[tokio::test]
 async fn console_reverification_retires_only_an_idle_registration_and_can_reinstall() {
     use butterpollo_stream::workstation::runtime::Management;
-    let s = Setup::with(VIEW_BIT);
+    let s = canonical_setup(VIEW_BIT);
     let auth = login(&s);
     let bind = "127.0.0.1".parse().unwrap();
     services::start(s.host(), bind, Arc::new(Peers::new(bind)));

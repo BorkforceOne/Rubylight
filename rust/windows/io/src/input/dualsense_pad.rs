@@ -27,6 +27,7 @@ impl DualSensePad {
         client: u16,
         caps: u16,
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
+        cancel: &AtomicBool,
     ) -> Result<Self> {
         let mut device = DualSense::new(slot.id() as u8, client);
         device.capabilities(caps);
@@ -46,6 +47,9 @@ impl DualSensePad {
             .as_ref()
             .is_some_and(|e| e.with(|d| d.enumerated()))
         {
+            if cancel.load(Ordering::Acquire) {
+                anyhow::bail!("DualSense USB attachment cancelled before enumeration finished");
+            }
             if std::time::Instant::now() >= deadline {
                 anyhow::bail!(
                     "Windows has not finished enumerating the DualSense HID/audio interfaces"

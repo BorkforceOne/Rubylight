@@ -93,7 +93,7 @@ pub(super) fn readback_size(stream: &Negotiated, vbv_increase: u32) -> u32 {
 /// Extra buffer headroom reserved for static HDR10 SEI/OBU fallback when
 /// dynamic HDR metadata is disabled (64 bytes comfortably covers Mastering
 /// Display + Content Light Level units).
-fn static_hdr_headroom(stream: &Negotiated) -> usize {
+pub(super) fn static_hdr_headroom(stream: &Negotiated) -> usize {
     if stream.hdr && !stream.sdr_10bit && !stream.hlg() && stream.codec != 0 {
         64
     } else {
@@ -670,6 +670,7 @@ impl Encoder {
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        self.session.check_unmap_healthy()?;
         let repeat = std::mem::take(&mut self.repeat);
         if self.gpu.device.as_raw() != image.gpu.device.as_raw() {
             bail!("NVENC capture device changed; recreate the encoder");

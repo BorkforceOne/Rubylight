@@ -28,16 +28,22 @@ pub(super) fn job_process_ids(job: &OwnedHandle) -> Result<Vec<u32>> {
             (words.len() * size_of::<usize>()) as u32,
             None,
         )?;
-        let count = (*list).NumberOfProcessIdsInList as usize;
+        let count = (&raw const (*list).NumberOfProcessIdsInList).read() as usize;
         if count > 4096 {
             bail!("application process group exceeds its limit");
         }
-        Ok(
-            std::slice::from_raw_parts((*list).ProcessIdList.as_ptr(), count)
-                .iter()
-                .filter_map(|id| u32::try_from(*id).ok())
-                .collect(),
-        )
+        let ids_ptr = words
+            .as_ptr()
+            .cast::<u8>()
+            .add(std::mem::offset_of!(
+                JOBOBJECT_BASIC_PROCESS_ID_LIST,
+                ProcessIdList
+            ))
+            .cast::<usize>();
+        Ok(std::slice::from_raw_parts(ids_ptr, count)
+            .iter()
+            .filter_map(|id| u32::try_from(*id).ok())
+            .collect())
     }
 }
 

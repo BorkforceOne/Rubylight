@@ -27,7 +27,7 @@ pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -
 }
 pub fn check_streaming_session(h: &Shared, phase: &'static str) -> Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    let result = match &h.reconnect_fixture {
+    let result = match h.reconnect_fixture() {
         Some(fixture) => fixture.check_streaming_session(),
         None => ensure_windows_streaming_session(),
     };
@@ -581,7 +581,7 @@ fn launch_back_half(
     };
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = &h.reconnect_fixture {
+        if let Some(fixture) = h.reconnect_fixture() {
             fixture.prepare(&launch);
         }
         if launch.preparation.lock().unwrap().is_none() {
@@ -678,7 +678,7 @@ fn launch_back_half(
     // so the stream uses the new size without a stale display_resolution warning (#229).
     let recheck_display = if prepared_app.is_some() {
         #[cfg(any(test, feature = "test-support"))]
-        let real_display = h.reconnect_fixture.is_none();
+        let real_display = h.reconnect_fixture().is_none();
         #[cfg(not(any(test, feature = "test-support")))]
         let real_display = true;
         if real_display {
@@ -780,17 +780,28 @@ fn launch_back_half(
     Ok(launch)
 }
 /// The width and height a launch asks for (`mode`, else `fallback_mode`),
-/// even like the stream's.
+/// even like the stream's and validated against the same bounds as `prepare_launch_display`.
 fn launch_size(args: &Args, config: &Config) -> Result<(u32, u32)> {
     let mode = args
         .get("mode")
         .map(String::as_str)
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
-    let mut dimensions = mode.split('x').map(str::parse::<u32>);
-    match (dimensions.next(), dimensions.next()) {
-        (Some(Ok(width)), Some(Ok(height))) => Ok((width & !1, height & !1)),
-        _ => bail!("launch mode must be WIDTHxHEIGHTxFPS"),
+    let mut dimensions = mode.split('x');
+    let (Some(width), Some(height), Some(fps), None) = (
+        dimensions.next(),
+        dimensions.next(),
+        dimensions.next(),
+        dimensions.next(),
+    ) else {
+        bail!("launch mode must be WIDTHxHEIGHTxFPS");
+    };
+    let width = width.parse::<u32>().context("invalid launch width")? & !1;
+    let height = height.parse::<u32>().context("invalid launch height")? & !1;
+    let _rate = parse_launch_mode_rate(fps)?;
+    if !(64..=16384).contains(&width) || !(64..=16384).contains(&height) {
+        bail!("invalid stream dimensions");
     }
+    Ok((width, height))
 }
 /// What a WebRTC start-session asks the launch for. The settings are the validated ones.
 pub struct WebRtcLaunch {
@@ -1372,5 +1383,28 @@ mod tests {
             "expected 401 XML refusal, got: {xml_body}"
         );
         assert!(f.host.current_app.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn launch_size_validates_all_mode_fields_and_bounds() {
+        let cfg = Config::default();
+        let size = |mode: &str| {
+            let mut args = Args::new();
+            args.insert("mode".into(), mode.into());
+            launch_size(&args, &cfg)
+        };
+        assert_eq!(size("1920x1080x60").unwrap(), (1920, 1080));
+        assert_eq!(size("2557x1179x59.94").unwrap(), (2556, 1178));
+        for bad in [
+            "0x0x60",
+            "1x1x60",
+            "62x1080x60",
+            "1920x16386x60",
+            "1920x1080",
+            "1920x1080x60x1",
+            "1920x1080xabc",
+        ] {
+            assert!(size(bad).is_err(), "expected error for mode {bad:?}");
+        }
     }
 }

@@ -1376,8 +1376,12 @@
       "audio_night_mode": "夜间模式",
       "audio_headphone_surround": "耳机环绕声",
       "encoder_focus": "编码器焦点",
-      "sleep_after_idle_minutes": "空闲时睡眠"
-    }
+      "sleep_after_idle_minutes": "空闲时睡眠",
+      "privacy_curtain": "隐私遮罩",
+      "save_clip": "保存剪辑"
+    },
+    "curtain_blank": "黑屏",
+    "curtain_poster": "海报"
   },
   "support": {
     "bundle_desc": "支持包包含用于排查问题的主机日志和诊断信息，其中的地址、用户名和设备名以及游戏名称已替换为标记。",

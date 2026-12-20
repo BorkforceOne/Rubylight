@@ -1485,9 +1485,20 @@ impl DesktopOwner for Owner {
 
     fn finish(&mut self) -> Result<(), ProviderError> {
         let Some(connection) = &self.connection else {
-            // Preflight failed before the first Connect attempt.
+            // Preflight failed before the first Connect attempt, or an earlier
+            // `abort_speaker_test()` already consumed `self.connection`.
             if self.microphone() {
                 super::microphone::reset();
+            }
+            if self
+                .observation
+                .as_ref()
+                .and_then(|o| o.cleanup_failure.get())
+                .is_some()
+            {
+                return Err(ProviderError::failed(
+                    "child cleanup unverified, check local sessions",
+                ));
             }
             return Ok(());
         };

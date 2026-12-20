@@ -29,33 +29,70 @@ impl Gamepads {
         self.next_attach_gen
     }
 
+    pub(super) fn cancel_attach(&mut self, kind: AttachKind, id: u16) {
+        self.attaching.remove(&(kind, id));
+        if let Some(cancel) = self.attach_cancels.remove(&(kind, id)) {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    pub(super) fn retain_attaching_active(&mut self, active: u16) {
+        self.attaching.retain(|(_, i), _| active & (1 << *i) != 0);
+        self.attach_cancels.retain(|(_, i), cancel| {
+            let keep = active & (1 << *i) != 0;
+            if !keep {
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+            }
+            keep
+        });
+    }
+
+    pub(super) fn cancel_all_attaches(&mut self) {
+        self.attaching.clear();
+        for cancel in self.attach_cancels.values() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.attach_cancels.clear();
+    }
+
     fn spawn_attach(
         &mut self,
         kind: AttachKind,
         id: u16,
-        work: impl FnOnce() -> AttachOutcome + Send + 'static,
+        work: impl FnOnce(std::sync::Arc<std::sync::atomic::AtomicBool>) -> AttachOutcome
+        + Send
+        + 'static,
     ) -> Result<()> {
+        self.cancel_attach(kind, id);
         let generation = self.next_generation();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.attaching.insert((kind, id), generation);
+        self.attach_cancels
+            .insert((kind, id), std::sync::Arc::clone(&cancel));
         let attaches = std::sync::Arc::clone(&self.attaches);
+        let attach_pending = std::sync::Arc::clone(&self.attach_pending);
         let wake = self.wake.clone();
         std::thread::Builder::new()
             .name("usbip-attach".into())
             .spawn(move || {
-                let outcome = work();
-                attaches.lock().unwrap().push_back(CompletedAttach {
-                    kind,
-                    id,
-                    generation,
-                    outcome,
-                });
+                let outcome = work(cancel);
+                {
+                    let mut queue = attaches.lock().unwrap();
+                    queue.push_back(CompletedAttach {
+                        kind,
+                        id,
+                        generation,
+                        outcome,
+                    });
+                    attach_pending.store(true, std::sync::atomic::Ordering::Release);
+                }
                 if let Some(wake) = wake {
                     wake();
                 }
             })
             .map(|_| ())
             .map_err(|error| {
-                self.attaching.remove(&(kind, id));
+                self.cancel_attach(kind, id);
                 anyhow::anyhow!(error).context("could not spawn USB/IP attachment thread")
             })
     }
@@ -159,7 +196,18 @@ impl Gamepads {
         use butterpollo_input_policy::input_policy::{
             USBIP_DUALSENSE, USBIP_SWITCH2, VHF_DUALSENSE,
         };
-        let completed: Vec<_> = self.attaches.lock().unwrap().drain(..).collect();
+        if !self
+            .attach_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
+        let completed: Vec<_> = {
+            let mut queue = self.attaches.lock().unwrap();
+            self.attach_pending
+                .store(false, std::sync::atomic::Ordering::Release);
+            queue.drain(..).collect()
+        };
         let mut forced_error = None;
         for item in completed {
             let current = self.attaching.get(&(item.kind, item.id)).copied();
@@ -173,6 +221,7 @@ impl Gamepads {
                 continue;
             }
             self.attaching.remove(&(item.kind, item.id));
+            self.attach_cancels.remove(&(item.kind, item.id));
             let id = item.id;
             match item.outcome {
                 AttachOutcome::SteamNotRunning => {
@@ -194,7 +243,9 @@ impl Gamepads {
                     if let Some(state) = self.initial_usb_state(id) {
                         deck.apply(&state);
                     }
-                    self.decks.insert(id, deck);
+                    if let Some(old) = self.decks.insert(id, deck) {
+                        self.detach_usb_pad(id, old);
+                    }
                     self.queue_motion_request(id);
                 }
                 AttachOutcome::Deck(Err(error)) => {
@@ -213,7 +264,9 @@ impl Gamepads {
                     if let Some(state) = self.initial_usb_state(id) {
                         pad.apply(&state);
                     }
-                    self.switch2s.insert(id, pad);
+                    if let Some(old) = self.switch2s.insert(id, pad) {
+                        self.detach_usb_pad(id, old);
+                    }
                     self.queue_motion_request(id);
                 }
                 AttachOutcome::Switch2(Err(error)) => {
@@ -231,6 +284,7 @@ impl Gamepads {
                     );
                     self.warnings.set("input_switch2", format!("Switch 2 Pro Controller unavailable ({error:#}); {instead}. Install usbip-win2 on the host and check that it works, then reconnect."));
                     if forced {
+                        self.states.remove(&id);
                         forced_error.get_or_insert(error);
                     }
                 }
@@ -246,7 +300,9 @@ impl Gamepads {
                     if let Some(state) = self.initial_dualsense_state(id) {
                         pad.apply(&state);
                     }
-                    self.dualsenses.insert(id, pad);
+                    if let Some(old) = self.dualsenses.insert(id, pad) {
+                        self.detach_usb_pad(id, old);
+                    }
                     self.queue_motion_request(id);
                     self.warnings.clear("input_dualsense");
                     tracing::info!(
@@ -306,7 +362,7 @@ impl Gamepads {
         #[cfg(test)]
         if let Some(hook) = &self.test_attach_hook {
             let hook = std::sync::Arc::clone(hook);
-            if let Err(error) = self.spawn_attach(AttachKind::Deck, id, move || {
+            if let Err(error) = self.spawn_attach(AttachKind::Deck, id, move |_cancel| {
                 AttachOutcome::Deck(
                     hook(AttachKind::Deck, id)
                         .and_then(|()| anyhow::bail!("simulated Deck attach hook")),
@@ -324,9 +380,19 @@ impl Gamepads {
             self.deck_failed.insert(id);
             return Ok(false);
         };
-        if let Err(error) = self.spawn_attach(AttachKind::Deck, id, move || {
+        if let Err(error) = self.spawn_attach(AttachKind::Deck, id, move |cancel| {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return AttachOutcome::Deck(Err(anyhow::anyhow!(
+                    "Steam Deck USB attachment cancelled"
+                )));
+            }
             if mode == DeckPad::Auto && !steam_deck_pad::steam_running() {
                 return AttachOutcome::SteamNotRunning;
+            }
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return AttachOutcome::Deck(Err(anyhow::anyhow!(
+                    "Steam Deck USB attachment cancelled"
+                )));
             }
             AttachOutcome::Deck(
                 Slot::reserve().and_then(|slot| steam_deck_pad::DeckPad::plug(&exe, slot)),
@@ -360,11 +426,21 @@ impl Gamepads {
         if self.attaching.contains_key(&(AttachKind::Switch2, id)) {
             return Ok(forced);
         }
+        // Switch 2 Pro takes precedence over any Deck/DualSense USB/IP pad or
+        // in-flight attach on the same slot so two USB/IP pads never coexist.
+        self.cancel_attach(AttachKind::Deck, id);
+        self.cancel_attach(AttachKind::DualSense, id);
+        if let Some(pad) = self.decks.remove(&id) {
+            self.detach_usb_pad(id, pad);
+        }
+        if let Some(pad) = self.dualsenses.remove(&id) {
+            self.detach_usb_pad(id, pad);
+        }
         self.wait_detach_before_plug(id);
         #[cfg(test)]
         if let Some(hook) = &self.test_attach_hook {
             let hook = std::sync::Arc::clone(hook);
-            if let Err(error) = self.spawn_attach(AttachKind::Switch2, id, move || {
+            if let Err(error) = self.spawn_attach(AttachKind::Switch2, id, move |_cancel| {
                 AttachOutcome::Switch2(
                     hook(AttachKind::Switch2, id)
                         .and_then(|()| anyhow::bail!("simulated Switch2 attach hook")),
@@ -396,7 +472,12 @@ impl Gamepads {
             }
             return Ok(false);
         };
-        if let Err(error) = self.spawn_attach(AttachKind::Switch2, id, move || {
+        if let Err(error) = self.spawn_attach(AttachKind::Switch2, id, move |cancel| {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return AttachOutcome::Switch2(Err(anyhow::anyhow!(
+                    "Switch 2 Pro Controller USB attachment cancelled"
+                )));
+            }
             AttachOutcome::Switch2(
                 Slot::reserve().and_then(|slot| switch2_pad::Switch2Pad::plug(&exe, slot)),
             )
@@ -676,7 +757,7 @@ impl Gamepads {
         #[cfg(test)]
         if let Some(hook) = &self.test_attach_hook {
             let hook = std::sync::Arc::clone(hook);
-            if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move || {
+            if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move |_cancel| {
                 AttachOutcome::DualSense(
                     hook(AttachKind::DualSense, id)
                         .and_then(|()| anyhow::bail!("simulated DualSense attach hook")),
@@ -699,9 +780,14 @@ impl Gamepads {
             return Ok(false);
         };
         let audio_wake = self.wake.clone();
-        if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move || {
+        if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move |cancel| {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return AttachOutcome::DualSense(Err(anyhow::anyhow!(
+                    "DualSense USB attachment cancelled"
+                )));
+            }
             AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
-                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, audio_wake)
+                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, audio_wake, &cancel)
             }))
         }) {
             self.dualsense_failed.insert(id);

@@ -6,9 +6,7 @@ use super::{
     WindowSource, exchange, require,
 };
 use crate::workstation::presentation::feed::TargetPin;
-use crate::workstation::presentation::feed::input::{
-    Endpoint, Event, PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE,
-};
+use crate::workstation::presentation::feed::input::{Endpoint, Event, PEN_FLAG_IN_RANGE};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
@@ -148,12 +146,8 @@ impl Route {
         }
     }
 
-    fn pen_contact(&self) -> bool {
-        (self.pen_buttons & PEN_BUTTON_TIP) != 0
-    }
-
     fn pen_active(&self) -> bool {
-        self.pen_contact() || self.pen_in_range
+        self.pen_buttons != 0 || self.pen_in_range
     }
 
     pub(super) fn interrupt(mut self) -> Result<u64> {
@@ -302,7 +296,7 @@ impl Route {
                 // contact while tracking hover-in-range so release_pen clears
                 // active hover state too.
                 self.pen_buttons = buttons;
-                self.pen_in_range = (flags & PEN_FLAG_IN_RANGE) != 0 || self.pen_contact();
+                self.pen_in_range = (flags & PEN_FLAG_IN_RANGE) != 0 || self.pen_buttons != 0;
                 InputTarget::Pointer { x, y }
             }
             Event::Release => return Err(ProviderError::Unavailable),
@@ -347,7 +341,7 @@ impl Route {
         if !self.keys.contains(&true) {
             self.keyboard = None;
         }
-        if !self.buttons.contains(&true) && !self.pen_contact() {
+        if !self.buttons.contains(&true) && self.pen_buttons == 0 {
             self.pointer = None;
         }
         Ok(true)

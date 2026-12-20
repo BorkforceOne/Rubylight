@@ -1376,8 +1376,12 @@
       "audio_night_mode": "ナイトモード",
       "audio_headphone_surround": "ヘッドホンサラウンド",
       "encoder_focus": "エンコーダー フォーカス",
-      "sleep_after_idle_minutes": "アイドル時にスリープ"
-    }
+      "sleep_after_idle_minutes": "アイドル時にスリープ",
+      "privacy_curtain": "プライバシー カーテン",
+      "save_clip": "クリップを保存"
+    },
+    "curtain_blank": "黒画面",
+    "curtain_poster": "ポスター"
   },
   "support": {
     "bundle_desc": "サポートバンドルには、トラブルシューティング用のホストのログと診断情報が含まれます。アドレス、ユーザー名とデバイス名、ゲームタイトルは記号に置き換えられます。",

@@ -187,6 +187,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TimedWrite<S> {
 struct Delivery<S> {
     inner: S,
     end: ConnectionEnd,
+    /// Keeps the listener's connection-cap permit alive across HTTP/1 WebSocket upgrades:
+    /// `hyper::server::conn::http1` moves the IO wrapper into `hyper::upgrade::Upgraded`
+    /// and resolves `serve_connection()` immediately on 101 Switching Protocols.
+    _admitted: Option<Admitted>,
 }
 impl<S: AsyncRead + Unpin> AsyncRead for Delivery<S> {
     fn poll_read(
@@ -264,9 +268,11 @@ impl ClientCertVerifier for ClientProof {
         }
         if let Some(host) = &self.work {
             let paired = host.upgrade().is_some_and(|host| {
-                host.paired
-                    .read()
-                    .is_ok_and(|pairs| pairs.client_by_certificate(end).is_some())
+                host.paired.read().is_ok_and(|pairs| {
+                    pairs
+                        .client_by_certificate(end)
+                        .is_some_and(|client| !crate::invites::invited_expired(client))
+                })
             });
             if !paired {
                 return Err(CertificateError::ApplicationVerificationFailure.into());
@@ -439,8 +445,16 @@ async fn serve_listener(
         let local = SocketAddr::new(local.ip().to_canonical(), local.port());
         let (router, acceptor) = (router.clone(), acceptor.clone());
         tokio::spawn(async move {
-            let _admitted = admitted;
-            serve_connection_with(socket, peer, local, router, acceptor, limits).await;
+            serve_connection_with(
+                socket,
+                peer,
+                local,
+                router,
+                acceptor,
+                limits,
+                Some(admitted),
+            )
+            .await;
         });
     }
 }
@@ -572,7 +586,16 @@ pub async fn serve_connection<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    serve_connection_with(socket, peer, local, router, acceptor, Limits::LISTENER).await;
+    serve_connection_with(
+        socket,
+        peer,
+        local,
+        router,
+        acceptor,
+        Limits::LISTENER,
+        None,
+    )
+    .await;
 }
 /// Serves one accepted connection, over TLS with an acceptor, within
 /// `limits`, and tells the handlers' [`ConnectionEnd`] how it ended.
@@ -583,6 +606,7 @@ async fn serve_connection_with<S>(
     router: Router,
     acceptor: Option<TlsAcceptor>,
     limits: Limits,
+    admitted: Option<Admitted>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -626,13 +650,11 @@ async fn serve_connection_with<S>(
                 .layer(Extension(end.clone())),
             bodies,
         ));
-        let stream = TimedWrite::new(
-            Delivery {
-                inner: stream,
-                end: end.clone(),
-            },
-            limits.write_idle,
-        );
+        let stream = Delivery {
+            inner: TimedWrite::new(stream, limits.write_idle),
+            end: end.clone(),
+            _admitted: admitted,
+        };
         builder
             .serve_connection(TokioIo::new(stream), service)
             .with_upgrades()
@@ -650,13 +672,11 @@ async fn serve_connection_with<S>(
                 .layer(Extension(end.clone())),
             bodies,
         ));
-        let socket = TimedWrite::new(
-            Delivery {
-                inner: socket,
-                end: end.clone(),
-            },
-            limits.write_idle,
-        );
+        let socket = Delivery {
+            inner: TimedWrite::new(socket, limits.write_idle),
+            end: end.clone(),
+            _admitted: admitted,
+        };
         builder
             .serve_connection(TokioIo::new(socket), service)
             .with_upgrades()

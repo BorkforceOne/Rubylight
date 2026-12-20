@@ -655,7 +655,7 @@ pub(super) fn prepare_launch_app(
         crate::quick_suspend::resume_for(h, "a stream of the game starts");
     }
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(fixture) = &h.reconnect_fixture {
+    if let Some(fixture) = h.reconnect_fixture() {
         return fixture.prepare_app(h, app, launch);
     }
     let mut background = false;
@@ -786,7 +786,7 @@ pub(super) fn retain_launch_app(
         }
     }
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(fixture) = &h.reconnect_fixture {
+    if let Some(fixture) = h.reconnect_fixture() {
         fixture.retain_resources();
         return;
     }

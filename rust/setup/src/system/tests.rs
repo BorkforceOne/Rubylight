@@ -236,6 +236,9 @@ fn setup_loads_no_dll_planted_beside_it() -> Result<()> {
         "iphlpapi.dll",
         "msi.dll",
         "dbghelp.dll",
+        "dwmapi.dll",
+        "dxgi.dll",
+        "cfgmgr32.dll",
     ] {
         std::fs::write(folder.path().join(dll), b"not a DLL")?;
     }

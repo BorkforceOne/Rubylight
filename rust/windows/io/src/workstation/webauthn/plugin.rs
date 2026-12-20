@@ -219,7 +219,12 @@ impl Companion {
                 {
                     let p = state.pending.take().unwrap();
                     drop(state);
-                    p.channel.write(&bytes[33..])?;
+                    if let Err(error) = p.channel.write(&bytes[33..]) {
+                        tracing::debug!(
+                            error = %format!("{error:#}"),
+                            "Work security key DVC channel closed before COMPLETE write"
+                        );
+                    }
                 }
             }
             _ => anyhow::bail!("invalid Work security key message"),

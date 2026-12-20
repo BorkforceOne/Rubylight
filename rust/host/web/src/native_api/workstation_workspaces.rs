@@ -29,7 +29,7 @@ fn current(
         return None;
     }
     let client = caller(h, c).ok()?;
-    if client.uuid != device {
+    if client.uuid != device || !client.allows(VIEW) {
         return None;
     }
     let paired = h.paired.read().ok()?;
@@ -73,13 +73,24 @@ pub(super) async fn write(
     let bytes = read_body_limit(request, wire::MAX_REQUEST_BYTES).await?;
     let request: wire::Request =
         serde_json::from_slice(&bytes).map_err(|_| failure(ErrorCode::InvalidRequest))?;
-    let snapshot = tokio::task::spawn_blocking(move || {
-        let service = h.workspaces.get().ok_or(ErrorCode::PermissionRequired)?;
+    let snapshot = tokio::task::spawn_blocking(move || -> Result<_, Failure> {
+        // Re-verify live pairing and View permission after reading the body so
+        // revocation mid-body cannot sync workspace changes.
+        let live_client = caller(&h, &c)?;
+        require(&live_client, VIEW, "View streams")?;
+        if c.second_screen {
+            return Err(failure(ErrorCode::PermissionRequired));
+        }
+        let service = h
+            .workspaces
+            .get()
+            .ok_or_else(|| failure(ErrorCode::PermissionRequired))?;
         let access = path(&c);
-        service.sync(&request, || current(&h, &c, &client.uuid, access))
+        service
+            .sync(&request, || current(&h, &c, &live_client.uuid, access))
+            .map_err(failure)
     })
     .await
-    .map_err(|_| failure(ErrorCode::Internal))?
-    .map_err(failure)?;
+    .map_err(|_| failure(ErrorCode::Internal))??;
     Ok(json(StatusCode::OK, &snapshot))
 }

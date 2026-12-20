@@ -170,6 +170,21 @@ impl Offers {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UploadTarget {
+    Share,
+    Clipboard,
+}
+
+fn upload_target(msg: &Value, rights: &wire::CallerStatus, path: &str) -> Result<UploadTarget> {
+    if msg.get("share_id").is_some_and(|v| !v.is_null()) {
+        Ok(UploadTarget::Share)
+    } else {
+        ensure!(rights.clipboard_write && path.is_empty());
+        Ok(UploadTarget::Clipboard)
+    }
+}
+
 fn upload_available(count: usize, reserved: u64, size: u64) -> bool {
     count < MAX_TRANSFERS && size <= MAX_FILE && reserved <= MAX_STAGED - size
 }
@@ -329,11 +344,10 @@ impl BrowserChannel {
             packet.samples.fill(0);
             return Ok(None);
         }
-        let mut samples = packet
-            .samples
-            .iter()
-            .map(|&n| f32::from(n) / 32768.)
-            .collect::<Vec<_>>();
+        let mut samples = [0.0f32; 480];
+        for (dst, &n) in samples.iter_mut().zip(packet.samples.iter()) {
+            *dst = f32::from(n) / 32768.;
+        }
         packet.samples.fill(0);
         let encoded = encoder.encode(&samples);
         samples.fill(0.);
@@ -511,11 +525,9 @@ impl BrowserChannel {
                 let expected_user = p
                     .expected_user(&s)
                     .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
-                let output = if msg.get("share_id").is_some() {
-                    Destination::new(root()?, path, name, &expected_user)?
-                } else {
-                    ensure!(path.is_empty());
-                    Destination::clipboard(name, &expected_user)?
+                let output = match upload_target(msg, &rights, path)? {
+                    UploadTarget::Share => Destination::new(root()?, path, name, &expected_user)?,
+                    UploadTarget::Clipboard => Destination::clipboard(name, &expected_user)?,
                 };
                 let h = p.host.upgrade().context("host stopped")?;
                 let file = staging(&h)?;
@@ -812,5 +824,46 @@ mod tests {
             offers.push(candidate()).unwrap();
         }
         assert!(offers.push(candidate()).is_err());
+    }
+    #[test]
+    fn file_transfer_start_enforces_clipboard_write_and_handles_null_share_id() {
+        let mut rights = wire::CallerStatus {
+            role: wire::WorkRole::Control,
+            wan: false,
+            control: true,
+            terminal: false,
+            clipboard_read: false,
+            clipboard_write: false,
+            files_read: true,
+            files_write: true,
+            notifications: false,
+            approval_required: false,
+            peripherals: Vec::new(),
+        };
+        // Explicit non-null share_id targets a share and does not require clipboard_write.
+        assert_eq!(
+            upload_target(&json!({"share_id": 7}), &rights, "docs").unwrap(),
+            UploadTarget::Share
+        );
+        // Non-null invalid share_id still routes to share validation, never clipboard.
+        assert_eq!(
+            upload_target(&json!({"share_id": "bad"}), &rights, "").unwrap(),
+            UploadTarget::Share
+        );
+        // Omitted or null share_id targets clipboard and must fail closed without clipboard_write.
+        assert!(upload_target(&json!({}), &rights, "").is_err());
+        assert!(upload_target(&json!({"share_id": null}), &rights, "").is_err());
+
+        rights.clipboard_write = true;
+        assert_eq!(
+            upload_target(&json!({}), &rights, "").unwrap(),
+            UploadTarget::Clipboard
+        );
+        assert_eq!(
+            upload_target(&json!({"share_id": null}), &rights, "").unwrap(),
+            UploadTarget::Clipboard
+        );
+        // Clipboard uploads still forbid non-empty share paths.
+        assert!(upload_target(&json!({"share_id": null}), &rights, "sub").is_err());
     }
 }

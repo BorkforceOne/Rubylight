@@ -83,9 +83,8 @@ pub fn classify(element: &FocusedElement) -> Option<Field> {
     let role = element.aria_role.to_ascii_lowercase();
     let editable = match element.control_type {
         control_type::EDIT => true,
-        control_type::DOCUMENT | control_type::COMBO_BOX | control_type::SPINNER => {
-            element.read_only == Some(false)
-        }
+        control_type::COMBO_BOX => element.read_only == Some(false) || element.text_pattern,
+        control_type::DOCUMENT | control_type::SPINNER => element.read_only == Some(false),
         _ => {
             matches!(role.as_str(), "textbox" | "searchbox" | "spinbutton")
                 && (element.read_only == Some(false) || element.text_pattern)

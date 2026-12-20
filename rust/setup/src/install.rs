@@ -429,7 +429,7 @@ fn install_with(
     system::kill(plan.end);
     // An update that did not finish is rolled back first; its record would
     // otherwise make the service put that backup over this installation.
-    crate::update::recover(&profile)?;
+    crate::update::recover_for(&profile, &install)?;
 
     if let Some(root) = &previous {
         line(format!("previous installation: {}", root.display()));
@@ -779,7 +779,9 @@ fn move_install(
         system::stop_service,
         system::start_service,
     )?;
-    crate::update::recover(profile)?;
+    // Never restore files into the untrusted `old` folder; supersede any
+    // pending recovery record instead before installing into `install`.
+    crate::update::supersede_pending(profile)?;
     progress.set("Installing files…");
     system::prune_pending_renames(install);
     copy_package(staging.path(), install, &entries)?;

@@ -23,7 +23,7 @@ use butterpollo_session::{
         native::{self, CallerGrant, Facts, MemberFacts, OpVerdict, SessionVerdict},
         provider::{
             Coordinator, CoordinatorError, CoordinatorPhase, DeviceSession, EndConfirmation,
-            ProviderError,
+            ProviderError, ProviderSession,
         },
     },
 };
@@ -39,7 +39,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::Poll,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -91,6 +91,7 @@ pub struct WorkstationRuntime {
     retired: std::sync::RwLock<bool>,
     listener: Mutex<Option<std::thread::JoinHandle<()>>>,
     pub(super) listening: Arc<AtomicBool>,
+    pub(super) auth_epoch: Arc<AtomicU64>,
     pub(super) resources: Arc<Resources>,
     pub(super) port: u16,
     pub(super) changed: tokio::sync::watch::Sender<u64>,
@@ -99,12 +100,396 @@ pub struct WorkstationRuntime {
 }
 pub(super) struct Engine<D: ChildDesktop> {
     pub live: Arc<Mutex<Live<D>>>,
+    pub auth_epoch: Arc<AtomicU64>,
     pub resources: Arc<Resources>,
     book: Mutex<Book>,
     pub(super) publisher: Mutex<Option<listener::Publisher>>,
     serve: Serve<D>,
     start_browser: StartBrowser<D>,
     launch_app: LaunchApp<D>,
+}
+
+/// Transparently bumps `auth_epoch` whenever provider effects, teardown,
+/// policy changes, or browser/controller revocations fire — including calls
+/// routed through `Endpoint::invalidate` or `LocalControl::disconnect`.
+struct EpochServices {
+    inner: Arc<dyn Services>,
+    auth_epoch: Arc<AtomicU64>,
+}
+
+impl EpochServices {
+    fn bump(&self) {
+        self.auth_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+impl super::recovery::Recovery for EpochServices {
+    fn restore_if_owned(
+        &self,
+        m: &super::recovery::Mutation,
+    ) -> anyhow::Result<super::recovery::Outcome> {
+        self.inner.restore_if_owned(m)
+    }
+}
+
+impl Services for EpochServices {
+    fn interrupt(&self) {
+        self.bump();
+        self.inner.interrupt();
+    }
+    fn capabilities(&self) -> wire::WorkstationCapabilities {
+        self.inner.capabilities()
+    }
+    fn provisioned(&self) -> Option<(u64, WorkstationProvisioning)> {
+        self.inner.provisioned()
+    }
+    fn change_policy(
+        &self,
+        revision: u64,
+        policy: WorkstationProvisioning,
+    ) -> super::worker::Result<()> {
+        self.bump();
+        self.inner.change_policy(revision, policy)
+    }
+    fn playback_available(&self) -> bool {
+        self.inner.playback_available()
+    }
+    fn track_socket(&self, socket: std::sync::Weak<std::net::TcpStream>) -> bool {
+        self.inner.track_socket(socket)
+    }
+    fn authorize_start(&self, grant: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {
+        self.inner.authorize_start(grant);
+    }
+    fn controller_admitted(&self, session: &ProviderSession, member: &Attachment) {
+        self.bump();
+        self.inner.controller_admitted(session, member);
+    }
+    fn security_keys(
+        &self,
+        session: &ProviderSession,
+    ) -> Option<Arc<butterpollo_win_io::workstation::webauthn::Bridge>> {
+        self.inner.security_keys(session)
+    }
+    fn approved(&self) -> Option<butterpollo_session::workstation::catalog::Approved> {
+        self.inner.approved()
+    }
+    fn can_stream(&self, member: &Attachment, id: u64) -> bool {
+        self.inner.can_stream(member, id)
+    }
+    fn presentation(&self) -> String {
+        self.inner.presentation()
+    }
+    fn prepare_presentation(
+        &self,
+        member: &Attachment,
+        scope: &str,
+    ) -> super::worker::Result<super::worker::PreparedPresentation> {
+        self.inner.prepare_presentation(member, scope)
+    }
+    fn commit_presentation(&self, prepared: super::worker::PreparedPresentation) {
+        self.bump();
+        self.inner.commit_presentation(prepared);
+    }
+    fn observe(&self, session: &ProviderSession) -> super::worker::Result<IsolationEvidence> {
+        let result = self.inner.observe(session);
+        if result.is_err() {
+            self.bump();
+        }
+        result
+    }
+    fn first_frame(
+        &self,
+        session: &ProviderSession,
+        presentation: PresentationId,
+    ) -> super::worker::Result<butterpollo_session::workstation::provider::ProviderFrame> {
+        self.inner.first_frame(session, presentation)
+    }
+    fn effects(
+        &self,
+        generation: u64,
+        effects: butterpollo_session::workstation::Effects,
+    ) -> super::worker::Result<()> {
+        self.bump();
+        self.inner.effects(generation, effects)
+    }
+    fn shutdown(&self, generation: u64) -> super::worker::Result<()> {
+        self.bump();
+        self.inner.shutdown(generation)
+    }
+    fn inventory(&self, session: &ProviderSession) -> super::worker::Result<Inventory> {
+        self.inner.inventory(session)
+    }
+    fn plan(
+        &self,
+        generation: u64,
+        action: &Action,
+    ) -> super::worker::Result<Vec<super::recovery::Mutation>> {
+        self.inner.plan(generation, action)
+    }
+    fn execute(
+        &self,
+        session: &ProviderSession,
+        action: &Action,
+        authorized: &dyn Fn() -> bool,
+    ) -> super::worker::Result<()> {
+        self.inner.execute(session, action, authorized)
+    }
+    fn windows(
+        &self,
+        publisher: &Attachment,
+        member: &Attachment,
+    ) -> super::worker::Result<Vec<butterpollo_session::workstation::supervisor::Application>> {
+        self.inner.windows(publisher, member)
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    fn test_window(
+        &self,
+        app_id: u64,
+    ) -> Option<
+        Box<
+            dyn butterpollo_session::workstation::presentation::feed::WindowSource<
+                    Image = (),
+                    Encoded = butterpollo_session::workstation::presentation::bridge::AccessUnit,
+                > + Send,
+        >,
+    > {
+        self.inner.test_window(app_id)
+    }
+    fn emit(
+        &self,
+        member: &Attachment,
+        track: (u64, u64),
+        packets: &[Vec<u8>],
+        send: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> bool {
+        self.inner.emit(member, track, packets, send)
+    }
+    fn audio(
+        &self,
+        route: &butterpollo_session::workstation::provider::audio::Route,
+    ) -> super::worker::Result<
+        Option<Box<dyn butterpollo_session::workstation::provider::audio::AudioPort>>,
+    > {
+        self.inner.audio(route)
+    }
+    fn revision(
+        &self,
+        s: &ProviderSession,
+    ) -> super::worker::Result<butterpollo_session::workstation::provider::clipboard::Revision>
+    {
+        self.inner.revision(s)
+    }
+    fn clipboard_status(
+        &self,
+        member: &Attachment,
+    ) -> Option<(
+        butterpollo_session::workstation::provider::clipboard::Revision,
+        Option<butterpollo_session::workstation::provider::clipboard::Format>,
+    )> {
+        self.inner.clipboard_status(member)
+    }
+    fn copy(
+        &self,
+        s: &ProviderSession,
+        revision: butterpollo_session::workstation::provider::clipboard::Revision,
+        format: butterpollo_session::workstation::provider::clipboard::Format,
+        allowed: &dyn Fn() -> bool,
+    ) -> super::worker::Result<
+        std::result::Result<
+            butterpollo_session::workstation::provider::clipboard::Item,
+            butterpollo_session::workstation::provider::clipboard::Error,
+        >,
+    > {
+        self.inner.copy(s, revision, format, allowed)
+    }
+    fn paste(
+        &self,
+        s: &ProviderSession,
+        revision: butterpollo_session::workstation::provider::clipboard::Revision,
+        item: butterpollo_session::workstation::provider::clipboard::Item,
+        allowed: &dyn Fn() -> bool,
+    ) -> super::worker::Result<
+        std::result::Result<
+            butterpollo_session::workstation::provider::clipboard::Revision,
+            butterpollo_session::workstation::provider::clipboard::Error,
+        >,
+    > {
+        self.inner.paste(s, revision, item, allowed)
+    }
+    fn expire_files(&self) {
+        self.inner.expire_files();
+    }
+    fn stage_stat(
+        &self,
+        member: &Attachment,
+        share: u64,
+        entry: u64,
+    ) -> super::worker::Result<
+        Option<butterpollo_session::workstation::transfer::storage::PinnedSource>,
+    > {
+        self.inner.stage_stat(member, share, entry)
+    }
+    fn stage_clipboard<'a>(
+        &'a self,
+        member: &'a Attachment,
+        revision: butterpollo_session::workstation::provider::clipboard::Revision,
+    ) -> super::worker::Result<super::worker::FileCompletion<'a>> {
+        self.inner.stage_clipboard(member, revision)
+    }
+    fn browse(
+        &self,
+        member: &Attachment,
+        request: &wire::FilesRequest,
+        pin: Option<butterpollo_session::workstation::transfer::storage::PinnedSource>,
+        revision: u64,
+        allowed: &dyn Fn() -> bool,
+    ) -> super::worker::Result<wire::FilesReply> {
+        self.inner.browse(member, request, pin, revision, allowed)
+    }
+    fn file(
+        &self,
+        member: &Attachment,
+        offer: Option<butterpollo_session::workstation::transfer::service::Offer>,
+        kind: u8,
+        download: bool,
+    ) -> Option<super::worker::FileRequest> {
+        self.inner.file(member, offer, kind, download)
+    }
+    fn file_bound(
+        &self,
+        member: &Attachment,
+        prior: Option<butterpollo_session::workstation::transfer::service::Link>,
+        link: butterpollo_session::workstation::transfer::service::Link,
+        lifetime: butterpollo_session::workstation::transfer::service::FileLifetime,
+    ) -> super::worker::Result<()> {
+        self.inner.file_bound(member, prior, link, lifetime)
+    }
+    fn file_cancelled(
+        &self,
+        member: &Attachment,
+        link: butterpollo_session::workstation::transfer::service::Link,
+    ) -> super::worker::Result<()> {
+        self.inner.file_cancelled(member, link)
+    }
+    fn downloaded(
+        &self,
+        member: &Attachment,
+        link: butterpollo_session::workstation::transfer::service::Link,
+    ) -> super::worker::Result<()> {
+        self.inner.downloaded(member, link)
+    }
+    fn stage_upload<'a>(
+        &'a self,
+        member: &'a Attachment,
+        link: butterpollo_session::workstation::transfer::service::Link,
+        file: std::fs::File,
+    ) -> super::worker::Result<super::worker::FileCompletion<'a>> {
+        self.inner.stage_upload(member, link, file)
+    }
+    fn committed(&self, member: &Attachment, file: std::fs::File) -> super::worker::Result<()> {
+        self.inner.committed(member, file)
+    }
+    fn approve_browser(&self, m: &Attachment, visit: u64) -> bool {
+        self.inner.approve_browser(m, visit)
+    }
+    fn rebind_browser_control(&self, old: &Attachment, new: &Attachment, visit: u64) -> bool {
+        self.bump();
+        self.inner.rebind_browser_control(old, new, visit)
+    }
+    fn browser_viewer_attach(&self, issuer: &Attachment, member: &Attachment) {
+        self.inner.browser_viewer_attach(issuer, member);
+    }
+    fn browser_viewer_detach(&self, member: &Attachment) {
+        self.bump();
+        self.inner.browser_viewer_detach(member);
+    }
+    fn browser_viewer_member(&self, issuer: &Attachment) -> Option<Attachment> {
+        self.inner.browser_viewer_member(issuer)
+    }
+    fn browser_video_app(&self) -> Option<u64> {
+        self.inner.browser_video_app()
+    }
+    fn browser_source(
+        &self,
+        owner: &Attachment,
+        viewer: Option<&Attachment>,
+    ) -> super::worker::Result<butterpollo_session::workstation::supervisor::Application> {
+        self.inner.browser_source(owner, viewer)
+    }
+    fn browser_video(
+        &self,
+        member: &Attachment,
+        app: u64,
+        picture: &butterpollo_session::workstation::presentation::bridge::AccessUnit,
+    ) -> bool {
+        self.inner.browser_video(member, app, picture)
+    }
+    fn browser_alive(&self, visit: u64) -> bool {
+        self.inner.browser_alive(visit)
+    }
+    fn browser_pending(&self, member: &Attachment) -> bool {
+        self.inner.browser_pending(member)
+    }
+    fn browser_pending_visits(&self, member: &Attachment) -> Vec<u64> {
+        self.inner.browser_pending_visits(member)
+    }
+    fn browser_driver_claim(&self, owner: &Attachment) -> super::worker::BrowserDriverClaim {
+        self.inner.browser_driver_claim(owner)
+    }
+    fn browser_driver_release(&self, owner: &Attachment, token: u64) {
+        self.inner.browser_driver_release(owner, token);
+    }
+    fn browser_driver_request_stop(&self, owner: &Attachment, token: u64) -> bool {
+        self.inner.browser_driver_request_stop(owner, token)
+    }
+    fn browser_driver_active(&self, owner: &Attachment) -> bool {
+        self.inner.browser_driver_active(owner)
+    }
+    fn browser_driver_stop_requested(&self, owner: &Attachment, token: u64) -> bool {
+        self.inner.browser_driver_stop_requested(owner, token)
+    }
+    fn browser_driver_finish(&self, owner: &Attachment, token: u64) -> bool {
+        self.inner.browser_driver_finish(owner, token)
+    }
+    fn browser_publisher_begin(&self, owner: &Attachment) -> bool {
+        self.inner.browser_publisher_begin(owner)
+    }
+    fn publisher_pinned(&self, owner: &Attachment, ids: &[u64]) {
+        self.inner.publisher_pinned(owner, ids);
+    }
+    fn browser_publisher_end(&self, owner: &Attachment) {
+        self.inner.browser_publisher_end(owner);
+    }
+    fn browser_publisher_handoff(&self, owner: &Attachment) -> Option<u64> {
+        self.inner.browser_publisher_handoff(owner)
+    }
+    fn close_browser_member(&self, owner: &Attachment) {
+        self.bump();
+        self.inner.close_browser_member(owner);
+    }
+    fn browser_control(&self, member: &Attachment, visit: u64) -> bool {
+        self.inner.browser_control(member, visit)
+    }
+    fn signal(
+        self: Arc<Self>,
+        member: &Attachment,
+        visit: u64,
+        control: bool,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
+        message: &Value,
+        activity: Arc<dyn Fn() + Send + Sync>,
+    ) -> super::worker::Result<Option<Value>> {
+        self.inner
+            .clone()
+            .signal(member, visit, control, current, message, activity)
+    }
+    fn close_browser(&self, visit: u64) {
+        self.bump();
+        self.inner.close_browser(visit);
+    }
+    fn games(&self) -> Option<&dyn super::games::PrivateGames> {
+        self.inner.games()
+    }
 }
 trait Plane: Send + Sync {
     fn game_available(&self) -> bool;
@@ -271,6 +656,11 @@ impl WorkstationRuntime {
             .verify()
             .map_err(|_| anyhow::anyhow!("incomplete Work isolation evidence"))?;
         let port = socket.local_addr()?.port();
+        let auth_epoch = Arc::new(AtomicU64::new(0));
+        let services: Arc<dyn Services> = Arc::new(EpochServices {
+            inner: services,
+            auth_epoch: auth_epoch.clone(),
+        });
         let resources = Arc::new(Resources {
             services: services.clone(),
             journal: Mutex::new(RecoveryJournalV2::open(&h.directory)?),
@@ -296,6 +686,7 @@ impl WorkstationRuntime {
             Endpoint::for_provider(&h.directory, live.clone(), move || services.approved());
         let engine = Engine {
             live,
+            auth_epoch: auth_epoch.clone(),
             resources: resources.clone(),
             book: Mutex::new(Book::load(h)?),
             publisher: Mutex::default(),
@@ -308,6 +699,7 @@ impl WorkstationRuntime {
             retired: std::sync::RwLock::new(false),
             listener: Mutex::default(),
             listening: Arc::new(AtomicBool::new(true)),
+            auth_epoch,
             resources,
             port,
             changed: tokio::sync::watch::channel(0).0,
@@ -430,9 +822,11 @@ impl WorkstationRuntime {
         self.retired.try_read().is_err() || !self.engine.is_idle()
     }
     pub fn interrupt(&self) {
+        self.auth_epoch.fetch_add(1, Ordering::AcqRel);
         self.resources.services.interrupt()
     }
     pub fn notify(&self) {
+        self.auth_epoch.fetch_add(1, Ordering::AcqRel);
         self.changed.send_modify(|v| *v = v.wrapping_add(1))
     }
     pub(super) fn accept(
@@ -657,6 +1051,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             .lock()
             .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
         live.set_share_policy(revision, policy.clone())?;
+        self.bump_auth_epoch();
         self.resources
             .services
             .change_policy(revision, policy)
@@ -670,11 +1065,14 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         Ok(())
     }
     fn retry_cleanup(&self) -> AnyResult<()> {
-        self.live
+        let result = self
+            .live
             .lock()
             .map_err(|_| anyhow::anyhow!("Work unavailable"))?
             .retry_cleanup()
-            .map_err(|_| anyhow::anyhow!("Work cleanup pending"))
+            .map_err(|_| anyhow::anyhow!("Work cleanup pending"));
+        self.bump_auth_epoch();
+        result
     }
     fn game_available(&self) -> bool {
         self.live.try_lock().is_ok_and(|live| {
@@ -1011,13 +1409,19 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         }
                         let visit = book.number();
                         let scope = self.resources.services.presentation();
-                        if member.role == Role::Control && scope == "desktop" {
-                            live.switch_presentation(
+                        if member.role == Role::Control
+                            && scope == "desktop"
+                            && let Err(e) = live.switch_presentation(
                                 &member,
                                 butterpollo_session::workstation::PresentationTarget::Desktop,
                                 None,
                             )
-                            .map_err(error)?;
+                        {
+                            // Disconnect the newly admitted owner so it cannot stay
+                            // orphaned without a visit record or idle deadline.
+                            let _ = live.disconnect(&member.device);
+                            book.prune(h, &mut live);
+                            return Err(error(e));
                         }
                         let result = ticket(h, &live, &member, id, &scope);
                         book.visits.push(Visit {
@@ -1308,8 +1712,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         if matches!(
             live.phase(),
             CoordinatorPhase::Active | CoordinatorPhase::Detached
-        ) {
-            let _ = live.recheck_isolation();
+        ) && live.recheck_isolation().is_err()
+        {
+            self.bump_auth_epoch();
         }
         let Ok(mut book) = self.book.try_lock() else {
             return;
@@ -1324,9 +1729,14 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                     .is_some_and(|s| s.validate_attachment(&v.member).is_ok())
             {
                 let _ = live.disconnect(&v.member.device);
+                self.bump_auth_epoch();
             }
         }
+        let phase_before = live.phase();
         book.idle(&mut live);
+        if live.phase() != phase_before {
+            self.bump_auth_epoch();
+        }
         book.prune(h, &mut live);
     }
     fn accept(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
@@ -1357,6 +1767,28 @@ impl Request {
 }
 
 impl<D: ChildDesktop> Engine<D> {
+    pub(super) fn bump_auth_epoch(&self) {
+        self.auth_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) fn watch_owner_grant(
+        &self,
+        h: &Shared,
+        live: &Live<D>,
+        member: &Attachment,
+    ) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
+        let client = {
+            let book = self.book.lock().ok()?;
+            book.visits
+                .iter()
+                .find(|v| !v.fenced && v.member == *member)
+                .map(|v| v.client.clone())?
+        };
+        let access = control(h, &client, member.path)?;
+        let watch = live.watch_controller_grant(member, &access)?;
+        Some(Arc::new(watch))
+    }
+
     fn inventory(&self, live: &Live<D>) -> Result<Inventory, ErrorCode> {
         if matches!(
             live.phase(),
@@ -1702,6 +2134,7 @@ impl<D: ChildDesktop> Engine<D> {
             {
                 let _ = live.disconnect(&member.device);
             }
+            self.bump_auth_epoch();
             if let Ok(mut book) = self.book.lock() {
                 book.prune(h, &mut live)
             }

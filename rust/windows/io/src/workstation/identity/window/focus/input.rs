@@ -48,6 +48,7 @@ struct Message(u32, usize, isize);
 struct PenState {
     in_range: bool,
     in_contact: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
     last_virtual: (i32, i32),
 }
 
@@ -485,6 +486,12 @@ impl WindowInput {
     fn refresh_desktop(&mut self) -> Result<()> {
         if self.desktop_origin.is_some() && self.held.is_empty() && !self.pen_state.is_active() {
             ensure!(!self.retired && self.thread == std::thread::current().id());
+            // SAFETY: read-only query of the current foreground HWND.
+            if unsafe { GetForegroundWindow() } == hwnd_of(self.window.handle())
+                && self.window.check_keyboard_target().is_ok()
+            {
+                return Ok(());
+            }
             self.window = self.window.worker.desktop_foreground()?;
         }
         Ok(())

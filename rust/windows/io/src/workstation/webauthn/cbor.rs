@@ -187,7 +187,68 @@ pub(super) fn sanitize(input: &[u8]) -> Option<(Vec<u8>, String)> {
                 out.extend(b"\xa1\x62id");
                 out.extend(handle);
             }
-            k if k == credentials || (command == 1 && k == 4) => {
+            k if k == credentials => {
+                let mut list = Reader(value);
+                let (4, count) = list.head()? else {
+                    return None;
+                };
+                if count == 0 || count > 128 {
+                    return None;
+                }
+                match count {
+                    1..=23 => out.push(0x80 + count as u8),
+                    _ => out.extend([0x98, count as u8]),
+                }
+                for _ in 0..count {
+                    let item = map(list.value(1)?, text)?;
+                    let id = *item.get("id")?;
+                    if text(item.get("type")?)? != "public-key" || content(id, 2)?.is_empty() {
+                        return None;
+                    }
+                    let transports = match (item.len(), item.get("transports").copied()) {
+                        (2, None) => None,
+                        (3, Some(raw)) => {
+                            let mut t_list = Reader(raw);
+                            let (4, t_count) = t_list.head()? else {
+                                return None;
+                            };
+                            if t_count > 16 {
+                                return None;
+                            }
+                            for _ in 0..t_count {
+                                let name = text(t_list.value(2)?)?;
+                                if name.is_empty()
+                                    || name.len() > 32
+                                    || !name.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                    })
+                                {
+                                    return None;
+                                }
+                            }
+                            if !t_list.0.is_empty() {
+                                return None;
+                            }
+                            Some(raw)
+                        }
+                        _ => return None,
+                    };
+                    if let Some(transports) = transports {
+                        out.extend(b"\xa3\x62id");
+                        out.extend(id);
+                        out.extend(b"\x64type\x6apublic-key\x6atransports");
+                        out.extend(transports);
+                    } else {
+                        out.extend(b"\xa2\x62id");
+                        out.extend(id);
+                        out.extend(b"\x64type\x6apublic-key");
+                    }
+                }
+                if !list.0.is_empty() {
+                    return None;
+                }
+            }
+            4 if command == 1 => {
                 let mut list = Reader(value);
                 let (4, count) = list.head()? else {
                     return None;
@@ -197,16 +258,15 @@ pub(super) fn sanitize(input: &[u8]) -> Option<(Vec<u8>, String)> {
                 }
                 for _ in 0..count {
                     let item = map(list.value(1)?, text)?;
-                    if item.len() != 2 || text(item.get("type")?)? != "public-key" {
+                    if item.len() != 2
+                        || text(item.get("type")?)? != "public-key"
+                        || !matches!(item.get("alg")?.first()? >> 5, 0 | 1)
+                    {
                         return None;
                     }
-                    if k == credentials {
-                        if content(item.get("id")?, 2)?.is_empty() {
-                            return None;
-                        }
-                    } else if !matches!(item.get("alg")?.first()? >> 5, 0 | 1) {
-                        return None;
-                    }
+                }
+                if !list.0.is_empty() {
+                    return None;
                 }
                 out.extend(value);
             }
@@ -229,13 +289,14 @@ pub(super) fn reply(status: u32, data: &[u8]) -> Vec<u8> {
     // fixed RPC fields, the largest byte-string header and CTAP status.
     const FIELDS: &[u8] = b"\0\0\0\0\xa3\x6adeviceInfo\xa0\x66status\x00\x68response";
     const LIMIT: usize = 65_536 - (1 + 16 + 16) - FIELDS.len() - 3 - 1;
-    if status != 0 || data.len() > LIMIT || map(data, uint).is_none_or(|m| m.is_empty()) {
+    let body = data.strip_prefix(&[0]).unwrap_or(data);
+    if status != 0 || body.len() > LIMIT || map(body, uint).is_none_or(|m| m.is_empty()) {
         return CANCELLED.to_le_bytes().to_vec();
     }
     // MS-RDPEWA 2.2.2.1: HRESULT, RPC map and a CTAP success byte
     // followed by the remote authenticator's response map.
     let mut out = FIELDS.to_vec();
-    let len = data.len() + 1;
+    let len = body.len() + 1;
     match len {
         0..=23 => out.push(0x40 + len as u8),
         24..=255 => out.extend([0x58, len as u8]),
@@ -245,7 +306,7 @@ pub(super) fn reply(status: u32, data: &[u8]) -> Vec<u8> {
         }
     }
     out.push(0);
-    out.extend(data);
+    out.extend(body);
     out
 }
 
@@ -331,5 +392,106 @@ mod tests {
         assert_eq!(reply(0, &[0xa0]), CANCELLED.to_le_bytes());
         assert_eq!(reply(CANCELLED, &[0xa1, 1, 1]), CANCELLED.to_le_bytes());
         assert!(reply(0, &[0xa1, 1, 1]).ends_with(&[0x44, 0, 0xa1, 1, 1]));
+    }
+
+    #[test]
+    fn reply_accepts_ctap2_ok_prefixed_and_bare_maps_and_rejects_nonzero_ctap_errors() {
+        let bare = [0xa1, 1, 1];
+        let prefixed = [0x00, 0xa1, 1, 1];
+        let bare_reply = reply(0, &bare);
+        let prefixed_reply = reply(0, &prefixed);
+        assert_eq!(bare_reply, prefixed_reply);
+        assert!(prefixed_reply.ends_with(&[0x44, 0, 0xa1, 1, 1]));
+
+        // Non-zero CTAP2 status bytes (with or without a following map), double
+        // 0x00 prefix, bare 0x00, and 0x00 + empty map must all fail closed.
+        for bad in [
+            &[0x27u8, 0xa1, 1, 1][..],
+            &[0x2e],
+            &[0x01],
+            &[0x00],
+            &[0x00, 0xa0],
+            &[0x00, 0x00, 0xa1, 1, 1],
+        ] {
+            assert_eq!(reply(0, bad), CANCELLED.to_le_bytes(), "input {bad:x?}");
+        }
+
+        // Oversized prefixed response still respects LIMIT.
+        let mut oversized = vec![0x00, 0xa1, 1, 0x59, 0xff, 0xc0];
+        oversized.resize(0xffc0 + 6, 0x45);
+        assert_eq!(reply(0, &oversized), CANCELLED.to_le_bytes());
+    }
+
+    #[test]
+    fn sanitize_accepts_and_reencodes_transports_in_allow_and_exclude_lists() {
+        // GetAssertion with allowList containing optional transports (in non-canonical key order)
+        // alongside a descriptor without transports.
+        let mut get = assertion();
+        get[1] = 0xa3;
+        get.extend(
+            b"\x03\x82\
+              \xa3\x64type\x6apublic-key\x6atransports\x83\x63usb\x63nfc\x6asmart-card\x62id\x42\xaa\xbb\
+              \xa2\x64type\x6apublic-key\x62id\x41\xcc",
+        );
+        let (clean_get, rp) = sanitize(&get).unwrap();
+        assert_eq!(rp, "gate0.invalid");
+        assert_eq!(sanitize(&clean_get).unwrap().0, clean_get);
+        assert!(clean_get.windows(10).any(|w| w == b"smart-card"));
+
+        // MakeCredential with excludeList containing transports.
+        let mut make = b"\x01\xa5\x01\x58\x20".to_vec();
+        make.extend([3; 32]);
+        make.extend(
+            b"\x02\xa1\x62id\x6dgate0.invalid\
+              \x03\xa1\x62id\x41\x45\
+              \x04\x81\xa2\x63alg\x26\x64type\x6apublic-key\
+              \x05\x81\xa3\x62id\x42\x01\x02\x64type\x6apublic-key\x6atransports\x82\x66hybrid\x68internal",
+        );
+        let (clean_make, rp) = sanitize(&make).unwrap();
+        assert_eq!(rp, "gate0.invalid");
+        assert_eq!(sanitize(&clean_make).unwrap().0, clean_make);
+        assert!(clean_make.windows(6).any(|w| w == b"hybrid"));
+
+        // Empty transports array is valid and idempotent.
+        let mut empty_t = assertion();
+        empty_t[1] = 0xa3;
+        empty_t.extend(b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x80");
+        let (clean_empty, _) = sanitize(&empty_t).unwrap();
+        assert_eq!(sanitize(&clean_empty).unwrap().0, clean_empty);
+
+        // Invalid transports values and extra keys must be rejected.
+        for bad_allow in [
+            // Unknown 3rd key instead of transports
+            &b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x63foo\x63bar"[..],
+            // Non-array transports
+            b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x63usb",
+            // Non-text transport item
+            b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x81\x01",
+            // Empty transport string
+            b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x81\x60",
+            // Disallowed control/space character
+            b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x81\x64a\x00bc",
+            // Transport string > 32 bytes (33 'a's)
+            b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x81\x78\x21aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            // Too many transports (17 items)
+            b"\x03\x81\xa3\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x91\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a\x61a",
+            // 4th extra key alongside transports
+            b"\x03\x81\xa4\x62id\x41\x01\x64type\x6apublic-key\x6atransports\x81\x63usb\x61x\x01",
+        ] {
+            let mut raw = assertion();
+            raw[1] = 0xa3;
+            raw.extend(bad_allow);
+            assert!(sanitize(&raw).is_none(), "expected reject for {bad_allow:x?}");
+        }
+
+        // pubKeyCredParams (key 4 in makeCredential) must still reject transports.
+        let mut bad_params = b"\x01\xa4\x01\x58\x20".to_vec();
+        bad_params.extend([3; 32]);
+        bad_params.extend(
+            b"\x02\xa1\x62id\x6dgate0.invalid\
+              \x03\xa1\x62id\x41\x45\
+              \x04\x81\xa3\x63alg\x26\x64type\x6apublic-key\x6atransports\x81\x63usb",
+        );
+        assert!(sanitize(&bad_params).is_none());
     }
 }

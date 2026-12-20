@@ -426,11 +426,10 @@ impl Host {
             State::Idle | State::Streaming | State::Suspended
         );
         let settled_present = settled.then(|| Self::devices_present(&facts, &control.machine));
-        // The syncs below restore files (Radeon settings, game files):
-        // they must not run under the session lock, or a slow file would
-        // hold every session action behind it. Decide presence here, then
-        // let the session lock go before syncing.
-        drop(control);
+        // Keep `control` held across `radeon.sync`, `game_files.sync`, and `notes.settle`:
+        // all three only lock in-memory state and enqueue async restore work (never blocking
+        // on disk/driver I/O), and holding `control` prevents a stale Idle/settled snapshot
+        // from racing a concurrent `session_begin` and reverting the new launch's settings.
         self.radeon.sync(
             || locked(&self.sessions).launching_devices(),
             || settled_present.clone(),
@@ -442,6 +441,7 @@ impl Host {
         {
             self.notes.settle(present);
         }
+        drop(control);
         result
     }
     /// The devices that are part of the session now: those streaming, the owner and, while the

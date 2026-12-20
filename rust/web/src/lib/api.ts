@@ -37,7 +37,8 @@ import type {
   GameSettingsStatus,
   GoldenStatus,
   LimiterStatus,
-  NeuralStatus,
+  PrivacyCurtainMode,
+  PrivacyCurtainStatus,
   QuickSuspendStatus,
   SessionHistory,
   SessionStatus,
@@ -366,9 +367,18 @@ export const api = {
       try {
         // Let an existing rotation settle before asking the host to end the session.
         if (refreshing) await refreshing.catch(() => false);
-        const reply = await post<Ok>('/api/auth/logout');
-        forgetSession();
-        return reply;
+        try {
+          const reply = await post<Ok>('/api/auth/logout');
+          forgetSession();
+          return reply;
+        } catch (error) {
+          // A session that already expired on the host is signed out: clear local state quietly.
+          if (error instanceof ApiError && error.status === 401) {
+            forgetSession();
+            return { status: true as const };
+          }
+          throw error;
+        }
       } finally {
         loggingOut = false;
       }
@@ -402,10 +412,7 @@ export const api = {
     /** Replaces the whole record; start from the object returned by list(). */
     save: (app: App) => post<{ status: true; uuid: string }>('/api/apps', app),
     remove: (uuid: string) => json<Ok>('DELETE', `/api/apps/${encodeURIComponent(uuid)}`),
-    /**
-     * Several apps in one save; uuids already gone are skipped. Taking Neural Rendering out of
-     * a game's folder can take minutes; an app whose mod stays is kept and named in `kept`.
-     */
+    /** Several apps in one save; uuids already gone are skipped. */
     removeMany: (uuids: string[]) =>
       post<{ status: true; deleted: number; kept: { name: string; error: string }[] }>(
         '/api/apps/delete',
@@ -512,6 +519,12 @@ export const api = {
     disconnectVirtual: () => post<Ok>('/api/display/terminate_virtual', {}, ACTION_TIMEOUT_MS),
     resetPersistence: () => post<Ok>('/api/reset-display-device-persistence', {}, ACTION_TIMEOUT_MS),
   },
+  privacyCurtain: {
+    status: () => get<PrivacyCurtainStatus>('/api/privacy-curtain'),
+    setMode: (mode: PrivacyCurtainMode) =>
+      post<PrivacyCurtainStatus>('/api/privacy-curtain/mode', { mode }, ACTION_TIMEOUT_MS),
+    dismiss: () => post<PrivacyCurtainStatus>('/api/privacy-curtain/dismiss', {}, ACTION_TIMEOUT_MS),
+  },
   guests: {
     status: () => get<GuestsStatus>('/api/guests'),
     /** This PC's LAN addresses, for a console opened on the PC itself. */
@@ -571,15 +584,6 @@ export const api = {
     kick: (session: number, slot: number) => post<{ device: string }>('/api/coop/kick', { session, slot }, ACTION_TIMEOUT_MS),
     /** Stops Nucleus Co-op and every instance, and ends each player's stream. */
     end: (session: number) => post<Record<string, never>>('/api/coop/end', { session }, ACTION_TIMEOUT_MS),
-  },
-  neural: {
-    status: (uuid: string) => get<NeuralStatus>(`/api/neural?uuid=${encodeURIComponent(uuid)}`),
-    /** Records the notice's acceptance; the host refuses a download before it. */
-    accept: () => post<Ok>('/api/neural/accept', {}),
-    /** Downloads unless cached and installs; progress and a refusal show in `status`. */
-    enable: (uuid: string, exe?: string) => post<Ok>('/api/neural/enable', exe ? { uuid, exe } : { uuid }),
-    /** Removes exactly what was installed. */
-    disable: (uuid: string, earlier = false) => post<Ok>('/api/neural/disable', earlier ? { uuid, earlier } : { uuid }),
   },
   gameSettings: {
     status: (uuid: string) => get<GameSettingsStatus>(`/api/game-settings?uuid=${encodeURIComponent(uuid)}`),

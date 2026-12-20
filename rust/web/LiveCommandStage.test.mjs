@@ -178,18 +178,35 @@ test('the stage draws the health banner, the title, the deck and a row per strea
   assert.doesNotMatch(quiet, />Quit game</);
   assert.match(quiet, /aria-label="Live now"/);
   assert.match(quiet, /These figures are a few seconds old/);
-  // Single stream: Disconnect lives in the deck, no duplicate StreamCard is rendered, and warning health links Troubleshoot.
-  const solo = render(Stage, {
+  // Single stream: Disconnect lives in the deck, no duplicate StreamCard is rendered,
+  // and minor 'attention' health (mode warning / 2% stutter) does NOT auto-pop a top-level .notice alert banner.
+  const soloAttention = render(Stage, {
     props: {
-      streams: [stream({ warnings: [{ code: 'mode', message: 'The display changed its mode.' }] })],
+      streams: [stream({
+        warnings: [{ code: 'mode', message: 'The display changed its mode.' }],
+        stutter_recent: { windows: 6, pictures: 3600, late_pictures: 94, lost_ms: 690, dominant: 'encode', stages: [{ id: 'encode', lost_ms: 642.5, percent: 93 }], not_measured: [] },
+      })],
       game: { name: 'Skybound', app: null },
       status: { activeSessions: 1, appRunning: true, appName: 'Skybound', paused: false, running: true },
       ondisconnect() {},
     },
   }).body;
-  assert.equal((solo.match(/<article class="stream/g) ?? []).length, 0);
-  assert.match(solo, /Disconnect[\s\S]*Pixel 9/);
-  assert.match(solo, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
+  assert.equal((soloAttention.match(/<article class="stream/g) ?? []).length, 0);
+  assert.match(soloAttention, /Disconnect[\s\S]*Pixel 9/);
+  assert.doesNotMatch(soloAttention, /class="notice/);
+  assert.doesNotMatch(soloAttention, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
+
+  // Blocking/severe 'action' health DOES render the prominent top-level .notice danger banner + Troubleshoot link.
+  const soloAction = render(Stage, {
+    props: {
+      streams: [stream({ pyrowave_minimum_kbps: 80_000, pyrowave_recommended_kbps: 120_000 })],
+      game: { name: 'Skybound', app: null },
+      status: { activeSessions: 1, appRunning: true, appName: 'Skybound', paused: false, running: true },
+      ondisconnect() {},
+    },
+  }).body;
+  assert.match(soloAction, /class="notice danger/);
+  assert.match(soloAction, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
 });
 
 test('the stage follows the theme and leaves charts unmounted until requested, without another host poll', () => {

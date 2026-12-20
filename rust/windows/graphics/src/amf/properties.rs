@@ -8,8 +8,25 @@ impl Encoder {
         // SAFETY: Self retains the component and its loaded runtime.
         unsafe { Self::read_component(self.component, name) }
     }
+    /// [`Self::read`] for a fixed property name, avoiding per-call UTF-16 allocation.
+    pub(super) fn read_static(&self, name: &'static str) -> Option<i64> {
+        // SAFETY: Self retains the component and its loaded runtime.
+        unsafe { Self::read_static_component(self.component, name) }
+    }
     /// The component and its runtime must stay live through the property read.
     pub(super) unsafe fn read_component(component: *mut AMFComponent, name: &str) -> Option<i64> {
+        // SAFETY: Caller upholds liveness; `to_wide(name)` is NUL-terminated for the call.
+        unsafe { Self::read_component_wide(component, &to_wide(name)) }
+    }
+    /// [`Self::read_component`] for a fixed property name cached via [`static_wide`].
+    pub(super) unsafe fn read_static_component(
+        component: *mut AMFComponent,
+        name: &'static str,
+    ) -> Option<i64> {
+        // SAFETY: Caller upholds liveness; `static_wide(name)` is NUL-terminated and `'static`.
+        unsafe { Self::read_component_wide(component, static_wide(name)) }
+    }
+    unsafe fn read_component_wide(component: *mut AMFComponent, wide_name: &[u16]) -> Option<i64> {
         // SAFETY: The caller retains the component and runtime. The terminated
         // name and initialized output live through GetProperty, and the tag
         // selects the initialized union member.
@@ -17,7 +34,7 @@ impl Encoder {
             let mut value = int(0);
             if ((*(*component).pVtbl).GetProperty.unwrap())(
                 component,
-                to_wide(name).as_ptr(),
+                wide_name.as_ptr(),
                 &mut value,
             ) != AMF_RESULT_AMF_OK
             {

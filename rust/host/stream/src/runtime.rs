@@ -510,6 +510,7 @@ fn idle(h: &Shared) -> bool {
         && h.app_audio.lock().unwrap().is_none()
         && h.app_display.lock().unwrap().is_empty()
         && h.monitors.lock().unwrap().is_empty()
+        && !h.curtain.up()
         && !matches!(
             h.updates.lock().unwrap()["phase"].as_str(),
             Some("waiting" | "downloading" | "ready" | "installing")
@@ -625,11 +626,6 @@ pub async fn maintain(
     web_port: u16,
 ) {
     {
-        // Rubylight 3.0's AMDNR download serves nothing any more.
-        let h = h.clone();
-        tokio::task::spawn_blocking(move || crate::neural::clear_legacy_cache(&h));
-    }
-    {
         // Installing Steam Streaming Speakers and waiting for their endpoint took seconds in the
         // first launch's audio route. This runs off the launch path: it holds no route lock, a
         // launch that starts meanwhile never waits for it, and a route's snapshot keeps the user's
@@ -640,15 +636,17 @@ pub async fn maintain(
             butterpollo_win_io::audio_route::warm_steam_speakers(&config, &directory);
         });
     }
-    tokio::task::spawn_blocking(crate::lossless::recover_on_startup);
+    {
+        let h = h.clone();
+        tokio::spawn(async move {
+            crate::lossless::recover_on_startup_task(h).await;
+        });
+    }
     let mut update_at = Some(Instant::now());
     // The settings revision the release check last read: a save can change
     // the interval, and it wakes the loop, so the check follows the revision
     // instead of looking every second.
     let mut settings_version = h.config_version.load(Ordering::Acquire);
-    // The pending Neural Rendering removals retry on their own cadence; the
-    // first look asks whether any are recorded.
-    let mut removal_at = Instant::now();
     let mut steam_at = Instant::now() + Duration::from_secs(5);
     // A launched game's window brought back after a mode switch left it minimised or behind its
     // store client (issue #131), plus launcher prompts and curtain state: run in one exclusive
@@ -775,13 +773,6 @@ pub async fn maintain(
             }
             update_at = crate::updater::next_deadline(&h);
         }
-        if Instant::now() >= removal_at {
-            if crate::neural::removal_due(&h) {
-                let h = h.clone();
-                tokio::task::spawn_blocking(move || crate::neural::remove_pending(&h));
-            }
-            removal_at = crate::neural::removal_due_at(&h);
-        }
         // Poll the updater only when an update is in flight or its periodic
         // tidy/report housekeeping is due, never on every 100 ms streaming tick.
         if crate::updater::active(&h) || crate::updater::housekeeping_due() {
@@ -800,14 +791,27 @@ pub async fn maintain(
             let session_ready = tokio::task::spawn_blocking(recovery_session_ready)
                 .await
                 .unwrap_or(false);
+            // Re-check `idle(&h)` after awaiting `recovery_session_ready` and serialize
+            // `recover_pending()` behind `launch_transition` so a concurrent launch cannot
+            // race with startup display restoration.
+            let still_resting = idle(&h);
             display_recovery.poll(
                 now,
                 recovery_pending,
-                resting,
+                still_resting,
                 || session_ready,
                 |active, result| {
                     let wake = wake.clone();
+                    let host = h.clone();
                     spawn_exclusive(&active, move || {
+                        let Ok(_transition) = host.launch_transition.try_lock() else {
+                            wake.notify_one();
+                            return;
+                        };
+                        if !idle(&host) {
+                            wake.notify_one();
+                            return;
+                        }
                         let outcome = butterpollo_win_display::display_recovery::recover_pending()
                             .map_err(|error| format!("{error:#}"));
                         *result.lock().unwrap() = Some(outcome);
@@ -841,13 +845,12 @@ pub async fn maintain(
             .then(butterpollo_win_io::tray::notices_due)
             .flatten();
         // Each job's own deadline: the release check, the updater's tidy and
-        // report, the pending removals' retry, the library and cover checks,
-        // the sleep-after-idle look, and the tray's notices. The loop rests
-        // until the earliest of them, or until an event wakes it.
+        // report, the library and cover checks, the sleep-after-idle look,
+        // and the tray's notices. The loop rests until the earliest of them,
+        // or until an event wakes it.
         let timers = [
             update_at,
             Some(crate::updater::housekeeping_at()),
-            Some(removal_at),
             Some(wake_at),
             Some(steam_at),
             notices,

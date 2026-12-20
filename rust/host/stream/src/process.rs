@@ -540,9 +540,11 @@ impl RunningApp {
             .and_then(serde_json::Value::as_str)
             .filter(|folder| !folder.trim().is_empty())
             .filter(|_| {
-                app.extra
-                    .get("steam-id")
-                    .is_some_and(serde_json::Value::is_string)
+                (!app.cmd.trim().is_empty()
+                    && app
+                        .extra
+                        .get("steam-id")
+                        .is_some_and(serde_json::Value::is_string))
                     || imported.is_some()
             })
         {

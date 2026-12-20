@@ -28,7 +28,6 @@ pub mod mic;
 pub mod multiclient;
 pub mod network;
 pub mod network_path;
-pub mod neural;
 pub mod nucleus;
 pub mod nvhttp;
 pub mod nvidia_component;

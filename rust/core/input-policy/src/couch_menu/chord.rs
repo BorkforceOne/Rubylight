@@ -460,6 +460,9 @@ enum PadState {
 #[derive(Debug)]
 pub struct PadChord {
     pads: [PadState; 16],
+    /// Bitmask of pad slots currently in `PadState::Armed(_)`, so steady-state
+    /// `fire`/`cancel`/`next_due` skip scanning all 16 slots.
+    armed_mask: u16,
     chord: u32,
     hold: Duration,
 }
@@ -474,6 +477,7 @@ impl PadChord {
     pub fn new(chord: PadButtons, hold: Duration) -> Self {
         Self {
             pads: [PadState::Idle; 16],
+            armed_mask: 0,
             chord: chord.buttons(),
             hold,
         }
@@ -484,19 +488,26 @@ impl PadChord {
         let Some(pad) = self.pads.get_mut(usize::from(id)) else {
             return;
         };
+        let bit = 1u16 << id;
         if buttons != self.chord {
             *pad = PadState::Idle;
+            self.armed_mask &= !bit;
         } else if *pad == PadState::Idle {
             *pad = PadState::Armed(now + self.hold);
+            self.armed_mask |= bit;
         }
     }
     /// Fires the first hold due at `now`; that pad then waits for a change.
     pub fn fire(&mut self, now: Instant) -> bool {
-        for pad in &mut self.pads {
-            if let PadState::Armed(deadline) = *pad
+        let mut mask = self.armed_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if let PadState::Armed(deadline) = self.pads[idx]
                 && deadline <= now
             {
-                *pad = PadState::Fired;
+                self.pads[idx] = PadState::Fired;
+                self.armed_mask &= !(1u16 << idx);
                 return true;
             }
         }
@@ -506,20 +517,28 @@ impl PadChord {
     /// button change like one that fired: going back to idle would re-arm it
     /// on its next report and fire again a second later.
     pub fn cancel(&mut self) {
-        for pad in &mut self.pads {
-            if matches!(pad, PadState::Armed(_)) {
-                *pad = PadState::Fired;
-            }
+        let mut mask = self.armed_mask;
+        self.armed_mask = 0;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            self.pads[idx] = PadState::Fired;
         }
     }
     pub fn next_due(&self) -> Option<Instant> {
-        self.pads
-            .iter()
-            .filter_map(|pad| match pad {
-                PadState::Armed(deadline) => Some(*deadline),
-                _ => None,
-            })
-            .min()
+        let mut mask = self.armed_mask;
+        let mut earliest: Option<Instant> = None;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if let PadState::Armed(deadline) = self.pads[idx] {
+                earliest = Some(match earliest {
+                    Some(best) => best.min(deadline),
+                    None => deadline,
+                });
+            }
+        }
+        earliest
     }
 }
 
@@ -585,7 +604,6 @@ impl CornerHold {
         arm: bool,
         pointer: &mut dyn FnMut() -> Option<(f32, f32)>,
     ) {
-        let deadline = now + self.duration;
         match *event {
             Input::Absolute {
                 x,
@@ -630,10 +648,10 @@ impl CornerHold {
                     }
                 } else if arm && self.hold.is_none() {
                     self.hold = match self.last_absolute {
-                        Some(p) if self.inside(p) => Some((Source::Absolute, deadline)),
+                        Some(p) if self.inside(p) => Some((Source::Absolute, now + self.duration)),
                         Some(_) => None,
                         None if pointer().is_some_and(|p| self.inside(p)) => {
-                            Some((Source::Relative { moved: 0 }, deadline))
+                            Some((Source::Relative { moved: 0 }, now + self.duration))
                         }
                         None => None,
                     };
@@ -647,7 +665,7 @@ impl CornerHold {
                 ..
             } => match (touch, self.hold) {
                 (TOUCH_DOWN, None) if arm && self.inside((x, y)) => {
-                    self.hold = Some((Source::Touch(id), deadline));
+                    self.hold = Some((Source::Touch(id), now + self.duration));
                 }
                 // A second finger is a gesture, not a hold.
                 (TOUCH_DOWN, Some(_)) => self.hold = None,
@@ -666,7 +684,7 @@ impl CornerHold {
                 event: pen, x, y, ..
             } => match (pen, self.hold) {
                 (TOUCH_DOWN, None) if arm && self.inside((x, y)) => {
-                    self.hold = Some((Source::Pen, deadline));
+                    self.hold = Some((Source::Pen, now + self.duration));
                 }
                 (TOUCH_MOVE, Some((Source::Pen, _))) if !self.inside((x, y)) => {
                     self.hold = None;

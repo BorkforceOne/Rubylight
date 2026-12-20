@@ -26,6 +26,8 @@ use windows::{
 const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long EncodeFrameAsync may answer MFX_WRN_DEVICE_BUSY before failing.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
+/// High-resolution wait between MFX_WRN_DEVICE_BUSY retries.
+const BUSY_BACKOFF: Duration = Duration::from_micros(500);
 /// Bounded output bitstream buffer sizes.
 const MIN_BITSTREAM_BYTES: usize = 2 * 1024 * 1024;
 const MAX_INITIAL_BITSTREAM_BYTES: usize = 8 * 1024 * 1024;
@@ -65,6 +67,7 @@ pub(super) struct Session {
     last_idr_frame: u64,
     force_idr: bool,
     submission: Box<Submission>,
+    busy_timer: crate::timing::Timer,
     in_flight: bool,
     last_submitted: Option<Instant>,
     last_status: Option<mfxStatus>,
@@ -137,6 +140,7 @@ impl Session {
 
     fn start(api: Runtime, path: &std::path::Path, index: u32, coded: &Negotiated) -> Result<Self> {
         let bitstream = AlignedBuffer::new_zeroed(MIN_BITSTREAM_BYTES)?;
+        let busy_timer = crate::timing::Timer::new()?;
         let (raw, api_version) = api.create_session(index)?;
         Ok(Self {
             api,
@@ -161,6 +165,7 @@ impl Session {
             // SAFETY: both C descriptors consist of plain numeric values, unions
             // and nullable pointers. Reserved fields must start at zero.
             submission: Box::new(unsafe { zeroed() }),
+            busy_timer,
             in_flight: false,
             last_submitted: None,
             last_status: None,
@@ -467,7 +472,8 @@ impl Session {
                         BUSY_TIMEOUT.as_millis()
                     );
                 }
-                std::thread::sleep(Duration::from_millis(1));
+                self.busy_timer
+                    .until((Instant::now() + BUSY_BACKOFF).min(busy_deadline));
                 continue;
             }
             // The stream and codec probes need an immediate output for every

@@ -1,7 +1,6 @@
 //! Clipboard watcher worker, echo-suppression hash cache, and chunked file offer materializer.
 
 use std::collections::VecDeque;
-use std::fs;
 use std::io::Write;
 use std::net::UdpSocket;
 use std::path::PathBuf;
@@ -541,23 +540,15 @@ pub(super) fn materialize_client_offer_cancellable(
         if cancelled() {
             bail!("clipboard sync session closed or offer superseded");
         }
-        let dest = guard.safe_join(&entry.path)?;
-        let rel = dest
-            .strip_prefix(guard.root())
-            .map_err(|_| anyhow::anyhow!("clipboard staging path escaped root"))?;
         if entry.dir {
+            let dest = guard.safe_join(&entry.path)?;
+            let rel = dest
+                .strip_prefix(guard.root())
+                .map_err(|_| anyhow::anyhow!("clipboard staging path escaped root"))?;
             guard.ensure_subdir(rel)?;
             continue;
         }
-        if let Some(parent) = rel.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            guard.ensure_subdir(parent)?;
-        }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&dest)?;
+        let mut file = guard.create_staged_file(&entry.path)?;
         let mut offset: u64 = 0;
         while offset < entry.size {
             if cancelled() {

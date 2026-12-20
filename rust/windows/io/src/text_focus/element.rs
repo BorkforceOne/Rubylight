@@ -68,11 +68,15 @@ pub(super) unsafe fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i3
                 return None;
             }
             let len = usize::try_from((*array).rgsabound[0].cElements).ok()?;
+            if len == 0 {
+                return None;
+            }
             let mut data = std::ptr::null_mut();
             SafeArrayAccessData(array, &mut data).ok()?;
-            let ids = std::slice::from_raw_parts(data.cast::<i32>(), len).to_vec();
+            let ids = (!data.is_null() && data.cast::<i32>().is_aligned())
+                .then(|| std::slice::from_raw_parts(data.cast::<i32>(), len).to_vec());
             let _ = SafeArrayUnaccessData(array);
-            Some(ids)
+            ids
         })();
         let _ = SafeArrayDestroy(array);
         ids

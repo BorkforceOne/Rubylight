@@ -466,7 +466,7 @@ fn make_junction(link: &Path, target: &Path) {
 
 #[test]
 fn trust_verdict_accepts_only_administrators_and_rejects_links_and_non_admins() {
-    use butterpollo_session::neural::{ADMINISTRATORS, Security};
+    use butterpollo_session::acl::{ADMINISTRATORS, Security};
     let path = Path::new(r"C:\Program Files (x86)\RivaTuner Statistics Server");
     for owner in ADMINISTRATORS {
         let sec = Security {
@@ -630,7 +630,7 @@ fn unc_and_device_paths_are_rejected_before_opening_handles() {
 
 #[test]
 fn trust_check_accepts_program_files_and_validates_second_drive_roots() {
-    use butterpollo_session::neural::{ADMINISTRATORS, Security};
+    use butterpollo_session::acl::{ADMINISTRATORS, Security};
     let admin = || Security {
         link: false,
         owner: ADMINISTRATORS[1].into(),

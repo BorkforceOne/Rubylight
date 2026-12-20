@@ -56,7 +56,6 @@ GET /api/native/v1/capabilities
 | `library`, `session`, `session.close_game`, `session.launcher`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
 | `wake`, `audio.night_mode`, `audio.headphone_surround` | always | [Wake targets](#wake-targets-wake), [Audio processing](#audio-processing-audionight_mode-audioheadphone_surround) |
 | `power.restart`, `power.shutdown` | always | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
-| `neural.frame_generation` | where one of the PC's GPUs is AMD's or NVIDIA's (whether one can run it is in the answer) | [Neural Rendering](#neural-rendering-neuralframe_generation) |
 | `radeon.read`, `radeon.write`, `radeon.profile` | where the host started its Radeon worker | [Radeon state and writes](#radeon-state-and-writes) |
 | `files.upload`, `files.download` | while the host's `file_transfer` setting is on | [Files](#files) |
 | `session.couch_menu` | to a device with View or Launch whose `couch_menu` setting (host or device) is on | [Session](#session) |
@@ -70,6 +69,7 @@ GET /api/native/v1/capabilities
 | `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Away wake relay](#away-wake-relay-wakerelay) |
 | `workstation.workspaces.v1` | only for the verified controller with View streams and an explicit Work control grant | [Workstation workspaces](#workstation-workspaces) |
 | `workstation.control.v1` | only while a real, verified Work provider is registered, for the paired device with a live Work grant (view or control) on its access path; never from a gaming grant or a second screen | [Workstation control](#workstation-control) |
+| `workstation_agent` | for a device with View, Launch or Host control | [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent) |
 | `stream.doctor_v2` | for a device with View or Launch | [Stream Doctor](#stream-doctor-streamdoctor_v2) |
 
 - `permissions` belongs to the calling device. `list`, `view` and `launch` are the List apps, View streams and Launch apps bits. `host_control` is the device's **Host control** grant (see [The host control permission](#the-host-control-permission)), and `usb` and `shared_folders` are described with their features. `file_upload` and `file_download` (bits `1 << 18` and `1 << 19`) are missing from hosts before file transfer and decode as `false`. `coop_join` is whether the device may join co-op games (Launch apps and its **Can join co-op games** setting, which follows Launch apps until set), never a permission bit; hosts before 3.0 leave it out, which decodes as `false`. `restart_shutdown` is the device's **Restart and shut down PC** grant (see Power and update); older hosts leave it out. `pairing_approve` is the device's **Approve new devices** grant (see Approve a device), which is not implied by Host control and is reported apart from it; older hosts leave it out. With a feature listed but its permission off, the client shows the control disabled, with the sentence from the matching error (for example "Turn on Host control for this device in the Rubylight console").
@@ -92,6 +92,8 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/workstation/apps` | a live Work grant; control for `launch`, `transfer`, `close_window` | Apps |
 | POST | `/workstation/manage` | a live Work grant; control, and `terminal` for `open_terminal` | Manage (processes, peripherals, terminal) |
 | POST | `/workstation/browser` | a live Work control grant | Browser attach grants; the issued token is answered once |
+| GET | `/workstation/agent` | View, Launch or **host control** | `WorkstationAgentStatus` (feature `workstation_agent`, see [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent)) |
+| POST | `/workstation/agent` `{"action": "approve" \| "deny" \| "pause" \| "takeover" \| "reset"}` | Launch + **host control** | Updated `WorkstationAgentStatus`; 400 `invalid_request`, 403 `permission_required` / `host_control_required`, 409 `no_session` / `session_busy`, 503 `temporarily_unavailable` when bridge is not active |
 | GET | `/session` | paired | Session. Details need View or Launch |
 | POST | `/session/disconnect` | View or Launch, owner | Session (now `suspended`) |
 | POST | `/session/end` | Launch, owner | Session |
@@ -108,8 +110,6 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | GET | `/radeon` | View or Launch | Radeon |
 | POST | `/radeon/settings` | View + **host control**, owner of a `streaming` or `suspended` session | Radeon |
 | POST | `/radeon/restore` | View + **host control**, owner | Radeon |
-| GET | `/neural?app=` | View | Neural: the game's switches, each with its state, and the job (feature `neural.frame_generation`) |
-| POST | `/neural/settings` `{"app", "switch", "on", "accept_notice"?}` | View + **host control**, no stream running | 202 Neural. 409 `host_in_use` while a stream runs, 422 `not_writable` (the notice, or this PC can't run it) or `invalid_value` (a switch the host doesn't have), 503 `temporarily_unavailable` while busy with the game |
 | GET | `/wake` | List, View or Launch | Wake (feature `wake`) |
 | GET | `/wake/relay` | Launch or **host control** | WakeRelayInfo: the relays, and with Launch the caller's keys (feature `wake.relay`) |
 | POST | `/wake/relay/enroll` `{"action", ...}` | **host control**; `enroll` and `refresh` also from the PC's own network | RelayEnrolled. 403 `forbidden` off or not on the PC's network, 404 `not_found` for a relay that is not enrolled |
@@ -701,49 +701,6 @@ POST /api/native/v1/audio/party
 - Any live participant may update `own_mix` and `slot_updates` for their own stream.
 - Only the session owner (or a device with Host control) may change `host_output_mode`; a guest attempting to set `host_output_mode` receives `409 not_session_owner` with zero host speaker side effects. All writes return the updated `PartyAudioState` and broadcast `0x554C StateSync` to opted-in streams.
 
-## Neural Rendering (`neural.frame_generation`)
-
-A game's Neural Rendering switches, as the console's game page has them. Today the host has one, `frame_generation`: frame generation for a game that offers DLSS frame generation, through a third-party mod the host downloads at the user's request (about 14 MB, pinned by SHA-256) and puts into the game's folder. A client says so in a notice before the first write that turns it on.
-
-```http
-GET /api/native/v1/neural?app=6F1D2C3B-4A59-4E2B-9C1D-2B3A4C5D6E7F
-```
-
-```json
-{
-  "app": "6F1D2C3B-4A59-4E2B-9C1D-2B3A4C5D6E7F",
-  "accepted": true,
-  "gpu": "AMD Radeon RX 7900 XT",
-  "switches": [
-    { "id": "frame_generation", "state": "needs_external_setup", "on": false,
-      "why": "choose_program",
-      "reason": "Choose the game's program in the Rubylight console on the PC." }
-  ],
-  "replaces_earlier_upscaling": true,
-  "job": { "action": "install", "phase": "failed", "done": 0, "total": 0,
-           "error": "Rubylight doesn't know where this game is installed." }
-}
-```
-
-- `app` is the id `/library` lists. 400 `invalid_request` without one, 404 `not_found` for an id the host doesn't have.
-- `switches` lists what the host offers for the game; a client draws each id it knows and leaves out the rest. `state` is `configurable`, `unsupported` (none of this PC's GPUs can run it, or the game can't have it; `reason` says why), `read_only` (the device lacks Host control; `reason` says to turn it on), `temporarily_unavailable` (a stream runs, or the host is busy with the game) or `needs_external_setup` (the host could not tell which program is the game: the user chooses it in the console). `on` is whether it is in the game's folder.
-- `why` says the same as `reason` as a code, so a client can say it in its own words: `busy`, `streaming`, `no_host_control`, `gpu`, `runtime` (the PC lacks the Microsoft Visual C++ 2015-2022 Redistributable (x64): a client says to install it on the PC), `anti_cheat` (the game has an anti-cheat), `no_frame_generation` (the game has no DLSS frame generation), `choose_program` and `game` (something else about the game; only `reason` says what). It is absent while the switch can change and from hosts before it; a client shows `reason` for a code it doesn't know. A client shows whether the switch is on beside the reason.
-- While the switch is off and nothing runs for the game, the host checks the game itself before any write, as turning it on would before its download: its program, a known anti-cheat, Valve Anti-Cheat on Steam and DLSS frame generation. A game that fails shows `unsupported` with its `why` and `reason`, so a client says why before the user tries; a game whose program the host can't tell shows `needs_external_setup`. The check is held about 2 minutes per game. One check per game runs at a time; a read waits for it a few seconds at most and otherwise answers with the game's last result, however old, or without one before the first, so the switch stays usable; the check's answer serves the next read. While a stream runs no check starts and the last result stands, and `streaming` takes precedence over the game's own `why` and over `no_host_control`. The write's answer never waits for it.
-- `accepted` is whether the notice was accepted on this host, in the console or on a device. `gpu` names the PC's GPU that can run it: the streaming GPU when it can, else the first other that can, also when the host can't find the GPU it streams with. `gpu_note`, when `gpu` is another GPU than the one the host streams with, says in the host's words that frame generation runs when the game renders on it; a client shows it beside the switch, as the console does. It is absent otherwise and from hosts before it.
-- `mode` and `release`, only while `on`: `full` (the host's own package) or `addon` (only the frame generation add-on, put into an upscaler mod the user installed), and the release in the game's folder. A client shows both, as the console does. Absent from hosts before them.
-- `replaces_earlier_upscaling`: Rubylight 3.0's neural upscaling is still in the game's folder. Turning the switch on removes it first, in the same job; a client says so before the write. Turning the switch off removes both.
-- `job` is what the host is doing for the game, or how it last ended: `action` (`install`, `remove`, `update` for a launch's check), `phase` (`download`, `place`, `remove`, `done`, `failed`), `done` and `total` bytes while it downloads or copies, and `error` in words. A removal that finds the game running (outside a stream) fails with an `error` that says to close the game, with nothing in the game's folder changed. A client reads `GET /neural` about every 1.5 s while `phase` is neither `done` nor `failed`.
-
-```http
-POST /api/native/v1/neural/settings
-{"app": "6F1D2C3B-4A59-4E2B-9C1D-2B3A4C5D6E7F", "switch": "frame_generation", "on": true, "accept_notice": true}
-```
-
-- The write needs View streams and Host control, judged again right before it runs, and answers 202 with the state. It is refused with 409 `host_in_use` while any stream runs, both ways: turning on, the download and the copy would take the stream's network and disk; turning off, the streamed game may hold the mod loaded, so its removal would be left half done.
-- `accept_notice` records that the user accepted the notice on the device just now. Without it, a host where nobody accepted it yet answers 422 `not_writable`.
-- The body never names a file on the PC, and an unknown field (such as `exe`) is 400 `invalid_request`. When the host can't find the game's program, the job fails with the switch in `needs_external_setup`; the console's game page picks the program.
-- The host refuses games with a known anti-cheat, games without DLSS frame generation and a PC none of whose GPUs it can run on, as the console does; the switch's `why` and `reason` say which before the write, and the job's `error` if the game changed since.
-
 ## Files
 
 File transfer lets a paired device send files to the PC and fetch them back. It needs the host's `file_transfer` setting (off by default) and the device's Upload files or Download files bit, which no device has until the console grants it. Both are read on every request and every 250 ms while a transfer runs: turning either off ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte. Files go to and come from `file_transfer_dir`, or the signed-in user's `Downloads\Rubylight` when that is empty, and are read and written as that Windows user.
@@ -896,6 +853,27 @@ Listed for devices with View or Launch. Reads and toggles the host's physical mo
 ```json
 { "mode": "off", "active": false, "emergency_dismissed": false,
   "can_toggle": false, "monitors_covered": 0 }
+```
+
+## Workstation AI agent supervision (`workstation_agent`)
+
+Listed for paired devices with View, Launch, or Host control. Surfaces the host MCP bridge's live AI agent safety HUD (`available`, lifecycle `state`, action rate vs limit, panic hotkey registration, spectator isolation, pause cooldown, and the last 5 redacted audit rows) and lets a permitted remote controller approve, deny, pause, take over, or reset the host AI agent without opening the admin web console.
+
+- `GET /workstation/agent` (View, Launch, or Host control) returns `WorkstationAgentStatus` with `Cache-Control: no-store`. When the host MCP bridge is not running, it returns `200 OK` with `{"available": false, "state": "disabled", ...}`. While `awaiting_approval` is `true`, the response includes an opaque, monotonic, non-reusable `pending_request_id` (for example `"req-1"`); it is omitted in every other state.
+- `POST /workstation/agent` with `{"action": "approve" | "deny" | "pause" | "takeover" | "reset", "request_id": "..."}` (strict request schema, unknown fields or unknown actions return `400 invalid_request`; requires live Launch permission and live Host control, re-verified after reading the request body immediately before acting) executes the control on the active host MCP bridge and returns the updated `WorkstationAgentStatus` with `Cache-Control: no-store`. For `"action": "approve"`, `request_id` is required and must match the host's current `pending_request_id` atomically so a replacement requester can never be approved by a stale Approve click; `request_id` is omitted or ignored for `deny`, `pause`, `takeover`, and `reset`. All POST mutations also verify live agent-control enablement inside the dispatcher before mutating state or invoking the panic kill switch.
+- Errors: `403 permission_required` (missing View/Launch on GET, or missing Launch on POST), `403 host_control_required` (missing Host control on POST), `400 invalid_request` (unknown field or invalid action), `409 revision_conflict` / `no_session` / `session_busy` (approval refused because `request_id` is missing/blank/stale, no request is pending, or kill-switch/cooldown is active), `503 temporarily_unavailable` (POST while the host MCP bridge is not active or agent control is disabled; no state mutation or workstation interruption occurs).
+
+```json
+{ "available": true, "state": "active", "active": true, "paused": false,
+  "awaiting_approval": false, "killed": false, "control_session_id": "spectator-1",
+  "agent_name": "MCP Computer Use", "reason": "Inspecting desktop layout",
+  "actions_per_sec": 3, "max_actions_per_sec": 10, "panic_hotkey": "Ctrl+Alt+Esc",
+  "panic_hotkey_registered": true, "spectator_isolated": true,
+  "cooldown_remaining_ms": 0,
+  "audit_tail": [
+    { "timestamp_ms": 1795221890100, "tool": "screen_capture", "outcome": "allowed", "summary": "1280x720 webp" },
+    { "timestamp_ms": 1795221890450, "tool": "clipboard_set", "outcome": "allowed", "summary": "<redacted 18 bytes>" }
+  ] }
 ```
 
 ## Approve a device (`pairing.approve`)
@@ -1084,6 +1062,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 | `quick_suspend` | `QuickSuspendStatus`, `SuspendState`, `QuickSuspendRequest` |
 | `curtain` | `LaunchCurtainSnapshot`, `CurtainPhase`, `CurtainPrompt`, `CurtainDismissRequest` |
 | `hub` | `HubSnapshot`, `HubCapabilitiesSnapshot`, `CoverEntry`, `SyncProfile`, `ProfileScope`, `NetworkMatcher`, `StreamProfileSpec`, `DisplayMatcher`, `InputDeckSummary`, `HostOverrideSummary`, `ProfileWrite`, `ProfileDeleteResult` |
+| `workstation_agent` | `PATH`, `MAX_AUDIT_TAIL`, `WorkstationAgentStatus`, `WorkstationAgentState`, `WorkstationAgentAuditRow`, `WorkstationAgentAction`, `WorkstationAgentActionRequest` |
 | `usb` | `TUNNEL_PATH`, `UPGRADE`, `TOKEN_HEADER`, `TOKEN_BYTES`, `TOKEN_TTL_SECS` |
 | `error` | `ErrorBody`, `ApiError`, `ErrorCode` with `ErrorCode::status()`, the table in [Errors](#errors) |
 

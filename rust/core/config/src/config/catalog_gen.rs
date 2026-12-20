@@ -647,8 +647,8 @@ impl Config {
     }
     /// `touch_mode`: `client` (the default), `mouse` or `trackpad`.
     pub fn touch_mode(&self) -> TouchMode {
-        let value = unquote(self.get("touch_mode", "client").trim()).trim();
-        match value {
+        let value = self.get("touch_mode", "client");
+        match unquote(value.trim()).to_ascii_lowercase().as_str() {
             "client" => TouchMode::Client,
             "mouse" => TouchMode::Mouse,
             "trackpad" => TouchMode::Trackpad,
@@ -677,8 +677,8 @@ impl Config {
     }
     /// `dd_rotation_option`: `disabled` (the default), `auto` or `manual`.
     pub fn dd_rotation_option(&self) -> DisplayAdjust {
-        let value = unquote(self.get("dd_rotation_option", "disabled").trim()).trim();
-        match value {
+        let value = self.get("dd_rotation_option", "disabled");
+        match unquote(value.trim()).to_ascii_lowercase().as_str() {
             "disabled" => DisplayAdjust::Disabled,
             "auto" => DisplayAdjust::Auto,
             "manual" => DisplayAdjust::Manual,

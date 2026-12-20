@@ -63,7 +63,10 @@ impl DeviceState {
     ) -> Result<Option<PendingSubmit>, DriverStatus> {
         let stopping = self.stopping;
         let powered = self.powered;
-        let slot = &mut self.slots[controller_id as usize];
+        let slot = self
+            .slots
+            .get_mut(controller_id as usize)
+            .ok_or(DriverStatus::InvalidParameter)?;
         if !slot.accepts_vhf_callbacks(stopping, powered) {
             return Err(DriverStatus::DeviceNotReady);
         }
@@ -91,7 +94,9 @@ impl DeviceState {
         let stopping = self.stopping;
         let powered = self.powered;
         let timer_parked = self.sc26_timer_parked;
-        let slot = &mut self.slots[controller_id as usize];
+        let Some(slot) = self.slots.get_mut(controller_id as usize) else {
+            return (None, false);
+        };
         if !slot.accepts_vhf_callbacks(stopping, powered) {
             return (None, false);
         }
@@ -127,10 +132,12 @@ impl DeviceState {
             return Err(DriverStatus::InvalidParameter);
         }
         let stopping = self.stopping;
+        let powered = self.powered;
         let slot = &mut self.slots[req.controller_id as usize];
         if slot.state == SlotState::Empty
             || !slot.is_owned_by(owner)
             || stopping
+            || !powered
             || slot.state != SlotState::Active
             || slot.vhf.is_none()
         {
@@ -248,7 +255,7 @@ impl DeviceState {
         if !slot.is_owned_by(owner) {
             return Err(DriverStatus::AccessDenied);
         }
-        if self.stopping || slot.state != SlotState::Active || slot.vhf.is_none() {
+        if self.stopping || !self.powered || slot.state != SlotState::Active || slot.vhf.is_none() {
             return Err(slot.inactive_status(owner));
         }
         let Some(profile) = slot.selected_profile else {

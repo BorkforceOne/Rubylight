@@ -264,11 +264,12 @@
   .auth-card {
     display: grid;
     gap: var(--space-5);
-    width: min(34rem, 100%);
-    padding: var(--space-5);
+    width: min(38rem, 100%);
+    padding: var(--space-6);
     border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-xl);
     background: var(--panel);
+    background-image: var(--wash-accent);
     color: var(--ink);
     box-shadow: var(--edge), var(--shadow-raised);
   }
@@ -278,7 +279,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2) var(--space-3);
-    padding-bottom: var(--space-3);
+    padding-bottom: var(--space-4);
     border-bottom: 1px solid var(--line);
   }
   .brand {
@@ -286,15 +287,17 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+    min-width: 0;
   }
   .brand-label {
     font-family: var(--font-display);
     font-size: var(--text-md);
     font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
   }
   .theme-select {
     width: auto;
-    min-width: 8.5rem;
+    min-width: 8rem;
     font-size: var(--text-xs);
     padding-block: var(--space-1-5);
   }
@@ -372,16 +375,29 @@
     position: relative;
     display: grid;
     gap: var(--space-1);
-    padding: var(--space-3);
+    padding: var(--space-3) var(--space-4);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     cursor: pointer;
-    transition: border-color var(--duration-fast) var(--ease-standard);
+    transition:
+      border-color var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard);
+  }
+  .role-choice:hover:not(.selected) {
+    border-color: var(--line-strong);
+    background: var(--panel-raised);
   }
   .role-choice.selected {
     border-color: var(--accent);
     background: var(--accent-soft);
+    box-shadow: var(--ring-accent);
+  }
+  @media (max-width: 520px) {
+    .auth-card {
+      padding: var(--space-4);
+      border-radius: var(--radius-lg);
+    }
   }
   .role-choice input {
     position: absolute;

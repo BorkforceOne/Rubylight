@@ -300,10 +300,10 @@ impl State {
         self.icon.szTip = [0; 128];
         self.icon.szTip[..tip.len()].copy_from_slice(&tip);
     }
-    /// Load the icons again at the size Windows uses now, as after Explorer restarts
-    /// (possibly at another DPI), and show the current status with them.
-    fn reload_icons(&mut self) {
-        match Icons::load(&self.icon_file) {
+    /// Load the icons again at the size Windows uses for `dpi` (or the taskbar's
+    /// current DPI when `None`), as after a DPI/display change or Explorer restart.
+    fn reload_icons(&mut self, dpi: Option<u32>) {
+        match Icons::load_for_dpi(&self.icon_file, dpi) {
             // The old set goes once the new one is in the icon data.
             Ok(icons) => drop(std::mem::replace(&mut self.icons, icons)),
             Err(error) => tracing::debug!(%error, "kept the tray icons"),
@@ -463,8 +463,8 @@ fn with_mnemonic(label: &str, action: Action) -> String {
         Action::CheckUpdates => 'C',
         Action::BackupSettings => 'B',
         Action::RestoreSettings => 'R',
-        Action::Restart => 'e',
-        Action::Quit => 'Q',
+        Action::Restart => 't',
+        Action::Quit => 'u',
         _ => return escaped.into_iter().collect(),
     };
     let mut escaped = escaped;
@@ -475,8 +475,13 @@ fn with_mnemonic(label: &str, action: Action) -> String {
 }
 
 /// Ask before a destructive tray action runs. The default button is No
-/// (and focused), so an accidental Enter says no. False for the rest.
+/// (and focused), so an accidental Enter says no. True for non-destructive actions.
+#[cfg(test)]
 fn confirm_destructive(action: Action) -> bool {
+    confirm_destructive_owned(None, action)
+}
+
+fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
     let text: String = match action {
         Action::StopSessions => "Stop all streams and restore the displays?".to_owned(),
         Action::QuitApp => {
@@ -494,10 +499,10 @@ fn confirm_destructive(action: Action) -> bool {
     // SAFETY: both strings are NUL-terminated and live through the modal call.
     let choice = unsafe {
         MessageBoxW(
-            None,
+            owner,
             PCWSTR(text.as_ptr()),
             w!("Rubylight"),
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
         )
     };
     choice == IDYES
@@ -582,7 +587,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
             let _ = SetForegroundWindow(hwnd);
             let id = TrackPopupMenu(
                 menu,
-                TPM_RETURNCMD | TPM_NONOTIFY,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                 point.x,
                 point.y,
                 None,
@@ -594,7 +599,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
                 .ok()
                 .and_then(|id| actions.get(id.checked_sub(1)?).copied());
             if let Some(action) = action
-                && confirm_destructive(action)
+                && confirm_destructive_owned(Some(hwnd), action)
             {
                 let s = &*state;
                 let _ = s.sender.send(action);
@@ -605,14 +610,35 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
     }
 }
 
+/// The tray icon's screen centre via `Shell_NotifyIconGetRect`, used when the
+/// context menu is opened from the keyboard so it anchors to the tray icon
+/// rather than wherever the mouse happens to sit.
+fn icon_anchor_point(hwnd: HWND, icon_id: u32) -> Option<POINT> {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: hwnd,
+        uID: icon_id,
+        ..Default::default()
+    };
+    // SAFETY: `id` is fully initialised with its exact `cbSize` and read synchronously.
+    let rect = unsafe { Shell_NotifyIconGetRect(&id) }.ok()?;
+    Some(POINT {
+        x: rect.left + (rect.right - rect.left) / 2,
+        y: rect.top + (rect.bottom - rect.top) / 2,
+    })
+}
+
 /// The point a `WM_CONTEXTMENU` carries in `lparam` (screen coordinates,
-/// -1, -1 from the keyboard), or the cursor when it carries none.
-fn context_point(lparam: LPARAM) -> POINT {
+/// -1, -1 from the keyboard), falling back to the tray icon's anchor or cursor.
+fn context_point(hwnd: HWND, icon_id: u32, lparam: LPARAM) -> POINT {
     let (lx, ly) = (
         (lparam.0 & 0xffff) as u16 as i16 as i32,
         ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32,
     );
     if lx == -1 && ly == -1 {
+        if let Some(anchor) = icon_anchor_point(hwnd, icon_id) {
+            return anchor;
+        }
         let mut point = POINT::default();
         // SAFETY: a plain POINT out-parameter.
         unsafe {
@@ -642,15 +668,24 @@ unsafe extern "system" fn window(
         let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
         if !state.is_null() {
             // The keyboard's context menu arrives as its own message,
-            // carrying the point (or none, from the keyboard).
+            // carrying the point (or -1, -1 from the keyboard).
             if message == WM_CONTEXTMENU {
-                show_context_menu(hwnd, state, context_point(lparam));
+                let icon_id = (*state).icon.uID;
+                show_context_menu(hwnd, state, context_point(hwnd, icon_id, lparam));
                 return LRESULT(0);
             }
-            // A display or DPI change redraws the badges at the new size.
+            // Refresh Win32 popup menu theme cache when Windows switches Light/Dark mode.
+            if message == WM_SETTINGCHANGE {
+                enable_dark_menus(true);
+                return LRESULT(0);
+            }
+            // A display or DPI change redraws the badges at the new DPI size.
             if message == WM_DPICHANGED || message == WM_DISPLAYCHANGE {
+                let dpi = (message == WM_DPICHANGED)
+                    .then_some((wparam.0 & 0xffff) as u32)
+                    .filter(|&d| d > 0);
                 let s = &mut *state;
-                s.reload_icons();
+                s.reload_icons(dpi);
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &s.icon);
                 return LRESULT(0);
             }
@@ -661,7 +696,7 @@ unsafe extern "system" fn window(
                 let s = &mut *state;
                 if message == taskbar {
                     // A new taskbar may come with another DPI: badge the icon afresh.
-                    s.reload_icons();
+                    s.reload_icons(None);
                     s.added.on_taskbar_created();
                 } else {
                     s.show();
@@ -799,6 +834,7 @@ impl Tray {
                         WM_APP + 1,
                         WM_DPICHANGED,
                         WM_DISPLAYCHANGE,
+                        WM_SETTINGCHANGE,
                         WM_CONTEXTMENU,
                     ] {
                         let _ = ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None);

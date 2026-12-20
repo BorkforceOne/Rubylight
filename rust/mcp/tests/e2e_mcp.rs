@@ -57,6 +57,7 @@ mod unix_e2e {
         clipboard: String,
         frame_seq: u64,
         mutate_on_second_frame: bool,
+        static_checkerboard_text: bool,
         blank_frame: bool,
         rate_limit_next_captures: u32,
         capture_count: u32,
@@ -87,6 +88,7 @@ mod unix_e2e {
                 clipboard: "initial-clipboard".to_owned(),
                 frame_seq: 0,
                 mutate_on_second_frame: false,
+                static_checkerboard_text: false,
                 blank_frame: false,
                 rate_limit_next_captures: 0,
                 capture_count: 0,
@@ -144,6 +146,19 @@ mod unix_e2e {
                         rgba[i] = 10;
                         rgba[i + 1] = 10;
                         rgba[i + 2] = 10;
+                        rgba[i + 3] = 255;
+                    } else if self.static_checkerboard_text {
+                        let is_black = if x < 32 {
+                            (x + y) % 2 == 0
+                        } else {
+                            // Crisp 1px vertical/horizontal strokes simulating sharp text glyphs.
+                            ((4..32).contains(&y) && matches!(x, 36 | 40 | 44 | 48 | 52 | 56))
+                                || ((36..58).contains(&x) && matches!(y, 6 | 18 | 30))
+                        };
+                        let c = if is_black { 0 } else { 255 };
+                        rgba[i] = c;
+                        rgba[i + 1] = c;
+                        rgba[i + 2] = c;
                         rgba[i + 3] = 255;
                     } else if flipped && x < 32 && y < 18 {
                         rgba[i] = 250;
@@ -802,6 +817,109 @@ mod unix_e2e {
         serde_json::from_str(text).expect("tool JSON text")
     }
 
+    fn decode_chunked_body(raw: &str) -> String {
+        let mut out = String::new();
+        let mut rest = raw;
+        while let Some((size_line, after_size)) = rest.split_once("\r\n") {
+            let hex_part = size_line.split(';').next().unwrap_or("").trim();
+            let Ok(len) = usize::from_str_radix(hex_part, 16) else {
+                break;
+            };
+            if len == 0 {
+                break;
+            }
+            if after_size.len() < len {
+                out.push_str(after_size);
+                break;
+            }
+            out.push_str(&after_size[..len]);
+            rest = after_size[len..].strip_prefix("\r\n").unwrap_or("");
+        }
+        out
+    }
+
+    fn extract_mcp_json_payload(body: &str) -> String {
+        let trimmed = body.trim();
+        if trimmed.starts_with('{') {
+            return trimmed.to_owned();
+        }
+        for line in trimmed.lines().rev() {
+            if let Some(data) = line.strip_prefix("data:") {
+                let candidate = data.trim();
+                if candidate.starts_with('{') {
+                    return candidate.to_owned();
+                }
+            }
+        }
+        trimmed.to_owned()
+    }
+
+    async fn raw_http_exchange(
+        addr: std::net::SocketAddr,
+        method: &str,
+        host: &str,
+        origin: Option<&str>,
+        auth: Option<&str>,
+        session_id: Option<&str>,
+        body: &[u8],
+    ) -> (u16, Option<String>, String) {
+        let mut stream = TcpStream::connect(addr).await.expect("tcp connect");
+        let mut req = format!(
+            "{method} /mcp HTTP/1.1\r\nHost: {host}\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\n"
+        );
+        if !body.is_empty() || method == "POST" {
+            req.push_str(&format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            ));
+        }
+        if let Some(o) = origin {
+            req.push_str(&format!("Origin: {o}\r\n"));
+        }
+        if let Some(a) = auth {
+            req.push_str(&format!("Authorization: {a}\r\n"));
+        }
+        if let Some(sid) = session_id {
+            req.push_str(&format!("Mcp-Session-Id: {sid}\r\n"));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).await.expect("write head");
+        if !body.is_empty() {
+            stream.write_all(body).await.expect("write body");
+        }
+        stream.flush().await.expect("flush");
+
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.expect("read response");
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        let (head, raw_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .expect("HTTP status code");
+        let mut resp_session_id = None;
+        let mut is_chunked = false;
+        for line in head.lines().skip(1) {
+            if let Some((name, value)) = line.split_once(':') {
+                if name.trim().eq_ignore_ascii_case("mcp-session-id") {
+                    resp_session_id = Some(value.trim().to_owned());
+                } else if name.trim().eq_ignore_ascii_case("transfer-encoding")
+                    && value.to_ascii_lowercase().contains("chunked")
+                {
+                    is_chunked = true;
+                }
+            }
+        }
+        let decoded = if is_chunked {
+            decode_chunked_body(raw_body)
+        } else {
+            raw_body.to_owned()
+        };
+        (status, resp_session_id, extract_mcp_json_payload(&decoded))
+    }
+
     async fn raw_http_request(
         addr: std::net::SocketAddr,
         host: &str,
@@ -809,35 +927,8 @@ mod unix_e2e {
         auth: Option<&str>,
         body: &[u8],
     ) -> (u16, String) {
-        let mut stream = TcpStream::connect(addr).await.expect("tcp connect");
-        let mut req = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-            body.len()
-        );
-        if let Some(o) = origin {
-            req.push_str(&format!("Origin: {o}\r\n"));
-        }
-        if let Some(a) = auth {
-            req.push_str(&format!("Authorization: {a}\r\n"));
-        }
-        req.push_str("\r\n");
-        stream.write_all(req.as_bytes()).await.expect("write head");
-        stream.write_all(body).await.expect("write body");
-        stream.flush().await.expect("flush");
-
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).await.expect("read response");
-        let text = String::from_utf8_lossy(&raw).into_owned();
-        let status = text
-            .lines()
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|s| s.parse::<u16>().ok())
-            .expect("HTTP status code");
-        let body_str = text
-            .split_once("\r\n\r\n")
-            .map(|(_, b)| b.to_owned())
-            .unwrap_or_default();
+        let (status, _, body_str) =
+            raw_http_exchange(addr, "POST", host, origin, auth, None, body).await;
         (status, body_str)
     }
 
@@ -1240,13 +1331,33 @@ mod unix_e2e {
         let (st, _) = raw_http_request(addr, &host, None, Some(&auth), &oversized).await;
         assert_eq!(st, 413);
 
-        // Valid loopback Bearer initialize -> 200
-        let (st, body) = raw_http_request(addr, &host, None, Some(&auth), &init_body).await;
+        // Valid loopback Bearer initialize -> 200 with Mcp-Session-Id
+        let (st, sid, body) =
+            raw_http_exchange(addr, "POST", &host, None, Some(&auth), None, &init_body).await;
         assert_eq!(st, 200, "unexpected body: {body}");
         assert!(
             body.contains("protocolVersion"),
             "body missing init result: {body}"
         );
+        let session_id = sid.expect("stateful HTTP MCP session must return Mcp-Session-Id");
+
+        // Send notifications/initialized for the session.
+        let notif_body = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .unwrap();
+        let (st, _, _) = raw_http_exchange(
+            addr,
+            "POST",
+            &host,
+            None,
+            Some(&auth),
+            Some(&session_id),
+            &notif_body,
+        )
+        .await;
+        assert!(matches!(st, 200 | 202), "unexpected status: {st}");
 
         // Valid loopback Bearer tools/list -> 200 with exact 9 computer-use tools
         let list_body = serde_json::to_vec(&json!({
@@ -1256,7 +1367,16 @@ mod unix_e2e {
             "params": {}
         }))
         .unwrap();
-        let (st, body) = raw_http_request(addr, &host, None, Some(&auth), &list_body).await;
+        let (st, _, body) = raw_http_exchange(
+            addr,
+            "POST",
+            &host,
+            None,
+            Some(&auth),
+            Some(&session_id),
+            &list_body,
+        )
+        .await;
         assert_eq!(st, 200, "unexpected body: {body}");
         let parsed: Value = serde_json::from_str(&body).expect("JSON response");
         let mut names: Vec<String> = parsed["result"]["tools"]
@@ -1274,8 +1394,311 @@ mod unix_e2e {
                 .collect::<Vec<_>>()
         );
 
+        // Terminate the session cleanly via DELETE /mcp.
+        let (st, _, _) = raw_http_exchange(
+            addr,
+            "DELETE",
+            &host,
+            None,
+            Some(&auth),
+            Some(&session_id),
+            b"",
+        )
+        .await;
+        assert!(matches!(st, 200 | 202 | 204), "DELETE status: {st}");
+
         ct.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), server_task).await;
+    }
+
+    #[tokio::test]
+    async fn streamable_http_sessions_use_distinct_ipc_connections_and_isolated_cleanup() {
+        use butterpollo_session::mcp_bridge::{
+            HostMcpBackend, HostMcpDispatcher, UnixMcpBridgeServer, unix_time_ms,
+        };
+        use rubylight_native_api::mcp_ipc::{
+            AgentState, DevConfigAction, DevFaultKind, McpIpcError, MouseActionReq,
+        };
+
+        struct DummyHostBackend;
+
+        impl HostMcpBackend for DummyHostBackend {
+            fn session_status(&self) -> (bool, String, Option<String>, DisplayGeometry) {
+                (
+                    true,
+                    "desktop".to_owned(),
+                    None,
+                    DisplayGeometry {
+                        stream_width: 1280,
+                        stream_height: 720,
+                        logical_width: 1280,
+                        logical_height: 720,
+                        dpi_scale: 1.0,
+                        display_id: None,
+                        spectator_isolated: false,
+                    },
+                )
+            }
+            fn capture_frame_rgba(&self) -> Result<(u32, u32, Vec<u8>, u64), McpIpcError> {
+                Ok((1, 1, vec![0, 0, 0, 255], 1))
+            }
+            fn inject_mouse(
+                &self,
+                _req: &MouseActionReq,
+                _geom: &DisplayGeometry,
+            ) -> Result<(), McpIpcError> {
+                Ok(())
+            }
+            fn inject_text(&self, _text: &str) -> Result<(), McpIpcError> {
+                Ok(())
+            }
+            fn inject_hotkey(&self, _keys: &[String]) -> Result<(), McpIpcError> {
+                Ok(())
+            }
+            fn release_held(&self, _release: &HeldRelease) {}
+            fn clipboard_get(&self) -> Result<Option<String>, McpIpcError> {
+                Ok(Some("ok".to_owned()))
+            }
+            fn clipboard_set(&self, _text: &str) -> Result<(), McpIpcError> {
+                Ok(())
+            }
+            fn on_panic_kill_switch(&self) {}
+            fn telemetry(&self) -> TelemetrySnapshot {
+                TelemetrySnapshot {
+                    frames: 0,
+                    packets: 0,
+                    bytes: 0,
+                    idr_requests: 0,
+                    frames_lost_on_send: 0,
+                    frames_replaced: 0,
+                    fps: 0.0,
+                    capture_ms: 0.0,
+                    encode_ms: 0.0,
+                    network_ms: 0.0,
+                    decode_ms: 0.0,
+                    present_ms: 0.0,
+                    pacing_variance_ms: 0.0,
+                    jitter_buffer_ms: 0.0,
+                    packet_loss_pct: 0.0,
+                    bitrate_kbps: 0,
+                    codec: "none".to_owned(),
+                    chroma_444: false,
+                    hdr: false,
+                    mcp_idle_overhead_us: 0,
+                }
+            }
+            fn logs(
+                &self,
+                _level: Option<&str>,
+                _target_prefix: Option<&str>,
+                _limit: usize,
+            ) -> Vec<DevLogEntry> {
+                Vec::new()
+            }
+            fn dev_config(
+                &self,
+                _action: DevConfigAction,
+                _patch: Option<&Value>,
+                _profile: Option<&str>,
+            ) -> Result<Value, McpIpcError> {
+                Ok(json!({}))
+            }
+            fn dev_fault_inject(
+                &self,
+                _kind: DevFaultKind,
+                _value: Option<f64>,
+                _duration_ms: Option<u64>,
+            ) -> Result<String, McpIpcError> {
+                Ok("ok".to_owned())
+            }
+            fn dev_watchdogs(&self) -> WatchdogReport {
+                WatchdogReport {
+                    virtual_display_active: false,
+                    virtual_display_orphaned: false,
+                    audio_route_active: false,
+                    audio_restored_cleanly: true,
+                    held_keys_count: 0,
+                    held_buttons_count: 0,
+                    agent_watchdog_ok: true,
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock_path = dir.path().join("http-multi.sock");
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            AgentGuardConfig {
+                enabled: true,
+                require_session_approval: false,
+                prefer_spectator_virtual_display: false,
+                ..AgentGuardConfig::default()
+            },
+            Arc::new(DummyHostBackend),
+            false,
+        ));
+        let bridge_server = UnixMcpBridgeServer::bind(&sock_path, Arc::clone(&dispatcher))
+            .expect("bind real HostMcpDispatcher");
+
+        let ipc = Arc::new(McpIpcClient::new(IpcTargetMode::Host, Some(sock_path)));
+        let token = "b".repeat(64);
+        let auth = format!("Bearer {token}");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let host = format!("127.0.0.1:{}", addr.port());
+        let ct = CancellationToken::new();
+        let router = build_http_router(HttpServerConfig {
+            port: addr.port(),
+            bearer_token: token,
+            dev_enabled: false,
+            ipc,
+            cancellation_token: ct.clone(),
+        });
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let init_session = |client_name: &str| {
+            let host = host.clone();
+            let auth = auth.clone();
+            let client_name = client_name.to_owned();
+            async move {
+                let init_body = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": { "name": client_name, "version": "1.0" }
+                    }
+                }))
+                .unwrap();
+                let (st, sid, body) =
+                    raw_http_exchange(addr, "POST", &host, None, Some(&auth), None, &init_body)
+                        .await;
+                assert_eq!(st, 200, "init failed: {body}");
+                let sid = sid.expect("session id");
+                let notif = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/initialized"
+                }))
+                .unwrap();
+                let (nst, _, _) =
+                    raw_http_exchange(addr, "POST", &host, None, Some(&auth), Some(&sid), &notif)
+                        .await;
+                assert!(matches!(nst, 200 | 202));
+                sid
+            }
+        };
+
+        let call_tool = |sid: String, id: u64, name: &str, args: Value| {
+            let host = host.clone();
+            let auth = auth.clone();
+            let name = name.to_owned();
+            async move {
+                let body = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "tools/call",
+                    "params": { "name": name, "arguments": args }
+                }))
+                .unwrap();
+                let (st, _, resp_body) =
+                    raw_http_exchange(addr, "POST", &host, None, Some(&auth), Some(&sid), &body)
+                        .await;
+                assert_eq!(st, 200, "tool call failed: {resp_body}");
+                serde_json::from_str::<Value>(&resp_body).expect("json tool resp")
+            }
+        };
+
+        let session_a = init_session("http-client-a").await;
+        let session_b = init_session("http-client-b").await;
+        assert_ne!(session_a, session_b);
+
+        // Session A acquires control over its dedicated IPC connection.
+        let a_ctrl = call_tool(
+            session_a.clone(),
+            2,
+            "agent_control",
+            json!({ "action": "request_control", "reason": "session-a" }),
+        )
+        .await;
+        assert_eq!(a_ctrl["result"]["isError"], Value::Bool(false), "{a_ctrl}");
+        assert_eq!(
+            dispatcher.hud_snapshot(unix_time_ms()).state,
+            AgentState::Active
+        );
+
+        // Session B MUST get its own distinct bridge conn_id and be rejected with Busy!
+        let b_ctrl = call_tool(
+            session_b.clone(),
+            2,
+            "agent_control",
+            json!({ "action": "request_control", "reason": "session-b" }),
+        )
+        .await;
+        assert_eq!(
+            b_ctrl["result"]["isError"],
+            Value::Bool(true),
+            "second HTTP session must have a distinct bridge conn_id and be rejected as Busy: {b_ctrl}"
+        );
+        let b_err_text = b_ctrl["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            b_err_text.contains("another MCP client"),
+            "expected Busy error for distinct session conn_id, got: {b_err_text}"
+        );
+
+        // Ending Session B via DELETE closes ONLY Session B's IPC connection; Session A stays Active!
+        let (del_b, _, _) = raw_http_exchange(
+            addr,
+            "DELETE",
+            &host,
+            None,
+            Some(&auth),
+            Some(&session_b),
+            b"",
+        )
+        .await;
+        assert!(matches!(del_b, 200 | 202 | 204), "DELETE B status: {del_b}");
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(
+            dispatcher.hud_snapshot(unix_time_ms()).state,
+            AgentState::Active,
+            "ending session B must NOT tear down session A's IPC connection or lease"
+        );
+        let a_clip = call_tool(session_a.clone(), 3, "clipboard_get", json!({})).await;
+        assert_eq!(a_clip["result"]["isError"], Value::Bool(false), "{a_clip}");
+
+        // Ending Session A via DELETE closes Session A's IPC connection -> bridge revokes lease to Idle!
+        let (del_a, _, _) = raw_http_exchange(
+            addr,
+            "DELETE",
+            &host,
+            None,
+            Some(&auth),
+            Some(&session_a),
+            b"",
+        )
+        .await;
+        assert!(matches!(del_a, 200 | 202 | 204), "DELETE A status: {del_a}");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while dispatcher.hud_snapshot(unix_time_ms()).state != AgentState::Idle
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            dispatcher.hud_snapshot(unix_time_ms()).state,
+            AgentState::Idle,
+            "ending session A must close its IPC connection and release its bridge control lease"
+        );
+
+        ct.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server_task).await;
+        bridge_server.shutdown();
     }
 
     #[tokio::test]
@@ -1374,10 +1797,24 @@ mod unix_e2e {
                 Ok(json!({ "mode": "workstation", "live_applied": true }))
             }
 
+            fn request_spectator_display(
+                &self,
+            ) -> Result<butterpollo_session::mcp_bridge::SpectatorDisplayLeaseInfo, McpIpcError>
+            {
+                Ok(butterpollo_session::mcp_bridge::SpectatorDisplayLeaseInfo {
+                    display_id: "spectator-1".to_owned(),
+                    width: 16,
+                    height: 8,
+                    dpi_scale_pct: 200,
+                    isolated: true,
+                })
+            }
+
             fn dev_fault_inject(
                 &self,
                 _kind: DevFaultKind,
                 _value: Option<f64>,
+                _duration_ms: Option<u64>,
             ) -> Result<String, McpIpcError> {
                 Ok("ok".to_owned())
             }
@@ -1914,5 +2351,132 @@ mod unix_e2e {
             .expect("stop owned");
         assert!(stopped.detail.contains("owned pids"));
         let _ = child.wait();
+    }
+
+    #[tokio::test]
+    async fn wait_for_visual_change_aligns_cached_baseline_and_polls_matching_uncached_hash() {
+        let cfg = AgentGuardConfig {
+            enabled: true,
+            require_session_approval: false,
+            max_actions_per_sec: 30,
+            ..AgentGuardConfig::default()
+        };
+        let bridge = MockBridge::start(cfg).await;
+        {
+            let mut st = bridge.state.lock().await;
+            st.use_preencoded_png = true;
+            st.mutate_on_second_frame = true;
+        }
+        let mut client = StdioClient::spawn(&bridge.socket_path, false).await;
+
+        let req_ctrl = client
+            .call_tool(
+                "agent_control",
+                json!({ "action": "request_control", "reason": "visual-change-regression" }),
+            )
+            .await;
+        assert_ne!(req_ctrl["isError"], Value::Bool(true));
+
+        // 1. Uncached since_hash=1 matches initial frame_hash=1: must poll until frame 2 mutates!
+        let uncached_wait = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({
+                    "since_hash": 1,
+                    "timeout_ms": 2000,
+                    "min_diff_pct": 1.0,
+                    "format": "png"
+                }),
+            )
+            .await;
+        let meta1 = text_json(&uncached_wait);
+        assert_eq!(meta1["changed"], true);
+        assert_eq!(meta1["baseline_available"], true);
+        assert!(
+            meta1["diff_pct"].as_f64().unwrap_or(0.0) >= 1.0,
+            "must compute real pixel diff against initial frame: {meta1}"
+        );
+        assert_eq!(meta1["frame_hash"], 2);
+
+        // 2. Cached full frame (64x36) followed by cropped/scaled wait_for_visual_change (16x9):
+        // must crop/resize cached baseline instead of returning a dimension mismatch error!
+        {
+            let mut st = bridge.state.lock().await;
+            st.frame_seq = 0;
+            st.mutate_on_second_frame = true;
+        }
+        let full_cap = client
+            .call_tool("screen_capture", json!({ "format": "png" }))
+            .await;
+        let full_meta = text_json(&full_cap);
+        assert_eq!(full_meta["width"], 64);
+        assert_eq!(full_meta["height"], 36);
+        let full_hash = full_meta["frame_hash"].as_u64().expect("frame_hash");
+        assert_eq!(full_hash, 1);
+
+        let cropped_wait = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({
+                    "since_hash": full_hash,
+                    "region": { "x": 0, "y": 0, "width": 32, "height": 18 },
+                    "max_width": 16,
+                    "timeout_ms": 2000,
+                    "min_diff_pct": 1.0,
+                    "format": "png"
+                }),
+            )
+            .await;
+        let meta2 = text_json(&cropped_wait);
+        assert_eq!(meta2["changed"], true);
+        assert_eq!(meta2["baseline_available"], true);
+        assert_eq!(meta2["width"], 16);
+        assert_eq!(meta2["height"], 9);
+        assert!(
+            meta2["diff_pct"].as_f64().unwrap_or(0.0) >= 1.0,
+            "aligned cropped+scaled baseline must detect pixel diff: {meta2}"
+        );
+
+        // 3. Static high-frequency checkerboard + crisp monochrome text must NEVER false-trigger
+        // wait_for_visual_change when cached full-res baseline is aligned to bridge max_width output.
+        {
+            let mut st = bridge.state.lock().await;
+            st.frame_seq = 0;
+            st.mutate_on_second_frame = false;
+            st.static_checkerboard_text = true;
+        }
+        let static_full = client
+            .call_tool("screen_capture", json!({ "format": "png" }))
+            .await;
+        let static_meta = text_json(&static_full);
+        assert_eq!(static_meta["width"], 64);
+        assert_eq!(static_meta["height"], 36);
+        let static_hash = static_meta["frame_hash"].as_u64().expect("frame_hash");
+
+        let static_wait = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({
+                    "since_hash": static_hash,
+                    "region": { "x": 4, "y": 2, "width": 56, "height": 32 },
+                    "max_width": 28,
+                    "timeout_ms": 400,
+                    "min_diff_pct": 0.5,
+                    "format": "png"
+                }),
+            )
+            .await;
+        let static_wait_meta = text_json(&static_wait);
+        assert_eq!(
+            static_wait_meta["changed"], false,
+            "static checkerboard and crisp text must NOT false-trigger wait_for_visual_change: {static_wait_meta}"
+        );
+        assert_eq!(
+            static_wait_meta["diff_pct"].as_f64(),
+            Some(0.0),
+            "nearest-neighbor baseline alignment must yield 0.0% diff: {static_wait_meta}"
+        );
+
+        client.close().await;
     }
 }

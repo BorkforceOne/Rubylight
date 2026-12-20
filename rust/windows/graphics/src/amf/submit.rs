@@ -319,7 +319,7 @@ impl Encoder {
                         static_wide(name).as_ptr(),
                         int(bits),
                     ));
-                    (result, Self::read_component(component, name))
+                    (result, Self::read_static_component(component, name))
                 }
             })
     }
@@ -342,9 +342,8 @@ impl Encoder {
         self.keyframe_cap.scale()
     }
     fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
-        let changed = bitrate != self.rate_control.requested();
         let component = self.component;
-        self.rate_control.update(
+        let updated = self.rate_control.update(
             self.codec,
             bitrate,
             Instant::now(),
@@ -389,9 +388,9 @@ impl Encoder {
                 }
             },
         );
-        if changed {
+        if updated {
             self.frame_cap
-                .observe(self.read(rate_control::frame_cap_name(self.codec)));
+                .observe(self.read_static(rate_control::frame_cap_name(self.codec)));
         }
         Ok(())
     }
@@ -783,7 +782,7 @@ impl Encoder {
         // reference, while self keeps the component, context and runtime alive.
         unsafe {
             let v = &*(*surface.0).pVtbl;
-            check((v.SetCrop.unwrap())(
+            check(slot(v.SetCrop, "surface SetCrop")?(
                 surface.0,
                 0,
                 0,
@@ -791,8 +790,8 @@ impl Encoder {
                 self.config.coded_size().1 as i32,
             ))
             .context("AMF native surface crop")?;
-            (v.SetPts.unwrap())(surface.0, self.index);
-            (v.SetDuration.unwrap())(
+            slot(v.SetPts, "surface SetPts")?(surface.0, self.index);
+            slot(v.SetDuration, "surface SetDuration")?(
                 surface.0,
                 10_000_000_000 / i64::from(self.config.fps_millihz()),
             );

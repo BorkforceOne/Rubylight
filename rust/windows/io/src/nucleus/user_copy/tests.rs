@@ -322,6 +322,22 @@ fn a_copy_with_a_file_the_user_cant_change_is_set_aside_and_made_again() {
     assert!(handler.is_file());
     assert_eq!(names(&folder), [key.as_str()]);
 
+    // Read-only `Settings.ini.rubylight` (the active Settings.ini replacement temp file)
+    // is also cleared so `stuck` covers the current temp filename.
+    let settings_tmp = copy.join("Settings.ini.rubylight");
+    std::fs::write(&settings_tmp, b"[Misc]\r\n").unwrap();
+    let mut permissions = std::fs::metadata(&settings_tmp).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&settings_tmp, permissions).unwrap();
+    assert_eq!(stuck(&copy), None);
+    assert!(
+        !std::fs::metadata(&settings_tmp)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    std::fs::remove_file(&settings_tmp).unwrap();
+
     // Windows refuses the user the profile, and to remove it from its
     // folder: the copy goes aside, and all of it but that file goes.
     icacls(&profile, &["/deny", "*S-1-1-0:(W,D)"]);

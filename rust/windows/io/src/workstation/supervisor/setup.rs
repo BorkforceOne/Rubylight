@@ -114,11 +114,15 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
                 header.AceType == 0
                     && usize::from(header.AceSize) >= size_of::<ACCESS_ALLOWED_ACE>()
             );
-            let ace = &*raw.cast::<ACCESS_ALLOWED_ACE>();
+            let ace_mask = (&raw const (*raw.cast::<ACCESS_ALLOWED_ACE>()).Mask).read();
             // Generic write/all, WRITE_OWNER, WRITE_DAC, DELETE, add,
             // delete-child, append and attribute writes.
-            if ace.Mask & 0x500d_0156 != 0 {
-                let sid = PSID((&raw const ace.SidStart).cast_mut().cast());
+            if ace_mask & 0x500d_0156 != 0 {
+                let sid = PSID(
+                    raw.cast::<u8>()
+                        .add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart))
+                        .cast(),
+                );
                 ensure!(trusted(sid));
             }
         }

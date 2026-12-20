@@ -479,7 +479,7 @@ impl Helper {
                 self.alive()?;
                 Duration::from_secs(10)
             }
-            Command::End {} => Duration::from_secs(42),
+            Command::End {} => Duration::from_secs(55),
             _ => Duration::from_secs(10),
         };
         let start = Instant::now();
@@ -487,15 +487,25 @@ impl Helper {
         self.pipe.send(&request)?;
         while start.elapsed() < timeout {
             // The very last response can be buffered after a clean exit.
-            if let Some(reply) = self.pipe.receive()? {
-                if let Some(display) = self.display.take() {
+            if let Some(reply) = self.pipe.receive::<Reply>()? {
+                if reply.is_refused() {
+                    self.display = None;
+                    self.microphone = None;
+                    self.channels = None;
+                    return Ok(reply);
+                }
+                if matches!(command, Command::Open { .. })
+                    && let Some(display) = self.display.take()
+                {
                     let microphone = self.microphone.take();
                     self.link
                         .as_ref()
                         .context("missing display link")?
                         .display_owner(self, generation, display, microphone)?;
                 }
-                if let Some((rpc, fence, playback)) = self.channels.take() {
+                if matches!(command, Command::Enter { .. })
+                    && let Some((rpc, fence, playback)) = self.channels.take()
+                {
                     self.link
                         .as_ref()
                         .context("missing service pipe")?

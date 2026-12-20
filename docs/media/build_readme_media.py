@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
 """Builds the pictures and short films of both READMEs from real captures.
 
-    python docs/media/build_readme_media.py <captures> [console] [nightjar] [mcp]
+    python docs/media/build_readme_media.py <captures> [console] [browser] [couch] [mcp-demo] [nightjar] [mcp]
 
 <captures> holds what the capture steps wrote:
 
     console/stills/<page>-<dark|light>.png   node docs/media/capture_readme.cjs <captures>/console stills
+    console/browser/browser-{play,guest}.png node docs/media/capture_readme.cjs <captures>/console browser
     console/tour/frame-*.jpg, frames.txt     node docs/media/capture_readme.cjs <captures>/console tour
+    console/mcp-demo/frame-*.jpg, frames.txt node docs/media/capture_readme.cjs <captures>/console mcp-demo
+    couch/1920x1080-switches-on-focused.png  RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch cargo test ...
     android/                                 Android JVM previews with NIGHTJAR_PREVIEW_OUTPUT=<captures>/android
     desktop/                                 NIGHTJAR_SHOTS=<captures>/desktop, desktop-ui screenshot tests
-                                             home_destination_screenshots, everyday_screenshots,
-                                             flagship_desktop_screenshots, polish_screenshots and settings_screenshots
-
-Use the original client/site/assets/redline.webp for NIGHTJAR_PREVIEW_FEATURE_ART and
-its PNG conversion for NIGHTJAR_SHOTS_GAME_ART. The Android preview inputs below are
-from HomeHeroStageTest (also at tablet and TV sizes), WorkDestinationPreviewTest,
-ObsidianShowcaseScreenshotTest with demo artwork, and GameStreamMenuTest over a sample frame.
 
 Everything shown is a demo: the console runs against made-up answers (no host, no token, no address), Nightjar
 plays its bundled sample scene with a made-up library. Nothing here is a measurement.
@@ -26,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 REPO = Path(__file__).resolve().parents[2]
 HOST_OUT = REPO / 'docs/media/readme'
@@ -34,7 +30,9 @@ NIGHTJAR_OUT = REPO / 'client/docs/assets/readme'
 
 # Console pages the README shows, each in the dark and the light theme.
 CONSOLE_STILLS = [
-    'home', 'stream', 'details', 'games', 'game', 'workstations', 'access', 'active', 'devices', 'settings',
+    'home', 'stream', 'details', 'games', 'game', 'displays', 'settings',
+    'workstations', 'access', 'active', 'mcp-settings', 'mcp-active',
+    'devices', 'clips', 'coop', 'sessions',
 ]
 CONSOLE_BORDERS = {'dark': '#2b3140', 'light': '#d8dce4'}
 
@@ -76,15 +74,22 @@ def duration(path):
     return float(out.strip())
 
 
-def still(source, target, width=1800, quality=91, *, border=None):
+MAX_LOSSLESS_STILL_BYTES = 185_000
+
+
+def still(source, target, width=1600, quality=91, *, border=None):
     image = Image.open(source).convert('RGB')
     if image.width > width:
         image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
     if border:
         ImageDraw.Draw(image).rectangle((0, 0, image.width - 1, image.height - 1), outline=border, width=1)
     target.parent.mkdir(parents=True, exist_ok=True)
-    # Lossy WebP blends a one-pixel outline with the adjacent sidebar.
-    image.save(target, 'WEBP', quality=quality, method=6, lossless=border is not None)
+    if border is not None:
+        image.save(target, 'WEBP', quality=quality, method=6, lossless=True)
+        if target.stat().st_size > MAX_LOSSLESS_STILL_BYTES:
+            image.save(target, 'WEBP', quality=92, method=6, lossless=False)
+    else:
+        image.save(target, 'WEBP', quality=quality, method=6, lossless=False)
     print(f'{target.relative_to(REPO)}  {image.width}x{image.height}  {target.stat().st_size // 1024} KB')
 
 
@@ -112,17 +117,101 @@ def animated(source, target, width, fps, quality):
     print(f'{target.relative_to(REPO)}  {size // 1024} KB')
 
 
+def encode_screencast(frames_txt, mp4_target, webp_target, *, webp_width=1000, webp_fps=10, webp_quality=64):
+    ffmpeg('-f', 'concat', '-safe', 0, '-i', frames_txt, '-vf', 'fps=30,format=yuv420p',
+           '-c:v', 'libx264', '-preset', 'slow', '-crf', 18, '-movflags', '+faststart', '-an', mp4_target)
+    print(f'{mp4_target.relative_to(REPO)}  {mp4_target.stat().st_size // 1024} KB  {duration(mp4_target):.1f} s')
+    animated(mp4_target, webp_target, webp_width, webp_fps, webp_quality)
+
+
 def console(captures):
     for name in CONSOLE_STILLS:
         for theme, border in CONSOLE_BORDERS.items():
-            still(captures / f'console/stills/{name}-{theme}.png', HOST_OUT / f'console-{name}-{theme}.webp',
-                  border=border)
-    film = HOST_OUT / 'console-tour.mp4'
-    # frames.txt lists each captured picture with the time it stayed on screen.
-    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'console/tour/frames.txt', '-vf', 'fps=30,format=yuv420p',
-           '-c:v', 'libx264', '-preset', 'slow', '-crf', 18, '-movflags', '+faststart', '-an', film)
-    print(f'{film.relative_to(REPO)}  {film.stat().st_size // 1024} KB  {duration(film):.1f} s')
-    animated(film, HOST_OUT / 'console-tour.webp', 1000, 10, 64)
+            src = captures / f'console/stills/{name}-{theme}.png'
+            if src.exists():
+                still(src, HOST_OUT / f'console-{name}-{theme}.webp', border=border)
+    tour_txt = captures / 'console/tour/frames.txt'
+    if tour_txt.exists():
+        encode_screencast(tour_txt, HOST_OUT / 'console-tour.mp4', HOST_OUT / 'console-tour.webp')
+
+
+def browser(captures):
+    for name in ('browser-play', 'browser-guest'):
+        src = captures / f'console/browser/{name}.png'
+        if src.exists():
+            still(src, HOST_OUT / f'{name}.webp', width=1600, quality=90)
+
+
+def couch(captures):
+    """Composites the real 8.0 CPU-rasterized Couch Menu panel over the 16:9 Redline backdrop."""
+    dump = captures / 'couch/1920x1080-switches-on-focused.png'
+    backdrop_path = REPO / 'client/site/assets/redline.webp'
+    if not dump.exists() or not backdrop_path.exists():
+        return
+    src_dump = Image.open(dump).convert('RGBA')
+    # Measure exact obsidian panel bounding box (produced deterministically by couch_menu_model).
+    w, h = src_dump.size
+    px = src_dump.load()
+    xs, ys = [], []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, _ = px[x, y]
+            if r < 40 and g < 40 and b < 45:
+                xs.append(x)
+                ys.append(y)
+    box = (min(xs), min(ys), max(xs) + 1, max(ys) + 1)
+    panel = src_dump.crop(box)
+    # Build a crisp 8px rounded-rectangle mask matching render.rs corner geometry.
+    mask = Image.new('L', panel.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, panel.width - 1, panel.height - 1), radius=8, fill=255)
+    panel.putalpha(mask)
+
+    # Prepare 1600x1000 16:10 backdrop cropped cleanly from client/site/assets/redline.webp
+    # so it sits flush beside 16:10 Console stills in the README.
+    canvas_w, canvas_h = 1600, 1000
+    bg = Image.open(backdrop_path).convert('RGBA')
+    scale = max(canvas_w / bg.width, canvas_h / bg.height)
+    bg_resized = bg.resize((round(bg.width * scale), round(bg.height * scale)), Image.LANCZOS)
+    left = (bg_resized.width - canvas_w) // 2
+    top = round((bg_resized.height - canvas_h) * 0.42)
+    canvas = bg_resized.crop((left, top, left + canvas_w, top + canvas_h))
+    # Subtle cinematic vignette so the centered Couch Menu pops with crisp contrast.
+    dim = Image.new('RGBA', canvas.size, (8, 10, 16, 62))
+    canvas = Image.alpha_composite(canvas, dim)
+
+    # Scale panel gently so every pixel-aligned glyph stays super legible at README display widths.
+    panel_w = round(panel.width * 1.18)
+    panel_h = round(panel.height * 1.18)
+    panel_scaled = panel.resize((panel_w, panel_h), Image.LANCZOS)
+
+    # Soft drop shadow under the rounded panel.
+    shadow = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    px_x = (canvas_w - panel_w) // 2
+    px_y = (canvas_h - panel_h) // 2
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (px_x, px_y + 10, px_x + panel_w, px_y + panel_h + 10), radius=10, fill=(0, 0, 0, 175)
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=22))
+    canvas = Image.alpha_composite(canvas, shadow)
+    canvas.paste(panel_scaled, (px_x, px_y), panel_scaled)
+
+    target = HOST_OUT / 'couch-menu.webp'
+    canvas.convert('RGB').save(target, 'WEBP', quality=91, method=6)
+    print(f'{target.relative_to(REPO)}  {canvas_w}x{canvas_h}  {target.stat().st_size // 1024} KB')
+
+
+def mcp_demo(captures):
+    """Encodes the Rubylight Host Console Workstation + MCP Computer Use lifecycle demo."""
+    demo_txt = captures / 'console/mcp-demo/frames.txt'
+    if demo_txt.exists():
+        encode_screencast(
+            demo_txt,
+            HOST_OUT / 'mcp-workstation-demo.mp4',
+            HOST_OUT / 'mcp-workstation-demo.webp',
+            webp_width=1000,
+            webp_fps=10,
+            webp_quality=64,
+        )
 
 
 def nightjar(captures):
@@ -178,9 +267,15 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     captures = Path(sys.argv[1])
-    parts = sys.argv[2:] or ['console', 'nightjar']
+    parts = sys.argv[2:] or ['console', 'browser', 'couch', 'mcp-demo']
     if 'console' in parts:
         console(captures)
+    if 'browser' in parts:
+        browser(captures)
+    if 'couch' in parts:
+        couch(captures)
+    if 'mcp-demo' in parts:
+        mcp_demo(captures)
     if 'nightjar' in parts:
         nightjar(captures)
     if 'mcp' in parts:

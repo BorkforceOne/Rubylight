@@ -10,11 +10,10 @@ pub use clients::handle as update_clients;
 pub use clients::pairing_qr;
 mod config;
 mod displays;
-mod dvr;
+pub(crate) mod dvr;
 mod guests;
 mod logs;
 mod maintenance;
-mod neural;
 mod nvidia_component;
 mod power;
 mod radeon;
@@ -251,13 +250,18 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
         return error(StatusCode::UNAUTHORIZED, "authentication required");
     }
     if !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        if let Some(origin) = request
-            .headers()
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok())
-            && !origin_allowed(&h, request.headers(), origin)
-        {
-            return error(StatusCode::FORBIDDEN, "request origin is not allowed");
+        if request.headers().contains_key(header::ORIGIN) {
+            let mut origins = request.headers().get_all(header::ORIGIN).iter();
+            let allowed = match (origins.next(), origins.next()) {
+                (Some(origin), None) => origin
+                    .to_str()
+                    .ok()
+                    .is_some_and(|origin| origin_allowed(&h, request.headers(), origin)),
+                _ => false,
+            };
+            if !allowed {
+                return error(StatusCode::FORBIDDEN, "request origin is not allowed");
+            }
         }
         if !request.headers().contains_key(header::ORIGIN)
             && !public
@@ -390,9 +394,6 @@ pub(crate) async fn api(
         })
         .await
         .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "the guest action failed"));
-    }
-    if path == "/api/neural" || path.starts_with("/api/neural/") {
-        return neural::handle(&h, &method, path, &uri, &data).await;
     }
     if path == "/api/nvidia-component" || path.starts_with("/api/nvidia-component/") {
         return nvidia_component::handle(&h, &method, path).await;
@@ -651,13 +652,6 @@ pub(crate) async fn api(
     .unwrap_or_else(|e| Err(e.into()));
     match result {
         Ok(v) => Json(v).into_response(),
-        // A delete refused while the game is busy or a stream runs, as every streaming refusal.
-        Err(e)
-            if e.is::<butterpollo_stream::neural::Busy>()
-                || e.is::<butterpollo_stream::neural::StreamRunning>() =>
-        {
-            error(StatusCode::CONFLICT, &e.to_string())
-        }
         Err(e) => match e.downcast_ref::<butterpollo_stream::nucleus::Refusal>() {
             // A settings save's Nucleus Co-op folder, refused as the panels refuse it.
             Some(refusal) => error(

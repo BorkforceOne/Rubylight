@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Mode nuit",
       "audio_headphone_surround": "Son surround casque",
       "encoder_focus": "Priorité d'encodage",
-      "sleep_after_idle_minutes": "Veille si inactif"
-    }
+      "sleep_after_idle_minutes": "Veille si inactif",
+      "privacy_curtain": "Rideau privé",
+      "save_clip": "Enregistrer le clip"
+    },
+    "curtain_blank": "Noir",
+    "curtain_poster": "Affiche"
   },
   "support": {
     "bundle_desc": "Le paquet d’assistance contient les journaux et diagnostics de l’hôte pour le dépannage ; les adresses, les noms d’utilisateurs et d’appareils et les titres de jeux y sont remplacés par des marqueurs.",

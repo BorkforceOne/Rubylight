@@ -217,14 +217,23 @@ impl OutputThread {
                     let started = Instant::now();
                     let mut data = ptr::null_mut();
                     let code = query(&mut data);
-                    let nothing = data.is_null()
-                        && matches!(
-                            code,
-                            AMF_RESULT_AMF_OK
-                                | AMF_RESULT_AMF_REPEAT
-                                | AMF_RESULT_AMF_EOF
-                                | AMF_RESULT_AMF_NEED_MORE_INPUT
-                        );
+                    let empty_code = matches!(
+                        code,
+                        AMF_RESULT_AMF_REPEAT | AMF_RESULT_AMF_EOF | AMF_RESULT_AMF_NEED_MORE_INPUT
+                    );
+                    if empty_code && !data.is_null() {
+                        // SAFETY: `data` is an unexpected non-null interface returned alongside
+                        // an empty-output status; release it so no driver buffer leaks.
+                        unsafe {
+                            if !(*data).pVtbl.is_null()
+                                && let Some(release) = (*(*data).pVtbl).Release
+                            {
+                                release(data);
+                            }
+                        }
+                        data = ptr::null_mut();
+                    }
+                    let nothing = data.is_null() && (code == AMF_RESULT_AMF_OK || empty_code);
                     if nothing {
                         if started.elapsed() < UNWAITED {
                             match &timer {

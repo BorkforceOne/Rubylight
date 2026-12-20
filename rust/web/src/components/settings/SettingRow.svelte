@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import InfoTip from '../InfoTip.svelte';
+  import DisplayLayoutPreview from './DisplayLayoutPreview.svelte';
   import SettingControl from './SettingControl.svelte';
   import type { ConfigValue } from '../../lib/api';
   import type { Setting } from '../../lib/settings-types';
@@ -187,6 +188,12 @@
       {/if}
     </div>
 
+    {#if setting.key === 'virtual_display_layout' && !unavailable}
+      <div class="visual-preview">
+        <DisplayLayoutPreview value={String(value ?? 'exclusive')} {onchange} />
+      </div>
+    {/if}
+
     {#if hasMeta}
       <div class="meta">
         {#if showKey}<code class="key">{setting.key}</code>{/if}
@@ -219,6 +226,10 @@
 <style>
   .fixed {
     margin-top: 0.5rem;
+  }
+  .visual-preview {
+    grid-column: 1 / -1;
+    max-width: 520px;
   }
   .setting {
     container: setting / inline-size;

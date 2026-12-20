@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "legacy_cleanup.rs"]
+pub mod legacy_cleanup;
+
 /// How old the cached launcher scan may get before a request starts a new one.
 const SCAN_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -597,7 +600,13 @@ fn launcher_cover(h: &Shared, game: &mut library::Game, budget: &crate::steam::C
                 game.cover = Some(destination);
                 return;
             }
-            match downloaded_cover(&folder, &game.uuid(), url, budget) {
+            match downloaded_cover(
+                &folder,
+                &game.uuid(),
+                url,
+                budget,
+                crate::steam::download_artwork,
+            ) {
                 Some(file) => (file, false),
                 None => return,
             }
@@ -642,11 +651,22 @@ fn launcher_cover(h: &Shared, game: &mut library::Game, budget: &crate::steam::C
             // converted again after every later change of the stamp.
             if !user_sourced {
                 let _ = std::fs::remove_file(&source);
+                let _ = std::fs::remove_file(source.with_extension("download.failed"));
             }
             game.cover = Some(destination)
         }
         Err(error) => {
-            tracing::debug!(%error, source = %source.display(), "Launcher cover unavailable")
+            tracing::debug!(%error, source = %source.display(), "Launcher cover unavailable");
+            if !user_sourced {
+                // Remove corrupt/truncated downloads so they are not re-decoded every sync,
+                // and record a backoff failure marker matching `downloaded_cover`.
+                let _ = std::fs::remove_file(&source);
+                let failed = folder.join(format!("launcher_{}.download.failed", game.uuid()));
+                let failures = std::fs::read(&failed)
+                    .map_or(0, |marker| crate::steam::portrait_failures(&marker));
+                let _ = std::fs::create_dir_all(&folder);
+                let _ = std::fs::write(&failed, failures.saturating_add(1).to_string());
+            }
         }
     }
 }
@@ -681,6 +701,7 @@ fn downloaded_cover(
     uuid: &str,
     url: &str,
     budget: &crate::steam::CoverBudget,
+    download: impl FnOnce(&str) -> Result<Vec<u8>>,
 ) -> Option<PathBuf> {
     let file = folder.join(format!("launcher_{uuid}.download"));
     if file.is_file() {
@@ -704,15 +725,13 @@ fn downloaded_cover(
     if !budget.allow_download() {
         return None;
     }
-    let saved = crate::steam::download_artwork(url).and_then(|bytes| {
+    let saved = download(url).and_then(|bytes| {
         std::fs::create_dir_all(folder)?;
         butterpollo_session::state::atomic_write(&file, &bytes)
     });
     match saved {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&failed);
-            Some(file)
-        }
+        // Download success alone says nothing about whether the bytes decode.
+        Ok(()) => Some(file),
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), url, "Launcher box art unavailable");
             let _ = std::fs::create_dir_all(folder);
@@ -720,6 +739,46 @@ fn downloaded_cover(
             None
         }
     }
+}
+
+#[test]
+fn corrupt_downloads_keep_accumulating_conversion_failures() {
+    let f = crate::state::test_support::Fixture::new();
+    let mut game = library::ubisoft("13504", Path::new("F:/Games/Mirage"), "Mirage").unwrap();
+    game.cover_url = Some("https://example.invalid/cover".into());
+    let folder = f.host.directory.join("covers");
+    let file = folder.join(format!("launcher_{}.download", game.uuid()));
+    let failed = file.with_extension("download.failed");
+    let budget = crate::steam::CoverBudget::new(0, Duration::from_secs(60));
+    for failures in 0..3 {
+        if failures > 0 {
+            std::fs::File::options()
+                .write(true)
+                .open(&failed)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(30 * 86400))
+                .unwrap();
+        }
+        let retry = crate::steam::CoverBudget::new(1, Duration::from_secs(60));
+        downloaded_cover(
+            &folder,
+            &game.uuid(),
+            "",
+            &retry,
+            |_| Ok(b"broken".to_vec()),
+        )
+        .unwrap();
+        launcher_cover(&f.host, &mut game, &budget);
+        assert_eq!(
+            std::fs::read_to_string(&failed).unwrap(),
+            (failures + 1).to_string()
+        );
+        assert!(!file.exists());
+    }
+    std::fs::write(&file, include_bytes!("../../../assets/package/box.png")).unwrap();
+    launcher_cover(&f.host, &mut game, &budget);
+    assert!(game.cover.is_some());
+    assert!(!failed.exists());
 }
 
 /// `POST /api/library/sync` (Sync now): every installed game of the launchers that are on joins
@@ -816,12 +875,16 @@ fn sync_discovering_reported(
             KeptUninstalled::default(),
         ));
     }
-    let (games, read) = discover(&settings);
-    let keeping = if automatic {
+    let mut keeping = if automatic {
         settings.automatic()
     } else {
         settings
     };
+    // `library::sync` never manages Steam games (handled by `crate::steam::watch`), and an
+    // automatic sync only touches sources with `auto_sync` enabled: narrow before scanning
+    // disk to avoid redundant full Steam and disabled-launcher rescans.
+    keeping.steam = false;
+    let (games, read) = discover(&keeping);
     let (change, kept) = sync_games_reported(h, &keeping, games, &read)?;
     Ok((
         json!({ "status": true, "added": change.added, "removed": change.removed, "playnite": false }),
@@ -1200,10 +1263,9 @@ fn watch_stamp(h: &Shared, stamp: u64) {
     let key = format!("{settings:?}");
     {
         let mut synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
-        let due = moved
-            || synced
-                .get(&h.directory)
-                .is_none_or(|(at, last)| *last != key || at.elapsed() >= SCAN_EVERY);
+        let due = synced
+            .get(&h.directory)
+            .is_none_or(|(at, last)| *last != key || at.elapsed() >= SCAN_EVERY);
         if !due {
             return;
         }

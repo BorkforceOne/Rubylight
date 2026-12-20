@@ -175,6 +175,15 @@ Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with
 Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed.";
 
 fn main() {
+    // Restrict implicit/transitive DLL loads to System32 before any COM/UI/WMI call
+    // so a DLL planted beside setup.exe in Downloads is never loaded elevated.
+    {
+        use windows::Win32::System::LibraryLoader::{
+            LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+        };
+        // SAFETY: `LOAD_LIBRARY_SEARCH_SYSTEM32` is a valid flag constant.
+        let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    }
     // Before any window, so every dialog renders sharp on every monitor.
     ui_theme::per_monitor_dpi();
     ui_theme::allow_dark_mode();
@@ -222,7 +231,11 @@ fn main() {
     }
     // The setup log lives in %TEMP%: open it before anything can refuse,
     // so even a refusal before elevation is logged and can name the log.
-    log::open();
+    // Skip when `--repair-drivers` runs as SYSTEM so we never drop an orphan
+    // log in `C:\Windows\Temp` before redirecting to `profile\logs\driver-repair.log`.
+    if !(args.repair_drivers && system::is_local_system()) {
+        log::open();
+    }
     // Read-only refusals first, before the UAC prompt: Rubylight streams
     // only through AMD AMF, NVIDIA NVENC or Intel Quick Sync, and an install or update needs
     // this setup.exe to carry its package. Neither needs administrator
@@ -726,7 +739,7 @@ fn run_uninstall(args: &Arguments) -> i32 {
             "Remove Rubylight",
             None,
             Some((
-                "Factory reset: delete all settings, paired devices, logs, clips, backups and Nucleus copies",
+                "Factory reset: delete all settings, paired devices, logs, clips, backups and co-op copies",
                 args.factory_reset,
             )),
         );

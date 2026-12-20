@@ -12,7 +12,8 @@ globalThis.window = new EventTarget();
 const server = await createTestServer();
 const { render } = await server.ssrLoadModule('svelte/server');
 const work = await server.ssrLoadModule('/src/lib/webrtc/work.ts');
-const WorkPage = (await server.ssrLoadModule('/src/work/Work.svelte')).default;
+const workMod = await server.ssrLoadModule('/src/work/Work.svelte');
+const WorkPage = workMod.default;
 const WorkAuthCard = (await server.ssrLoadModule('/src/work/WorkAuthCard.svelte')).default;
 const WorkToolbar = (await server.ssrLoadModule('/src/work/WorkToolbar.svelte')).default;
 const WorkAudiencePanel = (await server.ssrLoadModule('/src/work/WorkAudiencePanel.svelte')).default;
@@ -2361,4 +2362,762 @@ test('Wave 19B-Fix3 H2/H8/M4 sign-off: desync releases held keys, strict gen on 
     assert.throws(() => liveNoClip.acceptFileOffer('no-clip-offer'), /clipboard read/i);
     liveNoClip.teardown();
   });
+});
+
+test('viewer requestHandoff keeps video/audio live without suspend blackout while controller requestHandoff suspends and tears down', async () => {
+  await withMockWebRtc(async () => {
+    // 1. Viewer: Continue here must NEVER call suspendMediaAndInput() or disable video tracks.
+    const viewerSuspends = [];
+    const viewerGrant = makeGrant({
+      role: 'viewer',
+      generation: 11,
+      permissions: {
+        control: false,
+        handoff: true,
+        playback: false,
+      },
+    });
+    const viewerConnect = work.WorkStream.connect(
+      viewerGrant,
+      {
+        onMedia: () => {},
+        onTransportSuspended: (s) => viewerSuspends.push(s),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const viewerWs = FakeWorkSocket.instances[0];
+    viewerWs.open();
+    await new Promise((r) => setTimeout(r, 0));
+    viewerWs.receive({ type: 'work-authenticated', generation: 11, visit: 90, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    viewerWs.receive({ type: 'offer', generation: 11, sdp: 'v=0\r\ns=viewer-offer\r\n' });
+    const viewerLive = await viewerConnect;
+    const viewerPc = FakePeerConnection.instances[0];
+    const videoTrack = { id: 'work-video', kind: 'video', enabled: true, stop() {} };
+    viewerPc.ontrack({ track: videoTrack, streams: [] });
+    assert.equal(videoTrack.enabled, true);
+
+    // Confirmed handoff keeps viewer video track enabled and never fires suspend.
+    const handoffOk = viewerLive.requestHandoff(200);
+    assert.equal(videoTrack.enabled, true, 'viewer video track must remain enabled while awaiting handoff');
+    assert.deepEqual(viewerSuspends, [], 'viewer handoff must never suspend media/input');
+    viewerWs.receive({ type: 'handoff-complete', generation: 11 });
+    assert.deepEqual(await handoffOk, { confirmed: true });
+    assert.equal(videoTrack.enabled, true, 'viewer video track must stay enabled after handoff-complete');
+    assert.deepEqual(viewerSuspends, []);
+
+    // Refused handoff also keeps viewer video track enabled and stream open.
+    const handoffRefused = viewerLive.requestHandoff(200);
+    viewerWs.receive({ type: 'work-error', generation: 11, message: 'Controller declined handoff.' });
+    const refusedRes = await handoffRefused;
+    assert.equal(refusedRes.confirmed, false);
+    assert.equal(refusedRes.rejected, true);
+    assert.equal(videoTrack.enabled, true, 'viewer video track must remain live after handoff refusal');
+    assert.deepEqual(viewerSuspends, []);
+
+    // Timed-out handoff also keeps viewer video track enabled.
+    const handoffTimeout = await viewerLive.requestHandoff(25);
+    assert.equal(handoffTimeout.confirmed, false);
+    assert.equal(videoTrack.enabled, true, 'viewer video track must remain live after handoff timeout');
+    assert.deepEqual(viewerSuspends, []);
+    viewerLive.teardown();
+
+    // 2. Controller: requestHandoff suspends media & input immediately and tears down after host reply.
+    const ctrlSuspends = [];
+    const ctrlGrant = makeGrant({
+      role: 'controller',
+      generation: 12,
+      permissions: { control: true, handoff: true, playback: true },
+    });
+    const ctrlConnect = work.WorkStream.connect(
+      ctrlGrant,
+      {
+        onMedia: () => {},
+        onTransportSuspended: (s) => ctrlSuspends.push(s),
+      },
+      'wss://workstation.local/work/signal',
+    );
+    const ctrlWs = FakeWorkSocket.instances[1];
+    ctrlWs.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ctrlWs.receive({ type: 'work-authenticated', generation: 12, visit: 91, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ctrlWs.receive({ type: 'offer', generation: 12, sdp: 'v=0\r\ns=ctrl-offer\r\n' });
+    const ctrlLive = await ctrlConnect;
+    const ctrlPc = FakePeerConnection.instances[1];
+    const ctrlVideoTrack = { id: 'work-video', kind: 'video', enabled: true, stop() {} };
+    ctrlPc.ontrack({ track: ctrlVideoTrack, streams: [] });
+    const ctrlHandoff = ctrlLive.requestHandoff(200);
+    assert.equal(ctrlVideoTrack.enabled, false, 'controller handoff suspends video track immediately');
+    assert.deepEqual(ctrlSuspends, [true]);
+    ctrlWs.receive({ type: 'handoff-complete', generation: 12 });
+    assert.deepEqual(await ctrlHandoff, { confirmed: true });
+    assert.equal(ctrlPc.closed, true, 'controller handoff tears down peer connection');
+  });
+});
+
+test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload capabilities matching host browser.rs', async () => {
+  // Pure destination resolver covers every combination of filesWrite, clipboardWrite and activeShare.
+  assert.equal(
+    work.resolveWorkUploadDestination({
+      filesWrite: false,
+      clipboardWrite: true,
+      activeShare: { id: 1, name: 'Projects', readOnly: false },
+    }).allowed,
+    false,
+  );
+  assert.deepEqual(
+    work.resolveWorkUploadDestination({
+      filesWrite: true,
+      clipboardWrite: false,
+      activeShare: { id: 1, name: 'Projects', readOnly: false },
+      path: 'docs',
+    }),
+    { allowed: true, target: 'share', shareId: 1, shareName: 'Projects', path: 'docs' },
+  );
+  const noShareNoClip = work.resolveWorkUploadDestination({
+    filesWrite: true,
+    clipboardWrite: false,
+    activeShare: null,
+  });
+  assert.equal(noShareNoClip.allowed, false);
+  assert.equal(noShareNoClip.code, 'clipboard-write-denied');
+
+  const noShareWithClip = work.resolveWorkUploadDestination({
+    filesWrite: true,
+    clipboardWrite: true,
+    activeShare: null,
+    path: 'ignored',
+  });
+  assert.deepEqual(noShareWithClip, { allowed: true, target: 'clipboard', shareId: null, path: '' });
+
+  const readOnlyShare = work.resolveWorkUploadDestination({
+    filesWrite: true,
+    clipboardWrite: false,
+    activeShare: { id: 2, name: 'Reports', readOnly: true },
+    hasWritableShare: false,
+  });
+  assert.equal(readOnlyShare.allowed, false);
+  assert.equal(readOnlyShare.code, 'share-read-only');
+
+  const baseFilesProps = {
+    onselectshare: () => {},
+    onbrowse: () => {},
+    onrefresh: () => {},
+    ondownload: () => {},
+    onacceptoffer: () => {},
+    ondeclineoffer: () => {},
+    onuploadfiles: () => {},
+    oncanceltransfer: () => {},
+    onclose: () => {},
+  };
+  const baseCaps = {
+    control: true,
+    clipboardRead: false,
+    clipboardWrite: false,
+    clipboardImage: false,
+    filesRead: true,
+    filesWrite: true,
+    playback: false,
+    microphone: false,
+    handoff: false,
+    manageAudience: false,
+    restartWorkstation: false,
+    endWorkstation: false,
+  };
+
+  // No shared folders + clipboardWrite=false -> picker and dropzone MUST NOT be offered!
+  const unavailableHtml = render(WorkFilesPanel, {
+    props: { ...baseFilesProps, capabilities: baseCaps, sharedFolders: [], activeShareId: null },
+  }).body;
+  assert.doesNotMatch(unavailableHtml, /Choose files…|class="dropzone"|type="file"/);
+  assert.match(unavailableHtml, /Write clipboard permission/);
+
+  // No shared folders + clipboardWrite=true -> clipboard upload dropzone & picker ARE offered cleanly.
+  const clipboardUploadHtml = render(WorkFilesPanel, {
+    props: {
+      ...baseFilesProps,
+      capabilities: { ...baseCaps, clipboardWrite: true },
+      sharedFolders: [],
+      activeShareId: null,
+    },
+  }).body;
+  assert.match(clipboardUploadHtml, /Choose files…/);
+  assert.match(clipboardUploadHtml, /workstation clipboard/);
+
+  // Writable share active + clipboardWrite=false -> share upload dropzone & picker ARE offered.
+  const writableShareHtml = render(WorkFilesPanel, {
+    props: {
+      ...baseFilesProps,
+      capabilities: baseCaps,
+      sharedFolders: [{ id: 1, name: 'Projects', readOnly: false }],
+      activeShareId: 1,
+    },
+  }).body;
+  assert.match(writableShareHtml, /Choose files…/);
+  assert.match(writableShareHtml, /upload to Projects/);
+
+  // Read-only share active + clipboardWrite=false -> picker & dropzone hidden with clear explanation.
+  const readOnlyHtml = render(WorkFilesPanel, {
+    props: {
+      ...baseFilesProps,
+      capabilities: baseCaps,
+      sharedFolders: [{ id: 2, name: 'Reports', readOnly: true }],
+      activeShareId: 2,
+    },
+  }).body;
+  assert.doesNotMatch(readOnlyHtml, /Choose files…|class="dropzone"|type="file"/);
+  assert.match(readOnlyHtml, /Reports<\/strong> is read-only/);
+  assert.match(readOnlyHtml, /Write clipboard permission/);
+
+  // Transport preflight in WorkStream.sendFile rejects clipboard upload when clipboardWrite is false
+  // BEFORE sending any wire frame, while allowing writable shareId upload!
+  await withMockWebRtc(async () => {
+    const grantNoClipWrite = makeGrant({
+      generation: 13,
+      permissions: {
+        control: true,
+        files_write: true,
+        clipboard_write: false,
+      },
+    });
+    const conn = work.WorkStream.connect(
+      grantNoClipWrite,
+      { onMedia: () => {} },
+      'wss://workstation.local/work/signal',
+    );
+    const ws = FakeWorkSocket.instances[0];
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'work-authenticated', generation: 13, visit: 95, audience: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    ws.receive({ type: 'offer', generation: 13, sdp: 'v=0\r\ns=ok\r\n' });
+    const live = await conn;
+    const control = attachHostControl(FakePeerConnection.instances[0]);
+
+    const sampleBytes = new TextEncoder().encode('hello');
+    await assert.rejects(
+      () =>
+        live.sendFile({
+          name: 'notes.txt',
+          size: sampleBytes.byteLength,
+          type: 'text/plain',
+          arrayBuffer: async () => sampleBytes.buffer,
+        }),
+      (err) => err?.code === 'clipboard-write-denied',
+    );
+    assert.equal(control.sent.length, 0, 'blocked clipboard upload must send zero control frames');
+
+    // Uploading to an explicit shareId still succeeds when clipboardWrite is false.
+    const sha = createHash('sha256').update(sampleBytes).digest('hex');
+    const shareUpload = live.sendFile(
+      {
+        name: 'notes.txt',
+        size: sampleBytes.byteLength,
+        type: 'text/plain',
+        arrayBuffer: async () => sampleBytes.buffer,
+      },
+      undefined,
+      undefined,
+      { shareId: 1, path: 'docs' },
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    const startMsg = control.sent.find((m) => m.type === 'file_transfer_start');
+    assert.ok(startMsg);
+    assert.equal(startMsg.share_id, 1);
+    assert.equal(startMsg.path, 'docs');
+    control.deliver({
+      type: 'file_transfer_complete',
+      transfer_id: startMsg.transfer_id,
+      total_bytes: sampleBytes.byteLength,
+      sha256: sha,
+    });
+    const uploaded = await shareUpload;
+    assert.equal(uploaded.totalBytes, sampleBytes.byteLength);
+    live.teardown();
+  });
+});
+
+test('Work emergency takeover bounds hung fetch/auth refresh with a timeout, clears busy guard, and allows immediate retry', async () => {
+  assert.ok(
+    workMod.AGENT_CONTROL_TIMEOUT_MS > 0 && workMod.AGENT_CONTROL_TIMEOUT_MS <= 10_000,
+    `expected bounded takeover timeout, got ${workMod.AGENT_CONTROL_TIMEOUT_MS}`,
+  );
+
+  // 1. Stalled POST fetch times out cleanly, aborts signal, releases busy guard, and retry succeeds.
+  let takeoverBusy = false;
+  let csrf = 'csrf-initial';
+  let abortedCount = 0;
+  let callIndex = 0;
+  const mockFetch = async (url, init) => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      // First takeover POST stalls indefinitely until aborted by timeout.
+      return await new Promise((_, reject) => {
+        init.signal.addEventListener(
+          'abort',
+          () => {
+            abortedCount += 1;
+            reject(new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true },
+        );
+      });
+    }
+    return new Response(JSON.stringify({ agent: { active: false, killed: true } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const runTakeover = async (timeoutMs) => {
+    if (takeoverBusy) return { skipped: true };
+    takeoverBusy = true;
+    const bounded = workMod.createBoundedRequestController(null, timeoutMs);
+    try {
+      const result = await workMod.executeAgentControlRequest({
+        action: 'takeover_agent',
+        signal: bounded.controller.signal,
+        didTimeout: bounded.didTimeout,
+        getCsrfToken: () => csrf,
+        setCsrfToken: (token) => {
+          csrf = token;
+        },
+        refreshAuth: (sig) =>
+          workMod.runAgentAuthRefresh({
+            signal: sig,
+            getCsrfToken: () => csrf,
+            setCsrfToken: (token) => {
+              csrf = token;
+            },
+            fetchImpl: mockFetch,
+            timeoutMs,
+          }),
+        isStillCurrent: () => true,
+        fetchImpl: mockFetch,
+      });
+      return { ok: true, result, timedOut: bounded.didTimeout() };
+    } catch (error) {
+      return { ok: false, error, timedOut: bounded.didTimeout(), aborted: bounded.controller.signal.aborted };
+    } finally {
+      bounded.cleanup();
+      takeoverBusy = false;
+    }
+  };
+
+  const firstAttempt = runTakeover(35);
+  // While pending, duplicate trigger is suppressed.
+  assert.deepEqual(await runTakeover(35), { skipped: true });
+  const timedOutResult = await firstAttempt;
+  assert.equal(timedOutResult.ok, false);
+  assert.equal(timedOutResult.timedOut, true);
+  assert.equal(timedOutResult.aborted, true);
+  assert.equal(abortedCount, 1);
+  assert.equal(takeoverBusy, false, 'busy guard must clear after timeout');
+
+  // Immediate retry succeeds cleanly once network responds.
+  const retryResult = await runTakeover(500);
+  assert.equal(retryResult.ok, true);
+  assert.equal(retryResult.result.applied, true);
+  assert.deepEqual(retryResult.result.payload, { agent: { active: false, killed: true } });
+  assert.equal(takeoverBusy, false);
+
+  // 2. Stalled auth refresh (even behind a deadlocked Web Lock) also aborts at the deadline.
+  let lockStarted = false;
+  const hungLock = {
+    request: () => {
+      lockStarted = true;
+      return new Promise(() => {});
+    },
+  };
+  const authStallFetch = async (url) => {
+    if (url === '/api/workstations') {
+      return new Response('unauthorized', { status: 401 });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const boundedRefresh = workMod.createBoundedRequestController(null, 35);
+  try {
+    await assert.rejects(
+      () =>
+        workMod.executeAgentControlRequest({
+          action: 'takeover_agent',
+          signal: boundedRefresh.controller.signal,
+          didTimeout: boundedRefresh.didTimeout,
+          getCsrfToken: () => 'tok',
+          setCsrfToken: () => {},
+          refreshAuth: (sig) =>
+            workMod.runAgentAuthRefresh({
+              signal: sig,
+              getCsrfToken: () => 'tok',
+              setCsrfToken: () => {},
+              fetchImpl: authStallFetch,
+              locks: hungLock,
+              timeoutMs: 35,
+            }),
+          isStillCurrent: () => true,
+          fetchImpl: authStallFetch,
+        }),
+      /Request timed out/,
+    );
+    assert.equal(lockStarted, true);
+    assert.equal(boundedRefresh.didTimeout(), true);
+  } finally {
+    boundedRefresh.cleanup();
+  }
+
+  // Source guard: Work.svelte wires bounded timeout controller + cleanup in sendAgentControlAction.
+  const workSrc = readFileSync(join(workDir, 'Work.svelte'), 'utf8');
+  const sendBody = workSrc.slice(
+    workSrc.indexOf('async function sendAgentControlAction('),
+    workSrc.indexOf('function startStatsPolling('),
+  );
+  assert.match(sendBody, /createBoundedRequestController\(myAttachmentSignal, AGENT_CONTROL_TIMEOUT_MS\)/);
+  assert.match(sendBody, /finally\s*\{[\s\S]*?bounded\.cleanup\(\);[\s\S]*?agentTakeoverBusy = false;/);
+});
+
+test('Work agent polling reschedules on transient auth refresh failures and stops on definitive 401/403', async () => {
+  const controller = new AbortController();
+
+  // 1. Transient transport exception during /api/auth/refresh -> poll continues instead of stopping.
+  let csrf = 'tok-1';
+  const transportFailFetch = async (url) => {
+    if (url === '/api/workstations') return new Response('', { status: 401 });
+    if (url === '/api/auth/refresh') throw new TypeError('Failed to fetch');
+    throw new Error(`unexpected url ${url}`);
+  };
+  const refreshTransport = await workMod.runAgentAuthRefresh({
+    signal: controller.signal,
+    getCsrfToken: () => csrf,
+    setCsrfToken: (token) => {
+      csrf = token;
+    },
+    fetchImpl: transportFailFetch,
+    timeoutMs: 200,
+  });
+  assert.equal(refreshTransport, 'transient');
+
+  const received = [];
+  const transientPoll = await workMod.runAgentPollCycle({
+    signal: controller.signal,
+    refreshAuth: (sig) =>
+      workMod.runAgentAuthRefresh({
+        signal: sig,
+        getCsrfToken: () => csrf,
+        setCsrfToken: (token) => {
+          csrf = token;
+        },
+        fetchImpl: transportFailFetch,
+        timeoutMs: 200,
+      }),
+    onData: (data) => received.push(data),
+    fetchImpl: transportFailFetch,
+    timeoutMs: 200,
+  });
+  assert.equal(transientPoll, 'continue', 'transient refresh failure must reschedule polling');
+  assert.equal(received.length, 0);
+
+  // 2. Transient 503 during /api/auth/refresh also continues polling.
+  const server503Fetch = async (url) => {
+    if (url === '/api/workstations') return new Response('', { status: 401 });
+    if (url === '/api/auth/refresh') return new Response('unavailable', { status: 503 });
+    throw new Error(`unexpected url ${url}`);
+  };
+  const server503Poll = await workMod.runAgentPollCycle({
+    signal: controller.signal,
+    refreshAuth: (sig) =>
+      workMod.runAgentAuthRefresh({
+        signal: sig,
+        getCsrfToken: () => csrf,
+        setCsrfToken: (token) => {
+          csrf = token;
+        },
+        fetchImpl: server503Fetch,
+        timeoutMs: 200,
+      }),
+    onData: (data) => received.push(data),
+    fetchImpl: server503Fetch,
+    timeoutMs: 200,
+  });
+  assert.equal(server503Poll, 'continue', '5xx during auth refresh must reschedule polling');
+
+  // 3. Connectivity recovers -> next poll refreshes session and delivers updated agent HUD payload.
+  let workstationsCalls = 0;
+  const recoveryFetch = async (url) => {
+    if (url === '/api/workstations') {
+      workstationsCalls += 1;
+      if (workstationsCalls === 1) return new Response('', { status: 401 });
+      return new Response(JSON.stringify({ agent: { active: true, paused: false } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === '/api/auth/refresh') {
+      return new Response(JSON.stringify({ csrf_token: 'tok-2' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected url ${url}`);
+  };
+  const recoveredPoll = await workMod.runAgentPollCycle({
+    signal: controller.signal,
+    refreshAuth: (sig) =>
+      workMod.runAgentAuthRefresh({
+        signal: sig,
+        getCsrfToken: () => csrf,
+        setCsrfToken: (token) => {
+          csrf = token;
+        },
+        fetchImpl: recoveryFetch,
+        timeoutMs: 200,
+      }),
+    onData: (data) => received.push(data),
+    fetchImpl: recoveryFetch,
+    timeoutMs: 200,
+  });
+  assert.equal(recoveredPoll, 'continue');
+  assert.equal(csrf, 'tok-2');
+  assert.deepEqual(received, [{ agent: { active: true, paused: false } }]);
+
+  // 4. Definitive 401 or 403 from /api/auth/refresh stops polling permanently.
+  for (const status of [401, 403]) {
+    const revokedFetch = async (url) => {
+      if (url === '/api/workstations') return new Response('', { status: 401 });
+      if (url === '/api/auth/refresh') return new Response('revoked', { status });
+      throw new Error(`unexpected url ${url}`);
+    };
+    const refreshOutcome = await workMod.runAgentAuthRefresh({
+      signal: controller.signal,
+      getCsrfToken: () => csrf,
+      setCsrfToken: () => {},
+      fetchImpl: revokedFetch,
+      timeoutMs: 200,
+    });
+    assert.equal(refreshOutcome, 'unauthorized', `HTTP ${status} must classify as unauthorized`);
+    const pollOutcome = await workMod.runAgentPollCycle({
+      signal: controller.signal,
+      refreshAuth: (sig) =>
+        workMod.runAgentAuthRefresh({
+          signal: sig,
+          getCsrfToken: () => csrf,
+          setCsrfToken: () => {},
+          fetchImpl: revokedFetch,
+          timeoutMs: 200,
+        }),
+      onData: () => {
+        throw new Error('unauthorized poll must not deliver data');
+      },
+      fetchImpl: revokedFetch,
+      timeoutMs: 200,
+    });
+    assert.equal(pollOutcome, 'stop', `definitive HTTP ${status} must stop polling`);
+  }
+
+  // Source guard: startAgentPolling stops only when runAgentPollCycle returns 'stop'.
+  const workSrc = readFileSync(join(workDir, 'Work.svelte'), 'utf8');
+  const pollBody = workSrc.slice(
+    workSrc.indexOf('function startAgentPolling('),
+    workSrc.indexOf('async function sendAgentControlAction('),
+  );
+  assert.match(pollBody, /const outcome = await runAgentPollCycle\(/);
+  assert.match(pollBody, /if \(outcome === 'stop'\) return;/);
+});
+
+test('runAgentAuthRefresh passes { signal } to navigator.locks.request so timeouts and unmounts abort and remove queued lock requests', async (t) => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+
+  // Realistic Web Locks queue supporting 3-arg `{ signal }` abort removal.
+  let held = false;
+  const pending = [];
+  const seenSignals = [];
+  let totalRequests = 0;
+  let abortedRequests = 0;
+  let grantedCallbacks = 0;
+
+  const grantNext = () => {
+    while (!held && pending.length > 0) {
+      const next = pending.shift();
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener('abort', next.onAbort);
+      }
+      if (next.signal?.aborted) continue;
+      held = true;
+      grantedCallbacks += 1;
+      Promise.resolve()
+        .then(() => next.callback({ name: next.name, mode: 'exclusive' }))
+        .then(
+          (val) => {
+            held = false;
+            next.resolve(val);
+            grantNext();
+          },
+          (err) => {
+            held = false;
+            next.reject(err);
+            grantNext();
+          },
+        );
+    }
+  };
+
+  const queuedLocks = {
+    request(name, optionsOrCallback, maybeCallback) {
+      totalRequests += 1;
+      const hasOptions = typeof optionsOrCallback === 'object' && optionsOrCallback !== null;
+      const options = hasOptions ? optionsOrCallback : {};
+      const callback = hasOptions ? maybeCallback : optionsOrCallback;
+      const signal = options.signal;
+      seenSignals.push(signal ?? null);
+
+      if (signal?.aborted) {
+        abortedRequests += 1;
+        return Promise.reject(new DOMException('The lock request is aborted.', 'AbortError'));
+      }
+
+      return new Promise((resolve, reject) => {
+        const entry = { name, callback, signal, resolve, reject, onAbort: null };
+        if (signal) {
+          entry.onAbort = () => {
+            const idx = pending.indexOf(entry);
+            if (idx !== -1) {
+              pending.splice(idx, 1);
+              abortedRequests += 1;
+              reject(new DOMException('The lock request is aborted.', 'AbortError'));
+            }
+          };
+          signal.addEventListener('abort', entry.onAbort, { once: true });
+        }
+        pending.push(entry);
+        grantNext();
+      });
+    },
+  };
+
+  // Acquire and hold 'rubylight-auth-refresh' from another tab/caller.
+  let releaseHolder;
+  const holderPromise = queuedLocks.request(
+    'rubylight-auth-refresh',
+    () =>
+      new Promise((resolve) => {
+        releaseHolder = resolve;
+      }),
+  );
+  assert.equal(held, true);
+  assert.equal(pending.length, 0);
+  const requestsBefore = totalRequests;
+  const callbacksBefore = grantedCallbacks;
+
+  let fetchCalls = 0;
+  const refreshFetch = async (url) => {
+    fetchCalls += 1;
+    if (url === '/api/auth/refresh') {
+      return new Response(JSON.stringify({ csrf_token: 'tok-fresh' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+
+  // 1. Repeated timeouts while lock is held: every queued lock request is aborted and removed (0 leaked).
+  const parent = new AbortController();
+  for (let i = 0; i < 3; i += 1) {
+    const res = await workMod.runAgentAuthRefresh({
+      signal: parent.signal,
+      getCsrfToken: () => 'tok-1',
+      setCsrfToken: () => {},
+      fetchImpl: refreshFetch,
+      locks: queuedLocks,
+      timeoutMs: 25,
+    });
+    assert.equal(res, 'transient');
+    assert.equal(pending.length, 0, `timeout #${i + 1} must remove queued lock request immediately`);
+  }
+  assert.equal(totalRequests - requestsBefore, 3);
+  assert.equal(abortedRequests, 3);
+  assert.equal(seenSignals.slice(-3).every((s) => s instanceof AbortSignal), true);
+
+  // 2. Unmount / attachment close aborts a waiting lock request before timeout and removes it cleanly.
+  const unmountController = new AbortController();
+  const unmountRefresh = workMod.runAgentAuthRefresh({
+    signal: unmountController.signal,
+    getCsrfToken: () => 'tok-1',
+    setCsrfToken: () => {},
+    fetchImpl: refreshFetch,
+    locks: queuedLocks,
+    timeoutMs: 5000,
+  });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(pending.length, 1, 'waiting request should be queued while lock is held');
+  unmountController.abort('unmount');
+  assert.equal(await unmountRefresh, 'transient');
+  assert.equal(pending.length, 0, 'unmount abort must remove queued lock request immediately');
+  assert.equal(abortedRequests, 4);
+
+  // 3. Already-aborted signal returns immediately without enqueueing any lock request.
+  const alreadyAborted = new AbortController();
+  alreadyAborted.abort('already-closed');
+  const countBeforeAborted = totalRequests;
+  assert.equal(
+    await workMod.runAgentAuthRefresh({
+      signal: alreadyAborted.signal,
+      getCsrfToken: () => 'tok-1',
+      setCsrfToken: () => {},
+      fetchImpl: refreshFetch,
+      locks: queuedLocks,
+      timeoutMs: 500,
+    }),
+    'transient',
+  );
+  assert.equal(totalRequests, countBeforeAborted, 'already-aborted signal must not enqueue a lock request');
+
+  // Release holder: none of the 4 aborted callbacks may execute, and queue remains empty.
+  releaseHolder();
+  await holderPromise;
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pending.length, 0);
+  assert.equal(grantedCallbacks, callbacksBefore, 'aborted lock requests must never run after holder releases');
+  assert.equal(fetchCalls, 0);
+
+  // 4. Subsequent refresh acquires lock cleanly once free.
+  let updatedCsrf = 'tok-1';
+  const okRes = await workMod.runAgentAuthRefresh({
+    signal: parent.signal,
+    getCsrfToken: () => updatedCsrf,
+    setCsrfToken: (tok) => {
+      updatedCsrf = tok;
+    },
+    fetchImpl: refreshFetch,
+    locks: queuedLocks,
+    timeoutMs: 500,
+  });
+  assert.equal(okRes, 'refreshed');
+  assert.equal(updatedCsrf, 'tok-fresh');
+  assert.equal(pending.length, 0);
+  assert.equal(fetchCalls, 1);
+
+  // 5. Legacy 2-arg-only lock mock (`request(name, callback)`) still works via safe fallback.
+  let twoArgCsrf = 'tok-legacy';
+  const twoArgLocks = {
+    request(_name, callback) {
+      return callback({ name: _name, mode: 'exclusive' });
+    },
+  };
+  const twoArgRes = await workMod.runAgentAuthRefresh({
+    signal: parent.signal,
+    getCsrfToken: () => twoArgCsrf,
+    setCsrfToken: (tok) => {
+      twoArgCsrf = tok;
+    },
+    fetchImpl: refreshFetch,
+    locks: twoArgLocks,
+    timeoutMs: 500,
+  });
+  assert.equal(twoArgRes, 'refreshed');
+  assert.equal(twoArgCsrf, 'tok-fresh');
+  assert.deepEqual(unhandled, [], 'no unhandled rejections may occur on lock abort');
 });

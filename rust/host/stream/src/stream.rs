@@ -501,8 +501,9 @@ pub struct Media {
     /// Roaming seqs of the launches, kept across control worker restarts so no launch key
     /// repeats a nonce.
     roam_seqs: butterpollo_session::roaming::SeqMemory,
-    /// Control-stream AES-GCM send sequence & receive replay window per launch id and key,
-    /// kept across control worker restarts so no launch repeats a nonce or resets replay state.
+    /// Control-stream AES-GCM send sequence, receive replay window, and direct-UDP input
+    /// replay window per launch id and key, kept across ENet disconnects and control worker
+    /// restarts so no launch repeats a nonce or resets replay state.
     pub(crate) control_seqs: ControlSeqMemory,
 }
 
@@ -539,16 +540,20 @@ pub(crate) struct ControlSeqState {
 
 type ControlSeqMap = HashMap<(String, [u8; 16]), Arc<Mutex<ControlSeqState>>>;
 
-/// Control encryption sequences and replay windows per `(launch.id, launch.key)`, kept across
-/// control worker restarts so a live launch never repeats an AES-GCM nonce or clears its replay
-/// window while distinct launches starting with an identical key begin cleanly.
+/// Control encryption sequences, ENet control replay windows, and direct-UDP input replay
+/// windows per `(launch.id, launch.key)`, kept across ENet disconnects and control worker
+/// restarts so a live launch never repeats an AES-GCM nonce or clears its replay windows
+/// while distinct launches starting with an identical key begin cleanly.
 #[derive(Clone, Default)]
-pub(crate) struct ControlSeqMemory(Arc<Mutex<ControlSeqMap>>);
+pub(crate) struct ControlSeqMemory {
+    control: Arc<Mutex<ControlSeqMap>>,
+    direct_input: butterpollo_session::direct_input::DirectInputReplayMemory,
+}
 
 impl ControlSeqMemory {
     pub(crate) fn for_launch(&self, id: &str, key: [u8; 16]) -> Arc<Mutex<ControlSeqState>> {
         Arc::clone(
-            self.0
+            self.control
                 .lock()
                 .unwrap()
                 .entry((id.to_owned(), key))
@@ -556,19 +561,27 @@ impl ControlSeqMemory {
         )
     }
 
+    pub(crate) fn direct_input(
+        &self,
+    ) -> &butterpollo_session::direct_input::DirectInputReplayMemory {
+        &self.direct_input
+    }
+
     pub(crate) fn retain_launches<'a>(
         &self,
         live: impl IntoIterator<Item = (&'a str, &'a [u8; 16])>,
     ) {
         let keys: Vec<(&str, [u8; 16])> = live.into_iter().map(|(id, key)| (id, *key)).collect();
-        self.0
+        self.control
             .lock()
             .unwrap()
             .retain(|(id, key), _| keys.iter().any(|(k_id, k_key)| k_id == id && k_key == key));
+        self.direct_input
+            .retain_launches(keys.iter().map(|(id, key)| (*id, key)));
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.lock().unwrap().is_empty()
+        self.control.lock().unwrap().is_empty() && self.direct_input.is_empty()
     }
 }
 /// The first video ping from the path a client roamed to: the client needs a keyframe,

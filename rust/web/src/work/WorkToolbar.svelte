@@ -791,7 +791,7 @@
     background: var(--panel);
     color: var(--ink);
     border-bottom: 1px solid var(--line);
-    box-shadow: var(--shadow-raised);
+    box-shadow: var(--edge), var(--shadow-raised);
     transition: transform var(--duration-fast) var(--ease-standard);
   }
   .toolbar-shell.hidden {
@@ -828,9 +828,6 @@
     flex: 0 1 auto;
     justify-content: flex-end;
   }
-  .group.session .tool-btn {
-    padding-inline: var(--space-2);
-  }
   .capture-slot {
     display: inline-flex;
     align-items: center;
@@ -839,11 +836,23 @@
   .group.controls {
     flex: 1 1 auto;
   }
+  .narrow .group.controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .narrow .group.controls > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .narrow .group.controls .tool-btn {
+    justify-content: center;
+    width: 100%;
+  }
   .bar-divider {
     width: 1px;
     height: var(--space-5);
     background: var(--line-strong);
-    margin-inline: var(--space-1);
+    margin-inline: 2px;
     flex: none;
   }
   .host-name {
@@ -889,7 +898,7 @@
     align-items: center;
     gap: var(--space-1-5);
     min-height: var(--control-height);
-    padding: var(--space-1-5) var(--space-3);
+    padding: var(--space-1-5) var(--space-2);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: var(--panel-raised);

@@ -10,6 +10,7 @@
     active: boolean;
     paused: boolean;
     awaiting_approval?: boolean;
+    pending_request_id?: string | null;
     killed?: boolean;
     cooldown_remaining_ms?: number;
     hotkey: string;
@@ -18,6 +19,8 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   /**
    * Persistent zero-blur AI Agent Active perimeter border and top-center control badge.
    * Mounted inside `.stream-stage` independently of toolbar auto-hide so human supervisors
@@ -26,18 +29,25 @@
   let {
     agent = null,
     busy = false,
+    takeoverBusy = undefined,
     onpause,
     ontakeover,
     onapprove,
     ondeny,
+    onreset,
   }: {
     agent?: WorkAgentState | null;
     busy?: boolean;
+    /** Independent busy state for emergency Take over so non-takeover actions never lock it out. */
+    takeoverBusy?: boolean;
     onpause?: () => void;
     ontakeover?: () => void;
-    onapprove?: () => void;
+    onapprove?: (requestId: string) => void;
     ondeny?: () => void;
+    onreset?: () => void;
   } = $props();
+
+  const takeoverDisabled = $derived(takeoverBusy ?? busy);
 
   let feedOpen = $state(false);
 
@@ -46,6 +56,11 @@
   );
   const isPaused = $derived(
     Boolean(agent?.paused || agent?.awaiting_approval || agent?.killed),
+  );
+  const pendingRequestId = $derived(
+    agent?.awaiting_approval && typeof agent.pending_request_id === 'string'
+      ? agent.pending_request_id.trim()
+      : '',
   );
   const hotkey = $derived(agent?.hotkey?.trim() || 'Ctrl+Alt+Esc');
   const lastFiveActions = $derived(agent?.recent_actions ? agent.recent_actions.slice(-5) : []);
@@ -75,14 +90,29 @@
       <span class="agent-label">{badgeText}</span>
       <div class="agent-controls">
         {#if agent.awaiting_approval}
-          {#if onapprove}
-            <button type="button" class="agent-btn takeover" disabled={busy} onclick={onapprove}>
-              Approve
-            </button>
+          {#if onapprove && pendingRequestId}
+            {#key pendingRequestId}
+              {@const boundId = untrack(() => pendingRequestId)}
+              <button
+                type="button"
+                class="agent-btn takeover"
+                data-request-id={boundId}
+                disabled={busy}
+                onclick={() => onapprove?.(boundId)}
+              >
+                Approve
+              </button>
+            {/key}
           {/if}
           {#if ondeny}
             <button type="button" class="agent-btn" disabled={busy} onclick={ondeny}>
               Deny
+            </button>
+          {/if}
+        {:else if agent.killed}
+          {#if onreset}
+            <button type="button" class="agent-btn takeover" disabled={busy} onclick={onreset}>
+              Reset
             </button>
           {/if}
         {:else}
@@ -91,8 +121,8 @@
               Pause
             </button>
           {/if}
-          {#if !agent.killed && ontakeover}
-            <button type="button" class="agent-btn takeover" disabled={busy} onclick={ontakeover}>
+          {#if ontakeover}
+            <button type="button" class="agent-btn takeover" disabled={takeoverDisabled} onclick={ontakeover}>
               Take over
             </button>
           {/if}

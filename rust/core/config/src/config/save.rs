@@ -114,15 +114,6 @@ impl Config {
             let value = replacement(key, &value).map_or(value, str::to_owned);
             next.values.insert(key.clone(), value);
         }
-        // A PyroWave share equal to Error correction is that share.
-        if let Some(pyrowave) = next.values.get(retired::PYROWAVE_FEC)
-            && retired::pyrowave_fec_is_default(
-                Some(pyrowave),
-                next.values.get("fec_percentage").map(String::as_str),
-            )
-        {
-            next.values.remove(retired::PYROWAVE_FEC);
-        }
         // Changing a shared Library sync setting re-decides it for every
         // launcher: the per-launcher keys of earlier releases go.
         for &(option, default, prefixes) in LIBRARY_SYNC_OPTIONS {
@@ -153,6 +144,16 @@ impl Config {
         let changed = |key: &str| object.contains_key(key) && next.values.contains_key(key);
         catalog_gen::validate_changed(&next, &changed)?;
         extra_validate(&next, &changed)?;
+        // A PyroWave share equal to Error correction is that share; deduplicate only after
+        // validation so invalid values are rejected rather than silently erased.
+        if let Some(pyrowave) = next.values.get(retired::PYROWAVE_FEC)
+            && retired::pyrowave_fec_is_default(
+                Some(pyrowave),
+                next.values.get("fec_percentage").map(String::as_str),
+            )
+        {
+            next.values.remove(retired::PYROWAVE_FEC);
+        }
         *self = next;
         Ok(())
     }

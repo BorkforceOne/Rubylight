@@ -1376,8 +1376,12 @@
       "audio_night_mode": "Modo noturno",
       "audio_headphone_surround": "Som surround nos fones",
       "encoder_focus": "Foco do codificador",
-      "sleep_after_idle_minutes": "Suspender quando ocioso"
-    }
+      "sleep_after_idle_minutes": "Suspender quando ocioso",
+      "privacy_curtain": "Cortina de privacidade",
+      "save_clip": "Salvar clipe"
+    },
+    "curtain_blank": "Preto",
+    "curtain_poster": "Pôster"
   },
   "support": {
     "bundle_desc": "O pacote de suporte inclui os logs e diagnósticos do host para solução de problemas, com endereços, nomes de usuários e dispositivos e títulos de jogos substituídos por marcas.",

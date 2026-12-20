@@ -284,8 +284,20 @@ impl Pool {
             }
         }
     }
-    /// Unplugs every controller session belonging to `client_uuid` across all roles: parked
-    /// sessions are stopped and removed, active ones unplug their virtual pads immediately.
+    /// Unconditionally removes `key` from the pool and stops its `GamepadThread`, even if a
+    /// closing stream still holds an `Arc` to it (kicked/revoked/expired guests, unpaired or
+    /// disabled devices). Prevents terminated sessions from leaking in the pool while a game runs.
+    pub fn evict(&self, key: &str) -> bool {
+        let removed = self.0.lock().unwrap().remove(key).map(|entry| entry.pads);
+        match removed {
+            Some(pads) => {
+                self.stop_removed(vec![pads]);
+                true
+            }
+            None => false,
+        }
+    }
+    /// Unplugs and evicts every controller session belonging to `client_uuid` across all roles.
     pub fn unplug_device(&self, client_uuid: &str) {
         let prefix = format!("{client_uuid}:");
         let keys: Vec<String> = self
@@ -297,14 +309,14 @@ impl Pool {
             .cloned()
             .collect();
         for key in keys {
-            self.unplug(&key);
+            self.evict(&key);
         }
     }
-    /// Unplugs every controller session in the pool (called on unpair-all).
+    /// Unplugs and evicts every controller session in the pool (called on unpair-all).
     pub fn unplug_all(&self) {
         let keys: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
         for key in keys {
-            self.unplug(&key);
+            self.evict(&key);
         }
     }
     /// Whether a stream still holds any controller session; parked ones
@@ -520,7 +532,7 @@ pub fn prepare_best_effort(
     has_psmap: bool,
 ) -> Result<Option<PreparedControllers>> {
     #[cfg(any(test, feature = "test-support"))]
-    if h.reconnect_fixture.is_some() {
+    if h.reconnect_fixture().is_some() {
         return Ok(None);
     }
     let config = crate::stream::effective_config(h, launch)?;

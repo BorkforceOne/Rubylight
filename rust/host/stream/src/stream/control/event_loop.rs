@@ -132,7 +132,7 @@ impl Media {
             // Whether a peer came, so the unattended sweep runs at once.
             let mut peers_came = false;
             #[cfg(any(test, feature = "test-support"))]
-            if let Some(fixture) = &h.reconnect_fixture {
+            if let Some(fixture) = h.reconnect_fixture() {
                 fixture.hold_control();
                 fixture.reset_peer(&mut host, &peers);
             }
@@ -153,6 +153,7 @@ impl Media {
                             &mut host,
                             ping_timeout,
                             &m.control_seqs,
+                            m.control_seqs.direct_input(),
                             &mut peers,
                             peer_id,
                             data,
@@ -190,6 +191,7 @@ impl Media {
                             &h,
                             &control_wake,
                             &commands,
+                            m.control_seqs.direct_input(),
                             &mut peers,
                             &mut host,
                             peer_id,
@@ -241,6 +243,7 @@ impl Media {
                     &control_wake,
                     &commands,
                     &monitor_switches,
+                    m.control_seqs.direct_input(),
                     &mut host,
                     *peer_id,
                     p,
@@ -460,11 +463,13 @@ impl Media {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_connect(
     h: &Shared,
     host: &mut Host<ControlSocket>,
     ping_timeout: Duration,
     control_seqs: &super::super::ControlSeqMemory,
+    direct_input_replays: &butterpollo_session::direct_input::DirectInputReplayMemory,
     peers: &mut HashMap<PeerID, ControlPeer>,
     peer_id: PeerID,
     data: u32,
@@ -544,7 +549,7 @@ fn handle_connect(
         let mut connected = ControlPeer::new(h, l, peer_id, active, control_seqs);
         // The client's first direct move can follow the ENet verify ACK in this very
         // pass. Install the active session before service() reads the next datagram.
-        register_direct_input(host, peer_id, &mut connected);
+        register_direct_input(host, direct_input_replays, peer_id, &mut connected);
         peers.insert(peer_id, connected);
         accepted = true;
     } else {
@@ -558,7 +563,7 @@ fn handle_connect(
         socket.forget(address);
     }
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(fixture) = &h.reconnect_fixture
+    if let Some(fixture) = h.reconnect_fixture()
         && let Some(connected) = peers.get(&peer_id)
     {
         let id = connected.id.clone();
@@ -569,15 +574,21 @@ fn handle_connect(
 }
 
 /// A pending launch gets no direct route until its control peer has a live session.
-fn register_direct_input(host: &mut Host<ControlSocket>, peer_id: PeerID, p: &mut ControlPeer) {
+fn register_direct_input(
+    host: &mut Host<ControlSocket>,
+    replays: &butterpollo_session::direct_input::DirectInputReplayMemory,
+    peer_id: PeerID,
+    p: &mut ControlPeer,
+) {
     if !p.direct_input
         && let Some(s) = &p.session
         && !s.stopping()
         && let Some(address) = host.peer(peer_id).address()
     {
+        let replay = replays.for_launch(&s.launch.id, s.launch.key);
         host.socket_mut()
             .direct_input
-            .insert(peer_id, &s.launch.key, address);
+            .insert_with_replay(peer_id, &s.launch.key, address, replay);
         p.direct_input = true;
     }
 }
@@ -637,6 +648,7 @@ fn handle_receive(
     h: &Shared,
     control_wake: &Arc<UdpSocket>,
     commands: &std::sync::mpsc::SyncSender<(Arc<Session>, crate::process::MenuRun)>,
+    direct_input_replays: &butterpollo_session::direct_input::DirectInputReplayMemory,
     peers: &mut HashMap<PeerID, ControlPeer>,
     host: &mut Host<ControlSocket>,
     peer_id: PeerID,
@@ -652,7 +664,7 @@ fn handle_receive(
         None => {
             if let Some(s) = h.sessions.lock().unwrap().active.get(&p.id).cloned() {
                 p.session = Some(s.clone());
-                register_direct_input(host, peer_id, p);
+                register_direct_input(host, direct_input_replays, peer_id, p);
                 s
             } else {
                 if (2..=65536).contains(&data.len()) {
@@ -705,6 +717,7 @@ fn poll_peer(
     control_wake: &Arc<UdpSocket>,
     commands: &std::sync::mpsc::SyncSender<(Arc<Session>, crate::process::MenuRun)>,
     monitor_switches: &std::sync::mpsc::SyncSender<(Arc<Session>, u8)>,
+    direct_input_replays: &butterpollo_session::direct_input::DirectInputReplayMemory,
     host: &mut Host<ControlSocket>,
     peer_id: PeerID,
     p: &mut ControlPeer,
@@ -716,7 +729,7 @@ fn poll_peer(
     scratch: &mut ReceiveScratch,
 ) -> bool {
     #[cfg(any(test, feature = "test-support"))]
-    if h.reconnect_fixture.is_some() {
+    if h.reconnect_fixture().is_some() {
         p.injector_tried = true;
     }
     // The sessions lock only while the peer has no session: a
@@ -743,7 +756,7 @@ fn poll_peer(
     };
     if p.session.is_none() {
         p.session = Some(s.clone());
-        register_direct_input(host, peer_id, p);
+        register_direct_input(host, direct_input_replays, peer_id, p);
         while let Some(buffered) = p.pre_active_packets.pop_front() {
             if s.stopping() {
                 p.pre_active_packets.clear();
@@ -793,7 +806,7 @@ fn poll_peer(
     }
     if !p.input_released && p.seen.elapsed() >= Duration::from_secs(1) {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = &h.reconnect_fixture {
+        if let Some(fixture) = h.reconnect_fixture() {
             fixture.input_releases.fetch_add(1, Ordering::Release);
         }
         if let Some(injector) = &mut p.injector {
@@ -1079,6 +1092,7 @@ mod direct_input_tests {
                     &mut host,
                     Duration::from_secs(10),
                     &ControlSeqMemory::default(),
+                    &butterpollo_session::direct_input::DirectInputReplayMemory::default(),
                     &mut peers,
                     id,
                     data,
@@ -1119,6 +1133,136 @@ mod direct_input_tests {
         assert_eq!(
             peers[&peer_id].inputs,
             [input::Input::Relative { x: 14, y: -9 }]
+        );
+    }
+
+    #[test]
+    fn direct_input_replay_guard_persists_across_enet_reconnect_for_same_launch() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+        let address = socket.local_addr().unwrap();
+        let settings = || HostSettings {
+            peer_limit: 2,
+            channel_limit: 1,
+            ..Default::default()
+        };
+        let mut host = Host::new(ControlSocket::new(socket), settings()).unwrap();
+        let control_seqs = ControlSeqMemory::default();
+        let replays = butterpollo_session::direct_input::DirectInputReplayMemory::default();
+        let mut peers = HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+
+        let connect_client = |host: &mut Host<ControlSocket>,
+                              peers: &mut HashMap<PeerID, ControlPeer>|
+         -> (Host<UdpSocket>, PeerID) {
+            let mut client =
+                Host::new(UdpSocket::bind("127.0.0.1:0").unwrap(), settings()).unwrap();
+            client
+                .connect(address, 1, session.launch.connect_data)
+                .unwrap();
+            let peer_id = loop {
+                assert!(Instant::now() < deadline, "ENet connect timed out");
+                client.service().unwrap();
+                client.flush();
+                if let Some(Event::Connect { peer, data }) = host.service().unwrap() {
+                    let id = peer.id();
+                    assert!(handle_connect(
+                        &fixture.host,
+                        host,
+                        Duration::from_secs(10),
+                        &control_seqs,
+                        &replays,
+                        peers,
+                        id,
+                        data,
+                    ));
+                    break id;
+                }
+                thread::yield_now();
+            };
+            (client, peer_id)
+        };
+
+        let (client1, peer1) = connect_client(&mut host, &mut peers);
+        let keys = DirectInputKeys::derive(&session.launch.key);
+        let make_move = |seq: u32, dx: i16, dy: i16| {
+            let mut payload = [0u8; 12];
+            payload[0..4].copy_from_slice(&8u32.to_be_bytes());
+            payload[4..8].copy_from_slice(&7u32.to_le_bytes());
+            payload[8..10].copy_from_slice(&dx.to_be_bytes());
+            payload[10..12].copy_from_slice(&dy.to_be_bytes());
+            let mut wire = [0u8; MAX_DATAGRAM_BYTES];
+            let len = seal_into(
+                &keys.key,
+                Header {
+                    flags: FLAG_ADDITIVE,
+                    session_tag: keys.session_tag,
+                    seq,
+                },
+                &payload,
+                &mut wire,
+            )
+            .unwrap();
+            (wire, len)
+        };
+
+        // Deliver seq 1 and seq 2 on initial ENet connection.
+        let (pkt1, len1) = make_move(1, 5, 0);
+        let (pkt2, len2) = make_move(2, 6, 0);
+        client1.socket().send_to(&pkt1[..len1], address).unwrap();
+        client1.socket().send_to(&pkt2[..len2], address).unwrap();
+        while host.socket().direct_inputs.len() < 2 {
+            assert!(Instant::now() < deadline, "initial direct moves dropped");
+            host.service().unwrap();
+            thread::yield_now();
+        }
+        drain_direct_inputs(
+            &fixture.host,
+            &mut host,
+            &mut peers,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            peers[&peer1].inputs,
+            [input::Input::Relative { x: 11, y: 0 }],
+            "both seq 1 (5, 0) and seq 2 (6, 0) must coalesce into (11, 0)"
+        );
+
+        // Simulate ENet disconnect and eviction of peer1 while the live session remains active.
+        host.peer_mut(peer1).disconnect_now(0);
+        peers.remove(&peer1);
+        host.socket_mut().direct_input.remove(peer1);
+        host.socket_mut()
+            .direct_inputs
+            .retain(|(id, _, _)| *id != peer1);
+        drop(client1);
+
+        // Reconnect ENet control under the same live launch (same rikey).
+        let (client2, peer2) = connect_client(&mut host, &mut peers);
+
+        // Replay seq 1 and seq 2, followed by fresh seq 3.
+        let (pkt3, len3) = make_move(3, 9, -2);
+        client2.socket().send_to(&pkt1[..len1], address).unwrap();
+        client2.socket().send_to(&pkt2[..len2], address).unwrap();
+        client2.socket().send_to(&pkt3[..len3], address).unwrap();
+        while host.socket().direct_inputs.is_empty() {
+            assert!(Instant::now() < deadline, "fresh direct move dropped");
+            host.service().unwrap();
+            thread::yield_now();
+        }
+        drain_direct_inputs(
+            &fixture.host,
+            &mut host,
+            &mut peers,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        // Only seq 3 must have been accepted; replayed seq 1 & seq 2 were rejected.
+        assert_eq!(
+            peers[&peer2].inputs,
+            [input::Input::Relative { x: 9, y: -2 }]
         );
     }
 }

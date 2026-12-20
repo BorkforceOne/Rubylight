@@ -1,7 +1,7 @@
 //! Command-line parsing and subcommand dispatch for the Rubylight host binary.
 use crate::service_tasks;
 use anyhow::{Context, Result};
-use butterpollo_stream::{neural, nvidia_enhance, playnite, state, wake, win_bridge};
+use butterpollo_stream::{nvidia_enhance, playnite, state, wake, win_bridge};
 use clap::Parser;
 use std::{
     net::IpAddr,
@@ -79,13 +79,6 @@ pub struct Args {
     /// One Radeon read or write in a fresh process: stdin carries the request, stdout the answer.
     #[arg(long, hide = true)]
     pub radeon_helper: bool,
-    /// Print the GPUs the AMD compute runtime finds, for Neural Rendering.
-    #[arg(long, hide = true)]
-    pub neural_probe: bool,
-    /// One Neural Rendering request on a game folder, as the signed-in user:
-    /// stdin carries the request, stdout the answer.
-    #[arg(long, hide = true)]
-    pub neural_folder: bool,
     /// Seconds since the last input in this session, as the exit code (the
     /// host runs it in the signed-in user's session).
     #[arg(long, hide = true)]
@@ -146,12 +139,6 @@ pub fn run() -> Result<()> {
     }
     if args.radeon_helper {
         std::process::exit(butterpollo_win_graphics::radeon::helper::run());
-    }
-    if args.neural_probe {
-        std::process::exit(neural::probe_main());
-    }
-    if args.neural_folder {
-        std::process::exit(neural::folder::helper());
     }
     if args.idle_seconds {
         std::process::exit(wake::idle_seconds_exit_code());

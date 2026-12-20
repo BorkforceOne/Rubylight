@@ -682,8 +682,11 @@ impl WindowsServices {
             // viewers and their shared feed untouched.
             self.epoch.fetch_add(1, Ordering::AcqRel);
             self.browser.interrupt();
-            self.listening.store(false, Ordering::Release);
-            self.microphone_route.store(0, Ordering::Release);
+            reset_media_routes(
+                &self.playback_route,
+                &self.microphone_route,
+                &self.listening,
+            );
         }
         let Ok(session) = self.session(generation) else {
             return Ok(());
@@ -2029,6 +2032,8 @@ impl Services for WindowsServices {
             visits.remove(&visit);
         }
         self.browser.close(visit);
+        let cleared_playback =
+            reset_playback_route_for_visit(&self.playback_route, &self.listening, visit);
         let decision = if let Ok(mut slot) = self.decision.lock() {
             if slot
                 .as_ref()
@@ -2047,11 +2052,40 @@ impl Services for WindowsServices {
                 .ok()
                 .or_else(|| self.observed_session())
         {
+            if cleared_playback {
+                let _ = self
+                    .worker
+                    .call_playback(&s, Operation::StopPlayback(visit), &|| true);
+            }
             let _ = self
                 .worker
                 .call(&s, Operation::ReleaseBrowser(visit), &|| true);
         }
     }
+}
+
+fn reset_media_routes(
+    playback_route: &AtomicU64,
+    microphone_route: &AtomicU64,
+    listening: &AtomicBool,
+) {
+    listening.store(false, Ordering::Release);
+    playback_route.store(0, Ordering::Release);
+    microphone_route.store(0, Ordering::Release);
+}
+
+fn reset_playback_route_for_visit(
+    playback_route: &AtomicU64,
+    listening: &AtomicBool,
+    visit: u64,
+) -> bool {
+    let cleared = playback_route
+        .compare_exchange(visit, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
+    if cleared {
+        listening.store(false, Ordering::Release);
+    }
+    cleared
 }
 
 fn blocks_from_packets(
@@ -2445,5 +2479,39 @@ mod tests {
         detach_browser_viewer_entry(&mut viewers, &11u64);
         assert!(!viewers.contains_key(&1));
         assert_eq!(viewers.get(&2), Some(&(12u64, 13u64)));
+    }
+
+    #[test]
+    fn media_release_and_browser_close_reset_playback_route_safely() {
+        let playback_route = AtomicU64::new(42);
+        let microphone_route = AtomicU64::new(77);
+        let listening = AtomicBool::new(true);
+
+        // Closing an unrelated browser visit must leave the active playback route intact.
+        assert!(!reset_playback_route_for_visit(
+            &playback_route,
+            &listening,
+            99
+        ));
+        assert_eq!(playback_route.load(Ordering::Acquire), 42);
+        assert!(listening.load(Ordering::Acquire));
+
+        // Closing the owning browser visit resets playback_route to 0 and clears listening.
+        assert!(reset_playback_route_for_visit(
+            &playback_route,
+            &listening,
+            42
+        ));
+        assert_eq!(playback_route.load(Ordering::Acquire), 0);
+        assert!(!listening.load(Ordering::Acquire));
+        assert_eq!(microphone_route.load(Ordering::Acquire), 77);
+
+        // Media release resets playback, microphone, and listening unconditionally.
+        playback_route.store(55, Ordering::Release);
+        listening.store(true, Ordering::Release);
+        reset_media_routes(&playback_route, &microphone_route, &listening);
+        assert_eq!(playback_route.load(Ordering::Acquire), 0);
+        assert_eq!(microphone_route.load(Ordering::Acquire), 0);
+        assert!(!listening.load(Ordering::Acquire));
     }
 }

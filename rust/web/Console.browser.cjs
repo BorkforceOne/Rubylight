@@ -1,20 +1,13 @@
 // Uses the optional Playwright runtime from PathPicker.browser.cjs, without a host process.
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
-const { warmUp } = require('./browser-warmup.cjs');
+const { startViteServer, warmUp } = require('./browser-warmup.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 
 let server, browser, base;
 before(async () => {
-  const { createServer } = await import('vite');
-  const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  server = await createServer({
-    root: __dirname, configFile: false, plugins: [svelte()],
-    server: { host: '127.0.0.1', port: 0, hmr: false },
-  });
-  await server.listen();
-  base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({ headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
   });
@@ -2033,20 +2026,30 @@ test('keyboard navigation keeps edited controls clear of the mobile header and s
   await page.goto(base + '/settings');
   await page.getByLabel('PC name', { exact: true }).fill('Kitchen');
   await page.getByRole('button', { name: 'Review changes' }).waitFor();
-  for (let i = 0; i < 13; i++) {
+  let visited = 0;
+  let reachedSaveBar = false;
+  for (let i = 0; i < 30; i++) {
     await page.keyboard.press('Tab');
     const active = await page.evaluate(async () => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const target = document.activeElement;
       const rect = target.getBoundingClientRect();
       return {
+        inSaveBar: !!target.closest('.save-bar'),
         label: target.getAttribute('aria-label') || target.innerText || target.id,
         visible: rect.top >= document.querySelector('aside').getBoundingClientRect().bottom - 1
           && rect.bottom <= document.querySelector('.save-bar').getBoundingClientRect().top + 1,
       };
     });
+    if (active.inSaveBar) {
+      reachedSaveBar = true;
+      break;
+    }
+    visited++;
     assert(active.visible, active.label + ' must be clear of the sticky controls');
   }
+  assert(reachedSaveBar, 'Tab navigation must reach the save bar');
+  assert(visited >= 10, `expected to check at least 10 controls before the save bar, checked ${visited}`);
   assert.deepEqual(writes, []);
 });
 

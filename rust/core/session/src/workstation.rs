@@ -205,8 +205,7 @@ impl VerifiedSession {
 }
 
 impl SessionEvidence {
-    /// Verify the separate same-account active session proof alone.
-    pub fn verify(&self) -> Result<VerifiedSession, IsolationLoss> {
+    fn validate(&self) -> Result<(), IsolationLoss> {
         let target = &self.target;
         if target.provider.trim().is_empty()
             || target.account.trim().is_empty()
@@ -232,9 +231,15 @@ impl SessionEvidence {
         if !self.console_active {
             return Err(IsolationLoss::ConsoleInactive);
         }
+        Ok(())
+    }
+
+    /// Verify the separate same-account active session proof alone.
+    pub fn verify(&self) -> Result<VerifiedSession, IsolationLoss> {
+        self.validate()?;
         Ok(VerifiedSession {
             console_session_id: self.console_session_id,
-            identity: target.clone(),
+            identity: self.target.clone(),
         })
     }
 }
@@ -260,25 +265,59 @@ impl VerifiedIsolation {
         self.sample
     }
 
+    fn check_revalidation(&self, evidence: &IsolationEvidence) -> Result<(), IsolationLoss> {
+        evidence.session.validate()?;
+        if evidence.sample == 0 {
+            return Err(IsolationLoss::StaleEvidence);
+        }
+        if !evidence.media.verified() {
+            return Err(IsolationLoss::MediaBoundaryUnverified);
+        }
+        if !evidence.input.verified() {
+            return Err(IsolationLoss::InputBoundaryUnverified);
+        }
+        if !evidence.clipboard.verified() {
+            return Err(IsolationLoss::ClipboardBoundaryUnverified);
+        }
+        if !evidence.device.verified() {
+            return Err(IsolationLoss::DeviceBoundaryUnverified);
+        }
+        if evidence.sample <= self.sample {
+            return Err(IsolationLoss::StaleEvidence);
+        }
+        if evidence.session.console_session_id != self.session.console_session_id
+            || evidence.session.target != self.session.identity
+        {
+            return Err(IsolationLoss::IdentityChanged);
+        }
+        if evidence.media != self.media
+            || evidence.input != self.input
+            || evidence.clipboard != self.clipboard
+            || evidence.device != self.device
+        {
+            return Err(IsolationLoss::RouteChanged);
+        }
+        Ok(())
+    }
+
+    /// Revalidate strictly newer evidence in place without cloning the unchanged session identity.
+    pub fn revalidate_in_place(
+        &mut self,
+        evidence: &IsolationEvidence,
+    ) -> Result<(), IsolationLoss> {
+        self.check_revalidation(evidence)?;
+        self.sample = evidence.sample;
+        Ok(())
+    }
+
     /// Revalidate strictly newer evidence against the same session, logon, worker and desktop.
     pub fn revalidate(
         &self,
         evidence: &IsolationEvidence,
     ) -> Result<VerifiedIsolation, IsolationLoss> {
-        let fresh = evidence.verify()?;
-        if fresh.sample <= self.sample {
-            return Err(IsolationLoss::StaleEvidence);
-        }
-        if fresh.session != self.session {
-            return Err(IsolationLoss::IdentityChanged);
-        }
-        if fresh.media != self.media
-            || fresh.input != self.input
-            || fresh.clipboard != self.clipboard
-            || fresh.device != self.device
-        {
-            return Err(IsolationLoss::RouteChanged);
-        }
+        self.check_revalidation(evidence)?;
+        let mut fresh = self.clone();
+        fresh.sample = evidence.sample;
         Ok(fresh)
     }
 }
@@ -533,7 +572,10 @@ pub struct Attachment {
 }
 
 impl Attachment {
-    fn viewer_current(&self) -> bool {
+    /// Returns `true` when any live viewer grant permit attached to this member
+    /// is still current in the access journal (always `true` when no viewer
+    /// permit is attached, e.g. for controller attachments).
+    pub fn viewer_current(&self) -> bool {
         self.viewer.as_ref().is_none_or(|permit| permit.current())
     }
 }
@@ -1347,18 +1389,15 @@ impl Workstation {
 
     /// Rejected observations also retire their sequence numbers. Otherwise a
     /// delayed good sample from before a route loss could resume the station.
-    fn check_sample(
-        &mut self,
-        evidence: &IsolationEvidence,
-    ) -> Result<VerifiedIsolation, IsolationLoss> {
+    fn check_sample(&mut self, evidence: &IsolationEvidence) -> Result<(), IsolationLoss> {
         if evidence.sample <= self.last_sample {
             return Err(IsolationLoss::StaleEvidence);
         }
         self.last_sample = evidence.sample;
         self.isolation
-            .as_ref()
+            .as_mut()
             .ok_or(IsolationLoss::IncompleteSession)?
-            .revalidate(evidence)
+            .revalidate_in_place(evidence)
     }
 
     /// Check a provider observation before continuing delivery. An unreadable
@@ -1375,10 +1414,7 @@ impl Workstation {
             .ok_or(IsolationLoss::IncompleteSession)
             .and_then(|sample| self.check_sample(sample));
         match result {
-            Ok(fresh) => {
-                self.isolation = Some(fresh);
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(reason) => Err((reason, self.isolation_lost())),
         }
     }
@@ -1391,12 +1427,11 @@ impl Workstation {
         if self.locked && self.lock_policy == LockPolicy::DisconnectOnLock {
             return Err(Refusal::NotPermitted);
         }
-        let Ok(fresh) = self.check_sample(evidence) else {
+        if self.check_sample(evidence).is_err() {
             let mut effects = Effects::default();
             self.block(&mut effects);
             return Err(Refusal::IsolationLost);
-        };
-        self.isolation = Some(fresh);
+        }
         self.phase = Phase::Active;
         Ok(())
     }
@@ -1422,10 +1457,9 @@ impl Workstation {
             return Err(Refusal::NotPermitted);
         }
         // A different account, session, logon, worker or desktop must not inherit grants.
-        let Ok(fresh) = self.check_sample(evidence) else {
+        if self.check_sample(evidence).is_err() {
             return Err(Refusal::IsolationLost);
-        };
-        self.isolation = Some(fresh);
+        }
         self.generation += 1;
         self.phase = Phase::Active;
         Ok(())
@@ -1446,7 +1480,7 @@ impl Workstation {
             };
         }
         self.locked = true;
-        let Ok(fresh) = self.check_sample(evidence) else {
+        if self.check_sample(evidence).is_err() {
             let effects = if matches!(self.phase, Phase::Active | Phase::Detached) {
                 let mut effects = Effects::default();
                 self.block(&mut effects);
@@ -1458,8 +1492,7 @@ impl Workstation {
                 outcome: LockOutcome::Blocked,
                 effects,
             };
-        };
-        self.isolation = Some(fresh);
+        }
         match self.phase {
             Phase::Active => match self.lock_policy {
                 LockPolicy::DisconnectOnLock => {
@@ -3115,5 +3148,102 @@ mod tests {
         assert!(ws.validate_attachment(&owner).is_ok());
         assert_eq!(ws.owner(), Some("owner"));
         assert_eq!(ws.presentation_target(), PresentationTarget::Desktop);
+    }
+
+    #[test]
+    fn attachment_viewer_current_immediately_reflects_grant_edit_and_revocation() {
+        let dir = std::env::temp_dir().join(format!("rl-ws-viewer-current-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = access::AccessStore::new(&dir);
+        let id = butterpollo_crypto::crypto::Identity::generate().unwrap();
+        let viewer_client = crate::state::Client {
+            name: "Viewer".into(),
+            cert: id.certificate,
+            uuid: "viewer-device".into(),
+            perm: crate::native::VIEW,
+            enabled: true,
+            extra: BTreeMap::new(),
+        };
+        let clients = [viewer_client.clone()];
+        let snap = store.snapshot(&clients).unwrap();
+        let entry_id = snap.devices[0].id.clone();
+        let snap = store
+            .update(
+                &clients,
+                access::Update::Grant {
+                    expected_revision: snap.revision,
+                    id: entry_id.clone(),
+                    grant: access::Grant::view_only(),
+                },
+            )
+            .unwrap();
+        let permit = store
+            .viewer_evidence(&clients, &viewer_client, AccessPath::Lan)
+            .unwrap()
+            .into_permit();
+
+        let mut ws = started(LockPolicy::DisconnectOnLock);
+        let scope = presentation();
+        ws.grant("owner", control_grant());
+        let owner = ws
+            .admit("owner", Role::Control, AccessPath::Lan, scope)
+            .unwrap();
+        assert!(owner.viewer_current());
+
+        ws.grant("viewer-device", viewer_grant());
+        let viewer = ws
+            .admit_member(
+                "viewer-device",
+                Role::Viewer,
+                AccessPath::Lan,
+                scope,
+                Some(permit),
+            )
+            .unwrap();
+        assert!(viewer.viewer_current());
+
+        // Even a same-value grant edit rotates the grant ID and immediately invalidates the live permit.
+        let snap = store
+            .update(
+                &clients,
+                access::Update::Grant {
+                    expected_revision: snap.revision,
+                    id: entry_id.clone(),
+                    grant: access::Grant::view_only(),
+                },
+            )
+            .unwrap();
+        assert!(!viewer.viewer_current());
+
+        // Re-admit with fresh permit, then revoke the viewer grant completely.
+        ws.revoke("viewer-device");
+        ws.grant("viewer-device", viewer_grant());
+        let fresh_permit = store
+            .viewer_evidence(&clients, &viewer_client, AccessPath::Lan)
+            .unwrap()
+            .into_permit();
+        let viewer2 = ws
+            .admit_member(
+                "viewer-device",
+                Role::Viewer,
+                AccessPath::Lan,
+                scope,
+                Some(fresh_permit),
+            )
+            .unwrap();
+        assert!(viewer2.viewer_current());
+        let _ = store
+            .update(
+                &clients,
+                access::Update::Grant {
+                    expected_revision: snap.revision,
+                    id: entry_id,
+                    grant: access::Grant::default(),
+                },
+            )
+            .unwrap();
+        assert!(!viewer2.viewer_current());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

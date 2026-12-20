@@ -172,8 +172,12 @@ impl HostSpake2Pairing {
         client_spake_a: &[u8],
     ) -> Result<(Vec<u8>, [u8; CONFIRM_LEN])> {
         self.require(Phase::AwaitingChallenge)?;
-        let (pake, spake_b) = start_checked(false, &self.pin, &self.client_fp, &self.host_fp)?;
+        let started = start_checked(false, &self.pin, &self.client_fp, &self.host_fp);
         self.pin.zeroize();
+        let Ok((pake, spake_b)) = started else {
+            self.phase = Phase::Complete;
+            bail!("malformed host SPAKE2 state");
+        };
         let res = pake.finish_with_session_secret(client_spake_a);
         let Ok((confirms, secret)) = res else {
             self.phase = Phase::Complete;
@@ -197,10 +201,11 @@ impl HostSpake2Pairing {
     ) -> Result<Zeroizing<[u8; 32]>> {
         self.require(Phase::AwaitingProof)?;
         self.phase = Phase::Complete;
-        let expected = self
-            .expected_client_confirm
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("missing expected client confirmation"))?;
+        let expected = Zeroizing::new(
+            self.expected_client_confirm
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("missing expected client confirmation"))?,
+        );
         let secret = self.session_secret.take();
         if !verify_confirmation(&expected, client_confirm) {
             bail!("client SPAKE2 confirmation failed");

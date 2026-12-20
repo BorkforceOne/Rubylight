@@ -1376,8 +1376,12 @@
       "audio_night_mode": "夜間模式",
       "audio_headphone_surround": "耳機環繞音效",
       "encoder_focus": "編碼器焦點",
-      "sleep_after_idle_minutes": "閒置時睡眠"
-    }
+      "sleep_after_idle_minutes": "閒置時睡眠",
+      "privacy_curtain": "隱私遮罩",
+      "save_clip": "儲存剪輯"
+    },
+    "curtain_blank": "黑畫面",
+    "curtain_poster": "海報"
   },
   "support": {
     "bundle_desc": "支援套件包含用於疑難排解的主機記錄和診斷資訊，其中的位址、使用者與裝置名稱以及遊戲名稱已替換為標記。",

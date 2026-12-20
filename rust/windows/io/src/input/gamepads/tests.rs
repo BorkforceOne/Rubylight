@@ -597,6 +597,8 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
             generation: 1,
             outcome: attach::AttachOutcome::Deck(Ok(deck)),
         });
+    pads.attach_pending
+        .store(true, std::sync::atomic::Ordering::Release);
     pads.finish_attaches().unwrap();
 
     assert!(!pads.active.contains_key(&0));

@@ -26,6 +26,11 @@ pub(super) const LEAVE_AFTER_CRASH: Duration = Duration::from_secs(12);
 /// How many virtual displays hold the baseline now. Never held while the
 /// journal lock is taken, so a restore may read it under that lock.
 static USERS: Mutex<usize> = Mutex::new(0);
+/// Serializes concurrent `DpiBaseline::acquire()` calls so a second virtual
+/// display cannot hotplug before the first finishes recording pre-hotplug DPI
+/// scales. Never acquired by `Drop`, `restore()`, or under the journal lock
+/// (lock order: `RECORD_GATE` -> `USERS`, `RECORD_GATE` -> journal lock -> `USERS`).
+static RECORD_GATE: Mutex<()> = Mutex::new(());
 /// One restore at a time; a new virtual display never waits for one.
 static RESTORE: Mutex<()> = Mutex::new(());
 /// Active background `dpi-restore` thread handle so clean shutdown, recovery
@@ -129,6 +134,7 @@ impl DpiBaseline {
     }
 
     pub fn acquire() -> Self {
+        let _gate = crate::lock_unpoisoned(&RECORD_GATE);
         let (first, generation) = {
             let mut users = crate::lock_unpoisoned(&USERS);
             *users += 1;
@@ -239,20 +245,29 @@ pub fn join_pending_restore() {
 }
 
 fn spawn_restore(generation: u64) {
-    join_pending_restore();
+    let mut slot = crate::lock_unpoisoned(&RESTORE_THREAD);
+    let previous = std::sync::Arc::new(std::sync::Mutex::new(slot.take()));
+    let worker_previous = std::sync::Arc::clone(&previous);
+    // Move any in-flight `dpi-restore` handle into the replacement worker so
+    // callers dropping `DpiBaseline` / `WakeWatchOff` never block synchronously
+    // on Win32 CCD queries or the journal lock, while `join_pending_restore()`
+    // still transitively waits for the entire chain at shutdown/reset.
     match std::thread::Builder::new()
         .name("dpi-restore".into())
-        .spawn(move || restore_logged(generation))
-    {
-        Ok(handle) => {
-            let previous = crate::lock_unpoisoned(&RESTORE_THREAD).replace(handle);
-            if let Some(previous) = previous
-                && let Err(panic) = previous.join()
+        .spawn(move || {
+            let prev = crate::lock_unpoisoned(&worker_previous).take();
+            if let Some(prev) = prev
+                && let Err(panic) = prev.join()
             {
                 tracing::warn!(?panic, "superseded dpi-restore thread panicked during join");
             }
+            restore_logged(generation);
+        }) {
+        Ok(handle) => {
+            *slot = Some(handle);
         }
         Err(error) => {
+            *slot = crate::lock_unpoisoned(&previous).take();
             tracing::warn!(error = %error, "could not start putting the physical displays' Windows scale back");
         }
     }

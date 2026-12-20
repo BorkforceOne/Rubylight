@@ -1377,8 +1377,12 @@
       "audio_night_mode": "Night mode",
       "audio_headphone_surround": "Headphone surround",
       "encoder_focus": "Encoder focus",
-      "sleep_after_idle_minutes": "Sleep when idle"
-    }
+      "sleep_after_idle_minutes": "Sleep when idle",
+      "privacy_curtain": "Privacy curtain",
+      "save_clip": "Save clip"
+    },
+    "curtain_blank": "Blank",
+    "curtain_poster": "Poster"
   },
   "support": {
     "bundle_desc": "The support bundle includes host logs and diagnostics for troubleshooting, with addresses, user and device names and game titles replaced by marks.",

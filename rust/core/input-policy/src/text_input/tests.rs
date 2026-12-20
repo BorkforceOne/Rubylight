@@ -76,6 +76,38 @@ fn fields_are_classified_from_uia() {
         }),
         Some(InputType::Text)
     );
+    // An editable `<input role="combobox">` (Chromium/Edge exposes COMBO_BOX with
+    // TextPattern and no ValuePattern, so `read_only` is `None`, #308).
+    assert_eq!(
+        kind(&FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            aria_role: "combobox".into(),
+            read_only: None,
+            text_pattern: true,
+            ..edit("Search")
+        }),
+        Some(InputType::Search)
+    );
+    assert_eq!(
+        kind(&FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            aria_role: "combobox".into(),
+            read_only: None,
+            text_pattern: true,
+            ..edit("Filter")
+        }),
+        Some(InputType::Text)
+    );
+    // A Win32 editable combo box with ValuePattern (`read_only == Some(false)`) and no TextPattern.
+    assert_eq!(
+        kind(&FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            read_only: Some(false),
+            text_pattern: false,
+            ..edit("Address")
+        }),
+        Some(InputType::Text)
+    );
 }
 
 #[test]
@@ -104,6 +136,30 @@ fn elements_that_take_no_text_are_none() {
             control_type: control_type::DOCUMENT,
             read_only: None,
             ..edit("Page")
+        },
+        // Read-only combo box stays rejected even when it exposes TextPattern (#308).
+        FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            aria_role: "combobox".into(),
+            read_only: Some(true),
+            text_pattern: true,
+            ..edit("Search")
+        },
+        // Pure `<select>` dropdown (no ValuePattern and no TextPattern) stays rejected (#308).
+        FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            aria_role: "combobox".into(),
+            read_only: None,
+            text_pattern: false,
+            ..edit("Country")
+        },
+        // Disabled editable combobox stays rejected.
+        FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            enabled: false,
+            read_only: None,
+            text_pattern: true,
+            ..edit("Search")
         },
         FocusedElement {
             control_type: 50008,

@@ -455,8 +455,11 @@ fn inspect_interface_devnode(
             continue;
         }
         let max_units = (size as usize - path_offset) / 2;
-        // SAFETY: `DevicePath` extends to the end of `buf` (`max_units` UTF-16 code units).
-        let units = unsafe { std::slice::from_raw_parts((*detail).DevicePath.as_ptr(), max_units) };
+        // SAFETY: `buf` is 8-byte aligned and `DevicePath` extends from `path_offset` to `size`.
+        let units = unsafe {
+            let path_ptr = buf.as_ptr().cast::<u8>().add(path_offset).cast::<u16>();
+            std::slice::from_raw_parts(path_ptr, max_units)
+        };
         let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
         let path = String::from_utf16_lossy(&units[..len]);
         if !path_matches_vid_pid(&path, vendor_id, product_id) {
@@ -1409,10 +1412,40 @@ impl VhfTouchpadSlot {
         if should_skip_touchpad_open_retry(inner.failed_at, &mut inner.lost_at, now) {
             return Availability::NoDriver;
         }
+        match classify_parent_devnode(recovery::inspect()) {
+            ParentCheck::Proceed => {}
+            ParentCheck::RestartRequired => {
+                tracing::warn!(
+                    "VHF Precision Touchpad skipped because Root\\RubylightVirtualGamepad requires a Windows restart"
+                );
+                inner.failed_at = Some(now);
+                self.ready.store(false, Ordering::Release);
+                return Availability::NoDriver;
+            }
+            ParentCheck::RecoverableFailure(code) => {
+                tracing::warn!(
+                    code,
+                    "VHF Precision Touchpad skipped while Root\\RubylightVirtualGamepad recovers"
+                );
+                inner.failed_at = Some(now);
+                self.ready.store(false, Ordering::Release);
+                drop(inner);
+                let _ = recovery::request();
+                return Availability::NoDriver;
+            }
+            ParentCheck::Unavailable => {
+                inner.failed_at = Some(now);
+                self.ready.store(false, Ordering::Release);
+                return Availability::NoDriver;
+            }
+        }
         match open_verified_handle(feature_mask::VIRTUAL_TOUCHPAD) {
             Ok(handle) => {
                 let req = VhidOpenTouchpadRequest::new(width_mm, height_mm).to_bytes();
                 if let Err(err) = ioctl(handle.0, IOCTL_VHID_OPEN_TOUCHPAD, &req, 0) {
+                    if is_handle_lost(&err) {
+                        invalidate_probe_cache();
+                    }
                     let msg = format!("VHF Precision Touchpad open failed: {err}");
                     tracing::warn!("{msg}");
                     inner.failed_at = Some(now);
@@ -1476,9 +1509,6 @@ impl VhfTouchpadSlot {
         let submit_bytes = req.to_bytes();
         if let Err(err) = ioctl(raw_handle, IOCTL_VHID_SUBMIT_TOUCHPAD, &submit_bytes, 0) {
             let lost = is_handle_lost(&err);
-            if lost {
-                invalidate_probe_cache();
-            }
             tracing::warn!(%err, lost, "VHF Precision Touchpad submit failed");
             inner.handle = None;
             inner.confirmed_active = false;
@@ -1492,6 +1522,11 @@ impl VhfTouchpadSlot {
                 inner.lost_at = None;
             }
             self.ready.store(false, Ordering::Release);
+            drop(inner);
+            if lost {
+                invalidate_probe_cache();
+                maybe_recover_failed_parent(false);
+            }
             return None;
         }
         if inner.confirmed_active {

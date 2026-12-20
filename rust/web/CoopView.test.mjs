@@ -676,7 +676,7 @@ test('Home polls the co-op sessions alone, not every app’s co-op status', asyn
   // Home's cards read the sessions-only reply as they read the full status.
   assert.deepEqual(home.homeSessions(reply).map((session) => session.id), [running.id]);
   const overview = readFileSync(new URL('./src/pages/Overview.svelte', import.meta.url), 'utf8');
-  assert.match(overview, /coop = await api\.coop\.sessions\(\);/);
+  assert.match(overview, /await api\.coop\.sessions\(\);[\s\S]*?coop = /);
   assert.doesNotMatch(overview, /api\.coop\.status\(\)/);
   assert.match(overview, /poll\(refreshCoop, 3000\)/);
 });

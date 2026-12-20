@@ -70,11 +70,10 @@ pub enum Outcome {
     Released,
 }
 
-/// True whenever `Event::Pen` keeps native `PT_PEN` hover or contact state active.
-/// Contact is strictly `PEN_BUTTON_TIP`; hover-in-range also activates the native
-/// synthetic pointer device and must be cleared on Tablet grant withdrawal.
+/// True whenever `Event::Pen` keeps native `PT_PEN` hover, tip, barrel, or
+/// eraser state active so Tablet grant withdrawal clears every held pen button.
 fn pen_is_active(buttons: u8, flags: u8) -> bool {
-    (buttons & PEN_BUTTON_TIP) != 0 || (flags & PEN_FLAG_IN_RANGE) != 0
+    buttons != 0 || (flags & PEN_FLAG_IN_RANGE) != 0
 }
 
 struct Binding {
@@ -963,5 +962,11 @@ mod tests {
             assert_eq!(rig.state.lock().unwrap().pen_releases, 0);
             assert_eq!(rig.state.lock().unwrap().closes, 0);
         }
+
+        // 4. Barrel and eraser buttons held without tip or in-range flag remain active
+        // so Tablet withdrawal still issues release_pen.
+        assert!(pen_is_active(PEN_BUTTON_BARREL, 0));
+        assert!(pen_is_active(PEN_BUTTON_ERASER, 0));
+        assert!(!pen_is_active(0, 0));
     }
 }

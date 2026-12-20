@@ -27,7 +27,6 @@
   import { gameOverrides } from './game-overrides';
   import DeviceOverrides from './DeviceOverrides.svelte';
   import PlayTogether from './PlayTogether.svelte';
-  import NeuralRendering from './NeuralRendering.svelte';
   import DisclosureMeta from '../settings/DisclosureMeta.svelte';
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
@@ -614,10 +613,6 @@
             {#snippet facts()}{@render foldMeta(customized.rtx, rtxProblems)}{/snippet}
             <RtxSettings {draft} offered={session.metadata.nvidia_enhancements} />
           </Panel>
-        {/if}
-
-        {#if draft.saved.uuid}
-          <NeuralRendering uuid={draft.saved.uuid} />
         {/if}
       </div>
     </section>

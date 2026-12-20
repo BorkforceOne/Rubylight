@@ -148,10 +148,11 @@ impl Congestion {
     }
 
     fn loss_rate(&mut self, now_us: u64, dt: f64, before: u64, rtt_us: u64) {
+        let max_bps = self.max_bps as f64;
         let Some(loss) = self.loss() else {
-            if self.losses_packets_sum > 0 && self.losses_lost_sum == 0 {
-                self.loss_bps = (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt))
-                    .min(self.max_bps as f64);
+            if self.losses_packets_sum > 0 && self.losses_lost_sum == 0 && self.loss_bps < max_bps {
+                self.loss_bps =
+                    (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt)).min(max_bps);
             }
             return;
         };
@@ -172,9 +173,8 @@ impl Congestion {
                 self.counters.loss_cuts += 1;
                 self.note(ChangeKind::Loss, before, self.target_bps(), 0, loss);
             }
-        } else if loss < self.loss_recovery_threshold() {
-            self.loss_bps =
-                (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt)).min(self.max_bps as f64);
+        } else if loss < self.loss_recovery_threshold() && self.loss_bps < max_bps {
+            self.loss_bps = (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt)).min(max_bps);
         }
     }
 

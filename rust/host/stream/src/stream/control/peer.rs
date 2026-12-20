@@ -113,7 +113,7 @@ impl ControlPeer {
         let _ = h;
         Self {
             #[cfg(any(test, feature = "test-support"))]
-            _fixture_input: h.reconnect_fixture.as_ref().map(|f| f.input()),
+            _fixture_input: h.reconnect_fixture().map(|f| f.input()),
             id: launch.id.clone(),
             injector: None,
             injector_tried: false,

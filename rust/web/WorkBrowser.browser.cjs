@@ -6,7 +6,7 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { before, after, test } = require('node:test');
-const { warmUp } = require('./browser-warmup.cjs');
+const { startViteServer, warmUp } = require('./browser-warmup.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const VALID_AUTH_CODE = 'w'.repeat(64);
@@ -17,16 +17,7 @@ const PRODUCTION_WORK_CSP =
 let server, browser, base;
 
 before(async () => {
-  const { createServer } = await import('vite');
-  const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  server = await createServer({
-    root: __dirname,
-    configFile: false,
-    plugins: [svelte()],
-    server: { host: '127.0.0.1', port: 0, hmr: false },
-  });
-  await server.listen();
-  base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({
     headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
@@ -1135,4 +1126,113 @@ test('Wave 19B-Fix2 H4, M4, M6: ICE disconnect/recovery focus consistency, real 
   assert.match(bodyText, /Requested — disconnected locally \(awaiting host confirmation\)/);
   assert.equal(/Workstation session ended/i.test(bodyText), false, 'M6: must never claim Workstation session ended without explicit host ack');
   assert.equal(/Session closed/i.test(bodyText), false, 'M6: must never show Session closed badge without explicit host ack');
+});
+
+test('F3-1: Emergency takeover preempts in-flight pause_agent, releases held Ctrl/Alt modifiers immediately before POST, deduplicates, and ignores stale pause response', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await setupWorkMock(page);
+  let resolvePausePost = null;
+  let resolveTakeoverPost = null;
+  const postedActions = [];
+  let currentAgent = {
+    active: true,
+    paused: false,
+    awaiting_approval: false,
+    killed: false,
+    hotkey: 'Ctrl+Alt+Del',
+    recent_actions: [{ timestamp_ms: Date.now(), tool: 'mouse_click', summary: 'Clicked Build', outcome: 'ok' }],
+  };
+
+  await page.route('**/api/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/api/csrf-token') {
+      return route.fulfill({ status: 200, json: { csrf_token: 'csrf-work-takeover' } });
+    }
+    if (url.pathname === '/api/workstations') {
+      if (req.method() === 'GET') {
+        return route.fulfill({ status: 200, json: { agent: currentAgent } });
+      }
+      const body = req.postDataJSON();
+      postedActions.push(body.action);
+      if (body.action === 'pause_agent') {
+        await new Promise((resolve) => {
+          resolvePausePost = resolve;
+        });
+        // Stale pause response arrives AFTER takeover already killed the agent (or aborted by takeover)!
+        return route
+          .fulfill({
+            status: 200,
+            json: { agent: { ...currentAgent, active: false, paused: true, killed: false } },
+          })
+          .catch(() => {});
+      }
+      if (body.action === 'takeover_agent') {
+        await new Promise((resolve) => {
+          resolveTakeoverPost = resolve;
+        });
+        currentAgent = { ...currentAgent, active: false, paused: false, killed: true };
+        return route.fulfill({ status: 200, json: { agent: currentAgent } }).catch(() => {});
+      }
+    }
+    return route.continue();
+  });
+
+  await page.goto(`${base}/work/`);
+  await page.getByLabel('Workstation authorization code').fill(VALID_AUTH_CODE);
+  await page.getByRole('button', { name: 'Authorize and attach' }).click();
+
+  const agentHud = page.locator('.agent-hud');
+  await agentHud.getByText(/AI AGENT ACTIVE/).waitFor();
+
+  // Start a hanging pause_agent POST (leaves agentBusy = true).
+  await agentHud.getByRole('button', { name: 'Pause' }).click();
+  for (let i = 0; i < 200 && !resolvePausePost; i += 1) await page.waitForTimeout(10);
+  assert.ok(resolvePausePost, 'pause_agent POST should be in flight');
+
+  // Focus workstation surface and hold ControlLeft + AltLeft modifiers.
+  await page.locator('.video-surface').click();
+  await page.keyboard.down('ControlLeft');
+  await page.keyboard.down('AltLeft');
+  await page.waitForFunction(() => window.__workMock.inputSent.filter((m) => m.type === 'key' && m.down === true).length >= 2);
+  await page.evaluate(() => {
+    window.__workMock.controlSent = [];
+    window.__workMock.inputSent = [];
+  });
+
+  // Trigger configured takeover alias shortcut (Ctrl+Alt+Del -> Delete) WHILE pause_agent is still in flight!
+  await page.keyboard.down('Delete');
+  await page.keyboard.up('Delete');
+  // Rapid duplicate press while takeover is in flight must deduplicate.
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  await page.keyboard.up('AltLeft');
+  await page.keyboard.up('ControlLeft');
+
+  for (let i = 0; i < 200 && !resolveTakeoverPost; i += 1) await page.waitForTimeout(10);
+  assert.ok(resolveTakeoverPost, 'takeover_agent POST must preempt in-flight pause_agent');
+
+  // BEFORE takeover POST even resolves, held Ctrl/Alt modifiers MUST already be released synchronously!
+  const releasedBeforeReply = await page.evaluate(() => ({
+    keyUps: window.__workMock.inputSent.filter((m) => m.type === 'key' && m.down === false),
+    hasReleaseControl: window.__workMock.controlSent.some((m) => m.type === 'release-input'),
+  }));
+  assert.ok(releasedBeforeReply.keyUps.length >= 2, 'Ctrl/Alt key-ups must be emitted immediately before POST completes');
+  assert.equal(releasedBeforeReply.hasReleaseControl, true, 'release-input must be emitted immediately before POST completes');
+  assert.deepEqual(postedActions, ['pause_agent', 'takeover_agent'], 'takeover must preempt pause and deduplicate second press');
+
+  // Complete takeover first, then resolve stale pause_agent late: state MUST remain AI AGENT STOPPED!
+  resolveTakeoverPost();
+  await agentHud.getByText(/AI AGENT STOPPED/).waitFor();
+  resolvePausePost();
+  await page.waitForTimeout(80);
+  await agentHud.getByText(/AI AGENT STOPPED/).waitFor();
 });
