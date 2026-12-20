@@ -433,12 +433,12 @@ class ReleaseMeasurements(unittest.TestCase):
         except ModuleNotFoundError:
             self.skipTest('requires requests')
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
+            root = pathlib.Path(directory).resolve()
             case = root / 'e2e-hevc'
             log = case / 'config/logs/butterpollo.log'
             reports = root / 'reports'
             (reports / 'WATCHDOG').mkdir(parents=True)
-            argv = ['e2e.py', '--package', directory, '--work', directory, '--client', 'client.exe',
+            argv = ['e2e.py', '--package', str(root), '--work', str(root), '--client', 'client.exe',
                     '--mode', '1920x1080x60', '--codec', 'hevc']
             deny_log = False
             real_open = pathlib.Path.open
@@ -450,7 +450,7 @@ class ReleaseMeasurements(unittest.TestCase):
                 return {}, dict(display_name='test', refresh_hz=60), dict(id='test', warning=None)
 
             def guarded_open(path_self, *args, **kwargs):
-                if deny_log and path_self == log:
+                if deny_log and path_self.resolve() == log:
                     raise PermissionError(13, 'permission denied reading host log', str(path_self))
                 return real_open(path_self, *args, **kwargs)
 
@@ -497,12 +497,12 @@ class ReleaseMeasurements(unittest.TestCase):
             f"sys.path.insert(0, {release_dir!r})\n"
             "from gpu_hang import Guard\n"
             "mode, directory = sys.argv[1], sys.argv[2]\n"
-            "root = pathlib.Path(directory)\n"
+            "root = pathlib.Path(directory).resolve()\n"
             "case = root / 'e2e-hevc'\n"
             "log = case / 'config/logs/butterpollo.log'\n"
             "reports = root / 'reports'\n"
             "(reports / 'WATCHDOG').mkdir(parents=True, exist_ok=True)\n"
-            "argv = ['e2e.py', '--package', directory, '--work', directory, '--client', 'client.exe',\n"
+            "argv = ['e2e.py', '--package', str(root), '--work', str(root), '--client', 'client.exe',\n"
             "        '--mode', '1920x1080x60', '--codec', 'hevc']\n"
             "deny_log = [False]\n"
             "real_open = pathlib.Path.open\n"
@@ -512,7 +512,7 @@ class ReleaseMeasurements(unittest.TestCase):
             "    log.write_text('encoder capability probe completed\\n')\n"
             "    return {}, dict(display_name='test', refresh_hz=60), dict(id='test', warning=None)\n"
             "def guarded_open(path_self, *a, **kw):\n"
-            "    if deny_log[0] and path_self == log:\n"
+            "    if deny_log[0] and path_self.resolve() == log:\n"
             "        raise PermissionError(13, 'denied', str(path_self))\n"
             "    return real_open(path_self, *a, **kw)\n"
             "def spawn(command, **kw):\n"

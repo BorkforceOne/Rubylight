@@ -181,12 +181,12 @@ class SoakMeasurements(unittest.TestCase):
     def test_unreadable_host_log_does_not_suppress_watchdog_hang_exit_3(self):
         from gpu_hang import Guard
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
+            root = pathlib.Path(directory).resolve()
             for name in ('butterpollo.exe', 'client.exe', 'gpu_load.exe', 'audio_probe.exe', 'motion_probe.exe'):
                 (root / name).touch()
             reports = root / 'reports'
             (reports / 'WATCHDOG').mkdir(parents=True)
-            argv = ['soak.py', '--package', directory, '--client', str(root / 'client.exe'),
+            argv = ['soak.py', '--package', str(root), '--client', str(root / 'client.exe'),
                     '--gpu-load', str(root / 'gpu_load.exe'), '--work', str(root / 'work')]
             display = dict(display_name='test', width=1920, height=1080, refresh_hz=60, hdr=False)
             log = None
@@ -195,13 +195,13 @@ class SoakMeasurements(unittest.TestCase):
 
             def prepare(args, run, port):
                 nonlocal log
-                log = run / 'config/logs/butterpollo.log'
+                log = (run / 'config/logs/butterpollo.log').resolve()
                 log.parent.mkdir(parents=True)
                 (run / 'config/sunshine.conf').write_text('capture=wgc')
                 return {}, display, dict(id='test', warning=None)
 
             def guarded_open(path_self, *args, **kwargs):
-                if block_log_open and log is not None and path_self == log:
+                if block_log_open and log is not None and path_self.resolve() == log:
                     raise PermissionError(13, 'host log locked', str(path_self))
                 return real_open(path_self, *args, **kwargs)
 

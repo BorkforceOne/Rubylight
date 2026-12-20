@@ -276,12 +276,12 @@ class E2eHangExit(unittest.TestCase):
             self.skipTest('requires requests')
         for broken_output in (False, True):
             with self.subTest(broken_output=broken_output), tempfile.TemporaryDirectory() as directory:
-                root = pathlib.Path(directory)
+                root = pathlib.Path(directory).resolve()
                 case = root / 'e2e-hevc'
                 log = case / 'config/logs/butterpollo.log'
                 reports = root / 'reports'
                 (reports / 'WATCHDOG').mkdir(parents=True)
-                argv = ['e2e.py', '--package', directory, '--work', directory, '--client', 'client.exe',
+                argv = ['e2e.py', '--package', str(root), '--work', str(root), '--client', 'client.exe',
                         '--mode', '1920x1080x60', '--codec', 'hevc']
                 lock_log = False
                 real_open = pathlib.Path.open
@@ -295,7 +295,7 @@ class E2eHangExit(unittest.TestCase):
                     return {}, dict(display_name='test', refresh_hz=60), dict(id='test', warning=None)
 
                 def guarded_open(path_self, *args, **kwargs):
-                    if lock_log and path_self == log:
+                    if lock_log and path_self.resolve() == log:
                         raise PermissionError(13, 'host log locked', str(path_self))
                     return real_open(path_self, *args, **kwargs)
 
