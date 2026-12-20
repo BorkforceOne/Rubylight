@@ -1480,7 +1480,11 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(
-            resolve_candidates(IpcTargetMode::Nightjar, Some(exact.clone()), Some(&manifest)),
+            resolve_candidates(
+                IpcTargetMode::Nightjar,
+                Some(exact.clone()),
+                Some(&manifest)
+            ),
             vec![exact]
         );
 
@@ -1496,12 +1500,8 @@ mod tests {
             endpoint: "/tmp/iso-client.sock ".to_owned(),
         };
         assert!(
-            verify_bridge_info_against_manifest(
-                "/tmp/iso-client.sock",
-                Some(&bad_info),
-                &manifest
-            )
-            .is_err()
+            verify_bridge_info_against_manifest("/tmp/iso-client.sock", Some(&bad_info), &manifest)
+                .is_err()
         );
     }
 }
