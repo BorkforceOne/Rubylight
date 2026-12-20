@@ -25,7 +25,7 @@ with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, concurrent.futures, dataclasses, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -140,12 +140,143 @@ SERVICE_INPUTS = ('rust/service/', 'rust/core/src/update_recovery.rs', 'rust/cor
 RELEASE_SUITES = ('test_release.py', 'test_gpu_hang.py', 'test_timing_report.py', 'test_cadence_matrix.py',
                   'test_user_idle.py', 'test_e2e_result.py')
 RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml') + SERVICE_INPUTS
+# Edits to shared plumbing run the full unittest suite even in --local mode.
+TOOLS_SHARED_PLUMBING = frozenset({
+    'dev.py', 'dev_cargo.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
+    'release_prep.py', 'requirements-test.txt',
+})
+RELEASE_SHARED_PLUMBING = frozenset({
+    'e2e.py', 'e2e_host.py', 'service_inputs.py', 'requirements-test.txt',
+})
 
 
 def release_suites(root=ROOT):
     """Discover all test_*.py suites in rust/release/ (falling back to RELEASE_SUITES)."""
     found = tuple(sorted(p.name for p in (root / 'rust/release').glob('test_*.py')))
     return found or RELEASE_SUITES
+
+
+def tool_suites(root=ROOT):
+    """Discover all test_*.py suites in tools/."""
+    return tuple(sorted(p.name for p in (root / 'tools').glob('test_*.py')))
+
+
+def _python_reverse_imports(directory):
+    """Map sibling filename -> set of *.py filenames in directory that reference it.
+
+    Scans AST imports (including level-1 relative imports) across all *.py files, and
+    quoted sibling filename references in test_*.py files so non-AST couplings (such as
+    `soak.ps1` or `runpy.run_path('e2e.py')`) are captured. Returns None on parse/read
+    failure so callers fail closed to the full suite.
+    """
+    base = pathlib.Path(directory)
+    try:
+        siblings = {p.name for p in base.iterdir() if p.is_file()}
+    except OSError:
+        return None
+    py_files = sorted(p for p in base.glob('*.py') if p.is_file())
+    tests = {p.name for p in py_files if p.name.startswith('test_')}
+    local_mods = {p.stem for p in py_files if not p.name.startswith('test_')}
+    sib_re = (
+        re.compile(r'(?<![A-Za-z0-9_.-])('
+                   + '|'.join(re.escape(n) for n in sorted(siblings, key=len, reverse=True))
+                   + r')(?![A-Za-z0-9_.-])')
+        if siblings else None
+    )
+    reverse = {name: set() for name in siblings}
+    for path in py_files:
+        try:
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+        except (OSError, SyntaxError, ValueError):
+            return None
+        is_test = path.name in tests
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                targets = [alias.name.split('.')[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and node.module:
+                    targets = [node.module.split('.')[0]]
+                elif node.level == 1:
+                    targets = ([node.module.split('.')[0]] if node.module
+                               else [alias.name for alias in node.names])
+                else:
+                    continue
+            elif is_test and sib_re is not None and isinstance(node, ast.Constant) and isinstance(node.value, str):
+                for match in sib_re.finditer(node.value):
+                    ref = match.group(1)
+                    if ref != path.name:
+                        reverse[ref].add(path.name)
+                continue
+            else:
+                continue
+            for target in targets:
+                target_file = f'{target}.py'
+                if target in local_mods and target_file != path.name:
+                    reverse[target_file].add(path.name)
+    return reverse
+
+
+def select_python_tests(root, suite_dir, edited_paths, all_suites, shared_files=(), local=False):
+    """Return the unittest filenames to run for edited_paths under suite_dir.
+
+    Non-local runs, shared-plumbing edits (or reverse-edge escalations into them),
+    deleted/renamed files, parse errors, and unmapped files fall back to all_suites.
+    """
+    full = sorted(all_suites)
+    if not local or not edited_paths or not full:
+        return full
+    root_path = pathlib.Path(root)
+    suite_set = set(full)
+    shared_set = set(shared_files)
+    prefix = suite_dir.rstrip('/') + '/'
+    reverse = None
+    selected = set()
+    for raw in edited_paths:
+        path = posix(raw)
+        if not path.startswith(prefix):
+            return full
+        if not (root_path / path).is_file():
+            return full
+        rel = path[len(prefix):]
+        if rel in shared_set:
+            return full
+        if '/' in rel:
+            subdir = rel.split('/', 1)[0].replace('-', '_')
+            candidate = f'test_{subdir}.py'
+            if candidate in suite_set:
+                selected.add(candidate)
+                continue
+            return full
+        if rel.startswith('test_') and rel.endswith('.py'):
+            if rel in suite_set:
+                selected.add(rel)
+                continue
+            return full
+        if reverse is None:
+            reverse = _python_reverse_imports(root_path / suite_dir)
+            if reverse is None:
+                return full
+        hits = set()
+        stem = pathlib.PurePosixPath(rel).stem.replace('-', '_')
+        candidate = f'test_{stem}.py'
+        if candidate in suite_set:
+            hits.add(candidate)
+        seen_files = {rel}
+        stack = [rel]
+        while stack:
+            current = stack.pop()
+            for dep in reverse.get(current, ()):
+                if dep in shared_set:
+                    return full
+                if dep in suite_set:
+                    hits.add(dep)
+                elif dep not in seen_files:
+                    seen_files.add(dep)
+                    stack.append(dep)
+        if not hits:
+            return full
+        selected.update(hits)
+    return sorted(selected) if selected else full
 GRADLE_WIDE = ('client/build.gradle', 'client/settings.gradle', 'client/gradle.properties', 'client/gradle/',
                'client/app/build.gradle', 'client/app/proguard-rules.pro', 'client/app/src/main/res/',
                'client/app/src/main/AndroidManifest.xml')
@@ -355,7 +486,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     interop_in_host = 'tests/interop' in host
 
     host_dirs, client_dirs, wdk_drivers = set(), set(), set()
-    app_sources, notes, release = [], [], set()
+    app_sources, notes, release, release_paths, tools_paths = [], [], set(), [], []
+    release_full = False
     client_all = service = gradle_all = web = tools = client_scripts = decky = interop_hit = arch_hit = i18n = code_map_hit = False
     for path in paths:
         hit = False
@@ -413,14 +545,17 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             web = True
             hit = True
         if under(path, RELEASE_INPUTS):
-            if not release:
-                release.update(release_suites(root))
+            if path.startswith('rust/release/'):
+                release_paths.append(path)
+            else:
+                release_full = True
             hit = True
         if _is_i18n_input(path):
             i18n = True
             hit = True
         if path.startswith('tools/'):
             tools = True
+            tools_paths.append(path)
             if path == 'tools/code_map.py':
                 code_map_hit = True
             hit = True
@@ -434,6 +569,18 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             if not generated_docs.affected([path]):
                 notes.append(path)
 
+    if release_full:
+        release.update(release_suites(root))
+    elif release_paths:
+        release.update(select_python_tests(root, 'rust/release', release_paths, release_suites(root),
+                                           RELEASE_SHARED_PLUMBING, local=local))
+    tools_items = ['tools/test_*.py']
+    if tools and local:
+        all_tools = tool_suites(root)
+        narrowed = select_python_tests(root, 'tools', tools_paths, all_tools,
+                                       TOOLS_SHARED_PLUMBING, local=True)
+        if narrowed and narrowed != sorted(all_tools):
+            tools_items = narrowed
     checks = []
     local_tests = local and not fast
     if host_dirs:
@@ -487,7 +634,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         if release:
             checks.append(Check('release-py', 'python', skip='skipped in --fast'))
         if tools:
-            checks.append(Check('tools-py', 'tools', ['tools/test_*.py']))
+            checks.append(Check('tools-py', 'tools', tools_items))
         if client_scripts:
             checks.append(Check('client-scripts', 'client_scripts', ['client/scripts/test_*.py', 'client/scripts/*.test.mjs']))
         if decky:
@@ -524,7 +671,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
                 checks.append(Check('release-py-win', 'python', win_rel,
                                     skip='windows-only: ' + ', '.join(win_rel)))
     if tools:
-        checks.append(Check('tools-py', 'tools', ['tools/test_*.py']))
+        checks.append(Check('tools-py', 'tools', tools_items))
     if client_scripts:
         checks.append(Check('client-scripts', 'client_scripts', ['client/scripts/test_*.py', 'client/scripts/*.test.mjs']))
     if decky:
@@ -730,7 +877,7 @@ def use_incremental(args=None, env=None):
         return False
     if raw == '1':
         return True
-    return bool(getattr(args, 'incremental', False) or getattr(args, 'local', False))
+    return bool(getattr(args, 'incremental', False))
 
 
 def checkout_digest(root):
@@ -906,17 +1053,25 @@ def _strip_target_dir_env(env):
 
 
 def _ensure_sccache_server(wrapper, env):
-    """Best-effort start of the sccache server detached from our Windows job object so
-    exiting this dev check never kills a shared sccache server used by concurrent builds."""
+    """Best-effort start of the sccache server detached from our process group / Windows job
+    object so exiting this dev check never kills a shared sccache server used by concurrent builds."""
+    server_env = dict(env)
+    server_env.setdefault('SCCACHE_IDLE_TIMEOUT', '3600')
     if os.name != 'nt':
+        if sys.platform.startswith('linux'):
+            server_env.setdefault('SCCACHE_CACHE_SIZE', '40G')
+        try:
+            subprocess.run([wrapper, '--start-server'], env=server_env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           start_new_session=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
         return
     flags = (
         getattr(subprocess, 'CREATE_BREAKAWAY_FROM_JOB', 0)
         | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         | getattr(subprocess, 'NORMAL_PRIORITY_CLASS', build_lock.NORMAL_PRIORITY_CLASS)
     )
-    server_env = dict(env)
-    server_env.setdefault('SCCACHE_IDLE_TIMEOUT', '3600')
     try:
         subprocess.run([wrapper, '--start-server'], env=server_env, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -925,10 +1080,17 @@ def _ensure_sccache_server(wrapper, env):
         pass
 
 
+def _is_sccache_wrapper(value):
+    return bool(value) and pathlib.PureWindowsPath(value.replace('/', '\\')).stem.lower() == 'sccache'
+
+
 def apply_sccache(env, start_server=False, incremental=False):
     """Enable sccache automatically when available on PATH, unless incremental or disabled."""
     if incremental or env.get('RUBYLIGHT_INCREMENTAL', '').strip() == '1':
         env['CARGO_INCREMENTAL'] = '1'
+        for key in ('RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER'):
+            if _is_sccache_wrapper(env.get(key)):
+                env.pop(key, None)
         return env
     if env.get('RUBYLIGHT_NO_SCCACHE', '').strip() == '1':
         return env
@@ -938,7 +1100,7 @@ def apply_sccache(env, start_server=False, incremental=False):
     if not wrapper:
         return env
     env['RUSTC_WRAPPER'] = wrapper
-    env.setdefault('CARGO_INCREMENTAL', '0')
+    env['CARGO_INCREMENTAL'] = '0'
     if start_server:
         _ensure_sccache_server(wrapper, env)
     return env
@@ -1008,7 +1170,8 @@ def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False, 
     return apply_sccache(apply_gnu_lld(env), start_server=True, incremental=incremental)
 
 
-def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False, incremental=False):
+def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False, incremental=False,
+               start_server=True):
     env = _strip_target_dir_env(tool_env(fast=fast, lock_directory=lock_directory))
     sys_exe_dir = _python_dir(env)
     cargo_bin = _cargo_bin_dir(env)
@@ -1026,7 +1189,7 @@ def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False
     env.setdefault('NEXTEST_TEST_THREADS', threads)
     env.setdefault('RUST_TEST_THREADS', threads)
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
-    return apply_sccache(apply_gnu_lld(env), start_server=True, incremental=incremental)
+    return apply_sccache(apply_gnu_lld(env), start_server=start_server, incremental=incremental)
 
 
 def interop_env(target, fast=False, lock_directory=None, set_target_dir_env=False, incremental=False):
@@ -1045,7 +1208,7 @@ def interop_env(target, fast=False, lock_directory=None, set_target_dir_env=Fals
 
 def service_env(target, fast=False, lock_directory=None, set_target_dir_env=False):
     env = client_env(pathlib.Path(target) / 'service', fast=fast, lock_directory=lock_directory,
-                     set_target_dir_env=set_target_dir_env)
+                     set_target_dir_env=set_target_dir_env, start_server=False)
     for name in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS',
                  'CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS',
                  'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_INCREMENTAL',
@@ -1569,7 +1732,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             local=False, incremental=False):
     if not log.exists():
         log.write_text('', encoding='utf-8')
-    incr = incremental or local
+    incr = bool(incremental)
     profile = 'local' if local else None
     if check.kind == 'host':
         env = host_env(target, lock_directory=lock_directory, fast=fast, incremental=incr)
@@ -1703,7 +1866,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         return run_unittest_parallel(root, 'rust/release', check.items, log, env)
     if check.kind == 'tools':
         env = tool_env(fast=fast, lock_directory=lock_directory)
-        return run_unittest_parallel(root, 'tools', ['test_*.py'], log, env)
+        patterns = ['test_*.py'] if check.items == ['tools/test_*.py'] else check.items
+        return run_unittest_parallel(root, 'tools', patterns, log, env)
     if check.kind == 'client_scripts':
         env = tool_env(fast=fast, lock_directory=lock_directory)
         if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env):
@@ -1845,7 +2009,7 @@ def main(argv=None):
     parser.add_argument('--fast', action='store_true',
                         help='run static checks, cargo check --tests, and svelte-check only')
     parser.add_argument('--local', action='store_true',
-                        help='fast inner-loop check: pinned CARGO_INCREMENTAL=1 target, nextest local profile, test edited crates + check dependants')
+                        help='fast inner-loop check: warm sccache target pool, nextest local profile, test edited crates + check dependants, narrow Python tests')
     parser.add_argument('--incremental', action='store_true',
                         help='use a checkout-pinned CARGO_INCREMENTAL=1 target slot instead of shared sccache slots')
     parser.add_argument('--log-dir', type=pathlib.Path)

@@ -563,11 +563,43 @@ class EnvironmentAndNextest(unittest.TestCase):
             env = dev.apply_sccache({'PATH': r'C:\bin'})
             self.assertEqual(env['RUSTC_WRAPPER'], r'C:\bin\sccache.exe')
             self.assertEqual(env['CARGO_INCREMENTAL'], '0')
+            forced = dev.apply_sccache({'PATH': r'C:\bin', 'CARGO_INCREMENTAL': '1'})
+            self.assertEqual(forced['RUSTC_WRAPPER'], r'C:\bin\sccache.exe')
+            self.assertEqual(forced['CARGO_INCREMENTAL'], '0')
             disabled = dev.apply_sccache({'PATH': r'C:\bin', 'RUBYLIGHT_NO_SCCACHE': '1'})
             self.assertNotIn('RUSTC_WRAPPER', disabled)
             kept = dev.apply_sccache({'PATH': r'C:\bin', 'RUSTC_WRAPPER': 'custom-wrapper'})
             self.assertEqual(kept['RUSTC_WRAPPER'], 'custom-wrapper')
             self.assertNotIn('CARGO_INCREMENTAL', kept)
+
+    def test_ensure_sccache_server_starts_detached_on_posix_with_linux_cache_size(self):
+        if os.name == 'nt':
+            self.skipTest('POSIX sccache daemon startup only')
+        with mock.patch.object(dev.sys, 'platform', 'linux'), \
+                mock.patch.object(dev.subprocess, 'run') as run_mock:
+            dev._ensure_sccache_server('/usr/bin/sccache', {'PATH': '/usr/bin'})
+        self.assertEqual(run_mock.call_count, 1)
+        args, kwargs = run_mock.call_args
+        self.assertEqual(args[0], ['/usr/bin/sccache', '--start-server'])
+        self.assertTrue(kwargs['start_new_session'])
+        self.assertEqual(kwargs['stdin'], dev.subprocess.DEVNULL)
+        self.assertEqual(kwargs['stdout'], dev.subprocess.DEVNULL)
+        self.assertEqual(kwargs['stderr'], dev.subprocess.DEVNULL)
+        self.assertEqual(kwargs['env']['SCCACHE_IDLE_TIMEOUT'], '3600')
+        self.assertEqual(kwargs['env']['SCCACHE_CACHE_SIZE'], '40G')
+
+        with mock.patch.object(dev.sys, 'platform', 'linux'), \
+                mock.patch.object(dev.subprocess, 'run') as run_mock:
+            dev._ensure_sccache_server('/usr/bin/sccache', {'SCCACHE_CACHE_SIZE': '80G', 'SCCACHE_IDLE_TIMEOUT': '600'})
+        self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_CACHE_SIZE'], '80G')
+        self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_IDLE_TIMEOUT'], '600')
+
+        with mock.patch.object(dev.sys, 'platform', 'darwin'), \
+                mock.patch.object(dev.subprocess, 'run') as run_mock:
+            dev._ensure_sccache_server('/opt/homebrew/bin/sccache', {})
+        self.assertTrue(run_mock.call_args.kwargs['start_new_session'])
+        self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_IDLE_TIMEOUT'], '3600')
+        self.assertNotIn('SCCACHE_CACHE_SIZE', run_mock.call_args.kwargs['env'])
 
     def test_gradle_command_reuses_daemon_locally_and_disables_on_ci(self):
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -1332,12 +1364,163 @@ class HandRunCargo(unittest.TestCase):
             env = dev.apply_sccache({'PATH': r'C:\bin'}, incremental=True)
             self.assertNotIn('RUSTC_WRAPPER', env)
             self.assertEqual(env['CARGO_INCREMENTAL'], '1')
+            cleared = dev.apply_sccache({
+                'PATH': r'C:\bin',
+                'RUSTC_WRAPPER': '/usr/bin/sccache',
+                'CARGO_BUILD_RUSTC_WRAPPER': r'C:\bin\sccache.exe',
+            }, incremental=True)
+            self.assertNotIn('RUSTC_WRAPPER', cleared)
+            self.assertNotIn('CARGO_BUILD_RUSTC_WRAPPER', cleared)
+            self.assertEqual(cleared['CARGO_INCREMENTAL'], '1')
+            kept_custom = dev.apply_sccache({
+                'PATH': r'C:\bin',
+                'RUSTC_WRAPPER': 'custom-wrapper',
+            }, incremental=True)
+            self.assertEqual(kept_custom['RUSTC_WRAPPER'], 'custom-wrapper')
+            with mock.patch.object(dev, '_ensure_sccache_server') as srv_mock:
+                s_env = dev.service_env(pathlib.Path('/tmp/t'), lock_directory=pathlib.Path('/tmp/l'))
+            srv_mock.assert_not_called()
+            self.assertNotIn('RUSTC_WRAPPER', s_env)
+            self.assertNotIn('CARGO_INCREMENTAL', s_env)
         args = dev.argparse.Namespace(lock_directory=None, pool=pathlib.Path(r'V:\pool'), target_dir=None,
                                       incremental=True, local=False)
+        self.assertTrue(dev.use_incremental(args, env={}))
+        self.assertFalse(dev.use_incremental(args, env={'RUBYLIGHT_INCREMENTAL': '0'}))
         groups = dict(dev.stage_groups(dev.Check('host', 'host'), ROOT, args))
         slot = groups['host target']()[0].path
         self.assertEqual(slot.parent, pathlib.Path(r'V:\pool'))
         self.assertTrue(slot.name.startswith('incr-') and slot.name.endswith('-host.lock'), slot.name)
+
+    def test_local_mode_defaults_to_shared_warm_slots_with_sccache(self):
+        args = dev.argparse.Namespace(lock_directory=None, pool=pathlib.Path(r'V:\pool'), target_dir=None,
+                                      incremental=False, local=True)
+        self.assertFalse(dev.use_incremental(args, env={}))
+        self.assertTrue(dev.use_incremental(args, env={'RUBYLIGHT_INCREMENTAL': '1'}))
+        groups = dict(dev.stage_groups(dev.Check('host', 'host'), ROOT, args))
+        slot_names = [s.path.name for s in groups['host target']()]
+        self.assertFalse(any(name.startswith('incr-') for name in slot_names), slot_names)
+        self.assertIn('1.lock', slot_names)
+        client_groups = dict(dev.stage_groups(dev.Check('client', 'client'), ROOT, args))
+        client_names = [s.path.name for s in client_groups['client target']()]
+        self.assertFalse(any(name.startswith('incr-') for name in client_names), client_names)
+        self.assertIn('client-1.lock', client_names)
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(dev.sys, 'platform', 'linux'), \
+                mock.patch.object(dev, 'host_env', return_value={}) as host_env_mock, \
+                mock.patch.object(dev, 'client_env', return_value={}) as client_env_mock, \
+                mock.patch.object(dev, 'has_nextest', return_value=True), \
+                mock.patch.object(dev, 'run', return_value=0):
+            dev.execute(dev.Check('host', 'host', ['butterpollo-config']), ROOT,
+                        pathlib.Path(directory) / 'h.log', directory, local=True)
+            dev.execute(dev.Check('client', 'client', ['nightjar-policy']), ROOT,
+                        pathlib.Path(directory) / 'c.log', directory, local=True)
+        self.assertFalse(host_env_mock.call_args.kwargs['incremental'])
+        self.assertFalse(client_env_mock.call_args.kwargs['incremental'])
+
+    def test_local_mode_narrows_python_tests_while_plumbing_and_ci_run_full_suites(self):
+        # Single-module edits under tools/ narrow tools-py in --local mode.
+        i18n_local, _ = dev.plan(['tools/i18n.py'], ROOT, local=True, platform='linux')
+        tools_check = next(c for c in i18n_local if c.name == 'tools-py')
+        self.assertIn('test_i18n.py', tools_check.items)
+        self.assertNotIn('test_mirror_nightjar.py', tools_check.items)
+        self.assertNotEqual(tools_check.items, ['tools/test_*.py'])
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(dev, 'run_unittest_parallel', return_value=True) as run_py:
+            self.assertTrue(dev.execute(tools_check, ROOT, pathlib.Path(td) / 'tools.log', None, local=True))
+        self.assertEqual(run_py.call_args.args[2], tools_check.items)
+
+        # Importing tests and literal-ref tests are included; subdirectory and test-only edits map cleanly.
+        ci_local, _ = dev.plan(['tools/ci.py'], ROOT, local=True, platform='linux')
+        ci_items = next(c for c in ci_local if c.name == 'tools-py').items
+        self.assertTrue({'test_ci.py', 'test_ci_json.py'} <= set(ci_items), ci_items)
+        self.assertNotIn('test_mirror_nightjar.py', ci_items)
+        mirror_local, _ = dev.plan(['tools/mirror_nightjar.py'], ROOT, local=True, platform='linux')
+        mirror_items = next(c for c in mirror_local if c.name == 'tools-py').items
+        self.assertIn('test_mirror_nightjar.py', mirror_items)
+        self.assertNotIn('test_i18n.py', mirror_items)
+        self.assertNotIn('test_hw.py', mirror_items)
+        hw_local, _ = dev.plan(['tools/hw/catalog.yaml'], ROOT, local=True, platform='linux')
+        self.assertEqual(next(c for c in hw_local if c.name == 'tools-py').items, ['test_hw.py'])
+        test_only, _ = dev.plan(['tools/test_i18n.py'], ROOT, local=True, platform='linux')
+        self.assertEqual(next(c for c in test_only if c.name == 'tools-py').items, ['test_i18n.py'])
+
+        # Shared plumbing under tools/ runs the full suite even in --local mode.
+        for plumbing in ('tools/dev.py', 'tools/build_lock.py', 'tools/release_prep.py', 'tools/requirements-test.txt'):
+            with self.subTest(path=plumbing):
+                planned, _ = dev.plan([plumbing], ROOT, local=True, platform='linux')
+                self.assertEqual(next(c for c in planned if c.name == 'tools-py').items, ['tools/test_*.py'])
+
+        # Non-local (CI) runs always execute full suites.
+        i18n_full, _ = dev.plan(['tools/i18n.py'], ROOT, local=False, platform='linux')
+        self.assertEqual(next(c for c in i18n_full if c.name == 'tools-py').items, ['tools/test_*.py'])
+
+        # Single-module and non-AST script refs under rust/release/ narrow accurately.
+        amf_local, _ = dev.plan(['rust/release/amf_sweep.py'], ROOT, local=True, platform='linux')
+        self.assertEqual(next(c for c in amf_local if c.name == 'release-py').items, ['test_amf_sweep.py'])
+        soak_ps1_local, _ = dev.plan(['rust/release/soak.ps1'], ROOT, local=True, platform='win32')
+        soak_ps1_items = next(c for c in soak_ps1_local if c.name == 'release-py').items
+        self.assertIn('test_release.py', soak_ps1_items)
+        self.assertIn('test_soak.py', soak_ps1_items)
+        self.assertNotIn('test_user_idle.py', soak_ps1_items)
+        soak_py_local, _ = dev.plan(['rust/release/soak.py'], ROOT, local=True, platform='win32')
+        soak_py_items = next(c for c in soak_py_local if c.name == 'release-py').items
+        self.assertTrue({'test_release.py', 'test_soak.py', 'test_soak_churn.py'} <= set(soak_py_items), soak_py_items)
+
+        # Shared plumbing, reverse-edge escalation into shared plumbing (user_idle.py -> e2e.py),
+        # and non-release triggers run the full release suite.
+        all_release = set(dev.release_suites(ROOT))
+        for full_path in (
+            'rust/release/user_idle.py',
+            'rust/release/e2e.py',
+            'rust/release/e2e_host.py',
+            'rust/release/service_inputs.py',
+            'rust/release/requirements-test.txt',
+            'rust/service/src/supervisor.rs',
+            'tools/nightjar_notes.py',
+        ):
+            with self.subTest(path=full_path):
+                planned, _ = dev.plan([full_path], ROOT, local=True, platform='win32')
+                self.assertEqual(set(next(c for c in planned if c.name == 'release-py').items), all_release)
+
+        # Deleted/renamed modules, SyntaxError, and relative level-1 imports behave safely.
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = pathlib.Path(td)
+            pkg = fake_root / 'mini'
+            pkg.mkdir()
+            (pkg / 'alpha.py').write_text('X = 1\n', encoding='utf-8')
+            (pkg / 'beta.py').write_text('from . import alpha\n', encoding='utf-8')
+            (pkg / 'test_alpha.py').write_text('import alpha\n', encoding='utf-8')
+            (pkg / 'test_beta.py').write_text('import beta\n', encoding='utf-8')
+            (pkg / 'test_gamma.py').write_text('pass\n', encoding='utf-8')
+            all_mini = ['test_alpha.py', 'test_beta.py', 'test_gamma.py']
+            # Level-1 relative import links alpha -> beta -> test_beta.
+            self.assertEqual(
+                dev.select_python_tests(fake_root, 'mini', ['mini/alpha.py'], all_mini, local=True),
+                ['test_alpha.py', 'test_beta.py'],
+            )
+            # Deleted/renamed module fails closed to full suite.
+            self.assertEqual(
+                dev.select_python_tests(fake_root, 'mini', ['mini/missing.py'], all_mini, local=True),
+                all_mini,
+            )
+            # Unmapped Python script safely falls back to the full suite.
+            (pkg / 'orphan.py').write_text('Y = 2\n', encoding='utf-8')
+            self.assertEqual(
+                dev.select_python_tests(fake_root, 'mini', ['mini/orphan.py'], all_mini, local=True),
+                all_mini,
+            )
+            # SyntaxError in any sibling module fails closed to full suite.
+            (pkg / 'broken.py').write_text('def oops(:\n', encoding='utf-8')
+            self.assertEqual(
+                dev.select_python_tests(fake_root, 'mini', ['mini/alpha.py'], all_mini, local=True),
+                all_mini,
+            )
+
+        # --fast --local also narrows tools-py.
+        fast_local, _ = dev.plan(['tools/mirror_nightjar.py'], ROOT, fast=True, local=True, platform='linux')
+        fast_items = next(c for c in fast_local if c.name == 'tools-py').items
+        self.assertIn('test_mirror_nightjar.py', fast_items)
+        self.assertNotIn('test_i18n.py', fast_items)
 
     def test_local_mode_scopes_tests_to_edited_crates_and_checks_dependants(self):
         planned, _ = dev.plan(['rust/windows/display/src/lib.rs'], ROOT, local=True, platform='win32')

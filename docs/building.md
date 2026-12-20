@@ -98,7 +98,7 @@ Cargo alone cannot build the Windows crates: `butterpollo-win-abi`'s build scrip
 | `BUTTERPOLLO_MSVC_ROOT` | `rust/build.ps1` | Default for `-MsvcSdk`. |
 | `BUTTERPOLLO_TEST_FFMPEG_ROOT` | the ignored FFmpeg tests | The FFmpeg build's `bin` folder; `rust/build.ps1` sets it and runs them. |
 
-The crates under `rust/core` build and test on any OS without the Windows SDKs. To run just the host library tests from the checkout root, use `python3 tools/dev.py cargo --incremental -- test -p butterpollo-session --locked --lib library::`.
+The crates under `rust/core` build and test on any OS without the Windows SDKs. To run just the host library tests from the checkout root, use `python3 tools/dev.py cargo -- test -p butterpollo-session --locked --lib library::` (add `--incremental` when iterating tightly on a single crate).
 
 ## Development checks
 
@@ -150,11 +150,13 @@ python3 tools/dev.py cargo --client --incremental -- test --locked --release -p 
 
 Use `tools\dev.ps1 check -DryRun` to preview the checks selected for this
 worktree's changes, `tools\dev.ps1 check -Local` for fast inner-loop checks
-(checkout-pinned `CARGO_INCREMENTAL=1` target slot, `nextest --profile local`,
-tests on directly edited crates, `cargo check --tests` on transitive dependants),
+(shared warm target-pool slots with `sccache` and `CARGO_INCREMENTAL=0`,
+`nextest --profile local`, tests on directly edited crates, `cargo check --tests`
+on transitive dependants, and narrowed Python test suites for non-plumbing edits),
 and `tools\dev.ps1 check` for the full pre-push check. Hand-run Cargo commands
-can pass `--incremental` (`python tools/dev.py cargo --incremental -- ...`) to
-use the same pinned incremental slot instead of shared `sccache` slots. Changes are
+and `check` both accept `--incremental` (or `RUBYLIGHT_INCREMENTAL=1`) as an
+explicit opt-in for a checkout-pinned `CARGO_INCREMENTAL=1` target slot instead
+of shared `sccache` slots. Changes are
 compared against the merge base with `-Base` (default `origin/main`), plus
 uncommitted files; `-Base HEAD` checks only uncommitted changes. Each build
 stage takes its own lane (below), so stages of different worktrees run side by
@@ -194,8 +196,10 @@ measured for a host stage on 2026-11-18), whichever is fewer (for example, 4 on
 a 16-thread / 64 GB desktop and 2 on a 16-thread / 32 GB laptop);
 `RUBYLIGHT_CARGO_SLOTS` overrides it. When fewer Cargo stages are active, Cargo
 scales `-j` up dynamically (up to 12; `RUBYLIGHT_CARGO_JOBS` overrides it).
-`dev.py` also auto-enables `sccache` when found on `PATH` (`RUBYLIGHT_NO_SCCACHE=1`
-disables it), defaults `CARGO_PROFILE_DEV_DEBUG=0` (matching CI), and reuses the
+`dev.py` also auto-enables `sccache` when found on `PATH` (starting its server
+detached with `SCCACHE_IDLE_TIMEOUT=3600`, plus `SCCACHE_CACHE_SIZE=40G` by
+default on Linux; `RUBYLIGHT_NO_SCCACHE=1` disables it), defaults
+`CARGO_PROFILE_DEV_DEBUG=0` (matching CI), and reuses the
 local Gradle daemon with scaled test forks (`RUBYLIGHT_GRADLE_NO_DAEMON=1` /
 `RUBYLIGHT_GRADLE_TEST_FORKS` override). A Cargo, target or web lane is a file
 held open without sharing: Windows closes it when its owner exits, so a crashed
