@@ -11,8 +11,10 @@ on:
       - 'client/protocol/**'
       - 'client/scripts/**'
       - 'client/app/build.gradle'
-      - 'client/app/src/main/assets/**'
-      - 'client/app/src/main/res/**'
+      - 'client/app/src/main/assets/pyrowave_notices.txt'
+      - 'client/app/src/main/assets/NOTICE-FSR1.txt'
+      - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
+      - 'client/app/src/main/assets/bench/**'
       - '.github/workflows/nightjar-ios.yml'
   # Same paths as push, so a pull request is gated before it lands.
   pull_request:
@@ -20,8 +22,10 @@ on:
       - 'client/protocol/**'
       - 'client/scripts/**'
       - 'client/app/build.gradle'
-      - 'client/app/src/main/assets/**'
-      - 'client/app/src/main/res/**'
+      - 'client/app/src/main/assets/pyrowave_notices.txt'
+      - 'client/app/src/main/assets/NOTICE-FSR1.txt'
+      - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
+      - 'client/app/src/main/assets/bench/**'
       - '.github/workflows/nightjar-ios.yml'
   workflow_dispatch:
 

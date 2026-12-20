@@ -137,7 +137,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(node_step['with']['cache-dependency-path'], 'rust/web/package-lock.json')
         web_step = next(s for s in web_job['steps'] if s.get('name') == 'Check the web console')
         self.assertEqual(web_step['working-directory'], 'rust/web')
-        for cmd in ('npm ci --no-audit --no-fund', 'npm run check', 'node --test "*.test.mjs"'):
+        for cmd in ('npm ci --no-audit --no-fund', 'npm run check', 'node --test "*.test.mjs"', 'npm run build'):
             self.assertIn(cmd, web_step['run'])
 
         # SignPath wait loop still watches exact job names test and lint.
@@ -148,6 +148,138 @@ class Filters(unittest.TestCase):
         for downstream in ('rc', 'certum', 'publish'):
             self.assertIn('web-lint', jobs[downstream]['needs'], downstream)
             self.assertIn("needs.web-lint.result == 'success'", jobs[downstream]['if'], downstream)
+
+    def test_rust_windows_skips_package_job_on_code_only_pr_and_wip(self):
+        rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        jobs = rw['jobs']
+        self.assertIn('changes', jobs)
+        changes = jobs['changes']
+        self.assertEqual(changes['runs-on'], 'ubuntu-24.04')
+        self.assertEqual(changes['permissions'], {'contents': 'read'})
+        self.assertIn("github.event_name == 'pull_request'", changes['if'])
+        self.assertIn("startsWith(github.ref, 'refs/heads/wip/')", changes['if'])
+        self.assertIn("!inputs.notes", changes['if'])
+        self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
+
+        # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
+        for fast_job in ('test', 'lint', 'web-lint'):
+            self.assertEqual(jobs[fast_job]['needs'], 'tag', fast_job)
+
+        # windows runs on main, tags, workflow_dispatch, failed changes, or when package == 'true'.
+        windows = jobs['windows']
+        self.assertEqual(windows['needs'], ['tag', 'changes'])
+        for clause in (
+            '!cancelled()',
+            "needs.tag.result != 'failure'",
+            '!needs.tag.outputs.run',
+            '!inputs.notes',
+            "needs.changes.result != 'success' || needs.changes.outputs.package == 'true'",
+        ):
+            self.assertIn(clause, windows['if'])
+
+        # Downstream release/signing jobs remain properly gated.
+        self.assertIn("github.ref == 'refs/heads/main'", jobs['rc']['if'])
+        self.assertIn("vars.CERTUM_SIGNING == 'true'", jobs['certum']['if'])
+        self.assertIn("needs.certum.result == 'success'", jobs['publish']['if'])
+
+        detect = next(s for s in changes['steps'] if s.get('id') == 'detect')
+        script = detect['run'].split("python3 - <<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td) / 'repo'
+            repo.mkdir()
+            out_file = pathlib.Path(td) / 'github_output.txt'
+            _git(repo, 'init', '-q', '-b', 'main')
+            (repo / 'rust/core/session/src').mkdir(parents=True)
+            (repo / 'rust/core/session/src/lib.rs').write_text('pub fn a() {}\n', encoding='utf-8')
+            _git(repo, 'add', '-A')
+            _git(repo, 'commit', '-q', '-m', 'base')
+            main_sha = _git(repo, 'rev-parse', 'HEAD')
+            _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
+
+            def run_detect(event_name, pr_base='', push_before=''):
+                out_file.write_text('', encoding='utf-8')
+                env = dict(os.environ, EVENT_NAME=event_name, PR_BASE=pr_base,
+                           PUSH_BEFORE=push_before, GITHUB_OUTPUT=str(out_file))
+                res = subprocess.run([sys.executable, '-c', script], cwd=repo,
+                                     env=env, capture_output=True, text=True, check=True)
+                data = dict(line.split('=', 1) for line in out_file.read_text(encoding='utf-8').splitlines() if '=' in line)
+                return data['package'], res.stdout
+
+            # Code-only PR skips windows.
+            _git(repo, 'checkout', '-q', '-b', 'wip/code')
+            for rel in ('rust/core/session/src/lib.rs', 'rust/host/src/app.rs',
+                        'rust/web/src/App.tsx', 'client/protocol/core/src/lib.rs'):
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('// code change\n', encoding='utf-8')
+            _git(repo, 'add', '-A')
+            _git(repo, 'commit', '-q', '-m', 'code only')
+            code_sha = _git(repo, 'rev-parse', 'HEAD')
+            self.assertEqual(run_detect('pull_request', pr_base=main_sha)[0], 'false')
+            self.assertEqual(run_detect('push', push_before=main_sha)[0], 'false')
+            # Brand-new wip branch (all-zero before SHA) falls back to origin/main merge-base.
+            self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'false')
+            # Missing base commit fails safe to building windows.
+            self.assertEqual(run_detect('pull_request', pr_base='deadbeef' * 5)[0], 'true')
+
+            # Packaging/driver/setup/service/release/asset/workflow paths all trigger windows.
+            for rel in (
+                'rust/setup/src/main.rs',
+                'rust/service/src/main.rs',
+                'rust/service.ps1',
+                'rust/drivers/rubylight-vdisplay/lib.rs',
+                'rust/build.ps1',
+                'rust/release/check.ps1',
+                'rust/assets/package/icon.ico',
+                'rust/vulkan-layer/src/lib.rs',
+                'rust/mcp/src/main.rs',
+                'rust/tools/build_ffmpeg.sh',
+                'rust/codec-patches/pyrowave/0001.patch',
+                'rust/compatibility/list.json',
+                'third-party/foo.h',
+                '.cargo/config.toml',
+                '.signpath/binaries.xml',
+                '.github/actions/setup-windows-rust/action.yml',
+                '.github/workflows/rust-windows.yml',
+                'Cargo.toml',
+                'Cargo.lock',
+                'rust-toolchain.toml',
+            ):
+                with self.subTest(path=rel):
+                    _git(repo, 'checkout', '-q', '-B', 'wip/pkg', code_sha)
+                    p = repo / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text('changed\n', encoding='utf-8')
+                    _git(repo, 'add', '-A')
+                    _git(repo, 'commit', '-q', '-m', f'touch {rel}')
+                    pkg_sha = _git(repo, 'rev-parse', 'HEAD')
+                    self.assertEqual(run_detect('pull_request', pr_base=main_sha)[0], 'true')
+                    self.assertEqual(run_detect('push', push_before=code_sha)[0], 'true')
+                    self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'true')
+                    if rel == 'rust/setup/src/main.rs':
+                        # Multi-commit wip/** push: follow-up code-only commit after cancel-in-progress
+                        # still diffs against merge-base(origin/main, HEAD), so packaging stays detected.
+                        followup = repo / 'rust/core/session/src/lib.rs'
+                        followup.write_text('// followup code-only edit\n', encoding='utf-8')
+                        _git(repo, 'add', '-A')
+                        _git(repo, 'commit', '-q', '-m', 'followup code only')
+                        self.assertEqual(run_detect('push', push_before=pkg_sha)[0], 'true')
+                        # Fallback to push_before when origin/main is absent.
+                        _git(repo, 'update-ref', '-d', 'refs/remotes/origin/main')
+                        self.assertEqual(run_detect('push', push_before=pkg_sha)[0], 'false')
+                        self.assertEqual(run_detect('push', push_before=code_sha)[0], 'true')
+                        self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'true')
+                        _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
+
+    def test_developer_tools_watches_workflows_and_caches_pip(self):
+        dt = yaml.safe_load((ci.ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8'))
+        on = dt.get('on') or dt[True]
+        for event in ('push', 'pull_request'):
+            self.assertIn('.github/workflows/*.yml', on[event]['paths'], event)
+        py_step = next(s for s in dt['jobs']['checks']['steps']
+                       if str(s.get('uses', '')).startswith('actions/setup-python@'))
+        self.assertEqual(py_step['with']['cache'], 'pip')
+        self.assertEqual(py_step['with']['cache-dependency-path'], 'tools/requirements-test.txt')
 
 
 class Watch(unittest.TestCase):

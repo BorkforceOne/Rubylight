@@ -212,5 +212,34 @@ class MirrorTest(unittest.TestCase):
         self.check(result, pub, ['unmirrored client', 'pull nj', 'Revert "unmirrored client"'])
 
 
+class MirrorGatePathspecTests(unittest.TestCase):
+    def test_mirror_gate_matches_apple_workflow_push_paths(self):
+        import pathlib
+        import shlex
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parents[1]
+        mirror = yaml.safe_load((root / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8'))
+        gate = next(s['run'] for s in mirror['jobs']['mirror']['steps'] if s.get('id') == 'gate')
+        start = gate.index('if ! check nightjar-android.yml')
+        block = gate[start : gate.index('; then', start)].replace('\\\n', ' ')
+        calls = {}
+        for part in block.split('||'):
+            tokens = shlex.split(part.replace('if ! ', '').replace('! ', '').strip())
+            self.assertEqual(tokens[0], 'check', tokens)
+            calls[tokens[1]] = tokens[2:]
+
+        for wf_name in ('nightjar-macos.yml', 'nightjar-ios.yml'):
+            wf = yaml.safe_load((root / '.github/workflows' / wf_name).read_text(encoding='utf-8'))
+            on_cfg = wf.get('on') or wf.get(True)
+            push_paths = on_cfg['push']['paths']
+            expected = {
+                p[:-3] if p.endswith('/**') else (f':(glob){p}' if '*' in p else p)
+                for p in push_paths
+            }
+            actual = set(calls[wf_name])
+            self.assertEqual(actual, expected, f'{wf_name} gate pathspecs drifted from push.paths')
+
+
 if __name__ == '__main__':
     unittest.main()

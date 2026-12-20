@@ -2,7 +2,7 @@
 the end-to-end streams, protocol checks, display self-test and install.
 
 usage: validation.py --version V --package DIR --work DIR --out FILE [--scope TEXT] [--seconds N]
-                     [--real-client FILE] [--installed] [--stream CASE] [--retried CASE] [--skipped CASE]
+                     [--profile {full,fast}] [--real-client FILE] [--installed] [--stream CASE] [--retried CASE] [--skipped CASE]
 """
 import argparse, datetime, hashlib, json, pathlib, re
 from e2e_result import release_protocol_passed
@@ -14,6 +14,8 @@ parser.add_argument('--work', required=True, type=pathlib.Path)
 parser.add_argument('--out', required=True, type=pathlib.Path)
 parser.add_argument('--scope', default='')
 parser.add_argument('--seconds', type=int, help='how long the host check took')
+parser.add_argument('--profile', choices=('full', 'fast'), default='full',
+                    help='validation matrix profile run by check.ps1')
 parser.add_argument('--real-client', type=pathlib.Path, help="the laptop's smoke.ps1 result")
 parser.add_argument('--installed', action='store_true')
 # Stream cases left out on purpose (check.ps1 -SkipStreams); recorded, never silent.
@@ -32,8 +34,10 @@ def sha(path):
 # the default is the standard matrix, never every directory in the workspace.
 matrix = ('h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120',
           'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444')
-skipped = set(args.skipped)
-selected = set(args.stream or matrix) - skipped
+fast_matrix = ('h264', 'hevc', 'av1', 'hevc-recovery', 'pyrowave')
+profile_skipped = set(matrix) - set(fast_matrix) if args.profile == 'fast' else set()
+skipped = set(args.skipped) | profile_skipped
+selected = set(args.stream or (fast_matrix if args.profile == 'fast' else matrix)) - skipped
 if (selected | skipped) - set(matrix) or set(args.retried) - selected:
     parser.error('unknown stream case or retry outside the current run')
 streams = []
@@ -85,7 +89,7 @@ virtual_cases = [s.get('case') or s['codec'] for s in streams if s.get('virtual_
 capture = ('WGC captured a virtual display for ' + ', '.join(virtual_cases) + ' and the physical desktop for the other cases.'
            if virtual_cases else 'WGC captured the physical desktop without display mode or HDR changes.')
 validation = dict(
-    version=version, host_sha256=host_sha256,
+    version=version, profile=args.profile, host_sha256=host_sha256,
     checked_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
     end_to_end=dict(
         scope='The independent moonlight-common-c client pairs with the isolated packaged host over loopback '
@@ -107,5 +111,5 @@ if args.scope:
     validation['hardware_scope'] = args.scope
 args.out.write_text(json.dumps(validation, indent=2) + '\n', encoding='utf-8')
 real = validation['real_client']
-print(f'{version}: {len(streams)} streams, protocol checks and {"install" if args.installed else "no install"} passed; '
+print(f'{version} ({args.profile}): {len(streams)} streams, protocol checks and {"install" if args.installed else "no install"} passed; '
       f'real-client smoke test {"skipped" if real == "skipped" else "passed" if real["passed"] else "FAILED"}')

@@ -31,6 +31,136 @@ concurrency:
   group: butterpollo-rust-${{ github.ref }}-${{ inputs.publish && 'publish' || inputs.notes && 'notes' || 'ci' }}
   cancel-in-progress: true
 jobs:
+  # Skip the full LTO + WDK + installer package on ordinary PR / wip/** pushes
+  # that do not touch packaging, driver, setup, service, release, asset or
+  # workflow inputs. main, tags and workflow_dispatch always build it.
+  changes:
+    if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/'))) && !inputs.notes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      package: ${{ steps.detect.outputs.package }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          PACKAGE_GLOBS = (
+              'rust/setup/**',
+              'rust/service/**',
+              'rust/service.ps1',
+              'rust/drivers/**',
+              'rust/build.ps1',
+              'rust/release/**',
+              'rust/assets/**',
+              'rust/vulkan-layer/**',
+              'rust/mcp/**',
+              'rust/tools/**',
+              'rust/codec-patches/**',
+              'rust/compatibility/**',
+              'third-party/**',
+              '.cargo/**',
+              '.signpath/**',
+              '.github/actions/setup-windows-rust/**',
+              '.github/workflows/rust-windows.yml',
+              'Cargo.toml',
+              'Cargo.lock',
+              'rust-toolchain.toml',
+          )
+
+          def glob_to_re(pattern):
+              out, i = '', 0
+              while i < len(pattern):
+                  if pattern.startswith('**/', i):
+                      out += '(?:.*/)?'
+                      i += 3
+                  elif pattern.startswith('**', i):
+                      out += '.*'
+                      i += 2
+                  elif pattern[i] == '*':
+                      out += '[^/]*'
+                      i += 1
+                  elif pattern[i] == '?':
+                      out += '[^/]'
+                      i += 1
+                  else:
+                      out += re.escape(pattern[i])
+                      i += 1
+              return re.compile(out + r'\Z')
+
+          def has_commit(rev):
+              if not rev or set(rev) == {'0'}:
+                  return False
+              return subprocess.run(
+                  ['git', 'cat-file', '-e', f'{rev}^{{commit}}'],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              ).returncode == 0
+
+          def changed_files(event_name, pr_base, push_before):
+              if event_name == 'pull_request':
+                  if not has_commit(pr_base):
+                      return None
+                  spec = f'{pr_base}...HEAD'
+              else:
+                  base = None
+                  if not has_commit('origin/main'):
+                      subprocess.run(
+                          ['git', 'fetch', '--no-tags', 'origin', 'main'],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      )
+                  if has_commit('origin/main'):
+                      mb = subprocess.run(
+                          ['git', 'merge-base', 'origin/main', 'HEAD'],
+                          capture_output=True, text=True,
+                      )
+                      if mb.returncode == 0 and mb.stdout.strip():
+                          base = mb.stdout.strip()
+                  if base is None:
+                      if not has_commit(push_before):
+                          return None
+                      base = push_before
+                  spec = f'{base}..HEAD'
+              diff = subprocess.run(
+                  ['git', 'diff', '--name-only', '--no-renames', spec],
+                  capture_output=True, text=True,
+              )
+              if diff.returncode != 0:
+                  return None
+              return [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+
+          def emit(package, message):
+              print(f'::notice::{message}')
+              with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                  out.write(f'package={str(package).lower()}\n')
+
+          files = changed_files(
+              os.environ.get('EVENT_NAME', ''),
+              os.environ.get('PR_BASE', ''),
+              os.environ.get('PUSH_BEFORE', ''),
+          )
+          if files is None:
+              emit(True, 'Could not determine base commit diff; running full windows package job')
+          else:
+              regexes = [glob_to_re(p) for p in PACKAGE_GLOBS]
+              matched = [f for f in files if any(r.match(f) for r in regexes)]
+              if matched:
+                  sample = ', '.join(matched[:10])
+                  suffix = f' (+{len(matched) - 10} more)' if len(matched) > 10 else ''
+                  emit(True, f'Packaging inputs changed ({sample}{suffix}); running full windows package job')
+              else:
+                  emit(False, f'{len(files)} non-packaging file(s) changed; skipping full windows package job')
+          PY
   # A tag must match Cargo.toml and have its release notes. When main's run
   # already built and tested the commit, the release reuses that build.
   tag:
@@ -270,10 +400,11 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           node --test "*.test.mjs"
+          npm run build
   # The release build and package, and a release's signing.
   windows:
-    needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
+    needs: [tag, changes]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
     runs-on: windows-2022
     # A signed release builds without the cache and waits for a SignPath
     # approver once per request (up to three requests, an hour each). A

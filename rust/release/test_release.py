@@ -2271,6 +2271,93 @@ class ValidationEvidence(unittest.TestCase):
             self.assertEqual(evidence['skipped_for_display'][0]['case'], 'hevc-144')
             self.assertEqual(evidence['streams'][0]['first_attempt_failed']['failures'], ['prior attempt'])
 
+    def test_validation_fast_profile_records_profile_and_combines_skips(self):
+        from e2e_result import LAUNCH_CHECKS, PAIRING_CHECKS
+        with tempfile.TemporaryDirectory() as td:
+            work = pathlib.Path(td)
+            output = work / 'VALIDATION.json'
+            (work / 'butterpollo.exe').write_bytes(b'host')
+
+            def save(folder, **result):
+                path = work / folder
+                path.mkdir(exist_ok=True)
+                (path / 'result.json').write_text(json.dumps(result), encoding='utf-8')
+
+            save('protocol', passed=True, checks=dict.fromkeys(PAIRING_CHECKS | LAUNCH_CHECKS, True))
+            core = (
+                ('h264', 'h264', False),
+                ('hevc', 'hevc', False),
+                ('av1', 'av1', False),
+                ('hevc-recovery', 'hevc', True),
+                ('pyrowave', 'pyrowave', False),
+            )
+            for case, codec, rec in core:
+                save(f'e2e-{case}', passed=True, case=case, codec=codec, vrr=False,
+                     recovery_requests=rec, mode='1920x1080x60', audio_continuous=1, motion_coverage=1.0)
+            # Stale failing extended case from an earlier run must be ignored under --profile fast.
+            save('e2e-hevc-vrr', passed=False, case='hevc-vrr', codec='hevc', vrr=True)
+
+            base = [sys.executable, str(ROOT / 'rust/release/validation.py'), '--package', td,
+                    '--work', td, '--version', '7.9.5', '--out', str(output)]
+            ok = subprocess.run(base + ['--profile', 'fast'], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            doc = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(doc['profile'], 'fast')
+            self.assertEqual([s['case'] for s in doc['end_to_end']['streams']], [c[0] for c in core])
+            expected_omitted = ['hevc-120', 'hevc-144', 'hevc-behind', 'hevc-vrr', 'hevc-warp', 'pyrowave-hdr-444']
+            self.assertEqual(doc['end_to_end']['skipped_streams'], expected_omitted)
+
+            # User --skipped combines cleanly with --profile fast.
+            combo = subprocess.run(base + ['--profile', 'fast', '--skipped', 'PyroWave'], capture_output=True, text=True)
+            self.assertEqual(combo.returncode, 0, combo.stderr)
+            doc_combo = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(doc_combo['profile'], 'fast')
+            self.assertEqual(doc_combo['end_to_end']['skipped_streams'], sorted(expected_omitted + ['pyrowave']))
+            self.assertEqual(len(doc_combo['end_to_end']['streams']), 4)
+
+            # Missing core stream still fails under --profile fast.
+            (work / 'e2e-hevc-recovery' / 'result.json').unlink()
+            bad = subprocess.run(base + ['--profile', 'fast'], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+
+            # Default profile remains 'full' and still requires extended cases.
+            full_bad = subprocess.run(base, capture_output=True, text=True)
+            self.assertNotEqual(full_bad.returncode, 0)
+
+    def test_check_ps1_fast_switch_selects_core_five_and_combines_skip_streams(self):
+        script = (ROOT / 'rust/release/check.ps1').read_text(encoding='utf-8')
+        params = re.search(r'(?ms)^param\((.*?)^\)', script)[1]
+        self.assertIn('[switch] $Fast', params)
+        self.assertIn("--profile', $(if ($Fast) { 'fast' } else { 'full' })", script)
+        self.assertIn('foreach ($skip in $effectiveSkipStreams)', script)
+        block = script[script.index('$fullMatrix = @('):script.index('$streamEvidence = @()')]
+        self.assertIn("'h264', 'hevc', 'av1', 'hevc-recovery', 'pyrowave'", block)
+        if not shutil.which('pwsh'):
+            return
+        driver = (
+            "function Run([bool] $Fast, [string[]] $SkipStreams, [bool] $VirtualHdr = $false) {\n"
+            "  $warnings = @()\n"
+            "  function Write-Warning([string] $m) { $script:warnings += $m }\n"
+            + block +
+            "  $script:warnings = $warnings\n"
+            "  @{ skipped = @($effectiveSkipStreams | Sort-Object); warnings = $warnings }\n"
+            "}\n"
+            "$full = Run $false @()\n"
+            "$fast = Run $true @() $true\n"
+            "$combo = Run $true @('PyroWave', 'hevc-vrr')\n"
+            "@{ full = $full; fast = $fast; combo = $combo } | ConvertTo-Json -Depth 4\n"
+        )
+        res = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command',
+                              "$ErrorActionPreference = 'Stop'\n" + driver],
+                             capture_output=True, text=True, timeout=30, check=True)
+        parsed = json.loads(res.stdout)
+        self.assertEqual(parsed['full']['skipped'], [])
+        self.assertEqual(parsed['fast']['skipped'],
+                         ['hevc-120', 'hevc-144', 'hevc-behind', 'hevc-vrr', 'hevc-warp', 'pyrowave-hdr-444'])
+        self.assertTrue(any('-VirtualHdr has no effect with -Fast' in w for w in parsed['fast']['warnings']))
+        self.assertEqual(parsed['combo']['skipped'],
+                         ['hevc-120', 'hevc-144', 'hevc-behind', 'hevc-vrr', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444'])
+
 
 @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7')
 class ReleasePowerShell(unittest.TestCase):

@@ -25,6 +25,8 @@ adds REAL-CLIENT.json.
 .EXAMPLE
 pwsh rust/release/check.ps1                  # the newest release
 .EXAMPLE
+pwsh rust/release/check.ps1 v2.2.2 -Fast -NoInstall -NoUpload
+.EXAMPLE
 pwsh rust/release/check.ps1 v2.2.2 -NoInstall -NoUpload
 #>
 param(
@@ -40,6 +42,10 @@ param(
     # Give the HDR receiver an HDR source even when the workstation monitor
     # is in SDR. Requires the Rubylight virtual display driver.
     [switch] $VirtualHdr,
+    # Run the core 5-stream validation matrix (h264, hevc, av1, hevc-recovery,
+    # pyrowave) plus protocol checks and install; the 6 extended stream cases
+    # are recorded explicitly as skipped in VALIDATION.json.
+    [switch] $Fast,
     # Stream cases to leave out, e.g. 'pyrowave','pyrowave-hdr-444' when a
     # shared machine cannot sustain them; recorded in VALIDATION.json.
     [string[]] $SkipStreams = @(),
@@ -155,9 +161,22 @@ function Get-CheckPrimaryDisplayId {
     ($diagnostics.monitors | Where-Object primary | Select-Object -First 1).device_id
 }
 
+$fullMatrix = @('h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120', 'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444')
+$fastMatrix = @('h264', 'hevc', 'av1', 'hevc-recovery', 'pyrowave')
+$userSkipStreams = @($SkipStreams | ForEach-Object { $_.ToLowerInvariant() })
+$fastSkipped = if ($Fast) { @($fullMatrix | Where-Object { $_ -notin $fastMatrix }) } else { @() }
+$effectiveSkipStreams = @($userSkipStreams + $fastSkipped | Select-Object -Unique)
+if ($Fast -and $VirtualHdr) {
+    Write-Warning '-VirtualHdr has no effect with -Fast (pyrowave-hdr-444 is skipped).'
+}
+
 $streamEvidence = @()
-foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120', 'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444') {
-    if ($SkipStreams -contains $case) { Write-Warning "stream $case skipped (-SkipStreams); recorded in VALIDATION.json"; continue }
+foreach ($case in $fullMatrix) {
+    if ($effectiveSkipStreams -contains $case) {
+        $reason = if ($userSkipStreams -contains $case) { '-SkipStreams' } else { '-Fast' }
+        Write-Warning "stream $case skipped ($reason); recorded in VALIDATION.json"
+        continue
+    }
     $codec = $case -replace '-(vrr|recovery|behind|120|144|warp)$'
     # 12 s of streaming each: enough for the steady-rate, motion and audio checks.
     $stream = @('--package', $package, '--work', $run, '--client', $client, '--codec', $codec, '--seconds', '12')
@@ -269,10 +288,11 @@ $gpu = (Get-CimInstance Win32_VideoController | Where-Object Name -NotMatch 'Vir
 $record = @('--version', $Version, '--package', $package, '--work', $run, '--out', "$run\VALIDATION.json",
             '--scope', "Release workstation: $gpu, Windows $([Environment]::OSVersion.Version.Build). Other hardware was not tested.")
 $record += @('--seconds', [int]((Get-Date) - $started).TotalSeconds)
+$record += @('--profile', $(if ($Fast) { 'fast' } else { 'full' }))
 if ($RealClient) { $record += @('--real-client', $RealClient) }
 if (-not $NoInstall) { $record += '--installed' }
 $record += $streamEvidence
-foreach ($skip in $SkipStreams) { $record += @('--skipped', $skip) }
+foreach ($skip in $effectiveSkipStreams) { $record += @('--skipped', $skip) }
 & $python "$tools\validation.py" @record
 if ($NoUpload) {
     Step "done, not uploaded: $run\VALIDATION.json"
