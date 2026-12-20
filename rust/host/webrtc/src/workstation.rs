@@ -49,7 +49,7 @@ impl Peers {
 struct Peer {
     session: BrowserSession,
     signals: SyncSender<Value>,
-    video: SyncSender<(u64, Arc<[u8]>)>,
+    video: SyncSender<(u64, bool, Arc<[u8]>)>,
     ready: Arc<AtomicBool>,
     need_idr: Arc<AtomicBool>,
 }
@@ -129,10 +129,28 @@ impl BrowserPeers for Peers {
     }
     fn pending(&self, member: &Attachment) -> bool {
         self.visits.lock().is_ok_and(|peers| {
-            peers
-                .values()
-                .any(|p| &p.session.member == member && p.session.connected.load(Ordering::Acquire))
+            peers.values().any(|p| {
+                &p.session.member == member
+                    && p.session.connected.load(Ordering::Acquire)
+                    && (p.session.current)()
+            })
         })
+    }
+    fn pending_visits(&self, member: &Attachment) -> Vec<u64> {
+        let Ok(peers) = self.visits.lock() else {
+            return Vec::new();
+        };
+        let mut visits = peers
+            .iter()
+            .filter(|(_, p)| {
+                &p.session.member == member
+                    && p.session.connected.load(Ordering::Acquire)
+                    && (p.session.current)()
+            })
+            .map(|(visit, _)| *visit)
+            .collect::<Vec<_>>();
+        visits.sort_unstable();
+        visits
     }
     fn video(&self, member: &Attachment, unit: &AccessUnit) -> bool {
         let Ok(peers) = self.visits.lock() else {
@@ -156,7 +174,7 @@ impl BrowserPeers for Peers {
             };
             if peer
                 .video
-                .try_send((surface.revision, bytes.clone()))
+                .try_send((surface.revision, unit.idr, bytes.clone()))
                 .is_err()
             {
                 peer.need_idr.store(true, Ordering::Release);
@@ -170,6 +188,18 @@ impl BrowserPeers for Peers {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&visit);
+    }
+    fn close_member(&self, member: &Attachment) -> Vec<u64> {
+        let mut visits = self.visits.lock().unwrap_or_else(|e| e.into_inner());
+        let closing: Vec<u64> = visits
+            .iter()
+            .filter(|(_, peer)| &peer.session.member == member)
+            .map(|(visit, _)| *visit)
+            .collect();
+        for visit in &closing {
+            visits.remove(visit);
+        }
+        closing
     }
     fn interrupt(&self) {
         self.visits
@@ -195,6 +225,13 @@ fn viewer_keyframe(text: &str) -> Result<()> {
         text.len() <= 4096 && serde_json::from_str::<Request<'_>>(text)?.kind == "request-keyframe"
     );
     Ok(())
+}
+
+fn safe_transfer_id(value: &Value) -> Value {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control))
+        .map_or(Value::Null, |id| Value::String(id.to_owned()))
 }
 
 struct Partial {
@@ -264,8 +301,13 @@ impl WorkMessages {
         );
         let bytes = &mut pending.bytes.0;
         if bytes.len() + data.len() > bytes.capacity() {
-            let capacity = (bytes.capacity() * 2).min(MAX_JSON);
-            bytes.reserve_exact(capacity - bytes.len());
+            let capacity = (bytes.capacity() * 2)
+                .max(bytes.len() + data.len())
+                .min(MAX_JSON);
+            let mut grown = Vec::with_capacity(capacity);
+            grown.extend_from_slice(bytes);
+            let mut old = std::mem::replace(bytes, grown);
+            butterpollo_win_io::workstation::supervisor::service::bulk::wipe(&mut old);
         }
         pending.bytes.0.extend_from_slice(&PrivateBytes(data).0);
         pending.next += 1;
@@ -418,32 +460,59 @@ impl Driver {
         &mut self,
         s: &BrowserSession,
         signals: mpsc::Receiver<Value>,
-        frames: mpsc::Receiver<(u64, Arc<[u8]>)>,
+        frames: mpsc::Receiver<(u64, bool, Arc<[u8]>)>,
         ready: &AtomicBool,
         key: &AtomicBool,
     ) -> Result<()> {
         let start = Instant::now();
         let mut integrations = s.access.as_ref().map(BrowserAccess::open).transpose()?;
-        let mut audio_clock = None;
+        let mut audio_clock: Option<(u64, Instant)> = None;
         let mut audio_next = start;
         let mut buf = vec![0u8; 65536];
         let mut revision = 0;
+        let mut frame_selector = VideoFrameSelector::default();
+        let mut queued_frames = Vec::new();
         while self.rtc.is_alive() && s.connected.load(Ordering::Acquire) && (s.current)() {
             ensure!(ready.load(Ordering::Acquire) || start.elapsed() < Duration::from_secs(30));
+            let mut hit_limit = false;
+            let mut signal_count = 0usize;
             for msg in signals.try_iter().take(16) {
+                signal_count += 1;
                 self.signal(&msg)?;
             }
+            if signal_count == 16 {
+                hit_limit = true;
+            }
+            let mut recv_count = 0usize;
+            let mut transient_recv_errors = 0usize;
             for _ in 0..32 {
                 let (n, from) = match self.socket.recv_from(&mut buf) {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        transient_recv_errors += 1;
+                        if transient_recv_errors >= 8 {
+                            std::thread::sleep(Duration::from_millis(1));
+                            break;
+                        }
+                        continue;
+                    }
                     other => other?,
                 };
+                recv_count += 1;
                 if let Ok(receive) = Receive::new(Protocol::Udp, from, self.local, &buf[..n]) {
                     let input = Input::Receive(Instant::now(), receive);
                     if self.rtc.accepts(&input) {
                         self.rtc.handle_input(input)?;
                     }
                 }
+            }
+            if recv_count == 32 {
+                hit_limit = true;
             }
             let now = Instant::now();
             self.messages.expire(now);
@@ -454,20 +523,39 @@ impl Driver {
                 if let Some(mid) = self.audio
                     && now >= audio_next
                 {
-                    audio_next = now + Duration::from_millis(4);
-                    if let Some(data) = work.audio()? {
-                        let stamp = audio_clock.get_or_insert_with(|| {
-                            (now.duration_since(start).as_micros() * 48 / 1000) as u64
-                        });
-                        let time = MediaTime::new(*stamp, Frequency::FORTY_EIGHT_KHZ);
-                        *stamp += 240;
-                        ensure!((s.current)());
-                        self.rtc.writer(mid).context("missing Work audio")?.write(
-                            Pt::new_with_value(sdp::AUDIO_PT),
-                            now,
-                            time,
-                            data,
-                        )?;
+                    match work.audio()? {
+                        Some(data) => {
+                            let wall_stamp =
+                                (now.duration_since(start).as_micros() * 48 / 1000) as u64;
+                            let stamp = match audio_clock {
+                                Some((next, last))
+                                    if now.saturating_duration_since(last)
+                                        < Duration::from_millis(50) =>
+                                {
+                                    next
+                                }
+                                Some((next, _)) => wall_stamp.max(next),
+                                None => wall_stamp,
+                            };
+                            audio_clock = Some((stamp + 240, now));
+                            let next_grid = audio_next + Duration::from_millis(5);
+                            audio_next = if next_grid < now {
+                                now + Duration::from_millis(5)
+                            } else {
+                                next_grid
+                            };
+                            let time = MediaTime::new(stamp, Frequency::FORTY_EIGHT_KHZ);
+                            ensure!((s.current)());
+                            self.rtc.writer(mid).context("missing Work audio")?.write(
+                                Pt::new_with_value(sdp::AUDIO_PT),
+                                now,
+                                time,
+                                data,
+                            )?;
+                        }
+                        None => {
+                            audio_next = now + Duration::from_millis(3);
+                        }
                     }
                 }
                 if self.messages.active.is_some() && work.refresh_policy()? {
@@ -492,18 +580,29 @@ impl Driver {
                     }
                 }
             }
-            if let Ok((stamp, bytes)) = frames.try_recv() {
+            queued_frames.clear();
+            while let Ok(frame) = frames.try_recv() {
                 let surface = s
                     .surface
                     .read()
                     .map_err(|_| anyhow::anyhow!("surface unavailable"))?;
-                if stamp != surface.revision {
-                    key.store(true, Ordering::Release);
-                    continue;
-                }
+                let surface_rev = surface.revision;
+                let surface_size = surface.size;
+                drop(surface);
+                queued_frames.push((frame, surface_rev, surface_size));
+            }
+            let (selected, request_keyframe) = frame_selector.select(queued_frames.drain(..));
+            if request_keyframe {
+                key.store(true, Ordering::Release);
+            }
+            if let Some(SelectedVideo {
+                frame: (stamp, _idr, bytes),
+                size: latest_size,
+            }) = selected
+            {
                 if revision != stamp {
                     revision = stamp;
-                    self.cursor = (surface.size.0 / 2, surface.size.1 / 2);
+                    self.cursor = (latest_size.0 / 2, latest_size.1 / 2);
                 }
                 ensure!((s.current)());
                 let time = MediaTime::new(
@@ -515,12 +614,22 @@ impl Driver {
                     .context("missing Work video")?
                     .write(Pt::new_with_value(sdp::VIDEO_PT), now, time, bytes)?;
             }
-            loop {
+            let next_timeout = loop {
                 match self.rtc.poll_output()? {
-                    Output::Timeout(_) => break,
+                    Output::Timeout(at) => break Some(at),
                     Output::Transmit(packet) => {
                         ensure!(s.connected.load(Ordering::Acquire) && (s.current)());
-                        self.socket.send_to(&packet.contents, packet.destination)?;
+                        match self.socket.send_to(&packet.contents, packet.destination) {
+                            Ok(_) => {}
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock
+                                        | std::io::ErrorKind::ConnectionReset
+                                        | std::io::ErrorKind::Interrupted
+                                ) => {}
+                            Err(e) => return Err(e.into()),
+                        }
                     }
                     Output::Event(Event::Connected) => ready.store(true, Ordering::Release),
                     Output::Event(Event::KeyframeRequest(_)) => key.store(true, Ordering::Release),
@@ -573,7 +682,8 @@ impl Driver {
                                         .as_mut()
                                         .context("missing browser approval")?;
                                     if self.messages.execute(channel, &msg).is_err() {
-                                        self.messages.reply(json!({"type":"work-error","transfer_id":msg["transfer_id"],
+                                        let transfer_id = safe_transfer_id(&msg["transfer_id"]);
+                                        self.messages.reply(json!({"type":"work-error","transfer_id":transfer_id,
                                             "message":"The requested Work action was refused. Check the current grant and shared folder."}),vec![])?;
                                     }
                                 }
@@ -587,8 +697,20 @@ impl Driver {
                     ) => return Ok(()),
                     _ => {}
                 }
+            };
+            let now = Instant::now();
+            let timeout_due = next_timeout.is_some_and(|at| at <= now);
+            if !hit_limit && !timeout_due {
+                let wait = next_timeout
+                    .map(|at| {
+                        at.saturating_duration_since(now)
+                            .min(Duration::from_millis(1))
+                    })
+                    .unwrap_or(Duration::from_millis(1));
+                if !wait.is_zero() {
+                    butterpollo_win_graphics::timing::wait(wait);
+                }
             }
-            std::thread::sleep(Duration::from_millis(3));
         }
         Ok(())
     }
@@ -641,6 +763,72 @@ impl Driver {
         };
         ensure!((s.input)(event, None));
         Ok(())
+    }
+}
+
+type VideoFrame = (u64, bool, Arc<[u8]>);
+
+struct SelectedVideo {
+    frame: VideoFrame,
+    size: (u32, u32),
+}
+
+/// Selects at most one encoded video frame per browser WebRTC tick and withholds
+/// dependent non-IDR frames after dropping any queued non-IDR or revision-mismatched
+/// frame until a matching-revision IDR arrives.
+#[derive(Default)]
+struct VideoFrameSelector {
+    awaiting_idr: bool,
+}
+
+impl VideoFrameSelector {
+    fn select(
+        &mut self,
+        incoming: impl IntoIterator<Item = (VideoFrame, u64, (u32, u32))>,
+    ) -> (Option<SelectedVideo>, bool) {
+        let mut selected: Option<SelectedVideo> = None;
+        let mut request_keyframe = false;
+        for (frame, surface_rev, surface_size) in incoming {
+            if frame.0 != surface_rev {
+                self.awaiting_idr = true;
+                request_keyframe = true;
+                continue;
+            }
+            if frame.1 {
+                self.awaiting_idr = false;
+                request_keyframe = false;
+                selected = Some(SelectedVideo {
+                    frame,
+                    size: surface_size,
+                });
+                continue;
+            }
+            if self.awaiting_idr {
+                request_keyframe = true;
+                continue;
+            }
+            selected = match selected {
+                None => Some(SelectedVideo {
+                    frame,
+                    size: surface_size,
+                }),
+                Some(prev) if prev.frame.1 => {
+                    // Dropping the trailing non-IDR breaks the reference chain for
+                    // subsequent non-IDRs until a fresh IDR arrives.
+                    self.awaiting_idr = true;
+                    request_keyframe = true;
+                    Some(prev)
+                }
+                Some(_) => {
+                    // Dropping the earlier queued non-IDR invalidates this dependent
+                    // frame and all following non-IDRs until an IDR arrives.
+                    self.awaiting_idr = true;
+                    request_keyframe = true;
+                    None
+                }
+            };
+        }
+        (selected, request_keyframe)
     }
 }
 
@@ -781,5 +969,119 @@ mod tests {
         assert_eq!(usage("Digit1"), Some(30));
         assert_eq!(usage("AudioVolumeMute"), None);
         assert_eq!(usage("Unknown"), None);
+    }
+
+    #[test]
+    fn safe_transfer_id_filters_invalid_and_control_values() {
+        assert_eq!(safe_transfer_id(&json!("tx-123")), json!("tx-123"));
+        assert_eq!(safe_transfer_id(&json!("utf8-über")), json!("utf8-über"));
+        assert_eq!(
+            safe_transfer_id(&json!("a".repeat(128))),
+            json!("a".repeat(128))
+        );
+        assert_eq!(safe_transfer_id(&json!("")), Value::Null);
+        assert_eq!(safe_transfer_id(&json!("a".repeat(129))), Value::Null);
+        assert_eq!(safe_transfer_id(&json!("bad\nid")), Value::Null);
+        assert_eq!(safe_transfer_id(&json!(42)), Value::Null);
+        assert_eq!(safe_transfer_id(&json!({"nested": true})), Value::Null);
+    }
+
+    #[test]
+    fn video_frame_selector_withholds_dependent_frames_after_dropping_non_idr_until_idr() {
+        let size = (1920, 1080);
+        let mk = |idr: bool, tag: u8| ((1u64, idr, Arc::<[u8]>::from([tag])), 1u64, size);
+        let mut selector = VideoFrameSelector::default();
+
+        // Normal single non-IDR passes through.
+        let (first, req_key) = selector.select([mk(false, 1)]);
+        assert!(!req_key);
+        assert_eq!(first.unwrap().frame.2.as_ref(), &[1]);
+        assert!(!selector.awaiting_idr);
+
+        // Backlog of two non-IDRs drops the queued non-IDR, withholds the dependent
+        // frame, requests a keyframe, and latches `awaiting_idr = true`.
+        let (dropped, req_key) = selector.select([mk(false, 2), mk(false, 3)]);
+        assert!(dropped.is_none());
+        assert!(req_key);
+        assert!(selector.awaiting_idr);
+
+        // Subsequent non-IDR on the next tick is withheld while awaiting IDR.
+        let (withheld, req_key) = selector.select([mk(false, 4)]);
+        assert!(withheld.is_none());
+        assert!(req_key);
+        assert!(selector.awaiting_idr);
+
+        // Arriving IDR clears `awaiting_idr` and is transmitted cleanly.
+        let (idr, req_key) = selector.select([mk(true, 5)]);
+        assert!(!req_key);
+        assert!(!selector.awaiting_idr);
+        let SelectedVideo {
+            frame: (stamp, is_idr, bytes),
+            size: out_size,
+        } = idr.expect("IDR must be transmitted");
+        assert_eq!(stamp, 1);
+        assert!(is_idr);
+        assert_eq!(bytes.as_ref(), &[5]);
+        assert_eq!(out_size, size);
+
+        // Following non-IDR resumes normal transmission after the IDR.
+        let (next_p, req_key) = selector.select([mk(false, 6)]);
+        assert!(!req_key);
+        assert_eq!(next_p.unwrap().frame.2.as_ref(), &[6]);
+    }
+
+    #[test]
+    fn video_frame_selector_latches_awaiting_idr_on_revision_mismatch_drop() {
+        let size = (1920, 1080);
+        let mk = |frame_rev: u64, surface_rev: u64, idr: bool, tag: u8| {
+            (
+                (frame_rev, idr, Arc::<[u8]>::from([tag])),
+                surface_rev,
+                size,
+            )
+        };
+        let mut selector = VideoFrameSelector::default();
+
+        // Warm up with a matching non-IDR so awaiting_idr starts false.
+        let (first, req_key) = selector.select([mk(1, 1, false, 1)]);
+        assert!(!req_key);
+        assert_eq!(first.unwrap().frame.2.as_ref(), &[1]);
+        assert!(!selector.awaiting_idr);
+
+        // A revision-mismatch drop in the same batch must latch awaiting_idr = true
+        // so a subsequent matching-revision non-IDR in the same batch is withheld.
+        let (dropped, req_key) = selector.select([mk(1, 2, false, 2), mk(2, 2, false, 3)]);
+        assert!(dropped.is_none());
+        assert!(req_key);
+        assert!(selector.awaiting_idr);
+
+        // Subsequent matching-revision non-IDR in the next batch stays withheld.
+        let (still_withheld, req_key) = selector.select([mk(2, 2, false, 4)]);
+        assert!(still_withheld.is_none());
+        assert!(req_key);
+        assert!(selector.awaiting_idr);
+
+        // Stale-revision IDR is also dropped and keeps awaiting_idr latched.
+        let (stale_idr, req_key) = selector.select([mk(1, 2, true, 5)]);
+        assert!(stale_idr.is_none());
+        assert!(req_key);
+        assert!(selector.awaiting_idr);
+
+        // Matching-revision IDR clears awaiting_idr and is transmitted.
+        let (matching_idr, req_key) = selector.select([mk(2, 2, true, 6)]);
+        assert!(!req_key);
+        assert!(!selector.awaiting_idr);
+        let SelectedVideo {
+            frame: (stamp, is_idr, bytes),
+            ..
+        } = matching_idr.expect("matching-revision IDR must be transmitted");
+        assert_eq!(stamp, 2);
+        assert!(is_idr);
+        assert_eq!(bytes.as_ref(), &[6]);
+
+        // Following matching-revision non-IDR resumes normal transmission.
+        let (resumed, req_key) = selector.select([mk(2, 2, false, 7)]);
+        assert!(!req_key);
+        assert_eq!(resumed.unwrap().frame.2.as_ref(), &[7]);
     }
 }

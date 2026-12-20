@@ -46,6 +46,12 @@ pub trait HelperPlatform {
     fn pin(&self, pair: ChildSessions, pid: u32, created: u64) -> Result<(Self::Peer, u64)>;
     fn check_peer(&self, peer: &Self::Peer) -> Result<()>;
     fn check_worker(&self, worker: &Self::Worker) -> Result<()>;
+    /// The identity check bracketing a separate worker operation. A watched
+    /// worker may check its live identity and uninterrupted route watches
+    /// here. Startup, heartbeat and application commands use the full check.
+    fn check_worker_identity(&self, worker: &Self::Worker) -> Result<()> {
+        self.check_worker(worker)
+    }
 }
 
 /// One instance per authenticated pipe. Only the owner holds a connection
@@ -134,7 +140,7 @@ impl<P: HelperPlatform> Endpoint<P> {
                             .check_peer(self.peer.as_ref().ok_or(ProviderError::Unavailable)?)?;
                         require(owner.recheck(generation)? == pair)?;
                     } else {
-                        self.platform.check_worker(
+                        self.platform.check_worker_identity(
                             self.worker.as_ref().ok_or(ProviderError::Unavailable)?,
                         )?;
                     }

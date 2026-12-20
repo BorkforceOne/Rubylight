@@ -19,6 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zeroize::Zeroizing;
+
 pub(super) struct Route {
     game: u32,
     controllers: ControllerWatch,
@@ -87,7 +89,7 @@ struct Stream {
     capture: Capture,
     encoder: Opus,
     format: Format,
-    samples: Vec<f32>,
+    samples: Zeroizing<Vec<f32>>,
 }
 
 enum Capture {
@@ -125,7 +127,7 @@ impl Playback {
                 capture: Capture::Opening(ProcessActivation::new(process)?),
                 encoder,
                 format,
-                samples: Vec::with_capacity(format.frames() * 2),
+                samples: Zeroizing::new(Vec::with_capacity(format.frames() * 2)),
             });
         }
         let stream = self.stream.as_mut().expect("opened game stream");

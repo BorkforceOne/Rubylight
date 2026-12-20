@@ -57,6 +57,7 @@ fn share(fx: &mut Fixture, id: &str, path: AccessPath) -> Attachment {
 struct Visit {
     member: Attachment,
     client: WindowController,
+    stamp: FrameStamp,
     tls: TcpPair,
     sender: Sender,
     video: Video,
@@ -90,6 +91,7 @@ impl Visit {
         Self {
             member,
             client,
+            stamp,
             tls,
             sender: senders.pop().unwrap(),
             video,
@@ -241,6 +243,63 @@ fn journal_regrant_fences_old_viewer_and_delayed_disconnect_cannot_touch_the_nex
 }
 
 #[test]
+fn shared_viewer_renews_only_the_surviving_window_after_the_first_capture_retires() {
+    let mut fx = Fixture::competing();
+    set_grant(&fx.access, &fx.roster, "Phone", PHONE);
+    let (mut first, _) = input::open(&fx.calls, &mut fx.host, &fx.owner, 118);
+    let (mut second, _) = input::open(&fx.calls, &mut fx.host, &fx.owner, 127);
+    let mut owner = Visit::join(&mut fx.host, fx.owner.clone(), &mut second);
+    let member = share(&mut fx, "phone", Lan);
+    let (mut client, stamp) = attach(&member);
+    let mut tls = TcpPair::new(&member);
+    let pending = Pending::new(&mut client, stamp, 1).unwrap();
+    let (mut senders, mut video) = subscribe_paired(
+        &mut tls,
+        &mut fx.host,
+        &member,
+        &mut [&mut first, &mut second],
+        &mut client,
+        pending,
+        false,
+    );
+    let key = client.snapshot().unwrap().surfaces[1].key;
+    let id = owner.tls.server.connection_id();
+    owner.tls.disconnect();
+    fx.host.member_lost(&id).unwrap();
+    first.retire();
+    senders.remove(0);
+    // The remaining sender still uses its original index and key.
+    advance(&mut fx.host, &mut second);
+    let packets = send(&mut fx.host, &member, &mut second, &mut senders[0], 1500);
+    let picture = receive(&Loopback::new(), &mut video, &client, key, &packets, 1);
+    video
+        .present(&mut client, picture, |_, frame| frame.data()[512] == 127)
+        .unwrap();
+    let pending = Pending::new(&mut client, stamp, 2).unwrap();
+    let (mut renewed, video) = subscribe_paired(
+        &mut tls,
+        &mut fx.host,
+        &member,
+        &mut [&mut second],
+        &mut client,
+        pending,
+        false,
+    );
+    assert_eq!(renewed.len(), 1);
+    assert_ne!(client.focused(), Some(key));
+    let mut guest = Visit {
+        member,
+        client,
+        stamp,
+        tls,
+        sender: renewed.pop().unwrap(),
+        video,
+    };
+    advance(&mut fx.host, &mut second);
+    guest.show(&mut fx.host, &mut second, 2);
+}
+
+#[test]
 fn shared_video_survives_the_owner_leaving_until_the_last_viewer_grant_is_lost() {
     let (mut fx, mut feed, mut owner) = open();
     let member = share(&mut fx, "phone", Lan);
@@ -259,6 +318,51 @@ fn shared_video_survives_the_owner_leaving_until_the_last_viewer_grant_is_lost()
     advance(&mut fx.host, &mut feed);
     owner.expect_stale(&mut fx.host, &mut feed);
     guest.show(&mut fx.host, &mut feed, 2);
+
+    // A client requests a keyframe by renewing the video route. The shared
+    // source cannot be opened through a new connection or local subscription.
+    assert!(feed.subscribe(&mut fx.host, &guest.member).is_err());
+    let mut other = TcpPair::new(&guest.member);
+    let (mut client, stamp) = attach(&guest.member);
+    let pending = Pending::new(&mut client, stamp, 3).unwrap();
+    let (_, request) = pending.negotiate(&client, other.client(), false).unwrap();
+    assert!(
+        other
+            .exchange(&request, |server, record, send| {
+                video::subscribe_tls(
+                    &mut fx.host,
+                    &guest.member,
+                    server,
+                    record,
+                    &mut [&mut feed],
+                    send,
+                )
+            })
+            .is_err()
+    );
+
+    let before = guest.client.focused();
+    let pending = Pending::new(&mut guest.client, guest.stamp, 3).unwrap();
+    let (mut senders, video) = subscribe_paired(
+        &mut guest.tls,
+        &mut fx.host,
+        &guest.member,
+        &mut [&mut feed],
+        &mut guest.client,
+        pending,
+        false,
+    );
+    guest.video = video;
+    let mut old = std::mem::replace(&mut guest.sender, senders.pop().unwrap());
+    assert_ne!(before, guest.client.focused());
+    advance(&mut fx.host, &mut feed);
+    assert!(
+        feed.deliver_video(&mut fx.host, &mut old, 4500, |_, _, _| panic!(
+            "old viewer key remained active"
+        ))
+        .is_err()
+    );
+    guest.show(&mut fx.host, &mut feed, 3);
     advance(&mut fx.host, &mut feed);
     set_grant(&fx.access, &fx.roster, "Phone", Grant::default());
     guest.expect_stale(&mut fx.host, &mut feed);

@@ -1425,14 +1425,17 @@ export function buildWorkDiagnostics(
 
     items.push(
       featureReport('playback', 'Audio playback', grant.permissions.playback, browser.audioOutput, effective.playback),
-      grant.role === 'controller' && !grant.permissions.microphone
-        ? {
-            id: 'microphone',
-            label: 'Microphone',
-            state: 'info',
-            detail: 'Not enabled in Workstation Mode 8.0 (isolated playback is supported; microphone forwarding is planned for a future release).',
-          }
-        : featureReport('microphone', 'Microphone', grant.permissions.microphone, browser.microphone, effective.microphone),
+      {
+        id: 'microphone',
+        label: 'Microphone',
+        state: 'info',
+        detail:
+          grant.role === 'viewer'
+            ? 'Unavailable in view-only mode. Browser /work/ sessions are playback-only.'
+            : grant.permissions.microphone
+              ? 'Microphone forwarding is currently available on Nightjar Desktop and Android only. Browser /work/ sessions are playback-only.'
+              : 'Not granted by the PC owner for this workstation authorization. Browser /work/ sessions are playback-only.',
+      },
       featureReport(
         'clipboard',
         'Clipboard integration',

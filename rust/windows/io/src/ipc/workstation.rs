@@ -220,6 +220,14 @@ impl WorkstationMedia {
     /// message is currently available, and rejects oversized, malformed,
     /// partial and disconnected reads.
     pub(crate) fn try_receive(&self) -> Result<Option<Vec<u8>>> {
+        let mut bytes = Vec::new();
+        Ok(self.try_receive_into(&mut bytes)?.then_some(bytes))
+    }
+
+    /// Receive one bounded raw message into a reusable buffer. Returns
+    /// `Ok(false)` only when no message is currently available. Callers
+    /// handling sensitive payloads should zeroize the buffer between uses.
+    pub(crate) fn try_receive_into(&self, bytes: &mut Vec<u8>) -> Result<bool> {
         let mut available = 0u32;
         let mut next_message = 0u32;
         // SAFETY: the owned pipe handle stays open while `self` lives, and the
@@ -236,19 +244,27 @@ impl WorkstationMedia {
         }
         .context("cannot read workstation media pipe")?;
         let Some(size) = media_message_size(available, next_message)? else {
-            return Ok(None);
+            return Ok(false);
         };
-        let mut bytes = vec![0; size];
+        bytes.clear();
+        bytes.resize(size, 0);
         let mut read = 0u32;
         // SAFETY: the owned pipe handle stays open while `self` lives, and
         // `bytes` and `read` outlive the synchronous nonblocking read.
-        unsafe { ReadFile(raw(&(self.0).0), Some(&mut bytes), Some(&mut read), None) }
-            .context("cannot read workstation media message")?;
+        unsafe {
+            ReadFile(
+                raw(&(self.0).0),
+                Some(bytes.as_mut_slice()),
+                Some(&mut read),
+                None,
+            )
+        }
+        .context("cannot read workstation media message")?;
         ensure!(
             read as usize == size,
             "incomplete workstation media message"
         );
-        Ok(Some(bytes))
+        Ok(true)
     }
 }
 

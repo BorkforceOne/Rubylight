@@ -246,6 +246,18 @@ impl Port for Peer {
             .ok_or(ProviderError::Unavailable)?
             .recheck()?;
         let Some(mut data) = self.socket.try_receive()? else {
+            // Unix datagrams do not report EOF when the other worker exits.
+            // Once its reply queue is empty, model a broken pipe immediately
+            // so a healthy sibling can still acknowledge input release.
+            #[cfg(target_os = "linux")]
+            if self
+                .child
+                .try_wait()
+                .map_err(|_| ProviderError::Unavailable)?
+                .is_some()
+            {
+                return Err(ProviderError::Unavailable);
+            }
             return Ok(None);
         };
         if data.starts_with(b"RLPF") {

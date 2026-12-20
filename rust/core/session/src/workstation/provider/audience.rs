@@ -35,6 +35,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             access.0,
             owner.presentation,
             Role::Viewer,
+            false,
         )
     }
 

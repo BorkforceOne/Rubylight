@@ -392,7 +392,13 @@ impl Device {
             let context = context.unwrap();
             let multithread: ID3D11Multithread = context.cast()?;
             let _ = multithread.SetMultithreadProtected(true);
-            elevate_gpu_thread_priority(&device);
+            let vendor = adapter.GetDesc1()?.VendorId;
+            // Realtime GPU thread priority stays AMD-only (0x1002), matching
+            // `rubylight-vdisplay/driver/src/direct_3d_device.rs`: priority 7
+            // can starve an NVIDIA scheduler under HAGS (#249/#263/#315).
+            if vendor == 0x1002 {
+                elevate_gpu_thread_priority(&device);
+            }
             let color = output
                 .as_ref()
                 .map(|output| output::Color::open(output, &display.display_name))
@@ -407,7 +413,7 @@ impl Device {
                 context,
                 output,
                 display: std::sync::Arc::new(display),
-                vendor: adapter.GetDesc1()?.VendorId,
+                vendor,
                 color,
             })
         }

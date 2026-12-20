@@ -1,6 +1,7 @@
 //! Authenticated worker-only service and emergency pipes. No client can
 //! choose an OS handle, desktop, path, executable, or capture target.
 pub mod bulk;
+pub(super) mod media_wire;
 use super::*;
 use anyhow::bail;
 use bulk::{Kind, Payload};
@@ -14,14 +15,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Setup {
     pub video: Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
     pub playback: bool,
+    pub microphone_enabled: bool,
     pub display: Option<(String, String, [u8; 16])>,
-    pub pipes: Option<(String, String)>,
+    pub pipes: Option<(String, String, String)>,
+    pub microphone: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 pub enum Operation {
@@ -44,10 +48,15 @@ pub enum Operation {
         generation: u64,
     },
     Clipboard,
-    ClearClipboard,
+    ClearClipboard {
+        pending: Option<u32>,
+    },
     Read(u32, Kind),
     Write(u32, Payload),
-    Playback(u64),
+    Playback {
+        route: u64,
+        limit: u8,
+    },
     StopPlayback(u64),
     Close {
         app: u64,
@@ -75,6 +84,19 @@ pub struct Process {
     pub size: Option<(u32, u32)>,
     pub additional: Vec<u64>,
 }
+/// One 5 ms stereo block from a pinned child process mix. The age is
+/// measured relative to the start of the worker call, never a wall clock.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybackPacket {
+    pub age_us: u32,
+    pub samples: Vec<i16>,
+}
+impl Drop for PlaybackPacket {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.samples);
+    }
+}
 #[derive(Serialize, Deserialize)]
 pub enum Answer {
     Sample {
@@ -88,7 +110,7 @@ pub enum Answer {
     Frame(u64),
     Revision(u32, Option<Kind>),
     Data(Payload),
-    Audio(Vec<i16>),
+    Audio(Vec<PlaybackPacket>),
     Done,
     Denied,
     Authorize,
@@ -108,21 +130,72 @@ pub(in crate::workstation) fn write<T: Serialize>(
     ensure!(bytes.len() <= 65536 && pipe.try_send(&bytes)?);
     Ok(())
 }
+pub(super) fn write_bytes_retry(
+    pipe: &WorkstationMedia,
+    bytes: &[u8],
+    until: Instant,
+) -> Result<bool> {
+    loop {
+        if pipe.try_send(bytes)? {
+            return Ok(true);
+        }
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        super::wait_for_pipe(Duration::from_micros(250));
+    }
+}
+
+pub(super) fn read_into_adaptive(
+    pipe: &WorkstationMedia,
+    buf: &mut Vec<u8>,
+    until: Instant,
+) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        if pipe.try_receive_into(buf)? {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            bail!("workstation worker response expired");
+        }
+        super::wait_for_pipe(if started.elapsed() < Duration::from_millis(50) {
+            Duration::from_micros(250)
+        } else {
+            Duration::from_millis(2)
+        });
+    }
+}
+
 pub(super) fn read<T: serde::de::DeserializeOwned>(
     pipe: &WorkstationMedia,
     until: Instant,
 ) -> Result<T> {
-    while Instant::now() < until {
-        if let Some(bytes) = pipe.try_receive()? {
-            return Ok(serde_json::from_slice(&bytes)?);
-        }
-        super::wait_for_pipe(Duration::from_micros(500));
-    }
-    bail!("workstation worker response expired")
+    let mut bytes = Vec::new();
+    read_into_adaptive(pipe, &mut bytes, until)?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 struct PipeState {
     pipe: WorkstationMedia,
     sequence: u64,
+}
+struct MediaPipeState {
+    pipe: WorkstationMedia,
+    sequence: u64,
+    dead: bool,
+    tx_buf: Zeroizing<Vec<u8>>,
+    rx_buf: Zeroizing<Vec<u8>>,
+}
+impl MediaPipeState {
+    fn new(pipe: WorkstationMedia) -> Self {
+        Self {
+            pipe,
+            sequence: 0,
+            dead: false,
+            tx_buf: Zeroizing::new(Vec::new()),
+            rx_buf: Zeroizing::new(Vec::new()),
+        }
+    }
 }
 struct Client {
     generation: u64,
@@ -131,6 +204,8 @@ struct Client {
     pin: identity::WorkerProcess,
     state: Mutex<PipeState>,
     fence: WorkstationMedia,
+    playback: Mutex<MediaPipeState>,
+    pin_checked: Mutex<Option<Instant>>,
     lost: AtomicBool,
 }
 
@@ -145,6 +220,7 @@ struct Owner {
     pid: u32,
     generation: u64,
     pipe: Mutex<WorkstationMedia>,
+    microphone: Option<Mutex<MediaPipeState>>,
 }
 impl WorkerLink {
     pub fn with_video(
@@ -159,10 +235,14 @@ impl WorkerLink {
         owner: &Helper,
         generation: u64,
         (pipe, keys): (WorkstationMedia, WorkstationMedia),
+        microphone: Option<WorkstationMedia>,
     ) -> Result<()> {
         owner.alive()?;
         let pid = owner.process.pid;
         ensure!(!owner.target.is_worker() && pipe.connected(pid)?);
+        if let Some(pipe) = &microphone {
+            ensure!(pipe.connected(pid)?);
+        }
         let mut active = self
             .1
             .lock()
@@ -173,6 +253,7 @@ impl WorkerLink {
             generation,
             pid,
             pipe: Mutex::new(pipe),
+            microphone: microphone.map(|pipe| Mutex::new(MediaPipeState::new(pipe))),
         }));
         Ok(())
     }
@@ -204,6 +285,13 @@ impl WorkerLink {
         {
             owner.keys.interrupt();
         }
+    }
+    /// Check only for cleanup of a failed worker. A successful result grants
+    /// no right to resume the session or to sign out any Windows account.
+    pub fn confirm_exit(&self, session: &ProviderSession) -> Result<bool> {
+        let client = self.current()?;
+        client.verify_binding(session)?;
+        Ok(client.pin.confirm_exit()? && Arc::ptr_eq(&client, &self.current()?))
     }
     fn resize(
         &self,
@@ -250,11 +338,16 @@ impl WorkerLink {
         generation: u64,
         pipe: WorkstationMedia,
         fence: WorkstationMedia,
+        playback: WorkstationMedia,
     ) -> Result<()> {
         worker.alive()?;
         worker.target.recheck()?;
         let stamp = worker.stamp();
-        ensure!(pipe.connected(stamp.pid)? && fence.connected(stamp.pid)?);
+        ensure!(
+            pipe.connected(stamp.pid)?
+                && fence.connected(stamp.pid)?
+                && playback.connected(stamp.pid)?
+        );
         let pin = identity::WorkerProcess::pin(
             stamp,
             worker.target.session(),
@@ -267,6 +360,8 @@ impl WorkerLink {
             pin,
             state: Mutex::new(PipeState { pipe, sequence: 0 }),
             fence,
+            playback: Mutex::new(MediaPipeState::new(playback)),
+            pin_checked: Mutex::new(None),
             lost: AtomicBool::new(false),
         });
         let mut slot = self
@@ -300,6 +395,175 @@ impl WorkerLink {
             c.lost.store(true, Ordering::Release)
         }
     }
+    /// Dedicated playback request on its own pipe, mutex and sequence. Never
+    /// blocks behind Observer/Clipboard calls on the shared services link.
+    /// Full host process pin verification is bounded to once per
+    /// `PLAYBACK_VERIFY_INTERVAL`; every batch is still fenced by the cheap
+    /// atomic `lost` flag, the caller's live grant/route atomics and the
+    /// helper's own bounded-period playback gate.
+    pub fn call_playback(
+        &self,
+        s: &ProviderSession,
+        op: Operation,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Answer> {
+        let req = match op {
+            Operation::Playback { route, limit } => media_wire::PlaybackReq::Pull { route, limit },
+            Operation::StopPlayback(route) => media_wire::PlaybackReq::Stop { route },
+            _ => bail!("unsupported playback pipe operation"),
+        };
+        let c = self.current()?;
+        c.verify_binding(s)?;
+        let mut p = c
+            .playback
+            .lock()
+            .map_err(|_| anyhow::anyhow!("worker playback unavailable"))?;
+        ensure!(!c.lost.load(Ordering::Acquire) && allowed());
+        let seq = p
+            .sequence
+            .checked_add(1)
+            .context("worker playback sequence expired")?;
+        let generation = c.generation;
+        let result = (|| -> Result<Answer> {
+            c.check_playback_pin()?;
+            ensure!(!c.lost.load(Ordering::Acquire) && allowed());
+            let encoded = media_wire::encode_playback_request(generation, seq, req)?;
+            let until = Instant::now() + Duration::from_secs(4);
+            let sent = write_bytes_retry(&p.pipe, &encoded, until)?;
+            ensure!(sent, "workstation playback request timed out");
+            let p_mut = &mut *p;
+            read_into_adaptive(&p_mut.pipe, &mut p_mut.rx_buf, until)?;
+            let decoded = media_wire::decode_playback_response(&p.rx_buf);
+            p.rx_buf.zeroize();
+            p.rx_buf.clear();
+            let (reply_gen, reply_seq, body) = decoded?;
+            ensure!(reply_gen == generation && reply_seq == seq);
+            ensure!(!c.lost.load(Ordering::Acquire));
+            Ok(match body {
+                media_wire::PlaybackResp::Audio(packets) => Answer::Audio(packets),
+                media_wire::PlaybackResp::Done => Answer::Done,
+                media_wire::PlaybackResp::Denied => Answer::Denied,
+            })
+        })();
+        if result.is_err() {
+            c.lost.store(true, Ordering::Release);
+            let _ = c.fence.try_send(&[1]);
+        }
+        p.sequence = seq;
+        ensure!(allowed());
+        result
+    }
+
+    /// Deliver one authenticated Work microphone block to the limited owner
+    /// helper that hosts `mstscax`. The caller's live route, grant and sample
+    /// age predicate is checked immediately before the request is written.
+    /// The owner helper copies the exact block into the local virtual capture
+    /// endpoint and acknowledges before this call returns. A late or revoked
+    /// block returns `Ok(false)` without disturbing the worker link.
+    pub fn call_microphone(
+        &self,
+        s: &ProviderSession,
+        samples: &[i16],
+        started: Instant,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        let c = self.current()?;
+        c.verify_binding(s)?;
+        ensure!(!c.lost.load(Ordering::Acquire));
+        let active = self
+            .1
+            .lock()
+            .map_err(|_| anyhow::anyhow!("display link unavailable"))?;
+        let owner = active.clone().context("missing display owner")?;
+        drop(active);
+        ensure!(owner.generation == s.generation);
+        let stream = owner
+            .microphone
+            .as_ref()
+            .context("microphone unavailable")?;
+        let mut p = stream
+            .lock()
+            .map_err(|_| anyhow::anyhow!("microphone pipe unavailable"))?;
+        ensure!(!p.dead, "microphone pipe unavailable");
+        if !allowed() {
+            return Ok(false);
+        }
+        let seq = p
+            .sequence
+            .checked_add(1)
+            .context("microphone sequence expired")?;
+        let generation = s.generation;
+        let age_us = u32::try_from(
+            Instant::now()
+                .saturating_duration_since(started)
+                .as_micros(),
+        )
+        .unwrap_or(u32::MAX);
+        media_wire::encode_mic_request(&mut p.tx_buf, generation, seq, age_us, samples)?;
+        let clear = samples.is_empty();
+        let clear_deadline = Instant::now() + Duration::from_millis(250);
+        loop {
+            if !clear && !allowed() {
+                p.tx_buf.zeroize();
+                p.tx_buf.clear();
+                return Ok(false);
+            }
+            match p.pipe.try_send(&p.tx_buf) {
+                Ok(true) => break,
+                Ok(false) => {
+                    if clear {
+                        if Instant::now() >= clear_deadline {
+                            p.tx_buf.zeroize();
+                            p.tx_buf.clear();
+                            bail!("microphone clear request timed out");
+                        }
+                    } else {
+                        let age = Instant::now().saturating_duration_since(started);
+                        if age >= butterpollo_media_policy::workstation::playback::BLOCK_EXPIRY {
+                            p.tx_buf.zeroize();
+                            p.tx_buf.clear();
+                            return Ok(false);
+                        }
+                        let age_us = u32::try_from(age.as_micros()).unwrap_or(u32::MAX);
+                        media_wire::update_mic_request_age(&mut p.tx_buf, age_us)?;
+                    }
+                    super::wait_for_pipe(Duration::from_micros(250));
+                }
+                Err(error) => {
+                    p.tx_buf.zeroize();
+                    p.tx_buf.clear();
+                    return Err(error);
+                }
+            }
+        }
+        p.tx_buf.zeroize();
+        p.tx_buf.clear();
+        p.sequence = seq;
+        let until = Instant::now() + Duration::from_secs(2);
+        let p_mut = &mut *p;
+        if let Err(error) = read_into_adaptive(&p_mut.pipe, &mut p_mut.rx_buf, until) {
+            p_mut.dead = true;
+            p_mut.rx_buf.zeroize();
+            p_mut.rx_buf.clear();
+            return Err(error);
+        }
+        let decoded = media_wire::decode_mic_reply(&p.rx_buf);
+        p.rx_buf.zeroize();
+        p.rx_buf.clear();
+        let (reply_gen, reply_seq, delivered) = match decoded {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                p.dead = true;
+                return Err(error);
+            }
+        };
+        if reply_gen != generation || reply_seq != seq {
+            p.dead = true;
+            bail!("microphone reply sequence mismatch");
+        }
+        Ok(delivered && allowed())
+    }
+
     pub fn call(
         &self,
         s: &ProviderSession,
@@ -397,7 +661,11 @@ impl WorkerLink {
     pub fn observe(&self, s: &ProviderSession) -> Result<IsolationEvidence> {
         let c = self.current()?;
         c.verify(s)?;
-        c.target.recheck()?;
+        let pair = ChildSessions {
+            parent: c.target.console.session,
+            child: s.identity.session_id,
+        };
+        c.target.observe_pair(pair)?;
         let Answer::Sample {
             leases: [display, audio, desktop, clipboard, device],
             n,
@@ -405,20 +673,16 @@ impl WorkerLink {
         else {
             bail!("missing Work observation")
         };
-        c.target.recheck()?;
-        c.verify(s)?;
+        // call has just rechecked the pinned process after receiving the
+        // sample. Require that it was the same client, then bracket the
+        // independent WTS read with that pin and a fresh verification below.
         ensure!(Arc::ptr_eq(&c, &self.current()?));
         // The helper mints each lease only after verifying that boundary
         // locally. Every sample rechecks every pin and the console verifies
         // the WTS pair and the disabled RDP redirections separately.
-        let snapshot = super::inventory()?;
-        super::verify_pair(
-            &snapshot,
-            super::ChildSessions {
-                parent: c.target.console.session,
-                child: s.identity.session_id,
-            },
-        )?;
+        let snapshot = c.target.observe_pair(pair)?;
+        c.verify(s)?;
+        ensure!(Arc::ptr_eq(&c, &self.current()?));
         let active = |id| {
             snapshot.sessions.iter().any(|entry| {
                 entry.session_id == id
@@ -462,14 +726,35 @@ impl WorkerLink {
     }
 }
 impl Client {
+    fn check_playback_pin(&self) -> Result<()> {
+        let mut last = self
+            .pin_checked
+            .lock()
+            .map_err(|_| anyhow::anyhow!("worker pin clock unavailable"))?;
+        if last.is_none_or(|at| {
+            at.elapsed()
+                >= butterpollo_media_policy::workstation::playback::PLAYBACK_VERIFY_INTERVAL
+        }) {
+            self.pin.recheck()?;
+            *last = Some(Instant::now());
+        }
+        ensure!(!self.lost.load(Ordering::Acquire));
+        Ok(())
+    }
+
     fn verify(&self, s: &ProviderSession) -> Result<()> {
+        self.verify_binding(s)?;
+        ensure!(!self.lost.load(Ordering::Acquire));
+        self.pin.recheck()
+    }
+
+    fn verify_binding(&self, s: &ProviderSession) -> Result<()> {
         let id = &s.identity;
         let account =
             AccountKey::from_verified_pair(&self.target.console.sid, self.target.account_sid())
                 .map_err(|_| anyhow::anyhow!("worker account changed"))?;
         ensure!(
-            !self.lost.load(Ordering::Acquire)
-                && self.generation == s.generation
+            self.generation == s.generation
                 && id.worker_pid == self.stamp.pid
                 && id.worker_created == self.stamp.created
                 && id.logon_id == self.stamp.logon
@@ -480,6 +765,6 @@ impl Client {
                 && id.desktop == r"WinSta0\Default"
                 && account.matches(&id.account)
         );
-        self.pin.recheck()
+        Ok(())
     }
 }

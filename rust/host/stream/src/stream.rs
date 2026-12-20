@@ -928,6 +928,10 @@ impl Media {
                             loop {
                                 match socket.receive(&mut b) {
                                     Ok((n, peer, local)) => {
+                                        if rubylight_protocol::wifi_keepawake::is_datagram(&b[..n])
+                                        {
+                                            continue;
+                                        }
                                         let roamed = take_media_ping(
                                             &ping_host,
                                             &m,

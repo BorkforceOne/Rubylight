@@ -38,7 +38,10 @@ use windows::{
                 WAVERR_UNPREPARED, WHDR_DONE, WHDR_INQUEUE, WHDR_PREPARED,
             },
             MMSYSERR_ALLOCATED, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOTSUPPORTED,
-            Multimedia::{DRV_QUERYDEVICEINTERFACE, DRV_QUERYDEVICEINTERFACESIZE},
+            Multimedia::{
+                DRV_QUERYDEVICEINTERFACE, DRV_QUERYDEVICEINTERFACESIZE,
+                DRV_QUERYFUNCTIONINSTANCEID, DRV_QUERYFUNCTIONINSTANCEIDSIZE,
+            },
         },
         System::{
             LibraryLoader::GetModuleHandleW,
@@ -66,12 +69,31 @@ const INPUT_SAMPLES: usize = 240;
 const MAX_PENDING: usize = 4800;
 const MAX_IMPORT_NAME: usize = 256;
 const TIMER_TICK: Duration = Duration::from_millis(1);
-const IDLE_TICK: Duration = Duration::from_millis(5);
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 static POST_QUEUE: OnceLock<PostQueue> = OnceLock::new();
 static TIMER: OnceLock<()> = OnceLock::new();
+static TIMER_WAKE: OnceLock<TimerWake> = OnceLock::new();
 static PATCHED: OnceLock<Mutex<Option<usize>>> = OnceLock::new();
+
+struct TimerWake {
+    active: Mutex<bool>,
+    wake: Condvar,
+}
+
+fn timer_wake() -> &'static TimerWake {
+    TIMER_WAKE.get_or_init(|| TimerWake {
+        active: Mutex::new(false),
+        wake: Condvar::new(),
+    })
+}
+
+fn wake_timer() {
+    let wake = timer_wake();
+    let mut awake = wake.active.lock().unwrap_or_else(|e| e.into_inner());
+    *awake = true;
+    wake.wake.notify_one();
+}
 
 #[derive(Default)]
 struct NotifierState {
@@ -704,10 +726,18 @@ pub fn install() -> Result<()> {
                     }
                 };
                 loop {
-                    let delay = if tick() { TIMER_TICK } else { IDLE_TICK };
-                    match &timer {
-                        Some(timer) => timer.until(Instant::now() + delay),
-                        None => std::thread::sleep(delay),
+                    if tick() {
+                        match &timer {
+                            Some(timer) => timer.until(Instant::now() + TIMER_TICK),
+                            None => std::thread::sleep(TIMER_TICK),
+                        }
+                    } else {
+                        let wake = timer_wake();
+                        let mut awake = wake.active.lock().unwrap_or_else(|e| e.into_inner());
+                        while !*awake {
+                            awake = wake.wake.wait(awake).unwrap_or_else(|e| e.into_inner());
+                        }
+                        *awake = false;
                     }
                 }
             })
@@ -724,6 +754,7 @@ pub fn install() -> Result<()> {
 pub fn reset() {
     let ticket = STATE.get().and_then(|s| {
         let mut state = s.lock().ok()?;
+        wake_timer();
         state
             .stream
             .take()
@@ -766,6 +797,9 @@ pub fn feed(samples: &[i16], authorized: &dyn Fn() -> bool) -> Result<bool> {
         let now = Instant::now();
         stream.push_input_at(samples, now);
         let posts = stream.pump(now);
+        if !stream.queued.is_empty() {
+            wake_timer();
+        }
         enqueue_locked(stream.id, stream.notify, posts, false)
     };
     // Notify after releasing the state lock: a window callback re-enters the
@@ -985,8 +1019,15 @@ fn set_recorded(header: usize, bytes: u32) {
     }
 }
 
-fn device_interface() -> Vec<u16> {
-    DEVICE_ID.encode_utf16().chain(std::iter::once(0)).collect()
+fn device_interface() -> &'static [u16] {
+    static UTF16: OnceLock<Box<[u16]>> = OnceLock::new();
+    UTF16.get_or_init(|| {
+        DEVICE_ID
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+            .into_boxed_slice()
+    })
 }
 
 unsafe extern "system" fn hook_get_num_devs() -> u32 {
@@ -999,17 +1040,17 @@ unsafe extern "system" fn hook_message(hwi: HWAVEIN, message: u32, dw1: usize, d
         return MMSYSERR_INVALHANDLE;
     }
     match message {
-        DRV_QUERYDEVICEINTERFACESIZE => {
+        DRV_QUERYDEVICEINTERFACESIZE | DRV_QUERYFUNCTIONINSTANCEIDSIZE => {
             if dw1 == 0 {
                 return MMSYSERR_INVALPARAM;
             }
             let bytes = (device_interface().len() * 2) as u32;
             // SAFETY: the control passed a live DWORD output pointer for the
-            // documented DRV_QUERYDEVICEINTERFACESIZE message.
+            // documented DRV_QUERY*SIZE message.
             unsafe { ptr::write_unaligned(dw1 as *mut u32, bytes) };
             0
         }
-        DRV_QUERYDEVICEINTERFACE => {
+        DRV_QUERYDEVICEINTERFACE | DRV_QUERYFUNCTIONINSTANCEID => {
             if dw1 == 0 {
                 return MMSYSERR_INVALPARAM;
             }
@@ -1219,6 +1260,7 @@ unsafe extern "system" fn hook_add_buffer(hwi: HWAVEIN, header: *mut WAVEHDR, _b
             stream.drain_at(now);
             Vec::new()
         };
+        wake_timer();
         enqueue_locked(stream.id, stream.notify, posts, false)
     };
     finish_dispatch(ticket);
@@ -1244,6 +1286,7 @@ unsafe extern "system" fn hook_start(hwi: HWAVEIN) -> u32 {
             }
         }
         let posts = stream.pump(now);
+        wake_timer();
         enqueue_locked(stream.id, stream.notify, posts, false)
     };
     finish_dispatch(ticket);
@@ -1273,6 +1316,7 @@ unsafe extern "system" fn hook_reset(hwi: HWAVEIN) -> u32 {
             posts.push((MM_WIM_DATA, FAKE_HANDLE, header));
         }
         stream.filled = 0;
+        wake_timer();
         enqueue_locked(stream.id, stream.notify, posts, true)
     };
     finish_dispatch(ticket);
@@ -1300,6 +1344,7 @@ unsafe extern "system" fn hook_close(hwi: HWAVEIN) -> u32 {
             posts.push((MM_WIM_DATA, FAKE_HANDLE, header));
         }
         posts.push((MM_WIM_CLOSE, FAKE_HANDLE, 0));
+        wake_timer();
         enqueue_locked(stream.id, stream.notify, posts, true)
     };
     finish_dispatch(ticket);
@@ -1604,6 +1649,80 @@ fn patch_slot(slot: usize, hook: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_message_serves_cached_function_instance_and_device_interface_ids() {
+        let expected: Vec<u16> = DEVICE_ID.encode_utf16().chain(std::iter::once(0)).collect();
+        let expected_bytes = expected.len() * 2;
+        let cached = device_interface();
+        assert_eq!(cached, expected.as_slice());
+        assert_eq!(cached.as_ptr(), device_interface().as_ptr());
+
+        for (handle, (size_msg, id_msg)) in [
+            (
+                HWAVEIN(ptr::null_mut()),
+                (DRV_QUERYFUNCTIONINSTANCEIDSIZE, DRV_QUERYFUNCTIONINSTANCEID),
+            ),
+            (
+                HWAVEIN(FAKE_HANDLE as *mut c_void),
+                (DRV_QUERYFUNCTIONINSTANCEIDSIZE, DRV_QUERYFUNCTIONINSTANCEID),
+            ),
+            (
+                HWAVEIN(WAVE_MAPPER as usize as *mut c_void),
+                (DRV_QUERYDEVICEINTERFACESIZE, DRV_QUERYDEVICEINTERFACE),
+            ),
+        ] {
+            let mut size = 0u32;
+            // SAFETY: `size` is a live writable DWORD for the size query.
+            let rc = unsafe { hook_message(handle, size_msg, ptr::addr_of_mut!(size) as usize, 0) };
+            assert_eq!(rc, 0);
+            assert_eq!(size as usize, expected_bytes);
+            assert!(size.is_multiple_of(2) && (4..=65536).contains(&size));
+
+            let mut buf = vec![0xFFFFu16; expected.len()];
+            // Short buffer and null pointer must fail closed.
+            // SAFETY: `buf` is live with length `expected_bytes - 1` passed.
+            let short_rc = unsafe {
+                hook_message(
+                    handle,
+                    id_msg,
+                    buf.as_mut_ptr() as usize,
+                    expected_bytes - 1,
+                )
+            };
+            assert_eq!(short_rc, MMSYSERR_INVALPARAM);
+            // SAFETY: null output pointers are rejected before dereference.
+            let null_size_rc = unsafe { hook_message(handle, size_msg, 0, 0) };
+            assert_eq!(null_size_rc, MMSYSERR_INVALPARAM);
+            // SAFETY: null output pointers are rejected before dereference.
+            let null_id_rc = unsafe { hook_message(handle, id_msg, 0, expected_bytes) };
+            assert_eq!(null_id_rc, MMSYSERR_INVALPARAM);
+
+            // SAFETY: `buf` provides `size` writable bytes for the ID query.
+            let rc =
+                unsafe { hook_message(handle, id_msg, buf.as_mut_ptr() as usize, size as usize) };
+            assert_eq!(rc, 0);
+            assert_eq!(buf.pop(), Some(0));
+            assert!(!buf.contains(&0));
+            assert_eq!(String::from_utf16(&buf).unwrap(), DEVICE_ID);
+        }
+
+        // Unknown handle and unsupported message fail cleanly.
+        let mut size = 0u32;
+        // SAFETY: `size` is live; handle validation rejects before writing.
+        let bad_handle_rc = unsafe {
+            hook_message(
+                HWAVEIN(0x1234 as *mut c_void),
+                DRV_QUERYFUNCTIONINSTANCEIDSIZE,
+                ptr::addr_of_mut!(size) as usize,
+                0,
+            )
+        };
+        assert_eq!(bad_handle_rc, MMSYSERR_INVALHANDLE);
+        // SAFETY: unsupported message does not dereference pointers.
+        let bad_msg_rc = unsafe { hook_message(HWAVEIN(FAKE_HANDLE as *mut c_void), 0xDEAD, 0, 0) };
+        assert_eq!(bad_msg_rc, MMSYSERR_NOTSUPPORTED);
+    }
 
     #[test]
     fn format_accepts_only_supported_pcm() {

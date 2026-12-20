@@ -5,6 +5,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::mem::size_of;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     ERROR_NOT_FOUND, ERROR_SUCCESS, GetLastError, SetLastError, WIN32_ERROR,
 };
@@ -22,6 +23,7 @@ pub mod clipboard;
 pub mod controllers;
 pub mod desktop;
 pub mod identity;
+pub mod microphone;
 pub mod rdp;
 pub mod supervisor;
 pub mod webauthn;
@@ -422,6 +424,16 @@ fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String> {
     }
 }
 
+// Notifications are sticky, including changes reverted between calls. In
+// addition to those checks, read back the actual settings during a burst.
+// Neither a packet nor an identity check can extend the readback interval.
+const ROUTE_READBACK: Duration = Duration::from_millis(100);
+
+fn readback_due(last: Option<Instant>, now: Instant) -> bool {
+    last.and_then(|at| now.checked_duration_since(at))
+        .is_none_or(|age| age >= ROUTE_READBACK)
+}
+
 /// Identifies a sign-in across a child desktop's connect/disconnect sequence.
 /// Never serialized. This guards child cleanup and does not authorize streaming.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -456,6 +468,12 @@ impl ProbeLogon {
 
     pub fn unchanged(self) -> bool {
         Self::observe(self.session) == Some(self)
+    }
+
+    /// Check the exact WTS sign-in between full account observations of an
+    /// already supervised pair. A session number alone is never sufficient.
+    fn active(self) -> bool {
+        logon_snapshot(self.session) == Some((self.time, ConnectionStatus::Active))
     }
 
     /// Check the state and sign-in time in one final WTS record. Enumeration

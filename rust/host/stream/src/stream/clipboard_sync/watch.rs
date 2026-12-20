@@ -499,6 +499,7 @@ const MAX_MATERIALIZE_AGE: Duration = Duration::from_secs(300);
 
 /// Pulls all files in an inbound client [`FileOffer`] over `KIND_FILE_CHUNK_REQ` +
 /// `POST /api/v1/file-transfer/chunk/{ticket}` into a private [`StagingGuard`] directory.
+#[cfg(test)]
 pub(super) fn materialize_client_offer(
     device_uuid: &str,
     session_id: &str,

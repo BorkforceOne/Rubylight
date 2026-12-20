@@ -29,6 +29,7 @@ pub use marker::DiagnosticMarker;
 
 use crate::workstation::identity::{SettingsWorker, WatchRole, WorkerIdentity, WorkerObservation};
 use anyhow::Result;
+use butterpollo_media_policy::workstation::playback::PlaybackInvalidator;
 use monitor::SettingsMonitor;
 use std::{
     cell::RefCell,
@@ -158,20 +159,28 @@ impl ClipboardPrivacyWatch {
     /// that both `IsHistoryEnabled` and `IsRoamingEnabled` are `false` with no
     /// notifications and a still-valid worker.
     pub fn acquire(worker: &WorkerIdentity) -> Result<Self> {
-        Self::start(SettingsWorker::Verified(worker.clone()))
+        Self::start(SettingsWorker::Verified(worker.clone()), None)
+    }
+
+    pub(crate) fn acquire_watched(
+        worker: &WorkerIdentity,
+        invalidate: PlaybackInvalidator,
+    ) -> Result<Self> {
+        Self::start(SettingsWorker::Verified(worker.clone()), Some(invalidate))
     }
 
     /// Probe settings only. This watch cannot be used for a worker feed.
     pub fn observe(worker: &WorkerObservation) -> Result<Self> {
-        Self::start(SettingsWorker::Diagnostic(worker.clone()))
+        Self::start(SettingsWorker::Diagnostic(worker.clone()), None)
     }
 
-    fn start(worker: SettingsWorker) -> Result<Self> {
+    fn start(worker: SettingsWorker, invalidate: Option<PlaybackInvalidator>) -> Result<Self> {
         worker.recheck().map_err(worker_refusal)?;
         let owner = std::thread::current().id();
         let events = Arc::new(AtomicU64::new(0));
-        let monitor = SettingsMonitor::start(&events)?;
+        let monitor = SettingsMonitor::start_watched(&events, invalidate.clone())?;
         let state = run_acquire(&events, || worker.recheck(), || monitor.read())?;
+        monitor.verified(std::time::Instant::now())?;
         Ok(Self {
             owner,
             worker,
@@ -225,6 +234,24 @@ impl ClipboardPrivacyWatch {
             &self.events,
             || self.worker.recheck(),
             || self.monitor.read(),
+        )?;
+        self.monitor.verified(std::time::Instant::now())
+    }
+
+    /// Only for non-content feed operations bracketed by live worker checks.
+    /// A slow or idle monitor must complete fresh reads synchronously.
+    /// Clipboard content operations always use `recheck` under their lock.
+    pub(in crate::workstation) fn maintain_feed(&self) -> Result<()> {
+        if !self.unchanged() {
+            return Err(refuse(ClipboardRefusal::Invalid, "clipboard watch lost"));
+        }
+        if !self.monitor.recent()? {
+            self.recheck()?;
+        }
+        require(
+            self.unchanged(),
+            ClipboardRefusal::Invalid,
+            "clipboard watch lost",
         )
     }
 }
@@ -317,10 +344,18 @@ fn revoke_roaming_enabled_changed(token: i64) {
 }
 
 impl ClipboardSubscriptions {
-    fn subscribe(owner: ThreadId, events: &Arc<AtomicU64>) -> Result<Self> {
+    fn subscribe(
+        owner: ThreadId,
+        events: &Arc<AtomicU64>,
+        invalidate: Option<PlaybackInvalidator>,
+    ) -> Result<Self> {
         let history_events = Arc::clone(events);
+        let history_invalidate = invalidate.clone();
         let history_handler = EventHandler::<IInspectable>::new(move |_, _| {
             history_events.fetch_add(1, Ordering::SeqCst);
+            if let Some(invalidate) = &history_invalidate {
+                invalidate.invalidate();
+            }
             Ok(())
         });
         let history_token = Clipboard::HistoryEnabledChanged(&history_handler).map_err(|_| {
@@ -338,6 +373,9 @@ impl ClipboardSubscriptions {
         let roaming_events = Arc::clone(events);
         let roaming_handler = EventHandler::<IInspectable>::new(move |_, _| {
             roaming_events.fetch_add(1, Ordering::SeqCst);
+            if let Some(invalidate) = &invalidate {
+                invalidate.invalidate();
+            }
             Ok(())
         });
         let roaming_token = Clipboard::RoamingEnabledChanged(&roaming_handler).map_err(|_| {

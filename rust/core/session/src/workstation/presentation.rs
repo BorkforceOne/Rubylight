@@ -112,6 +112,15 @@ impl Surface {
         host: &mut Coordinator<P>,
         attachment: &Attachment,
     ) -> Result<Receiver, CoordinatorError> {
+        self.subscribe_inner(host, attachment, false)
+    }
+
+    fn subscribe_inner<P: WorkstationProvider>(
+        &self,
+        host: &mut Coordinator<P>,
+        attachment: &Attachment,
+        renewing_viewer: bool,
+    ) -> Result<Receiver, CoordinatorError> {
         if !self.active.load(Ordering::Acquire) {
             return Err(stale());
         }
@@ -123,10 +132,20 @@ impl Surface {
                 secure_prompt: false,
             },
         )?;
-        host.workstation()
-            .ok_or_else(stale)?
-            .validate_attachment(&self.publisher)
-            .map_err(CoordinatorError::Policy)?;
+        let workstation = host.workstation().ok_or_else(stale)?;
+        // A browser member may attach to its shared surface. A native viewer
+        // may only renew its own existing mTLS subscription to exactly the
+        // same sources, e.g. to recover a keyframe after the publisher left.
+        let publisher_valid = workstation.validate_attachment(&self.publisher).is_ok();
+        let shared_viewer = attachment.role == Role::Viewer
+            && (renewing_viewer || attachment.device.starts_with("browser-viewer:"))
+            && workstation.validate_attachment(attachment).is_ok()
+            && workstation.accepts_publisher(self.publisher.id, self.presentation);
+        if !publisher_valid && !shared_viewer {
+            workstation
+                .validate_attachment(&self.publisher)
+                .map_err(CoordinatorError::Policy)?;
+        }
         Ok(Receiver {
             // The version and variant bits make both halves nonzero. A new
             // subscription can never inherit the old input route.

@@ -350,7 +350,10 @@ pub fn held_for_others(h: &Shared) -> Option<butterpollo_session::power_action::
     }
     let by = state["now_by"].as_str()?.to_owned();
     drop(state);
-    crate::power_action::streaming(h, Some(&by))
+    crate::power_action::streaming(h, Some(&by)).or_else(|| {
+        h.workstation_busy()
+            .then_some(butterpollo_session::power_action::Busy::Work)
+    })
 }
 
 pub fn cancel(h: &Shared) -> Result<()> {
@@ -539,6 +542,27 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             }
             (None, None) => None,
         };
+        // Serialize and re-check right before spawning setup so an automatic update
+        // can never interrupt a racing Work start, startup measurement, detached
+        // session, or pending cleanup.
+        let work_runtime = (!install_now).then(|| h.work_runtime.get()).flatten();
+        let _work_admission = if let Some(runtime) = &work_runtime {
+            let Ok(guard) = runtime.admission.try_lock() else {
+                state["idle_since"] = json!(0);
+                return;
+            };
+            if h.workstation_busy_with_admission_held() {
+                state["idle_since"] = json!(0);
+                return;
+            }
+            Some(guard)
+        } else {
+            if !install_now && h.workstation_busy() {
+                state["idle_since"] = json!(0);
+                return;
+            }
+            None
+        };
         if state["automatic"] == true
             && let Some(version) = state["queued_version"].as_str()
         {
@@ -580,10 +604,14 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             let setup_pid = child.id();
             let setup_started = butterpollo_win_io::process::creation_time(setup_pid);
             let setup = (setup_started != 0).then_some((setup_pid, setup_started));
-            butterpollo_session::state::write_json(
+            if let Err(error) = butterpollo_session::state::write_json(
                 &h.directory.join("update-result.json"),
                 &installing_record(&candidate.version, &install, setup),
-            )?;
+            ) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
             drop(update_lock);
             let h = h.clone();
             std::thread::spawn(move || {

@@ -309,10 +309,9 @@ impl Session {
         // copy-mode rings never backpressure on their own `last_desktop` cache.
         if !self.zero_copy
             && !self.pool.has_capacity()
-            && self
-                .last_desktop
-                .as_ref()
-                .is_some_and(|image| Arc::strong_count(image) == 1)
+            && self.last_desktop.as_ref().is_some_and(|image| {
+                Arc::strong_count(image) == 1 && Arc::strong_count(&image.texture) == 2
+            })
         {
             self.last_desktop = None;
         }

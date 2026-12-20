@@ -17,6 +17,30 @@ use super::{
 };
 use rubylight_wire::work_bind::transport::{ClipboardSend, Delivery, ServerTransport};
 pub use rubylight_wire::work_bind::{Error, Route, Service, transport::Event};
+
+/// Outcome of polling an active controller transport when some video feeds may
+/// be advancing asynchronously off the control loop.
+pub enum ChannelPoll {
+    Event(Event),
+    DeferredInput { route: Route, record: Vec<u8> },
+    DeferredInputBind,
+}
+
+enum InnerPoll<R> {
+    Event(ChannelEvent<R>),
+    DeferredInput { route: R, record: Vec<u8> },
+    DeferredInputBind,
+}
+
+impl From<InnerPoll<Route>> for ChannelPoll {
+    fn from(poll: InnerPoll<Route>) -> Self {
+        match poll {
+            InnerPoll::Event(event) => Self::Event(event.into()),
+            InnerPoll::DeferredInput { route, record } => Self::DeferredInput { route, record },
+            InnerPoll::DeferredInputBind => Self::DeferredInputBind,
+        }
+    }
+}
 use std::{
     collections::BTreeMap,
     sync::Weak,
@@ -24,6 +48,15 @@ use std::{
 };
 
 const IDLE_CHECK: Duration = Duration::from_millis(500);
+
+// A newer local selection won the race between the metadata poll and the
+// worker's locked read. No record was sealed, so the stream remains usable.
+fn clipboard_copy_error(error: clipboard::Error) -> Error {
+    match error {
+        clipboard::Error::Conflict => Error::Conflict,
+        _ => Error::Denied,
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Link {
@@ -470,7 +503,8 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
     }
 
     /// Immediately retire any locally bound input channel whose window has
-    /// disappeared from the caller's live subscribed `targets`.
+    /// disappeared from the caller's live subscribed `targets` (or `live_keys`
+    /// when a subset of feeds is currently advancing off-thread).
     fn reconcile_input_targets<
         R: ChannelRoute,
         T: ChannelTransport<R>,
@@ -479,14 +513,18 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         &mut self,
         member: &mut ChannelMember<R, T>,
         targets: &[(&mut Sender, &mut Feed<S>)],
+        live_keys: Option<&[(u64, u64)]>,
     ) -> Result<(), Error> {
         let Some(bound_key) = member.input_window else {
             return Ok(());
         };
-        if targets
-            .iter()
-            .any(|(sender, _)| sender.window_key() == bound_key)
-        {
+        let still_live = match live_keys {
+            Some(keys) => keys.contains(&bound_key),
+            None => targets
+                .iter()
+                .any(|(sender, _)| sender.window_key() == bound_key),
+        };
+        if still_live {
             return Ok(());
         }
         if let Some((route, _)) = member.channels.get(&Service::Input) {
@@ -496,6 +534,87 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
             member.input_window = None;
         }
         Ok(())
+    }
+
+    fn bind_channel_inner<
+        R: ChannelRoute,
+        T: ChannelTransport<R>,
+        S: WindowSource<Encoded = AccessUnit>,
+    >(
+        &mut self,
+        member: &mut ChannelMember<R, T>,
+        service: Service,
+        targets: &mut [(&mut Sender, &mut Feed<S>)],
+    ) -> Result<ChannelEvent<R>, Error> {
+        let already_bound = member.channels.contains_key(&service)
+            || (service == Service::Input
+                && (member.input_window.is_some()
+                    || self
+                        .window_input
+                        .as_ref()
+                        .is_some_and(super::presentation::feed::input::Lease::active)));
+        let bound =
+            member
+                .socket
+                .respond_bind(self, &member.owner, service, already_bound, targets);
+        match self.checked_io(member, bound) {
+            Ok((link, bound_window)) => {
+                self.check_member(member)?;
+                let route = member.socket.route(service).ok_or(Error::Invalid)?.clone();
+                if service == Service::Input {
+                    member.input_window = bound_window;
+                }
+                member.channels.insert(service, (route.clone(), link));
+                Ok(ChannelEvent::Bound(route))
+            }
+            Err(Error::Denied) => {
+                self.check_member(member)?;
+                Ok(ChannelEvent::Refused(service))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn deliver_input_inner<
+        R: ChannelRoute,
+        T: ChannelTransport<R>,
+        S: WindowSource<Encoded = AccessUnit>,
+    >(
+        &mut self,
+        member: &mut ChannelMember<R, T>,
+        targets: &mut [(&mut Sender, &mut Feed<S>)],
+        route: R,
+        link: input::Link,
+        record: &[u8],
+    ) -> Result<Option<ChannelEvent<R>>, Error> {
+        let matched = member.input_window.and_then(|key| {
+            targets
+                .iter_mut()
+                .find(|(sender, _)| sender.window_key() == key)
+        });
+        let delivered =
+            match matched.map(|(sender, feed)| sender.dispatch_input(self, feed, link, record)) {
+                Some(Ok(input::Outcome::Delivered)) => true,
+                Some(Err(input::Error::Unavailable)) => {
+                    return self.uncertain_worker_release(member);
+                }
+                Some(Err(input::Error::Denied))
+                    if self.window_input.as_ref().is_some_and(|l| l.contains(link)) =>
+                {
+                    // Event::Pen refused cleanly for missing/revoked Tablet grant
+                    // after synchronous pen-only release; keep keyboard/mouse alive.
+                    self.check_member(member)?;
+                    return Ok(Some(ChannelEvent::Superseded));
+                }
+                _ => false,
+            };
+        if delivered {
+            Ok(Some(ChannelEvent::Received(route)))
+        } else {
+            self.check_member(member)?;
+            self.stop_channel_inner(member, &route)?;
+            Ok(Some(ChannelEvent::Stopped(route)))
+        }
     }
 
     /// Process one record. Only the local video selection supplies a target.
@@ -527,6 +646,19 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
     /// Enforces strict stop-before-rebind when switching input from window A to
     /// window B and immediately retires any active input route whose window is
     /// no longer present in `targets`.
+    /// Return whether the member's currently pinned input window is present in
+    /// `targets` (i.e., not currently advancing on a background video worker).
+    pub fn input_target_ready<S: WindowSource<Encoded = AccessUnit>>(
+        &self,
+        member: &Member,
+        targets: &[(&mut Sender, &mut Feed<S>)],
+    ) -> bool {
+        member
+            .inner
+            .input_window
+            .is_some_and(|key| targets.iter().any(|(sender, _)| sender.window_key() == key))
+    }
+
     pub fn serve_channels_windows<S: WindowSource<Encoded = AccessUnit>>(
         &mut self,
         member: &mut Member,
@@ -534,8 +666,61 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         destination: Option<Revision>,
         wait: bool,
     ) -> Result<Option<Event>, Error> {
+        self.serve_channels_windows_inner(&mut member.inner, targets, destination, wait)
+            .map(|opt| opt.map(Into::into))
+    }
+
+    /// Poll controller channels when some subscribed feeds are temporarily
+    /// advancing on background worker threads. `live_keys` lists every live
+    /// subscribed `(window, incarnation)` so active input routes are never
+    /// falsely retired while their feed is busy encoding.
+    pub fn serve_channels_windows_with_live<S: WindowSource<Encoded = AccessUnit>>(
+        &mut self,
+        member: &mut Member,
+        targets: &mut [(&mut Sender, &mut Feed<S>)],
+        live_keys: &[(u64, u64)],
+        destination: Option<Revision>,
+        wait: bool,
+    ) -> Result<Option<ChannelPoll>, Error> {
         Ok(self
-            .serve_channels_windows_inner(&mut member.inner, targets, destination, wait)?
+            .serve_channels_windows_poll(
+                &mut member.inner,
+                targets,
+                Some(live_keys),
+                destination,
+                wait,
+            )?
+            .map(Into::into))
+    }
+
+    /// Complete a deferred `Service::Input` binding once all subscribed feeds
+    /// are available in `targets`.
+    pub fn complete_deferred_input_bind<S: WindowSource<Encoded = AccessUnit>>(
+        &mut self,
+        member: &mut Member,
+        targets: &mut [(&mut Sender, &mut Feed<S>)],
+    ) -> Result<Event, Error> {
+        self.check_member(&mut member.inner)?;
+        Ok(self
+            .bind_channel_inner(&mut member.inner, Service::Input, targets)?
+            .into())
+    }
+
+    /// Deliver one previously deferred `RWIP` packet once its pinned feed has
+    /// returned from background video advance. Stale routes are ignored.
+    pub fn deliver_deferred_input<S: WindowSource<Encoded = AccessUnit>>(
+        &mut self,
+        member: &mut Member,
+        targets: &mut [(&mut Sender, &mut Feed<S>)],
+        route: &Route,
+        record: &[u8],
+    ) -> Result<Option<Event>, Error> {
+        self.check_member(&mut member.inner)?;
+        let Ok(Link::Input(link)) = member.inner.link(route) else {
+            return Ok(None);
+        };
+        Ok(self
+            .deliver_input_inner(&mut member.inner, targets, route.clone(), link, record)?
             .map(Into::into))
     }
 
@@ -550,13 +735,33 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         destination: Option<Revision>,
         wait: bool,
     ) -> Result<Option<ChannelEvent<R>>, Error> {
+        Ok(
+            match self.serve_channels_windows_poll(member, targets, None, destination, wait)? {
+                Some(InnerPoll::Event(event)) => Some(event),
+                Some(InnerPoll::DeferredInput { .. } | InnerPoll::DeferredInputBind) | None => None,
+            },
+        )
+    }
+
+    fn serve_channels_windows_poll<
+        R: ChannelRoute,
+        T: ChannelTransport<R>,
+        S: WindowSource<Encoded = AccessUnit>,
+    >(
+        &mut self,
+        member: &mut ChannelMember<R, T>,
+        targets: &mut [(&mut Sender, &mut Feed<S>)],
+        live_keys: Option<&[(u64, u64)]>,
+        destination: Option<Revision>,
+        wait: bool,
+    ) -> Result<Option<InnerPoll<R>>, Error> {
         if member.checked.elapsed() >= IDLE_CHECK {
             self.sync_channels_inner(member)?;
         } else {
             self.check_member(member)?;
             self.reconcile_channels(member)?;
         }
-        self.reconcile_input_targets(member, targets)?;
+        self.reconcile_input_targets(member, targets, live_keys)?;
         let read = member.socket.delivery_at(wait, destination);
         let Some(ChannelRecord {
             data,
@@ -580,88 +785,67 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
             {
                 ChannelEvent::Stopped(route)
             }
+            ChannelDelivery::Binding(Service::Input, _)
+                if live_keys.is_some_and(|keys| targets.len() < keys.len()) =>
+            {
+                return Ok(Some(InnerPoll::DeferredInputBind));
+            }
             ChannelDelivery::Binding(service, _) => {
-                let already_bound = member.channels.contains_key(&service)
-                    || (service == Service::Input
-                        && (member.input_window.is_some()
-                            || self
-                                .window_input
-                                .as_ref()
-                                .is_some_and(super::presentation::feed::input::Lease::active)));
-                let bound = member.socket.respond_bind(
-                    self,
-                    &member.owner,
-                    service,
-                    already_bound,
-                    targets,
-                );
-                match self.checked_io(member, bound) {
-                    Ok((link, bound_window)) => {
-                        self.check_member(member)?;
-                        let route = member.socket.route(service).ok_or(Error::Invalid)?.clone();
-                        if service == Service::Input {
-                            member.input_window = bound_window;
-                        }
-                        member.channels.insert(service, (route.clone(), link));
-                        ChannelEvent::Bound(route)
-                    }
-                    Err(Error::Denied) => {
-                        self.check_member(member)?;
-                        ChannelEvent::Refused(service)
-                    }
-                    Err(error) => return Err(error),
-                }
+                self.bind_channel_inner(member, service, targets)?
             }
             ChannelDelivery::Stopped(route) => {
                 self.retire_channel(member, &route)?;
                 ChannelEvent::Stopped(route)
             }
-            ChannelDelivery::Data(route, record) => {
-                let delivered = match member.link(&route)? {
-                    Link::Audio(link) => self
+            ChannelDelivery::Data(route, record) => match member.link(&route)? {
+                Link::Audio(link) => {
+                    let delivered = self
                         .microphone_since(&member.owner, link, &record, record_started)
-                        .is_ok(),
-                    Link::Clipboard(link) => destination.is_some_and(|expected| {
+                        .is_ok();
+                    if delivered {
+                        ChannelEvent::Received(route)
+                    } else {
+                        self.check_member(member)?;
+                        self.stop_channel_inner(member, &route)?;
+                        ChannelEvent::Stopped(route)
+                    }
+                }
+                Link::Clipboard(link) => {
+                    let delivered = destination.is_some_and(|expected| {
                         self.paste_clipboard(&member.owner, link, expected, &record)
                             .is_ok()
-                    }),
-                    Link::Input(link) => {
-                        let matched = member.input_window.and_then(|key| {
-                            targets
-                                .iter_mut()
-                                .find(|(sender, _)| sender.window_key() == key)
-                        });
-                        match matched
-                            .map(|(sender, feed)| sender.dispatch_input(self, feed, link, &record))
-                        {
-                            Some(Ok(input::Outcome::Delivered)) => true,
-                            Some(Err(input::Error::Unavailable)) => {
-                                return self.uncertain_worker_release(member);
-                            }
-                            Some(Err(input::Error::Denied))
-                                if self.window_input.as_ref().is_some_and(|l| l.contains(link)) =>
-                            {
-                                // Event::Pen refused cleanly for missing/revoked Tablet grant
-                                // after synchronous pen-only release; keep keyboard/mouse alive.
-                                self.check_member(member)?;
-                                return Ok(Some(ChannelEvent::Superseded));
-                            }
-                            _ => false,
-                        }
+                    });
+                    if delivered {
+                        ChannelEvent::Received(route)
+                    } else {
+                        self.check_member(member)?;
+                        self.stop_channel_inner(member, &route)?;
+                        ChannelEvent::Stopped(route)
                     }
-                };
-                if delivered {
-                    ChannelEvent::Received(route)
-                } else {
-                    self.check_member(member)?;
-                    self.stop_channel_inner(member, &route)?;
-                    ChannelEvent::Stopped(route)
                 }
-            }
+                Link::Input(link) => {
+                    let target_ready = member.input_window.is_some_and(|key| {
+                        targets.iter().any(|(sender, _)| sender.window_key() == key)
+                    });
+                    if !target_ready
+                        && member
+                            .input_window
+                            .is_some_and(|key| live_keys.is_some_and(|keys| keys.contains(&key)))
+                    {
+                        return Ok(Some(InnerPoll::DeferredInput { route, record }));
+                    }
+                    let Some(event) =
+                        self.deliver_input_inner(member, targets, route, link, &record)?
+                    else {
+                        return Ok(None);
+                    };
+                    event
+                }
+            },
             ChannelDelivery::Superseded => ChannelEvent::Superseded,
             ChannelDelivery::Other(bytes) => ChannelEvent::Other(bytes),
         };
-        Ok(Some(event))
+        Ok(Some(InnerPoll::Event(event)))
     }
 
     pub fn send_playback(&mut self, member: &mut Member, route: &Route) -> Result<bool, Error> {
@@ -672,19 +856,42 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
             return Err(Error::Invalid);
         }
         self.check_member(&mut member.inner)?;
+        // Avoid pulling time-sensitive samples while an earlier fragment
+        // is blocked. The next authorized poll can collect a short burst.
         if member.inner.socket.clipboard_write_pending() {
             return Ok(false);
         }
-        let record = match self.playback(&member.inner.owner, link) {
-            Ok(Some(record)) => record,
-            Ok(None) => return Ok(false),
+        let batch = match self.read_playback(&member.inner.owner, link, audio::MAX_PLAYBACK_BLOCKS)
+        {
+            Ok(batch) => batch,
             Err(_) => {
                 self.check_member(&mut member.inner)?;
                 self.stop_channel(member, route)?;
                 return Err(Error::Unavailable);
             }
         };
-        let result = member.inner.socket.send(&record);
+        // All blocks came from the same observed worker operation. Recheck
+        // each exact port and grant, then submit the complete burst once.
+        // Never reuse an earlier observation across a potentially slow send.
+        let mut records = Vec::with_capacity(batch.len());
+        for block in batch {
+            self.check_member(&mut member.inner)?;
+            let record = match self.seal_playback(&member.inner.owner, link, block) {
+                Ok(Some(record)) => record,
+                Ok(None) => continue,
+                Err(_) => {
+                    self.check_member(&mut member.inner)?;
+                    self.stop_channel(member, route)?;
+                    return Err(Error::Unavailable);
+                }
+            };
+            records.push(record);
+        }
+        if records.is_empty() {
+            return Ok(false);
+        }
+        self.check_member(&mut member.inner)?;
+        let result = member.inner.socket.send_playback_batch(route, &records);
         self.checked_io(&mut member.inner, result)?;
         Ok(true)
     }
@@ -706,7 +913,7 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         self.checked_io(&mut member.inner, ready)?;
         let record = self.copy_clipboard(&member.inner.owner, link, revision, format);
         self.check_member(&mut member.inner)?;
-        let record = record.map_err(|_| Error::Denied)?;
+        let record = record.map_err(clipboard_copy_error)?;
         let ticket = member.inner.socket.queue_clipboard(route, record);
         member.inner.copy = Some((self.checked_io(&mut member.inner, ticket)?, format));
         Ok(())
@@ -755,7 +962,7 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         self.check_member(&mut member.inner)?;
         let record = self.copy_clipboard(&member.inner.owner, link, revision, format);
         self.check_member(&mut member.inner)?;
-        let record = record.map_err(|_| Error::Denied)?;
+        let record = record.map_err(clipboard_copy_error)?;
         let result = member.inner.socket.send(&record);
         self.checked_io(&mut member.inner, result)
     }

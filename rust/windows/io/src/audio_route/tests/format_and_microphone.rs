@@ -165,6 +165,14 @@ fn policy_config_abi_and_surround_formats_match_windows_contract() {
         std::mem::offset_of!(PolicyVtbl, default),
         13 * size_of::<usize>()
     );
+    assert_eq!(
+        std::mem::offset_of!(PolicyVtbl, visibility),
+        14 * size_of::<usize>()
+    );
+    assert_eq!(full_range_mask(3), 3);
+    assert_eq!(full_range_mask(0x3f), 0x37);
+    assert_eq!(full_range_mask(0x63f), 0x637);
+    assert_eq!(full_range_mask(0x2d63f), 0x2d637);
     for (channels, mask) in [(2, 3), (6, 0x3f), (8, 0x63f), (12, 0x2d63f)] {
         let bytes = virtual_format(channels, Sample::Pcm24, false);
         // SAFETY: `bytes` is a whole WAVEFORMATEXTENSIBLE from virtual_format, read unaligned.
@@ -527,6 +535,7 @@ fn apply_virtual_format_preserves_pending_capture_before_across_writes_and_merge
         applied: "{steam}".into(),
         format: None,
         capture_before: [Some("{usb-mic}".into()), None, None],
+        reenabled_endpoint: None,
     };
     save(dir.path(), &prior)?;
     let pending_before = pending(dir.path());
@@ -546,6 +555,7 @@ fn apply_virtual_format_preserves_pending_capture_before_across_writes_and_merge
         applied: "{steam}".into(),
         format: None,
         capture_before: seed_capture_before(pending_before.as_ref(), false),
+        reenabled_endpoint: None,
     };
     let applied =
         apply_virtual_format_with(&policy, "{steam}", 6, 24, dir.path(), &mut journal, |_| {
@@ -581,6 +591,7 @@ fn apply_virtual_format_preserves_pending_capture_before_across_writes_and_merge
         applied: "{steam}".into(),
         format: None,
         capture_before: seed_capture_before(pending_before.as_ref(), false),
+        reenabled_endpoint: None,
     };
     assert!(
         apply_virtual_format_with(
@@ -647,6 +658,7 @@ fn apply_virtual_format_save_never_repersists_capture_before_after_microphone_cl
         applied: "{steam}".into(),
         format: None,
         capture_before: [Some("{usb-mic}".into()), None, None],
+        reenabled_endpoint: None,
     };
     save(dir.path(), &prior)?;
     let policy = RacingMicPolicy {
@@ -757,5 +769,85 @@ fn surround_format_aligns_the_virtual_sinks_speaker_layout_once() -> Result<()> 
         |_| Ok(()),
     )?;
     assert_eq!(*policy.speaker_writes.borrow(), vec![0x63f, 3]);
+    Ok(())
+}
+
+#[test]
+fn surround_format_aligns_speakers_before_set_format_and_reloads_when_drifted() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    // 1. Switching 5.1 -> 7.1 writes PhysicalSpeakers + FullRangeSpeakers (0x63f) BEFORE
+    // SetDeviceFormat so Windows' audio engine builds the endpoint graph for 7.1 on the first try (#299).
+    let policy = FakeFormatPolicy::new(virtual_format(6, Sample::Float32, false), 8);
+    let mut journal = Journal::default();
+    assert_eq!(
+        apply_virtual_format_with(
+            &policy,
+            "{virtual}",
+            8,
+            24,
+            dir.path(),
+            &mut journal,
+            |_| Ok(()),
+        )?,
+        8
+    );
+    assert_eq!(
+        *policy.events.borrow(),
+        vec!["set_speakers:0x63f".to_owned(), "set_format:8".to_owned()]
+    );
+
+    // 2. Fast path with matching speakers: zero set_speakers and zero set_format calls (#226).
+    policy.events.borrow_mut().clear();
+    assert_eq!(
+        apply_virtual_format_with(
+            &policy,
+            "{virtual}",
+            8,
+            24,
+            dir.path(),
+            &mut journal,
+            |_| Ok(()),
+        )?,
+        8
+    );
+    assert!(policy.events.borrow().is_empty());
+
+    // 3. Fast path where Windows left PhysicalSpeakers at stereo (0x3) while mix format was 7.1:
+    // updates PhysicalSpeakers to 0x63f AND reloads set_format once so audiosrv picks up 7.1 (#299).
+    policy.speakers.replace(Some(3));
+    policy.events.borrow_mut().clear();
+    assert_eq!(
+        apply_virtual_format_with(
+            &policy,
+            "{virtual}",
+            8,
+            24,
+            dir.path(),
+            &mut journal,
+            |_| Ok(()),
+        )?,
+        8
+    );
+    assert_eq!(
+        *policy.events.borrow(),
+        vec!["set_speakers:0x63f".to_owned(), "set_format:8".to_owned()]
+    );
+
+    // 4. All candidates rejected (stereo-only sink asked for 7.1): restores initial speaker mask.
+    let stereo_only = FakeFormatPolicy::new(virtual_format(2, Sample::Pcm16, false), 2);
+    let mut stereo_journal = Journal::default();
+    assert!(
+        apply_virtual_format_with(
+            &stereo_only,
+            "{stereo-only}",
+            8,
+            16,
+            dir.path(),
+            &mut stereo_journal,
+            |_| Ok(()),
+        )
+        .is_err()
+    );
+    assert_eq!(*stereo_only.speakers.borrow(), Some(3));
     Ok(())
 }

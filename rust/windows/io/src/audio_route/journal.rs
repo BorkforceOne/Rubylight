@@ -30,6 +30,11 @@ pub(super) struct Journal {
     /// endpoint (Steam Streaming Microphone) took during the stream.
     #[serde(default)]
     pub(super) capture_before: [Option<String>; 3],
+    /// A virtual playback endpoint that was disabled (`DEVICE_STATE_DISABLED`,
+    /// e.g. via SoundSwitch or Windows Sound settings) before the stream and
+    /// temporarily re-enabled so game audio stays off the host PC speakers (#322).
+    #[serde(default)]
+    pub(super) reenabled_endpoint: Option<String>,
 }
 
 impl Journal {
@@ -37,6 +42,7 @@ impl Journal {
         !self.applied.is_empty()
             || self.format.is_some()
             || self.capture_before.iter().any(Option::is_some)
+            || self.reenabled_endpoint.is_some()
     }
 }
 
@@ -102,6 +108,9 @@ pub(super) trait RestoreBackend {
     fn set_default(&self, id: &str, role: ERole) -> Result<()>;
     fn format(&self, id: &str) -> Result<Vec<u8>>;
     fn set_format(&self, id: &str, format: &[u8]) -> Result<()>;
+    fn set_visibility(&self, _id: &str, _visible: bool) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct HostRestoreBackend(Policy);
@@ -118,6 +127,9 @@ impl RestoreBackend for HostRestoreBackend {
     }
     fn set_format(&self, id: &str, format: &[u8]) -> Result<()> {
         self.0.set_format(id, format)
+    }
+    fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
+        self.0.set_visibility(id, visible)
     }
 }
 
@@ -453,6 +465,60 @@ fn restore_with_logging_lock_report(
                 }
                 Err(error) => {
                     failed.get_or_insert(error);
+                }
+            }
+        }
+    }
+    if let Some(reenabled) = journal.reenabled_endpoint.clone() {
+        let still_default = playback_failed
+            || playback_after.as_ref().is_none_or(|defaults| {
+                defaults
+                    .iter()
+                    .flatten()
+                    .any(|id| id.eq_ignore_ascii_case(&reenabled))
+            });
+        if still_default {
+            if quiet_retry {
+                tracing::debug!(
+                    device = %device_name(all, Some(&reenabled)),
+                    "deferring virtual audio sink re-disable while endpoint is still an active default"
+                );
+            } else {
+                tracing::info!(
+                    device = %device_name(all, Some(&reenabled)),
+                    "deferring virtual audio sink re-disable while endpoint is still an active default"
+                );
+            }
+            failed.get_or_insert_with(|| {
+                anyhow::anyhow!(
+                    "deferred virtual audio sink re-disable while endpoint is still an active default"
+                )
+            });
+        } else {
+            match backend.set_visibility(&reenabled, false) {
+                Ok(()) => {
+                    tracing::info!(
+                        device = %device_name(all, Some(&reenabled)),
+                        "re-disabled virtual audio sink that was disabled before the stream"
+                    );
+                    journal.reenabled_endpoint = None;
+                    journal_dirty = true;
+                }
+                Err(error) => {
+                    if quiet_retry {
+                        tracing::debug!(
+                            device = %device_name(all, Some(&reenabled)),
+                            error = %format!("{error:#}"),
+                            "could not re-disable virtual audio sink yet"
+                        );
+                    } else {
+                        tracing::warn!(
+                            device = %device_name(all, Some(&reenabled)),
+                            error = %format!("{error:#}"),
+                            "could not re-disable virtual audio sink"
+                        );
+                    }
+                    failed.get_or_insert(error.context("re-disabling virtual audio sink"));
                 }
             }
         }

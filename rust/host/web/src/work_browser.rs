@@ -50,10 +50,22 @@ struct RateLimiter {
     buckets: HashMap<IpAddr, RateBucket>,
 }
 
+fn rate_limit_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let o = v6.octets();
+            IpAddr::V6(Ipv6Addr::from([
+                o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], 0, 0, 0, 0, 0, 0, 0, 0,
+            ]))
+        }
+        v4 => v4,
+    }
+}
+
 impl RateLimiter {
     fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
-        let ip = ip.to_canonical();
-        if let Some(bucket) = self.buckets.get_mut(&ip) {
+        let key = rate_limit_key(ip);
+        if let Some(bucket) = self.buckets.get_mut(&key) {
             if now.saturating_duration_since(bucket.window_start) >= RATE_LIMIT_WINDOW {
                 bucket.window_start = now;
                 bucket.count = 1;
@@ -69,17 +81,19 @@ impl RateLimiter {
             self.buckets
                 .retain(|_, b| now.saturating_duration_since(b.window_start) < RATE_LIMIT_WINDOW);
             if self.buckets.len() >= RATE_LIMIT_MAX_IPS
-                && let Some(oldest) = self
+                && let Some(victim) = self
                     .buckets
                     .iter()
-                    .min_by_key(|(_, b)| b.window_start)
+                    .min_by_key(|(_, b)| {
+                        (b.count >= RATE_LIMIT_MAX_REQUESTS, b.count, b.window_start)
+                    })
                     .map(|(k, _)| *k)
             {
-                self.buckets.remove(&oldest);
+                self.buckets.remove(&victim);
             }
         }
         self.buckets.insert(
-            ip,
+            key,
             RateBucket {
                 window_start: now,
                 count: 1,
@@ -542,5 +556,30 @@ mod tests {
             "https://user@example.com"
         ));
         assert!(!origin_matches_host("example.com", "https://example.com "));
+    }
+
+    #[test]
+    fn rate_limiter_buckets_ipv6_by_64_and_preserves_limited_buckets() {
+        let now = Instant::now();
+        let mut limiter = RateLimiter::default();
+        let limited_v6 = IpAddr::V6("2001:db8:abcd:1::1".parse().unwrap());
+        for _ in 0..RATE_LIMIT_MAX_REQUESTS {
+            assert!(limiter.allow(limited_v6, now));
+        }
+        // A different interface ID in the same /64 shares the exhausted bucket.
+        let same_slash_64 = IpAddr::V6("2001:db8:abcd:1::ffff".parse().unwrap());
+        assert!(!limiter.allow(same_slash_64, now));
+
+        // Flooding with fresh IPv4 addresses must not evict the actively rate-limited /64.
+        for i in 1..=(RATE_LIMIT_MAX_IPS + 32) {
+            let ip = IpAddr::V4(Ipv4Addr::new(
+                10,
+                ((i >> 16) & 0xff) as u8,
+                ((i >> 8) & 0xff) as u8,
+                (i & 0xff) as u8,
+            ));
+            assert!(limiter.allow(ip, now));
+        }
+        assert!(!limiter.allow(limited_v6, now));
     }
 }

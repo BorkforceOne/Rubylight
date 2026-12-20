@@ -29,13 +29,14 @@ use crate::{
     workstation::identity::{SettingsWorker, WatchRole, WorkerIdentity, WorkerObservation},
 };
 use anyhow::{Result, bail, ensure};
+use butterpollo_media_policy::workstation::playback::PlaybackInvalidator;
 use std::{
     cell::RefCell,
     marker::PhantomData,
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     thread::ThreadId,
     time::{Duration, Instant},
@@ -81,19 +82,60 @@ impl ChildPlaybackPin {
     /// single active render endpoint with all capture endpoints and defaults
     /// positively absent.
     pub fn acquire(worker: &WorkerIdentity) -> Result<Self> {
-        Self::acquire_mode(SettingsWorker::Verified(worker.clone()), Mode::Render)
+        Self::acquire_mode(SettingsWorker::Verified(worker.clone()), Mode::Render, None)
+    }
+
+    pub(crate) fn acquire_watched(
+        worker: &WorkerIdentity,
+        microphone: bool,
+        invalidate: PlaybackInvalidator,
+    ) -> Result<Self> {
+        let mode = if microphone {
+            Mode::Duplex
+        } else {
+            Mode::Render
+        };
+        Self::acquire_mode(
+            SettingsWorker::Verified(worker.clone()),
+            mode,
+            Some(invalidate),
+        )
+    }
+
+    /// Capture-only helper mode: require a single active capture endpoint with
+    /// matching defaults and positively absent render endpoints and defaults.
+    pub(crate) fn acquire_capture_watched(
+        worker: &WorkerIdentity,
+        invalidate: PlaybackInvalidator,
+    ) -> Result<Self> {
+        Self::acquire_mode(
+            SettingsWorker::Verified(worker.clone()),
+            Mode::Capture,
+            Some(invalidate),
+        )
     }
 
     /// The installed private helper disables RDP playback and capture.
     /// Never accept a newly visible output as a substitute for no audio.
-    pub(crate) fn require_audio_off(worker: &WorkerIdentity) -> Result<Self> {
-        Self::acquire_mode(SettingsWorker::Verified(worker.clone()), Mode::Off)
+    pub(crate) fn require_audio_off_watched(
+        worker: &WorkerIdentity,
+        invalidate: PlaybackInvalidator,
+    ) -> Result<Self> {
+        Self::acquire_mode(
+            SettingsWorker::Verified(worker.clone()),
+            Mode::Off,
+            Some(invalidate),
+        )
     }
 
     /// Record the actual initial topology without configuring endpoints.
     /// This watch can never satisfy a private worker's route checks.
     pub fn observe(worker: &WorkerObservation) -> Result<Self> {
-        Self::acquire_mode(SettingsWorker::Diagnostic(worker.clone()), Mode::Observe)
+        Self::acquire_mode(
+            SettingsWorker::Diagnostic(worker.clone()),
+            Mode::Observe,
+            None,
+        )
     }
 
     /// Separate probe-only operation. Require a live limited observation and
@@ -239,18 +281,37 @@ impl ChildPlaybackPin {
         observe_retirement(&self.events, || self.recheck(), read_snapshot)
     }
 
-    fn acquire_mode(worker: SettingsWorker, mode: Mode) -> Result<Self> {
+    fn acquire_mode(
+        worker: SettingsWorker,
+        mode: Mode,
+        invalidate: Option<PlaybackInvalidator>,
+    ) -> Result<Self> {
         worker.recheck()?;
         let _com = ComGuard::new()?;
-        let events = Arc::new(AtomicU64::new(0));
-        let wake_events = Arc::clone(&events);
-        let watch = EndpointWatch::new_filtered(
-            Arc::new(move || {
-                wake_events.fetch_add(1, Ordering::SeqCst);
-            }),
-            NotifyFilter::All,
+        let (state, events, watch) = acquire_with_settle(
+            mode,
+            SettleBudget {
+                timeout: CAPTURE_SETTLE_TIMEOUT,
+                interval: CAPTURE_SETTLE_INTERVAL,
+            },
+            || worker.recheck(),
+            |wake_events, wake_state| {
+                let invalidate = invalidate.clone();
+                EndpointWatch::new_filtered(
+                    Arc::new(move || {
+                        notify_on_event(&wake_events, &wake_state, || {
+                            if let Some(invalidate) = &invalidate {
+                                invalidate.invalidate();
+                            }
+                        });
+                    }),
+                    NotifyFilter::All,
+                )
+            },
+            read_snapshot,
+            std::thread::sleep,
+            Instant::now,
         )?;
-        let state = run_acquire(mode, &events, || worker.recheck(), read_snapshot)?;
         Ok(Self {
             owner: std::thread::current().id(),
             worker,
@@ -339,26 +400,30 @@ struct ChildSnapshot {
 enum Mode {
     Observe,
     Render,
+    Capture,
+    Duplex,
     Off,
 }
 
 impl Mode {
-    fn pin(self, snapshot: &ChildSnapshot) -> Result<Option<PinnedDevice>> {
+    fn pin(self, snapshot: &ChildSnapshot) -> Result<(Option<PinnedDevice>, Option<PinnedDevice>)> {
         match self {
             Self::Observe => anyhow::bail!("missing initial playback observation"),
-            Self::Render => resolve(snapshot).map(Some),
+            Self::Render => resolve(snapshot).map(|render| (Some(render), None)),
+            Self::Capture => {
+                require_absent(&snapshot.render, "playback")?;
+                let capture = resolve_direction(&snapshot.capture, "capture", true)?;
+                Ok((None, Some(capture)))
+            }
+            Self::Duplex => {
+                let render = resolve_direction(&snapshot.render, "playback", false)?;
+                let capture = resolve_direction(&snapshot.capture, "capture", true)?;
+                Ok((Some(render), Some(capture)))
+            }
             Self::Off => {
-                for direction in [&snapshot.render, &snapshot.capture] {
-                    ensure!(
-                        direction.endpoints.is_empty()
-                            && direction
-                                .defaults
-                                .iter()
-                                .all(|role| *role == DefaultQuery::Absent),
-                        "cannot verify that workstation audio remains off"
-                    );
-                }
-                Ok(None)
+                require_absent(&snapshot.render, "playback")?;
+                require_absent(&snapshot.capture, "capture")?;
+                Ok((None, None))
             }
         }
     }
@@ -369,6 +434,7 @@ struct ChildPinCore {
     baseline: ChildSnapshot,
     mode: Mode,
     pinned: Option<PinnedDevice>,
+    pinned_capture: Option<PinnedDevice>,
     events: u64,
     invalid: bool,
 }
@@ -380,11 +446,12 @@ impl ChildPinCore {
             Mode::Observe => Mode::Render,
             specified => specified,
         };
-        let pinned = mode.pin(&baseline)?;
+        let (pinned, pinned_capture) = mode.pin(&baseline)?;
         Ok(Self {
             baseline,
             mode,
             pinned,
+            pinned_capture,
             events,
             invalid: false,
         })
@@ -429,9 +496,9 @@ impl ChildPinCore {
                 snapshot == &self.baseline,
                 "audio routing changed since the workstation child audio pin"
             );
-            let current = self.mode.pin(snapshot)?;
+            let (current_render, current_capture) = self.mode.pin(snapshot)?;
             ensure!(
-                current == self.pinned,
+                current_render == self.pinned && current_capture == self.pinned_capture,
                 "pinned child audio endpoint changed; the pin was not re-resolved"
             );
             Ok(())
@@ -461,6 +528,80 @@ fn pin_unchanged(
                     WatchRole::Diagnostic => state.observing_audio_off(),
                 }
         })
+}
+
+const CAPTURE_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+const CAPTURE_SETTLE_INTERVAL: Duration = Duration::from_millis(150);
+
+const WATCH_UNARMED: u8 = 0;
+const WATCH_ARMED: u8 = 1;
+const WATCH_PRE_DIRTY: u8 = 2;
+
+fn notify_on_event(events: &AtomicU64, watch_state: &AtomicU8, on_armed: impl FnOnce()) {
+    events.fetch_add(1, Ordering::SeqCst);
+    if watch_state.compare_exchange(
+        WATCH_UNARMED,
+        WATCH_PRE_DIRTY,
+        Ordering::SeqCst,
+        Ordering::SeqCst,
+    ) == Err(WATCH_ARMED)
+    {
+        on_armed();
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SettleBudget {
+    timeout: Duration,
+    interval: Duration,
+}
+
+fn acquire_with_settle<W>(
+    mode: Mode,
+    budget: SettleBudget,
+    mut recheck_worker: impl FnMut() -> Result<()>,
+    mut register_watch: impl FnMut(Arc<AtomicU64>, Arc<AtomicU8>) -> Result<W>,
+    mut read: impl FnMut() -> Result<ChildSnapshot>,
+    mut sleep: impl FnMut(Duration),
+    mut now: impl FnMut() -> Instant,
+) -> Result<(ChildPinCore, Arc<AtomicU64>, W)> {
+    let settle = matches!(mode, Mode::Capture | Mode::Duplex);
+    let deadline = now() + budget.timeout;
+    loop {
+        recheck_worker()?;
+        let events = Arc::new(AtomicU64::new(0));
+        let watch_state = Arc::new(AtomicU8::new(WATCH_UNARMED));
+        let watch = register_watch(Arc::clone(&events), Arc::clone(&watch_state))?;
+        match run_acquire(mode, &events, &mut recheck_worker, &mut read) {
+            Ok(state) => {
+                // Forward notifications to the caller's invalidator only after
+                // a settled pin is established; a pre-acquire arrival transitions
+                // WATCH_UNARMED -> WATCH_PRE_DIRTY without poisoning the gate.
+                if events.load(Ordering::SeqCst) == 0
+                    && watch_state
+                        .compare_exchange(
+                            WATCH_UNARMED,
+                            WATCH_ARMED,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                        )
+                        .is_ok()
+                {
+                    return Ok((state, events, watch));
+                }
+                if !settle || now() >= deadline {
+                    bail!("audio topology changed during the workstation child audio check");
+                }
+            }
+            Err(error) => {
+                if !settle || now() >= deadline || recheck_worker().is_err() {
+                    return Err(error);
+                }
+            }
+        }
+        drop(watch);
+        sleep(budget.interval);
+    }
 }
 
 fn run_acquire(
@@ -635,54 +776,82 @@ fn nonempty_id(value: &str) -> Option<String> {
     nonempty_norm(value).filter(|id| !id.trim().is_empty())
 }
 
-fn resolve(snapshot: &ChildSnapshot) -> Result<PinnedDevice> {
+const RENDER_ENDPOINT_PREFIX: &str = "{0.0.0.00000000}.";
+const CAPTURE_ENDPOINT_PREFIX: &str = "{0.0.1.00000000}.";
+
+fn validate_endpoint_flow(endpoint_id: &str, capture: bool, kind: &str) -> Result<()> {
+    let id = endpoint_id.trim_start();
+    if id.starts_with("{0.0.") {
+        let expected = if capture {
+            CAPTURE_ENDPOINT_PREFIX
+        } else {
+            RENDER_ENDPOINT_PREFIX
+        };
+        ensure!(
+            id.starts_with(expected) && id.len() > expected.len(),
+            "workstation child audio pin {kind} endpoint ID has unexpected audio flow prefix"
+        );
+    }
+    Ok(())
+}
+
+fn require_absent(direction: &ChildDirectionSnapshot, kind: &str) -> Result<()> {
     ensure!(
-        snapshot.render.endpoints.len() == 1,
-        "workstation child audio pin requires exactly one active playback endpoint"
+        direction.endpoints.is_empty(),
+        "workstation child audio pin requires no active {kind} endpoints"
     );
-    let device = &snapshot.render.endpoints[0];
+    for role in &direction.defaults {
+        match role {
+            DefaultQuery::Absent => {}
+            DefaultQuery::Present(_) => {
+                bail!("workstation child audio pin requires no {kind} default endpoints");
+            }
+            DefaultQuery::Error => {
+                bail!("workstation child audio pin {kind} default query failed");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_direction(
+    direction: &ChildDirectionSnapshot,
+    kind: &str,
+    capture: bool,
+) -> Result<PinnedDevice> {
+    ensure!(
+        direction.endpoints.len() == 1,
+        "workstation child audio pin requires exactly one active {kind} endpoint"
+    );
+    let device = &direction.endpoints[0];
     let endpoint_id = nonempty_id(&device.endpoint_id).ok_or_else(|| {
-        anyhow::anyhow!("workstation child audio pin requires a non-empty playback endpoint")
+        anyhow::anyhow!("workstation child audio pin requires a non-empty {kind} endpoint")
     })?;
+    validate_endpoint_flow(&endpoint_id, capture, kind)?;
     let container_id = match &device.container_id {
         Some(raw) => Some(nonempty_id(raw).ok_or_else(|| {
-            anyhow::anyhow!("workstation child audio pin playback device identity is incomplete")
+            anyhow::anyhow!("workstation child audio pin {kind} device identity is incomplete")
         })?),
         None => None,
     };
-    for role in &snapshot.render.defaults {
+    for role in &direction.defaults {
         match role {
             DefaultQuery::Present(raw) => {
                 let id = nonempty_id(raw).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "workstation child audio pin requires non-empty playback defaults"
+                        "workstation child audio pin requires non-empty {kind} defaults"
                     )
                 })?;
                 ensure!(
                     id == endpoint_id,
-                    "workstation child audio pin requires all three playback defaults to match the sole active endpoint"
+                    "workstation child audio pin requires all three {kind} defaults to match the sole active endpoint"
                 );
             }
             DefaultQuery::Absent => {
-                bail!("workstation child audio pin requires all three playback default roles");
+                bail!("workstation child audio pin requires all three {kind} default roles");
             }
             DefaultQuery::Error => {
-                bail!("workstation child audio pin playback default query failed");
-            }
-        }
-    }
-    ensure!(
-        snapshot.capture.endpoints.is_empty(),
-        "workstation child audio pin requires no active capture endpoints"
-    );
-    for role in &snapshot.capture.defaults {
-        match role {
-            DefaultQuery::Absent => {}
-            DefaultQuery::Present(_) => {
-                bail!("workstation child audio pin requires no capture default endpoints");
-            }
-            DefaultQuery::Error => {
-                bail!("workstation child audio pin capture default query failed");
+                bail!("workstation child audio pin {kind} default query failed");
             }
         }
     }
@@ -690,6 +859,12 @@ fn resolve(snapshot: &ChildSnapshot) -> Result<PinnedDevice> {
         endpoint_id,
         container_id,
     })
+}
+
+fn resolve(snapshot: &ChildSnapshot) -> Result<PinnedDevice> {
+    let render = resolve_direction(&snapshot.render, "playback", false)?;
+    require_absent(&snapshot.capture, "capture")?;
+    Ok(render)
 }
 
 #[cfg(test)]
@@ -1286,5 +1461,240 @@ mod tests {
                 &state
             ));
         }
+    }
+
+    fn remote_capture_snapshot() -> ChildSnapshot {
+        ChildSnapshot {
+            render: ChildDirectionSnapshot {
+                endpoints: Vec::new(),
+                defaults: std::array::from_fn(|_| DefaultQuery::Absent),
+            },
+            capture: ChildDirectionSnapshot {
+                endpoints: vec![device_record("child-capture-1", Some("container-cap-1"))],
+                defaults: std::array::from_fn(|_| DefaultQuery::Present("child-capture-1".into())),
+            },
+        }
+    }
+
+    #[test]
+    fn capture_and_duplex_modes_pin_single_remote_audio_capture_endpoint() {
+        let capture_only = remote_capture_snapshot();
+        let mut pin = ChildPinCore::new(Mode::Capture, capture_only.clone(), 0).unwrap();
+        assert!(pin.verify(&capture_only, 0).is_ok());
+        assert!(ChildPinCore::new(Mode::Off, capture_only.clone(), 0).is_err());
+        assert!(ChildPinCore::new(Mode::Render, capture_only.clone(), 0).is_err());
+        assert!(ChildPinCore::new(Mode::Duplex, capture_only.clone(), 0).is_err());
+
+        let mut duplex = valid_snapshot();
+        duplex.capture = capture_only.capture.clone();
+        let mut pin = ChildPinCore::new(Mode::Duplex, duplex.clone(), 0).unwrap();
+        assert!(pin.verify(&duplex, 0).is_ok());
+        assert!(ChildPinCore::new(Mode::Render, duplex.clone(), 0).is_err());
+        assert!(ChildPinCore::new(Mode::Off, duplex.clone(), 0).is_err());
+        assert!(ChildPinCore::new(Mode::Capture, duplex.clone(), 0).is_err());
+
+        // Localized friendly names (e.g. German "Remoteaudio") and arbitrary
+        // adapter strings must work without relying on English text matching.
+        let mut localized = duplex.clone();
+        localized.capture.endpoints[0].name = "Remoteaudio".into();
+        localized.capture.endpoints[0].adapter = "Remotedesktop-Audio".into();
+        assert!(ChildPinCore::new(Mode::Duplex, localized.clone(), 0).is_ok());
+        let mut capture_localized = capture_only.clone();
+        capture_localized.capture.endpoints[0].name = "Remoteaudio".into();
+        capture_localized.capture.endpoints[0].adapter = "Remotedesktop-Audio".into();
+        assert!(ChildPinCore::new(Mode::Capture, capture_localized, 0).is_ok());
+
+        // Windows structured endpoint IDs must match the expected audio flow
+        // prefix (render `{0.0.0.00000000}.`, capture `{0.0.1.00000000}.`).
+        let render_mmdev_id = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
+        let capture_mmdev_id = "{0.0.1.00000000}.{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}";
+        let mut structured_ok = duplex.clone();
+        structured_ok.render.endpoints[0].endpoint_id = render_mmdev_id.into();
+        structured_ok.render.defaults =
+            std::array::from_fn(|_| DefaultQuery::Present(render_mmdev_id.into()));
+        structured_ok.capture.endpoints[0].endpoint_id = capture_mmdev_id.into();
+        structured_ok.capture.defaults =
+            std::array::from_fn(|_| DefaultQuery::Present(capture_mmdev_id.into()));
+        assert!(ChildPinCore::new(Mode::Duplex, structured_ok.clone(), 0).is_ok());
+
+        // Reject render MMDevice ID in capture slot.
+        let mut wrong_capture_flow = structured_ok.clone();
+        wrong_capture_flow.capture.endpoints[0].endpoint_id = render_mmdev_id.into();
+        wrong_capture_flow.capture.defaults =
+            std::array::from_fn(|_| DefaultQuery::Present(render_mmdev_id.into()));
+        assert!(ChildPinCore::new(Mode::Duplex, wrong_capture_flow, 0).is_err());
+
+        // Reject capture MMDevice ID in render slot.
+        let mut wrong_render_flow = structured_ok.clone();
+        wrong_render_flow.render.endpoints[0].endpoint_id = capture_mmdev_id.into();
+        wrong_render_flow.render.defaults =
+            std::array::from_fn(|_| DefaultQuery::Present(capture_mmdev_id.into()));
+        assert!(ChildPinCore::new(Mode::Duplex, wrong_render_flow, 0).is_err());
+
+        // Reject empty GUID suffix on structured capture ID.
+        let mut empty_suffix = duplex.clone();
+        empty_suffix.capture.endpoints[0].endpoint_id = CAPTURE_ENDPOINT_PREFIX.into();
+        empty_suffix.capture.defaults =
+            std::array::from_fn(|_| DefaultQuery::Present(CAPTURE_ENDPOINT_PREFIX.into()));
+        assert!(ChildPinCore::new(Mode::Duplex, empty_suffix, 0).is_err());
+
+        // Reject multiple capture endpoints.
+        let mut extra = duplex.clone();
+        extra
+            .capture
+            .endpoints
+            .push(device_record("child-capture-2", None));
+        assert!(ChildPinCore::new(Mode::Duplex, extra, 0).is_err());
+
+        // Reject mismatched capture default.
+        let mut mismatch = duplex.clone();
+        mismatch.capture.defaults[2] = DefaultQuery::Present("other-capture".into());
+        assert!(ChildPinCore::new(Mode::Duplex, mismatch.clone(), 0).is_err());
+        assert!(pin.verify(&mismatch, 0).is_err());
+        assert!(pin.verify(&duplex, 0).is_err());
+    }
+
+    #[test]
+    fn duplex_acquire_waits_for_delayed_capture_endpoint_without_spurious_invalidation() {
+        use std::cell::Cell;
+        let render_only = valid_snapshot();
+        let mut duplex = valid_snapshot();
+        duplex.capture = remote_capture_snapshot().capture;
+        let invalidated = Arc::new(AtomicU64::new(0));
+        let mut attempt = 0u32;
+        let mut sleeps = 0u32;
+        let current_time = Cell::new(Instant::now());
+        let (mut pin, events, fire_event) = acquire_with_settle(
+            Mode::Duplex,
+            SettleBudget {
+                timeout: Duration::from_secs(5),
+                interval: Duration::from_millis(150),
+            },
+            || Ok(()),
+            |wake_events, wake_state| {
+                let invalidated = Arc::clone(&invalidated);
+                Ok(move || {
+                    notify_on_event(&wake_events, &wake_state, || {
+                        invalidated.fetch_add(1, Ordering::SeqCst);
+                    });
+                })
+            },
+            || {
+                attempt += 1;
+                match attempt {
+                    1 | 2 => Ok(render_only.clone()),
+                    _ => Ok(duplex.clone()),
+                }
+            },
+            |delay| {
+                sleeps += 1;
+                current_time.set(current_time.get() + delay);
+            },
+            || current_time.get(),
+        )
+        .unwrap();
+        assert_eq!(events.load(Ordering::SeqCst), 0);
+        assert_eq!(invalidated.load(Ordering::SeqCst), 0);
+        assert!(sleeps >= 1);
+
+        // Post-acquire notification immediately invalidates both the gate and pin.
+        fire_event();
+        assert_eq!(invalidated.load(Ordering::SeqCst), 1);
+        assert_eq!(events.load(Ordering::SeqCst), 1);
+        let owner = std::thread::current().id();
+        assert!(
+            run_recheck(
+                owner,
+                owner,
+                &mut pin,
+                &events,
+                || Ok(()),
+                || Ok(duplex.clone()),
+            )
+            .is_err()
+        );
+        assert!(pin.is_invalid());
+    }
+
+    #[test]
+    fn duplex_acquire_retries_when_arrival_notification_fires_during_settle() {
+        use std::cell::Cell;
+        let render_only = valid_snapshot();
+        let mut duplex = valid_snapshot();
+        duplex.capture = remote_capture_snapshot().capture;
+        let invalidated = Arc::new(AtomicU64::new(0));
+        let watch_idx = Cell::new(0u32);
+        let mut reads = 0u32;
+        let current_time = Cell::new(Instant::now());
+        let (pin, events, fire_event) = acquire_with_settle(
+            Mode::Duplex,
+            SettleBudget {
+                timeout: Duration::from_secs(5),
+                interval: Duration::from_millis(150),
+            },
+            || Ok(()),
+            |wake_events, wake_state| {
+                let idx = watch_idx.get() + 1;
+                watch_idx.set(idx);
+                let invalidated = Arc::clone(&invalidated);
+                let notify = move || {
+                    notify_on_event(&wake_events, &wake_state, || {
+                        invalidated.fetch_add(1, Ordering::SeqCst);
+                    });
+                };
+                if idx == 1 {
+                    // Simulate async AUDIO_INPUT capture endpoint arrival firing
+                    // right after registration on attempt 1.
+                    notify();
+                }
+                Ok(notify)
+            },
+            || {
+                reads += 1;
+                if watch_idx.get() == 1 {
+                    Ok(render_only.clone())
+                } else {
+                    Ok(duplex.clone())
+                }
+            },
+            |delay| current_time.set(current_time.get() + delay),
+            || current_time.get(),
+        )
+        .unwrap();
+        assert_eq!(watch_idx.get(), 2);
+        assert!(reads >= 2);
+        assert_eq!(invalidated.load(Ordering::SeqCst), 0);
+        assert_eq!(events.load(Ordering::SeqCst), 0);
+        assert!(!pin.is_invalid());
+
+        fire_event();
+        assert_eq!(invalidated.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn duplex_acquire_aborts_immediately_on_worker_failure() {
+        let mut worker_calls = 0u32;
+        let mut sleeps = 0u32;
+        let now = Instant::now();
+        let err = acquire_with_settle(
+            Mode::Duplex,
+            SettleBudget {
+                timeout: Duration::from_secs(5),
+                interval: Duration::from_millis(150),
+            },
+            || {
+                worker_calls += 1;
+                if worker_calls >= 2 {
+                    bail!("worker gone");
+                }
+                Ok(())
+            },
+            |_, _| Ok(()),
+            || Ok(valid_snapshot()),
+            |_| sleeps += 1,
+            || now,
+        );
+        assert!(err.is_err());
+        assert_eq!(sleeps, 0);
     }
 }

@@ -139,6 +139,9 @@
   let browserCaps = $state<WorkBrowserCapabilities>(detectBrowserCapabilities());
   let stats = $state.raw<StreamStats | null>(null);
   let agentState = $state<WorkAgentState | null>(null);
+  let agentBusy = $state(false);
+  let agentPollTimer: ReturnType<typeof setTimeout> | undefined;
+  let agentCsrfToken = '';
   let statsLook: Look | null = null;
   let statsTimer: ReturnType<typeof setTimeout> | undefined;
   let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -542,11 +545,14 @@
     expiryTimer = undefined;
     clearTimeout(statsTimer);
     statsTimer = undefined;
+    clearTimeout(agentPollTimer);
+    agentPollTimer = undefined;
     clearTimeout(barTimer);
     barTimer = undefined;
     statsLook = null;
     stats = null;
     agentState = null;
+    agentBusy = false;
     closeConfirmDialog();
     applyingDisplay = false;
     displayError = '';
@@ -705,6 +711,141 @@
       }
     }
     wakeToolbar();
+  }
+
+  function parseWorkAgentPayload(raw: unknown): WorkAgentState | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const candidate =
+      obj.agent && typeof obj.agent === 'object' && !Array.isArray(obj.agent)
+        ? (obj.agent as Record<string, unknown>)
+        : obj.session &&
+            typeof obj.session === 'object' &&
+            !Array.isArray(obj.session) &&
+            (obj.session as Record<string, unknown>).agent &&
+            typeof (obj.session as Record<string, unknown>).agent === 'object'
+          ? ((obj.session as Record<string, unknown>).agent as Record<string, unknown>)
+          : null;
+    if (!candidate) return null;
+    const recent_actions = Array.isArray(candidate.recent_actions)
+      ? candidate.recent_actions
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+          .slice(-5)
+          .map((item) => ({
+            timestamp_ms: typeof item.timestamp_ms === 'number' && Number.isFinite(item.timestamp_ms) ? Math.trunc(item.timestamp_ms) : 0,
+            tool: typeof item.tool === 'string' && item.tool.trim() ? neutral(item.tool.trim()) : 'action',
+            summary: typeof item.summary === 'string' ? neutral(item.summary.trim()) : '',
+            outcome: typeof item.outcome === 'string' && item.outcome.trim() ? neutral(item.outcome.trim()) : 'ok',
+          }))
+      : [];
+    return {
+      active: candidate.active === true,
+      paused: candidate.paused === true,
+      awaiting_approval: candidate.awaiting_approval === true,
+      killed: candidate.killed === true,
+      cooldown_remaining_ms:
+        typeof candidate.cooldown_remaining_ms === 'number' && Number.isFinite(candidate.cooldown_remaining_ms)
+          ? Math.max(0, Math.trunc(candidate.cooldown_remaining_ms))
+          : 0,
+      hotkey:
+        typeof candidate.hotkey === 'string' && candidate.hotkey.trim()
+          ? neutral(candidate.hotkey.trim())
+          : 'Ctrl+Alt+Esc',
+      recent_actions,
+    };
+  }
+
+  function startAgentPolling(myId: number, mySignal: AbortSignal) {
+    clearTimeout(agentPollTimer);
+    const AGENT_POLL_INTERVAL_MS = 2000;
+    const poll = async () => {
+      if (phase !== 'streaming' || !isAttachmentCurrent(myId, mySignal)) return;
+      try {
+        const res = await fetch('/api/workstations', {
+          credentials: 'same-origin',
+          signal: mySignal,
+        });
+        if (!isAttachmentCurrent(myId, mySignal)) return;
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          // Stop polling silently when this Work origin has no console session.
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as unknown;
+          if (isAttachmentCurrent(myId, mySignal)) {
+            agentState = parseWorkAgentPayload(data);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors and retry while streaming.
+      }
+      if (phase === 'streaming' && isAttachmentCurrent(myId, mySignal)) {
+        agentPollTimer = setTimeout(() => void poll(), AGENT_POLL_INTERVAL_MS);
+      }
+    };
+    agentPollTimer = setTimeout(() => void poll(), 250);
+  }
+
+  async function sendAgentControlAction(
+    action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent',
+    successNotice: string,
+    failurePrefix: string,
+    releaseMode: 'none' | 'held' | 'local',
+    retried = false,
+  ): Promise<void> {
+    if (!agentState || agentBusy) return;
+    agentBusy = true;
+    try {
+      if (!agentCsrfToken) {
+        const csrfRes = await fetch('/api/csrf-token', { credentials: 'same-origin' });
+        if (!csrfRes.ok) {
+          throw new Error(`HTTP ${csrfRes.status}`);
+        }
+        const csrfBody = (await csrfRes.json()) as { csrf_token?: string };
+        if (!csrfBody.csrf_token) {
+          throw new Error('Missing CSRF token');
+        }
+        agentCsrfToken = csrfBody.csrf_token;
+      }
+      const res = await fetch('/api/workstations', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': agentCsrfToken,
+        },
+        body: JSON.stringify({ action }),
+      });
+      const text = await res.text();
+      if (res.status === 400 && !retried && text.includes('CSRF token required')) {
+        agentCsrfToken = '';
+        agentBusy = false;
+        return sendAgentControlAction(action, successNotice, failurePrefix, releaseMode, true);
+      }
+      if (!res.ok) {
+        let message = text || `HTTP ${res.status}`;
+        try {
+          const parsed = JSON.parse(text) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          // Keep plain-text error body.
+        }
+        throw new Error(message);
+      }
+      if (releaseMode === 'held') releaseHeldInputOnly();
+      else if (releaseMode === 'local') releaseLocalInput(true);
+      try {
+        agentState = parseWorkAgentPayload(text ? (JSON.parse(text) as unknown) : null);
+      } catch {
+        // Keep last authoritative state until next poll if response wasn't JSON.
+      }
+      notice = successNotice;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      notice = `${failurePrefix}: ${neutral(msg)}`;
+    } finally {
+      if (!retried) agentBusy = false;
+    }
   }
 
   function startStatsPolling(myId: number, mySignal: AbortSignal) {
@@ -1054,6 +1195,7 @@
       syncAudioElements();
       wakeToolbar();
       startStatsPolling(myId, mySignal);
+      startAgentPolling(myId, mySignal);
       await tick();
       if (!isAttachmentCurrent(myId, mySignal)) return;
       if (canControl) surface?.focus();
@@ -1113,17 +1255,39 @@
   }
 
   function handlePauseAgent() {
-    if (!agentState) return;
-    releaseHeldInputOnly();
-    agentState = { ...agentState, active: false, paused: true };
-    notice = 'AI agent paused. Click Take over to resume local control.';
+    void sendAgentControlAction(
+      'pause_agent',
+      'AI agent paused and held inputs released.',
+      'Could not pause AI agent',
+      'held',
+    );
   }
 
   function handleTakeOverAgent() {
-    if (!agentState) return;
-    releaseLocalInput(true);
-    agentState = { ...agentState, active: false, paused: false };
-    notice = 'Took over workstation control from AI agent.';
+    void sendAgentControlAction(
+      'takeover_agent',
+      'Took over workstation control from AI agent.',
+      'Could not take over from AI agent',
+      'local',
+    );
+  }
+
+  function handleApproveAgent() {
+    void sendAgentControlAction(
+      'approve_agent',
+      'AI agent session approved.',
+      'Could not approve AI agent session',
+      'none',
+    );
+  }
+
+  function handleDenyAgent() {
+    void sendAgentControlAction(
+      'deny_agent',
+      'AI agent session denied and held inputs released.',
+      'Could not deny AI agent session',
+      'held',
+    );
   }
 
   function handleRetryStream() {
@@ -1872,8 +2036,11 @@
     >
       <AgentActiveOverlay
         agent={agentState}
+        busy={agentBusy}
         onpause={handlePauseAgent}
         ontakeover={handleTakeOverAgent}
+        onapprove={handleApproveAgent}
+        ondeny={handleDenyAgent}
       />
 
       <WorkToolbar

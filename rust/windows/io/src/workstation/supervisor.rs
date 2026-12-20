@@ -25,10 +25,11 @@ use std::time::{Duration, Instant};
 
 mod confirmation;
 mod helper;
+mod microphone;
 pub mod service;
 pub mod setup;
 pub mod share;
-pub use helper::{WindowFactory, run_helper};
+pub use helper::{PlaybackSource, WindowFactory, run_helper};
 use service::{Setup, WorkerLink};
 
 pub(crate) use butterpollo_session::workstation::supervisor::valid_pipe_id;
@@ -44,6 +45,14 @@ struct Login {
 }
 
 impl Login {
+    fn check_principal(&self, session: u32, principal: (String, u64)) -> Result<()> {
+        ensure!(
+            session == self.session && principal.0 == self.sid && principal.1 == self.luid,
+            "workstation logon changed"
+        );
+        Ok(())
+    }
+
     fn sample(session: u32) -> Result<Self> {
         ensure!(
             !matches!(session, 0 | u32::MAX),
@@ -74,6 +83,7 @@ impl Login {
 pub(crate) struct LaunchTarget {
     console: Login,
     worker: Option<Login>,
+    readback: confirmation::Readback,
 }
 
 impl LaunchTarget {
@@ -88,6 +98,7 @@ impl LaunchTarget {
         let target = Self {
             console,
             worker: None,
+            readback: Default::default(),
         };
         target.recheck()?;
         Ok(target)
@@ -104,6 +115,7 @@ impl LaunchTarget {
         let target = Self {
             console: self.console.clone(),
             worker: Some(worker),
+            readback: Default::default(),
         };
         target.recheck()?;
         Ok(target)
@@ -123,6 +135,29 @@ impl LaunchTarget {
             );
         }
         Ok(())
+    }
+
+    /// Always verify the current Windows session pair, active protocols,
+    /// accounts and authentication LUIDs. Only the duplicate WTS logon-time
+    /// queries are shared with this worker's independent, sticky monitor.
+    fn observe_pair(&self, pair: ChildSessions) -> Result<Inventory> {
+        let worker = self.worker.as_ref().context("missing worker logon")?;
+        ensure!(process::is_system(), "workstation host identity lost");
+        let snapshot = inventory()?;
+        verify_pair(&snapshot, pair)?;
+        self.console
+            .check_principal(pair.parent, identity::session_principal(pair.parent)?)?;
+        worker.check_principal(pair.child, identity::session_principal(pair.child)?)?;
+        if !self.readback.recent(Instant::now())? {
+            ensure!(
+                Login::sample(pair.parent)? == self.console
+                    && Login::sample(pair.child)? == *worker,
+                "workstation session pair changed"
+            );
+            // A concurrent monitor failure always wins, including during startup.
+            self.readback.recent(Instant::now())?;
+        }
+        Ok(snapshot)
     }
 
     pub(crate) fn recheck(&self) -> Result<()> {
@@ -201,7 +236,7 @@ pub fn supervised_desktop(
     sign_in: super::desktop::SignIn,
 ) -> SupervisedDesktop<impl VideoLauncher<Media = WorkstationMedia> + Send> {
     SupervisedDesktop::new(
-        Installed(Vec::new(), None, false),
+        Installed(Vec::new(), None, false, false),
         matches!(sign_in, super::desktop::SignIn::LocalWindowsPrompt),
     )
 }
@@ -247,7 +282,7 @@ pub fn supervised_desktop_with_apps(
         "ambiguous workstation applications"
     );
     Ok(SupervisedDesktop::new(
-        Installed(apps, None, false),
+        Installed(apps, None, false, false),
         matches!(sign_in, super::desktop::SignIn::LocalWindowsPrompt),
     ))
 }
@@ -258,6 +293,7 @@ pub fn provisioned_desktop(
     apps: Vec<ApprovedApplication>,
     link: WorkerLink,
     playback: bool,
+    microphone: bool,
 ) -> Result<SupervisedDesktop<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send>> {
     ensure!(
         (link.2.is_some() || !apps.is_empty())
@@ -266,14 +302,14 @@ pub fn provisioned_desktop(
                 .iter()
                 .all(|b| a.id != b.id && !a.image.same_file(&b.image)))
     );
-    ensure!(!playback || matches!(sign_in, super::desktop::SignIn::Automatic));
+    ensure!((!playback && !microphone) || matches!(sign_in, super::desktop::SignIn::Automatic));
     Ok(SupervisedDesktop::new(
-        Installed(apps, Some(link), playback),
+        Installed(apps, Some(link), playback, microphone),
         matches!(sign_in, super::desktop::SignIn::LocalWindowsPrompt),
     ))
 }
 
-struct Installed(Vec<ApprovedApplication>, Option<WorkerLink>, bool);
+struct Installed(Vec<ApprovedApplication>, Option<WorkerLink>, bool, bool);
 
 struct Helper {
     // Drop confirmation authority before releasing the process job.
@@ -285,8 +321,9 @@ struct Helper {
     opened: Option<u64>,
     may_have_apps: bool,
     link: Option<WorkerLink>,
-    channels: Option<(WorkstationMedia, WorkstationMedia)>,
+    channels: Option<(WorkstationMedia, WorkstationMedia, WorkstationMedia)>,
     display: Option<(WorkstationMedia, WorkstationMedia)>,
+    microphone: Option<WorkstationMedia>,
     // Dropped after the process job, including on an aborted launch.
     companion: Option<super::webauthn::Staged>,
 }
@@ -305,7 +342,12 @@ pub(super) fn wait_for_pipe(delay: Duration) {
 }
 
 impl Helper {
-    fn launch(target: LaunchTarget, link: Option<WorkerLink>, playback: bool) -> Result<Self> {
+    fn launch(
+        target: LaunchTarget,
+        link: Option<WorkerLink>,
+        playback: bool,
+        microphone_enabled: bool,
+    ) -> Result<Self> {
         let (pipe, id) = Pipe::workstation_server()?;
         let confirmation = target
             .is_worker()
@@ -324,6 +366,7 @@ impl Helper {
             link,
             channels: None,
             display: None,
+            microphone: None,
             companion: None,
         };
         helper.alive()?;
@@ -343,8 +386,9 @@ impl Helper {
         let pipes = if helper.target.is_worker() && helper.link.is_some() {
             let (rpc, id) = WorkstationMedia::server()?;
             let (fence, stop) = WorkstationMedia::server()?;
-            helper.channels = Some((rpc, fence));
-            Some((id, stop))
+            let (playback, playback_id) = WorkstationMedia::server()?;
+            helper.channels = Some((rpc, fence, playback));
+            Some((id, stop, playback_id))
         } else {
             None
         };
@@ -357,11 +401,21 @@ impl Helper {
         } else {
             None
         };
+        let microphone =
+            if !helper.target.is_worker() && helper.link.is_some() && microphone_enabled {
+                let (pipe, id) = WorkstationMedia::server()?;
+                helper.microphone = Some(pipe);
+                Some(id)
+            } else {
+                None
+            };
         helper.pipe.send(&Setup {
             video: helper.link.as_ref().and_then(|l| l.2.clone()),
             playback,
+            microphone_enabled,
             pipes,
             display,
+            microphone,
         })?;
         Ok(helper)
     }
@@ -435,16 +489,17 @@ impl Helper {
             // The very last response can be buffered after a clean exit.
             if let Some(reply) = self.pipe.receive()? {
                 if let Some(display) = self.display.take() {
+                    let microphone = self.microphone.take();
                     self.link
                         .as_ref()
                         .context("missing display link")?
-                        .display_owner(self, generation, display)?;
+                        .display_owner(self, generation, display, microphone)?;
                 }
-                if let Some((rpc, fence)) = self.channels.take() {
+                if let Some((rpc, fence, playback)) = self.channels.take() {
                     self.link
                         .as_ref()
                         .context("missing service pipe")?
-                        .connect(self, generation, rpc, fence)?;
+                        .connect(self, generation, rpc, fence, playback)?;
                 }
                 if matches!(command, Command::ProvisionApplication { .. })
                     && self.link.is_some()
@@ -467,6 +522,33 @@ fn private<T>(result: Result<T>) -> ProviderResult<T> {
     result.map_err(|_| ProviderError::Unavailable)
 }
 
+fn private_stage<T>(stage: &'static str, started: Instant, result: Result<T>) -> ProviderResult<T> {
+    result.map_err(|_| {
+        tracing::warn!(
+            stage,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "Workstation supervisor step failed"
+        );
+        ProviderError::Unavailable
+    })
+}
+
+fn command_stage(command: &Command) -> &'static str {
+    match command {
+        Command::Open { .. } => "open_err",
+        Command::Enter { .. } => "enter_err",
+        Command::Pin { .. } => "pin_cmd_err",
+        Command::ProvisionApplication { .. } => "provision_cmd_err",
+        Command::WithdrawApplication { .. } => "withdraw_cmd_err",
+        Command::ApplicationLaunch { .. } => "app_launch_err",
+        Command::SelectVideo { .. } => "select_video_err",
+        Command::BindVideo { .. } => "bind_video_err",
+        Command::Check {} => "check_err",
+        Command::Stop {} => "stop_err",
+        Command::End {} => "end_err",
+    }
+}
+
 impl Drop for Helper {
     fn drop(&mut self) {
         if let Some(link) = &self.link {
@@ -476,17 +558,40 @@ impl Drop for Helper {
 }
 impl Channel for Helper {
     fn exchange(&mut self, request: Request) -> ProviderResult<Reply> {
-        private(self.request(request))
+        let stage = command_stage(&request.command());
+        let started = Instant::now();
+        let reply = private_stage(stage, started, self.request(request))?;
+        if reply.is_refused() {
+            tracing::warn!(
+                stage,
+                role = if self.target.is_worker() {
+                    "worker"
+                } else {
+                    "owner"
+                },
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "Workstation helper refused command"
+            );
+        }
+        Ok(reply)
     }
 
     fn reap(&mut self) -> ProviderResult<()> {
+        let started = Instant::now();
         match self.process.wait(Duration::from_secs(3)) {
             Ok(0) => Ok(()),
             Ok(_) if self.target.is_worker() => Ok(()),
             Err(_) if self.target.is_worker() && !self.may_have_apps => {
-                private(self.process.stop())
+                private_stage("reap_stop_err", started, self.process.stop())
             }
-            _ => Err(ProviderError::Unavailable),
+            _ => {
+                tracing::warn!(
+                    stage = "reap_err",
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "Workstation supervisor step failed"
+                );
+                Err(ProviderError::Unavailable)
+            }
         }
     }
 }
@@ -507,34 +612,47 @@ impl Port for WorkstationMedia {
 impl VideoLauncher for Installed {
     type Media = WorkstationMedia;
     fn prepare_media(&self, worker: &Helper) -> ProviderResult<(WorkstationMedia, String)> {
+        let started = Instant::now();
         if !worker.target.is_worker() {
             return Err(ProviderError::Unavailable);
         }
-        private(worker.alive())?;
-        private(worker.target.recheck())?;
-        private(WorkstationMedia::server())
+        private_stage("prepare_alive_err", started, worker.alive())?;
+        private_stage("prepare_recheck_err", started, worker.target.recheck())?;
+        private_stage("prepare_pipe_err", started, WorkstationMedia::server())
     }
 
     fn verify_media(&self, worker: &Helper, media: &WorkstationMedia) -> ProviderResult<()> {
+        let started = Instant::now();
         // The helper has already opened its end before acknowledging BindVideo.
         // Match the OS client PID with the still-live, job-pinned worker.
-        private(worker.alive())?;
-        if !worker.target.is_worker() || !private(media.connected(worker.process.pid))? {
+        private_stage("verify_media_alive_err", started, worker.alive())?;
+        if !worker.target.is_worker()
+            || !private_stage(
+                "verify_media_connected_err",
+                started,
+                media.connected(worker.process.pid),
+            )?
+        {
             return Err(ProviderError::Unavailable);
         }
-        private(worker.target.recheck())?;
-        private(worker.alive())
+        private_stage("verify_media_recheck_err", started, worker.target.recheck())?;
+        private_stage("verify_media_alive2_err", started, worker.alive())
     }
 }
 
 impl Launcher for Installed {
     type Handle = Helper;
     fn owner(&mut self) -> ProviderResult<(Helper, u32)> {
-        let target = private(LaunchTarget::owner())?;
+        let started = Instant::now();
+        let target = private_stage("owner_target_err", started, LaunchTarget::owner())?;
         if self.0.iter().any(|app| app.console != target.console) {
             return Err(ProviderError::Unavailable);
         }
-        let owner = private(Helper::launch(target, self.1.clone(), self.2))?;
+        let owner = private_stage(
+            "owner_launch_err",
+            started,
+            Helper::launch(target, self.1.clone(), self.2, self.3),
+        )?;
         let parent = owner.target.session();
         Ok((owner, parent))
     }
@@ -544,13 +662,20 @@ impl Launcher for Installed {
         owner: &Helper,
         pair: ChildSessions,
     ) -> ProviderResult<(Helper, WorkerStamp)> {
-        private(owner.alive())?;
-        let target = private(
+        let started = Instant::now();
+        private_stage("worker_owner_alive_err", started, owner.alive())?;
+        let target = private_stage(
+            "worker_target_err",
+            started,
             owner
                 .target
                 .child(pair, owner.opened.ok_or(ProviderError::Unavailable)?),
         )?;
-        let worker = private(Helper::launch(target, self.1.clone(), self.2))?;
+        let worker = private_stage(
+            "worker_launch_err",
+            started,
+            Helper::launch(target, self.1.clone(), self.2, self.3),
+        )?;
         let stamp = worker.stamp();
         self.verify(owner, &worker, pair, stamp)?;
         Ok((worker, stamp))
@@ -563,6 +688,7 @@ impl Launcher for Installed {
         pair: ChildSessions,
         stamp: WorkerStamp,
     ) -> ProviderResult<AccountKey> {
+        let started = Instant::now();
         if owner.target.is_worker()
             || !worker.target.is_worker()
             || worker.target.console != owner.target.console
@@ -570,9 +696,19 @@ impl Launcher for Installed {
         {
             return Err(ProviderError::Unavailable);
         }
-        private(worker.target.check_pair(pair))?;
-        private(owner.alive())?;
-        private(worker.alive())?;
+        let monitor = worker
+            .confirmation
+            .as_ref()
+            .ok_or(ProviderError::Unavailable)?;
+        if !monitor.running() {
+            return Err(ProviderError::Unavailable);
+        }
+        private_stage("verify_pair_err", started, worker.target.observe_pair(pair))?;
+        private_stage("verify_owner_alive_err", started, owner.alive())?;
+        private_stage("verify_worker_alive_err", started, worker.alive())?;
+        if !monitor.running() {
+            return Err(ProviderError::Unavailable);
+        }
         AccountKey::from_verified_pair(owner.target.account_sid(), worker.target.account_sid())
     }
 
@@ -581,6 +717,7 @@ impl Launcher for Installed {
     }
 
     fn provision(&self, worker: &Helper, id: u64) -> ProviderResult<Provision> {
+        let started = Instant::now();
         let app = self
             .0
             .iter()
@@ -589,12 +726,15 @@ impl Launcher for Installed {
         if !worker.target.is_worker() || worker.target.console != app.console {
             return Err(ProviderError::Unavailable);
         }
-        private(worker.target.recheck())?;
-        private(worker.alive())?;
-        let (handle, fingerprint) =
-            private(worker.process.provision_workstation_image(&app.image))?;
-        private(worker.target.recheck())?;
-        private(worker.alive())?;
+        private_stage("provision_recheck_err", started, worker.target.recheck())?;
+        private_stage("provision_alive_err", started, worker.alive())?;
+        let (handle, fingerprint) = private_stage(
+            "provision_image_err",
+            started,
+            worker.process.provision_workstation_image(&app.image),
+        )?;
+        private_stage("provision_recheck2_err", started, worker.target.recheck())?;
+        private_stage("provision_alive2_err", started, worker.alive())?;
         Provision::new(id, handle, fingerprint, app.video.clone())
     }
 
@@ -610,13 +750,18 @@ impl Launcher for Installed {
     }
 
     fn verify_closed(&self, owner: &Helper) -> ProviderResult<()> {
+        let started = Instant::now();
         // The limited owner may already see an empty slot while SYSTEM
         // still sees the signed-out child's WTSDown row. Never issue a
         // second logoff or weaken the independent parent check.
-        private(wait_for_closed(
-            || owner.target.recheck(),
-            || std::thread::sleep(Duration::from_millis(100)),
-        ))
+        private_stage(
+            "verify_closed_err",
+            started,
+            wait_for_closed(
+                || owner.target.recheck(),
+                || std::thread::sleep(Duration::from_millis(100)),
+            ),
+        )
     }
 }
 
@@ -634,6 +779,20 @@ fn wait_for_closed(mut verify: impl FnMut() -> Result<()>, mut pause: impl FnMut
 mod tests {
     use super::*;
     use crate::workstation::{SessionInfo, SessionProtocol};
+
+    #[test]
+    fn a_recent_logon_readback_still_requires_the_exact_session_sid_and_luid() {
+        let login = Login {
+            session: 7,
+            time: 23,
+            sid: "account".into(),
+            luid: 19,
+        };
+        assert!(login.check_principal(7, ("account".into(), 19)).is_ok());
+        assert!(login.check_principal(6, ("account".into(), 19)).is_err());
+        assert!(login.check_principal(7, ("other".into(), 19)).is_err());
+        assert!(login.check_principal(7, ("account".into(), 20)).is_err());
+    }
 
     #[test]
     fn independent_close_waits_for_wts_to_drain_but_never_assumes_success() {

@@ -281,6 +281,178 @@ fn slower_sources_are_claimed_on_arrival() {
     }
 }
 #[test]
+fn hybrid_pacing_puts_a_surplus_source_on_fixed_stream_slots() {
+    // A 240 Hz driver/desktop source on a 120 fps stream with capture and
+    // presentation jitter: fresh frames keep a fixed stream slot instead of
+    // inheriting the source's arrival jitter, while each claim still uses the
+    // newest capture available at its slot.
+    let frames = source(1000. / 240., 2., |i| if i % 7 == 0 { 0.6 } else { 0. });
+    let claims = simulate_with(
+        PERIOD,
+        &frames,
+        |i| if i % 5 == 0 { 0.8 } else { 0.2 },
+        |pacer| pacer.with_hybrid(true),
+    );
+    let steady = &claims[10..];
+    assert!(steady.len() >= 220, "only {} claims", steady.len());
+    for pair in steady.windows(2) {
+        let interval = pair[1].0 - pair[0].0;
+        assert!(
+            (interval - PERIOD).abs() < 0.02,
+            "slot interval {interval} ms"
+        );
+    }
+    for (claim, presented) in steady {
+        // The newest detected capture at the slot: at most one source interval
+        // plus the injected source jitter and detection delay old.
+        assert!(
+            *claim - *presented <= 1000. / 240. + 0.6 + 0.8 + 0.1,
+            "claimed for {} ms",
+            claim - presented
+        );
+    }
+    // Slower and stream-rate sources keep arrival pacing with hybrid on.
+    let slower = source(1000. / 60., 1., |_| 0.);
+    let claims = simulate_with(PERIOD, &slower, |_| 0.2, |pacer| pacer.with_hybrid(true));
+    assert_eq!(claims.len(), slower.len());
+}
+#[test]
+fn hybrid_pacing_restarts_its_slot_after_a_missed_slot() {
+    let start = Instant::now();
+    let period = Duration::from_secs_f64(PERIOD / 1000.);
+    let source_interval = Duration::from_millis(4);
+    let mut pacer = Pacer::new(start, period).with_hybrid(true);
+    assert_eq!(
+        pacer.decide(start, start, Some(source_interval)),
+        Pace::Claim
+    );
+    pacer.claimed(start);
+    // A capture five milliseconds past the next slot claims late and must
+    // give the following picture a full period rather than a 3.3 ms gap.
+    let late = start + period + Duration::from_millis(5);
+    assert_eq!(pacer.decide(late, late, Some(source_interval)), Pace::Claim);
+    pacer.claimed(late);
+    let near = late + period - Duration::from_millis(1);
+    assert_eq!(
+        pacer.decide(near, near, Some(source_interval)),
+        Pace::WaitUntil(late + period)
+    );
+    assert_eq!(
+        pacer.decide(late + period, late + period, Some(source_interval)),
+        Pace::Claim
+    );
+}
+#[test]
+fn hybrid_slot_advances_only_on_claim_and_resets_on_rate_or_phase_lock_change() {
+    let start = Instant::now();
+    let period_120 = Duration::from_nanos(8_333_333);
+    let period_60 = Duration::from_nanos(16_666_666);
+    let source_240 = Some(Duration::from_nanos(4_166_667));
+    let mut pacer = Pacer::new(start, period_120).with_hybrid(true);
+
+    // First claim initializes the slot only once confirmed.
+    assert_eq!(pacer.decide(start, start, source_240), Pace::Claim);
+    // Simulated backpressure/shed: retry 500 us later must still claim immediately,
+    // not skip an entire period.
+    let retry = start + Duration::from_micros(500);
+    assert_eq!(pacer.decide(retry, retry, source_240), Pace::Claim);
+    pacer.claimed_at(retry, retry);
+
+    // Next slot stays anchored to `start + period_120` within timer noise (`< period / 8`).
+    assert_eq!(
+        pacer.decide(retry + Duration::from_millis(1), retry, source_240),
+        Pace::WaitUntil(start + period_120)
+    );
+
+    // Period switch clears the old slot instead of waiting for the stale 120 Hz deadline.
+    let at_switch = start + Duration::from_millis(2);
+    pacer.set_period(at_switch, period_60);
+    assert_eq!(
+        pacer.decide(at_switch, at_switch, source_240),
+        Pace::WaitUntil(retry + period_60)
+    );
+    let at_60_slot = retry + period_60;
+    assert_eq!(
+        pacer.decide(at_60_slot, at_60_slot, source_240),
+        Pace::Claim
+    );
+    pacer.claimed_at(at_60_slot, at_60_slot);
+    assert_eq!(
+        pacer.decide(
+            at_60_slot + Duration::from_millis(1),
+            at_60_slot,
+            source_240
+        ),
+        Pace::WaitUntil(at_60_slot + period_60)
+    );
+
+    // Phase-lock toggle clears the hybrid slot so it re-derives from last_claim + period.
+    let at_lock = at_60_slot + period_60;
+    pacer.set_phase_locked(at_lock, true);
+    pacer.set_phase_locked(at_lock, false);
+    assert_eq!(pacer.decide(at_lock, at_lock, source_240), Pace::Claim);
+    // Bypass claim (IDR/rebuild without decide_capture) clears hybrid_slot instead
+    // of keeping a stale slot phase.
+    let at_reset = at_lock + Duration::from_millis(1);
+    pacer.reset_source_phase();
+    pacer.claimed_at(at_reset, at_reset);
+    assert_eq!(
+        pacer.decide(at_reset + Duration::from_millis(1), at_reset, source_240),
+        Pace::WaitUntil(at_reset + period_60)
+    );
+}
+#[test]
+fn hybrid_does_not_drain_grace_budget() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(8_333_333);
+    let source_240 = Some(Duration::from_nanos(4_166_667));
+    let mut pacer = Pacer::new(start, period).with_hybrid(true);
+    // Drain credit below CLAIM_CREDIT so credit-based arrival would call lend_grace.
+    // Hybrid repays the unpaced burst via allowed_at without draining grace.
+    pacer.claimed_at(start, start);
+    pacer.claimed_at(start, start);
+    let grace_before = pacer.grace();
+    let at_slot = start + period;
+    let Pace::WaitUntil(repaid_at) = pacer.decide(at_slot, at_slot, source_240) else {
+        panic!("expected hybrid to repay negative credit from unpaced burst");
+    };
+    assert!(repaid_at > at_slot);
+    assert!(
+        (pacer.grace() - grace_before).abs() < 1e-12,
+        "hybrid pacing drained grace from {grace_before} to {}",
+        pacer.grace()
+    );
+    assert_eq!(pacer.decide(repaid_at, repaid_at, source_240), Pace::Claim);
+    pacer.claimed_at(repaid_at, repaid_at);
+    // After repayment, hybrid returns cleanly to fixed 1-period slots.
+    assert_eq!(
+        pacer.decide(repaid_at + Duration::from_millis(1), repaid_at, source_240),
+        Pace::WaitUntil(repaid_at + period)
+    );
+    assert_eq!(
+        pacer.decide(repaid_at + period, repaid_at + period, source_240),
+        Pace::Claim
+    );
+}
+#[test]
+fn hybrid_cancel_clears_stale_slot_on_bypass_claim() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(8_333_333);
+    let source_240 = Some(Duration::from_nanos(4_166_667));
+    let mut pacer = Pacer::new(start, period).with_hybrid(true);
+    assert_eq!(pacer.decide(start, start, source_240), Pace::Claim);
+    // An earlier decide handed out `start`, then backpressure deferred the claim
+    // and an IDR bypassed `decide_capture` at `start + 500 us`.
+    pacer.cancel_hybrid_claim();
+    let bypass = start + Duration::from_micros(500);
+    pacer.claimed_at(bypass, bypass);
+    // The next slot must anchor to `bypass + period`, not stale `start + period`.
+    assert_eq!(
+        pacer.decide(bypass + Duration::from_millis(1), bypass, source_240),
+        Pace::WaitUntil(bypass + period)
+    );
+}
+#[test]
 fn an_unaligned_faster_source_stays_fresh_and_within_the_stream_rate() {
     for interval in [6., 1000. / 144., 1000. / 165., 1.] {
         let claims = simulate(PERIOD, &source(interval, 4., |_| 0.), |_| 0.3);

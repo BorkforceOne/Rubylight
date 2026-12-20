@@ -17,6 +17,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[path = "workstation_live/native_viewer.rs"]
+mod native_viewer;
+
 fn evidence(n: u64) -> host::IsolationEvidence {
     host::IsolationEvidence {
         sample: n,
@@ -77,11 +80,18 @@ impl ChildDesktop for Desktop {
 }
 struct Stub {
     next: AtomicU64,
+    fail_release: std::sync::atomic::AtomicBool,
+    fail_inventory: std::sync::atomic::AtomicBool,
+    fail_observe: std::sync::atomic::AtomicBool,
     peers: Peers,
     desktop_enabled: bool,
     allow_browser_control: bool,
     fail_next_prepare: Arc<std::sync::atomic::AtomicBool>,
     scope: std::sync::Mutex<String>,
+    admitted: std::sync::Mutex<Vec<(u64, u64, host::Role)>>,
+    decision: std::sync::Mutex<Option<(host::Attachment, u64)>>,
+    videos: Vec<Arc<native_viewer::SyntheticVideo>>,
+    browser_viewer: std::sync::Mutex<Option<(host::Attachment, host::Attachment)>>,
 }
 impl Stub {
     fn new(
@@ -91,11 +101,18 @@ impl Stub {
     ) -> Self {
         Self {
             next: AtomicU64::new(2),
+            fail_release: Default::default(),
+            fail_inventory: Default::default(),
+            fail_observe: Default::default(),
             peers: Peers::new("127.0.0.1".parse().unwrap()),
             desktop_enabled,
             allow_browser_control,
             fail_next_prepare,
             scope: std::sync::Mutex::new("apps".into()),
+            admitted: Default::default(),
+            decision: Default::default(),
+            videos: Vec::new(),
+            browser_viewer: Default::default(),
         }
     }
 }
@@ -106,11 +123,57 @@ impl Recovery for Stub {
 }
 impl worker::Services for Stub {
     fn interrupt(&self) {}
-    fn approve_browser(&self, _owner: &host::Attachment, _visit: u64) -> bool {
-        self.allow_browser_control
+    fn approve_browser(&self, owner: &host::Attachment, visit: u64) -> bool {
+        if !self.allow_browser_control {
+            return false;
+        }
+        let mut slot = self.decision.lock().unwrap();
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some((owner.clone(), visit));
+        true
     }
-    fn browser_control(&self, _owner: &host::Attachment, _visit: u64) -> bool {
+    fn rebind_browser_control(
+        &self,
+        old: &host::Attachment,
+        new: &host::Attachment,
+        visit: u64,
+    ) -> bool {
+        if !self.allow_browser_control
+            || old.id == new.id
+            || new.role != host::Role::Control
+            || new.device != old.device
+            || new.path != old.path
+            || new.presentation != old.presentation
+            || new.generation < old.generation
+        {
+            return false;
+        }
+        let mut slot = self.decision.lock().unwrap();
+        let Some((owner, id)) = slot.as_mut() else {
+            return false;
+        };
+        if *owner != *old || *id != visit {
+            return false;
+        }
+        *owner = new.clone();
+        true
+    }
+    fn browser_control(&self, owner: &host::Attachment, visit: u64) -> bool {
         self.allow_browser_control
+            && self
+                .decision
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(current, id)| current == owner && *id == visit)
+    }
+    fn controller_admitted(&self, session: &ProviderSession, member: &host::Attachment) {
+        self.admitted
+            .lock()
+            .unwrap()
+            .push((session.generation, member.generation, member.role));
     }
     fn capabilities(&self) -> wire::WorkstationCapabilities {
         wire::WorkstationCapabilities {
@@ -148,8 +211,9 @@ impl worker::Services for Stub {
         member: &host::Attachment,
         visit: u64,
         control: bool,
-        deadline: std::time::Instant,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
         message: &Value,
+        _activity: Arc<dyn Fn() + Send + Sync>,
     ) -> worker::Result<Option<Value>> {
         if !self.allow_browser_control {
             assert!(!control);
@@ -164,7 +228,7 @@ impl worker::Services for Stub {
                     size: (640, 480),
                 },
             )),
-            current: Arc::new(move || std::time::Instant::now() < deadline),
+            current,
             input: Arc::new(|_, _| panic!("viewer routed input")),
             connected: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             release: Arc::new(|| {}),
@@ -178,11 +242,120 @@ impl worker::Services for Stub {
     }
     fn close_browser(&self, visit: u64) {
         self.peers.close(visit);
+        let mut slot = self.decision.lock().unwrap();
+        if slot.as_ref().is_some_and(|(_, id)| *id == visit) {
+            *slot = None;
+        }
+    }
+    fn browser_viewer_attach(&self, issuer: &host::Attachment, member: &host::Attachment) {
+        *self.browser_viewer.lock().unwrap() = Some((issuer.clone(), member.clone()));
+    }
+
+    fn browser_viewer_detach(&self, member: &host::Attachment) {
+        self.browser_viewer
+            .lock()
+            .unwrap()
+            .take_if(|(_, held)| held == member);
+    }
+
+    fn browser_viewer_member(&self, issuer: &host::Attachment) -> Option<host::Attachment> {
+        self.browser_viewer
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(original, _)| original == issuer)
+            .map(|(_, viewer)| viewer.clone())
+    }
+
+    fn browser_video_app(&self) -> Option<u64> {
+        self.videos.last().map(|video| video.app_id())
+    }
+
+    fn browser_video(
+        &self,
+        member: &host::Attachment,
+        app: u64,
+        unit: &host::presentation::bridge::AccessUnit,
+    ) -> bool {
+        assert_eq!(self.browser_video_app(), Some(app));
+        let current = self.browser_viewer.lock().unwrap();
+        let recipient = if member.role == host::Role::Viewer {
+            let Some((origin, viewer)) = current.as_ref() else {
+                return false;
+            };
+            if member != viewer {
+                return false;
+            }
+            origin
+        } else {
+            member
+        };
+        self.peers.video(recipient, unit)
+    }
+    fn browser_pending(&self, member: &host::Attachment) -> bool {
+        self.peers.pending(member)
+    }
+    fn browser_pending_visits(&self, member: &host::Attachment) -> Vec<u64> {
+        self.peers.pending_visits(member)
+    }
+    fn browser_alive(&self, visit: u64) -> bool {
+        self.peers.alive(visit)
     }
     fn approved(&self) -> Option<host::catalog::Approved> {
-        Some(Default::default())
+        let mut approved = host::catalog::Approved::new();
+        for video in &self.videos {
+            approved.insert(video.app_id(), Default::default());
+        }
+        Some(approved)
+    }
+    fn windows(
+        &self,
+        _publisher: &host::Attachment,
+        _member: &host::Attachment,
+    ) -> worker::Result<Vec<host::supervisor::Application>> {
+        Ok(self
+            .videos
+            .iter()
+            .map(|video| host::supervisor::Application {
+                id: video.app_id(),
+                reopen: None,
+            })
+            .collect())
+    }
+    fn emit(
+        &self,
+        member: &host::Attachment,
+        track: (u64, u64),
+        packets: &[Vec<u8>],
+        send: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> bool {
+        !self.videos.is_empty()
+            && !packets.is_empty()
+            && packets.iter().all(|packet| {
+                rubylight_wire::work_bind::video_record(member.generation, track, packet)
+                    .is_ok_and(|record| send(&record))
+            })
+    }
+    fn test_window(
+        &self,
+        app_id: u64,
+    ) -> Option<
+        Box<
+            dyn butterpollo_session::workstation::presentation::feed::WindowSource<
+                    Image = (),
+                    Encoded = butterpollo_session::workstation::presentation::bridge::AccessUnit,
+                > + Send,
+        >,
+    > {
+        self.videos
+            .iter()
+            .find(|video| video.app_id() == app_id)
+            .map(|video| video.source())
     }
     fn observe(&self, _: &ProviderSession) -> worker::Result<host::IsolationEvidence> {
+        if self.fail_observe.load(Ordering::Acquire) {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
         Ok(evidence(self.next.fetch_add(1, Ordering::Relaxed)))
     }
     fn first_frame(
@@ -196,13 +369,19 @@ impl worker::Services for Stub {
             sequence: self.next.fetch_add(1, Ordering::Relaxed),
         })
     }
-    fn effects(&self, _: u64, _: host::Effects) -> worker::Result<()> {
+    fn effects(&self, _: u64, effects: host::Effects) -> worker::Result<()> {
+        if effects.close_channels && self.fail_release.load(Ordering::Acquire) {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
         Ok(())
     }
     fn shutdown(&self, _: u64) -> worker::Result<()> {
         Ok(())
     }
     fn inventory(&self, _: &ProviderSession) -> worker::Result<Inventory> {
+        if self.fail_inventory.load(Ordering::Acquire) {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
         Ok(Inventory {
             processes: vec![wire::ProcessSummary {
                 pid: 42,
@@ -240,6 +419,13 @@ fn register_stub_with(
     desktop_enabled: bool,
     allow_browser_control: bool,
 ) -> Arc<std::sync::atomic::AtomicBool> {
+    register_stub_with_tracked(s, desktop_enabled, allow_browser_control).0
+}
+fn register_stub_with_tracked(
+    s: &Setup,
+    desktop_enabled: bool,
+    allow_browser_control: bool,
+) -> (Arc<std::sync::atomic::AtomicBool>, Arc<Stub>) {
     let fail_next_prepare = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let services = Arc::new(Stub::new(
         desktop_enabled,
@@ -254,11 +440,15 @@ fn register_stub_with(
             .is_err()
     );
     assert!(s.host().work_runtime.get().is_none() && s.host().workspaces.get().is_none());
-    WorkstationRuntime::register_test(s.host(), &evidence(1), services, bind(), Desktop).unwrap();
-    fail_next_prepare
+    WorkstationRuntime::register_test(s.host(), &evidence(1), services.clone(), bind(), Desktop)
+        .unwrap();
+    (fail_next_prepare, services)
 }
 async fn start(s: &Setup) -> wire::AttachmentTicket {
     grant_work(s, true, false, false);
+    start_granted(s).await
+}
+async fn start_granted(s: &Setup) -> wire::AttachmentTicket {
     let req = session_body("", 1, 0, 0, json!({"action":"start"}));
     let reply = post_json(s, &s.connection, wire::SESSION_PATH, req.clone()).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
@@ -279,6 +469,12 @@ async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
     let s = Setup::with(VIEW_BIT);
     let ticket = start(&s).await;
     assert_eq!(ticket.work_alpn, wire::WORK_ALPN);
+    assert!(
+        ticket
+            .resume_binding
+            .as_ref()
+            .is_some_and(|s| s.len() == 32)
+    );
     butterpollo_stream::workstation::listener::loopback_test(s.host(), &ticket).unwrap();
     let after = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -304,6 +500,8 @@ async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
         .await
         .json();
     assert_eq!(resumed["result"], "ticket");
+    assert_eq!(resumed["ticket"]["generation"], ticket.generation + 1);
+    assert!(resumed["ticket"]["resume_binding"].as_str() == ticket.resume_binding.as_deref());
     assert_ne!(
         resumed["ticket"]["attachment_token"],
         ticket.attachment_token
@@ -686,6 +884,119 @@ async fn console_security_key_requires_control_and_cannot_enable_an_unverified_b
     assert!(!status.capabilities.security_key);
 }
 
+fn managed_controller() -> (Setup, Arc<Stub>) {
+    let s = Setup::with(VIEW_BIT);
+    let (_, stub) = register_stub_with_tracked(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snapshot = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snapshot.devices[0].id.clone(),
+                expected_revision: snapshot.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    require_approval: false,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    (s, stub)
+}
+
+#[tokio::test]
+async fn console_status_keeps_repair_reachable_if_the_worker_dies_during_inventory() {
+    let (s, stub) = managed_controller();
+    let auth = login(&s);
+    let get = || web(&s, "/api/workstations", None, Some(&auth));
+    start_granted(&s).await;
+    stub.fail_inventory.store(true, Ordering::Release);
+    assert_eq!(get().await.status, StatusCode::SERVICE_UNAVAILABLE);
+    stub.fail_inventory.store(false, Ordering::Release);
+    let active = get().await.json();
+    assert_eq!(active["session"]["phase"], "active");
+    assert_eq!(active["processes"][0]["pid"], 42);
+    stub.fail_release.store(true, Ordering::Release);
+    stub.fail_inventory.store(true, Ordering::Release);
+    stub.fail_observe.store(true, Ordering::Release);
+    let reply = get().await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let blocked = reply.json();
+    assert_eq!(blocked["session"]["phase"], "blocked");
+    assert!(blocked["session"]["controller"].is_null());
+    assert_eq!(blocked["processes"], json!([]));
+    assert_eq!(blocked["repair"]["id"], "retry_cleanup");
+    assert!(blocked["access"]["revision"].is_u64());
+    stub.fail_release.store(false, Ordering::Release);
+    let end = web(
+        &s,
+        "/api/workstations",
+        Some(json!({
+            "op":"end_session", "expected_revision":blocked["access"]["revision"],
+            "generation":blocked["session"]["generation"]
+        })),
+        Some(&auth),
+    )
+    .await;
+    assert_eq!(end.status, StatusCode::OK);
+    assert_eq!(get().await.json()["session"]["phase"], "idle");
+}
+
+#[tokio::test]
+async fn console_end_retries_only_the_matching_generation_and_requires_cleanup_proof() {
+    let (s, stub) = managed_controller();
+    let auth = login(&s);
+    let get = || web(&s, "/api/workstations", None, Some(&auth));
+    let command = |op: &str, state: &Value, generation: u64| {
+        web(
+            &s,
+            "/api/workstations",
+            Some(json!({
+                "op":op, "expected_revision":state["access"]["revision"], "generation":generation
+            })),
+            Some(&auth),
+        )
+    };
+    let owner = start_granted(&s).await;
+    stub.fail_release.store(true, Ordering::Release);
+    let state = get().await.json();
+    assert!(
+        !command("disconnect_controller", &state, owner.generation)
+            .await
+            .status
+            .is_success()
+    );
+    let blocked = get().await.json();
+    assert_eq!(blocked["repair"]["id"], "retry_cleanup");
+    let generation = blocked["session"]["generation"].as_u64().unwrap();
+    assert!(
+        !command("end_session", &blocked, generation)
+            .await
+            .status
+            .is_success()
+    );
+    let pending = get().await.json();
+    assert_eq!(pending["session"]["phase"], "blocked");
+    stub.fail_release.store(false, Ordering::Release);
+    assert_eq!(
+        command("end_session", &pending, generation + 1)
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        command("end_session", &pending, generation).await.status,
+        StatusCode::OK
+    );
+    let ended = get().await.json();
+    assert_eq!(ended["session"]["phase"], "idle");
+    assert!(ended["repair"].is_null());
+}
+
 #[tokio::test]
 async fn console_management_checks_revision_and_generation() {
     let s = Setup::with(VIEW_BIT);
@@ -887,6 +1198,237 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
     server.abort();
 }
 
+fn add_viewing_device(s: &Setup, name: &str, uuid: &str) -> Connection {
+    let identity = Identity::generate().unwrap();
+    let client = Client {
+        name: name.into(),
+        cert: identity.certificate.clone(),
+        uuid: uuid.into(),
+        perm: VIEW_BIT,
+        enabled: true,
+        extra: Default::default(),
+    };
+    s.f.host
+        .paired
+        .write()
+        .unwrap()
+        .add(&s.f.host.paired_path, client)
+        .unwrap();
+    Connection {
+        certificate: Some(identity.der.clone()),
+        ..s.f.connection(true)
+    }
+}
+
+fn other_controller(s: &Setup) -> Connection {
+    let other = other_device(&s.f, VIEW_BIT, false);
+    {
+        let roster = s.host().paired.read().unwrap();
+        let snapshot = s.host().work_access.snapshot(&roster.clients).unwrap();
+        let id = snapshot
+            .devices
+            .iter()
+            .find(|d| d.name == "Other device")
+            .unwrap()
+            .id
+            .clone();
+        s.host()
+            .work_access
+            .update(
+                &roster.clients,
+                host::access::Update::Grant {
+                    expected_revision: snapshot.revision,
+                    id,
+                    grant: host::access::Grant {
+                        view: true,
+                        control: true,
+                        require_approval: false,
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+    }
+    other
+}
+
+#[tokio::test]
+async fn paired_handoff_replaces_the_controller_and_fences_the_old_ticket() {
+    let s = Setup::with(VIEW_BIT);
+    let first = start(&s).await;
+    let other = other_controller(&s);
+    let status = call(&s, &other, "GET", wire::STATUS_PATH, b"").await.json();
+    let handoff = session_body(
+        "",
+        1,
+        first.generation,
+        status["revision"].as_u64().unwrap(),
+        json!({"action":"handoff"}),
+    );
+    let reply = post_json(&s, &other, wire::SESSION_PATH, handoff.clone()).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let second: wire::AttachmentTicket =
+        serde_json::from_value(reply.json()["ticket"].clone()).unwrap();
+    assert_eq!(second.role, wire::WorkRole::Control);
+    assert_ne!(second.scope, "released");
+    // The workstation and its apps survive. The attachment and its input
+    // authority are replaced inside that same generation.
+    assert_eq!(second.generation, first.generation);
+    assert!(first.resume_binding.is_some() && second.resume_binding.is_some());
+    assert!(first.resume_binding != second.resume_binding);
+    assert!(second.attachment_token != first.attachment_token);
+    let retry = post_json(&s, &other, wire::SESSION_PATH, handoff).await;
+    assert!(retry.json() == reply.json());
+    post_json(
+        &s,
+        &s.connection,
+        wire::APPS_PATH,
+        request(&first, 2, json!({"op":"list"})),
+    )
+    .await
+    .assert_error(409, "not_session_owner");
+    let list = post_json(
+        &s,
+        &other,
+        wire::APPS_PATH,
+        request(&second, 2, json!({"op":"list"})),
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn continue_here_with_a_viewer_handles_live_and_departed_controllers() {
+    for (disconnect_first, action) in [(false, "handoff"), (true, "handoff"), (true, "resume")] {
+        let s = Setup::with(VIEW_BIT);
+        let owner = start(&s).await;
+        let other = other_controller(&s);
+        let spectator = add_viewing_device(&s, "Viewer", "watcher-device");
+        let key = {
+            let roster = s.host().paired.read().unwrap();
+            let snapshot = s.host().work_access.snapshot(&roster.clients).unwrap();
+            let id = snapshot
+                .devices
+                .iter()
+                .find(|d| d.name == "Viewer")
+                .unwrap()
+                .id
+                .clone();
+            s.host()
+                .work_access
+                .update(
+                    &roster.clients,
+                    host::access::Update::Grant {
+                        expected_revision: snapshot.revision,
+                        id: id.clone(),
+                        grant: host::access::Grant::view_only(),
+                    },
+                )
+                .unwrap();
+            id
+        };
+        let invite = post_json(
+            &s,
+            &s.connection,
+            wire::VIEWERS_PATH,
+            request(&owner, 2, json!({"op":"invite","device":key})),
+        )
+        .await;
+        let joined = post_json(
+            &s,
+            &spectator,
+            wire::SESSION_PATH,
+            session_body(
+                "",
+                1,
+                owner.generation,
+                invite.json()["revision"].as_u64().unwrap(),
+                json!({"action":"watch"}),
+            ),
+        )
+        .await;
+        assert_eq!(joined.json()["ticket"]["role"], "viewer");
+        if disconnect_first {
+            let rev = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+                .await
+                .json()["revision"]
+                .as_u64()
+                .unwrap();
+            let release = post_json(
+                &s,
+                &s.connection,
+                wire::SESSION_PATH,
+                session_body(
+                    &owner.attachment_token,
+                    3,
+                    owner.generation,
+                    rev,
+                    json!({"action":"disconnect"}),
+                ),
+            )
+            .await;
+            assert_eq!(release.json()["ticket"]["scope"], "released");
+        }
+        let status = call(&s, &other, "GET", wire::STATUS_PATH, b"").await.json();
+        let reply = post_json(
+            &s,
+            &other,
+            wire::SESSION_PATH,
+            session_body(
+                "",
+                1,
+                owner.generation,
+                status["revision"].as_u64().unwrap(),
+                json!({"action":action}),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let next: wire::AttachmentTicket =
+            serde_json::from_value(reply.json()["ticket"].clone()).unwrap();
+        assert_eq!(next.role, wire::WorkRole::Control);
+        assert!(owner.resume_binding != next.resume_binding);
+        // The new controller can see and remove the original live visit.
+        // No second invitation or broader presentation is needed.
+        let listed = post_json(
+            &s,
+            &other,
+            wire::VIEWERS_PATH,
+            request(&next, 2, json!({"op":"list"})),
+        )
+        .await;
+        let eligible = listed.json()["invitees"].as_array().unwrap().clone();
+        assert!(eligible.iter().all(|v| v["name"] != "Viewer"));
+        let audience = listed.json()["viewers"].as_array().unwrap().clone();
+        assert_eq!(audience.len(), 1);
+        assert_eq!(audience[0]["device"], "Viewer");
+        let visit = audience[0]["visit"].as_u64().unwrap();
+        post_json(
+            &s,
+            &other,
+            wire::VIEWERS_PATH,
+            request(&next, 3, json!({"op":"invite","device":key})),
+        )
+        .await
+        .assert_error(403, "permission_required");
+        let removed = post_json(
+            &s,
+            &other,
+            wire::VIEWERS_PATH,
+            request(&next, 4, json!({"op":"remove","viewer":visit})),
+        )
+        .await;
+        assert_eq!(removed.json()["viewers"], json!([]));
+        assert!(
+            removed.json()["invitees"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["name"] == "Viewer")
+        );
+    }
+}
+
 #[tokio::test]
 async fn only_an_invited_paired_viewer_can_watch_and_removal_retires_the_visit() {
     let s = Setup::with(VIEW_BIT);
@@ -937,13 +1479,27 @@ async fn only_an_invited_paired_viewer_can_watch_and_removal_retires_the_visit()
             request(&owner, id, op),
         )
     };
-    let invitation = viewers(2, json!({"op":"invite","device":key})).await;
+    let eligible = viewers(2, json!({"op":"list"})).await.json();
+    assert_eq!(eligible["invitees"].as_array().unwrap().len(), 1);
+    let choice = &eligible["invitees"][0];
+    assert_eq!(choice["name"], "Other device");
+    assert_eq!(choice["invited"], false);
+    let handle = choice["device"].as_str().unwrap();
+    assert!(!handle.is_empty());
+    assert!(!eligible.to_string().contains(&key));
+    assert!(!eligible.to_string().contains(&owner.attachment_token));
+    viewers(3, json!({"op":"invite","device":"unlisted-device"}))
+        .await
+        .assert_error(403, "permission_required");
+    let invitation = viewers(4, json!({"op":"invite","device":handle})).await;
     assert_eq!(invitation.status, StatusCode::OK, "{}", invitation.text());
+    assert_eq!(invitation.json()["invitees"][0]["invited"], true);
     let joined = watch(2, invitation.json()["revision"].as_u64().unwrap()).await;
     assert_eq!(joined.status, StatusCode::OK, "{}", joined.text());
     let viewer: wire::AttachmentTicket =
         serde_json::from_value(joined.json()["ticket"].clone()).unwrap();
     assert_eq!(viewer.role, wire::WorkRole::Viewer);
+    assert!(viewer.resume_binding.is_none());
     post_json(
         &s,
         &other,
@@ -952,21 +1508,39 @@ async fn only_an_invited_paired_viewer_can_watch_and_removal_retires_the_visit()
     )
     .await
     .assert_error(403, "permission_required");
-    let list = viewers(3, json!({"op":"list"})).await.json();
+    let audience = post_json(
+        &s,
+        &other,
+        wire::VIEWERS_PATH,
+        request(&viewer, 4, json!({"op":"list"})),
+    )
+    .await;
+    assert_eq!(audience.status, StatusCode::OK, "{}", audience.text());
+    assert!(audience.json().get("invitees").is_none());
+    let list = viewers(5, json!({"op":"list"})).await.json();
+    assert_eq!(list["invitees"], json!([]));
+    viewers(6, json!({"op":"invite","device":handle}))
+        .await
+        .assert_error(403, "permission_required");
     let visit = list["viewers"][0]["visit"].as_u64().unwrap();
-    let removed = viewers(4, json!({"op":"remove","viewer":visit})).await;
+    let removed = viewers(7, json!({"op":"remove","viewer":visit})).await;
     assert_eq!(removed.json()["viewers"], json!([]));
-    watch(4, removed.json()["revision"].as_u64().unwrap())
+    assert_eq!(removed.json()["invitees"], eligible["invitees"]);
+    watch(5, removed.json()["revision"].as_u64().unwrap())
         .await
         .assert_error(403, "permission_required");
     post_json(
         &s,
         &other,
         wire::APPS_PATH,
-        request(&viewer, 5, json!({"op":"list"})),
+        request(&viewer, 6, json!({"op":"list"})),
     )
     .await
     .assert_error(409, "not_session_owner");
+    // Older clients may still identify the same eligible device by its Work key.
+    let legacy = viewers(8, json!({"op":"invite","device":key})).await;
+    assert_eq!(legacy.status, StatusCode::OK, "{}", legacy.text());
+    assert_eq!(legacy.json()["invitees"][0]["invited"], true);
 }
 
 #[tokio::test]
@@ -1132,29 +1706,8 @@ async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disco
     // Pair three additional devices: one joins as a live native viewer, two hold pending invitations
     // (one proves survival after failed prepare, one proves expiry after successful Desktop switch).
     let other = other_device(&s.f, VIEW_BIT, true);
-    let make_device = |name: &str, uuid: &str| {
-        let identity = Identity::generate().unwrap();
-        let client = Client {
-            name: name.into(),
-            cert: identity.certificate.clone(),
-            uuid: uuid.into(),
-            perm: VIEW_BIT,
-            enabled: true,
-            extra: Default::default(),
-        };
-        s.f.host
-            .paired
-            .write()
-            .unwrap()
-            .add(&s.f.host.paired_path, client)
-            .unwrap();
-        Connection {
-            certificate: Some(identity.der.clone()),
-            ..s.f.connection(true)
-        }
-    };
-    let third = make_device("Third device", "third-device");
-    let fourth = make_device("Fourth device", "fourth-device");
+    let third = add_viewing_device(&s, "Third device", "third-device");
+    let fourth = add_viewing_device(&s, "Fourth device", "fourth-device");
     let (other_key, third_key, fourth_key) = {
         let roster = s.host().paired.read().unwrap();
         let mut keys = Vec::new();
@@ -1432,6 +1985,11 @@ async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disco
     assert_eq!(
         fourth_joined.status,
         StatusCode::OK,
+        "{}",
+        fourth_joined.text()
+    );
+    assert!(
+        fourth_joined.json()["ticket"].is_object(),
         "{}",
         fourth_joined.text()
     );
@@ -1773,5 +2331,1113 @@ async fn browser_desktop_switch_clears_pending_native_invitations() {
     )
     .await
     .assert_error(403, "permission_required");
+    server.abort();
+}
+
+#[tokio::test]
+async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_grant() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    for revoke_first in [false, true] {
+        let s = Setup::with(VIEW_BIT);
+        let owner = start(&s).await;
+        let mut codes = Vec::new();
+        for id in [2, 3] {
+            let reply = post_json(
+                &s,
+                &s.connection,
+                wire::BROWSER_PATH,
+                request(&owner, id, json!({"op":"issue","seconds":60})),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK);
+            codes.push(reply.json()["issued"]["token"].as_str().unwrap().to_owned());
+        }
+        let viewer = |code: &str| json!({"code":code,"device_name":"Pending viewer","requested_role":"viewer"});
+        let exchange = web(&s, "/work/auth", Some(viewer(&codes[0])), None).await;
+        assert_eq!(exchange.status, StatusCode::OK);
+        let token = exchange.json()["grant_token"].clone();
+        // The pending browser membership now keeps the shared surface live
+        // without the original paired socket. Change only the grant journal.
+        let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+            .await
+            .json();
+        let disconnect = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body(
+                &owner.attachment_token,
+                4,
+                owner.generation,
+                status["revision"].as_u64().unwrap(),
+                json!({"action":"disconnect"}),
+            ),
+        )
+        .await;
+        assert_eq!(disconnect.status, StatusCode::OK);
+        let clients = std::slice::from_ref(&s.client);
+        let save = |grant| {
+            let store = &s.host().work_access;
+            let snap = store.snapshot(clients).unwrap();
+            store
+                .update(
+                    clients,
+                    host::access::Update::Grant {
+                        id: snap.devices[0].id.clone(),
+                        expected_revision: snap.revision,
+                        grant,
+                    },
+                )
+                .unwrap();
+        };
+        if revoke_first {
+            save(host::access::Grant::default());
+        }
+        save(host::access::Grant {
+            view: true,
+            control: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            web(&s, "/work/auth", Some(viewer(&codes[1])), None)
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = butterpollo_web::web::guest_router(s.host().clone())
+            .layer(Extension(s.connection.clone()));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+        let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+        ws.send(
+            json!({"version":2,"type":"work-authenticate","grant_token":token,
+            "role":"viewer","generation":owner.generation}),
+        )
+        .await;
+        ws.closed().await;
+        let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+            .await
+            .json();
+        assert!(status["viewers"].as_array().unwrap().is_empty());
+        assert_eq!(status["phase"], "detached");
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn browser_viewer_continues_after_paired_publisher_disconnects_without_control() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let _fail = register_stub_with(&s, false, false);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner: wire::AttachmentTicket = serde_json::from_value(
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", 1, 0, 0, json!({"action":"start"})),
+        )
+        .await
+        .json()["ticket"]
+            .clone(),
+    )
+    .unwrap();
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 2, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":code,"device_name":"Browser viewer","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let grant_token = exchanged.json()["grant_token"].clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"viewer","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+
+    // The paired publisher disconnects normally. The invited browser viewer
+    // must remain attached to the shared presentation within its own grant
+    // lifetime, and must never become the controller.
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    let rev = status["revision"].as_u64().unwrap();
+    let disconnected = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            3,
+            owner.generation,
+            rev,
+            json!({"action":"disconnect"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        disconnected.status,
+        StatusCode::OK,
+        "{}",
+        disconnected.text()
+    );
+    assert_eq!(disconnected.json()["result"], "ticket");
+    assert_eq!(disconnected.json()["ticket"]["scope"], "released");
+    assert!(
+        disconnected.json()["ticket"]
+            .get("resume_binding")
+            .is_none()
+    );
+
+    ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
+    let offer = loop {
+        let message = ws.next().await.unwrap();
+        if message["type"] == "offer" {
+            break message;
+        }
+        assert_eq!(message["type"], "audience-updated");
+    };
+    assert!(offer["sdp"].as_str().unwrap().contains("m=video"));
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert!(
+        status["viewers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["device"] == "Browser viewer" && v["role"] == "viewer")
+    );
+
+    // A viewer cannot execute a controller-only command even after the
+    // paired publisher is gone.
+    ws.send(json!({"version":2,"type":"work-switch-presentation","generation":owner.generation,"presentation_id":"desktop","disconnect_viewers":true})).await;
+    ws.closed().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn pending_browser_viewer_join_does_not_block_desktop_switch_and_is_retired() {
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, stub) = register_stub_with_tracked(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner = start_granted(&s).await;
+
+    // Exchange a viewer code but never authenticate or work-attach: the host
+    // holds a synthetic viewer attachment while no viewer is listed.
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 2, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":code,"device_name":"Pending viewer","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    assert!(stub.browser_viewer.lock().unwrap().is_some());
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert!(status["viewers"].as_array().unwrap().is_empty());
+
+    // With nobody listed, the client cannot ask for viewer consent, so the
+    // switch must succeed without a decision and retire the pending join.
+    let switched = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            3,
+            owner.generation,
+            status["revision"].as_u64().unwrap(),
+            json!({"action":"switch_presentation","target":"desktop"}),
+        ),
+    )
+    .await;
+    assert_eq!(switched.status, StatusCode::OK, "{}", switched.text());
+    assert_eq!(switched.json()["result"], "ticket", "{}", switched.text());
+    assert_eq!(switched.json()["ticket"]["scope"], "desktop");
+    assert!(stub.browser_viewer.lock().unwrap().is_none());
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "active");
+    assert_eq!(status["caller"]["control"], true);
+    assert!(status["viewers"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_attached_join() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, stub) = register_stub_with_tracked(&s, false, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner = start_granted(&s).await;
+
+    // A viewer that only exchanges /work/auth creates a synthetic membership
+    // whose monotonic exchange-to-work-attach window is bounded independently
+    // of the requested 60 s grant lifetime.
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 2, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":code,"device_name":"Exchange only","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let expired_token = exchanged.json()["grant_token"].clone();
+    assert!(stub.browser_viewer.lock().unwrap().is_some());
+
+    let expire_joins = || {
+        s.host()
+            .work_runtime
+            .get()
+            .unwrap()
+            .browser(
+                s.host(),
+                butterpollo_stream::workstation::runtime::BrowserCommand::TestExpireViewerJoins,
+            )
+            .unwrap()
+    };
+    expire_joins();
+    assert!(stub.browser_viewer.lock().unwrap().is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut stale = Ws::connect_with(addr, "/work/signal", headers).await;
+    stale.send(json!({"version":2,"type":"work-authenticate","grant_token":expired_token,"role":"viewer","generation":owner.generation})).await;
+    tokio::time::timeout(Duration::from_secs(5), stale.closed())
+        .await
+        .expect("an expired exchange cannot authenticate");
+
+    // The paired owner grant and its operations are untouched.
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "active");
+    assert_eq!(status["caller"]["control"], true);
+    assert_eq!(
+        post_json(
+            &s,
+            &s.connection,
+            wire::APPS_PATH,
+            request(&owner, 3, json!({"op":"list"})),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // Authentication alone does not extend the exchange deadline.
+    let auth_code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 4, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let auth_exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":auth_code,"device_name":"Auth only","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(
+        auth_exchanged.status,
+        StatusCode::OK,
+        "{}",
+        auth_exchanged.text()
+    );
+    let auth_token = auth_exchanged.json()["grant_token"].clone();
+    let mut auth_ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    auth_ws.send(json!({"version":2,"type":"work-authenticate","grant_token":auth_token,"role":"viewer","generation":owner.generation})).await;
+    auth_ws.expect("work-authenticated").await;
+    expire_joins();
+    assert!(stub.browser_viewer.lock().unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(message) = auth_ws.next().await {
+            assert_eq!(message["type"], "audience-updated");
+            assert_eq!(message["version"], 2);
+        }
+    })
+    .await
+    .expect("an authenticated viewer that never work-attached times out");
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "active");
+    assert!(status["viewers"].as_array().unwrap().is_empty());
+
+    // A fresh viewer exchange is admitted, and after work-attach the original
+    // grant lifetime applies instead of the join window.
+    let fresh_code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 5, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let fresh = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":fresh_code,"device_name":"Fresh viewer","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(fresh.status, StatusCode::OK, "{}", fresh.text());
+    let fresh_token = fresh.json()["grant_token"].clone();
+    assert!(stub.browser_viewer.lock().unwrap().is_some());
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":fresh_token,"role":"viewer","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+    ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
+    let offer = loop {
+        let message = ws.next().await.unwrap();
+        if message["type"] == "offer" {
+            break message;
+        }
+        assert_eq!(message["type"], "audience-updated");
+    };
+    assert!(offer["sdp"].as_str().unwrap().contains("m=video"));
+
+    expire_joins();
+    assert!(stub.browser_viewer.lock().unwrap().is_some());
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert!(
+        status["viewers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["device"] == "Fresh viewer" && v["role"] == "viewer")
+    );
+    server.abort();
+}
+
+async fn expect_browser_handoff(ws: &mut butterpollo_webrtc::test_support::Ws, generation: u64) {
+    // Audience changes may already be queued on the open signaling socket.
+    loop {
+        let message = ws.next().await.expect("handoff acknowledgment");
+        assert_eq!(message["version"], 2);
+        if message["type"] == "handoff-complete" {
+            assert_eq!(message["generation"], generation);
+            break;
+        }
+        assert_eq!(message["type"], "audience-updated");
+    }
+    ws.closed().await;
+}
+
+#[tokio::test]
+async fn browser_controller_requires_approval_fences_holder_and_hands_off_truthfully() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, stub) = register_stub_with_tracked(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner: wire::AttachmentTicket = serde_json::from_value(
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", 1, 0, 0, json!({"action":"start"})),
+        )
+        .await
+        .json()["ticket"]
+            .clone(),
+    )
+    .unwrap();
+    let issue = |ticket: &wire::AttachmentTicket, id: u64| {
+        let s = &s;
+        let ticket = ticket.clone();
+        async move {
+            post_json(
+                s,
+                &s.connection,
+                wire::BROWSER_PATH,
+                request(&ticket, id, json!({"op":"issue","seconds":60})),
+            )
+            .await
+        }
+    };
+    let first = issue(&owner, 2).await.json()["issued"]["token"].clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(
+            json!({"code":first,"device_name":"Browser controller","requested_role":"controller"}),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    assert_eq!(exchanged.json()["role"], "controller");
+    assert_eq!(exchanged.json()["generation"], owner.generation);
+    let grant_token = exchanged.json()["grant_token"].clone();
+
+    // A second controller invitation cannot be redeemed while the first is
+    // approved or active.
+    let second = issue(&owner, 3).await.json()["issued"]["token"].clone();
+    assert_eq!(
+        web(
+            &s,
+            "/work/auth",
+            Some(json!({"code":second,"device_name":"Second controller","requested_role":"controller"})),
+            None,
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let before = stub.admitted.lock().unwrap().len();
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+    let admitted = stub.admitted.lock().unwrap().clone();
+    assert_eq!(admitted.len(), before + 1);
+    assert!(admitted.iter().any(
+        |(_, generation, role)| *generation == owner.generation && *role == host::Role::Control
+    ));
+
+    // The paired publisher is fenced while the browser holds control.
+    post_json(
+        &s,
+        &s.connection,
+        wire::APPS_PATH,
+        request(&owner, 4, json!({"op":"list"})),
+    )
+    .await
+    .assert_error(409, "session_busy");
+
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    for (id, action) in [
+        json!({"action":"end","confirm_end":true}),
+        json!({"action":"restart","confirm_restart":true}),
+        json!({"action":"disconnect"}),
+        json!({"action":"handoff"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body(
+                &owner.attachment_token,
+                40 + id as u64,
+                owner.generation,
+                status["revision"].as_u64().unwrap(),
+                action,
+            ),
+        )
+        .await
+        .assert_error(409, "session_busy");
+    }
+
+    // A truthful handoff releases the browser holder and confirms only then.
+    ws.send(json!({"version":2,"type":"work-handoff","generation":owner.generation}))
+        .await;
+    expect_browser_handoff(&mut ws, owner.generation).await;
+
+    // Releasing the browser holder retired the old attachment and input
+    // generation. The paired publisher resumes through a fresh attachment.
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "detached");
+    let resumed = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            "",
+            5,
+            status["generation"].as_u64().unwrap(),
+            status["revision"].as_u64().unwrap(),
+            json!({"action":"resume"}),
+        ),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.text());
+    let owner: wire::AttachmentTicket =
+        serde_json::from_value(resumed.json()["ticket"].clone()).unwrap();
+    assert_eq!(owner.role, wire::WorkRole::Control);
+    let listed = post_json(
+        &s,
+        &s.connection,
+        wire::APPS_PATH,
+        request(&owner, 6, json!({"op":"list"})),
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text());
+
+    // A fresh browser controller can be admitted after the release.
+    let third = issue(&owner, 7).await.json()["issued"]["token"].clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":third,"device_name":"Replacement controller","requested_role":"controller"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let grant_token = exchanged.json()["grant_token"].clone();
+    let before = stub.admitted.lock().unwrap().len();
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+    assert_eq!(stub.admitted.lock().unwrap().len(), before + 1);
+    // Stale generations are rejected and fence the browser socket.
+    ws.send(json!({"version":2,"type":"work-handoff","generation":owner.generation + 1}))
+        .await;
+    // The authentication broadcast can precede the refusal. No command
+    // acknowledgment or further control message may follow it.
+    while let Some(message) = ws.next().await {
+        assert_eq!(message["type"], "audience-updated");
+        assert_eq!(message["version"], 2);
+    }
+    // Closing the rejected holder releases the decision and holder
+    // attachment so the paired publisher is not left locked out.
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "detached");
+    let resumed = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            "",
+            8,
+            status["generation"].as_u64().unwrap(),
+            status["revision"].as_u64().unwrap(),
+            json!({"action":"resume"}),
+        ),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.text());
+    let owner: wire::AttachmentTicket =
+        serde_json::from_value(resumed.json()["ticket"].clone()).unwrap();
+    let listed = post_json(
+        &s,
+        &s.connection,
+        wire::APPS_PATH,
+        request(&owner, 9, json!({"op":"list"})),
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text());
+    server.abort();
+}
+
+#[tokio::test]
+async fn browser_controller_readmits_after_paired_disconnect_and_releases_on_handoff() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, stub) = register_stub_with_tracked(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner: wire::AttachmentTicket = serde_json::from_value(
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", 1, 0, 0, json!({"action":"start"})),
+        )
+        .await
+        .json()["ticket"]
+            .clone(),
+    )
+    .unwrap();
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 2, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    let rev = status["revision"].as_u64().unwrap();
+    let disconnected = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            3,
+            owner.generation,
+            rev,
+            json!({"action":"disconnect"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        disconnected.status,
+        StatusCode::OK,
+        "{}",
+        disconnected.text()
+    );
+
+    // The invite has no live published surface to watch. A denied
+    // viewer exchange cannot use up the locally approved takeover option.
+    let watch = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":code,"device_name":"Viewer","requested_role":"viewer"})),
+        None,
+    )
+    .await;
+    assert_eq!(watch.status, StatusCode::FORBIDDEN);
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(json!({"code":code,"device_name":"Browser takeover","requested_role":"controller"})),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let generation = exchanged.json()["generation"].as_u64().unwrap();
+    assert!(generation > owner.generation);
+    let grant_token = exchanged.json()["grant_token"].clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":generation})).await;
+    ws.expect("work-authenticated").await;
+    let admitted = stub.admitted.lock().unwrap().clone();
+    assert!(admitted.iter().any(|(_, member_generation, role)| {
+        *member_generation == generation && *role == host::Role::Control
+    }));
+    ws.send(
+        json!({"version":2,"type":"work-attach","generation":generation,"presentation_id":"apps"}),
+    )
+    .await;
+    let offer = loop {
+        let message = ws.next().await.unwrap();
+        if message["type"] == "offer" {
+            break message;
+        }
+        assert_eq!(message["type"], "audience-updated");
+    };
+    assert!(offer["sdp"].as_str().unwrap().contains("m=video"));
+
+    ws.send(json!({"version":2,"type":"work-handoff","generation":generation}))
+        .await;
+    expect_browser_handoff(&mut ws, generation).await;
+
+    // After the browser relinquishes, the paired publisher can resume the
+    // preserved workstation generation.
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "detached");
+    let resumed = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            "",
+            4,
+            status["generation"].as_u64().unwrap(),
+            status["revision"].as_u64().unwrap(),
+            json!({"action":"resume"}),
+        ),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.text());
+    assert_eq!(resumed.json()["result"], "ticket");
+    assert_eq!(resumed.json()["ticket"]["role"], "control");
+    let returned: wire::AttachmentTicket =
+        serde_json::from_value(resumed.json()["ticket"].clone()).unwrap();
+    assert!(returned.resume_binding.is_some() && returned.resume_binding != owner.resume_binding);
+    server.abort();
+}
+
+#[tokio::test]
+async fn paired_revocation_retires_active_browser_controller_and_returns_to_fresh_authorization() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, _stub) = register_stub_with_tracked(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner: wire::AttachmentTicket = serde_json::from_value(
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", 1, 0, 0, json!({"action":"start"})),
+        )
+        .await
+        .json()["ticket"]
+            .clone(),
+    )
+    .unwrap();
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 2, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(
+            json!({"code":code,"device_name":"Revocable controller","requested_role":"controller"}),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    let grant_token = exchanged.json()["grant_token"].clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    let authenticated = loop {
+        let message = ws.next().await.unwrap();
+        if message["type"] == "work-authenticated" {
+            break message;
+        }
+    };
+    assert_eq!(authenticated["generation"], owner.generation);
+
+    // The original paired controller can still end the browser holder while
+    // its exact paired authorization remains live.
+    let revoked = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 3, json!({"op":"revoke","token":code})),
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::OK, "{}", revoked.text());
+    // Authenticating changed the audience. Its notification may already
+    // be queued when the paired device revokes access. No other traffic
+    // is allowed and the server must still close the socket promptly.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(message) = ws.next().await {
+            assert_eq!(message["type"], "audience-updated");
+        }
+    })
+    .await
+    .expect("browser controller socket closes on revocation");
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "detached");
+    // Old paired/native attachment was fenced; returning requires a fresh
+    // resume and attachment token from the new holder authority.
+    post_json(
+        &s,
+        &s.connection,
+        wire::APPS_PATH,
+        request(&owner, 4, json!({"op":"list"})),
+    )
+    .await
+    .assert_error(409, "not_session_owner");
+    let resumed = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            "",
+            5,
+            status["generation"].as_u64().unwrap(),
+            status["revision"].as_u64().unwrap(),
+            json!({"action":"resume"}),
+        ),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.text());
+    let next: wire::AttachmentTicket =
+        serde_json::from_value(resumed.json()["ticket"].clone()).unwrap();
+    assert_ne!(next.attachment_token, owner.attachment_token);
+    assert_eq!(next.role, wire::WorkRole::Control);
+    server.abort();
+}
+
+#[tokio::test]
+async fn browser_controller_approval_survives_paired_disconnect_before_authentication() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, stub) = register_stub_with_tracked(&s, true, true);
+    let clients = std::slice::from_ref(&s.client);
+    let snap = s.host().work_access.snapshot(clients).unwrap();
+    s.host()
+        .work_access
+        .update(
+            clients,
+            host::access::Update::Grant {
+                id: snap.devices[0].id.clone(),
+                expected_revision: snap.revision,
+                grant: host::access::Grant {
+                    view: true,
+                    control: true,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let owner: wire::AttachmentTicket = serde_json::from_value(
+        post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", 1, 0, 0, json!({"action":"start"})),
+        )
+        .await
+        .json()["ticket"]
+            .clone(),
+    )
+    .unwrap();
+    let code = post_json(
+        &s,
+        &s.connection,
+        wire::BROWSER_PATH,
+        request(&owner, 2, json!({"op":"issue","seconds":60})),
+    )
+    .await
+    .json()["issued"]["token"]
+        .clone();
+    // Approval/exchange happens while the paired publisher is still attached.
+    let exchanged = web(
+        &s,
+        "/work/auth",
+        Some(
+            json!({"code":code,"device_name":"Deferred controller","requested_role":"controller"}),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text());
+    assert_eq!(exchanged.json()["generation"], owner.generation);
+    let grant_token = exchanged.json()["grant_token"].clone();
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    let disconnected = post_json(
+        &s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            3,
+            owner.generation,
+            status["revision"].as_u64().unwrap(),
+            json!({"action":"disconnect"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        disconnected.status,
+        StatusCode::OK,
+        "{}",
+        disconnected.text()
+    );
+    assert_eq!(disconnected.json()["result"], "ticket");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router =
+        butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    let authenticated = loop {
+        let message = ws.next().await.unwrap();
+        if message["type"] == "work-authenticated" {
+            break message;
+        }
+    };
+    let generation = authenticated["generation"].as_u64().unwrap();
+    assert!(generation > owner.generation);
+    assert!(
+        stub.admitted
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, member_generation, role)| {
+                *member_generation == generation && *role == host::Role::Control
+            })
+    );
+    ws.send(json!({"version":2,"type":"work-handoff","generation":generation}))
+        .await;
+    expect_browser_handoff(&mut ws, generation).await;
+    let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+        .await
+        .json();
+    assert_eq!(status["phase"], "detached");
     server.abort();
 }

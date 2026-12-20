@@ -534,6 +534,9 @@ pub(super) async fn file_transfer_download(
                     (0, actual_len.saturating_sub(1), false)
                 };
             if actual_len == 0 {
+                if partial {
+                    return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+                }
                 return Ok((StatusCode::OK, Vec::new(), None));
             }
             let to_read = (end - start + 1) as usize;

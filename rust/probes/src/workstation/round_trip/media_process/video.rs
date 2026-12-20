@@ -170,6 +170,10 @@ fn tls_two_windows_separate_decryptors_and_only_rendered_pixels_authorize_input(
     assert_eq!(windows.len(), 2);
     assert_eq!((windows[0].scale_pct, windows[1].bounds.x), (200, -1280));
     let (first, second) = (windows[0].key, windows[1].key);
+    // The host's enumeration order cannot choose a target for input.
+    assert_eq!(client.focused(), None);
+    assert!(work_input::Pending::new(&mut client, first).is_err());
+    client.focus_surface(first).unwrap();
     assert_eq!(client.focused(), Some(first));
     advance(&mut host, &mut a);
     advance(&mut host, &mut b);

@@ -1,15 +1,17 @@
 //! Own the settings subscriptions and WinRT calls on one pumped STA.
 //! The limited worker stays on its original thread, including all identity
-//! checks and the independent MTA audio watch. No cached settings replies.
+//! checks and the independent MTA audio watch. Content requests always get
+//! new readings. The same STA can also check the idle feed between requests.
 
 use super::{
     ClipboardPrivacySnapshot, ClipboardRefusal, ClipboardSubscriptions, WinRtGuard, read_snapshot,
 };
 use anyhow::Result;
+use butterpollo_media_policy::workstation::playback::PlaybackInvalidator;
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
@@ -27,6 +29,10 @@ use windows::Win32::{
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const HEARTBEAT_MS: u32 = 250;
+// Start the background privacy read well before the verified feed's 100 ms
+// readback deadline expires, so a healthy monitor never forces the worker
+// control thread to block on a synchronous WinRT read during a live feed.
+const REFRESH_AFTER: Duration = Duration::from_millis(20);
 
 type Reply = SyncSender<Result<ClipboardPrivacySnapshot>>;
 
@@ -35,6 +41,8 @@ struct Pump {
     origin: Instant,
     last_ms: AtomicU64,
     failed: AtomicBool,
+    refreshing: AtomicBool,
+    verified: Mutex<Option<Instant>>,
 }
 
 fn unavailable() -> anyhow::Error {
@@ -52,6 +60,8 @@ impl Pump {
             origin: Instant::now(),
             last_ms: AtomicU64::new(0),
             failed: AtomicBool::new(false),
+            refreshing: AtomicBool::new(false),
+            verified: Mutex::new(None),
         })
     }
 
@@ -115,10 +125,32 @@ impl Pump {
         Err(unavailable())
     }
 
+    fn mark_verified(&self, started: Instant) -> Result<()> {
+        *self.verified.lock().map_err(|_| unavailable())? = Some(started);
+        Ok(())
+    }
+
+    // Only the verified feed asks for these checks. Reading both WinRT
+    // settings can take several frame intervals. Start early while busy,
+    // without waking the STA periodically for an idle workstation.
+    fn recent(&self, now: Instant) -> Result<bool> {
+        let last = *self.verified.lock().map_err(|_| unavailable())?;
+        if crate::workstation::readback_due(last, now) {
+            return Ok(false);
+        }
+        if last.is_some_and(|at| now.saturating_duration_since(at) >= REFRESH_AFTER)
+            && !self.refreshing.swap(true, Ordering::AcqRel)
+        {
+            self.signal()?;
+        }
+        Ok(true)
+    }
+
     fn serve(
         &self,
         requests: Receiver<Reply>,
         ready: SyncSender<Result<()>>,
+        events: &AtomicU64,
         read: impl Fn() -> Result<ClipboardPrivacySnapshot>,
     ) -> Result<()> {
         self.drain()?;
@@ -135,6 +167,20 @@ impl Pump {
                 Err(TryRecvError::Disconnected) => return Ok(()),
                 Err(TryRecvError::Empty) => (),
             }
+            if self.refreshing.load(Ordering::Acquire) {
+                super::stable_snapshot(events, 0, || {
+                    let result = read();
+                    self.drain()?;
+                    result
+                })
+                .inspect_err(|_| self.failed.store(true, Ordering::Release))?;
+                // The setting values were sampled across the read and only
+                // become a verified baseline when that read completed. A
+                // prior start timestamp would expire early and force the
+                // control thread back into synchronous WinRT reads.
+                self.mark_verified(Instant::now())?;
+                self.refreshing.store(false, Ordering::Release);
+            }
         }
     }
 }
@@ -144,19 +190,36 @@ pub(super) struct SettingsMonitor {
     requests: Option<SyncSender<Reply>>,
     thread: Option<JoinHandle<()>>,
     finished: Receiver<()>,
+    invalidate: Option<PlaybackInvalidator>,
 }
 
 impl SettingsMonitor {
     pub(super) fn start(events: &Arc<AtomicU64>) -> Result<Self> {
-        Self::spawn(Arc::clone(events), read_snapshot)
+        Self::spawn_inner(Arc::clone(events), read_snapshot, None)
+    }
+
+    pub(super) fn start_watched(
+        events: &Arc<AtomicU64>,
+        invalidate: Option<PlaybackInvalidator>,
+    ) -> Result<Self> {
+        Self::spawn_inner(Arc::clone(events), read_snapshot, invalidate)
     }
 
     pub(super) fn spawn(
         events: Arc<AtomicU64>,
         read: impl Fn() -> Result<ClipboardPrivacySnapshot> + Send + 'static,
     ) -> Result<Self> {
+        Self::spawn_inner(events, read, None)
+    }
+
+    fn spawn_inner(
+        events: Arc<AtomicU64>,
+        read: impl Fn() -> Result<ClipboardPrivacySnapshot> + Send + 'static,
+        invalidate: Option<PlaybackInvalidator>,
+    ) -> Result<Self> {
         let pump = Arc::new(Pump::new()?);
         let sta = Arc::clone(&pump);
+        let thread_invalidate = invalidate.clone();
         let (send, requests) = mpsc::sync_channel(1);
         let (ready, startup) = mpsc::sync_channel(1);
         let (done, finished) = mpsc::sync_channel(1);
@@ -167,11 +230,20 @@ impl SettingsMonitor {
                     let owner = thread::current().id();
                     let _runtime = WinRtGuard::new(owner)?;
                     // Locals unwind in reverse order even on partial startup.
-                    let _subscriptions = ClipboardSubscriptions::subscribe(owner, &events)?;
-                    sta.serve(requests, ready.clone(), read)
+                    let _subscriptions = ClipboardSubscriptions::subscribe(
+                        owner,
+                        &events,
+                        thread_invalidate.clone(),
+                    )?;
+                    sta.serve(requests, ready.clone(), &events, read)
                 };
                 let result = run();
                 sta.failed.store(true, Ordering::Release);
+                if result.is_err()
+                    && let Some(invalidate) = &thread_invalidate
+                {
+                    invalidate.invalidate();
+                }
                 if let Err(error) = result {
                     let _ = ready.try_send(Err(error));
                 }
@@ -183,17 +255,30 @@ impl SettingsMonitor {
             requests: Some(send),
             thread: Some(thread),
             finished,
+            invalidate,
         };
         startup.recv_timeout(TIMEOUT).map_err(|_| unavailable())??;
         Ok(monitor)
     }
 
     pub(super) fn healthy(&self) -> bool {
-        self.pump.healthy()
+        let healthy = self.pump.healthy()
             && self
                 .thread
                 .as_ref()
-                .is_some_and(|thread| !thread.is_finished())
+                .is_some_and(|thread| !thread.is_finished());
+        if !healthy && let Some(invalidate) = &self.invalidate {
+            invalidate.invalidate();
+        }
+        healthy
+    }
+
+    pub(super) fn verified(&self, started: Instant) -> Result<()> {
+        self.pump.mark_verified(started)
+    }
+
+    pub(super) fn recent(&self) -> Result<bool> {
+        self.pump.recent(Instant::now())
     }
 
     pub(super) fn read(&self) -> Result<ClipboardPrivacySnapshot> {
@@ -210,6 +295,9 @@ impl SettingsMonitor {
         };
         exchange().unwrap_or_else(|| {
             self.pump.failed.store(true, Ordering::Release);
+            if let Some(invalidate) = &self.invalidate {
+                invalidate.invalidate();
+            }
             Err(unavailable())
         })
     }
@@ -243,6 +331,50 @@ mod tests {
     }
 
     #[test]
+    fn pending_readback_never_renews_a_feed_or_extends_its_deadline() {
+        let pump = Pump::new().unwrap();
+        let start = Instant::now();
+        assert!(!pump.recent(start).unwrap());
+        pump.mark_verified(start).unwrap();
+        assert!(pump.recent(start + Duration::from_millis(19)).unwrap());
+        assert!(!pump.refreshing.load(Ordering::Acquire));
+        assert!(pump.recent(start + Duration::from_millis(20)).unwrap());
+        assert!(pump.refreshing.load(Ordering::Acquire));
+        assert!(pump.recent(start + Duration::from_millis(99)).unwrap());
+        assert!(!pump.recent(start + Duration::from_millis(100)).unwrap());
+        assert!(!pump.recent(start - Duration::from_millis(1)).unwrap());
+    }
+
+    #[test]
+    fn background_readback_checks_both_samples_and_stops_before_a_late_reply() {
+        let pump = Arc::new(Pump::new().unwrap());
+        let peer = Arc::clone(&pump);
+        let (ready, startup) = mpsc::sync_channel(1);
+        let (_send, requests) = mpsc::sync_channel(1);
+        let task = thread::spawn(move || {
+            let reads = std::cell::Cell::new(0);
+            let outcome = peer.serve(requests, ready, &AtomicU64::new(0), || {
+                reads.set(reads.get() + 1);
+                let mut snapshot = disabled();
+                if reads.get() == 2 {
+                    snapshot.roaming = SettingState::Enabled;
+                }
+                Ok(snapshot)
+            });
+            (outcome, reads.get())
+        });
+        startup.recv_timeout(TIMEOUT).unwrap().unwrap();
+        let at = Instant::now();
+        pump.mark_verified(at).unwrap();
+        assert!(pump.recent(at + Duration::from_millis(20)).unwrap());
+        let (result, reads) = task.join().unwrap();
+        assert!(result.is_err());
+        assert_eq!(reads, 2);
+        assert!(!pump.healthy());
+        assert_eq!(*pump.verified.lock().unwrap(), Some(at));
+    }
+
+    #[test]
     fn stalled_pump_stays_retired_after_heartbeat_recovers() {
         let mut pump = Pump::new().unwrap();
         pump.origin = Instant::now() - TIMEOUT;
@@ -258,7 +390,7 @@ mod tests {
         let (ready, startup) = mpsc::sync_channel(1);
         let (send, requests) = mpsc::sync_channel(1);
         let task = thread::spawn(move || {
-            peer.serve(requests, ready, || {
+            peer.serve(requests, ready, &AtomicU64::new(0), || {
                 // SAFETY: quit only the private test thread's own message loop.
                 unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
                 Ok(disabled())

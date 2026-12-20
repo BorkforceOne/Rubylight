@@ -149,6 +149,7 @@ const MAX_DRIFT_PPM: f64 = 200.0;
 const DRIFT_KP_PPM_PER_MS: f64 = 2.0;
 const DRIFT_KI_PPM_PER_MS: f64 = 0.2;
 const DRIFT_INTEGRAL_LIMIT_MS: f64 = MAX_DRIFT_PPM / DRIFT_KI_PPM_PER_MS;
+const DRIFT_UPDATE_TICKS: u32 = 20;
 
 pub struct Resampler {
     queue: VecDeque<f32>,
@@ -160,6 +161,7 @@ pub struct Resampler {
     phase: f64,
     drift_ppm: f64,
     drift_integral_ms: f64,
+    drift_ticks: u32,
     polyphase: Option<Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]>>,
 }
 impl Resampler {
@@ -192,6 +194,7 @@ impl Resampler {
             phase: 0.,
             drift_ppm: 0.,
             drift_integral_ms: 0.,
+            drift_ticks: 0,
             polyphase,
         })
     }
@@ -202,6 +205,27 @@ impl Resampler {
         self.phase = 0.;
         self.drift_ppm = 0.;
         self.drift_integral_ms = 0.;
+        self.drift_ticks = 0;
+    }
+    /// Pre-allocates the polyphase resampling table and pre-roll tail buffer at
+    /// setup time so engaging clock-drift trimming on a matching-rate stream
+    /// never allocates on the real-time audio path.
+    pub fn preallocate_drift_table(&mut self) {
+        self.ensure_polyphase();
+    }
+    /// Advances the periodic PI drift controller by one read tick. Stays on the
+    /// zero-overhead copy path (`drift_ppm == 0.0`) until queued depth exceeds
+    /// `target_ms`, then steers smoothly within ±200 ppm every 20 ticks.
+    pub fn step_drift(&mut self, target_ms: u32) {
+        self.drift_ticks = self.drift_ticks.wrapping_add(1);
+        if self.drift_ticks < DRIFT_UPDATE_TICKS {
+            return;
+        }
+        self.drift_ticks = 0;
+        let target_frames = (self.rate as usize * target_ms as usize / 1000).max(1);
+        if self.queued() > target_frames || self.drift_ppm != 0.0 {
+            self.update_drift(target_ms);
+        }
     }
     /// Current fractional clock-drift trim in parts per million (bounded to ±200 ppm).
     pub fn drift_ppm(&self) -> f64 {
@@ -899,6 +923,48 @@ mod drift_tests {
             r.drift_ppm() > 20.0 && r.drift_ppm() <= MAX_DRIFT_PPM,
             "expected positive drift trim, got {} ppm",
             r.drift_ppm()
+        );
+    }
+
+    #[test]
+    fn step_drift_stays_zero_when_bounded_and_trims_sustained_skew() {
+        let mut steady = Resampler::new(48_000, 2).unwrap();
+        steady.preallocate_drift_table();
+        assert!(steady.polyphase.is_some());
+        let mut out = Vec::new();
+        for _ in 0..100 {
+            steady.push_slice_clamped(&vec![0.1; 480 * 2]);
+            assert!(steady.read_into(240, &mut out));
+            steady.step_drift(10);
+            assert!(steady.read_into(240, &mut out));
+            steady.step_drift(10);
+        }
+        assert_eq!(steady.drift_ppm(), 0.0);
+
+        let mut skewed = Resampler::new(48_000, 2).unwrap();
+        skewed.preallocate_drift_table();
+        let mut acc = 0.0f64;
+        let mut dropped = 0usize;
+        // Pre-fill at target (10 ms = 480 frames).
+        skewed.push_slice_clamped(&vec![0.2; 480 * 2]);
+        for _ in 0..4_000 {
+            acc += 240.0 * (1.0 + 100e-6);
+            let push_frames = acc.floor() as usize;
+            acc -= push_frames as f64;
+            skewed.push_slice_clamped(&vec![0.2; push_frames * 2]);
+            dropped += skewed.bound(30, 10);
+            if skewed.read_into(240, &mut out) {
+                skewed.step_drift(10);
+            }
+        }
+        assert_eq!(
+            dropped, 0,
+            "PI step_drift must absorb +100 ppm skew without hard drops"
+        );
+        assert!(
+            skewed.drift_ppm() > 20.0 && skewed.drift_ppm() <= MAX_DRIFT_PPM,
+            "expected positive drift trim, got {} ppm",
+            skewed.drift_ppm()
         );
     }
 

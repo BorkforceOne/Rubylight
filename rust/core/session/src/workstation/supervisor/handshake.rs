@@ -32,6 +32,15 @@ impl<P: Port> Link<P> {
         self.check(local, &mut Clock::start())
     }
 
+    /// Between challenges the supervisor can only close the channel. A
+    /// queued response here is unsolicited. This check grants no identity.
+    pub fn check_open(&mut self) -> Result<()> {
+        let (client, mut pipe) = self.active.take().ok_or(ProviderError::Unavailable)?;
+        require(pipe.try_receive()?.is_none())?;
+        self.active = Some((client, pipe));
+        Ok(())
+    }
+
     pub fn enter<T>(&mut self, sample: impl FnMut() -> Result<(Identity, Option<T>)>) -> Result<T> {
         self.startup(sample, &mut Clock::start())
     }
@@ -176,6 +185,17 @@ mod tests {
         fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
             Ok(self.queue.pop_front())
         }
+    }
+
+    #[test]
+    fn unexpected_traffic_between_confirmations_retires_the_link() {
+        let mut link = Link::new(Loopback::default());
+        link.confirm(identity(300)).unwrap();
+        link.check_open().unwrap();
+        link.active.as_mut().unwrap().1.queue.push_back(vec![1]);
+        assert!(link.check_open().is_err());
+        assert!(link.check_open().is_err());
+        assert!(link.confirm(identity(300)).is_err());
     }
 
     #[test]

@@ -31,9 +31,13 @@ tokio-util = "0.7"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
-# POSIX geteuid() for per-user default Unix socket paths on Linux/macOS.
+# POSIX geteuid() and sysconf(_SC_CLK_TCK) for per-user default Unix socket paths and process identity on Linux/macOS.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Win32 process identity queries (OpenProcess, QueryFullProcessImageNameW, GetProcessTimes).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 butterpollo-session = { path = "../core/session" }

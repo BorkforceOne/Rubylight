@@ -45,12 +45,12 @@ impl Injector {
         self.cursor_wake = true;
         if self.policy.mouse_mode.wants_virtual() {
             match vhf_input::VHF_MOUSE.acquire() {
-                virtual_hid::Availability::Ready => {
+                virtual_hid::Availability::Ready | virtual_hid::Availability::Plugging => {
                     self.vhf_mouse = true;
                     self.virtual_mouse = true;
                     tracing::info!(
                         mode = ?self.policy.mouse_mode,
-                        "mouse input uses the first-party VHF virtual mouse"
+                        "mouse input uses the first-party VHF virtual mouse once ready"
                     );
                 }
                 _ => {

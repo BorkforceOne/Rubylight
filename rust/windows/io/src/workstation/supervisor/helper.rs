@@ -1,6 +1,7 @@
 //! Limited helper entry points. Both stay inert until the private SYSTEM
 //! pipe and the first role-specific request have been authenticated.
 
+mod playback;
 mod services;
 use super::service::{Answer, Operation, Process, Setup};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
@@ -9,8 +10,10 @@ use crate::workstation::{
     clipboard::ClipboardPrivacyWatch,
     desktop::{SignIn, child_desktop},
     identity::{ApprovedExecutable, WorkerIdentity, WorkerPeer},
+    readback_due,
 };
 use anyhow::{Context, Result, ensure};
+use butterpollo_media_policy::workstation::playback::{PlaybackGate, PlaybackInvalidator};
 use butterpollo_session::workstation::{
     child::ChildSessions,
     presentation::{
@@ -20,11 +23,13 @@ use butterpollo_session::workstation::{
     provider::ProviderError,
     retained::RetainedDesktop,
     supervisor::{
-        Application, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue, LaunchReply,
-        LaunchRequest, Provision, Request, WorkerHandler,
+        Application, Command, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue,
+        LaunchReply, LaunchRequest, Provision, Request, WorkerHandler,
     },
 };
+pub use playback::PlaybackSource;
 use std::{
+    cell::Cell,
     collections::VecDeque,
     rc::Rc,
     time::{Duration, Instant},
@@ -74,6 +79,13 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     ) -> Result<Answer>;
     fn release(&mut self, media: bool) -> Result<()>;
     fn check_input(&mut self) -> Result<()>;
+    /// Return the currently approved running application processes that may
+    /// contribute Work playback. The helper audio thread never re-resolves an
+    /// approval or process; this bounded verifier performs the full process,
+    /// executable and worker checks and returns only exact source identities.
+    fn playback_sources(&mut self, _worker: &WorkerIdentity) -> Result<Vec<PlaybackSource>> {
+        Ok(Vec::new())
+    }
 }
 
 /// Return None only for normal host invocations. Never fall through to
@@ -90,14 +102,15 @@ pub fn run_helper(factory: impl WindowFactory) -> Option<Result<()>> {
     }
 }
 
-/// This helper explicitly requests no RDP audio and no clipboard redirection.
-/// Neither a discovered route nor an unknown setting can be accepted as
-/// evidence that the worker remains in that configuration.
+/// Only an independently verified playback route or an audio-off worker is
+/// admitted. Clipboard redirection remains disabled in either case.
 struct PrivateWorker {
     identity: WorkerIdentity,
     clipboard: ClipboardPrivacyWatch,
     audio: ChildPlaybackPin,
     playback: bool,
+    readback: Cell<Option<Instant>>,
+    audio_checked: Cell<Option<Instant>>,
 }
 
 impl PrivateWorker {
@@ -106,12 +119,45 @@ impl PrivateWorker {
     }
 
     fn recheck(&self) -> Result<()> {
+        self.readback.set(None);
+        let started = Instant::now();
         ensure!(self.unchanged(), "worker route changed");
         // Both watches bracket their observations with live identity checks.
         self.audio.recheck()?;
+        self.audio_checked.set(Some(Instant::now()));
         self.clipboard.recheck()?;
         ensure!(self.unchanged(), "worker route changed");
+        self.readback.set(Some(started));
         Ok(())
+    }
+
+    fn check_live(&self) -> Result<()> {
+        let last = self.readback.take();
+        ensure!(self.unchanged(), "worker route changed");
+        self.identity.recheck()?;
+        self.clipboard.maintain_feed()?;
+        let started = Instant::now();
+        if readback_due(last, started) {
+            self.audio.recheck()?;
+            self.audio_checked.set(Some(Instant::now()));
+            self.readback.set(Some(started));
+        } else {
+            self.readback.set(last);
+        }
+        ensure!(self.unchanged(), "worker route changed");
+        Ok(())
+    }
+
+    /// Bounded-period playback verification. Runs on the helper control
+    /// thread, never on the audio thread or the 5 ms playback pull. The live
+    /// check re-reads the audio endpoint pin whenever its shared 100 ms
+    /// readback is due, maintains the clipboard privacy watcher and brackets
+    /// the supervised worker identity. The verifier runs every 100 ms and the
+    /// published gate expires 250 ms after the actual audio-pin check, so no
+    /// batch can be released on a stale pin even if a tick is delayed.
+    fn verify_playback(&self) -> Result<Instant> {
+        self.check_live()?;
+        Ok(self.audio_checked.get().unwrap_or_else(Instant::now))
     }
 }
 
@@ -191,9 +237,13 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
     let Setup {
         video,
         playback,
+        microphone_enabled,
         pipes,
         display,
+        microphone,
     } = loop {
+        // Setup fields are bounded and still authenticated by the private
+        // control pipe before any role-specific request is served.
         if let Some(setup) = pipe.receive::<Setup>()? {
             break setup;
         }
@@ -201,11 +251,13 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         std::thread::sleep(POLL);
     };
     let owner = args.role == butterpollo_session::workstation::supervisor::Role::Owner;
-    ensure!(if owner {
-        pipes.is_none()
-    } else {
-        display.is_none()
-    });
+    ensure!(valid_setup_for_role(
+        owner,
+        pipes.is_some(),
+        display.is_some(),
+        microphone_enabled,
+        microphone.is_some(),
+    ));
     if !owner {
         crate::workstation::identity::detach_process_console();
     }
@@ -213,18 +265,24 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         ensure!(pipes.is_some());
         factory.configure_video(video)?;
     }
+    // Connect immediately so the host's display_owner() check succeeds; spawn
+    // serve_owner once Command::Open supplies the expected generation.
+    let mut microphone_pipe = microphone
+        .map(|id| WorkstationMedia::client(&id, args.host))
+        .transpose()?;
     let display = display
         .map(|(id, keys, image_id)| {
             crate::workstation::webauthn::attach(&keys, args.host, u128::from_le_bytes(image_id))?;
             crate::workstation::desktop::resize::DisplayServer::attach(&id, args.host)
         })
         .transpose()?;
+    let playback_gate: PlaybackGate<Vec<PlaybackSource>> = PlaybackGate::new(Instant::now());
     let mut services = pipes
-        .map(|ids| services::Server::new(ids, args.host))
+        .map(|ids| services::Server::new(ids, args.host, playback, playback_gate.clone()))
         .transpose()?;
     let speakers =
         if playback && args.role == butterpollo_session::workstation::supervisor::Role::Owner {
-            Some(crate::audio_route::workstation::PlaybackCandidate::acquire()?)
+            Some(crate::audio_route::workstation::PlaybackCandidate::for_feed()?)
         } else {
             None
         };
@@ -234,8 +292,11 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
             host: args.host,
             control_id: args.pipe,
             playback,
+            microphone: microphone_enabled,
             speakers,
+            peer_checked: Cell::new(None),
             display,
+            playback_invalidator: playback_gate.invalidator(),
         },
     );
     let mut video = WindowsVideo {
@@ -247,6 +308,7 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
     let start = Instant::now();
     let mut active = false;
     let mut checked = start;
+    let mut last_activity = start;
     while !endpoint.finished() {
         video.pending.expire();
         ensure!(
@@ -255,11 +317,40 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         );
         let mut busy = false;
         if let Some(request) = pipe.receive::<Request>()? {
+            let is_open = matches!(request.command(), Command::Open { .. });
+            let open_generation = request.generation();
+            // Any control request other than the identity readback can change
+            // approved applications or worker lifetime. Fence playback before
+            // it runs; the bounded verifier republishes on the next loop.
+            if let Some(server) = services.as_mut()
+                && !matches!(request.command(), Command::Check {})
+            {
+                server.invalidate_playback();
+            }
             let reply = endpoint
                 .answer_with_worker(request, Some(&mut video))
                 .map_err(|_| anyhow::anyhow!("workstation request refused"))?;
             active = true;
             busy = true;
+            if is_open {
+                if open_succeeded(&reply)
+                    && let Some(mic_pipe) = microphone_pipe.take()
+                {
+                    std::thread::Builder::new()
+                        .name("work-mic-input".into())
+                        .spawn(move || {
+                            if let Err(error) =
+                                super::microphone::serve_owner(mic_pipe, open_generation)
+                            {
+                                crate::workstation::microphone::clear_pending();
+                                tracing::warn!(%error, "Work microphone channel stopped");
+                            }
+                        })?;
+                } else {
+                    crate::workstation::microphone::clear_pending();
+                    drop(microphone_pipe.take());
+                }
+            }
             if !endpoint.worker_bound() {
                 video.pending.clear();
                 video.feeds.clear();
@@ -278,9 +369,16 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
                 video.factory.clear();
             }
         }
-        if let (Some(server), Some((worker, generation))) = (&mut services, endpoint.bound_worker())
-        {
-            busy |= server.pump(worker, generation, &mut video)?;
+        match (services.as_mut(), endpoint.bound_worker()) {
+            (Some(server), Some((worker, generation))) => {
+                server.verify_playback(worker, generation, &mut video)?;
+                busy |= server.pump(worker, generation, &mut video)?;
+            }
+            (Some(server), None) => {
+                server.invalidate_playback();
+                server.stop_playback_all();
+            }
+            _ => {}
         }
         // Check the control pipe between media requests, even if every
         // window is busy. Rotate idle feeds without sleeping per window.
@@ -296,15 +394,45 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
                 }
             }
         }
-        if !busy {
-            super::wait_for_pipe(if video.feeds.is_empty() && services.is_none() {
-                Duration::from_millis(2)
-            } else {
+        if busy {
+            last_activity = Instant::now();
+        } else {
+            // A burst of media requests also needs prompt desktop-owner
+            // confirmations. Back off again after the burst ends.
+            super::wait_for_pipe(if last_activity.elapsed() < Duration::from_millis(50) {
                 Duration::from_micros(250)
+            } else {
+                Duration::from_millis(2)
             });
         }
     }
     Ok(())
+}
+
+fn valid_setup_for_role(
+    owner: bool,
+    has_pipes: bool,
+    has_display: bool,
+    microphone_enabled: bool,
+    has_microphone_pipe: bool,
+) -> bool {
+    if owner {
+        !has_pipes
+            && (!microphone_enabled || has_display)
+            && (has_microphone_pipe == microphone_enabled)
+    } else {
+        !has_display && !has_microphone_pipe
+    }
+}
+
+fn open_succeeded(reply: &butterpollo_session::workstation::supervisor::Reply) -> bool {
+    serde_json::to_value(reply).is_ok_and(|value| {
+        value
+            .get("status")
+            .and_then(|status| status.get("status"))
+            .and_then(serde_json::Value::as_str)
+            == Some("connected")
+    })
 }
 
 struct Windows {
@@ -312,7 +440,10 @@ struct Windows {
     host: u32,
     control_id: String,
     playback: bool,
+    microphone: bool,
     speakers: Option<crate::audio_route::workstation::PlaybackCandidate>,
+    peer_checked: Cell<Option<Instant>>,
+    playback_invalidator: PlaybackInvalidator,
 }
 
 impl HelperPlatform for Windows {
@@ -332,10 +463,11 @@ impl HelperPlatform for Windows {
             return private(crate::workstation::desktop::provisioned(
                 sign_in,
                 self.speakers.as_ref(),
+                self.microphone,
                 display.clone(),
             ));
         }
-        if self.speakers.is_some() {
+        if self.speakers.is_some() || self.microphone {
             return Err(ProviderError::Unavailable);
         }
         Ok(child_desktop(if prompt {
@@ -351,17 +483,30 @@ impl HelperPlatform for Windows {
             &self.control_id,
             self.host,
         ))?;
-        let clipboard = private(ClipboardPrivacyWatch::acquire(&identity))?;
-        let audio = private(if self.playback {
-            ChildPlaybackPin::acquire(&identity)
-        } else {
-            ChildPlaybackPin::require_audio_off(&identity)
+        let clipboard = private(ClipboardPrivacyWatch::acquire_watched(
+            &identity,
+            self.playback_invalidator.clone(),
+        ))?;
+        let audio = private(match (self.playback, self.microphone) {
+            (true, mic) => {
+                ChildPlaybackPin::acquire_watched(&identity, mic, self.playback_invalidator.clone())
+            }
+            (false, true) => ChildPlaybackPin::acquire_capture_watched(
+                &identity,
+                self.playback_invalidator.clone(),
+            ),
+            (false, false) => ChildPlaybackPin::require_audio_off_watched(
+                &identity,
+                self.playback_invalidator.clone(),
+            ),
         })?;
         let worker = Rc::new(PrivateWorker {
             identity,
             clipboard,
             audio,
             playback: self.playback,
+            readback: Cell::new(None),
+            audio_checked: Cell::new(None),
         });
         private(worker.recheck())?;
         Ok(worker)
@@ -382,10 +527,55 @@ impl HelperPlatform for Windows {
         private(worker.recheck())
     }
 
+    fn check_worker_identity(&self, worker: &Self::Worker) -> ProviderResult<()> {
+        private(worker.check_live())
+    }
+
     fn check_peer(&self, peer: &WorkerPeer) -> ProviderResult<()> {
+        let last = self.peer_checked.take();
         if let Some(pin) = &self.speakers {
-            private(pin.recheck())?;
+            private(pin.check_feed())?;
         }
-        private(peer.recheck())
+        let started = Instant::now();
+        if readback_due(last, started) {
+            private(peer.recheck())?;
+            self.peer_checked.set(Some(started));
+        } else {
+            private(peer.check_pins())?;
+            self.peer_checked.set(last);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_propagates_microphone_flag_to_worker_without_owner_pipe() {
+        assert!(valid_setup_for_role(true, false, true, true, true));
+        assert!(valid_setup_for_role(true, false, true, false, false));
+        assert!(valid_setup_for_role(true, false, false, false, false));
+        assert!(!valid_setup_for_role(true, false, true, true, false));
+        assert!(!valid_setup_for_role(true, false, false, true, true));
+        assert!(!valid_setup_for_role(true, true, true, false, false));
+
+        assert!(valid_setup_for_role(false, true, false, true, false));
+        assert!(valid_setup_for_role(false, true, false, false, false));
+        assert!(!valid_setup_for_role(false, true, false, true, true));
+        assert!(!valid_setup_for_role(false, true, true, false, false));
+    }
+
+    #[test]
+    fn intervening_checks_never_renew_or_extend_route_readback() {
+        let last = Instant::now();
+        assert!(readback_due(None, last));
+        for ms in 0..100 {
+            assert!(!readback_due(Some(last), last + Duration::from_millis(ms)));
+        }
+        assert!(readback_due(Some(last), last + Duration::from_millis(100)));
+        assert!(readback_due(Some(last), last + Duration::from_secs(1)));
+        assert!(readback_due(Some(last + Duration::from_millis(1)), last));
     }
 }

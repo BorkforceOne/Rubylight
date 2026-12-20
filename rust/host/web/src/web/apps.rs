@@ -214,15 +214,18 @@ pub(super) async fn upload_cover(h: &Shared, data: &Value) -> Response {
         }
         if let Some(data) = data.get("data").and_then(Value::as_str) {
             // The request body limit bounds the size.
-            let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-            if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                anyhow::bail!("cover must be PNG");
-            }
+            let encoded = data.to_owned();
             let path = h.directory.join("covers").join(format!("{key}.png"));
             let written = path.clone();
-            tokio::task::spawn_blocking(move || state::atomic_write(&written, &bytes))
-                .await
-                .map_err(anyhow::Error::from)??;
+            tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                let bytes = base64::engine::general_purpose::STANDARD.decode(&encoded)?;
+                if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    anyhow::bail!("cover must be PNG");
+                }
+                state::atomic_write(&written, &bytes)
+            })
+            .await
+            .map_err(anyhow::Error::from)??;
             return Ok(json!({"status":true,"path":path}));
         }
         let url = url::Url::parse(text("url"))?;

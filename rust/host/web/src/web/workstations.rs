@@ -298,7 +298,7 @@ impl Discovery {
             Check::new("provider", provider, "Independent desktop", reason),
             Check::new("encoder", gpu, "Hardware encoding", codec),
             Check::new("playback", playback, "Playback only", output),
-            Check::new("audio", audio, "Playback and microphone", route),
+            Check::new("audio", audio, "Isolated microphone", route),
             Check::new(
                 "controllers",
                 controllers,
@@ -350,6 +350,72 @@ enum SetupCommand {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AgentCommandKind {
+    Pause,
+    Takeover,
+    Approve,
+    Deny,
+}
+
+fn parse_agent_command(body: &[u8]) -> Option<AgentCommandKind> {
+    let val: Value = serde_json::from_slice(body).ok()?;
+    let obj = val.as_object()?;
+    if obj.len() != 1 {
+        return None;
+    }
+    let raw = obj.get("action").or_else(|| obj.get("op"))?.as_str()?;
+    match raw {
+        "pause_agent" => Some(AgentCommandKind::Pause),
+        "takeover_agent" => Some(AgentCommandKind::Takeover),
+        "approve_agent" => Some(AgentCommandKind::Approve),
+        "deny_agent" => Some(AgentCommandKind::Deny),
+        _ => None,
+    }
+}
+
+fn agent_hud_json(h: &Shared) -> Option<Value> {
+    use butterpollo_session::mcp_bridge::unix_time_ms;
+    use rubylight_native_api::mcp_ipc::AgentState;
+    let bridge = butterpollo_stream::mcp_bridge::active_bridge(h)?;
+    let hud = bridge.hud_snapshot(unix_time_ms());
+    let len = hud.recent_actions.len();
+    let tail_start = len.saturating_sub(5);
+    let recent: Vec<Value> = hud.recent_actions[tail_start..]
+        .iter()
+        .map(|entry| {
+            json!({
+                "timestamp_ms": entry.timestamp_ms,
+                "tool": entry.tool,
+                "summary": entry.summary,
+                "outcome": entry.outcome,
+            })
+        })
+        .collect();
+    Some(json!({
+        "enabled": hud.enabled,
+        "active": hud.active,
+        "paused": hud.paused,
+        "awaiting_approval": hud.state == AgentState::AwaitingApproval,
+        "killed": hud.state == AgentState::Killed,
+        "state": hud.state,
+        "hotkey": hud.takeover_hotkey,
+        "takeover_hotkey_registered": bridge.panic_hotkey_registered(),
+        "cooldown_remaining_ms": hud.cooldown_remaining_ms,
+        "recent_actions": recent,
+    }))
+}
+
+fn attach_agent_hud(h: &Shared, value: &mut Value) {
+    let Some(agent) = agent_hud_json(h) else {
+        return;
+    };
+    value["agent"] = agent.clone();
+    if let Some(session_obj) = value.get_mut("session").and_then(|s| s.as_object_mut()) {
+        session_obj.insert("agent".to_owned(), agent);
+    }
+}
+
 fn repair(kind: SetupRepairKind) -> Value {
     use SetupRepairKind::*;
     let action = SetupRepairAction::for_kind(kind);
@@ -357,7 +423,7 @@ fn repair(kind: SetupRepairKind) -> Value {
         EnableChildSessions => "Enable Windows child sessions. Save work and sign out and back in for automatic child sign-in.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
-        ConfigureVirtualAudio => "Select a dedicated non-default virtual playback device for Work or turn off playback. Isolated microphone input is unavailable on this provider.".to_owned(),
+        ConfigureVirtualAudio => "Select a dedicated non-default virtual playback device for Work or turn off playback. Isolated microphone forwarding needs no separate virtual device.".to_owned(),
         _ => action.detail,
     };
     json!({"id":kind,"label":action.title,"summary":summary,
@@ -406,7 +472,7 @@ fn enrich(
     value["capabilities"] = json!({
         "wheel_input":caps.wheel_input, "pen_input":caps.pen_input, "security_key":caps.security_key,
         "clipboard_image":caps.clipboard_image,"files_download":caps.files_download,
-        "multi_app":caps.multi_app,"microphone":caps.microphone,"desktop_presentation":caps.desktop_presentation
+        "multi_app":caps.multi_app,"microphone":cfg!(windows) || caps.microphone,"desktop_presentation":caps.desktop_presentation
     });
     let mut setup = json!(policy);
     for (i, app) in policy.applications.iter().enumerate() {
@@ -455,10 +521,18 @@ fn enrich(
                     continue;
                 }
                 Some("audio") => {
-                    row["state"] = json!("pending");
-                    row["detail"] = json!(
-                        "Microphone input is off. This provider has no verified isolated microphone route."
-                    );
+                    if !policy.microphone {
+                        row["state"] = json!("pass");
+                        row["detail"] = json!("Microphone forwarding is off.");
+                    } else if state == "ready" {
+                        row["state"] = json!("pass");
+                        row["detail"] = json!("Work verified its isolated microphone route.");
+                    } else {
+                        row["state"] = json!("pending");
+                        row["detail"] = json!(
+                            "Microphone forwarding is enabled and will be verified when Work starts."
+                        );
+                    }
                     continue;
                 }
                 Some("playback") => ConfigureVirtualAudio,
@@ -480,6 +554,37 @@ fn enrich(
 
 pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
     let mut guidance = None;
+    if method == Method::POST
+        && body.len() <= 1024
+        && let Some(cmd) = parse_agent_command(&body)
+    {
+        use butterpollo_session::mcp_bridge::unix_time_ms;
+        let Some(bridge) = butterpollo_stream::mcp_bridge::active_bridge(&h) else {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The host MCP bridge is not active.",
+            );
+        };
+        let now_ms = unix_time_ms();
+        match cmd {
+            AgentCommandKind::Pause => {
+                let _ = bridge.note_human_input(now_ms);
+            }
+            AgentCommandKind::Takeover => {
+                let _ = bridge.human_takeover(now_ms);
+            }
+            AgentCommandKind::Approve => {
+                if let Err(err) = bridge.approve_local(now_ms) {
+                    return error(StatusCode::CONFLICT, &err.message);
+                }
+            }
+            AgentCommandKind::Deny => {
+                let _ = bridge.deny_local(now_ms);
+            }
+        }
+        method = Method::GET;
+        body = Bytes::new();
+    }
     if method == Method::POST
         && body.len() <= MAX_POLICY_BYTES + 1024
         && let Ok(command) = serde_json::from_slice::<SetupCommand>(&body)
@@ -553,6 +658,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                     Ok(Mode::Nucleus) => "coop_helper",
                     Err(_) => "invalid",
                 });
+                attach_agent_hud(&h, &mut value);
             }
             Ok::<_, rubylight_native_api::error::ErrorCode>(value)
         })
@@ -619,6 +725,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 "background_mode": background_mode,
             });
             enrich(&h, &mut value, &discovery, guidance)?;
+            attach_agent_hud(&h, &mut value);
             return Ok(value);
         };
         // Keep the pairing list stable through the compare-and-swap. Never
@@ -825,5 +932,170 @@ mod tests {
                 .unwrap()
                 .contains("secret-adapter")
         );
+    }
+
+    #[test]
+    fn parse_agent_command_accepts_known_actions_and_rejects_extra_fields() {
+        assert_eq!(
+            parse_agent_command(br#"{"action":"pause_agent"}"#),
+            Some(AgentCommandKind::Pause)
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"op":"takeover_agent"}"#),
+            Some(AgentCommandKind::Takeover)
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"action":"approve_agent"}"#),
+            Some(AgentCommandKind::Approve)
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"action":"deny_agent"}"#),
+            Some(AgentCommandKind::Deny)
+        );
+        assert_eq!(parse_agent_command(br#"{"action":"unknown"}"#), None);
+        assert_eq!(
+            parse_agent_command(br#"{"action":"pause_agent","extra":true}"#),
+            None
+        );
+        assert_eq!(
+            parse_agent_command(br#"{"op":"grant","expected_revision":1}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn agent_hud_json_reports_takeover_hotkey_registered_flag() {
+        use butterpollo_stream::mcp_bridge::{StreamMcpBridge, install_bridge, remove_bridge};
+        use rubylight_native_api::mcp_ipc::AgentGuardConfig;
+        use std::sync::Arc;
+
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        assert!(agent_hud_json(&f.host).is_none());
+
+        let cfg = AgentGuardConfig {
+            enabled: true,
+            panic_hotkey: "Ctrl+Alt+Esc".to_owned(),
+            ..Default::default()
+        };
+        let bridge = Arc::new(StreamMcpBridge::new(Arc::clone(&f.host), cfg, false));
+        install_bridge(&f.host, Arc::clone(&bridge));
+
+        let unregistered = agent_hud_json(&f.host).expect("agent HUD present");
+        assert_eq!(unregistered["hotkey"], json!("Ctrl+Alt+Esc"));
+        assert_eq!(unregistered["takeover_hotkey_registered"], json!(false));
+
+        bridge.set_panic_hotkey_registered_for_test(true);
+        let registered = agent_hud_json(&f.host).expect("agent HUD present");
+        assert_eq!(registered["takeover_hotkey_registered"], json!(true));
+
+        let _ = remove_bridge(&f.host);
+    }
+
+    #[tokio::test]
+    async fn workstations_endpoint_exposes_agent_controls_without_active_work_session() {
+        use butterpollo_session::mcp_bridge::unix_time_ms;
+        use butterpollo_stream::mcp_bridge::{StreamMcpBridge, install_bridge, remove_bridge};
+        use rubylight_native_api::mcp_ipc::{
+            AgentControlAction, AgentGuardConfig, IPC_PROTOCOL_VERSION, McpIpcRequest, McpOp,
+            McpProfile,
+        };
+        use std::sync::Arc;
+
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        assert!(f.host.work_runtime.get().is_none());
+
+        let cfg = AgentGuardConfig {
+            enabled: true,
+            require_session_approval: true,
+            panic_hotkey: "Ctrl+Alt+Esc".to_owned(),
+            ..Default::default()
+        };
+        let bridge = Arc::new(StreamMcpBridge::new(Arc::clone(&f.host), cfg, false));
+        install_bridge(&f.host, Arc::clone(&bridge));
+
+        let request_control = |id: u64| {
+            let resp = bridge.dispatcher().handle_request(
+                McpIpcRequest {
+                    id,
+                    version: IPC_PROTOCOL_VERSION,
+                    profile: McpProfile::ComputerUse,
+                    op: McpOp::AgentControl {
+                        action: AgentControlAction::RequestControl,
+                        reason: Some("console fallback test".to_owned()),
+                        limit: None,
+                    },
+                },
+                unix_time_ms(),
+            );
+            assert!(resp.ok);
+        };
+
+        // 1. Awaiting approval with Work unconfigured & no session -> GET returns top-level agent.
+        request_control(1);
+        let initial = crate::test_support::value(
+            handle(Arc::clone(&f.host), Method::GET, Bytes::new()).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(initial["enabled"], json!(false));
+        assert!(initial.get("session").is_none() || initial["session"].is_null());
+        assert_eq!(initial["agent"]["awaiting_approval"], json!(true));
+        assert_eq!(initial["agent"]["takeover_hotkey_registered"], json!(false));
+
+        // 2. Approve, Pause, and Take over all succeed via POST without an active Work session.
+        let approved = crate::test_support::value(
+            handle(
+                Arc::clone(&f.host),
+                Method::POST,
+                Bytes::from_static(br#"{"action":"approve_agent"}"#),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(approved["agent"]["active"], json!(true));
+        assert_eq!(approved["agent"]["awaiting_approval"], json!(false));
+
+        let paused = crate::test_support::value(
+            handle(
+                Arc::clone(&f.host),
+                Method::POST,
+                Bytes::from_static(br#"{"action":"pause_agent"}"#),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(paused["agent"]["paused"], json!(true));
+
+        let killed = crate::test_support::value(
+            handle(
+                Arc::clone(&f.host),
+                Method::POST,
+                Bytes::from_static(br#"{"action":"takeover_agent"}"#),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(killed["agent"]["killed"], json!(true));
+
+        // 3. Deny also works without an active Work session.
+        bridge.reset_kill_local();
+        request_control(2);
+        let denied = crate::test_support::value(
+            handle(
+                Arc::clone(&f.host),
+                Method::POST,
+                Bytes::from_static(br#"{"action":"deny_agent"}"#),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(denied["agent"]["awaiting_approval"], json!(false));
+        assert_eq!(denied["agent"]["active"], json!(false));
+
+        let _ = remove_bridge(&f.host);
     }
 }

@@ -9,12 +9,9 @@ use butterpollo_session::workstation::{
     supervisor::{Application, LaunchBackend},
 };
 use butterpollo_win_graphics::{capture::ExactWindow, encoder::Encoder};
-use butterpollo_win_io::{
-    audio::{Loopback, ProcessActivation},
-    workstation::{
-        identity::{BoundProcess, BoundWindow, WindowInput, WorkerIdentity},
-        supervisor::service::{Answer, Operation, Process},
-    },
+use butterpollo_win_io::workstation::{
+    identity::{BoundProcess, BoundWindow, WindowInput, WorkerIdentity},
+    supervisor::service::{Answer, Operation, Process},
 };
 use std::{
     rc::{Rc, Weak},
@@ -30,24 +27,21 @@ pub(in crate::workstation) struct Local {
     pub terminal: Option<u64>,
     pub shell: Option<BoundProcess>,
     input: Option<(u64, Weak<CapturePin>, WindowInput)>,
-    audio: Option<(u64, PlaybackMix)>,
     started: bool,
     checked: Option<Instant>,
 }
-type PlaybackMix = std::collections::BTreeMap<u64, (BoundWindow, Capture)>;
-enum Capture {
-    Opening(ProcessActivation),
-    Live(Box<Loopback>),
-}
+
+mod playback;
 
 fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(4);
     let frame = loop {
+        capture.recheck()?;
         ensure!(Instant::now() < until, "missing Work frame");
         if let Some(frame) = capture.next_gpu(0)? {
             break frame;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        butterpollo_win_graphics::timing::wait(Duration::from_millis(1));
     };
     ensure!(frame.wgc_stamp.is_some());
     let mut encoder = Encoder::new_gpu_options(n, &frame, config)?;
@@ -61,7 +55,7 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
             }
             Output::Pending => {
                 ensure!(Instant::now() < until);
-                std::thread::sleep(Duration::from_millis(1));
+                butterpollo_win_graphics::timing::wait(Duration::from_millis(1));
                 units = encoder.poll()?;
             }
         }
@@ -142,7 +136,7 @@ impl WindowOffers {
             }
             w.recheck()?;
             ensure!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(50));
+            butterpollo_win_graphics::timing::wait(Duration::from_millis(10));
         };
         let app = self.approved.get(&id).context("withdrawn")?;
         let capture = ExactWindow::open(
@@ -329,8 +323,9 @@ impl WindowOffers {
                 }
                 for (_, process) in &pins {
                     while !process.exited()? {
+                        ensure!(allowed(), "workstation restart revoked");
                         ensure!(Instant::now() < until);
-                        std::thread::sleep(Duration::from_millis(25));
+                        butterpollo_win_graphics::timing::wait(Duration::from_millis(5));
                     }
                 }
                 self.prune_exited();
@@ -368,85 +363,8 @@ impl WindowOffers {
                     let until = Instant::now() + Duration::from_secs(3);
                     while !running.process.exited()? {
                         ensure!(Instant::now() < until);
-                        std::thread::sleep(Duration::from_millis(25));
+                        butterpollo_win_graphics::timing::wait(Duration::from_millis(5));
                     }
-                }
-            }
-            Operation::Playback(route) => {
-                ensure!(route != 0 && allowed());
-                self.prune_exited();
-                let (active, mut mix) = self.local.audio.take().unwrap_or_default();
-                ensure!(active == 0 || active == route);
-                // Open a process-tree loopback for each approved, pinned
-                // application. Never fall back to endpoint-wide loopback.
-                mix.retain(|app, (pin, _)| {
-                    self.approved.get(app).is_some_and(|a| !a.withdrawn.get())
-                        && self
-                            .running
-                            .target(*app)
-                            .is_some_and(|t| t.process.pid() == pin.pid())
-                        && pin.recheck_worker(w).is_ok()
-                });
-                for (&app, approval) in &self.approved {
-                    if Some(app) == self.local.terminal
-                        || approval.withdrawn.get()
-                        || self.running.target(app).is_none()
-                        || mix.contains_key(&app)
-                    {
-                        continue;
-                    }
-                    // Launching or headless processes have no verified window
-                    // yet. Recheck on the next playback tick.
-                    let Ok(pin) = self.initial_target(w, app) else {
-                        continue;
-                    };
-                    let capture = ProcessActivation::new(pin.audio_process()?)?;
-                    mix.insert(app, (pin, Capture::Opening(capture)));
-                }
-                let mut mixed = [0f32; 480];
-                let mut samples = vec![];
-                let mut any = false;
-                for (pin, source) in mix.values_mut() {
-                    if let Capture::Opening(open) = source {
-                        let Some(capture) = open.poll(2)? else {
-                            continue;
-                        };
-                        ensure!(capture.process_identity() == Some(open.identity()));
-                        *source = Capture::Live(Box::new(capture));
-                    }
-                    let Capture::Live(capture) = source else {
-                        bail!("playback unavailable")
-                    };
-                    samples.clear();
-                    let ready = capture.read_into(240, &mut samples)?;
-                    ensure!(capture.take_trimmed() == 0 && capture.take_discarded() == 0);
-                    pin.recheck_worker(w)?;
-                    if ready {
-                        ensure!(samples.len() == 480 && samples.iter().all(|n| n.is_finite()));
-                        for (out, sample) in mixed.iter_mut().zip(&samples) {
-                            *out += sample;
-                        }
-                        any = true;
-                    }
-                }
-                self.local.audio = Some((route, mix));
-                return Ok(Answer::Audio(if any {
-                    mixed
-                        .into_iter()
-                        .map(|n| (n.clamp(-1., 1.) * 32767.) as i16)
-                        .collect()
-                } else {
-                    vec![]
-                }));
-            }
-            Operation::StopPlayback(route) => {
-                if self
-                    .local
-                    .audio
-                    .as_ref()
-                    .is_some_and(|(active, _)| *active == route)
-                {
-                    self.local.audio = None;
                 }
             }
             Operation::Browser {
@@ -515,7 +433,6 @@ impl WindowOffers {
     }
     pub(in crate::workstation) fn stop_routes(&mut self, media: bool) -> Result<()> {
         if media {
-            self.local.audio = None;
             self.local.selected.clear();
         }
         if let Some((_, _, mut input)) = self.local.input.take() {

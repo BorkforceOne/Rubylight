@@ -99,6 +99,7 @@ fn restore_keeps_journal_when_windows_ignores_set_default_for_unplugged_device()
         applied: "{steam}".into(),
         format: None,
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
 
@@ -181,6 +182,7 @@ fn restore_does_not_call_set_default_for_an_absent_target() -> Result<()> {
         applied: "{steam}".into(),
         format: None,
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
     let backend = FakeRestoreBackend {
@@ -251,6 +253,7 @@ fn restore_attempts_targets_when_enumeration_came_back_empty() -> Result<()> {
         applied: "{steam}".into(),
         format: None,
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
     let backend = FakeRestoreBackend {
@@ -311,6 +314,7 @@ fn restore_clears_journal_without_hijacking_when_user_manually_picks_another_spe
         applied: "{steam}".into(),
         format: None,
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
 
@@ -482,6 +486,7 @@ fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> R
             applied: stereo_48k.clone(),
         }),
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
 
@@ -582,6 +587,7 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
             applied: surround.clone(),
         }),
         capture_before: std::array::from_fn(|_| Some("{usb-mic}".into())),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
 
@@ -654,6 +660,7 @@ fn restore_retains_mix_format_on_host_owned_virtual_sink_to_avoid_teardown_stall
             applied: surround_48k.clone(),
         }),
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
 
@@ -723,6 +730,7 @@ fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() 
             applied: surround.clone(),
         }),
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
 
@@ -781,6 +789,7 @@ fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() 
             applied: surround.clone(),
         }),
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &headless_journal)?;
     *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{vb-cable}".into()));
@@ -807,6 +816,7 @@ fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() 
             applied: surround.clone(),
         }),
         capture_before: Default::default(),
+        reenabled_endpoint: None,
     };
     save(dir.path(), &partial_journal)?;
     *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{vb-cable}".into()));
@@ -838,6 +848,7 @@ fn clear_pending_capture_before_preserves_playback_and_format_journal() -> Resul
             applied: vec![3, 4],
         }),
         capture_before: [Some("{mic}".into()), Some("{mic}".into()), None],
+        reenabled_endpoint: None,
     };
     save(dir.path(), &journal)?;
     clear_pending_capture_before(dir.path())?;
@@ -855,5 +866,88 @@ fn clear_pending_capture_before_preserves_playback_and_format_journal() -> Resul
             .map(|f| (&f.id, &f.before, &f.applied))
     );
     assert_eq!(updated.capture_before, [None, None, None]);
+    Ok(())
+}
+
+#[test]
+fn restore_redisables_temporarily_reenabled_virtual_sink_after_defaults_leave_it() -> Result<()> {
+    struct VisibilityRestoreBackend {
+        playback: Mutex<[Option<String>; 3]>,
+        unplugged: Mutex<Vec<String>>,
+        visibility_calls: Mutex<Vec<(String, bool)>>,
+    }
+    impl RestoreBackend for VisibilityRestoreBackend {
+        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+            Ok(if flow == eRender {
+                self.playback.lock().unwrap().clone()
+            } else {
+                Default::default()
+            })
+        }
+        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+            if self.unplugged.lock().unwrap().iter().any(|u| u == id) {
+                return Ok(());
+            }
+            let index = ROLES.iter().position(|r| *r == role).unwrap();
+            self.playback.lock().unwrap()[index] = Some(id.to_owned());
+            Ok(())
+        }
+        fn format(&self, _id: &str) -> Result<Vec<u8>> {
+            Ok(Vec::new())
+        }
+        fn set_format(&self, _id: &str, _format: &[u8]) -> Result<()> {
+            Ok(())
+        }
+        fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
+            self.visibility_calls
+                .lock()
+                .unwrap()
+                .push((id.to_owned(), visible));
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{speakers}".into(),
+            name: "Haut-parleurs (High Definition Audio Device)".into(),
+            description: "Haut-parleurs".into(),
+            adapter: "High Definition Audio Device".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+    ];
+    let journal = Journal {
+        before: std::array::from_fn(|_| Some("{speakers}".into())),
+        applied: "{steam}".into(),
+        format: None,
+        capture_before: Default::default(),
+        reenabled_endpoint: Some("{steam}".into()),
+    };
+    save(dir.path(), &journal)?;
+
+    // 1. While physical speakers are offline, playback defaults remain on `{steam}`:
+    // re-disabling `{steam}` MUST be deferred so Windows keeps a working default (#322).
+    let backend = VisibilityRestoreBackend {
+        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        unplugged: Mutex::new(vec!["{speakers}".into()]),
+        visibility_calls: Mutex::new(Vec::new()),
+    };
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert!(backend.visibility_calls.lock().unwrap().is_empty());
+    let persisted = pending(dir.path()).expect("journal must remain pending");
+    assert_eq!(persisted.reenabled_endpoint.as_deref(), Some("{steam}"));
+
+    // 2. Once physical speakers return and defaults move back off `{steam}`,
+    // `{steam}` is re-disabled (set_visibility(false)) and the journal clears cleanly.
+    backend.unplugged.lock().unwrap().clear();
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(
+        *backend.visibility_calls.lock().unwrap(),
+        vec![("{steam}".to_owned(), false)]
+    );
+    assert!(!has_pending_playback(dir.path()));
     Ok(())
 }

@@ -58,6 +58,9 @@ pub struct Session {
     /// The picture last copied, kept until the next so AMF does not reuse it
     /// while the copy may still read it.
     held: *mut AMFSurface,
+    /// D3D12 compute fence for the copy reading `held`, waited on before
+    /// releasing `held` so AMF cannot overwrite the surface mid-read.
+    held_ready: Option<crate::compute::Ready>,
     pub(crate) owned: GpuPool,
     staging: Option<ID3D11Texture2D>,
     /// The last picture's present index.
@@ -296,6 +299,7 @@ impl Session {
                 context,
                 component: ptr::null_mut(),
                 held: ptr::null_mut(),
+                held_ready: None,
                 owned: GpuPool::default(),
                 staging: None,
                 last: None,
@@ -362,6 +366,11 @@ impl Session {
         }
     }
     fn release_held(&mut self) {
+        if let Some(ready) = self.held_ready.take()
+            && let Err(error) = ready.wait()
+        {
+            tracing::warn!(%error, "waiting for AMD Direct Capture compute copy failed before releasing surface");
+        }
         if !self.held.is_null() {
             // SAFETY: `held` is the one reference this session took in `next_gpu`.
             unsafe {
@@ -434,6 +443,11 @@ impl Session {
             self.last_format = Some(desc.Format);
             validate_surface_format(desc.Format, self.gpu.display_in_hdr())?;
             let image = self.owned.copy(&self.gpu, texture, None)?;
+            if self.owned.compute.is_some()
+                && let Some(ref img) = image
+            {
+                self.held_ready = img.ready.clone();
+            }
             Ok(image.map(|mut image| {
                 image.captured = Instant::now();
                 image.detected = detected;

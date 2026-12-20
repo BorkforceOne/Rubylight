@@ -238,7 +238,9 @@ impl Route {
             self.release_held()?;
             return Ok(false);
         }
-        self.checked = now;
+        // A slow Windows check must not make the next idle check due
+        // before the helper gets a chance to read its input pipe.
+        self.checked = now.max(Instant::now());
         Ok(true)
     }
 
@@ -466,6 +468,34 @@ mod tests {
             drop(route);
             assert_eq!(closes.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[test]
+    fn held_check_interval_starts_after_the_observation() {
+        let checks = Arc::new(AtomicUsize::new(0));
+        let mut route = Route::new(
+            9,
+            Box::new(Observed {
+                checks: checks.clone(),
+                closes: Arc::default(),
+                active: true,
+                fail_close: false,
+            }),
+        );
+        route.pointer = Some(Box::new(|_| true));
+        let recent = Instant::now();
+        let started = recent - Duration::from_millis(100);
+        route.checked = started - Duration::from_millis(50);
+        route.check_held(started).unwrap();
+        route.check_held(recent).unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        // A host request always checks, even inside the idle interval.
+        assert!(route.status(9).unwrap());
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        route
+            .check_held(route.checked + Duration::from_millis(50))
+            .unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 3);
     }
 
     #[test]

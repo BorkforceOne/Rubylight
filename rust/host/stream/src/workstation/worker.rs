@@ -42,7 +42,18 @@ pub enum FileRequest {
             service::Target,
         )>,
     ),
-    Resume(service::Link),
+    Resume(Vec<service::Link>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserDriverClaim {
+    Claimed(u64),
+    /// A healthy driver already owns the publisher's capture path.
+    Busy,
+    /// The current driver is stopping or being replaced; retry after release.
+    Stopping,
+    /// The native mTLS Control session currently owns the publisher loop.
+    Native,
 }
 
 /// Prepared outside the coordinator lock. Only the original attachment may
@@ -184,13 +195,12 @@ pub trait Services: Recovery + Send + Sync {
     fn revision(&self, _s: &ProviderSession) -> Result<clipboard::Revision> {
         Err(ProviderError::Unavailable)
     }
-    /// Take one pending child copy event. The coordinator separately
-    /// verifies the live route, direction and format before reading bytes.
-    fn clipboard_change(
+    /// Sample metadata only. A copy requires separate checks of the
+    /// route, direction, format and live revision before reading bytes.
+    fn clipboard_status(
         &self,
         _member: &Attachment,
-        _link: clipboard::Link,
-    ) -> Option<(clipboard::Revision, clipboard::Format)> {
+    ) -> Option<(clipboard::Revision, Option<clipboard::Format>)> {
         None
     }
     fn copy(
@@ -246,7 +256,18 @@ pub trait Services: Recovery + Send + Sync {
     ) -> Option<FileRequest> {
         None
     }
-    fn file_bound(&self, _member: &Attachment, _link: service::Link) {}
+    fn file_bound(
+        &self,
+        _member: &Attachment,
+        _prior: Option<service::Link>,
+        _link: service::Link,
+        _lifetime: service::FileLifetime,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn file_cancelled(&self, _member: &Attachment, _link: service::Link) -> Result<()> {
+        Ok(())
+    }
     fn downloaded(&self, _member: &Attachment, _link: service::Link) -> Result<()> {
         Ok(())
     }
@@ -265,6 +286,37 @@ pub trait Services: Recovery + Send + Sync {
     fn approve_browser(&self, m: &Attachment, visit: u64) -> bool {
         self.browser_control(m, visit)
     }
+    /// Move an approved browser decision to the exact fresh holder admitted
+    /// for the same visit, preserving its generation and epoch checks.
+    fn rebind_browser_control(&self, _old: &Attachment, new: &Attachment, visit: u64) -> bool {
+        self.browser_control(new, visit)
+    }
+    fn browser_viewer_attach(&self, _issuer: &Attachment, _member: &Attachment) {}
+    fn browser_viewer_detach(&self, _member: &Attachment) {}
+    fn browser_viewer_member(&self, _issuer: &Attachment) -> Option<Attachment> {
+        None
+    }
+    fn browser_video_app(&self) -> Option<u64> {
+        None
+    }
+    /// Resolve and validate the current browser capture source. When the
+    /// paired controller is gone, only an exact proven surviving viewer on a
+    /// previously authorized pinned source may continue it.
+    fn browser_source(
+        &self,
+        owner: &Attachment,
+        _viewer: Option<&Attachment>,
+    ) -> Result<Application> {
+        let id = self
+            .browser_video_app()
+            .filter(|id| *id != 0)
+            .ok_or(ProviderError::Unavailable)?;
+        self.windows(owner, owner)
+            .map_err(|_| ProviderError::Unavailable)?
+            .into_iter()
+            .find(|app| app.id == id)
+            .ok_or(ProviderError::Unavailable)
+    }
     fn browser_video(
         &self,
         _member: &Attachment,
@@ -279,6 +331,51 @@ pub trait Services: Recovery + Send + Sync {
     fn browser_pending(&self, _member: &Attachment) -> bool {
         false
     }
+    /// Exact connected pending browser visits for this publisher. Teardown
+    /// closes only these visits so a newer join is never torn down by a stale
+    /// driver failure.
+    fn browser_pending_visits(&self, _member: &Attachment) -> Vec<u64> {
+        Vec::new()
+    }
+    fn browser_driver_claim(&self, _owner: &Attachment) -> BrowserDriverClaim {
+        BrowserDriverClaim::Claimed(0)
+    }
+    fn browser_driver_release(&self, _owner: &Attachment, _token: u64) {}
+    fn browser_driver_request_stop(&self, _owner: &Attachment, _token: u64) -> bool {
+        false
+    }
+    fn browser_driver_active(&self, _owner: &Attachment) -> bool {
+        false
+    }
+    fn browser_driver_stop_requested(&self, _owner: &Attachment, _token: u64) -> bool {
+        false
+    }
+    /// Begin closing an idle driver. False keeps it running for a pending
+    /// join or surviving viewer. Its token remains held until capture stops.
+    fn browser_driver_finish(&self, _owner: &Attachment, _token: u64) -> bool {
+        true
+    }
+    /// Native Control publisher ownership fences fallback starts while its
+    /// serve loop and browser handoff are in flight.
+    fn browser_publisher_begin(&self, _owner: &Attachment) -> bool {
+        true
+    }
+    /// Remember only sources actually bound by this controller. A viewer
+    /// that authenticates after disconnect may use an existing source.
+    fn publisher_pinned(&self, _owner: &Attachment, _ids: &[u64]) {}
+    fn browser_publisher_end(&self, _owner: &Attachment) {}
+    /// Only a successful handoff consumes the native claim. On failure it
+    /// must stay held until the publisher has dropped its capture sources.
+    fn browser_publisher_handoff(&self, owner: &Attachment) -> Option<u64> {
+        match self.browser_driver_claim(owner) {
+            BrowserDriverClaim::Claimed(token) => {
+                self.browser_publisher_end(owner);
+                Some(token)
+            }
+            _ => None,
+        }
+    }
+    fn close_browser_member(&self, _owner: &Attachment) {}
     fn browser_control(&self, _member: &Attachment, _visit: u64) -> bool {
         false
     }
@@ -287,8 +384,9 @@ pub trait Services: Recovery + Send + Sync {
         _member: &Attachment,
         _visit: u64,
         _control: bool,
-        _deadline: std::time::Instant,
+        _current: Arc<dyn Fn() -> bool + Send + Sync>,
         _message: &serde_json::Value,
+        _activity: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<serde_json::Value>> {
         Err(ProviderError::Unavailable)
     }

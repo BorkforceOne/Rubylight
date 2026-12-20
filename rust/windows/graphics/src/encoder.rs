@@ -120,13 +120,13 @@ impl Encoder {
     }
     /// The next picture repeats the one last encoded. PyroWave sizes a new
     /// picture from the previous new one and caches static repeat bitstreams;
-    /// AMF and NVENC reuse the last converted GPU surface when the source and
-    /// conversion inputs match. QSV encodes each picture it is given.
+    /// AMF, NVENC, and QSV reuse the last converted frame when the source and
+    /// conversion inputs match.
     pub fn set_repeat(&mut self, repeat: bool) {
         match self {
             Self::Amf(e) => e.set_repeat(repeat),
             Self::Nvenc(e) => e.set_repeat(repeat),
-            Self::Qsv(_) => {}
+            Self::Qsv(e) => e.set_repeat(repeat),
             Self::Pyrowave(e) => e.repeat = repeat,
         }
     }

@@ -1,3 +1,56 @@
+<script lang="ts" module>
+  /** Lines drawn above and below the view, so a fast scroll does not show blank rows. */
+  const OVERSCAN = 40;
+  const WIDE_OR_TAB = /[^\x00-\x7f]|\t/;
+
+  /** Compute the clamped visible slice so shrinking `lines` while scrolled down never renders an empty window. */
+  export function visibleWindow(
+    lineCount: number,
+    top: number,
+    height: number,
+    row: number,
+    wraps: boolean,
+  ): { maxTop: number; viewTop: number; start: number; end: number } {
+    const maxTop = Math.max(0, lineCount * row - height);
+    const viewTop = Math.max(0, Math.min(top, maxTop));
+    if (wraps) return { maxTop, viewTop, start: 0, end: lineCount };
+    const end = Math.min(lineCount, Math.ceil((viewTop + height) / row) + OVERSCAN);
+    const start = Math.max(0, Math.min(end, Math.floor(viewTop / row) - OVERSCAN));
+    return { maxTop, viewTop, start, end };
+  }
+
+  /** Estimated character columns: tabs count as 4, and CJK, symbols/dingbats, and emoji take ~2ch. */
+  export function displayWidth(text: string): number {
+    if (!WIDE_OR_TAB.test(text)) return text.length;
+    let width = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0) ?? 0;
+      if (cp === 0x09) {
+        width += 4;
+        continue;
+      }
+      width +=
+        cp >= 0x1100 &&
+        (cp <= 0x115f ||
+          cp === 0x2329 ||
+          cp === 0x232a ||
+          (cp >= 0x2600 && cp <= 0x27bf) ||
+          (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+          (cp >= 0xac00 && cp <= 0xd7a3) ||
+          (cp >= 0xf900 && cp <= 0xfaff) ||
+          (cp >= 0xfe10 && cp <= 0xfe19) ||
+          (cp >= 0xfe30 && cp <= 0xfe6f) ||
+          (cp >= 0xff00 && cp <= 0xff60) ||
+          (cp >= 0xffe0 && cp <= 0xffe6) ||
+          (cp >= 0x1f000 && cp <= 0x1ffff) ||
+          (cp >= 0x20000 && cp <= 0x3fffd))
+          ? 2
+          : 1;
+    }
+    return width;
+  }
+</script>
+
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import Button from '../Button.svelte';
@@ -31,8 +84,6 @@
   /** How far the view moves before other lines are marked: more than half a tall window stays covered. */
   const MARK_SLACK = 60;
 
-  /** Lines drawn above and below the view, so a fast scroll does not show blank rows. */
-  const OVERSCAN = 40;
   /** Where lines wrap (LogView's narrow layout), they have no fixed height and all of them are drawn. */
   const WRAPS = '(max-width: 520px)';
 
@@ -51,37 +102,13 @@
   });
 
   // Up to 5000 lines: drawing all of them made each update, filter and search lay out every one.
-  const end = $derived(wraps ? lines.length : Math.min(lines.length, Math.ceil((top + height) / row) + OVERSCAN));
-  const start = $derived(wraps ? 0 : Math.max(0, Math.min(end, Math.floor(top / row) - OVERSCAN)));
+  const range = $derived(visibleWindow(lines.length, top, height, row, wraps));
+  const maxTop = $derived(range.maxTop);
+  const start = $derived(range.start);
+  const end = $derived(range.end);
   const drawn = $derived(wraps ? lines : lines.slice(start, end));
-  const NON_ASCII = /[^\x00-\x7f]/;
 
-  function displayWidth(text: string): number {
-    if (!NON_ASCII.test(text)) return text.length;
-    let width = 0;
-    for (const ch of text) {
-      const cp = ch.codePointAt(0) ?? 0;
-      width +=
-        cp >= 0x1100 &&
-        (cp <= 0x115f ||
-          cp === 0x2329 ||
-          cp === 0x232a ||
-          (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
-          (cp >= 0xac00 && cp <= 0xd7a3) ||
-          (cp >= 0xf900 && cp <= 0xfaff) ||
-          (cp >= 0xfe10 && cp <= 0xfe19) ||
-          (cp >= 0xfe30 && cp <= 0xfe6f) ||
-          (cp >= 0xff00 && cp <= 0xff60) ||
-          (cp >= 0xffe0 && cp <= 0xffe6) ||
-          (cp >= 0x1f000 && cp <= 0x1ffff) ||
-          (cp >= 0x20000 && cp <= 0x3fffd))
-          ? 2
-          : 1;
-    }
-    return width;
-  }
-
-  /** The longest line in estimated character columns: CJK and emoji take ~2ch so min-width does not clip them. */
+  /** The longest line in estimated character columns: CJK, symbols/dingbats, and emoji take ~2ch so min-width does not clip them. */
   const widest = $derived(lines.reduce((most, line) => Math.max(most, displayWidth(line.text)), 0));
 
   function measure() {
@@ -132,11 +159,17 @@
   $effect(() => {
     void lines;
     void height;
+    void row;
     void pattern;
-    if (follow && scroller) {
-      scroller.scrollTop = scroller.scrollHeight;
-      // Drawn before the scroll event comes, or the new lines show blank for a frame.
-      top = scroller.scrollTop;
+    if (scroller) {
+      if (follow) {
+        scroller.scrollTop = scroller.scrollHeight;
+        // Drawn before the scroll event comes, or the new lines show blank for a frame.
+        top = scroller.scrollTop;
+      } else if (!wraps && top > maxTop + 1) {
+        scroller.scrollTop = maxTop;
+        top = maxTop;
+      }
     }
     measure();
     // New lines push the old ones up without a scroll event.
@@ -179,7 +212,8 @@
 
 <div class="frame">
   <!-- role="log" is a live region by default; announcing every line each second would drown out everything else. -->
-  <div class="viewer" bind:this={scroller} {onscroll} style:height="{height}px" role="log" aria-live="off" aria-label="Host log">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="viewer" bind:this={scroller} {onscroll} style:height="{height}px" role="log" aria-live="off" aria-label="Host log" tabindex="0">
     {#if placeholder}
       <p class="placeholder">{placeholder}</p>
     {:else if empty}
@@ -234,6 +268,7 @@
   /* Drawn lines stand in for all of them by count, so each is exactly one line high. */
   .windowed .line {
     height: 1.6em;
+    overflow: hidden;
   }
   .line:hover {
     background: var(--sunken);

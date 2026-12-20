@@ -37,7 +37,7 @@ use butterpollo_win_io::workstation::{
         ApprovedExecutable, BoundProcess, BoundWindow, ChildDisplayPin, PreparedApplication,
         WorkerIdentity,
     },
-    supervisor::WindowFactory,
+    supervisor::{PlaybackSource, WindowFactory},
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc, time::Instant};
 
@@ -319,6 +319,9 @@ impl WindowFactory for WindowOffers {
     }
     fn check_input(&mut self) -> Result<()> {
         self.check_held()
+    }
+    fn playback_sources(&mut self, worker: &WorkerIdentity) -> Result<Vec<PlaybackSource>> {
+        self.verified_playback_sources(worker)
     }
     fn clear(&mut self) {
         self.local = Default::default();
@@ -632,7 +635,8 @@ impl WindowSource for WindowVideo {
     fn workspace_displays(&mut self) -> Result<Topology, ProviderError> {
         let target = match &*self.target {
             CapturePin::Monitor(_, _) => {
-                self.recheck()?;
+                // The worker request already brackets this observation with
+                // full source checks; only return the pinned monitor topology.
                 let CapturePin::Monitor(_, d) = &*self.target else {
                     return Err(ProviderError::Unavailable);
                 };
@@ -710,6 +714,16 @@ impl WindowSource for WindowVideo {
         Ok(pin.ok())
     }
 
+    fn capture_lead(&self) -> std::time::Duration {
+        ExactWindow::MAX_CAPTURE_LEAD
+    }
+
+    fn refresh_capture(&mut self) -> Result<(), ProviderError> {
+        self.capture
+            .refresh()
+            .map_err(|_| ProviderError::Unavailable)
+    }
+
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
         let Some(image) = self
             .capture
@@ -718,10 +732,7 @@ impl WindowSource for WindowVideo {
         else {
             return Ok(None);
         };
-        // 'captured' may be replaced by dequeue time on missing or stale
-        // samples. Only the original Windows timestamp can fence a late join.
-        let stamp = image.wgc_stamp.ok_or(ProviderError::Unavailable)?;
-        Ok(Some((stamp, image)))
+        Ok(Some((image.captured, image)))
     }
 
     fn encode(
@@ -741,8 +752,11 @@ impl WindowSource for WindowVideo {
                     ProviderError::failed("window hardware encoder could not start")
                 })?,
             );
+            // Cold encoder creation can wait before the binding is replaced.
+            // Recheck after that wait; warm encodes already hold the worker's
+            // full pre/post request checks around this operation.
+            self.recheck()?;
         }
-        self.recheck()?;
         let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
         let units = encoder
             .encode_gpu(&image, key, bitrate_kbps)

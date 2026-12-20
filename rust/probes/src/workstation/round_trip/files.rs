@@ -30,7 +30,15 @@ pub(in super::super) fn target_for(
     source: File,
     stage: File,
 ) -> (Target, File) {
-    let destination = DestinationId::new(25).unwrap();
+    target_for_destination(direction, source, stage, DestinationId::new(25).unwrap())
+}
+
+fn target_for_destination(
+    direction: Direction,
+    source: File,
+    stage: File,
+    destination: DestinationId,
+) -> (Target, File) {
     match direction {
         Direction::Download => {
             let source = PinnedSource::new(
@@ -86,6 +94,10 @@ fn prepare_on(
 ) -> (Offer, Target, work_files::Pending) {
     let entry = file_entry(data);
     let destination = DestinationId::new(25).unwrap();
+    // Both synthetic boards advance once per explicit file offer. A second
+    // attempt on the same connection needs a new revision even for the same file.
+    let before = p.calls.board.lock().unwrap().current();
+    let after = rev(before.get() + 1);
     let reference = match direction {
         Direction::Download => {
             let revision = p.calls.board.lock().unwrap().put(Item::Files(vec![entry]));
@@ -96,12 +108,12 @@ fn prepare_on(
             let record = deliver(&mut tls, false, record);
             let mut reference = None;
             p.clipboard
-                .paste(&p.client, rev(1), &record, |_, item| {
+                .paste(&p.client, before, &record, |_, item| {
                     let Item::Files(files) = &item else { panic!() };
                     reference = Some(
                         work_files::reference(direction, &files[0], destination.get()).unwrap(),
                     );
-                    Ok(rev(2))
+                    Ok(after)
                 })
                 .unwrap();
             reference.unwrap()
@@ -110,13 +122,13 @@ fn prepare_on(
             let reference = work_files::reference(direction, &entry, destination.get()).unwrap();
             let record = p
                 .clipboard
-                .copy(&p.client, rev(2), Format::Files, |_, _| {
+                .copy(&p.client, after, Format::Files, |_, _| {
                     Ok(Item::Files(vec![entry]))
                 })
                 .unwrap();
             let record = deliver(&mut tls, true, record);
             p.host
-                .paste_clipboard(&p.owner, p.link, rev(1), &record)
+                .paste_clipboard(&p.owner, p.link, before, &record)
                 .unwrap();
             reference
         }
@@ -124,7 +136,7 @@ fn prepare_on(
     let (target, handle) = target_for(direction, source, stage);
     let offer = Offer {
         link: p.link,
-        offer: p.clipboard.file_offer(&p.client, rev(2)).unwrap(),
+        offer: p.clipboard.file_offer(&p.client, after).unwrap(),
         index: 0,
     };
     let pending = work_files::Pending::new(&p.client, p.stamp, reference, handle).unwrap();
@@ -257,6 +269,7 @@ fn complete_on(
     while t.offset() < data.len() as u64 {
         step_on(p, &mut tls, link, &mut t, direction);
     }
+    let before = p.host.file_transfer_count();
     let finish = t.finish(&p.client).unwrap();
     assert!(t.finish(&p.client).is_err());
     let finish = deliver(&mut tls, true, finish);
@@ -265,9 +278,9 @@ fn complete_on(
     else {
         panic!()
     };
-    assert_eq!(p.host.file_transfer_count(), 0);
+    assert_eq!(p.host.file_transfer_count(), before - 1);
     assert!(p.host.receive_file(&p.owner, link, &finish).is_err());
-    let confirmation = deliver(&mut tls, false, confirmation);
+    let confirmation = deliver(&mut tls, false, confirmation.committed().unwrap());
     let client = t.commit(&p.client, &confirmation).unwrap();
     assert_eq!(client.is_some(), direction == Direction::Download);
     assert_eq!(file.is_some(), direction == Direction::Upload);
@@ -319,6 +332,41 @@ fn disconnect_tls(p: &mut Pair, tls: Connection) -> (std::sync::Weak<()>, std::s
 }
 
 const BOTH: [Direction; 2] = [Direction::Download, Direction::Upload];
+
+#[test]
+fn tls_upload_publication_failure_never_commits_or_breaks_the_next_transfer() {
+    let data = payload(MAX_CHUNK + 1);
+    let (mut p, mut tls) = tls_pair_on(ALL, ALL, TcpPair::new);
+    let direction = Direction::Upload;
+    let (link, mut transfer) = start_tls(&mut p, &mut tls, direction, &data, tempfile().unwrap());
+    let pin = p.host.file_lifetime(link).unwrap();
+    let mut transport: Option<&mut dyn Paired> = Some(&mut tls);
+    while transfer.offset() < data.len() as u64 {
+        step_on(&mut p, &mut transport, link, &mut transfer, direction);
+    }
+    let finish = deliver(&mut transport, true, transfer.finish(&p.client).unwrap());
+    let Reply::Committed {
+        confirmation,
+        file: Some(file),
+    } = p.host.receive_file(&p.owner, link, &finish).unwrap()
+    else {
+        panic!("expected verified private upload")
+    };
+    // The destination was replaced after the final byte was staged.
+    drop(file);
+    let failed = deliver(
+        &mut transport,
+        false,
+        confirmation.publication_failed().unwrap(),
+    );
+    assert!(matches!(
+        transfer.commit(&p.client, &failed),
+        Err(work_files::Error::Publication)
+    ));
+    assert!(!pin.retained());
+    let (next, transfer) = start_tls(&mut p, &mut tls, direction, &data, tempfile().unwrap());
+    complete_on(&mut p, Some(&mut tls), next, transfer, direction, &data);
+}
 
 #[test]
 fn empty_and_chunked_files_only_publish_matching_private_handles() {
@@ -410,6 +458,49 @@ fn revocation_and_provider_loss_immediately_release_active_or_paused_objects() {
         let _transfer = start(&mut p, direction, b"content", tempfile().unwrap());
         p.host.provider_lost().unwrap();
         assert_eq!(p.host.file_transfer_count(), 0);
+    }
+}
+
+#[test]
+fn clipboard_revocation_retires_only_the_matching_direction_even_when_paused() {
+    for direction in BOTH {
+        for paused in [false, true] {
+            let mut p = pair(ALL, ALL);
+            let (link, mut transfer) = start(&mut p, direction, b"private", tempfile().unwrap());
+            let lifetime = p.host.file_lifetime(link).unwrap();
+            let record = send(&mut p, link, &mut transfer, direction);
+            if paused {
+                p.client.connection_lost();
+                p.host.disconnect("device").unwrap();
+            }
+            let mut access = ALL;
+            match direction {
+                Direction::Download => access.write = false,
+                Direction::Upload => access.read = false,
+            }
+            grant(&mut p.host, access);
+            assert!(lifetime.retained());
+            access.read = false;
+            access.write = false;
+            grant(&mut p.host, access);
+            assert!(!lifetime.retained());
+            grant(&mut p.host, ALL);
+            assert_eq!(p.host.file_transfer_count(), 0);
+            if paused {
+                reattach(&mut p);
+                p.client.accept_frame(p.stamp).unwrap();
+                let pending = transfer.resume(&p.client, p.stamp).unwrap();
+                assert!(p.host.paused_file_links(&p.owner).is_empty());
+                assert!(
+                    p.host
+                        .resume_file(&p.owner, link, pending.request())
+                        .is_err()
+                );
+            }
+            assert!(p.host.file_transfer_direction(&p.owner, link).is_none());
+            assert!(p.host.receive_file(&p.owner, link, &record).is_err());
+            assert!(p.host.download_file_chunk(&p.owner, link).is_err());
+        }
     }
 }
 
@@ -550,6 +641,37 @@ fn owner_handoff_drops_uncommitted_upload_and_viewers_never_inherit_files() {
 }
 
 #[test]
+fn tls_unrelated_permission_loss_preserves_the_active_file_and_controller() {
+    let data = payload(MAX_CHUNK + 25);
+    for direction in BOTH {
+        let (mut p, mut tls) = tls_pair_on(ALL, ALL, TcpPair::new);
+        let mut grant = p
+            .host
+            .workstation()
+            .unwrap()
+            .permissions("device")
+            .unwrap()
+            .clone();
+        grant.terminal = true;
+        p.host.grant("device", grant.clone()).unwrap();
+        let (link, mut transfer) =
+            start_tls(&mut p, &mut tls, direction, &data, tempfile().unwrap());
+        let pin = p.host.file_lifetime(link).unwrap();
+        step_on(&mut p, &mut Some(&mut tls), link, &mut transfer, direction);
+        grant.terminal = false;
+        let effects = p.host.grant("device", grant).unwrap();
+        assert!(effects.close_channels);
+        assert!(!effects.retires_controller());
+        assert!(pin.retained());
+        assert!(p.host.paused_file_links(&p.owner).is_empty());
+        complete_on(&mut p, Some(&mut tls), link, transfer, direction, &data);
+        assert!(!pin.retained());
+        let effects = p.host.disconnect("device").unwrap();
+        assert!(effects.retires_controller());
+    }
+}
+
+#[test]
 fn unrelated_grant_changes_preserve_transfers_but_local_loss_discards_staging() {
     for destination in [None, Some(client::PresentationId::new(8))] {
         let mut p = pair(ALL, ALL);
@@ -652,6 +774,293 @@ fn tls_empty_and_chunked_files_round_trip_both_directions() {
             let (mut p, mut tls) = tls_pair_on(ALL, ALL, TcpPair::new);
             let (link, t) = start_tls(&mut p, &mut tls, direction, &data, tempfile().unwrap());
             complete_on(&mut p, Some(&mut tls), link, t, direction, &data);
+        }
+    }
+}
+
+fn start_direct_tls(
+    p: &mut Pair,
+    tls: &mut impl Paired,
+    direction: Direction,
+    data: &[u8],
+    destination: u64,
+) -> (service::Link, Transfer) {
+    use host::setup::{DEFAULT_WORK_PORT, SharedFolderConfig, WorkstationProvisioning};
+    let destination = DestinationId::new(destination).unwrap();
+    let (target, handle) =
+        target_for_destination(direction, populated(data), tempfile().unwrap(), destination);
+    let file = match &target {
+        Target::Download { source, .. } => service::DirectFile::from_pinned(source),
+        Target::Upload { share, version, .. } => service::DirectFile {
+            share: *share,
+            source: SourceId::new(82).unwrap(),
+            version: *version,
+            size: data.len() as u64,
+            sha256: Sha256Digest::of_slice(data),
+        },
+    };
+    p.host
+        .set_share_policy(
+            1,
+            WorkstationProvisioning {
+                enabled: true,
+                port: DEFAULT_WORK_PORT,
+                shared_folders: vec![SharedFolderConfig {
+                    id: file.share.get(),
+                    name: "Files".into(),
+                    path: std::path::PathBuf::from(r"C:\Work\Files"),
+                    read_only: false,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let approval = p
+        .host
+        .approve_share_transfer(file.share, destination, direction)
+        .unwrap();
+    let request = work_files::File {
+        direction,
+        share: file.share.get(),
+        source: file.source.get(),
+        version: file.version.get(),
+        destination: destination.get(),
+        size: file.size,
+        sha256: *file.sha256.as_bytes(),
+    };
+    let pending = work_files::Pending::new(&p.client, p.stamp, request, handle).unwrap();
+    let (negotiation, req) = pending
+        .negotiate_direct(&p.client, tls.client(), 1)
+        .unwrap();
+    let (next, reply) = tls
+        .request(&req, |s, r, send| {
+            p.host
+                .begin_direct_file_tls(&p.owner, file, approval, target, s, r, send)
+        })
+        .unwrap();
+    let transfer = negotiation.accept(&p.client, tls.client(), &reply).unwrap();
+    (next, transfer)
+}
+
+#[test]
+fn tls_resume_matches_each_paused_destination_even_with_identical_data_and_direction() {
+    fn detach(p: &mut Pair, mut tls: TcpPair) -> TcpPair {
+        let client = tls.client.connection_id();
+        let server = tls.server.connection_id();
+        tls.disconnect();
+        p.client.controller_lost(&client);
+        p.host.member_lost(&server).unwrap();
+        reattach(p);
+        p.client.accept_frame(p.stamp).unwrap();
+        TcpPair::new(&p.owner)
+    }
+    for direction in BOTH {
+        let data = payload(MAX_CHUNK + 27);
+        let (mut p, mut tls) = tls_pair_on(ALL, ALL, TcpPair::new);
+        let (one, a) = start_tls(&mut p, &mut tls, direction, &data, tempfile().unwrap());
+        let pin_a = p.host.file_lifetime(one).unwrap();
+        let mut tls = detach(&mut p, tls);
+        let (two, b) = start_direct_tls(&mut p, &mut tls, direction, &data, 26);
+        let pin_b = p.host.file_lifetime(two).unwrap();
+        let mut tls = detach(&mut p, tls);
+        assert!(pin_a.retained() && pin_b.retained());
+        assert_eq!(p.host.paused_file_links(&p.owner).len(), 2);
+
+        // Deliberately offer the wrong same-direction pin first. Neither the
+        // new bind nor completion may invalidate the other paused object.
+        for (prior, transfer, pin) in [(one, a, &pin_a), (two, b, &pin_b)] {
+            let pending = transfer.resume(&p.client, p.stamp).unwrap();
+            let (negotiation, req) = pending.negotiate(&p.client, tls.client()).unwrap();
+            let ((matched, link), reply) = tls
+                .request(&req, |s, r, send| {
+                    p.host
+                        .resume_selected_file_tls(&p.owner, &[two, one], s, r, send)
+                })
+                .unwrap();
+            assert!(matched == prior && link != prior);
+            assert!(!pin.retained());
+            let transfer = negotiation.accept(&p.client, tls.client(), &reply).unwrap();
+            complete_on(&mut p, Some(&mut tls), link, transfer, direction, &data);
+            if prior == one {
+                assert!(pin_b.retained());
+            }
+        }
+        assert_eq!(p.host.file_transfer_count(), 0);
+    }
+}
+
+#[test]
+fn tls_cancel_releases_active_and_paused_pins_before_retrying_the_same_destination() {
+    use rubylight_wire::work_bind::transport::Delivery;
+
+    for direction in BOTH {
+        for paused in [false, true] {
+            let data = b"cancel and retry";
+            let (mut p, mut tls) = tls_pair_on(ALL, ALL, TcpPair::new);
+            let (first, original) =
+                start_tls(&mut p, &mut tls, direction, data, tempfile().unwrap());
+            let old = original.paired_stream().unwrap();
+            let pin = p.host.file_lifetime(first).unwrap();
+            if paused {
+                let client = tls.client.connection_id();
+                let server = tls.server.connection_id();
+                tls.disconnect();
+                p.client.controller_lost(&client);
+                p.host.member_lost(&server).unwrap();
+                reattach(&mut p);
+                p.client.accept_frame(p.stamp).unwrap();
+                tls = TcpPair::new(&p.owner);
+            } else if direction == Direction::Download {
+                let sent = p.host.download_file_chunk(&p.owner, first).unwrap();
+                tls.server.send(&sent).unwrap();
+            }
+            assert!(pin.retained());
+            tls.client.cancel_file(old).unwrap();
+            tls.client.cancel_file(old).unwrap();
+            drop(original);
+            let command = tls.server.receive().unwrap();
+            let connection = tls.server.connection_id();
+            tls.server
+                .handle_file_cancel(&command, |id| {
+                    assert_eq!(id, old);
+                    assert!(
+                        p.host.cancel_file_tls(&p.owner, connection, id).unwrap() == Some(first)
+                    );
+                    assert!(!pin.retained());
+                    Ok(())
+                })
+                .unwrap();
+            if !paused && direction == Direction::Download {
+                // Discard the late data without giving it to the next job.
+                assert!(matches!(
+                    tls.client.delivery(true).unwrap(),
+                    Some(Delivery::Superseded)
+                ));
+                assert!(tls.client.receive_deadline().is_some());
+            }
+            assert!(matches!(
+                tls.client.delivery(true).unwrap(),
+                Some(Delivery::Superseded)
+            ));
+            assert!(tls.client.receive_deadline().is_none());
+            assert_eq!(p.host.file_transfer_count(), 0);
+
+            // A fresh direct transfer uses the same destination as the cancelled
+            // clipboard transfer, without resetting this transport.
+            let (next, transfer) = start_direct_tls(&mut p, &mut tls, direction, data, 25);
+            assert_ne!(transfer.paired_stream(), Some(old));
+            let connection = tls.server.connection_id();
+            tls.client.cancel_file(old).unwrap();
+            let replay = tls.server.receive().unwrap();
+            tls.server
+                .handle_file_cancel(&replay, |id| {
+                    assert!(
+                        p.host
+                            .cancel_file_tls(&p.owner, connection, id)
+                            .unwrap()
+                            .is_none()
+                    );
+                    Ok(())
+                })
+                .unwrap();
+            assert!(matches!(
+                tls.client.delivery(true).unwrap(),
+                Some(Delivery::Superseded)
+            ));
+            assert_eq!(p.host.file_transfer_count(), 1);
+            complete_on(&mut p, Some(&mut tls), next, transfer, direction, data);
+        }
+    }
+}
+
+#[test]
+fn tls_lost_file_acceptance_can_release_the_unread_host_job_on_reattach() {
+    use rubylight_wire::work_bind::transport::Delivery;
+
+    fn reconnect_with_unconfirmed(p: &mut Pair, mut tls: TcpPair) -> (TcpPair, Vec<[u8; 16]>) {
+        let client = tls.client.connection_id();
+        let server = tls.server.connection_id();
+        tls.server.close();
+        let ids = tls.client.into_unconfirmed_file_cancels();
+        p.client.controller_lost(&client);
+        p.host.member_lost(&server).unwrap();
+        reattach(p);
+        p.client.accept_frame(p.stamp).unwrap();
+        (TcpPair::new(&p.owner), ids)
+    }
+
+    for direction in BOTH {
+        for resume in [false, true] {
+            let data = b"unread bind acceptance";
+            let (mut p, mut tls) = tls_pair_on(ALL, ALL, TcpPair::new);
+            let mut previous = None;
+            let link = if resume {
+                let (prior, transfer) =
+                    start_tls(&mut p, &mut tls, direction, data, tempfile().unwrap());
+                previous = transfer.paired_stream();
+                let (next, unconfirmed) = reconnect_with_unconfirmed(&mut p, tls);
+                assert!(unconfirmed.is_empty(), "the original acceptance was read");
+                tls = next;
+                let pending = transfer.resume(&p.client, p.stamp).unwrap();
+                let (_consent, req) = pending.negotiate(&p.client, tls.client()).unwrap();
+                tls.client.send(&req).unwrap();
+                tls.server.receive().unwrap();
+                tls.server
+                    .respond(|s, r, send| {
+                        p.host
+                            .resume_file_tls(&p.owner, prior, s, r, |reply| send(reply))
+                    })
+                    .unwrap()
+            } else {
+                let (offer, target, pending) = prepare_on(
+                    &mut p,
+                    Some(&mut tls),
+                    direction,
+                    data,
+                    populated(data),
+                    tempfile().unwrap(),
+                );
+                let (_consent, req) = pending.negotiate(&p.client, tls.client()).unwrap();
+                tls.client.send(&req).unwrap();
+                tls.server.receive().unwrap();
+                tls.server
+                    .respond(|s, r, send| {
+                        p.host
+                            .begin_file_tls(&p.owner, offer, target, s, r, |reply| send(reply))
+                    })
+                    .unwrap()
+            };
+            // The host completed its write. The client never consumed the
+            // acceptance or obtained a usable channel before transport loss.
+            let pin = p.host.file_lifetime(link).unwrap();
+            let (mut tls, unconfirmed) = reconnect_with_unconfirmed(&mut p, tls);
+            assert!(pin.retained());
+            assert_eq!(unconfirmed.len(), 1);
+            assert_ne!(previous, Some(unconfirmed[0]));
+            for stream in previous.into_iter().chain(unconfirmed) {
+                tls.client.cancel_file(stream).unwrap();
+                let command = tls.server.receive().unwrap();
+                let connection = tls.server.connection_id();
+                tls.server
+                    .handle_file_cancel(&command, |id| {
+                        let retired = p.host.cancel_file_tls(&p.owner, connection, id).unwrap();
+                        assert!(if Some(id) == previous {
+                            retired.is_none()
+                        } else {
+                            retired == Some(link)
+                        });
+                        Ok(())
+                    })
+                    .unwrap();
+                assert!(matches!(
+                    tls.client.delivery(true).unwrap(),
+                    Some(Delivery::Superseded)
+                ));
+            }
+            assert!(!pin.retained());
+            assert_eq!(p.host.file_transfer_count(), 0);
+            let (retry, transfer) = start_direct_tls(&mut p, &mut tls, direction, data, 25);
+            complete_on(&mut p, Some(&mut tls), retry, transfer, direction, data);
         }
     }
 }

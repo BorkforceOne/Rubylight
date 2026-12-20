@@ -87,6 +87,7 @@ unsafe extern "C" fn evt_driver_device_add(
     let mut file_cfg = WDF_FILEOBJECT_CONFIG {
         Size: core::mem::size_of::<WDF_FILEOBJECT_CONFIG>() as ULONG,
         EvtDeviceFileCreate: Some(evt_file_create),
+        EvtFileCleanup: Some(evt_file_cleanup),
         EvtFileClose: Some(evt_file_close),
         AutoForwardCleanupClose: wdk_sys::_WDF_TRI_STATE::WdfFalse,
         FileObjectClass: wdk_sys::_WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
@@ -263,6 +264,17 @@ unsafe extern "C" fn evt_file_create(
 ) {
     // SAFETY: `request` is the live framework create request.
     unsafe { call_unsafe_wdf_function_binding!(WdfRequestComplete, request, STATUS_SUCCESS) };
+}
+
+unsafe extern "C" fn evt_file_cleanup(file_object: WDFFILEOBJECT) {
+    if file_object.is_null() {
+        return;
+    }
+    // SAFETY: `file_object` is valid during `EvtFileCleanup`.
+    let device = unsafe { call_unsafe_wdf_function_binding!(WdfFileObjectGetDevice, file_object) };
+    if let Some(ctx) = lookup_device(device) {
+        ctx.on_file_cleanup(file_object as usize);
+    }
 }
 
 unsafe extern "C" fn evt_file_close(file_object: WDFFILEOBJECT) {

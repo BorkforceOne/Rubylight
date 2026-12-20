@@ -106,7 +106,11 @@ export interface WorkstationAgentAction {
 export interface WorkstationAgentState {
   active: boolean;
   paused: boolean;
+  awaiting_approval?: boolean;
+  killed?: boolean;
   hotkey: string;
+  takeover_hotkey_registered?: boolean;
+  cooldown_remaining_ms?: number;
   recent_actions: WorkstationAgentAction[];
 }
 
@@ -330,6 +334,7 @@ export interface WorkstationStatus {
   setup_message?: string;
   profile_capabilities?: WorkstationProfileCapabilities;
   session?: WorkstationSession | null;
+  agent?: WorkstationAgentState | null;
   processes?: WorkstationProcess[];
   displays?: WorkstationDisplay[];
   peripherals?: WorkstationPeripheral[];
@@ -2279,7 +2284,8 @@ export function normalizeAgentState(raw: unknown): WorkstationAgentState | undef
   const hotkey =
     typeof entry.hotkey === 'string' && entry.hotkey.trim()
       ? neutral(entry.hotkey.trim())
-      : 'Ctrl+Alt+Shift+A';
+      : 'Ctrl+Alt+Esc';
+  const takeover_hotkey_registered = entry.takeover_hotkey_registered === true;
   const recent_actions: WorkstationAgentAction[] = Array.isArray(entry.recent_actions)
     ? entry.recent_actions
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
@@ -2294,7 +2300,17 @@ export function normalizeAgentState(raw: unknown): WorkstationAgentState | undef
           outcome: typeof item.outcome === 'string' && item.outcome.trim() ? neutral(item.outcome.trim()) : 'ok',
         }))
     : [];
-  return { active, paused, hotkey, recent_actions };
+  const state: WorkstationAgentState = { active, paused, hotkey, takeover_hotkey_registered, recent_actions };
+  if (typeof entry.awaiting_approval === 'boolean') {
+    state.awaiting_approval = entry.awaiting_approval;
+  }
+  if (typeof entry.killed === 'boolean') {
+    state.killed = entry.killed;
+  }
+  if (typeof entry.cooldown_remaining_ms === 'number' && Number.isFinite(entry.cooldown_remaining_ms)) {
+    state.cooldown_remaining_ms = Math.max(0, Math.trunc(entry.cooldown_remaining_ms));
+  }
+  return state;
 }
 
 export function normalizeSession(raw: unknown): WorkstationSession | null | undefined {
@@ -2666,6 +2682,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
       : undefined;
   const profileCapabilities = normalizeProfileCapabilities(data.profile_capabilities);
   const session = normalizeSession(data.session);
+  const agent = normalizeAgentState(data.agent);
   const processes = normalizeProcesses(data.processes);
   const displays = normalizeDisplays(data.displays);
   const peripherals = normalizePeripherals(data.peripherals);
@@ -2685,6 +2702,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(setup_message !== undefined ? { setup_message } : {}),
     ...(profileCapabilities !== undefined ? { profile_capabilities: profileCapabilities } : {}),
     ...(session !== undefined ? { session } : {}),
+    ...(agent !== undefined ? { agent } : {}),
     ...(processes !== undefined ? { processes } : {}),
     ...(displays !== undefined ? { displays } : {}),
     ...(peripherals !== undefined ? { peripherals } : {}),

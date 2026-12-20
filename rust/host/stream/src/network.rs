@@ -382,7 +382,7 @@ pub fn unencrypted_internet_warning(
         && encryption & 6 != 6
         && !tunnelled(peer)
         && !rubylight_traverse::peers::tunnel_range(ip)
-        && reach(ip) == Reach::Wan)
+        && peer_reach(peer) == Reach::Wan)
         .then_some(
             "This device streams over the internet unencrypted: it cannot encrypt video and audio. Update its Moonlight app, or set Internet encryption to Required to turn such devices away.",
         )

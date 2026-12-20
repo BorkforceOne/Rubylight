@@ -8,6 +8,7 @@
   import Skeleton from '../components/Skeleton.svelte';
   import BackgroundGames from '../components/workstations/BackgroundGames.svelte';
   import ActiveSessionPanel from '../components/workstations/ActiveSessionPanel.svelte';
+  import AgentControlPanel from '../components/workstations/AgentControlPanel.svelte';
   import ActivityPanel from '../components/workstations/ActivityPanel.svelte';
   import DeviceGrantCard from '../components/workstations/DeviceGrantCard.svelte';
   import DisplaysAndPeripheralsPanel from '../components/workstations/DisplaysAndPeripheralsPanel.svelte';
@@ -49,6 +50,7 @@
     type GrantDiff,
     type WorkstationAccess,
     type WorkstationActionReply,
+    type WorkstationAgentState,
     type WorkstationCustomProfile,
     type WorkstationDevice,
     type WorkstationGrant,
@@ -62,7 +64,16 @@
     type WorkstationStatus,
   } from '../lib/workstations';
 
-  let status = $state<WorkstationStatus | null>(null);
+  let {
+    initialStatus = null,
+    initialAgent = null,
+  }: {
+    initialStatus?: WorkstationStatus | null;
+    initialAgent?: WorkstationAgentState | null;
+  } = $props();
+
+  let loadedStatus = $state<WorkstationStatus | null>(null);
+  const status = $derived(loadedStatus ?? initialStatus);
   let loadError = $state('');
   let refreshing = $state(false);
   let checkedAt = $state('');
@@ -100,6 +111,18 @@
   let terminatingPid = $state<number | null>(null);
   let peripheralBusyKey = $state('');
   let repairing = $state(false);
+  interface LiveAgentHud {
+    active: boolean;
+    paused: boolean;
+    awaiting_approval: boolean;
+    killed: boolean;
+    hotkey: string;
+    takeover_hotkey_registered: boolean;
+    cooldown_remaining_ms: number;
+    recent_actions: { timestamp_ms: number; tool: string; summary: string; outcome: string }[];
+  }
+  let liveAgent = $state<LiveAgentHud | null>(null);
+  let cachedCsrfToken = '';
   let pendingRepair = $state<WorkstationRepairAction | null>(null);
   let repairNotice = $state<{
     message: string;
@@ -118,6 +141,13 @@
 
   const devices = $derived(status?.access.devices ?? []);
   const activeSession = $derived(status?.session && status.session.phase !== 'idle' ? status.session : null);
+  const activeAgent = $derived.by(() => {
+    const candidate = liveAgent ?? status?.agent ?? initialAgent ?? null;
+    if (!candidate) return null;
+    return candidate.active || candidate.paused || candidate.awaiting_approval || candidate.killed
+      ? candidate
+      : null;
+  });
   const savedCustomProfile = $derived(normalizeCustomProfile(status?.access.custom_profile));
   const savedIdlePolicy = $derived(normalizeIdlePolicy(status?.access.idle_policy) ?? DEFAULT_IDLE_POLICY);
   const savedProvisioning = $derived(status?.provisioning ?? DEFAULT_WORKSTATION_PROVISIONING);
@@ -180,7 +210,7 @@
   const actionsLocked = $derived(mutating || refreshing || stale);
   // Owners can manage saved grants even while Work is unavailable. Only
   // suggest new access when the host offers Work and all required checks pass
-  // (optional pending capability checks like 8.0 deferred microphone don't block readiness).
+  // (optional pending capability checks like unsupported microphone don't block readiness).
   const suggestAccess = $derived(
     Boolean(
       status?.enabled &&
@@ -229,7 +259,7 @@
     options: { resetAllDrafts?: boolean; resetDeviceId?: string; syncProfile?: boolean; syncIdlePolicy?: boolean } = {},
   ) {
     if (!status) return;
-    status = { ...status, access: updated };
+    loadedStatus = { ...status, access: updated };
     if (options.syncProfile || !profileDirty) {
       profileDraft = updated.profile;
       customProfileDraft = normalizeCustomProfile(updated.custom_profile);
@@ -257,7 +287,20 @@
     const keepProvisioning =
       !discard && !options.syncProvisioning && (provisioningDirty || setupComposerDirty || setupPortDirty);
 
-    status = next;
+    loadedStatus = next;
+    const nextAgent = next.agent ?? next.session?.agent ?? null;
+    liveAgent = nextAgent
+      ? {
+          active: nextAgent.active,
+          paused: nextAgent.paused,
+          awaiting_approval: nextAgent.awaiting_approval === true,
+          killed: nextAgent.killed === true,
+          hotkey: nextAgent.hotkey,
+          takeover_hotkey_registered: nextAgent.takeover_hotkey_registered === true,
+          cooldown_remaining_ms: nextAgent.cooldown_remaining_ms ?? 0,
+          recent_actions: nextAgent.recent_actions.slice(-5),
+        }
+      : null;
     if (!keepProfile) {
       profileDraft = next.access.profile;
       customProfileDraft = normalizeCustomProfile(next.access.custom_profile);
@@ -357,6 +400,7 @@
       loadError = '';
       pollErrorCount = 0;
       pollError = '';
+      checkedAt = new Date().toLocaleTimeString();
       if (options.background) pollTick += 1;
     } catch (error) {
       if (requestId === latestLoad && !unmounted) {
@@ -556,6 +600,141 @@
       'Restarting workstation',
       'Workstation session restart requested. This PC was not rebooted.',
       (rev, gen) => api.workstations.restartSession(rev, gen),
+    );
+  }
+
+  async function fetchAgentCsrf(): Promise<string> {
+    const res = await fetch('/api/csrf-token', { credentials: 'same-origin' });
+    if (!res.ok) throw new ApiError(res.status, 'Could not fetch CSRF token.');
+    const body = (await res.json()) as { csrf_token?: string };
+    if (!body.csrf_token) throw new ApiError(500, 'Host did not return a CSRF token.');
+    cachedCsrfToken = body.csrf_token;
+    return cachedCsrfToken;
+  }
+
+  function parseLiveAgent(raw: unknown): LiveAgentHud | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const candidate =
+      obj.agent && typeof obj.agent === 'object' && !Array.isArray(obj.agent)
+        ? (obj.agent as Record<string, unknown>)
+        : obj.session &&
+            typeof obj.session === 'object' &&
+            !Array.isArray(obj.session) &&
+            (obj.session as Record<string, unknown>).agent &&
+            typeof (obj.session as Record<string, unknown>).agent === 'object'
+          ? ((obj.session as Record<string, unknown>).agent as Record<string, unknown>)
+          : null;
+    if (!candidate) return null;
+    const actions = Array.isArray(candidate.recent_actions)
+      ? candidate.recent_actions
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+          .slice(-5)
+          .map((item) => ({
+            timestamp_ms: typeof item.timestamp_ms === 'number' && Number.isFinite(item.timestamp_ms) ? Math.trunc(item.timestamp_ms) : 0,
+            tool: typeof item.tool === 'string' && item.tool.trim() ? item.tool.trim() : 'action',
+            summary: typeof item.summary === 'string' ? item.summary.trim() : '',
+            outcome: typeof item.outcome === 'string' && item.outcome.trim() ? item.outcome.trim() : 'ok',
+          }))
+      : [];
+    return {
+      active: candidate.active === true,
+      paused: candidate.paused === true,
+      awaiting_approval: candidate.awaiting_approval === true,
+      killed: candidate.killed === true,
+      hotkey: typeof candidate.hotkey === 'string' && candidate.hotkey.trim() ? candidate.hotkey.trim() : 'Ctrl+Alt+Esc',
+      takeover_hotkey_registered: candidate.takeover_hotkey_registered === true,
+      cooldown_remaining_ms:
+        typeof candidate.cooldown_remaining_ms === 'number' && Number.isFinite(candidate.cooldown_remaining_ms)
+          ? Math.max(0, Math.trunc(candidate.cooldown_remaining_ms))
+          : 0,
+      recent_actions: actions,
+    };
+  }
+
+  async function postAgentAction(
+    action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent',
+    busyKey: string,
+    label: string,
+    successMessage: string,
+    retried = false,
+  ): Promise<void> {
+    if (actionsLocked && !retried) return;
+    sessionBusyAction = busyKey;
+    try {
+      const token = cachedCsrfToken || (await fetchAgentCsrf());
+      const res = await fetch('/api/workstations', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': token,
+        },
+        body: JSON.stringify({ action }),
+      });
+      const text = await res.text();
+      if (res.status === 400 && !retried && text.includes('CSRF token required')) {
+        cachedCsrfToken = '';
+        await fetchAgentCsrf();
+        return postAgentAction(action, busyKey, label, successMessage, true);
+      }
+      if (!res.ok) {
+        let message = text || `${res.status} ${res.statusText}`;
+        try {
+          const parsed = JSON.parse(text) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          // Keep plain-text error body.
+        }
+        throw new ApiError(res.status, message);
+      }
+      try {
+        liveAgent = parseLiveAgent(text ? (JSON.parse(text) as unknown) : null);
+      } catch {
+        // Refresh full status below if payload could not be parsed.
+      }
+      await load(false, { preserveDirty: true });
+      notify(successMessage, 'ok');
+    } catch (error) {
+      saveFailed(`${label} failed`, error);
+    } finally {
+      if (!retried) sessionBusyAction = '';
+    }
+  }
+
+  async function handlePauseAgent() {
+    await postAgentAction(
+      'pause_agent',
+      'pause_agent',
+      'Pausing AI agent',
+      'AI agent paused and held inputs released.',
+    );
+  }
+
+  async function handleTakeOverAgent() {
+    await postAgentAction(
+      'takeover_agent',
+      'take_over_agent',
+      'Taking over from AI agent',
+      'Emergency takeover engaged. Held inputs were released.',
+    );
+  }
+
+  async function handleApproveAgent() {
+    await postAgentAction(
+      'approve_agent',
+      'approve_agent',
+      'Approving AI agent session',
+      'AI agent session approved.',
+    );
+  }
+
+  async function handleDenyAgent() {
+    await postAgentAction(
+      'deny_agent',
+      'deny_agent',
+      'Denying AI agent session',
+      'AI agent session denied and held inputs released.',
     );
   }
 
@@ -843,6 +1022,18 @@
       </Banner>
     {/if}
 
+    {#if activeAgent && !activeSession && !stale}
+      <AgentControlPanel
+        agent={activeAgent}
+        disabled={actionsLocked}
+        busyAction={sessionBusyAction}
+        onpauseagent={handlePauseAgent}
+        ontakeoveragent={handleTakeOverAgent}
+        onapproveagent={handleApproveAgent}
+        ondenyagent={handleDenyAgent}
+      />
+    {/if}
+
     <ReadinessPanel
       enabled={status.enabled}
       checks={status.checks}
@@ -866,6 +1057,7 @@
     {#if activeSession && !stale}
       <ActiveSessionPanel
         session={activeSession}
+        agentOverride={activeAgent}
         disabled={actionsLocked}
         busyAction={sessionBusyAction}
         ondisconnectcontroller={handleDisconnectController}
@@ -874,6 +1066,10 @@
         onemergencydisconnect={handleEmergencyDisconnect}
         onrestart={handleRestartSession}
         onend={handleEndSession}
+        onpauseagent={handlePauseAgent}
+        ontakeoveragent={handleTakeOverAgent}
+        onapproveagent={handleApproveAgent}
+        ondenyagent={handleDenyAgent}
       />
     {/if}
 

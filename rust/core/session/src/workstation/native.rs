@@ -160,6 +160,8 @@ pub struct Facts {
     pub attached: bool,
     /// The caller's attachment is the controller's.
     pub caller_is_controller: bool,
+    /// Viewers may keep the session active after the controller leaves.
+    pub has_controller: bool,
     pub displays: u32,
     pub apps: u32,
     pub peripherals_attached: u32,
@@ -176,6 +178,7 @@ impl Facts {
             revision: 0,
             attached: false,
             caller_is_controller: false,
+            has_controller: false,
             displays: 0,
             apps: 0,
             peripherals_attached: 0,
@@ -289,9 +292,11 @@ pub fn decide_session(
             }
         }
         Resume {} => match facts.phase {
-            Phase::Detached if !facts.attached => SessionVerdict::Approved {
-                role: wire::WorkRole::Control,
-            },
+            Phase::Detached | Phase::Active if !facts.attached && !facts.has_controller => {
+                SessionVerdict::Approved {
+                    role: wire::WorkRole::Control,
+                }
+            }
             Phase::Active if !facts.attached => refuse(
                 wire::RefusalReason::NotPermitted,
                 "Another device controls the workstation.",
@@ -320,6 +325,7 @@ pub fn decide_session(
         },
         Handoff {} => {
             if facts.attached && facts.caller_is_controller {
+                // Preserve the caller-release form for an attached controller.
                 SessionVerdict::Approved {
                     role: wire::WorkRole::Control,
                 }
@@ -328,11 +334,21 @@ pub fn decide_session(
                     wire::RefusalReason::NotPermitted,
                     "Only the controller can hand off control.",
                 )
-            } else {
+            } else if facts.phase != Phase::Active {
+                // Continue here is a takeover from another live controller;
+                // a detached or ended workstation is resumed or started instead.
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device holds no workstation attachment.",
+                    "No other device controls the workstation.",
                 )
+            } else {
+                // A different paired controller with a live control grant may
+                // ask to continue here. The coordinator still reserves one
+                // exact handoff, revalidates the target access and requires
+                // any configured local approval before releasing the old owner.
+                SessionVerdict::Approved {
+                    role: wire::WorkRole::Control,
+                }
             }
         }
         Disconnect {} => {
@@ -659,6 +675,7 @@ pub fn ticket(
     work_port: u16,
 ) -> wire::AttachmentTicket {
     wire::AttachmentTicket {
+        resume_binding: None,
         attachment_token: token,
         generation,
         role,
@@ -763,6 +780,7 @@ mod tests {
             revision: 7,
             attached: true,
             caller_is_controller: true,
+            has_controller: true,
             displays: 2,
             apps: 3,
             peripherals_attached: 1,
@@ -890,15 +908,33 @@ mod tests {
                 ..
             })
         ));
-        // Resume needs a detached station and control.
+        // A live audience can keep an ownerless workstation active.
         let resume = session(json!({
             "generation": 1, "request_id": 1, "expected_generation": 2, "expected_revision": 7,
             "action": {"action": "resume"}
         }));
         let detached = Facts {
             phase: Phase::Detached,
+            has_controller: false,
             ..running_without_caller
         };
+        assert!(matches!(
+            decide_session(&resume, &controller, &running_without_caller),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+        let audience = Facts {
+            phase: Phase::Active,
+            ..detached
+        };
+        assert_eq!(
+            decide_session(&resume, &controller, &audience),
+            SessionVerdict::Approved {
+                role: wire::WorkRole::Control
+            }
+        );
         assert_eq!(
             decide_session(&resume, &controller, &detached),
             SessionVerdict::Approved {
@@ -997,6 +1033,64 @@ mod tests {
         );
         assert!(matches!(
             decide_session(&end, &viewer_caller(), &active()),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn continue_here_handoff_requires_live_other_controller_and_control() {
+        let controller = control_caller();
+        let incoming = session(json!({
+            "generation": 2, "request_id": 1,
+            "expected_generation": 2, "expected_revision": 7,
+            "action": {"action": "handoff"}
+        }));
+        let unattached = Facts {
+            attached: false,
+            caller_is_controller: false,
+            ..active()
+        };
+        assert_eq!(
+            decide_session(&incoming, &controller, &unattached),
+            SessionVerdict::Approved {
+                role: wire::WorkRole::Control
+            }
+        );
+        // The old release acknowledgement for an attached controller remains valid.
+        assert_eq!(
+            decide_session(&incoming, &controller, &active()),
+            SessionVerdict::Approved {
+                role: wire::WorkRole::Control
+            }
+        );
+        // A viewer, a detached station and an attached viewer cannot take over.
+        assert!(matches!(
+            decide_session(&incoming, &viewer_caller(), &unattached),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotPermitted,
+                ..
+            })
+        ));
+        let detached = Facts {
+            phase: Phase::Detached,
+            ..unattached
+        };
+        assert!(matches!(
+            decide_session(&incoming, &controller, &detached),
+            SessionVerdict::Refused(Refusal {
+                reason: wire::RefusalReason::NotActive,
+                ..
+            })
+        ));
+        let attached_viewer = Facts {
+            caller_is_controller: false,
+            ..active()
+        };
+        assert!(matches!(
+            decide_session(&incoming, &controller, &attached_viewer),
             SessionVerdict::Refused(Refusal {
                 reason: wire::RefusalReason::NotPermitted,
                 ..
@@ -1217,6 +1311,7 @@ mod tests {
             pen_input: true,
             clipboard_image: true,
             files_download: true,
+            file_cancel: true,
             multi_app: true,
             microphone: true,
             desktop_presentation: true,

@@ -260,6 +260,7 @@ enum Selected {
 struct Active {
     device: String,
     link: service::Link,
+    lifetime: service::FileLifetime,
     download: bool,
     output: Option<Destination>,
     pending: Option<(u32, usize)>,
@@ -311,6 +312,89 @@ struct Entry {
     relative: String,
     summary: wire::FileEntrySummary,
 }
+
+struct DirectoryEntry {
+    name: String,
+    relative: String,
+    is_dir: bool,
+    size: u64,
+    modified_unix_ms: u64,
+}
+
+fn directory_entry(
+    folder: &SharedFolderConfig,
+    parent: &str,
+    item: std::fs::DirEntry,
+) -> Option<DirectoryEntry> {
+    let name = item.file_name().into_string().ok()?;
+    let relative = if parent.is_empty() {
+        name.clone()
+    } else {
+        format!("{parent}/{name}")
+    };
+    folder.resolve_relative(&relative).ok()?;
+    let meta = item.metadata().ok()?;
+    if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file()) {
+        return None;
+    }
+    Some(DirectoryEntry {
+        name,
+        relative,
+        is_dir: meta.is_dir(),
+        size: meta.len(),
+        modified_unix_ms: meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64),
+    })
+}
+
+/// Keep one verified user token and the same directory pins for the entire
+/// page. Only the host can read the private grant journal, so check authority
+/// between impersonation scopes, never from inside the share reader.
+fn directory_page<T>(
+    folder: &SharedFolderConfig,
+    parent: &str,
+    start: usize,
+    (max_entries, max_examined): (usize, usize),
+    expected_user: &ExpectedUser,
+    allowed: &dyn Fn() -> bool,
+    mut project: impl FnMut(DirectoryEntry) -> Option<T>,
+) -> anyhow::Result<(Vec<T>, Option<usize>)> {
+    ensure!(allowed());
+    let directory = folder.resolve_relative(parent)?;
+    let user = UserContext::open(expected_user)?;
+    let (_pins, mut items) = user.run(|| -> anyhow::Result<_> {
+        let pins = share::pin_directories(&directory)?;
+        let items = std::fs::read_dir(&directory)?.enumerate().skip(start);
+        Ok((pins, items))
+    })??;
+    let mut entries = Vec::new();
+    let mut next = None;
+    loop {
+        ensure!(allowed());
+        let done = user.run(|| -> anyhow::Result<bool> {
+            let Some((index, item)) = items.next() else {
+                return Ok(true);
+            };
+            if entries.len() >= max_entries || index - start >= max_examined {
+                next = Some(index);
+                return Ok(true);
+            }
+            if let Some(entry) = directory_entry(folder, parent, item?).and_then(&mut project) {
+                entries.push(entry);
+            }
+            Ok(false)
+        })??;
+        if done {
+            break;
+        }
+    }
+    ensure!(allowed());
+    Ok((entries, next))
+}
+
 #[derive(Default)]
 pub(super) struct Uploads {
     owner: Option<Attachment>,
@@ -324,9 +408,42 @@ pub(super) struct Uploads {
     proposed_pending: Option<(u32, usize)>,
     proposed: Option<(bool, Option<Destination>)>,
     active: Option<Active>,
+    paused: Vec<Active>,
 }
 impl Uploads {
+    /// Drop unaccepted offers, selections and cursors. The coordinator has
+    /// already retired any file job affected by a grant change. A surviving
+    /// stream only moves to the paused list when its controller leaves.
+    pub fn close_channels(&mut self, effects: Effects) -> Option<u32> {
+        let old = std::mem::take(self);
+        self.paused = old.paused;
+        if effects.retires_controller() {
+            self.paused.extend(old.active);
+        } else {
+            self.active = old.active.filter(|a| a.lifetime.retained());
+        }
+        self.paused.retain(|a| a.lifetime.retained());
+        self.pending = old.pending.filter(|batch| {
+            self.paused.iter().chain(&self.active).any(|a| {
+                a.pending
+                    .is_some_and(|(revision, _)| batch.revision == revision)
+            })
+        });
+        self.pending.as_ref().map(|batch| batch.revision)
+    }
+
     pub fn expire(&mut self, now: Instant) {
+        // A live upload can be between core commit and local publication.
+        // Only reap paused handles here. Active completion owns its cleanup.
+        self.paused.retain(|a| {
+            if a.lifetime.retained() {
+                return true;
+            }
+            if let Some((revision, _)) = a.pending {
+                self.pending.take_if(|batch| batch.revision == revision);
+            }
+            false
+        });
         if self
             .direct
             .as_ref()
@@ -411,8 +528,6 @@ impl Uploads {
             } => {
                 let folder = root(*share)?;
                 let parent = self.parent(*share, *parent_entry)?;
-                let path = folder.resolve_relative(&parent)?;
-                let user = UserContext::open(expected_user)?;
                 let start = if let Some(token) = cursor {
                     let (s, p, n) = self.cursors.remove(token).context("unknown cursor")?;
                     ensure!((s, p) == (*share, *parent_entry));
@@ -420,76 +535,49 @@ impl Uploads {
                 } else {
                     0
                 };
-                // Run directory chain pinning and read_dir under ONE single
-                // verified user token and impersonation scope with pre/post
-                // session and SID continuity checks.
-                user.run(|| -> anyhow::Result<()> {
-                    let _pins = share::pin_directories(&path)?;
-                    // Bound both the page and the number of untrusted names inspected.
-                    for (n, item) in std::fs::read_dir(&path)?.enumerate().skip(start) {
-                        ensure!(allowed());
-                        if result.entries.len() >= 32 || n - start >= 256 {
-                            let token = uuid::Uuid::new_v4().simple().to_string();
-                            self.cursors
-                                .insert(token.clone(), (*share, *parent_entry, n));
-                            result.next_cursor = Some(token);
-                            break;
-                        }
-                        let item = item?;
-                        let Ok(name) = item.file_name().into_string() else {
-                            continue;
-                        };
-                        let relative = if parent.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{parent}/{name}")
-                        };
-                        if folder.resolve_relative(&relative).is_err() {
-                            continue;
-                        }
-                        let Ok(meta) = item.metadata() else {
-                            continue;
-                        };
-                        if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file())
-                        {
-                            continue;
-                        }
-                        let entry_id = id();
+                let (entries, next) = directory_page(
+                    folder,
+                    &parent,
+                    start,
+                    (32, 256),
+                    expected_user,
+                    allowed,
+                    |item| {
                         let summary = wire::FileEntrySummary {
-                            entry_id,
-                            name,
-                            is_dir: meta.is_dir(),
-                            size: if meta.is_dir() { 0 } else { meta.len() },
+                            entry_id: id(),
+                            name: item.name,
+                            is_dir: item.is_dir,
+                            size: if item.is_dir { 0 } else { item.size },
                             version: id(),
-                            modified_unix_ms: meta
-                                .modified()
-                                .ok()
-                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                                .map_or(0, |d| d.as_millis() as u64),
+                            modified_unix_ms: item.modified_unix_ms,
                             sha256: None,
                         };
-                        if summary.validate().is_err() {
-                            continue;
-                        }
-                        ensure!(!self.entries.contains_key(&entry_id));
-                        if self.entries.len() >= MAX_ENTRIES
-                            && let Some(old) = self.entry_order.pop_front()
-                        {
-                            self.entries.remove(&old);
-                        }
-                        self.entry_order.push_back(entry_id);
-                        self.entries.insert(
-                            entry_id,
-                            Entry {
-                                share: *share,
-                                relative,
-                                summary: summary.clone(),
-                            },
-                        );
-                        result.entries.push(summary);
+                        summary.validate().ok()?;
+                        Some(Entry {
+                            share: *share,
+                            relative: item.relative,
+                            summary,
+                        })
+                    },
+                )?;
+                for entry in entries {
+                    let entry_id = entry.summary.entry_id;
+                    ensure!(!self.entries.contains_key(&entry_id));
+                    if self.entries.len() >= MAX_ENTRIES
+                        && let Some(old) = self.entry_order.pop_front()
+                    {
+                        self.entries.remove(&old);
                     }
-                    Ok(())
-                })??;
+                    self.entry_order.push_back(entry_id);
+                    result.entries.push(entry.summary.clone());
+                    self.entries.insert(entry_id, entry);
+                }
+                if let Some(index) = next {
+                    let token = uuid::Uuid::new_v4().simple().to_string();
+                    self.cursors
+                        .insert(token.clone(), (*share, *parent_entry, index));
+                    result.next_cursor = Some(token);
+                }
             }
             Stat { share, entry } => {
                 let e = self.entries.get(entry).context("unknown entry")?;
@@ -633,11 +721,19 @@ impl Uploads {
         };
         self.proposed = None;
         self.proposed_pending = None;
+        self.expire(Instant::now());
+        if self.active.is_some() {
+            return None;
+        }
         match kind {
             8 => {
-                let active = self.active.as_ref()?;
-                (active.device == m.device && active.download == download)
-                    .then_some(FileRequest::Resume(active.link))
+                let retained: Vec<_> = self
+                    .paused
+                    .iter()
+                    .filter(|a| a.device == m.device && a.download == download)
+                    .map(|a| a.link)
+                    .collect();
+                (!retained.is_empty()).then_some(FileRequest::Resume(retained))
             }
             7 => {
                 let offer = offer?;
@@ -669,7 +765,6 @@ impl Uploads {
                 Some(FileRequest::Begin(Box::new((offer, target))))
             }
             11 => {
-                self.expire(Instant::now());
                 let selected = self.direct.take()?;
                 if selected.owner != *m {
                     return None;
@@ -710,18 +805,41 @@ impl Uploads {
             _ => None,
         }
     }
-    pub fn bound(&mut self, m: &Attachment, link: service::Link) {
-        if let Some((download, output)) = self.proposed.take() {
+    pub fn bound(
+        &mut self,
+        m: &Attachment,
+        prior: Option<service::Link>,
+        link: service::Link,
+        lifetime: service::FileLifetime,
+    ) -> bool {
+        if self.active.is_some() {
+            return false;
+        }
+        if let Some(prior) = prior {
+            let Some(index) = self
+                .paused
+                .iter()
+                .position(|a| a.device == m.device && a.link == prior)
+            else {
+                return false;
+            };
+            let mut active = self.paused.swap_remove(index);
+            active.link = link;
+            active.lifetime = lifetime;
+            self.active = Some(active);
+        } else if let Some((download, output)) = self.proposed.take() {
             self.active = Some(Active {
                 device: m.device.clone(),
                 link,
+                lifetime,
                 download,
                 output,
                 pending: self.proposed_pending.take(),
             });
-        } else if let Some(active) = self.active.as_mut() {
-            active.link = link;
+        } else {
+            return false;
         }
+        true
     }
     pub fn take_destination(
         &mut self,
@@ -736,6 +854,21 @@ impl Uploads {
         self.active
             .take_if(|a| a.download && a.device == m.device && a.link == link)
             .is_some()
+    }
+    /// Discard this exact open destination, including any unpublished
+    /// members of its clipboard batch. A stale cancellation cannot release
+    /// the destination pinned by a replacement stream.
+    pub fn cancel(&mut self, m: &Attachment, link: service::Link) {
+        let matches = |a: &Active| a.device == m.device && a.link == link;
+        if let Some(active) = self.active.take_if(|a| matches(a)).or_else(|| {
+            self.paused
+                .iter()
+                .position(matches)
+                .map(|i| self.paused.swap_remove(i))
+        }) && let Some((revision, _)) = active.pending
+        {
+            self.pending.take_if(|batch| batch.revision == revision);
+        }
     }
     pub fn commit(
         &mut self,
@@ -799,20 +932,15 @@ mod tests {
         assert_eq!(cursors.remove("1"), Some(1));
         assert_eq!(cursors.remove("1"), None);
     }
-    #[test]
-    fn list_directory_stat_and_prepare_upload_succeed_on_real_share_directory() -> anyhow::Result<()>
-    {
-        use butterpollo_session::workstation::{
-            AccessPath, ClipboardBoundary, DeviceBoundary, InputBoundary, IsolationEvidence,
-            LockPolicy, MediaBoundary, Permissions, PresentationId, Role, SessionEvidence,
-            SessionIdentity, Workstation,
-        };
-        struct TempDir(PathBuf);
-        impl Drop for TempDir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn test_share() -> anyhow::Result<(TempDir, SharedFolderConfig)> {
         let temp = TempDir(std::env::temp_dir().join(format!("rl-files-{}", uuid::Uuid::new_v4())));
         std::fs::create_dir_all(&temp.0)?;
         let canonical = temp.0.canonicalize()?;
@@ -821,16 +949,80 @@ mod tests {
         let share_dir = root.join("w20-share1");
         std::fs::create_dir_all(share_dir.join("sub"))?;
         std::fs::write(share_dir.join("hello.txt"), b"abc")?;
+        Ok((
+            temp,
+            SharedFolderConfig {
+                id: 7,
+                name: "Share1".into(),
+                path: share_dir,
+                read_only: false,
+            },
+        ))
+    }
+
+    fn host_authority() -> bool {
+        use windows::Win32::{
+            Foundation::{CloseHandle, ERROR_NO_TOKEN, HANDLE},
+            Security::TOKEN_QUERY,
+            System::Threading::{GetCurrentThread, OpenThreadToken},
+        };
+        let mut token = HANDLE::default();
+        // SAFETY: token is a writable slot and closed on success.
+        unsafe {
+            match OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token) {
+                Ok(()) => {
+                    let _ = CloseHandle(token);
+                    false
+                }
+                Err(error) => error.code() == windows::core::HRESULT::from_win32(ERROR_NO_TOKEN.0),
+            }
+        }
+    }
+
+    #[test]
+    fn directory_pages_recheck_host_grants_and_stop_on_revocation() -> anyhow::Result<()> {
+        let (_temp, folder) = test_share()?;
+        let user = ExpectedUser::default();
+        let first = directory_page(&folder, "", 0, (1, 8), &user, &host_authority, Some)?;
+        assert_eq!(first.0.len(), 1);
+        assert_eq!(first.1, Some(1));
+        let second = directory_page(&folder, "", 1, (1, 8), &user, &host_authority, Some)?;
+        assert_eq!(second.0.len(), 1);
+        assert_eq!(second.1, None);
+        assert_ne!(first.0[0].name, second.0[0].name);
+
+        let examined = std::cell::Cell::new(0);
+        let revoked = directory_page(
+            &folder,
+            "",
+            0,
+            (32, 256),
+            &user,
+            &|| host_authority() && examined.get() == 0,
+            |entry| {
+                examined.set(examined.get() + 1);
+                Some(entry)
+            },
+        );
+        assert!(revoked.is_err());
+        assert_eq!(examined.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn list_directory_stat_and_prepare_upload_succeed_on_real_share_directory() -> anyhow::Result<()>
+    {
+        use butterpollo_session::workstation::{
+            AccessPath, ClipboardBoundary, DeviceBoundary, InputBoundary, IsolationEvidence,
+            LockPolicy, MediaBoundary, Permissions, PresentationId, Role, SessionEvidence,
+            SessionIdentity, Workstation,
+        };
+        let (_temp, folder) = test_share()?;
         let policy = (
             3u64,
             WorkstationProvisioning {
                 enabled: true,
-                shared_folders: vec![SharedFolderConfig {
-                    id: 7,
-                    name: "Share1".into(),
-                    path: share_dir,
-                    read_only: false,
-                }],
+                shared_folders: vec![folder],
                 ..Default::default()
             },
         );
@@ -922,7 +1114,7 @@ mod tests {
             &policy,
             None,
             &ExpectedUser::default(),
-            &|| true,
+            &host_authority,
         )?;
         let file_entry = listed
             .entries
@@ -1077,12 +1269,6 @@ mod tests {
     #[test]
     fn finish_part_with_verify_rolls_back_published_file_when_post_verify_fails()
     -> anyhow::Result<()> {
-        struct TempDir(PathBuf);
-        impl Drop for TempDir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
         let temp = TempDir(
             std::env::temp_dir().join(format!("rl-files-rollback-{}", uuid::Uuid::new_v4())),
         );

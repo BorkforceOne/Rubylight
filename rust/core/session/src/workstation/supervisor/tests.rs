@@ -479,6 +479,74 @@ fn account_changes_within_or_between_observations_retire_evidence() {
 }
 
 #[test]
+fn each_worker_operation_checks_both_helpers_inside_one_fresh_system_bracket() {
+    let (mut d, state) = fixture();
+    d.connect(4).unwrap();
+    let original = d.pinned_worker(4).unwrap();
+    for pass in [true, false, true] {
+        state.events.borrow_mut().clear();
+        let result = d.with_checked_worker(4, PAIR, |pin| {
+            assert_eq!(pin, original.as_ref());
+            state.event("operation")?;
+            require(pass)
+        });
+        assert_eq!(result.is_ok(), pass);
+        assert_eq!(
+            *state.events.borrow(),
+            [
+                "before",
+                "child_check",
+                "parent_check",
+                "operation",
+                "child_check",
+                "parent_check",
+                "after"
+            ]
+        );
+        assert_eq!(d.pinned_worker(4).unwrap(), original);
+    }
+    d.end(4).unwrap();
+}
+
+#[test]
+fn worker_operation_never_returns_data_or_revives_pins_after_boundary_loss() {
+    for (failure, during) in [
+        ("before", false),
+        ("child_check", false),
+        ("parent_check", false),
+        ("different_account", false),
+        ("child_check", true),
+        ("parent_check", true),
+        ("after", true),
+        ("different_account", true),
+    ] {
+        let (mut d, state) = fixture();
+        d.connect(4).unwrap();
+        if !during {
+            if failure == "different_account" {
+                state.account.set(Some("user-2"));
+            } else {
+                state.fail.set(failure);
+            }
+        }
+        let mut entered = false;
+        let result = d.with_checked_worker(4, PAIR, |_| {
+            entered = true;
+            state.fail.set(failure);
+            Ok(123)
+        });
+        assert_eq!(entered, during);
+        assert!(result.is_err());
+        state.account.set(None);
+        state.fail.set("");
+        assert!(d.pinned_worker(4).is_err());
+        assert!(d.with_checked_worker::<()>(4, PAIR, |_| panic!()).is_err());
+        assert!(d.session_evidence(4).is_err());
+        d.end(4).unwrap();
+    }
+}
+
+#[test]
 fn startup_checks_both_helpers_and_survives_repeated_observations() {
     let (mut d, s) = fixture();
     assert!(d.connect(0).is_err());

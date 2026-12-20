@@ -249,10 +249,12 @@ pub fn upgrade(
 }
 
 async fn send(socket: &mut WebSocket, message: serde_json::Value) -> bool {
-    socket
-        .send(Message::Text(message.to_string().into()))
-        .await
-        .is_ok()
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        socket.send(Message::Text(message.to_string().into())),
+    )
+    .await
+    .is_ok_and(|res| res.is_ok())
 }
 
 /// The page's next message; None when it closed or sent something that is not one.

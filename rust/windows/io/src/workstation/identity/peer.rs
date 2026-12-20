@@ -161,6 +161,29 @@ impl WorkerPeer {
         verify_pinned_handle(&self.worker, &self.evidence.worker)
     }
 
+    /// Between full peer observations, verify the live process objects and
+    /// both original sign-ins. The desktop owner checks RDP and the complete
+    /// session inventory on either side of this call. This is only for the
+    /// already bound pair, never for establishing a new identity.
+    pub(in crate::workstation) fn check_pins(&self) -> Result<()> {
+        let e = &self.evidence;
+        ensure_no_thread_impersonation("parent")?;
+        ensure!(
+            std::process::id() == e.parent_side.process.pid
+                && crate::process::current_session()? == e.parent
+                && crate::process::console_session() == e.parent
+        );
+        verify_pinned_handle(&open_process(std::process::id())?, &e.parent_side)?;
+        verify_pinned_handle(&self.worker, &e.worker)?;
+        ensure!(
+            logon_snapshot(e.parent) == Some((e.parent_logon.time, ConnectionStatus::Active))
+                && logon_snapshot(e.child) == Some((e.child_logon.time, ConnectionStatus::Active))
+                && crate::process::console_session() == e.parent,
+            "workstation peer sign-in changed"
+        );
+        verify_pinned_handle(&open_process(e.worker.process.pid)?, &e.worker)
+    }
+
     /// Revalidate this peer binding and emit parent-side [`SessionEvidence`]
     /// for the portable session policy.
     ///

@@ -335,11 +335,12 @@ fn background_game_lost_batch_requests_idr_and_interrupted_delivery_stays_closed
         let stream = session();
         let check_stream = stream.clone();
         let observed = calls.clone();
+        let triggered = std::sync::atomic::AtomicBool::new(false);
         let mut window = game
             .open(&mut host, &live.attachment, &stream, 1392, move || {
                 // The approved worker emits three fragments per picture. Change
-                // the route during the last approval check for picture three.
-                if observed.media.pictures.load(SeqCst) == 9 {
+                // the route only on the first recheck after picture three.
+                if observed.media.pictures.load(SeqCst) == 9 && !triggered.swap(true, SeqCst) {
                     if roam {
                         check_stream.roamed(check_stream.launch.peer, Instant::now());
                     } else {

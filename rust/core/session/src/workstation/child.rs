@@ -46,6 +46,29 @@ pub trait ChildDesktop {
     /// must return its independently checked identity or an error. Bare
     /// connection owners have no separate process binding.
     fn pinned_worker(&self, generation: u64) -> Result<Option<SessionEvidence>, ProviderError>;
+    /// Run one operation between fresh checks of the same desktop and worker.
+    /// The operation's own outcome is part of T, so even a failed operation
+    /// must pass the final checks. Cleanup never uses this path.
+    fn with_checked_worker<T>(
+        &mut self,
+        generation: u64,
+        pair: ChildSessions,
+        run: impl FnOnce(Option<&SessionEvidence>) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError>
+    where
+        Self: Sized,
+    {
+        if self.recheck(generation)? != pair {
+            return Err(ProviderError::failed("desktop session identity changed"));
+        }
+        let pinned = self.pinned_worker(generation)?;
+        let result = run(pinned.as_ref());
+        if self.recheck(generation)? != pair || self.pinned_worker(generation)? != pinned {
+            return Err(ProviderError::failed("desktop session identity changed"));
+        }
+        result
+    }
+
     /// Cancel only an unstarted preparation for this desktop. A desktop
     /// without a supervised launcher has no suspended instance to release.
     fn cancel_application(&mut self, _generation: u64) -> Result<(), ProviderError> {
@@ -187,25 +210,59 @@ impl<D: ChildDesktop, W: ChildWorker> ChildProvider<D, W> {
         // Fence first. A failed or interrupted recheck cannot revive the
         // old binding just because the next observation looks familiar.
         owned.desktop_lost = true;
-        if self.desktop.recheck(generation)? != pair {
-            return Err(ProviderError::failed("desktop session identity changed"));
-        }
-        let pinned = self.desktop.pinned_worker(generation)?;
-        if expected.is_some() && owned.worker_pinned != pinned.is_some() {
-            return Err(ProviderError::failed("worker binding changed"));
-        }
-        if let Some(proof) = &pinned {
-            validate_session_evidence(proof, pair, expected)?;
-        }
-        let result = run(&mut self.worker, pair, pinned.as_ref());
-        if self.desktop.recheck(generation)? != pair
-            || self.desktop.pinned_worker(generation)? != pinned
-        {
-            return Err(ProviderError::failed("desktop session identity changed"));
-        }
-        owned.worker_pinned = pinned.is_some();
+        let (worker_pinned, result) =
+            self.desktop
+                .with_checked_worker(generation, pair, |pinned| {
+                    if expected.is_some() && owned.worker_pinned != pinned.is_some() {
+                        return Err(ProviderError::failed("worker binding changed"));
+                    }
+                    if let Some(proof) = pinned {
+                        validate_session_evidence(proof, pair, expected)?;
+                    }
+                    Ok((pinned.is_some(), run(&mut self.worker, pair, pinned)))
+                })?;
+        owned.worker_pinned = worker_pinned;
         owned.desktop_lost = false;
         result
+    }
+
+    /// Cheap per-batch ownership check for the bounded playback fast path.
+    /// The coordinator still runs the full desktop, helper and worker
+    /// observation on its bounded-period verifier; this only rejects a
+    /// generation/identity mismatch or a worker that was already fenced
+    /// without taking the blocking desktop/helper ping path.
+    pub(super) fn check_playback(&self, session: &ProviderSession) -> Result<(), ProviderError> {
+        self.owned
+            .as_ref()
+            .filter(|owned| {
+                owned.generation == session.generation
+                    && owned.worker_pinned
+                    && !owned.desktop_lost
+                    && !owned.worker_shutdown
+                    && owned.identity.as_ref() == Some(&session.identity)
+            })
+            .map(|_| ())
+            .ok_or(ProviderError::Unavailable)
+    }
+
+    /// Keep the desktop fenced until the operation and its fresh, independent
+    /// worker observation have both completed. Neither result can escape a
+    /// failed final desktop or process identity check.
+    pub(super) fn checked_observed<T>(
+        &mut self,
+        session: &ProviderSession,
+        run: impl FnOnce(&mut W, Option<&SessionEvidence>) -> Result<T, ProviderError>,
+    ) -> Result<(T, IsolationEvidence), ProviderError> {
+        self.checked(
+            session.generation,
+            Some(&session.identity),
+            |worker, pair, pinned| {
+                let value = run(worker, pinned)?;
+                let evidence = worker.observe(session)?;
+                validate_session_evidence(&evidence.session, pair, Some(&session.identity))?;
+                Ok((value, evidence))
+            },
+        )
     }
 }
 
@@ -246,15 +303,8 @@ impl<D: ChildDesktop, W: ChildWorker> WorkstationProvider for ChildProvider<D, W
     }
 
     fn observe(&mut self, session: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
-        self.checked(
-            session.generation,
-            Some(&session.identity),
-            |worker, pair, _| {
-                let evidence = worker.observe(session)?;
-                validate_session_evidence(&evidence.session, pair, Some(&session.identity))?;
-                Ok(evidence)
-            },
-        )
+        self.checked_observed(session, |_, _| Ok(()))
+            .map(|(_, evidence)| evidence)
     }
 
     fn first_frame(
@@ -1027,6 +1077,49 @@ mod tests {
             assert!(state.observe_calls.is_empty() && state.frame_calls.is_empty());
             assert_eq!(state.end_calls.len(), 1);
         }
+    }
+
+    #[test]
+    fn observed_io_samples_after_the_operation_and_discards_data_on_a_changed_pin() {
+        let harness = Harness::new();
+        harness.state().pinned = Some(session_evidence(sessions()));
+        let mut provider = harness.provider();
+        let start = start_request();
+        let session = provider
+            .initialize(&ProviderStart {
+                generation: 1,
+                device: start.device.device,
+                role: start.role,
+                presentation: start.presentation,
+            })
+            .unwrap();
+        harness.state().events.clear();
+        let (value, first) = provider
+            .checked_observed(&session, |_, pinned| {
+                assert!(pinned.is_some());
+                harness.state().events.push("worker.io");
+                Ok(42)
+            })
+            .unwrap();
+        assert_eq!(value, 42);
+        assert_eq!(
+            harness.state().events,
+            [
+                "desktop.recheck",
+                "worker.io",
+                "worker.observe",
+                "desktop.recheck"
+            ]
+        );
+        let (_, second) = provider.checked_observed(&session, |_, _| Ok(())).unwrap();
+        assert!(second.sample > first.sample);
+        let data = provider.checked_observed(&session, |_, _| {
+            harness.state().pinned = None;
+            Ok(43)
+        });
+        assert!(data.is_err());
+        harness.state().pinned = Some(session_evidence(sessions()));
+        assert!(provider.observe(&session).is_err());
     }
 
     #[test]

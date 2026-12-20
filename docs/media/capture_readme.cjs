@@ -2,7 +2,7 @@
 // every /api request answered here: no host is contacted.
 //
 // cd rust/web && npm ci && cd ../..
-// node docs/media/capture_readme.cjs <outdir> [stills|tour]
+// node docs/media/capture_readme.cjs <outdir> [stills|tour|mcp|all]
 //
 // Needs Playwright and Chromium, as capture_console.cjs does (PLAYWRIGHT_MODULE,
 // CHROMIUM_EXECUTABLE), and takes the made-up host, devices, games and covers from
@@ -103,7 +103,7 @@ const displays = [
 ];
 
 // Work access is independent of permission to play. All IDs, readings and sessions are fixtures.
-function workstations(active) {
+function workstations(active, agent = null) {
   const none = {
     view: false, control: false, wan: false, terminal: false, clipboard_read: false, clipboard_write: false,
     files_read: false, files_write: false, playback: false, microphone: false, webcam: false, printer: false,
@@ -118,7 +118,7 @@ function workstations(active) {
     provisioning_revision: 3,
     capabilities: {
       security_key: false, wheel_input: true, pen_input: false, clipboard_image: true,
-      files_download: true, multi_app: true, microphone: false, desktop_presentation: true,
+      files_download: true, multi_app: true, microphone: true, desktop_presentation: true,
     },
     provisioning: {
       enabled: true, port: 55421, playback: true, microphone: false, presentation_default: 'apps',
@@ -154,16 +154,34 @@ function workstations(active) {
         gpu: { value: 8, unit: '%', scope: 'Work encoder' },
         ram: { value: 2048, unit: 'MiB', scope: 'Work apps' },
         bandwidth: { value: 18, unit: 'Mbps', scope: 'Work stream' } },
+      ...(agent ? { agent } : {}),
     } : null,
   };
 }
+
+// Sample MCP agent lease and recent redacted actions for the README demonstration stills.
+const mcpAgentActions = [
+  { timestamp_ms: (now - 18) * 1000, tool: 'session_status', summary: '1280x720 @ 1.0x spectator', outcome: 'allowed' },
+  { timestamp_ms: (now - 14) * 1000, tool: 'screen_capture', summary: '1280x720 webp (diff 100%)', outcome: 'allowed' },
+  { timestamp_ms: (now - 9) * 1000, tool: 'mouse_action', summary: 'click search (842, 42)', outcome: 'allowed' },
+  { timestamp_ms: (now - 5) * 1000, tool: 'keyboard_type', summary: '"Redline"', outcome: 'allowed' },
+  { timestamp_ms: (now - 2) * 1000, tool: 'wait_for_visual_change', summary: 'diff 34.2% in 180 ms', outcome: 'allowed' },
+];
+const mcpSettingsConfig = {
+  mcp_computer_use_enabled: true,
+  mcp_require_session_approval: true,
+  mcp_panic_hotkey: 'Ctrl+Alt+Esc',
+  mcp_human_takeover_cooldown_ms: 5000,
+  mcp_max_actions_per_sec: 10,
+  mcp_spectator_virtual_display: true,
+};
 
 /** `film.answer` plus the replies the README's pages read. `state` is read on every request, so a tour can change it. */
 function answer(state) {
   return (url) => {
     const scene = state.scene;
     const streaming = !!(scene.streams && scene.streams.length);
-    if (url.pathname === '/api/workstations') return workstations(scene.activeWork);
+    if (url.pathname === '/api/workstations') return workstations(scene.activeWork, scene.agent);
     if (url.pathname === '/api/dvr') return dvr(streaming);
     if (url.pathname === '/api/dvr/clips') {
       return { clips, next_cursor: null, quota_used_bytes: clipBytes, quota_limit_bytes: 20 * GB };
@@ -186,7 +204,7 @@ function answer(state) {
       return { accepted: true, available: true, gpu: 'AMD Radeon GPU', reason: null, found: true, enabled: false, exe: null,
         release: null, mode: null, game: null, earlier_upscaling: null, job: null };
     }
-    if (url.pathname === '/api/config') return { sunshine_name: 'Studio PC' };
+    if (url.pathname === '/api/config') return { sunshine_name: 'Studio PC', ...(scene.config || {}) };
     if (url.pathname === '/api/clients/list') {
       return { status: true, clients: [
         { ...film.clients[0], name: 'Handheld' }, { ...film.clients[1], name: 'Studio tablet' }, film.clients[2],
@@ -246,6 +264,23 @@ const stills = {
   access: { path: '/workstations', scene: idle, top: '#device-access', margin: 86,
     act: (page) => page.getByRole('button', { name: 'Edit access for Laptop' }).click() },
   active: { path: '/workstations', scene: { ...idle, activeWork: true }, top: '.session-panel', margin: 86 },
+  'mcp-settings': { path: '/settings/advanced?setting=mcp_computer_use_enabled', scene: { ...idle, config: mcpSettingsConfig },
+    top: '[data-setting="mcp_computer_use_enabled"], #setting-mcp_computer_use_enabled, section:has-text("MCP computer use")', margin: 64,
+    act: async (page) => {
+      const el = page.locator('#setting-mcp_computer_use_enabled, [data-key="mcp_computer_use_enabled"], label:has-text("Allow MCP Computer Use")').first();
+      if (await el.count()) {
+        await el.scrollIntoViewIfNeeded();
+        await page.evaluate(() => window.scrollBy(0, -80));
+      }
+    } },
+  'mcp-active': { path: '/workstations',
+    scene: { ...idle, activeWork: true, agent: { active: true, paused: false, hotkey: 'Ctrl+Alt+Esc', recent_actions: mcpAgentActions } },
+    top: '.agent-live-panel, .session-panel', margin: 64,
+    act: async (page) => {
+      const details = page.locator('.agent-actions-details > summary').first();
+      await details.waitFor({ state: 'visible' });
+      await details.click();
+    } },
   settings: { path: '/settings', scene: idle },
   devices: { path: '/devices', scene: { ...idle, pending: [{ uniqueid: 'phone', name: 'Phone', age_seconds: 6 }] } },
   sessions: { path: '/sessions', scene: idle },
@@ -432,11 +467,129 @@ async function shootTour(browser, base) {
   console.log(`Wrote ${frames.length} frames to ${dir}`);
 }
 
+async function shootMcp(browser, base) {
+  const size = { width: 1280, height: 720 };
+  for (const theme of ['dark', 'light']) {
+    const dir = path.join(out, 'mcp', theme);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const state = { scene: idle };
+    const { context, page, errors } = await open(browser, base, { ...size, scale: 1, theme }, state);
+    // Subtle crisp pointer rendered into the captured library so both agent & human motion read clearly.
+    await context.addInitScript(() => {
+      const dot = document.createElement('div');
+      dot.id = 'mcp-demo-pointer';
+      dot.style.cssText = 'position:fixed;left:-40px;top:-40px;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;'
+        + 'background:rgba(45,212,191,.30);border:2px solid #2dd4bf;box-shadow:0 1px 6px rgba(0,0,0,.45);'
+        + 'pointer-events:none;z-index:2147483647;will-change:left,top,transform,border-color,background';
+      const place = () => document.body && !dot.isConnected && document.body.append(dot);
+      window.__mcpSetPointer = (x, y, mode = 'agent', down = false) => {
+        place();
+        dot.style.left = `${x}px`;
+        dot.style.top = `${y}px`;
+        if (mode === 'human') {
+          dot.style.borderColor = '#fbbf24';
+          dot.style.background = 'rgba(251,191,36,.34)';
+        } else {
+          dot.style.borderColor = '#2dd4bf';
+          dot.style.background = 'rgba(45,212,191,.30)';
+        }
+        dot.style.transform = down ? 'scale(.72)' : 'scale(1)';
+      };
+      document.addEventListener('DOMContentLoaded', place);
+      place();
+    });
+    await page.goto(`${base}/library`);
+    await page.waitForLoadState('networkidle');
+    await page.addStyleTag({ content: film.HIDE_VERSION });
+    await page.waitForTimeout(500);
+
+    const search = page.locator('input[type="search"]').first();
+    await search.waitFor({ state: 'visible' });
+    const searchBox = await search.boundingBox();
+    if (!searchBox) throw new Error('mcp: library search box not found');
+    const searchPt = { x: searchBox.x + searchBox.width * 0.42, y: searchBox.y + searchBox.height / 2 };
+
+    const entries = [];
+    const snap = async (phase, durationMs) => {
+      const name = `frame-${String(entries.length).padStart(4, '0')}.png`;
+      await page.screenshot({ path: path.join(dir, name), type: 'png' });
+      entries.push({ file: name, phase, duration_ms: durationMs });
+    };
+    const setPtr = async (x, y, mode = 'agent', down = false) => {
+      await page.evaluate(([px, py, m, d]) => window.__mcpSetPointer(px, py, m, d), [x, y, mode, down]);
+    };
+
+    // 1. Idle / agent active on full 14-game library.
+    await setPtr(260, 440, 'agent', false);
+    await snap('active_idle', 400);
+    await snap('active_idle', 400);
+
+    // 2. Agent pointer glides to the search box (smooth cubic ease).
+    const startPt = { x: 260, y: 440 };
+    const glideSteps = 10;
+    for (let i = 1; i <= glideSteps; i++) {
+      const t = i / glideSteps;
+      const e = t * t * (3 - 2 * t);
+      await setPtr(startPt.x + (searchPt.x - startPt.x) * e, startPt.y + (searchPt.y - startPt.y) * e, 'agent', false);
+      await snap('agent_glide_search', 100);
+    }
+
+    // 3. Click search box.
+    await setPtr(searchPt.x, searchPt.y, 'agent', true);
+    await search.click();
+    await snap('agent_click_search', 150);
+    await setPtr(searchPt.x, searchPt.y, 'agent', false);
+    await snap('agent_focus_search', 200);
+
+    // 4. Type "Redline" one character at a time.
+    for (const ch of 'Redline') {
+      await page.keyboard.type(ch);
+      await page.waitForTimeout(90);
+      await snap(`agent_type_${ch.toLowerCase()}`, 140);
+    }
+    await page.waitForTimeout(300);
+    await snap('agent_filtered', 450);
+
+    // Locate filtered Redline card for the human takeover glide.
+    const redlineCard = page.locator('a:has-text("Redline"), button:has-text("Redline"), [href*="redline"]').first();
+    const cardBox = await redlineCard.boundingBox();
+    const targetPt = cardBox
+      ? { x: cardBox.x + cardBox.width / 2, y: cardBox.y + cardBox.height * 0.48 }
+      : { x: 460, y: 310 };
+
+    // 5. Hold while agent opens the Actions feed (composited in desktop-ui).
+    await snap('agent_actions_open', 450);
+    await snap('agent_actions_open', 450);
+    await snap('agent_actions_open', 450);
+
+    // 6. Human moves pointer -> immediate amber preemption!
+    const preSteps = 8;
+    for (let i = 1; i <= preSteps; i++) {
+      const t = i / preSteps;
+      const e = t * t * (3 - 2 * t);
+      await setPtr(searchPt.x + (targetPt.x - searchPt.x) * e, searchPt.y + (targetPt.y - searchPt.y) * e, 'human', false);
+      await snap(i === 1 ? 'human_takeover_start' : 'human_glide_redline', 120);
+    }
+
+    // 7. Human rests over Redline while paused countdown ticks down.
+    for (let i = 0; i < 6; i++) {
+      await snap('human_paused_hold', 420);
+    }
+
+    fs.writeFileSync(path.join(dir, 'timeline.json'), `${JSON.stringify({ width: size.width, height: size.height, theme, frames: entries }, null, 2)}\n`);
+    await context.close();
+    if (errors.length) throw new Error(`mcp (${theme}): ${errors.join('; ')}`);
+    console.log(`Wrote ${entries.length} MCP frames to ${dir}`);
+  }
+}
+
 (async () => {
   const { base, browser, close } = await film.serve();
   try {
-    if (what !== 'tour') await shootStills(browser, base);
-    if (what !== 'stills') await shootTour(browser, base);
+    if (what === 'all' || what === 'stills') await shootStills(browser, base);
+    if (what === 'all' || what === 'tour') await shootTour(browser, base);
+    if (what === 'all' || what === 'mcp') await shootMcp(browser, base);
   } finally {
     await close();
   }

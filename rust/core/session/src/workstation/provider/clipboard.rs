@@ -234,6 +234,32 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
         self.bound(owner, link).is_ok()
     }
 
+    /// Filter local changes before staging a file or reading clipboard contents.
+    /// A write-only client still needs revision samples for its next paste.
+    /// This does not authorize the copy, which checks access again under lock.
+    pub fn can_offer_clipboard(&mut self, owner: &Attachment, link: Link, format: Format) -> bool {
+        let files = format == Format::Files;
+        self.check_live_grant().is_ok()
+            && self
+                .bound(owner, link)
+                .is_ok_and(|b| b.channel.can_send(files))
+            && self
+                .workstation()
+                .and_then(|ws| ws.permissions(&owner.device))
+                .is_some_and(|p| p.clipboard_read && (!files || p.files_read))
+    }
+
+    /// The worker's verified local revision at bind or the last completed
+    /// transfer. Use this as a receive precondition only. The worker must
+    /// still compare the live clipboard under the write lock before paste.
+    pub fn clipboard_destination(
+        &mut self,
+        owner: &Attachment,
+        link: Link,
+    ) -> Result<Revision, Error> {
+        Ok(self.bound(owner, link)?.local)
+    }
+
     pub fn close_clipboard(&mut self, owner: &Attachment, link: Link) -> Result<(), Error> {
         self.bound(owner, link)?;
         self.clipboard = None;
@@ -301,27 +327,19 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
             self.controller.as_ref(),
             self.window_input.as_ref(),
         );
-        let result = self.provider.checked(
-            session.generation,
-            Some(&session.identity),
-            |worker, _, pinned| {
-                if pinned.is_none() {
-                    return Err(ProviderError::Unavailable);
-                }
-                if !authorized() {
-                    return Ok(Err(Error::Stale));
-                }
-                call(worker, session, &authorized)
-            },
-        );
-        let Ok(value) = result else {
-            self.block_current().map_err(|_| Error::Unavailable)?;
-            return Err(Error::Unavailable);
-        };
+        let result = self.provider.checked_observed(session, |worker, pinned| {
+            if pinned.is_none() {
+                return Err(ProviderError::Unavailable);
+            }
+            if !authorized() {
+                return Ok(Err(Error::Stale));
+            }
+            call(worker, session, &authorized)
+        });
         // A failed copy can coincide with a route change too. Never leak
         // bytes or retry a possibly applied write if the reply is uncertain.
-        self.recheck_isolation().map_err(|_| Error::Unavailable)?;
-        value
+        self.finish_observed_io(result)
+            .map_err(|_| Error::Unavailable)?
     }
 
     pub fn copy_clipboard(

@@ -213,6 +213,13 @@ impl Drop for Bridge {
 }
 impl Bridge {
     pub fn clear_owned(&self) -> Result<()> {
+        self.clear_except_pending(None)
+    }
+
+    /// A resumable upload owns only a private one-byte placeholder. Preserve
+    /// that exact sequence so a resumed commit can still check for a newer
+    /// copy. Never retain text, images or published file paths on detach.
+    pub(crate) fn clear_except_pending(&self, pending: Option<u32>) -> Result<()> {
         for attempt in 0..10 {
             // SAFETY: early exit when another window already replaced our clip;
             // re-checked under the clipboard lock before emptying.
@@ -224,6 +231,14 @@ impl Bridge {
                     // SAFETY: compare under the clipboard lock, leaving any replacement alone.
                     unsafe {
                         if GetClipboardOwner().is_ok_and(|owner| owner == self.owner.0) {
+                            if pending.is_some_and(|n| n != 0 && n == crate::clipboard::sequence())
+                            {
+                                let marker =
+                                    RegisterClipboardFormatW(w!("Rubylight.Work.PendingFiles"));
+                                if marker != 0 && IsClipboardFormatAvailable(marker).is_ok() {
+                                    return Ok(());
+                                }
+                            }
                             EmptyClipboard()?;
                         }
                     }
@@ -309,6 +324,19 @@ impl Bridge {
         };
         Ok((now, format))
     }
+    fn lock_watched(&self, watch: &ClipboardPrivacyWatch) -> Result<Lock> {
+        for attempt in 0..8 {
+            ensure!(watch.unchanged());
+            match Lock::open(self.owner.0) {
+                Ok(lock) => return Ok(lock),
+                Err(_) if attempt + 1 < 8 => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        anyhow::bail!("clipboard unavailable")
+    }
     pub fn copy(
         &mut self,
         expected: u32,
@@ -316,7 +344,7 @@ impl Bridge {
         watch: &ClipboardPrivacyWatch,
         allowed: impl FnOnce() -> bool,
     ) -> Result<Payload> {
-        let _lock = Lock::open(self.owner.0)?;
+        let _lock = self.lock_watched(watch)?;
         watch.recheck()?;
         ensure!(self.available(expected, kind)? && allowed() && watch.unchanged());
         let result = match kind {
@@ -377,7 +405,7 @@ impl Bridge {
                 Pending::new(format, &value.0)?,
             ]
         };
-        let lock = Lock::open(self.owner.0)?;
+        let lock = self.lock_watched(watch)?;
         watch.recheck()?;
         ensure!(self.revision()?.0 == expected && allowed() && watch.unchanged());
         if format == DROP {

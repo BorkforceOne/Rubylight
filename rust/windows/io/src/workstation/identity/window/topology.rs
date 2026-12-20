@@ -58,6 +58,7 @@ enum ModeSampleError {
 
 /// Opaque read-only pin of the limited child worker's current display
 /// topology. Any failed check permanently retires the pin.
+#[derive(PartialEq)]
 pub struct ChildDisplayPin {
     worker: WorkerEvidence,
     snapshot: DisplaySnapshot,
@@ -115,7 +116,8 @@ impl ChildDisplayPin {
     pub fn check_desktop(&self, worker: &super::WorkerIdentity) -> Result<()> {
         ensure!(!self.retired.replace(true) && self.worker == worker.evidence);
         worker.require_supervised_child()?;
-        ensure!(self.snapshot == sample_monitors(worker.window_desktop_name()?)?);
+        let current = sample_monitors(worker.window_desktop_name()?)?;
+        ensure!(self.snapshot.same_desktop(current));
         worker.recheck()?;
         self.retired.set(false);
         Ok(())
@@ -193,6 +195,19 @@ impl DisplaySnapshot {
         validate_monitors(&monitors)?;
         monitors.sort_unstable_by_key(|sample| display_slot_id(&sample.display.device));
         Ok(Self { monitors })
+    }
+
+    /// The shell can settle its taskbar after a DPI change. Both samples
+    /// have passed validate_monitors, including containment of rcWork.
+    /// A desktop stream uses rcMonitor. Window pins still require the
+    /// entire original snapshot, including the work area.
+    fn same_desktop(&self, mut current: Self) -> bool {
+        if let ([original], [observed]) =
+            (self.monitors.as_slice(), current.monitors.as_mut_slice())
+        {
+            observed.display.work_rect = original.display.work_rect;
+        }
+        self == &current
     }
 
     fn displays(&self) -> Result<Vec<Display>> {
@@ -1068,6 +1083,24 @@ mod tests {
     }
 
     #[test]
+    fn desktop_pin_accepts_only_a_valid_shell_work_area_change_on_the_same_panel() {
+        let mut initial = primary();
+        initial.display.monitor_rect = [0, 0, 1600, 900];
+        initial.display.work_rect = [0, 0, 1525, 900];
+        initial.display.dpi_x = 120;
+        initial.display.dpi_y = 120;
+        let before = DisplaySnapshot::from_monitors(vec![initial.clone()]).unwrap();
+        initial.display.work_rect = [0, 0, 1540, 900];
+        let settled = DisplaySnapshot::from_monitors(vec![initial.clone()]).unwrap();
+        assert!(before != settled); // Window-bound comparisons stay exact.
+        assert!(before.same_desktop(settled));
+        for invalid in [[0, 0, 1601, 900], [0, 0, 0, 900], [-1, 0, 1540, 900]] {
+            initial.display.work_rect = invalid;
+            assert!(DisplaySnapshot::from_monitors(vec![initial.clone()]).is_err());
+        }
+    }
+
+    #[test]
     fn snapshot_rejects_incomplete_ambiguous_or_changed_evidence() {
         let base = DisplaySnapshot::from_monitors(vec![primary()]).unwrap();
         let changed = [
@@ -1079,11 +1112,6 @@ mod tests {
             {
                 let mut value = primary();
                 value.display.device = r"\\.\DISPLAY3".into();
-                value
-            },
-            {
-                let mut value = primary();
-                value.display.work_rect = [0, 0, 1920, 1030];
                 value
             },
             {
@@ -1107,6 +1135,7 @@ mod tests {
         for value in changed {
             let next = DisplaySnapshot::from_monitors(vec![value]).unwrap();
             assert!(base != next);
+            assert!(!base.same_desktop(next));
         }
 
         assert!(DisplaySnapshot::from_monitors(vec![]).is_err());

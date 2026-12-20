@@ -25,7 +25,8 @@ mod watch;
 pub mod workstation;
 
 use format::{
-    FormatPolicy, apply_virtual_format, apply_virtual_format_with, sample_layout, valid_bits,
+    FormatPolicy, align_speakers_and_reload, apply_virtual_format, apply_virtual_format_with,
+    sample_layout, valid_bits,
 };
 pub use format::{restore_sink_format, set_sink_channels};
 use journal::{
@@ -39,14 +40,16 @@ pub use microphone::{
 };
 pub use policy::{Endpoint, endpoints};
 use policy::{
-    Policy, ROLES, all_endpoints, all_endpoints_with_render, defaults_for, device_names, host_owned,
+    Policy, ROLES, all_endpoints, all_endpoints_with_render, defaults_for, device_names,
+    disabled_endpoints, host_owned,
 };
 pub(crate) use policy::{defaults, device_id, find};
 pub(crate) use snapshot::verify_active_sink;
 pub use snapshot::{PreDisplayDefaults, pre_stream_physical_endpoint, snapshot_before_display};
 use snapshot::{
-    desired_capture_only, desired_sink_name, merge_capture_before, prefer_pre_display,
-    seed_capture_before, select_acquire_sink, snapshot_defaults, virtual_sink_warning,
+    desired_capture_only, desired_sink_name, disabled_virtual_sink_candidate, merge_capture_before,
+    prefer_pre_display, seed_capture_before, select_acquire_sink, snapshot_defaults,
+    virtual_sink_warning,
 };
 #[cfg(test)]
 use snapshot::{select_fallback_default, select_physical_speaker};
@@ -308,7 +311,12 @@ impl Route {
             }
             if !host_audio && !capture_only {
                 let available = endpoints()?;
-                if needs_steam_speakers_install(directory, config, &available) {
+                let disabled = disabled_endpoints().unwrap_or_default();
+                let has_disabled_candidate =
+                    disabled_virtual_sink_candidate(&available, &disabled, config).is_some();
+                if !has_disabled_candidate
+                    && needs_steam_speakers_install(directory, config, &available)
+                {
                     let pending = pending(directory);
                     let before = {
                         let install = STEAM_INSTALL.lock().unwrap();
@@ -356,9 +364,10 @@ impl Route {
         // Snapshot playback state while `ACTIVE` is unlocked; `PLAYBACK_SETUP` serializes route
         // setup/recovery while keeping `ACTIVE` free across slow `SetDeviceFormat` calls.
         let pending_before = pending(directory);
-        let (before, selected, default, managed_virtual) = {
+        let policy = Policy::new()?;
+        let (before, selected, default, managed_virtual, reenabled_endpoint) = {
             let install = STEAM_INSTALL.lock().unwrap();
-            let available = endpoints()?;
+            let mut available = endpoints()?;
             let all = all_endpoints_with_render(&available);
             let current_defaults = defaults()?;
             let before = prefer_pre_display(
@@ -371,9 +380,68 @@ impl Route {
                 pre_display.map(|s| &s.playback),
             );
             drop(install);
+            let mut reenabled_endpoint = pending_before
+                .as_ref()
+                .and_then(|j| j.reenabled_endpoint.clone());
+            if !host_audio && !capture_only {
+                let disabled = disabled_endpoints().unwrap_or_default();
+                if let Some(candidate) =
+                    disabled_virtual_sink_candidate(&available, &disabled, config).cloned()
+                {
+                    let capture_before = seed_capture_before(
+                        pending_before.as_ref(),
+                        microphone_owns_recording(directory),
+                    );
+                    match try_reenable_disabled_virtual_sink_with(
+                        directory,
+                        &candidate,
+                        pending_before.as_ref(),
+                        &before,
+                        capture_before,
+                        hooks::mark_audio,
+                        |id, visible| policy.set_visibility(id, visible),
+                        endpoints,
+                        std::time::Duration::from_secs(2),
+                    ) {
+                        Ok(updated) => {
+                            tracing::info!(
+                                device = %candidate.name,
+                                "temporarily re-enabled disabled virtual audio sink for the stream"
+                            );
+                            available = updated;
+                            reenabled_endpoint = Some(candidate.id);
+                            clear_futile_install(directory);
+                        }
+                        Err(err) => {
+                            if err.journal_must_remain_armed {
+                                tracing::warn!(
+                                    device = %candidate.name,
+                                    error = %format!("{:#}", err.error),
+                                    "disabled virtual audio sink could not be re-enabled; keeping armed recovery journal"
+                                );
+                                if reenabled_endpoint.is_none() {
+                                    reenabled_endpoint = Some(candidate.id);
+                                }
+                            } else {
+                                tracing::warn!(
+                                    device = %candidate.name,
+                                    error = %format!("{:#}", err.error),
+                                    "disabled virtual audio sink could not be re-enabled; falling back to active endpoints"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             let (selected, default, managed_virtual) =
                 select_acquire_sink(&available, config, host_audio, capture_only, &before)?;
-            (before, selected.clone(), default.clone(), managed_virtual)
+            (
+                before,
+                selected.clone(),
+                default.clone(),
+                managed_virtual,
+                reenabled_endpoint,
+            )
         };
         let requested_sink = desired_sink_name(config, host_audio).to_owned();
         let mut journal = Journal {
@@ -384,11 +452,11 @@ impl Route {
                 pending_before.as_ref(),
                 microphone_owns_recording(directory),
             ),
+            reenabled_endpoint,
         };
         if let Some(message) = virtual_sink_warning(host_audio, capture_only, managed_virtual) {
             tracing::warn!("{message}");
         }
-        let policy = Policy::new()?;
         let mut applied_channels = if managed_virtual {
             None
         } else {
@@ -593,6 +661,127 @@ impl Route {
     }
 }
 
+/// Error from [`reenable_disabled_virtual_sink_with`], tracking whether rollback
+/// failed after `SetEndpointVisibility(..., true)` succeeded so callers preserve
+/// the armed recovery journal instead of overwriting it (#322).
+#[derive(Debug)]
+struct ReenableError {
+    error: anyhow::Error,
+    journal_must_remain_armed: bool,
+}
+
+impl std::fmt::Display for ReenableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.error)
+    }
+}
+
+/// Temporarily re-enables a disabled virtual playback endpoint (`candidate`), persisting the
+/// recovery journal first via `arm_journal` and polling `refresh` until it appears active.
+/// If enumeration fails or polling times out after `set_visibility(..., true)` succeeded,
+/// attempts rollback via `set_visibility(..., false)` and sets `journal_must_remain_armed`
+/// whenever rollback fails so the caller never clears or overwrites the armed journal (#322).
+fn reenable_disabled_virtual_sink_with(
+    candidate: &Endpoint,
+    arm_journal: impl FnOnce() -> Result<()>,
+    mut set_visibility: impl FnMut(&str, bool) -> Result<()>,
+    mut refresh: impl FnMut() -> Result<Vec<Endpoint>>,
+    wait: std::time::Duration,
+) -> std::result::Result<Vec<Endpoint>, ReenableError> {
+    arm_journal().map_err(|error| ReenableError {
+        error,
+        journal_must_remain_armed: false,
+    })?;
+    set_visibility(&candidate.id, true).map_err(|error| ReenableError {
+        error,
+        journal_must_remain_armed: false,
+    })?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let active = match refresh() {
+            Ok(active) => active,
+            Err(error) => {
+                let rollback_ok = set_visibility(&candidate.id, false).is_ok();
+                return Err(ReenableError {
+                    error,
+                    journal_must_remain_armed: !rollback_ok,
+                });
+            }
+        };
+        if active
+            .iter()
+            .any(|endpoint| endpoint.id.eq_ignore_ascii_case(&candidate.id))
+        {
+            return Ok(active);
+        }
+        if std::time::Instant::now() >= deadline {
+            let rollback_ok = set_visibility(&candidate.id, false).is_ok();
+            return Err(ReenableError {
+                error: anyhow::anyhow!(
+                    "re-enabled virtual audio sink {} did not become active",
+                    candidate.name
+                ),
+                journal_must_remain_armed: !rollback_ok,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_reenable_disabled_virtual_sink_with(
+    directory: &Path,
+    candidate: &Endpoint,
+    pending_before: Option<&Journal>,
+    before: &[Option<String>; 3],
+    capture_before: [Option<String>; 3],
+    mark_audio: impl FnOnce(bool) -> Result<()>,
+    set_visibility: impl FnMut(&str, bool) -> Result<()>,
+    refresh: impl FnMut() -> Result<Vec<Endpoint>>,
+    wait: std::time::Duration,
+) -> std::result::Result<Vec<Endpoint>, ReenableError> {
+    if let Some(prev_id) = pending_before.and_then(|j| j.reenabled_endpoint.as_deref())
+        && !prev_id.eq_ignore_ascii_case(&candidate.id)
+    {
+        return Err(ReenableError {
+            error: anyhow::anyhow!(
+                "refusing to re-enable disabled virtual audio sink {} while recovery journal still tracks unresolved endpoint {}",
+                candidate.name,
+                prev_id
+            ),
+            journal_must_remain_armed: true,
+        });
+    }
+    let mut pre_journal = pending_before.cloned().unwrap_or_else(|| Journal {
+        before: before.clone(),
+        capture_before,
+        ..Journal::default()
+    });
+    pre_journal.reenabled_endpoint = Some(candidate.id.clone());
+    match reenable_disabled_virtual_sink_with(
+        candidate,
+        || {
+            save(directory, &pre_journal)?;
+            mark_audio(true)
+        },
+        set_visibility,
+        refresh,
+        wait,
+    ) {
+        Ok(updated) => Ok(updated),
+        Err(err) => {
+            if !err.journal_must_remain_armed
+                && !pending_before
+                    .and_then(|j| j.reenabled_endpoint.as_deref())
+                    .is_some_and(|prev| prev.eq_ignore_ascii_case(&candidate.id))
+            {
+                let _ = save(directory, &pending_before.cloned().unwrap_or_default());
+            }
+            Err(err)
+        }
+    }
+}
+
 fn acquire_shared_active(
     active: &mut Option<Active>,
     config: &Config,
@@ -641,7 +830,7 @@ fn set_channels_with(
         if let Some(shared) = active.as_mut() {
             shared.channels.insert(route_id, channels);
         }
-        format::align_speakers(policy, sink, &current);
+        align_speakers_and_reload(policy, sink, &current);
         return Ok(current_channels);
     }
     let mut journal = read_journal(directory)?;

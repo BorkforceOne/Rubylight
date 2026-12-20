@@ -134,6 +134,7 @@ impl Slot {
     /// Wakes the stream thread only when the keyframe's remaining time
     /// crosses its recovery lead, not after every batch. Returns whether it
     /// did.
+    #[cfg(test)]
     pub(super) fn recovery_progress(&self, remaining: Option<Duration>) -> bool {
         let mut last_open = None;
         self.recovery_progress_locked(remaining, &mut last_open)

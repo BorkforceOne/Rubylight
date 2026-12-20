@@ -335,6 +335,7 @@
       `${draft.shared_folders.length} shared ${draft.shared_folders.length === 1 ? 'folder' : 'folders'}`,
       draft.port === 0 ? 'Port 0 (disabled)' : `Port ${draft.port}`,
       draft.playback ? 'Playback on' : 'Playback off',
+      ...(capabilities.microphone || draft.microphone ? [draft.microphone ? 'Mic on' : 'Mic off'] : []),
     ].join(' · '),
   );
 
@@ -1181,10 +1182,10 @@
               <Toggle
                 label="Isolated microphone"
                 hint={capabilities.microphone
-                  ? 'Allow controllers with Microphone permission to forward voice input into the workstation.'
+                  ? 'Nightjar controllers with Microphone permission can forward voice input into the workstation (browser /work/ sessions are playback-only).'
                   : draft.microphone
-                    ? 'Saved configuration currently has Isolated microphone enabled, but this host build does not support workstation microphone forwarding yet. Turn it off before saving.'
-                    : 'Isolated audio playback is supported in 8.0. Workstation microphone forwarding is deferred to a future release.'}
+                    ? 'Saved configuration currently has Isolated microphone enabled, but this host build does not support isolated microphone forwarding. Turn it off before saving.'
+                    : 'This host build does not support isolated microphone forwarding.'}
                 checked={draft.microphone}
                 disabled={locked || (!capabilities.microphone && !draft.microphone)}
                 onchange={(next) => {
@@ -1194,7 +1195,7 @@
               {#if !capabilities.microphone}
                 <div class="mic-badge">
                   <Badge tone={draft.microphone ? 'warn' : 'neutral'}>
-                    {draft.microphone ? 'Saved on (unsupported)' : 'Not available in 8.0'}
+                    {draft.microphone ? 'Saved on (unsupported)' : 'Unavailable on this host'}
                   </Badge>
                 </div>
               {/if}

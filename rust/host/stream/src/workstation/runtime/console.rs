@@ -12,14 +12,14 @@ pub struct Custom {
     max_fps: Option<u32>,
     gpu_limit_percent: Option<u32>,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
     Preserve,
     AutoDetach,
     IdleTimeout,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Idle {
     mode: Mode,
@@ -33,6 +33,48 @@ impl Default for Idle {
             timeout_minutes: None,
             disconnect_on_lock: true,
         }
+    }
+}
+#[derive(Default)]
+pub(super) struct IdleTimer {
+    detached: Option<(u64, Instant)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IdleAction {
+    Detach,
+    End(u64),
+}
+
+impl IdleTimer {
+    /// The end timer belongs to a single continuous detached generation.
+    /// Neither a quiet active visit nor an old visit's last input can start it.
+    fn due(
+        &mut self,
+        policy: &Idle,
+        phase: CoordinatorPhase,
+        generation: u64,
+        activity: Option<Instant>,
+        pending: bool,
+        now: Instant,
+    ) -> Option<IdleAction> {
+        if phase != CoordinatorPhase::Detached || policy.mode != Mode::IdleTimeout {
+            self.detached = None;
+        }
+        let timeout = Duration::from_secs(u64::from(policy.timeout_minutes?) * 60);
+        let (since, action) = match (policy.mode, phase) {
+            (Mode::AutoDetach, CoordinatorPhase::Active) => (activity?, IdleAction::Detach),
+            (Mode::IdleTimeout, CoordinatorPhase::Detached) => {
+                let since = match self.detached {
+                    Some((previous, since)) if previous == generation => since,
+                    _ => now,
+                };
+                self.detached = Some((generation, since));
+                (since, IdleAction::End(generation))
+            }
+            _ => return None,
+        };
+        (!pending && now.saturating_duration_since(since) >= timeout).then_some(action)
     }
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -176,29 +218,33 @@ impl Book {
             ..Default::default()
         })
     }
-    pub(super) fn idle<D: ChildDesktop>(&self, live: &mut Live<D>) {
-        let idle = &self.preferences.idle_policy;
-        let Some(minutes) = idle.timeout_minutes else {
+    pub(super) fn idle<D: ChildDesktop>(&mut self, live: &mut Live<D>) {
+        let Some(ws) = live.workstation() else {
+            self.idle_timer = IdleTimer::default();
             return;
         };
-        if self.visits.is_empty()
-            || self
-                .visits
-                .iter()
-                .any(|v| v.last_active.elapsed() < Duration::from_secs(u64::from(minutes) * 60))
-        {
-            return;
-        }
-        match idle.mode {
-            Mode::AutoDetach => {
+        let last = self
+            .visits
+            .iter()
+            .filter(|v| !v.fenced)
+            .map(|v| v.last_active)
+            .chain(self.browser_activity())
+            .max();
+        match self.idle_timer.due(
+            &self.preferences.idle_policy,
+            live.phase(),
+            ws.generation(),
+            last,
+            live.admission_pending() || live.has_pending_cleanup(),
+            Instant::now(),
+        ) {
+            Some(IdleAction::Detach) => {
                 let _ = live.detach();
             }
-            Mode::IdleTimeout => {
-                if let Some(ws) = live.workstation() {
-                    let _ = live.end_locally(ws.generation());
-                }
+            Some(IdleAction::End(generation)) => {
+                let _ = live.end_locally(generation);
             }
-            _ => {}
+            None => {}
         }
     }
 }
@@ -333,7 +379,7 @@ impl<D: ChildDesktop> Engine<D> {
         }
         let mut live = self.live.lock().map_err(|_| Unavailable)?;
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
-        book.prune(h, &live);
+        book.prune(h, &mut live);
         let epoch = live.workstation().map_or(0, |s| s.generation());
         if generation.is_some_and(|n| n == 0 || n != epoch) {
             return Err(Conflict);
@@ -348,7 +394,21 @@ impl<D: ChildDesktop> Engine<D> {
         let mut action = None;
         match &op {
             Status => {
-                let inv = self.inventory(&live)?;
+                let inv = match self.inventory(&live) {
+                    Ok(inv) => inv,
+                    Err(error) => {
+                        // The worker can exit between the last observation and
+                        // this read. Only a proven isolation failure lets us
+                        // show the repair controls without a live inventory.
+                        let _ = live.recheck_isolation();
+                        if live.phase() != CoordinatorPhase::Blocked {
+                            return Err(error);
+                        }
+                        book.prune(h, &mut live);
+                        Inventory::default()
+                    }
+                };
+                let epoch = live.workstation().map_or(0, |s| s.generation());
                 let scope = self.resources.services.presentation();
                 let audience = book.audience(&scope);
                 let presentation = if scope.starts_with("app-") {
@@ -569,6 +629,9 @@ impl<D: ChildDesktop> Engine<D> {
         if preference {
             butterpollo_session::state::write_json(&h.directory.join(FILE), &prefs)
                 .map_err(|_| Unavailable)?;
+            if book.preferences.idle_policy != prefs.idle_policy {
+                book.idle_timer = IdleTimer::default();
+            }
             book.preferences = prefs;
             return Ok(book.preferences.access(&next));
         }
@@ -583,7 +646,16 @@ impl<D: ChildDesktop> Engine<D> {
         } else {
             match op {
                 EndSession { .. } => {
-                    live.end_locally(epoch).map_err(error)?;
+                    // The PC owner may have requested End while a worker
+                    // was exiting. Retry its exact outstanding cleanup under
+                    // the validated generation before ending the desktop.
+                    let pending = live.has_pending_cleanup();
+                    if pending {
+                        live.retry_cleanup().map_err(error)?;
+                    }
+                    if !pending || live.phase() != CoordinatorPhase::Ended {
+                        live.end_locally(epoch).map_err(error)?;
+                    }
                 }
                 DisconnectController { .. } => {
                     let owner = live
@@ -604,8 +676,71 @@ impl<D: ChildDesktop> Engine<D> {
                 _ => return Err(Invalid),
             }
         }
-        book.prune(h, &live);
+        book.prune(h, &mut live);
         book.update(h);
         Ok(book.preferences.access(&next))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use CoordinatorPhase::{Active, Blocked, Detached, Ended, Starting};
+
+    fn policy(mode: Mode) -> Idle {
+        Idle {
+            mode,
+            timeout_minutes: Some(1),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn end_timeout_only_counts_uninterrupted_detachment_and_waits_for_approval() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut timer = IdleTimer::default();
+        let policy = policy(Mode::IdleTimeout);
+        for phase in [Active, Starting, Blocked, Ended] {
+            assert_eq!(
+                timer.due(&policy, phase, 7, Some(start), false, at(600)),
+                None
+            );
+        }
+        let mut poll = |phase, generation, pending, seconds| {
+            timer.due(&policy, phase, generation, None, pending, at(seconds))
+        };
+        assert_eq!(poll(Detached, 8, false, 600), None);
+        assert_eq!(poll(Detached, 8, false, 659), None);
+        assert_eq!(poll(Active, 8, false, 660), None);
+        assert_eq!(poll(Detached, 9, false, 661), None);
+        // Even when admission and disconnect occurred between ticks, the
+        // new generation cannot inherit a prior generation's idle time.
+        assert_eq!(poll(Detached, 10, false, 721), None);
+        assert_eq!(poll(Detached, 10, false, 780), None);
+        assert_eq!(poll(Detached, 10, true, 781), None);
+        assert_eq!(poll(Detached, 10, false, 782), Some(IdleAction::End(10)));
+    }
+
+    #[test]
+    fn auto_detach_uses_latest_activity_and_never_ends_work() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(60);
+        let mut timer = IdleTimer::default();
+        let policy = policy(Mode::AutoDetach);
+        let poll = |timer: &mut IdleTimer, phase, activity, pending| {
+            timer.due(&policy, phase, 7, activity, pending, now)
+        };
+        assert_eq!(poll(&mut timer, Active, Some(now), false), None);
+        assert_eq!(poll(&mut timer, Active, Some(start), true), None);
+        assert_eq!(
+            poll(&mut timer, Active, Some(start), false),
+            Some(IdleAction::Detach)
+        );
+        assert_eq!(poll(&mut timer, Detached, Some(start), false), None);
+        assert_eq!(
+            timer.due(&Idle::default(), Active, 7, Some(start), false, now),
+            None
+        );
     }
 }

@@ -11,6 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 tracing.workspace = true
+zeroize = "1"
 butterpollo-config = { path = "../../core/config" }
 butterpollo-input-policy = { path = "../../core/input-policy" }
 butterpollo-media-policy = { path = "../../core/media-policy" }

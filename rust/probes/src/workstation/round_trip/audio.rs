@@ -8,7 +8,7 @@ use super::{
 };
 use Direction::{Microphone, Playback};
 use host::PeripheralClass::{Microphone as MicGrant, Playback as PlaybackGrant};
-use host::provider::audio::{AudioPort, AudioWorker, Link, Route};
+use host::provider::audio::{AudioPort, AudioWorker, Link, PlaybackBlock, Route};
 use nightjar_core::work_audio::{Audio, Block, Direction, Error, Pending};
 use std::{
     sync::{
@@ -23,11 +23,14 @@ pub(super) struct Fixture {
     pub(super) replaced: AtomicBool,
     pub(super) at_delivery: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) lost: AtomicBool,
+    pub(super) lose_on_check: AtomicU32,
     replace_during_read: AtomicBool,
     unavailable: AtomicBool,
     opened: AtomicU32,
     playback_closed: AtomicU32,
     mic_closed: AtomicU32,
+    pub(super) burst: AtomicU32,
+    pub(super) expired_prefix: AtomicU32,
     pub(super) reads: AtomicU32,
     pub(super) writes: AtomicU32,
 }
@@ -60,29 +63,54 @@ fn captured() -> Result<Block, Error> {
 
 impl AudioPort for Port {
     fn recheck(&self) -> Result<&Route, ProviderError> {
-        if self.1.audio.lost.load(SeqCst) {
+        if self
+            .1
+            .audio
+            .lose_on_check
+            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            == Ok(1)
+        {
+            self.1.audio.lost.store(true, SeqCst);
+        }
+        if self.1.audio.lost.load(SeqCst) || self.1.audio.replaced.load(SeqCst) {
             return Err(ProviderError::Unavailable);
         }
         Ok(&self.0)
     }
 
-    fn playback(&mut self, authorized: &dyn Fn() -> bool) -> Result<Option<Block>, ProviderError> {
+    fn playback(
+        &mut self,
+        limit: usize,
+        authorized: &dyn Fn() -> bool,
+    ) -> Result<Vec<PlaybackBlock>, ProviderError> {
         assert_eq!(self.0.direction(), Playback);
         let f = &self.1.audio;
         f.before_delivery();
         if !authorized() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         f.reads.fetch_add(1, SeqCst);
         if f.replace_during_read.load(SeqCst) {
             f.replaced.store(true, SeqCst);
         }
-        Ok(Some(Block::new(Playback, &[543; 480]).unwrap()))
+        let at = Instant::now();
+        let count = (f.burst.load(SeqCst) as usize).max(1).min(limit);
+        Ok((0..count)
+            .map(|index| PlaybackBlock {
+                captured: if index < f.expired_prefix.load(SeqCst) as usize {
+                    at - Duration::from_millis(50)
+                } else {
+                    at
+                },
+                block: Block::new(Playback, &[543 + index as i16; 480]).unwrap(),
+            })
+            .collect())
     }
 
     fn microphone(
         &mut self,
         block: &Block,
+        _started: Instant,
         authorized: &dyn Fn() -> bool,
     ) -> Result<(), ProviderError> {
         assert_eq!(self.0.direction(), Microphone);
@@ -260,6 +288,54 @@ fn explicit_grants_and_local_consent_are_independent_across_rebinds() {
     p.host.revoke("device").unwrap();
     assert_eq!(p.calls.audio.mic_closed.load(SeqCst), 2);
     assert_eq!(p.calls.audio.writes.load(SeqCst), 1);
+}
+
+#[test]
+fn repeated_playback_pulls_reuse_the_bounded_verification_not_full_pin_checks() {
+    let mut p = Pair::new();
+    p.grant(&[PlaybackGrant]);
+    let (out, mut speakers) = p.bind(Playback);
+    let observes = p.calls.worker_observes.load(SeqCst);
+    let reads = p.calls.audio.reads.load(SeqCst);
+    for _ in 0..8 {
+        p.receive(out, &mut speakers, Instant::now());
+    }
+    assert!(p.calls.audio.reads.load(SeqCst) >= reads + 8);
+    // Eight pulls within one verification period must not perform the
+    // blocking provider/full-pin observation per pull.
+    assert!(
+        p.calls.worker_observes.load(SeqCst) <= observes + 1,
+        "playback pulls still ran full observations"
+    );
+}
+
+#[test]
+fn revocation_isolation_loss_and_route_stop_fence_the_next_playback_batch() {
+    // Grant withdrawal: the live playback port is retired and the next pull
+    // fails before any queued block can be sealed.
+    let mut p = Pair::new();
+    p.grant(&[PlaybackGrant]);
+    let (out, mut speakers) = p.bind(Playback);
+    p.receive(out, &mut speakers, Instant::now());
+    p.grant(&[]);
+    assert!(p.host.playback(&p.owner, out).is_err());
+    assert_eq!(p.calls.audio.playback_closed.load(SeqCst), 1);
+
+    // Isolation/lease loss observed by the route check fences the next batch.
+    let mut p = Pair::new();
+    p.grant(&[PlaybackGrant]);
+    let (out, _speakers) = p.bind(Playback);
+    p.calls.audio.lost.store(true, SeqCst);
+    assert!(p.host.playback(&p.owner, out).is_err());
+    assert_eq!(p.calls.audio.playback_closed.load(SeqCst), 1);
+    assert_eq!(p.host.phase(), CoordinatorPhase::Blocked);
+
+    // Explicit route stop retires the port; a new binding is required.
+    let mut p = Pair::new();
+    p.grant(&[PlaybackGrant]);
+    let (out, _speakers) = p.bind(Playback);
+    p.host.close_audio(&p.owner, out).unwrap();
+    assert!(p.host.playback(&p.owner, out).is_err());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! MCP tool definitions and `ServerHandler` implementation for `rubylight-mcp`.
 //!
 //! Profile A (`computer-use`, 9 tools) is always registered.
-//! Profile B (`diagnostics`, 6 `dev_*` tools) is registered ONLY when `--dev`
+//! Profile B (`diagnostics`, 8 `dev_*` tools) is registered ONLY when `--dev`
 //! is enabled at server construction time, keeping the default tool list
 //! minimal and free of diagnostic/process-control surfaces.
 
@@ -20,13 +20,15 @@ use rubylight_native_api::mcp_ipc::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::image_util::{
-    DecodedFrame, crop_and_resize, decode_capture_to_rgba, encode_image, pixel_diff_pct,
+    DecodedFrame, capture_encoded_payload, crop_and_resize, current_unix_ms,
+    decode_capture_to_rgba_with_ts, encode_image, is_blank_frame, pixel_diff_pct, sha256_hex,
 };
-use crate::ipc::McpIpcClient;
-use crate::process::{ManagedProcess, ProcessAction, execute_process_action};
+use crate::ipc::{McpClientError, McpIpcClient};
+use crate::process::{ManagedProcess, ProcessAction, ProcessManager};
 
 /// Default timeout for `wait_for_visual_change` (5 s).
 const DEFAULT_WAIT_TIMEOUT_MS: u64 = 5_000;
@@ -34,12 +36,23 @@ const DEFAULT_WAIT_TIMEOUT_MS: u64 = 5_000;
 const MAX_WAIT_TIMEOUT_MS: u64 = 30_000;
 /// Default minimum pixel-delta percentage for `wait_for_visual_change`.
 const DEFAULT_MIN_DIFF_PCT: f64 = 0.5;
-/// Polling interval for `wait_for_visual_change`.
-const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(75);
+/// Conservative minimum polling interval (ms) so polling never trips the default
+/// 10 actions/sec rate limiter.
+const MIN_POLL_INTERVAL_MS: u64 = 150;
+/// Upper bound on exponential backoff when the bridge returns `RateLimited`.
+const MAX_RATE_LIMIT_BACKOFF_MS: u64 = 2_000;
 /// Maximum number of log entries returned by `dev_logs`.
 const MAX_DEV_LOGS_LIMIT: usize = 500;
 /// Maximum number of audit entries returned by `agent_control(audit_tail)`.
 const MAX_AUDIT_TAIL_LIMIT: usize = 64;
+
+/// Computes a conservative polling interval that leaves headroom below the
+/// effective `max_actions_per_sec` guard limit.
+pub fn poll_interval_for_rate_limit(max_actions_per_sec: Option<u32>) -> Duration {
+    let rate = max_actions_per_sec.unwrap_or(10).max(1);
+    let spaced_ms = ((1_000.0 / f64::from(rate)) * 1.5).ceil() as u64;
+    Duration::from_millis(spaced_ms.max(MIN_POLL_INTERVAL_MS))
+}
 
 /// Dual-mode MCP server handler wrapping a shared localhost IPC client.
 #[derive(Clone)]
@@ -47,15 +60,28 @@ pub struct RubylightMcpServer {
     ipc: Arc<McpIpcClient>,
     dev_enabled: bool,
     last_frame: Arc<Mutex<Option<DecodedFrame>>>,
+    process_manager: Arc<ProcessManager>,
+    max_actions_per_sec: Arc<Mutex<Option<u32>>>,
+    bridge_capabilities: Arc<Mutex<Vec<String>>>,
     tool_router: ToolRouter<Self>,
 }
 
 impl RubylightMcpServer {
-    /// Creates a new MCP server handler.
+    /// Creates a new MCP server handler with an empty (manifest-less) process manager.
     ///
     /// When `dev_enabled` is `false`, ONLY the 9 Computer Use tools are added
     /// to the router (zero `dev_*` tools are registered, listed, or callable).
     pub fn new(ipc: Arc<McpIpcClient>, dev_enabled: bool) -> Self {
+        Self::new_with_process_manager(ipc, dev_enabled, Arc::new(ProcessManager::new(None)))
+    }
+
+    /// Creates a new MCP server handler using a caller-supplied [`ProcessManager`]
+    /// (for `--manifest` and owned child lifecycle verification).
+    pub fn new_with_process_manager(
+        ipc: Arc<McpIpcClient>,
+        dev_enabled: bool,
+        process_manager: Arc<ProcessManager>,
+    ) -> Self {
         let tool_router = if dev_enabled {
             Self::computer_use_router() + Self::dev_router()
         } else {
@@ -65,6 +91,9 @@ impl RubylightMcpServer {
             ipc,
             dev_enabled,
             last_frame: Arc::new(Mutex::new(None)),
+            process_manager,
+            max_actions_per_sec: Arc::new(Mutex::new(None)),
+            bridge_capabilities: Arc::new(Mutex::new(Vec::new())),
             tool_router,
         }
     }
@@ -78,29 +107,179 @@ impl RubylightMcpServer {
             .collect()
     }
 
-    async fn capture_raw_frame(&self) -> Result<(FrameCaptureResult, DecodedFrame), String> {
-        let result = self
+    async fn cache_bridge_metadata(&self, raw_status: &Value) {
+        if let Some(rate) = extract_max_actions_per_sec(raw_status) {
+            *self.max_actions_per_sec.lock().await = Some(rate);
+        }
+        if let Some(caps) = extract_bridge_capabilities(raw_status) {
+            *self.bridge_capabilities.lock().await = caps;
+        }
+    }
+
+    async fn refresh_rate_limit_budget(&self) -> Option<u32> {
+        if let Ok((McpResult::SessionStatus(_), raw)) = self
             .ipc
-            .call(
+            .call_with_raw(McpProfile::ComputerUse, McpOp::SessionStatus)
+            .await
+        {
+            self.cache_bridge_metadata(&raw).await;
+        }
+        *self.max_actions_per_sec.lock().await
+    }
+
+    async fn capture_bounded_frame(
+        &self,
+        crop: Option<CaptureCrop>,
+        max_width: Option<u32>,
+        format: Option<WireCaptureFormat>,
+        raw_rgba: bool,
+    ) -> Result<(FrameCaptureResult, u64, u64), McpClientError> {
+        // Request PNG directly over local IPC unless the bridge explicitly advertises
+        // native WebP/JPEG encoding in `bridge_info.capabilities`. This guarantees a
+        // single IPC capture call and avoids burning two rate-limit actions when a
+        // bridge rejects WebP after accounting for the request.
+        let wire_format = if raw_rgba {
+            None
+        } else {
+            let caps = self.bridge_capabilities.lock().await.clone();
+            select_ipc_capture_format(format, &caps)
+        };
+
+        let (result, raw) = self
+            .ipc
+            .call_with_raw(
                 McpProfile::ComputerUse,
                 McpOp::ScreenCapture {
-                    crop: None,
-                    max_width: None,
+                    crop,
+                    max_width,
                     max_height: None,
-                    format: None,
+                    format: wire_format,
                     quality: None,
-                    raw_rgba: true,
+                    raw_rgba,
                 },
             )
-            .await
-            .map_err(|err| err.to_string())?;
+            .await?;
 
         let McpResult::ScreenCapture(capture) = result else {
-            return Err("unexpected IPC response variant for screen_capture".to_owned());
+            return Err(McpClientError::Protocol(
+                "unexpected IPC response variant for screen_capture".to_owned(),
+            ));
         };
-        let decoded = decode_capture_to_rgba(&capture)?;
+
+        let frame_seq = raw
+            .get("frame_seq")
+            .and_then(Value::as_u64)
+            .unwrap_or(capture.seq);
+        let timestamp_ms = raw
+            .get("timestamp_ms")
+            .and_then(Value::as_u64)
+            .filter(|&t| t > 0)
+            .unwrap_or_else(current_unix_ms);
+
+        Ok((capture, frame_seq, timestamp_ms))
+    }
+
+    async fn capture_decoded_frame(
+        &self,
+        crop: Option<CaptureCrop>,
+        max_width: Option<u32>,
+        format: Option<WireCaptureFormat>,
+    ) -> Result<(FrameCaptureResult, DecodedFrame, u64), McpClientError> {
+        let (capture, frame_seq, timestamp_ms) = self
+            .capture_bounded_frame(crop, max_width, format, false)
+            .await?;
+        let decoded = decode_capture_to_rgba_with_ts(&capture, timestamp_ms)
+            .map_err(McpClientError::Protocol)?;
         *self.last_frame.lock().await = Some(decoded.clone());
-        Ok((capture, decoded))
+        Ok((capture, decoded, frame_seq))
+    }
+}
+
+fn extract_bridge_capabilities(raw_status: &Value) -> Option<Vec<String>> {
+    raw_status
+        .pointer("/bridge_info/capabilities")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+fn select_ipc_capture_format(
+    requested: Option<WireCaptureFormat>,
+    capabilities: &[String],
+) -> Option<WireCaptureFormat> {
+    match requested {
+        None | Some(WireCaptureFormat::Png) => Some(WireCaptureFormat::Png),
+        Some(WireCaptureFormat::Webp) => {
+            if capabilities.iter().any(|c| c == "capture_webp") {
+                Some(WireCaptureFormat::Webp)
+            } else {
+                Some(WireCaptureFormat::Png)
+            }
+        }
+        Some(WireCaptureFormat::Jpeg) => {
+            if capabilities.iter().any(|c| c == "capture_jpeg") {
+                Some(WireCaptureFormat::Jpeg)
+            } else {
+                Some(WireCaptureFormat::Png)
+            }
+        }
+    }
+}
+
+fn extract_max_actions_per_sec(raw_status: &Value) -> Option<u32> {
+    raw_status
+        .pointer("/bridge_info/effective_guard_config/max_actions_per_sec")
+        .or_else(|| raw_status.pointer("/effective_guard_config/max_actions_per_sec"))
+        .or_else(|| raw_status.get("max_actions_per_sec"))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)
+}
+
+fn extract_dotted_value<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = root;
+    for seg in path.split('.').filter(|s| !s.is_empty()) {
+        current = current.get(seg)?;
+    }
+    Some(current)
+}
+
+fn matches_expected_hash(expected: &str, sha256_hash: &str, frame_hash: u64) -> bool {
+    let norm = expected.trim().to_ascii_lowercase();
+    if norm == sha256_hash.to_ascii_lowercase() {
+        return true;
+    }
+    if norm == frame_hash.to_string() {
+        return true;
+    }
+    if let Some(hex_part) = norm.strip_prefix("0x")
+        && let Ok(parsed) = u64::from_str_radix(hex_part, 16)
+    {
+        return parsed == frame_hash;
+    }
+    false
+}
+
+fn effective_diff_region(
+    img_w: u32,
+    img_h: u32,
+    requested: Option<CaptureCrop>,
+) -> Option<CaptureCrop> {
+    let rect = requested?;
+    // If the bridge already cropped to the requested region, diff the full returned frame.
+    if img_w == rect.width && img_h == rect.height {
+        return None;
+    }
+    let end_x = rect.x.checked_add(rect.width)?;
+    let end_y = rect.y.checked_add(rect.height)?;
+    if end_x <= img_w && end_y <= img_h {
+        Some(rect)
+    } else {
+        None
     }
 }
 
@@ -429,6 +608,40 @@ pub struct DevFaultInjectParams {
     pub duration_ms: Option<u64>,
 }
 
+/// Parameters for `dev_wait_for_state`.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct DevWaitForStateParams {
+    /// Dotted field path inside `session_status` JSON (e.g. `"streaming"`, `"agent_state"`, `"geometry.stream_width"`).
+    pub field: String,
+    /// Expected JSON value for `field`.
+    pub equals: Value,
+    /// Maximum wait duration in milliseconds (default 5000, capped at 30000).
+    pub timeout_ms: Option<u64>,
+    /// Optional polling interval in milliseconds (clamped to >= 150 ms and rate budget).
+    pub poll_interval_ms: Option<u64>,
+}
+
+/// Parameters for `dev_assert_frame`.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+pub struct DevAssertFrameParams {
+    /// Optional crop rectangle in physical stream pixels.
+    pub crop: Option<RegionRect>,
+    /// Optional aspect-preserving maximum width in pixels.
+    pub max_width: Option<u32>,
+    /// Output image format requested from the bridge (`webp`, `jpeg`, or `png`).
+    pub format: Option<ImageFormat>,
+    /// Require the captured frame to be non-blank (default `true`).
+    pub expect_non_blank: Option<bool>,
+    /// Optional expected frame width in pixels.
+    pub expect_width: Option<u32>,
+    /// Optional expected frame height in pixels.
+    pub expect_height: Option<u32>,
+    /// Optional expected hash (`sha256_hash` hex or `frame_hash` decimal/`0x` hex).
+    pub expect_hash_eq: Option<String>,
+    /// Optional hash that must differ from the captured frame.
+    pub expect_hash_ne: Option<String>,
+}
+
 #[tool_router(router = computer_use_router)]
 impl RubylightMcpServer {
     /// Inspects active session mode, virtual display dimensions, DPI scale,
@@ -440,39 +653,98 @@ impl RubylightMcpServer {
     async fn session_status(&self) -> Result<CallToolResult, ErrorData> {
         match self
             .ipc
-            .call(McpProfile::ComputerUse, McpOp::SessionStatus)
+            .call_with_raw(McpProfile::ComputerUse, McpOp::SessionStatus)
             .await
         {
-            Ok(McpResult::SessionStatus(status)) => json_ok(&status),
+            Ok((McpResult::SessionStatus(status), raw)) => {
+                self.cache_bridge_metadata(&raw).await;
+                json_ok(&status)
+            }
             Ok(_) => tool_err("unexpected IPC response variant for session_status"),
             Err(err) => tool_err(err.to_string()),
         }
     }
 
-    /// Captures the active screen frame, applies optional crop/downscale, and
-    /// returns MCP `ImageContent` plus geometry metadata.
+    /// Captures the active screen frame, forwarding crop/max_width/format down
+    /// to the bridge, accepting pre-encoded compressed payloads directly when
+    /// compatible, and returning MCP `ImageContent` plus geometry/hash metadata.
     #[tool(
         name = "screen_capture",
-        description = "Captures the current screen frame with optional crop and max_width downscale, returning ImageContent and exact display geometry/DPI metadata."
+        description = "Captures the current screen frame with optional crop and max_width downscale, returning ImageContent and exact display geometry/DPI/hash metadata."
     )]
     async fn screen_capture(
         &self,
         Parameters(params): Parameters<ScreenCaptureParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let format: WireCaptureFormat = params.format.unwrap_or_default().into();
-        let (capture, decoded) = match self.capture_raw_frame().await {
-            Ok(pair) => pair,
-            Err(msg) => return tool_err(msg),
+        let crop = params.crop.map(CaptureCrop::from);
+        let (capture, frame_seq, timestamp_ms) = match self
+            .capture_bounded_frame(crop, params.max_width, Some(format), false)
+            .await
+        {
+            Ok(triple) => triple,
+            Err(err) => return tool_err(err.to_string()),
         };
 
-        let crop = params.crop.map(CaptureCrop::from);
-        let processed = match crop_and_resize(&decoded.image, crop, params.max_width) {
+        // Fast path: accept pre-encoded compressed payload directly when format and bounds match.
+        let bridge_matches_size = match (crop, params.max_width) {
+            (Some(c), Some(mw)) => capture.width <= mw.min(c.width) && capture.height <= c.height,
+            (Some(c), None) => capture.width == c.width && capture.height == c.height,
+            (None, Some(mw)) => capture.width <= mw,
+            (None, None) => true,
+        };
+        if bridge_matches_size
+            && let Some((pre_enc, raw_bytes)) = capture_encoded_payload(&capture)
+            && pre_enc.format == format
+        {
+            let sha256_hash = sha256_hex(&raw_bytes);
+            if let Ok(decoded) = decode_capture_to_rgba_with_ts(&capture, timestamp_ms) {
+                *self.last_frame.lock().await = Some(decoded);
+            }
+            let meta = serde_json::json!({
+                "width": pre_enc.width,
+                "height": pre_enc.height,
+                "logical_width": capture.geometry.logical_width,
+                "logical_height": capture.geometry.logical_height,
+                "dpi_scale": capture.geometry.dpi_scale,
+                "display_id": capture.geometry.display_id,
+                "spectator_isolated": capture.geometry.spectator_isolated,
+                "seq": capture.seq,
+                "frame_seq": frame_seq,
+                "timestamp_ms": timestamp_ms,
+                "frame_hash": capture.frame_hash,
+                "sha256_hash": sha256_hash,
+                "format": pre_enc.format,
+            });
+            let meta_text = serde_json::to_string(&meta)
+                .map_err(|err| ErrorData::internal_error(err.to_string(), None))?;
+            return Ok(CallToolResult::success(vec![
+                ContentBlock::image(pre_enc.base64_data, pre_enc.mime_type),
+                ContentBlock::text(meta_text),
+            ]));
+        }
+
+        let decoded = match decode_capture_to_rgba_with_ts(&capture, timestamp_ms) {
+            Ok(d) => d,
+            Err(msg) => return tool_err(msg),
+        };
+        *self.last_frame.lock().await = Some(decoded.clone());
+
+        let local_crop = effective_diff_region(decoded.image.width(), decoded.image.height(), crop);
+        let processed = match crop_and_resize(&decoded.image, local_crop, params.max_width) {
             Ok(img) => img,
             Err(msg) => return tool_err(msg),
         };
         let encoded = match encode_image(&processed, format) {
             Ok(enc) => enc,
             Err(msg) => return tool_err(msg),
+        };
+        let sha256_hash = match base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            &encoded.base64_data,
+        ) {
+            Ok(bytes) => sha256_hex(&bytes),
+            Err(_) => sha256_hex(processed.as_raw()),
         };
 
         let meta = serde_json::json!({
@@ -484,7 +756,10 @@ impl RubylightMcpServer {
             "display_id": capture.geometry.display_id,
             "spectator_isolated": capture.geometry.spectator_isolated,
             "seq": capture.seq,
+            "frame_seq": frame_seq,
+            "timestamp_ms": timestamp_ms,
             "frame_hash": capture.frame_hash,
+            "sha256_hash": sha256_hash,
             "format": encoded.format,
         });
         let meta_text = serde_json::to_string(&meta)
@@ -496,11 +771,13 @@ impl RubylightMcpServer {
         ]))
     }
 
-    /// Polls screen frames until pixel delta exceeds `min_diff_pct` inside
-    /// optional `region`, or until `timeout_ms` expires.
+    /// Polls screen frames respecting the effective rate limit until pixel delta
+    /// exceeds `min_diff_pct` inside optional `region`, or until `timeout_ms` expires.
+    ///
+    /// Never fabricates `diff_pct: 100.0` when no cached baseline frame exists.
     #[tool(
         name = "wait_for_visual_change",
-        description = "Waits for a visual pixel change inside an optional region, eliminating blind sleeps. Returns diff stats and updated ImageContent when changed."
+        description = "Waits for a visual pixel change inside an optional region, respecting rate limits and never fabricating diff_pct without a cached baseline."
     )]
     async fn wait_for_visual_change(
         &self,
@@ -520,6 +797,10 @@ impl RubylightMcpServer {
 
         let region = params.region.map(CaptureCrop::from);
         let format: WireCaptureFormat = params.format.unwrap_or_default().into();
+        let rate_limit = self.refresh_rate_limit_budget().await;
+        let base_poll_interval = poll_interval_for_rate_limit(rate_limit);
+        let mut current_backoff = base_poll_interval;
+
         let start = Instant::now();
         let deadline = start + Duration::from_millis(timeout_ms);
 
@@ -534,45 +815,74 @@ impl RubylightMcpServer {
             None => None,
         };
 
-        let (initial_capture, initial_decoded) = match self.capture_raw_frame().await {
-            Ok(pair) => pair,
-            Err(msg) => return tool_err(msg),
+        let (initial_capture, initial_decoded, initial_seq) = loop {
+            match self
+                .capture_decoded_frame(region, params.max_width, Some(format))
+                .await
+            {
+                Ok(triple) => {
+                    current_backoff = base_poll_interval;
+                    break triple;
+                }
+                Err(err) if err.is_rate_limited() => {
+                    if Instant::now() >= deadline {
+                        return tool_err(err.to_string());
+                    }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    tokio::time::sleep(current_backoff.min(remaining)).await;
+                    let next_ms = (current_backoff.as_millis() as u64)
+                        .saturating_mul(2)
+                        .min(MAX_RATE_LIMIT_BACKOFF_MS);
+                    current_backoff = Duration::from_millis(next_ms);
+                }
+                Err(err) => return tool_err(err.to_string()),
+            }
         };
 
-        // Determine baseline frame:
-        // - If `since_hash` matched our cached frame, compare immediately against that baseline.
-        // - If `since_hash` was provided and differs from the newly captured frame, report change immediately.
-        // - Otherwise, use the newly captured frame as baseline and poll for change.
         let baseline = if let Some(cached) = cached_baseline {
-            let diff = match pixel_diff_pct(&cached.image, &initial_decoded.image, region) {
+            let eff_region = effective_diff_region(
+                initial_decoded.image.width(),
+                initial_decoded.image.height(),
+                region,
+            );
+            let diff = match pixel_diff_pct(&cached.image, &initial_decoded.image, eff_region) {
                 Ok(d) => d,
                 Err(msg) => return tool_err(msg),
             };
             if diff >= min_diff_pct {
                 return build_change_result(ChangeResponse {
                     changed: true,
-                    diff_pct: diff,
+                    baseline_available: true,
+                    diff_pct: Some(diff),
                     elapsed_ms: start.elapsed().as_millis() as u64,
                     frame_hash: initial_capture.frame_hash,
+                    frame_seq: initial_seq,
+                    timestamp_ms: initial_decoded.timestamp_ms,
                     decoded: &initial_decoded,
                     region,
                     max_width: params.max_width,
                     format,
+                    note: None,
                 });
             }
             cached
-        } else if let Some(since_hash) = params.since_hash
-            && initial_capture.frame_hash != since_hash
-        {
+        } else if let Some(since_hash) = params.since_hash {
+            // Honest baseline: never fabricate diff_pct: 100.0 when no baseline pixels exist.
             return build_change_result(ChangeResponse {
-                changed: true,
-                diff_pct: 100.0,
+                changed: initial_capture.frame_hash != since_hash,
+                baseline_available: false,
+                diff_pct: None,
                 elapsed_ms: start.elapsed().as_millis() as u64,
                 frame_hash: initial_capture.frame_hash,
+                frame_seq: initial_seq,
+                timestamp_ms: initial_decoded.timestamp_ms,
                 decoded: &initial_decoded,
                 region,
                 max_width: params.max_width,
                 format,
+                note: Some(
+                    "uncached baseline hash; returning fresh frame without fabricated diff_pct",
+                ),
             });
         } else {
             initial_decoded.clone()
@@ -580,39 +890,68 @@ impl RubylightMcpServer {
 
         let mut last_diff = 0.0;
         let mut last_hash = initial_capture.frame_hash;
+        let mut last_seq = initial_seq;
+        let mut last_ts = initial_decoded.timestamp_ms;
 
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            tokio::time::sleep(WAIT_POLL_INTERVAL.min(remaining)).await;
+            tokio::time::sleep(current_backoff.min(remaining)).await;
+            if Instant::now() >= deadline {
+                break;
+            }
 
-            let (capture, decoded) = match self.capture_raw_frame().await {
-                Ok(pair) => pair,
-                Err(msg) => return tool_err(msg),
+            let (capture, decoded, frame_seq) = match self
+                .capture_decoded_frame(region, params.max_width, Some(format))
+                .await
+            {
+                Ok(triple) => {
+                    current_backoff = base_poll_interval;
+                    triple
+                }
+                Err(err) if err.is_rate_limited() => {
+                    let next_ms = (current_backoff.as_millis() as u64)
+                        .saturating_mul(2)
+                        .min(MAX_RATE_LIMIT_BACKOFF_MS);
+                    current_backoff = Duration::from_millis(next_ms);
+                    continue;
+                }
+                Err(err) => return tool_err(err.to_string()),
             };
-            let diff = match pixel_diff_pct(&baseline.image, &decoded.image, region) {
+            let eff_region =
+                effective_diff_region(decoded.image.width(), decoded.image.height(), region);
+            let diff = match pixel_diff_pct(&baseline.image, &decoded.image, eff_region) {
                 Ok(d) => d,
                 Err(msg) => return tool_err(msg),
             };
             last_diff = diff;
             last_hash = capture.frame_hash;
+            last_seq = frame_seq;
+            last_ts = decoded.timestamp_ms;
             if diff >= min_diff_pct {
                 return build_change_result(ChangeResponse {
                     changed: true,
-                    diff_pct: diff,
+                    baseline_available: true,
+                    diff_pct: Some(diff),
                     elapsed_ms: start.elapsed().as_millis() as u64,
                     frame_hash: capture.frame_hash,
+                    frame_seq,
+                    timestamp_ms: decoded.timestamp_ms,
                     decoded: &decoded,
                     region,
                     max_width: params.max_width,
                     format,
+                    note: None,
                 });
             }
         }
 
         let summary = serde_json::json!({
             "changed": false,
+            "baseline_available": true,
             "diff_pct": last_diff,
             "elapsed_ms": start.elapsed().as_millis() as u64,
+            "frame_seq": last_seq,
+            "timestamp_ms": last_ts,
             "frame_hash": last_hash,
         });
         json_ok(&summary)
@@ -863,10 +1202,10 @@ impl RubylightMcpServer {
 
 #[tool_router(router = dev_router)]
 impl RubylightMcpServer {
-    /// Manages allowlisted `butterpollo` / `nightjar` processes only (no shell).
+    /// Manages allowlisted, ownership-verified `butterpollo` / `nightjar` processes only (no shell).
     #[tool(
         name = "dev_process",
-        description = "DEV ONLY: status, launch, stop, restart, or force_kill allowlisted butterpollo or nightjar processes (no arbitrary shell execution)."
+        description = "DEV ONLY: status, launch, stop, restart, or force_kill allowlisted butterpollo or nightjar processes (refuses to stop unowned processes)."
     )]
     async fn dev_process(
         &self,
@@ -876,7 +1215,11 @@ impl RubylightMcpServer {
             Ok(p) => p,
             Err(msg) => return tool_err(msg),
         };
-        match execute_process_action(target, params.action.into()).await {
+        match self
+            .process_manager
+            .execute(target, params.action.into())
+            .await
+        {
             Ok(res) => json_ok(&res),
             Err(msg) => tool_err(msg),
         }
@@ -1020,6 +1363,191 @@ impl RubylightMcpServer {
             Err(err) => tool_err(err.to_string()),
         }
     }
+
+    /// Polls `session_status` with clean rate-limit backoff until a requested
+    /// field matches `equals` or `timeout_ms` expires.
+    #[tool(
+        name = "dev_wait_for_state",
+        description = "DEV ONLY: polls session_status with rate-limit backoff until a dotted JSON field equals the expected value or times out."
+    )]
+    async fn dev_wait_for_state(
+        &self,
+        Parameters(params): Parameters<DevWaitForStateParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let field = params.field.trim();
+        if field.is_empty() {
+            return Err(ErrorData::invalid_params(
+                "field must be a non-empty dotted JSON path",
+                None,
+            ));
+        }
+
+        let timeout_ms = params
+            .timeout_ms
+            .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS)
+            .min(MAX_WAIT_TIMEOUT_MS);
+        let rate_limit = *self.max_actions_per_sec.lock().await;
+        let base_interval = poll_interval_for_rate_limit(rate_limit).max(Duration::from_millis(
+            params.poll_interval_ms.unwrap_or(MIN_POLL_INTERVAL_MS),
+        ));
+        let mut backoff = base_interval;
+
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(timeout_ms);
+        let mut attempts: u64 = 0;
+        let mut last_actual = Value::Null;
+        let mut last_status = Value::Null;
+
+        loop {
+            attempts += 1;
+            match self
+                .ipc
+                .call_with_raw(McpProfile::ComputerUse, McpOp::SessionStatus)
+                .await
+            {
+                Ok((McpResult::SessionStatus(_), raw)) => {
+                    self.cache_bridge_metadata(&raw).await;
+                    backoff = base_interval;
+                    let actual = extract_dotted_value(&raw, field)
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    if actual == params.equals {
+                        return json_ok(&serde_json::json!({
+                            "matched": true,
+                            "elapsed_ms": start.elapsed().as_millis() as u64,
+                            "attempts": attempts,
+                            "field": field,
+                            "expected": params.equals,
+                            "actual": actual,
+                            "status": raw,
+                        }));
+                    }
+                    last_actual = actual;
+                    last_status = raw;
+                }
+                Ok(_) => return tool_err("unexpected IPC response variant for session_status"),
+                Err(err) if err.is_rate_limited() => {
+                    let next_ms = (backoff.as_millis() as u64)
+                        .saturating_mul(2)
+                        .min(MAX_RATE_LIMIT_BACKOFF_MS);
+                    backoff = Duration::from_millis(next_ms);
+                }
+                Err(err) => return tool_err(err.to_string()),
+            }
+
+            if Instant::now() >= deadline {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            tokio::time::sleep(backoff.min(remaining)).await;
+        }
+
+        json_ok(&serde_json::json!({
+            "matched": false,
+            "elapsed_ms": start.elapsed().as_millis() as u64,
+            "attempts": attempts,
+            "field": field,
+            "expected": params.equals,
+            "actual": last_actual,
+            "status": last_status,
+        }))
+    }
+
+    /// Captures a frame and asserts non-blankness, dimensions, and/or hash.
+    #[tool(
+        name = "dev_assert_frame",
+        description = "DEV ONLY: captures a frame and verifies non-blank, expected dimensions/crop, or hash equality/inequality; returns frame_seq, timestamp_ms, and sha256_hash."
+    )]
+    async fn dev_assert_frame(
+        &self,
+        Parameters(params): Parameters<DevAssertFrameParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let format: WireCaptureFormat = params.format.unwrap_or_default().into();
+        let crop = params.crop.map(CaptureCrop::from);
+        let (capture, decoded, frame_seq) = match self
+            .capture_decoded_frame(crop, params.max_width, Some(format))
+            .await
+        {
+            Ok(triple) => triple,
+            Err(err) => return tool_err(err.to_string()),
+        };
+
+        let local_crop = effective_diff_region(decoded.image.width(), decoded.image.height(), crop);
+        let processed = match crop_and_resize(&decoded.image, local_crop, params.max_width) {
+            Ok(img) => img,
+            Err(msg) => return tool_err(msg),
+        };
+        let encoded = match encode_image(&processed, format) {
+            Ok(enc) => enc,
+            Err(msg) => return tool_err(msg),
+        };
+        let sha256_hash = match base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            &encoded.base64_data,
+        ) {
+            Ok(bytes) => sha256_hex(&bytes),
+            Err(_) => sha256_hex(processed.as_raw()),
+        };
+
+        let blank = is_blank_frame(&processed);
+        let expect_non_blank = params.expect_non_blank.unwrap_or(true);
+        let mut failures = Vec::new();
+
+        if expect_non_blank && blank {
+            failures.push("frame is blank/uniform".to_owned());
+        }
+        if let Some(ew) = params.expect_width
+            && processed.width() != ew
+        {
+            failures.push(format!(
+                "width mismatch: expected {ew}, got {}",
+                processed.width()
+            ));
+        }
+        if let Some(eh) = params.expect_height
+            && processed.height() != eh
+        {
+            failures.push(format!(
+                "height mismatch: expected {eh}, got {}",
+                processed.height()
+            ));
+        }
+        if let Some(ref expected) = params.expect_hash_eq
+            && !matches_expected_hash(expected, &sha256_hash, capture.frame_hash)
+        {
+            failures.push(format!(
+                "hash equality failed: expected {expected}, got sha256={sha256_hash} frame_hash={}",
+                capture.frame_hash
+            ));
+        }
+        if let Some(ref unexpected) = params.expect_hash_ne
+            && matches_expected_hash(unexpected, &sha256_hash, capture.frame_hash)
+        {
+            failures.push(format!(
+                "hash inequality failed: frame matched excluded hash {unexpected}"
+            ));
+        }
+
+        let passed = failures.is_empty();
+        let report = serde_json::json!({
+            "passed": passed,
+            "failures": failures,
+            "width": processed.width(),
+            "height": processed.height(),
+            "frame_seq": frame_seq,
+            "timestamp_ms": decoded.timestamp_ms,
+            "frame_hash": capture.frame_hash,
+            "sha256_hash": sha256_hash,
+            "blank": blank,
+        });
+        let text = serde_json::to_string(&report)
+            .map_err(|err| ErrorData::internal_error(err.to_string(), None))?;
+        if passed {
+            Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+        } else {
+            Ok(CallToolResult::error(vec![ContentBlock::text(text)]))
+        }
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1037,17 +1565,26 @@ impl ServerHandler for RubylightMcpServer {
 
 struct ChangeResponse<'a> {
     changed: bool,
-    diff_pct: f64,
+    baseline_available: bool,
+    diff_pct: Option<f64>,
     elapsed_ms: u64,
     frame_hash: u64,
+    frame_seq: u64,
+    timestamp_ms: u64,
     decoded: &'a DecodedFrame,
     region: Option<CaptureCrop>,
     max_width: Option<u32>,
     format: WireCaptureFormat,
+    note: Option<&'static str>,
 }
 
 fn build_change_result(resp: ChangeResponse<'_>) -> Result<CallToolResult, ErrorData> {
-    let processed = match crop_and_resize(&resp.decoded.image, resp.region, resp.max_width) {
+    let local_crop = effective_diff_region(
+        resp.decoded.image.width(),
+        resp.decoded.image.height(),
+        resp.region,
+    );
+    let processed = match crop_and_resize(&resp.decoded.image, local_crop, resp.max_width) {
         Ok(img) => img,
         Err(msg) => return tool_err(msg),
     };
@@ -1055,15 +1592,29 @@ fn build_change_result(resp: ChangeResponse<'_>) -> Result<CallToolResult, Error
         Ok(enc) => enc,
         Err(msg) => return tool_err(msg),
     };
-    let summary = serde_json::json!({
+    let sha256_hash = match base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &encoded.base64_data,
+    ) {
+        Ok(bytes) => sha256_hex(&bytes),
+        Err(_) => sha256_hex(processed.as_raw()),
+    };
+    let mut summary = serde_json::json!({
         "changed": resp.changed,
+        "baseline_available": resp.baseline_available,
         "diff_pct": resp.diff_pct,
         "elapsed_ms": resp.elapsed_ms,
+        "frame_seq": resp.frame_seq,
+        "timestamp_ms": resp.timestamp_ms,
         "frame_hash": resp.frame_hash,
+        "sha256_hash": sha256_hash,
         "width": encoded.width,
         "height": encoded.height,
         "format": encoded.format,
     });
+    if let Some(note) = resp.note {
+        summary["note"] = Value::String(note.to_owned());
+    }
     let text = serde_json::to_string(&summary)
         .map_err(|err| ErrorData::internal_error(err.to_string(), None))?;
     Ok(CallToolResult::success(vec![
@@ -1082,4 +1633,40 @@ fn tool_err(message: impl Into<String>) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::error(vec![ContentBlock::text(
         message.into(),
     )]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poll_interval_leaves_headroom_below_rate_limit() {
+        assert!(poll_interval_for_rate_limit(None) >= Duration::from_millis(150));
+        assert!(poll_interval_for_rate_limit(Some(10)) >= Duration::from_millis(150));
+        assert!(poll_interval_for_rate_limit(Some(5)) >= Duration::from_millis(300));
+        assert!(poll_interval_for_rate_limit(Some(1)) >= Duration::from_millis(1_500));
+        assert!(poll_interval_for_rate_limit(Some(60)) >= Duration::from_millis(150));
+    }
+
+    #[test]
+    fn dotted_lookup_and_hash_matching() {
+        let val = serde_json::json!({
+            "mode": "work",
+            "geometry": { "stream_width": 1920 }
+        });
+        assert_eq!(
+            extract_dotted_value(&val, "mode"),
+            Some(&serde_json::json!("work"))
+        );
+        assert_eq!(
+            extract_dotted_value(&val, "geometry.stream_width"),
+            Some(&serde_json::json!(1920))
+        );
+        assert_eq!(extract_dotted_value(&val, "geometry.missing"), None);
+
+        assert!(matches_expected_hash("abcDEF", "abcdef", 42));
+        assert!(matches_expected_hash("42", "abcdef", 42));
+        assert!(matches_expected_hash("0x2a", "abcdef", 42));
+        assert!(!matches_expected_hash("43", "abcdef", 42));
+    }
 }

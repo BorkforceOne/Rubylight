@@ -17,6 +17,7 @@ const ProfilePanel = (await server.ssrLoadModule('/src/components/workstations/P
 const DeviceGrantCard = (await server.ssrLoadModule('/src/components/workstations/DeviceGrantCard.svelte')).default;
 const ActivityPanel = (await server.ssrLoadModule('/src/components/workstations/ActivityPanel.svelte')).default;
 const ActiveSessionPanel = (await server.ssrLoadModule('/src/components/workstations/ActiveSessionPanel.svelte')).default;
+const AgentControlPanel = (await server.ssrLoadModule('/src/components/workstations/AgentControlPanel.svelte')).default;
 const IdlePolicyPanel = (await server.ssrLoadModule('/src/components/workstations/IdlePolicyPanel.svelte')).default;
 const ProcessesPanel = (await server.ssrLoadModule('/src/components/workstations/ProcessesPanel.svelte')).default;
 const DisplaysAndPeripheralsPanel = (await server.ssrLoadModule('/src/components/workstations/DisplaysAndPeripheralsPanel.svelte')).default;
@@ -1691,11 +1692,13 @@ test('additive agent summary stays absent for legacy hosts and renders live cont
       active: true,
       paused: false,
       hotkey: 'Ctrl+Alt+Shift+P',
+      takeover_hotkey_registered: true,
       recent_actions: actions,
     },
   });
   assert.equal(withAgent.agent.active, true);
   assert.equal(withAgent.agent.hotkey, 'Ctrl+Alt+Shift+P');
+  assert.equal(withAgent.agent.takeover_hotkey_registered, true);
   assert.equal(withAgent.agent.recent_actions.length, 7);
 
   const overview = workstations.extractWorkstationOverview({
@@ -1708,12 +1711,14 @@ test('additive agent summary stays absent for legacy hosts and renders live cont
         active: true,
         paused: false,
         hotkey: 'Ctrl+Alt+Shift+P',
+        takeover_hotkey_registered: true,
         recent_actions: actions,
       },
     },
   });
   assert.equal(overview.agent.active, true);
   assert.equal(overview.agent.hotkey, 'Ctrl+Alt+Shift+P');
+  assert.equal(overview.agent.takeover_hotkey_registered, true);
 
   const activeHtml = render(ActiveSessionPanel, {
     props: {
@@ -1736,4 +1741,193 @@ test('additive agent summary stays absent for legacy hosts and renders live cont
   assert.doesNotMatch(activeHtml, /Action 0|Action 1/);
   assert.match(activeHtml, /Action 2/);
   assert.match(activeHtml, /Action 6/);
+
+  const unregisteredHtml = render(ActiveSessionPanel, {
+    props: {
+      session: {
+        ...withAgent,
+        agent: { ...withAgent.agent, takeover_hotkey_registered: false },
+      },
+      ondisconnectcontroller: () => {},
+      onremoveviewer: () => {},
+      onrevokeviewer: () => {},
+      onemergencydisconnect: () => {},
+      onrestart: () => {},
+      onend: () => {},
+      onpauseagent: () => {},
+      ontakeoveragent: () => {},
+    },
+  }).body;
+  assert.doesNotMatch(unregisteredHtml, /Ctrl\+Alt\+Shift\+P/);
+  assert.match(unregisteredHtml, /Use Pause agent or Take over/);
+});
+
+test('Workstations page renders standalone MCP agent fallback controls when Work session is null or idle', () => {
+  const actions = Array.from({ length: 6 }, (_, i) => ({
+    timestamp_ms: 1734360000000 + i * 1000,
+    tool: `mcp_tool_${i}`,
+    summary: `Standalone action ${i}`,
+    outcome: 'ok',
+  }));
+  const baseStatus = {
+    enabled: false,
+    setup_state: 'unconfigured',
+    setup_message: 'Work is off.',
+    checks: [],
+    access: { revision: 1, profile: 'balanced', devices: [] },
+    session: null,
+  };
+
+  // Legacy/no-agent status preserves absence of agent field and renders no AI Agent panel.
+  const noAgentStatus = workstations.normalizeStatus(baseStatus);
+  assert.equal('agent' in noAgentStatus, false);
+  const noAgentHtml = render(WorkstationsPage, { props: { initialStatus: noAgentStatus } }).body;
+  assert.doesNotMatch(noAgentHtml, /AI Agent Active|AI Agent Requesting Approval|Pause agent|Take over/);
+
+  // 1. Active MCP agent with session: null (unconfigured Work) and hotkey registered = true.
+  const activeRegisteredStatus = workstations.normalizeStatus({
+    ...baseStatus,
+    agent: {
+      active: true,
+      paused: false,
+      awaiting_approval: false,
+      killed: false,
+      hotkey: 'Ctrl+Alt+Shift+K',
+      takeover_hotkey_registered: true,
+      recent_actions: actions,
+    },
+  });
+  assert.equal(activeRegisteredStatus.agent?.active, true);
+  assert.equal(activeRegisteredStatus.agent?.takeover_hotkey_registered, true);
+  const activeRegisteredHtml = render(WorkstationsPage, {
+    props: { initialStatus: activeRegisteredStatus },
+  }).body;
+  assert.doesNotMatch(activeRegisteredHtml, /Active workstation session/);
+  assert.match(activeRegisteredHtml, /AI Agent Active/);
+  assert.match(activeRegisteredHtml, /Ctrl\+Alt\+Shift\+K/);
+  assert.match(activeRegisteredHtml, /Pause agent/);
+  assert.match(activeRegisteredHtml, /Take over/);
+  assert.match(activeRegisteredHtml, /Recent agent actions \(5\)/);
+  assert.doesNotMatch(activeRegisteredHtml, /Standalone action 0/);
+  assert.match(activeRegisteredHtml, /Standalone action 5/);
+
+  // 2. Active MCP agent with session: null and hotkey collision (takeover_hotkey_registered: false).
+  const activeUnregisteredStatus = workstations.normalizeStatus({
+    ...baseStatus,
+    agent: {
+      active: true,
+      paused: false,
+      awaiting_approval: false,
+      killed: false,
+      hotkey: 'Ctrl+Alt+Shift+K',
+      takeover_hotkey_registered: false,
+      recent_actions: actions,
+    },
+  });
+  const activeUnregisteredHtml = render(WorkstationsPage, {
+    props: { initialStatus: activeUnregisteredStatus },
+  }).body;
+  assert.match(activeUnregisteredHtml, /AI Agent Active/);
+  assert.doesNotMatch(activeUnregisteredHtml, /Ctrl\+Alt\+Shift\+K/);
+  assert.match(activeUnregisteredHtml, /Use Pause agent or Take over at any time to take over control\./);
+  assert.match(activeUnregisteredHtml, /Pause agent/);
+  assert.match(activeUnregisteredHtml, /Take over/);
+
+  // 3. Awaiting approval MCP agent with session: null -> Approve and Deny buttons render standalone.
+  const awaitingApprovalStatus = workstations.normalizeStatus({
+    ...baseStatus,
+    agent: {
+      active: false,
+      paused: false,
+      awaiting_approval: true,
+      killed: false,
+      hotkey: 'Ctrl+Alt+Esc',
+      takeover_hotkey_registered: false,
+      recent_actions: [],
+    },
+  });
+  assert.equal(awaitingApprovalStatus.agent?.awaiting_approval, true);
+  const approvalHtml = render(WorkstationsPage, {
+    props: { initialStatus: awaitingApprovalStatus },
+  }).body;
+  assert.match(approvalHtml, /AI Agent Requesting Approval/);
+  assert.match(approvalHtml, /Approve to allow autonomous control, or deny to block it\./);
+  assert.match(approvalHtml, />Approve</);
+  assert.match(approvalHtml, />Deny</);
+  assert.doesNotMatch(approvalHtml, /Pause agent/);
+
+  // 4. Paused & Killed states when Work session is idle (phase: 'idle', not null).
+  const idlePausedStatus = workstations.normalizeStatus({
+    ...baseStatus,
+    enabled: true,
+    setup_state: 'ready',
+    session: {
+      generation: 1,
+      phase: 'idle',
+      presentation: 'desktop',
+      controller: null,
+      viewers: [],
+      affected_apps: [],
+    },
+    agent: {
+      active: false,
+      paused: true,
+      awaiting_approval: false,
+      killed: false,
+      hotkey: 'Ctrl+Alt+Esc',
+      takeover_hotkey_registered: false,
+      recent_actions: [],
+    },
+  });
+  const pausedHtml = render(WorkstationsPage, { props: { initialStatus: idlePausedStatus } }).body;
+  assert.match(pausedHtml, /AI Agent Paused/);
+  assert.match(pausedHtml, /Agent input is paused\. Use Take over to end control and release any held inputs\./);
+  assert.match(pausedHtml, /Take over/);
+  assert.doesNotMatch(pausedHtml, /Pause agent/);
+
+  const killedHtml = render(AgentControlPanel, {
+    props: {
+      agent: {
+        active: false,
+        paused: false,
+        awaiting_approval: false,
+        killed: true,
+        hotkey: 'Ctrl+Alt+Esc',
+        takeover_hotkey_registered: false,
+        recent_actions: [],
+      },
+      onpauseagent: () => {},
+      ontakeoveragent: () => {},
+      onapproveagent: () => {},
+      ondenyagent: () => {},
+    },
+  }).body;
+  assert.match(killedHtml, /AI Agent Stopped/);
+  assert.match(killedHtml, /Emergency takeover engaged\. Held inputs were released\./);
+  assert.doesNotMatch(killedHtml, /Take over/);
+
+  // 5. When an active Work session exists, AgentControlPanel renders once inside ActiveSessionPanel (no duplicate).
+  const withActiveSession = workstations.normalizeStatus({
+    ...baseStatus,
+    enabled: true,
+    setup_state: 'ready',
+    session: {
+      generation: 4,
+      phase: 'active',
+      presentation: 'desktop',
+      controller: { id: 'c1', name: 'Work Laptop', role: 'controller', path: 'lan' },
+      viewers: [],
+      affected_apps: [],
+    },
+    agent: {
+      active: true,
+      paused: false,
+      hotkey: 'Ctrl+Alt+Shift+K',
+      takeover_hotkey_registered: true,
+      recent_actions: [],
+    },
+  });
+  const withSessionHtml = render(WorkstationsPage, { props: { initialStatus: withActiveSession } }).body;
+  assert.match(withSessionHtml, /Active workstation session/);
+  assert.equal((withSessionHtml.match(/AI Agent Active/g) ?? []).length, 2); // aria-label + h3 for ONE panel
 });

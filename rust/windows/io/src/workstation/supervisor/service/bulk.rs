@@ -34,7 +34,7 @@ impl From<Format> for Kind {
 }
 #[derive(Default)]
 pub struct Bytes(pub Vec<u8>);
-pub(crate) fn wipe<T: Default + Copy>(data: &mut [T]) {
+pub fn wipe<T: Default + Copy>(data: &mut [T]) {
     for byte in data {
         // SAFETY: each byte is exclusively borrowed, valid and initialized.
         unsafe {

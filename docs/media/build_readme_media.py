@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the pictures and short films of both READMEs from real captures.
 
-    python docs/media/build_readme_media.py <captures> [console] [nightjar]
+    python docs/media/build_readme_media.py <captures> [console] [nightjar] [mcp]
 
 <captures> holds what the capture steps wrote:
 
@@ -98,12 +98,18 @@ def animated(source, target, width, fps, quality):
         (width, fps, max(42, quality - 12)),
         (min(width, 880), min(fps, 12), max(38, quality - 18)),
         (min(width, 800), min(fps, 12), 34),
+        (min(width, 720), min(fps, 10), 28),
     ):
         ffmpeg('-i', source, '-vf', f'fps={cur_fps},scale={cur_width}:-2:flags=lanczos', '-c:v', 'libwebp_anim',
                '-lossless', 0, '-q:v', cur_q, '-compression_level', 6, '-loop', 0, '-an', target)
         if target.stat().st_size <= MAX_ANIMATED_BYTES:
             break
-    print(f'{target.relative_to(REPO)}  {target.stat().st_size // 1024} KB')
+    size = target.stat().st_size
+    if size > MAX_ANIMATED_BYTES:
+        raise RuntimeError(
+            f'{target.relative_to(REPO)} is {size} bytes, exceeding MAX_ANIMATED_BYTES ({MAX_ANIMATED_BYTES})'
+        )
+    print(f'{target.relative_to(REPO)}  {size // 1024} KB')
 
 
 def console(captures):
@@ -140,6 +146,34 @@ def nightjar(captures):
     animated(film, NIGHTJAR_OUT / 'nightjar-tour.webp', 1000, 10, 68)
 
 
+def mcp(captures):
+    """Encodes the flagship MCP Remote Computer Use stills, MP4, and dark/light animated WebPs."""
+    for name in ('mcp-settings', 'mcp-active'):
+        for theme, border in CONSOLE_BORDERS.items():
+            still(captures / f'console/stills/{name}-{theme}.png', HOST_OUT / f'console-{name}-{theme}.webp',
+                  border=border)
+
+    for theme in ('dark', 'light'):
+        for state in ('active', 'paused'):
+            still(captures / f'desktop/desktop-mcp-{state}-{theme}.png',
+                  NIGHTJAR_OUT / f'desktop-mcp-{state}-{theme}.webp', width=1280)
+            still(captures / f'android/work/android-mcp-{state}-{theme}.png',
+                  NIGHTJAR_OUT / f'android-mcp-{state}-{theme}.webp', width=1600)
+
+    film_dark = NIGHTJAR_OUT / 'mcp-takeover.mp4'
+    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'desktop/mcp-seq/dark/frames.txt',
+           '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 18,
+           '-movflags', '+faststart', '-an', film_dark)
+    print(f'{film_dark.relative_to(REPO)}  {film_dark.stat().st_size // 1024} KB  {duration(film_dark):.1f} s')
+    animated(film_dark, NIGHTJAR_OUT / 'mcp-takeover.webp', 960, 12, 62)
+
+    film_light_tmp = captures / 'desktop/mcp-takeover-light.mp4'
+    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'desktop/mcp-seq/light/frames.txt',
+           '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 18,
+           '-movflags', '+faststart', '-an', film_light_tmp)
+    animated(film_light_tmp, NIGHTJAR_OUT / 'mcp-takeover-light.webp', 960, 12, 62)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -149,6 +183,8 @@ def main():
         console(captures)
     if 'nightjar' in parts:
         nightjar(captures)
+    if 'mcp' in parts:
+        mcp(captures)
 
 
 if __name__ == '__main__':

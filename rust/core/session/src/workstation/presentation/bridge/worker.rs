@@ -178,6 +178,13 @@ where
         Ok(self.topology.get_or_insert(observed))
     }
 
+    fn verify_workspace(&mut self) -> Result<()> {
+        if self.topology.is_some() {
+            self.workspace_displays()?;
+        }
+        Ok(())
+    }
+
     fn pump(&mut self) -> Result<bool> {
         // Abandoned hosts must not leave a native capture running indefinitely,
         // while surviving cold hardware encoder init across sibling windows.
@@ -198,7 +205,19 @@ where
             .ok_or(ProviderError::Unavailable)?;
         let request = decode(self.key, self.sequence, &message)?;
         require(matches!(request, Request::Describe {}) == (self.sequence == 1))?;
-        self.source.recheck()?;
+        // A Check request is itself the read-only full check: verify any pinned
+        // workspace topology and the source once before replying, instead of
+        // bracketing that no-op with a second duplicate pre/post pair.
+        let check_only = matches!(request, Request::Check {});
+        let poll_request = matches!(request, Request::Poll { .. });
+        let checks_workspace_after =
+            matches!(request, Request::Encode { .. } | Request::Poll { .. });
+        if !check_only {
+            if poll_request {
+                self.verify_workspace()?;
+            }
+            self.source.recheck()?;
+        }
         let (reply, picture) = match request {
             Request::GameAudio {
                 image,
@@ -243,6 +262,12 @@ where
                         rate_millihz: format.rate_millihz(),
                         bitrate_kbps: format.bitrate_kbps(),
                         full_chroma: format.full_chroma(),
+                        capture_lead_ns: self
+                            .source
+                            .capture_lead()
+                            .as_nanos()
+                            .try_into()
+                            .map_err(|_| ProviderError::Unavailable)?,
                         window: format.window(),
                     },
                     None,
@@ -306,10 +331,17 @@ where
                 None,
             ),
             Request::Check {} => {
-                if self.topology.is_some() {
-                    self.workspace_displays()?;
-                }
+                self.verify_workspace()?;
+                self.source.recheck()?;
                 (Reply::Checked {}, None)
+            }
+            Request::RefreshCapture {} => {
+                require(!matches!(self.phase, Phase::Encoding(..)))?;
+                self.phase = Phase::Empty;
+                // Preserve the timestamp floor and the original source pins.
+                // Refreshing must never re-authorize a discarded image.
+                self.source.refresh_capture()?;
+                (Reply::Refreshed {}, None)
             }
             Request::Acquire {} => {
                 require(!matches!(self.phase, Phase::Encoding(..)))?;
@@ -359,7 +391,12 @@ where
                 self.output(id, started, output)?
             }
         };
-        self.source.recheck()?;
+        if !check_only {
+            if checks_workspace_after {
+                self.verify_workspace()?;
+            }
+            self.source.recheck()?;
+        }
         let deadline = Instant::now() + WAIT;
         send(
             &mut self.port,

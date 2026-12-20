@@ -47,7 +47,7 @@
 
   // Keep the host's explanation intact. Platform and sign-in restrictions
   // come first, then a failed encoder with a direct route to its settings.
-  // Optional 8.0 capability notes (e.g. deferred microphone input) stay in the
+  // Optional capability notes (e.g. unsupported microphone input) stay in the
   // check list without downgrading an already-ready Workstation host.
   const blocked = $derived(checks.filter((check) => check.state === 'blocked'));
   const isOptionalCheck = (check: WorkstationCheck) =>

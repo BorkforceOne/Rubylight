@@ -13,7 +13,7 @@
   <a href="#requirements"><img src="docs/media/readme/badges.png" width="320" height="44" alt="Windows x64 · Moonlight host · GPL-3.0"></a>
 </p>
 <p align="center">
-  <a href="#get-started-in-three-steps">Quick start</a> · <a href="#workstations">Workstation Mode</a> · <a href="client/README.md">Get Nightjar</a> · <a href="docs/README.md">Guides</a> · <a href="rust/RELEASE_NOTES.md">Release notes</a>
+  <a href="#get-started-in-three-steps">Quick start</a> · <a href="#workstations">Workstation Mode</a> · <a href="#mcp-remote-computer-use">MCP Computer Use</a> · <a href="client/README.md">Get Nightjar</a> · <a href="docs/README.md">Guides</a> · <a href="rust/RELEASE_NOTES.md">Release notes</a>
 </p>
 <p align="center">
   <a href="https://ramazankara.github.io/Rubylight/"><img src="docs/media/readme/showcase.webp" width="940" alt="Rubylight shows Redline streaming to a handheld alongside an active Work session. Nightjar shows the game on a phone."></a><br>
@@ -49,6 +49,68 @@
 The ordinary **Desktop** entry shares the current Windows session. Native Work connections use a separate, mutually authenticated TLS 1.3 connection. The host keeps session-isolated security key forwarding off pending physical-key verification.
 
 [Workstation Mode guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
+
+## MCP Remote Computer Use
+
+**“Find Redline. I'll take it from here.”** Connect an MCP assistant to Rubylight Host or Nightjar Desktop through the standalone **`rubylight-mcp`** server (`rust/mcp`) — opt-in, isolated, and always subordinate to local input.
+
+<p align="center">
+  <a href="client/docs/assets/readme/mcp-takeover.mp4"><picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="client/docs/assets/readme/desktop-mcp-active-light.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="client/docs/assets/readme/desktop-mcp-active-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="client/docs/assets/readme/mcp-takeover-light.webp">
+    <img src="client/docs/assets/readme/mcp-takeover.webp" width="900" alt="Demo of an MCP agent searching the Games library for Redline under a teal AI AGENT ACTIVE border, opening the 5-row action feed, and immediately yielding to an amber AI AGENT PAUSED border when the human moves the pointer.">
+  </picture></a><br>
+  <sub><b>DEMO</b> · <a href="client/docs/assets/readme/mcp-takeover.mp4">Watch the takeover demo in MP4</a> · Simulated agent lease over the sample library</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-mcp-settings-dark.webp">
+    <img src="docs/media/readme/console-mcp-settings-light.webp" width="49%" alt="Rubylight Console MCP computer use settings showing approval required, Ctrl+Alt+Esc panic hotkey, 5000 ms cooldown, 10 actions/s cap, and isolated Spectator virtual display.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-mcp-active-dark.webp">
+    <img src="docs/media/readme/console-mcp-active-light.webp" width="49%" alt="Rubylight Console Workstations active session panel showing AI Agent Active, Pause agent, Take over, and the expanded 5-row action feed.">
+  </picture>
+</p>
+<p align="center">
+  <sub><b>DEMO</b> · Console controls and live 5-row action feed (sample session data)</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="client/docs/assets/readme/desktop-mcp-active-dark.webp">
+    <img src="client/docs/assets/readme/desktop-mcp-active-light.webp" width="49%" alt="Nightjar Desktop HUD showing the teal AI AGENT ACTIVE perimeter border, Pause, Take over, and 5 recent actions.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="client/docs/assets/readme/desktop-mcp-paused-dark.webp">
+    <img src="client/docs/assets/readme/desktop-mcp-paused-light.webp" width="49%" alt="Nightjar Desktop HUD immediately after human pointer movement showing the amber AI AGENT PAUSED border and live 5.0s override countdown.">
+  </picture>
+</p>
+<p align="center">
+  <sub><b>DEMO</b> · Nightjar Desktop zero-blur HUD (active teal vs. immediate amber human override)</sub>
+</p>
+
+- **Off by default, explicit approval.** Agent control starts disabled in `Settings → Advanced → MCP computer use`. By default, every session requires explicit local **Approve session** / **Deny** confirmation before input is accepted (configurable in Settings).
+- **Human always wins.** Moving the mouse or pressing a key immediately pauses the agent (default `5000 ms` cooldown), releases every held key and button, and flips the zero-blur perimeter border from teal to amber. Press **`Ctrl+Alt+Esc`** to trigger the panic kill switch (cleared only from the local UI).
+- **Rate-limited, isolated, and redacted.** Actions default to `10/s`, prefer an isolated Spectator virtual display, and keep clipboard payloads redacted (`<redacted N bytes>`) in a bounded audit feed.
+- **Two modes, zero `rmcp` bloat.** `rubylight-mcp` ships as a standalone package so neither the host nor Nightjar links `rmcp`. Default stdio serves 9 `computer-use` tools; pass **`--dev`** during isolated testing to add 8 diagnostic tools (`dev_process`, `dev_telemetry`, `dev_logs`, `dev_config`, `dev_fault_inject`, `dev_watchdogs`, `dev_wait_for_state`, `dev_assert_frame`).
+
+Add it to an MCP client (T3 Code, Claude, Codex, Antigravity) using the repo's [`.mcp.json`](.mcp.json) or this config:
+
+```json
+{
+  "mcpServers": {
+    "rubylight": {
+      "command": "python3",
+      "args": ["tools/mcp.py", "run", "--target", "auto"]
+    }
+  }
+}
+```
+
+[MCP Computer Use guide](docs/mcp-computer-use.md) · [`.mcp.json`](.mcp.json) · [Agent E2E skill](.agents/skills/mcp-e2e/SKILL.md)
 
 ## Get started in three steps
 
@@ -108,7 +170,7 @@ Import games from Steam, Epic Games, Battle.net, EA, Ubisoft Connect, GOG, Xbox,
 
 ### Set up for each game and each device
 
-**Blanket defaults in 8.0** give every stream a starting point. Set the display, resolution, quality and sound once. Want a lower bitrate on the handheld but full quality on the TV? Change just that device. A game or ROM can have its own overrides. Choose **Reset to inherited** to follow the parent setting again.
+**Blanket defaults in 8.0** give every stream a starting point. Set the display, resolution, quality and sound once, or pick the **`Workstation` stream preset** for balanced text clarity and pacing. Want a lower bitrate on the handheld but full quality on the TV? Change just that device. A game or ROM can have its own overrides. Choose **Reset to inherited** to follow the parent setting again.
 
 <p align="center">
   <picture>
@@ -121,7 +183,7 @@ Rubylight can apply a game configuration, frame limit or graphics driver profile
 
 ### A console that explains itself
 
-**Home** shows who's connected and which game is running. Expand **Stream details** to compare network round trip, bitrate and host frame time. If the picture stutters, choose **Copy diagnostics** while it happens. **Sessions** keeps a history and **Help** can prepare a support bundle.
+**Home** shows who's connected and which game is running. Expand **Stream details** to compare network round trip, bitrate and host frame time. The isolated **`/work/`** browser client includes its own **Diagnostics** drawer, and Android's **Keep Wi-Fi awake** option (default-on on Wi-Fi) coordinates bidirectionally with the host's Stream Doctor to reduce wireless power-save frame batching. If the picture stutters, choose **Copy diagnostics** while it happens. **Sessions** keeps a history and **Help** can prepare a support bundle.
 
 <p align="center">
   <picture>
@@ -210,6 +272,7 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 | --- | --- |
 | Installing, pairing and the first stream | [Getting started](docs/getting-started.md) |
 | Streaming isolated Windows apps | [Workstation Mode](docs/workstation-mode.md) |
+| Remote AI control, guardrails and standalone `rubylight-mcp` server | [MCP Computer Use](docs/mcp-computer-use.md) |
 | Displays, HDR, codecs, audio, controllers, per-game settings and every configuration key | [Configuration](docs/configuration.md) |
 | Pairing, picture, colour, smoothness and update problems | [Troubleshooting](docs/troubleshooting.md) |
 | The complete feature set | [Features](docs/features.md) |

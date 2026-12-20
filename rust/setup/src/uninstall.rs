@@ -286,14 +286,12 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     // /s refuses a folder that is not empty). Skip queuing it for reboot
     // deletion above so an immediate reinstall does not lose its uninstall.exe.
     if let Some(exe) = self_exe {
-        let command = format!(
-            "ping 127.0.0.1 -n 3 > nul & del /f /q \"{}\" & rd \"{}\"",
-            exe.display(),
-            install.display()
-        );
+        let command = "ping 127.0.0.1 -n 3 > nul & del /f /q \"%RL_UNINSTALL_EXE%\" & rd \"%RL_UNINSTALL_DIR%\"";
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new(system::system32("cmd.exe"))
-            .raw_arg(system::cmd_line(&command))
+            .env("RL_UNINSTALL_EXE", &exe)
+            .env("RL_UNINSTALL_DIR", &install)
+            .raw_arg(system::cmd_line(command))
             .creation_flags(0x0800_0000 | 0x0000_0008)
             .spawn();
     } else {

@@ -33,6 +33,8 @@
   let offset = -1;
   let head = '';
   let carry = '';
+  let alive = true;
+  let requestId = 0;
 
   const visible = $derived(filter === 'all' ? lines : lines.filter((line) => passes(line, filter)));
   const pattern = $derived(searchPattern(query));
@@ -88,17 +90,22 @@
   }
 
   async function read() {
-    if (paused) return;
+    if (paused || !alive) return;
+    const req = ++requestId;
     const fresh = offset < 0;
     try {
       const chunk = fresh ? await api.logs.read(-1, TAIL_BYTES) : await api.logs.read(offset, 256 * 1024, head);
+      if (!alive || req !== requestId || paused) return;
       let text = chunk.text;
       let base = lines;
       if (fresh || chunk.reset) {
         base = [];
         carry = '';
         head = chunk.head ?? '';
-        if (startsMidFile(chunk)) text = text.slice(text.indexOf('\n') + 1);
+        if (startsMidFile(chunk)) {
+          const nl = text.indexOf('\n');
+          text = nl >= 0 ? text.slice(nl + 1) : '';
+        }
       } else if (chunk.head) {
         head = chunk.head;
       }
@@ -116,6 +123,7 @@
       error = '';
       loaded = true;
     } catch (failure) {
+      if (!alive || req !== requestId || paused) return;
       error = failure instanceof Error ? failure.message : String(failure);
     }
   }
@@ -151,7 +159,13 @@
     }
   }
 
-  onMount(() => poll(read, 1000));
+  onMount(() => {
+    const stop = poll(read, 1000);
+    return () => {
+      alive = false;
+      stop();
+    };
+  });
 </script>
 
 <div class="page">

@@ -151,12 +151,16 @@ impl BoundProcess {
     /// Only the originally pinned kernel object can prove exit. An observation
     /// error cannot grant permission to start another instance of this app.
     pub fn exited(&self) -> Result<bool> {
-        // SAFETY: this is a nonblocking wait on the owned synchronize handle.
-        match unsafe { WaitForSingleObject(raw(&self.process), 0) } {
-            WAIT_OBJECT_0 => Ok(true),
-            WAIT_TIMEOUT => Ok(false),
-            _ => anyhow::bail!("cannot determine application lifetime"),
-        }
+        process_exited(&self.process, 0)
+    }
+}
+
+fn process_exited(process: &OwnedHandle, wait_ms: u32) -> Result<bool> {
+    // SAFETY: the query handle owns SYNCHRONIZE access for this whole wait.
+    match unsafe { WaitForSingleObject(raw(process), wait_ms) } {
+        WAIT_OBJECT_0 => Ok(true),
+        WAIT_TIMEOUT => Ok(false),
+        _ => anyhow::bail!("cannot determine process lifetime"),
     }
 }
 

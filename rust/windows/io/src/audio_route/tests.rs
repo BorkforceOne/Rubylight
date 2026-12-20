@@ -1,8 +1,8 @@
 //! Unit test hub and shared fake backends for Windows audio routing.
 
 use super::format::{
-    Sample, describe_format, fallback_channels, is_usable_virtual_format, virtual_format,
-    virtual_formats,
+    Sample, align_speakers, channel_mask, describe_format, fallback_channels,
+    is_usable_virtual_format, virtual_format, virtual_formats,
 };
 use super::journal::{
     RestoreBackend, originals, path, restore_with, restore_with_logging_lock, save_with,
@@ -11,11 +11,12 @@ use super::microphone::{
     check_matched, matching_playback_format, microphone_path, microphone_pending,
     restore_microphone_with, restore_microphone_with_endpoints, restore_saved_defaults, unity_cap,
 };
-use super::policy::PolicyVtbl;
+use super::policy::{PolicyVtbl, full_range_mask};
 use super::steam_driver::{
-    Defaults, STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, needs_steam_speakers_install_with,
-    restore_if_idle, restore_install_defaults, restore_when_inactive_with, steam_install_due,
-    steam_speakers_with, wants_virtual_speakers,
+    Defaults, STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, has_disabled_virtual_sink,
+    multi_sz_utf16_bytes, needs_steam_speakers_install_with, restore_if_idle,
+    restore_install_defaults, restore_when_inactive_with, steam_install_due, steam_speakers_with,
+    wants_virtual_speakers,
 };
 use super::*;
 use std::time::Duration;
@@ -46,14 +47,21 @@ struct FakeFormatPolicy {
     current: std::cell::RefCell<Vec<u8>>,
     max_channels: usize,
     set_calls: std::cell::RefCell<Vec<usize>>,
+    speakers: std::cell::RefCell<Option<u32>>,
+    speaker_writes: std::cell::RefCell<Vec<u32>>,
+    events: std::cell::RefCell<Vec<String>>,
 }
 
 impl FakeFormatPolicy {
     fn new(initial: Vec<u8>, max_channels: usize) -> Self {
+        let initial_speakers = channel_mask(&initial);
         Self {
             current: std::cell::RefCell::new(initial),
             max_channels,
             set_calls: std::cell::RefCell::new(Vec::new()),
+            speakers: std::cell::RefCell::new(initial_speakers),
+            speaker_writes: std::cell::RefCell::new(Vec::new()),
+            events: std::cell::RefCell::new(Vec::new()),
         }
     }
 }
@@ -65,10 +73,22 @@ impl FormatPolicy for FakeFormatPolicy {
     fn set_format(&self, _id: &str, bytes: &[u8]) -> Result<()> {
         let ch = usize::from(sample_layout(bytes).0);
         self.set_calls.borrow_mut().push(ch);
+        self.events.borrow_mut().push(format!("set_format:{ch}"));
         if ch > self.max_channels {
             bail!("{ch} channels rejected");
         }
         *self.current.borrow_mut() = bytes.to_vec();
+        Ok(())
+    }
+    fn speakers(&self, _id: &str) -> Result<Option<u32>> {
+        Ok(*self.speakers.borrow())
+    }
+    fn set_speakers(&self, _id: &str, mask: u32) -> Result<()> {
+        self.speaker_writes.borrow_mut().push(mask);
+        self.events
+            .borrow_mut()
+            .push(format!("set_speakers:{mask:#x}"));
+        *self.speakers.borrow_mut() = Some(mask);
         Ok(())
     }
 }

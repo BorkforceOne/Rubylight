@@ -203,15 +203,17 @@ pub(super) async fn pake_start(
     if let Err(e) = butterpollo_crypto::pairing::validate_device_name(&name) {
         return json_error(StatusCode::BAD_REQUEST, e.to_string());
     }
+    let client_fp = cert_fingerprint_der(client_der);
     let pid = pairing::pairing_id(&req.unique_id, peer);
     // Evict and strike any previously issued, unfinished SPAKE2 session for this pairing ID
-    // *before* awaiting a new approval so retrying `/pake/start` never kills the new attempt's
-    // live approval stored under the same deterministic `pid`.
+    // belonging to the same client certificate *before* awaiting a new approval so retrying
+    // `/pake/start` never kills the new attempt's live approval stored under the same
+    // deterministic `pid`, while another NAT peer with a different cert cannot abort it.
     let prior_abandoned = {
         let mut store = h.pake_sessions.lock().unwrap();
         let mut abandoned = Vec::new();
         store.sessions.retain(|_, s| {
-            let keep = s.pairing_id != pid;
+            let keep = !(s.pairing_id == pid && s.client_fp == client_fp);
             if !keep && s.approver.is_some() {
                 abandoned.push(s.pairing_id.clone());
             }
@@ -270,7 +272,6 @@ pub(super) async fn pake_start(
         (pin, approved_name, permission, approver, None)
     };
 
-    let client_fp = cert_fingerprint_der(client_der);
     let host_fp = identity_fingerprint(&h.identity);
     let mut pake = match HostSpake2Pairing::from_fingerprints(
         pid.clone(),
@@ -321,7 +322,9 @@ pub(super) async fn pake_start(
             // still trigger the 5-attempt lockout. Cleared on successful /finish.
             let (_, more) = store.record_attempt(peer);
             abandoned.extend(more);
-            store.sessions.retain(|_, s| s.pairing_id != pid);
+            store
+                .sessions
+                .retain(|_, s| !(s.pairing_id == pid && s.client_fp == client_fp));
             if store.sessions.len() >= MAX_SESSIONS {
                 (
                     abandoned,

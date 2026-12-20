@@ -277,7 +277,12 @@ export class GuestStream {
             const view = message.data;
             this.oncursor?.(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer);
           } else if (typeof Blob !== 'undefined' && message.data instanceof Blob) {
-            void message.data.arrayBuffer().then((buf) => this.oncursor?.(buf));
+            void message.data
+              .arrayBuffer()
+              .then((buf) => {
+                if (!this.over) this.oncursor?.(buf);
+              })
+              .catch(() => {});
           }
         };
       } else if (event.channel.label === 'gamepad') this.pad = event.channel;

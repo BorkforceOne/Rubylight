@@ -303,6 +303,7 @@ enum Request {
         image: u64,
         target: InputTarget,
     },
+    RefreshCapture {},
     Acquire {},
     Encode {
         image: u64,
@@ -328,6 +329,7 @@ enum Reply {
         rate_millihz: u32,
         bitrate_kbps: u32,
         full_chroma: bool,
+        capture_lead_ns: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<super::feed::video::WindowFormat>,
     },
@@ -350,6 +352,7 @@ enum Reply {
         image: u64,
         observation: TargetObservation,
     },
+    Refreshed {},
     Idle {},
     Captured {
         age_ns: u64,
@@ -419,6 +422,7 @@ pub struct AccessUnit {
 struct Remote<P> {
     exchange: Arc<Mutex<Option<Exchange<P>>>>,
     application: Option<u64>,
+    capture_lead: Duration,
 }
 
 struct Exchange<P> {
@@ -596,6 +600,10 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
         self.application
     }
 
+    fn capture_lead(&self) -> Duration {
+        self.capture_lead
+    }
+
     fn game_audio(&mut self, format: audio::Format) -> Result<Option<audio::Packet>> {
         require(self.application.is_some())?;
         exchange(&self.exchange, |worker| worker.game_audio(format))
@@ -623,6 +631,17 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
         exchange(&self.exchange, Exchange::recheck)
     }
 
+    fn refresh_capture(&mut self) -> Result<()> {
+        exchange(&self.exchange, |worker| {
+            require(worker.pending.is_none())?;
+            worker.captured = None;
+            require(matches!(
+                worker.call(Request::RefreshCapture {}, Instant::now() + WAIT)?,
+                Reply::Refreshed {}
+            ))
+        })
+    }
+
     fn acquire(&mut self) -> Result<Option<(Instant, u64)>> {
         exchange(&self.exchange, Exchange::acquire)
     }
@@ -639,6 +658,28 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
     }
 
     fn poll(&mut self) -> Result<Output<AccessUnit>> {
+        exchange(&self.exchange, Exchange::poll)
+    }
+
+    // The worker brackets the actual capture, encode and poll work with full
+    // source checks inside the same authenticated request. A separate Check
+    // RPC here would only duplicate those within-operation checks.
+    fn acquire_checked(&mut self) -> Result<Option<(Instant, u64)>> {
+        exchange(&self.exchange, Exchange::acquire)
+    }
+
+    fn encode_checked(
+        &mut self,
+        image: u64,
+        keyframe: bool,
+        bitrate_kbps: u32,
+    ) -> Result<Output<AccessUnit>> {
+        exchange(&self.exchange, |worker| {
+            worker.encode(image, keyframe, bitrate_kbps)
+        })
+    }
+
+    fn poll_checked(&mut self) -> Result<Output<AccessUnit>> {
         exchange(&self.exchange, Exchange::poll)
     }
 }
@@ -677,6 +718,7 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         rate_millihz,
         bitrate_kbps,
         full_chroma,
+        capture_lead_ns,
         window,
     } = exchange.call(Request::Describe {}, Instant::now() + WAIT)?
     else {
@@ -687,9 +729,12 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         Some(description) => format.with_window(description)?,
         None => format,
     };
+    let capture_lead = Duration::from_nanos(capture_lead_ns);
+    require(capture_lead < CAPTURE_MAX_AGE)?;
     let mut source = Remote {
         exchange: Arc::new(Mutex::new(Some(exchange))),
         application: binding.selection.application_id(),
+        capture_lead,
     };
     source.recheck()?;
     Ok(Feed::paced(surface, source, format))

@@ -326,6 +326,20 @@ impl Timer {
         }
     }
 }
+/// Sub-millisecond-safe wait on the calling thread using a high-resolution
+/// waitable timer. Workstation polling loops use this instead of
+/// `std::thread::sleep`, which rounds short waits to the coarse system timer
+/// tick whenever the process has not raised its timer resolution.
+pub fn wait(duration: Duration) {
+    thread_local! {
+        static TIMER: Option<Timer> = Timer::new().ok();
+    }
+    TIMER.with(|timer| match timer {
+        Some(timer) => timer.until(Instant::now() + duration),
+        None => std::thread::sleep(duration),
+    });
+}
+
 /// One-eighth exponential average of measured lateness. A single long stall
 /// moves the lead by at most 1/8 of the cap.
 fn paced_lead(lead: u32, late_us: u32) -> u32 {

@@ -26,6 +26,33 @@ const ADAPTER: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
     pid: 2,
 };
+/// PKEY_AudioEndpoint_PhysicalSpeakers: the speaker layout Windows' "Configure speakers"
+/// sets. The speaker test and apps that ask Windows for the speaker setup render to it, not
+/// to the mix format's channel mask.
+const PHYSICAL_SPEAKERS: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+    pid: 3,
+};
+/// PKEY_AudioEndpoint_FullRangeSpeakers: which speakers in the layout are full-range, as
+/// Windows' "Configure speakers" writes alongside `PHYSICAL_SPEAKERS`.
+const FULL_RANGE_SPEAKERS: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+    pid: 6,
+};
+/// `SPEAKER_LOW_FREQUENCY` (LFE / subwoofer), excluded from `FULL_RANGE_SPEAKERS`.
+const SPEAKER_LOW_FREQUENCY: u32 = 0x8;
+
+/// Full-range speaker mask matching `mask`: every speaker except LFE.
+pub(super) fn full_range_mask(mask: u32) -> u32 {
+    mask & !SPEAKER_LOW_FREQUENCY
+}
+
+/// The render or capture endpoint `id`. COM must be initialised on this thread.
+fn endpoint(id: &str) -> Result<IMMDevice> {
+    let wide = crate::text::to_wide(id);
+    // SAFETY: `wide` is NUL-terminated and outlives the call.
+    Ok(unsafe { enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))? })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
@@ -61,6 +88,16 @@ pub fn endpoints() -> Result<Vec<Endpoint>> {
 
 /// Active endpoints of one direction; `default` is the console default.
 pub(super) fn endpoints_for(flow: EDataFlow) -> Result<Vec<Endpoint>> {
+    endpoints_for_state(flow, DEVICE_STATE_ACTIVE)
+}
+
+/// Playback endpoints currently disabled in Windows Sound settings (`DEVICE_STATE_DISABLED`).
+pub(super) fn disabled_endpoints() -> Result<Vec<Endpoint>> {
+    endpoints_for_state(eRender, DEVICE_STATE_DISABLED)
+}
+
+/// Endpoints of one direction matching `state_mask`; `default` is the console default.
+fn endpoints_for_state(flow: EDataFlow, state_mask: DEVICE_STATE) -> Result<Vec<Endpoint>> {
     let _com = crate::os_helpers::ComGuard::new()?;
     let enumerator = enumerator()?;
     // SAFETY: COM is initialised on this thread by `_com`, every interface used is live, and each
@@ -70,7 +107,7 @@ pub(super) fn endpoints_for(flow: EDataFlow) -> Result<Vec<Endpoint>> {
             .GetDefaultAudioEndpoint(flow, eConsole)
             .ok()
             .and_then(|d| device_id(&d).ok());
-        let list = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+        let list = enumerator.EnumAudioEndpoints(flow, state_mask)?;
         let mut endpoints = Vec::new();
         for index in 0..list.GetCount()? {
             let device = list.Item(index)?;
@@ -127,7 +164,7 @@ pub(super) struct PolicyVtbl {
     ) -> HRESULT,
     unused: [usize; 6],
     pub(super) default: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
-    visibility: usize,
+    pub(super) visibility: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT,
 }
 // SAFETY: PolicyVtbl mirrors IPolicyConfig's slot layout (the offset test checks it) and Policy is
 // a transparent IUnknown, so the IID names an interface with exactly this vtable.
@@ -153,6 +190,18 @@ impl Policy {
         // NUL-terminated and outlives the call.
         unsafe {
             (self.vtable().default)(self.as_raw(), PCWSTR(id.as_ptr()), role).ok()?;
+        }
+        Ok(())
+    }
+    /// Enables (`visible = true`) or disables (`visible = false`) an audio endpoint, matching
+    /// Enable / Disable in Windows' Sound Control Panel (`IPolicyConfig::SetEndpointVisibility`).
+    pub(super) fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
+        let id = crate::text::to_wide(id);
+        // SAFETY: `self` is a live IPolicyConfig whose slot matches PolicyVtbl (verified by the
+        // offset test), and `id` is NUL-terminated and outlives the call.
+        unsafe {
+            (self.vtable().visibility)(self.as_raw(), PCWSTR(id.as_ptr()), i32::from(visible))
+                .ok()?;
         }
         Ok(())
     }
@@ -191,6 +240,45 @@ impl Policy {
                 (&empty as *const WAVEFORMATEXTENSIBLE).cast(),
             )
             .ok()?;
+        }
+        Ok(())
+    }
+    /// The endpoint's configured speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`), or
+    /// None when Windows has none stored.
+    pub(super) fn speakers(&self, id: &str) -> Result<Option<u32>> {
+        // SAFETY: COM is initialised by the caller; the PROPVARIANT GetValue returns is
+        // cleared once after it is read.
+        unsafe {
+            let store = endpoint(id)?.OpenPropertyStore(STGM_READ)?;
+            let mut value = store.GetValue(&PHYSICAL_SPEAKERS)?;
+            let mask = PropVariantToUInt32(&value).ok();
+            let _ = PropVariantClear(&mut value);
+            Ok(mask)
+        }
+    }
+    /// Sets the endpoint's speaker layout (`PKEY_AudioEndpoint_PhysicalSpeakers`) and full-range
+    /// mask (`PKEY_AudioEndpoint_FullRangeSpeakers`) to match `mask`, as "Configure speakers" does.
+    pub(super) fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
+        let ui4 = |value: u32| PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: windows::Win32::System::Variant::VT_UI4,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { ulVal: value },
+                }),
+            },
+        };
+        let physical = ui4(mask);
+        let full_range = ui4(full_range_mask(mask));
+        // SAFETY: COM is initialised by the caller; both VT_UI4 PROPVARIANTs own no memory and
+        // outlive SetValue, which copies them.
+        unsafe {
+            let store = endpoint(id)?.OpenPropertyStore(STGM_READWRITE)?;
+            store.SetValue(&PHYSICAL_SPEAKERS, &physical)?;
+            store.SetValue(&FULL_RANGE_SPEAKERS, &full_range)?;
+            store.Commit()?;
         }
         Ok(())
     }

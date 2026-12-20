@@ -18,6 +18,7 @@ use std::{
     net::{IpAddr, TcpListener},
     path::{Path, PathBuf},
     sync::LazyLock,
+    time::Instant,
 };
 
 const DISABLED: &str = "Work is off. Choose approved applications and turn on Work in Setup.";
@@ -57,8 +58,34 @@ pub(crate) struct Setup {
     revision: AtomicU64,
 }
 
+impl Setup {
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_busy_for_test(&self, busy: bool) {
+        self.busy.store(busy, Ordering::Release);
+    }
+}
+
+pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
+    if readiness(path) == RECOVER {
+        return true;
+    }
+    match RecoveryJournalV2::open(path) {
+        Ok(journal) => journal.checkpoint() > 0,
+        Err(_) => true,
+    }
+}
+
 pub fn cleanup_pending(h: &Shared) -> bool {
-    readiness(&h.directory) == RECOVER
+    cleanup_pending_at(&h.directory)
+}
+
+#[cfg(test)]
+pub(crate) fn set_cleanup_pending_for_test(path: &Path, pending: bool) {
+    report(path, if pending { RECOVER } else { DISABLED });
 }
 pub fn setup_state(h: &Shared) -> (&'static str, &'static str) {
     let message = readiness(&h.directory);
@@ -141,6 +168,11 @@ fn claim_setup(
     let guard = Checking(h.clone());
     if expected_revision.is_some_and(|expected| expected != provisioning_revision(h)) {
         return Err(STALE_SETUP);
+    }
+    if crate::updater::installing(h) {
+        return Err(
+            "Rubylight is installing an update. Wait for it to restart before changing Work settings.",
+        );
     }
     Ok(guard)
 }
@@ -269,6 +301,7 @@ fn next_revision(setup: &Setup) -> std::result::Result<u64, &'static str> {
 fn provider(
     host: Weak<Host>,
     playback: bool,
+    microphone: bool,
     initial: u64,
     apps: Approved,
     browser: Arc<dyn BrowserPeers>,
@@ -291,20 +324,24 @@ fn provider(
         host,
         worker: WorkerLink::default(),
         playback,
+        microphone,
         initial,
         apps,
         admission: Mutex::default(),
         started: AtomicBool::new(false),
         playback_route: Arc::default(),
+        microphone_route: Arc::default(),
         listening: Arc::default(),
         observed: Mutex::default(),
         counters: Mutex::default(),
         epoch: Arc::new(AtomicU64::new(1)),
-        clipboard: Mutex::default(),
         uploads: Mutex::default(),
         policy: Mutex::default(),
         browser,
         sockets: Mutex::default(),
+        browser_live: Arc::default(),
+        browser_viewers: Mutex::default(),
+        browser_drivers: Mutex::default(),
         decision: Mutex::default(),
     }
 }
@@ -322,6 +359,7 @@ fn install(
         let services = provider(
             Arc::downgrade(h),
             false,
+            false,
             0,
             Approved::new(),
             browser.clone(),
@@ -332,11 +370,6 @@ fn install(
     }
     if !policy.enabled {
         return Err(DISABLED);
-    }
-    if policy.microphone {
-        return Err(
-            "Turn off microphone in Setup. This Windows provider has no verified isolated microphone route.",
-        );
     }
     let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
     if policy.applications.is_empty()
@@ -369,7 +402,14 @@ fn install(
         images.push(ApprovedApplication::new(app.id, image, &video, &config).map_err(|_| CONFIG)?);
         apps.insert(app.id, Default::default());
     }
-    let mut services = provider(Arc::downgrade(h), policy.playback, initial, apps, browser);
+    let mut services = provider(
+        Arc::downgrade(h),
+        policy.playback,
+        policy.microphone,
+        initial,
+        apps,
+        browser,
+    );
     services.worker = services.worker.with_video(
         butterpollo_media_policy::workstation::app_video::AppVideo::project(&video, &config)
             .map_err(|_| CONFIG)?,
@@ -389,6 +429,7 @@ fn install(
         images.clone(),
         services.worker.clone(),
         policy.playback,
+        policy.microphone,
     )
     .map_err(|_| CONFIG)?;
     if !live(h) {
@@ -418,26 +459,59 @@ fn measurement_result<T>(
     restored: bool,
 ) -> std::result::Result<T, &'static str> {
     if !restored {
-        if proof.is_err() {
-            tracing::warn!(reason = MEASURE, "Work startup failed before recovery");
-        }
+        let stage = if proof.is_err() {
+            "measurement_and_restore_err"
+        } else if !closed {
+            "close_and_restore_err"
+        } else {
+            "restore_err"
+        };
+        tracing::warn!(stage, reason = RECOVER, "Work startup recovery incomplete");
         return Err(RECOVER);
     }
-    let proof = proof.map_err(|_| MEASURE)?;
-    closed.then_some(proof).ok_or(RECOVER)
+    let proof = proof.map_err(|_| {
+        tracing::warn!(
+            stage = "measurement_err",
+            reason = MEASURE,
+            "Work startup measurement failed"
+        );
+        MEASURE
+    })?;
+    if !closed {
+        tracing::warn!(
+            stage = "close_err",
+            reason = RECOVER,
+            "Work startup close unconfirmed"
+        );
+        return Err(RECOVER);
+    }
+    Ok(proof)
 }
 
 fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<IsolationEvidence> {
+    let started = Instant::now();
+    let step = |stage: &'static str| {
+        tracing::warn!(
+            stage,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "Work startup measurement step failed"
+        );
+        Unavailable
+    };
     let link = &services.worker;
-    let pair = d.connect(1)?;
-    let pin = d.pinned_worker(1)?.ok_or(Unavailable)?;
+    let pair = d.connect(1).map_err(|_| step("connect_err"))?;
+    let pin = d
+        .pinned_worker(1)
+        .map_err(|_| step("pin_err"))?
+        .ok_or_else(|| step("pin_missing"))?;
     let session = ProviderSession {
         generation: 1,
         identity: pin.target.clone(),
     };
-    let first = link.observe(&session).map_err(|_| Unavailable)?;
-    require(first.session == pin && d.recheck(1)? == pair)?;
-    let verified = first.verify().map_err(|_| Unavailable)?;
+    let first = link.observe(&session).map_err(|_| step("observe1_err"))?;
+    require(first.session == pin && d.recheck(1).map_err(|_| step("recheck1_err"))? == pair)
+        .map_err(|_| step("session_mismatch1"))?;
+    let verified = first.verify().map_err(|_| step("verify_err"))?;
     let probe = link
         .call(
             &session,
@@ -447,13 +521,20 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
             },
             &|| services.active(),
         )
-        .map_err(|_| Unavailable)?;
-    services
-        .desktop_verified
-        .store(matches!(probe,Answer::Frame(n) if n!=0), Ordering::Release);
-    let next = link.observe(&session).map_err(|_| Unavailable)?;
-    verified.revalidate(&next).map_err(|_| Unavailable)?;
-    require(d.recheck(1)? == pair && d.pinned_worker(1)?.as_ref() == Some(&pin))?;
+        .map_err(|_| step("desktop_probe_err"))?;
+    services.desktop_verified.store(
+        matches!(probe, Answer::Frame(n) if n != 0),
+        Ordering::Release,
+    );
+    let next = link.observe(&session).map_err(|_| step("observe2_err"))?;
+    verified
+        .revalidate(&next)
+        .map_err(|_| step("revalidate_err"))?;
+    require(
+        d.recheck(1).map_err(|_| step("recheck2_err"))? == pair
+            && d.pinned_worker(1).map_err(|_| step("pin2_err"))?.as_ref() == Some(&pin),
+    )
+    .map_err(|_| step("session_mismatch2"))?;
     Ok(next)
 }
 #[cfg(test)]
@@ -537,7 +618,7 @@ mod tests {
     #[test]
     fn windows_services_require_a_live_supervisor_and_keep_unowned_recovery_pending() {
         let peers = Arc::new(Closed::default());
-        let provider = provider(Weak::new(), false, 1, Approved::new(), peers.clone());
+        let provider = provider(Weak::new(), false, false, 1, Approved::new(), peers.clone());
         let session = ProviderSession {
             generation: 1,
             identity: butterpollo_session::workstation::SessionIdentity {
@@ -599,5 +680,49 @@ mod tests {
         p["applications"].as_array_mut().unwrap().push(duplicate);
         assert!(!parses(&p));
         assert!(WorkstationProvisioning::parse_json(&[0; setup::MAX_POLICY_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn cleanup_pending_detects_persisted_recovery_journal_even_when_disabled_and_unregistered() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        assert_eq!(readiness(&host.directory), DISABLED);
+        assert!(host.work_runtime.get().is_none());
+
+        // Absent journal: returns false and must NOT create a journal file on disk.
+        let journal_path = host.directory.join("workstation-recovery-v2.json");
+        assert!(!journal_path.exists());
+        assert!(!cleanup_pending_at(&host.directory));
+        assert!(!host.workstation_busy());
+        assert!(!journal_path.exists());
+
+        // Persisted non-empty journal: both cleanup_pending_at and Host::workstation_busy()
+        // return true even when readiness == DISABLED and no WorkstationRuntime is registered.
+        let mut journal = RecoveryJournalV2::open(&host.directory).unwrap();
+        journal.prepare(1, vec![desktop(1)]).unwrap();
+        assert!(journal_path.exists());
+        assert_eq!(readiness(&host.directory), DISABLED);
+        assert!(cleanup_pending_at(&host.directory));
+        assert!(host.workstation_busy());
+
+        // Once unwound/empty, both return false again.
+        struct NoopRecovery;
+        impl crate::workstation::recovery::Recovery for NoopRecovery {
+            fn restore_if_owned(
+                &self,
+                _: &crate::workstation::recovery::Mutation,
+            ) -> anyhow::Result<crate::workstation::recovery::Outcome> {
+                Ok(crate::workstation::recovery::Outcome::Restored)
+            }
+        }
+        journal.unwind(0, &NoopRecovery).unwrap();
+        assert_eq!(journal.checkpoint(), 0);
+        assert!(!cleanup_pending_at(&host.directory));
+        assert!(!host.workstation_busy());
+
+        // Unparseable/corrupt journal on disk: fail closed (true).
+        std::fs::write(&journal_path, b"{not-valid-json").unwrap();
+        assert!(cleanup_pending_at(&host.directory));
+        assert!(host.workstation_busy());
     }
 }

@@ -57,6 +57,69 @@ const CATEGORIES: [(&str, &[PROPERTYKEY]); 6] = [
     ("unknown", &[]),
 ];
 
+// A driver may publish PKEY_VolumeAPO_DefaultVol when *any* child app
+// starts an audio stream. It is not a change to the endpoint's routing.
+// Only accept this exact key after the pin's separate live volume watcher
+// is registered. All other property and device notifications stay terminal.
+#[derive(Clone, Default)]
+pub(super) struct PlaybackProperties(Arc<OnceLock<String>>);
+
+impl PlaybackProperties {
+    pub(super) fn bind(&self, id: &str) -> Result<()> {
+        ensure!(
+            !id.is_empty() && self.0.set(id.to_owned()).is_ok(),
+            PinRefusal::Watch
+        );
+        Ok(())
+    }
+
+    pub(super) fn listener(self, retire: super::Wake) -> super::PropertyWake {
+        super::PropertyWake::observe(move |id, key| {
+            // SAFETY: IMMNotificationClient borrows the ID for this callback.
+            if !unsafe { self.volume_default(id, key) } {
+                retire();
+            }
+        })
+    }
+
+    unsafe fn volume_default(&self, id: PCWSTR, key: &PROPERTYKEY) -> bool {
+        *key == VOLUME_APO_DEFAULT
+            && !id.is_null()
+            && self.0.get().is_some_and(|pinned| {
+                // SAFETY: non-null, live notification string supplied by the caller.
+                matches!(unsafe { endpoint_scope(pinned, id) }, Scope::Pinned)
+            })
+    }
+}
+
+/// SAFETY: id is a non-null Windows callback's live NUL-terminated ID.
+unsafe fn endpoint_scope(pinned: &str, id: PCWSTR) -> Scope {
+    // Never scan an unbounded OS string. Normal Core Audio IDs are
+    // short ASCII strings. Leave unusual IDs unattributed.
+    let mut matches = true;
+    for i in 0..128 {
+        // SAFETY: id is live until this callback returns. Stop at NUL.
+        let unit = unsafe { *id.as_ptr().add(i) };
+        if unit == 0 {
+            return if i == 0 {
+                Scope::Unknown
+            } else if matches && i == pinned.len() {
+                Scope::Pinned
+            } else {
+                Scope::Other
+            };
+        }
+        if !(0x21..=0x7e).contains(&unit) {
+            return Scope::Unknown;
+        }
+        matches &= pinned
+            .as_bytes()
+            .get(i)
+            .is_some_and(|b| b.eq_ignore_ascii_case(&(unit as u8)));
+    }
+    Scope::Unknown
+}
+
 #[derive(Clone, Copy)]
 enum Scope {
     Pinned,
@@ -245,30 +308,8 @@ impl Evidence {
         let Some((pinned, _)) = self.pinned.get().filter(|_| !id.is_null()) else {
             return Scope::Unknown;
         };
-        // Never scan an unbounded OS string. Normal Core Audio IDs are
-        // short ASCII strings. Leave unusual IDs unattributed.
-        let mut matches = true;
-        for i in 0..128 {
-            // SAFETY: id is live until this callback returns. Stop at NUL.
-            let unit = unsafe { *id.as_ptr().add(i) };
-            if unit == 0 {
-                return if i == 0 {
-                    Scope::Unknown
-                } else if matches && i == pinned.len() {
-                    Scope::Pinned
-                } else {
-                    Scope::Other
-                };
-            }
-            if !(0x21..=0x7e).contains(&unit) {
-                return Scope::Unknown;
-            }
-            matches &= pinned
-                .as_bytes()
-                .get(i)
-                .is_some_and(|b| b.eq_ignore_ascii_case(&(unit as u8)));
-        }
-        Scope::Unknown
+        // SAFETY: the string is borrowed only for this notification.
+        unsafe { endpoint_scope(pinned, id) }
     }
 
     pub(super) fn report(&self, version: &AtomicU64) -> PropertyChanges {
@@ -371,6 +412,35 @@ mod tests {
         assert_eq!(span.first_ms, 0);
         assert_eq!(span.last_ms, prior.last_ms);
         assert!(span.last_ms <= span.observed_ms);
+    }
+
+    #[test]
+    fn only_the_bound_output_default_volume_property_uses_the_control_watch() {
+        let active = PlaybackProperties::default();
+        let id = w!("render");
+        // SAFETY: the two strings are static. A null ID must be rejected.
+        unsafe {
+            assert!(!active.volume_default(id, &VOLUME_APO_DEFAULT));
+            active.bind("RENDER").unwrap();
+            assert!(active.volume_default(id, &VOLUME_APO_DEFAULT));
+            assert!(!active.volume_default(PCWSTR::null(), &VOLUME_APO_DEFAULT));
+            assert!(!active.volume_default(w!("other"), &VOLUME_APO_DEFAULT));
+            for key in [
+                FRIENDLY,
+                CONTAINER,
+                ADAPTER,
+                PKEY_AudioEngine_DeviceFormat,
+                PKEY_AudioEndpoint_GUID,
+                PROPERTYKEY::default(),
+                PROPERTYKEY {
+                    pid: 1,
+                    ..VOLUME_APO_DEFAULT
+                },
+            ] {
+                assert!(!active.volume_default(id, &key));
+            }
+        }
+        assert!(active.bind("other").is_err());
     }
 
     #[test]

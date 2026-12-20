@@ -411,20 +411,46 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
             }
         }
     }
-    // A device's two screens come back as the user left them.
-    let kept = if leaving.is_none() && remembered::kept_for(&targets, &state.devices, &physical) {
+    // A device's two screens come back as the user left them, except when any
+    // owner is isolated: remembered layouts enforce adjacency and would undo
+    // the dead-zone separation gap.
+    let isolated_targets: Vec<_> = if arrangement == Arrangement::Isolated {
+        targets.clone()
+    } else {
+        targets
+            .iter()
+            .filter(|t| state.isolated_owners.contains(*t))
+            .cloned()
+            .collect()
+    };
+    let kept = if should_apply_remembered(state, arrangement, &targets, leaving, &physical) {
         remembered::apply(&desired, &targets, arrangement.makes_stream_main())
     } else {
         None
     };
     let (laid, mutated) = match kept {
-        Some(kept) => lay_out(state, kept, &current.nodes).or_else(|error| {
-            // Never the reason a stream fails: the next stream lays them out as usual too.
-            tracing::warn!(error = %format!("{error:#}"), displays = ?targets, "Windows refused the kept arrangement of a device's two screens; forgetting it and laying them out as usual");
-            remembered::forget(&targets);
-            lay_out(state, desired, &current.nodes)
-        })?,
-        None => lay_out(state, desired, &current.nodes)?,
+        Some(kept) => {
+            if !isolated_targets.is_empty() && !isolated_owners_separated(&kept, &isolated_targets)
+            {
+                tracing::warn!(displays = ?targets, "refusing kept arrangement that violates isolated display separation");
+                lay_out(state, desired, &current.nodes)?
+            } else {
+                lay_out(state, kept, &current.nodes).or_else(|error| {
+                    // Never the reason a stream fails: the next stream lays them out as usual too.
+                    tracing::warn!(error = %format!("{error:#}"), displays = ?targets, "Windows refused the kept arrangement of a device's two screens; forgetting it and laying them out as usual");
+                    remembered::forget(&targets);
+                    lay_out(state, desired, &current.nodes)
+                })?
+            }
+        }
+        None => {
+            if !isolated_targets.is_empty()
+                && !isolated_owners_separated(&desired, &isolated_targets)
+            {
+                anyhow::bail!("isolated display layout lost separation gap");
+            }
+            lay_out(state, desired, &current.nodes)?
+        }
     };
     settle_layout(
         state,
@@ -500,6 +526,57 @@ fn arriving_displays(state: &State, current: &[Node], physical: &[String]) -> Ve
         .map(|n| n.device_id.clone())
         .collect()
 }
+/// Whether a remembered dual-display layout may be restored for `targets`.
+/// Isolated owners are excluded because `remembered::apply` enforces adjacency,
+/// which would undo [`Arrangement::ISOLATED_GAP_PX`].
+fn should_apply_remembered(
+    state: &State,
+    arrangement: Arrangement,
+    targets: &[String],
+    leaving: Option<&str>,
+    physical: &[String],
+) -> bool {
+    let has_isolated = arrangement == Arrangement::Isolated
+        || targets.iter().any(|t| state.isolated_owners.contains(t));
+    leaving.is_none() && !has_isolated && remembered::kept_for(targets, &state.devices, physical)
+}
+
+/// Validates that every active isolated owner stays separated (not overlapping
+/// or adjacent) from every other active non-isolated display by at least
+/// [`Arrangement::ISOLATED_GAP_PX`].
+fn isolated_owners_separated(nodes: &[Node], isolated_targets: &[String]) -> bool {
+    let gap = i64::from(Arrangement::ISOLATED_GAP_PX);
+    let extent = |n: &Node| {
+        let (x, y) = (
+            i64::from(n.desired_position.x),
+            i64::from(n.desired_position.y),
+        );
+        (
+            x,
+            y,
+            x + i64::from(n.mode.width),
+            y + i64::from(n.mode.height),
+        )
+    };
+    nodes
+        .iter()
+        .filter(|n| n.active && isolated_targets.iter().any(|id| id == &n.device_id))
+        .all(|iso| {
+            let a = extent(iso);
+            nodes
+                .iter()
+                .filter(|other| {
+                    other.active && !isolated_targets.iter().any(|id| id == &other.device_id)
+                })
+                .all(|other| {
+                    let b = extent(other);
+                    let dx = (b.0 - a.2).max(a.0 - b.2);
+                    let dy = (b.1 - a.3).max(a.1 - b.3);
+                    dx >= gap || dy >= gap
+                })
+        })
+}
+
 /// Place every isolated owner in the non-adjacent dead-zone (`>= 64000`),
 /// separated by [`Arrangement::ISOLATED_GAP_PX`] from every other active
 /// display so Spectator/MCP monitors never touch or bleed across physical or
@@ -796,3 +873,76 @@ fn display_left(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod remembered_isolation_tests {
+    use super::*;
+    use butterpollo_media_policy::topology::{Kind, Mode, Position};
+
+    fn test_node(id: &str, x: i32, y: i32) -> Node {
+        Node {
+            id: id.into(),
+            label: id.into(),
+            kind: Kind::Client,
+            active: true,
+            primary: false,
+            desired_position: Position { x, y },
+            mode: Mode {
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60.0,
+            },
+            device_id: id.into(),
+        }
+    }
+
+    #[test]
+    fn isolated_owners_bypass_remembered_layout_restoration() {
+        let targets = vec!["virt-a".to_owned(), "virt-b".to_owned()];
+        let mut state = State::default();
+        state.devices.insert("virt-a".into(), "device-1".into());
+        state.devices.insert("virt-b".into(), "device-1".into());
+
+        assert!(should_apply_remembered(
+            &state,
+            Arrangement::Extended,
+            &targets,
+            None,
+            &[],
+        ));
+        assert!(!should_apply_remembered(
+            &state,
+            Arrangement::Isolated,
+            &targets,
+            None,
+            &[],
+        ));
+
+        state.isolated_owners.insert("virt-b".into());
+        assert!(!should_apply_remembered(
+            &state,
+            Arrangement::Extended,
+            &targets,
+            None,
+            &[],
+        ));
+    }
+
+    #[test]
+    fn isolated_owners_separated_rejects_adjacent_and_accepts_dead_zone() {
+        let physical = test_node("phys-1", 0, 0);
+        let isolated = vec!["virt-iso".to_owned()];
+
+        let adjacent = vec![physical.clone(), test_node("virt-iso", 1920, 0)];
+        assert!(!isolated_owners_separated(&adjacent, &isolated));
+
+        let gap_minus_one = vec![
+            physical.clone(),
+            test_node("virt-iso", 1920 + Arrangement::ISOLATED_GAP_PX - 1, 0),
+        ];
+        assert!(!isolated_owners_separated(&gap_minus_one, &isolated));
+
+        let separated = vec![physical, test_node("virt-iso", 64_000, 64_000)];
+        assert!(isolated_owners_separated(&separated, &isolated));
+    }
+}

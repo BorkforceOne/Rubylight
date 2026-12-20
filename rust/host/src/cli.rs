@@ -115,8 +115,14 @@ pub struct Args {
     /// Enable the local MCP bridge (disabled by default).
     #[arg(long)]
     pub enable_mcp_bridge: bool,
-    /// Override the local MCP bridge IPC socket or pipe path.
-    #[arg(long, value_name = "PATH")]
+    /// Allow MCP computer-use control actions without requiring `mcp_computer_use_enabled = true`.
+    #[arg(long)]
+    pub mcp_allow_control: bool,
+    /// Enable the MCP developer diagnostics profile (`dev_*` operations; off by default).
+    #[arg(long)]
+    pub mcp_allow_dev: bool,
+    /// Override the local MCP bridge IPC socket or Windows named-pipe path.
+    #[arg(long, alias = "mcp-pipe", value_name = "PATH")]
     pub mcp_socket: Option<PathBuf>,
 }
 

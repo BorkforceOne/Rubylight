@@ -23,6 +23,17 @@ pub struct Link {
     stream: [u8; 16],
 }
 
+/// A storage adapter may keep the destination of a paused transfer only
+/// while the coordinator still owns this binding. This is a cleanup signal.
+/// It cannot authorize a resume or keep the transfer alive.
+pub struct FileLifetime(std::sync::Weak<()>);
+
+impl FileLifetime {
+    pub fn retained(&self) -> bool {
+        self.0.strong_count() != 0
+    }
+}
+
 pub struct Offer {
     pub link: clipboard::Link,
     pub offer: clipboard::OfferId,
@@ -127,12 +138,33 @@ pub enum Target {
 pub enum Reply {
     Acknowledged,
     Ack(Vec<u8>),
-    /// The caller can publish the private uploaded handle in approved
-    /// storage. Download publication occurs at the receiving client.
+    /// The private handle has passed verification. The host still has to
+    /// publish it at the authorized destination before sending success.
     Committed {
-        confirmation: Vec<u8>,
+        confirmation: Box<Confirmation>,
         file: Option<std::fs::File>,
     },
+}
+
+/// Consume the last channel key exactly once, after local publication.
+/// Preparing both outcomes in advance would reuse the same AEAD nonce.
+pub struct Confirmation {
+    channel: Channel,
+    sha256: [u8; 32],
+}
+
+impl Confirmation {
+    pub fn committed(mut self) -> Result<Vec<u8>, Error> {
+        self.channel.seal(&Record::Commit {
+            sha256: self.sha256,
+        })
+    }
+
+    pub fn publication_failed(mut self) -> Result<Vec<u8>, Error> {
+        self.channel.seal(&Record::PublicationFailed {
+            sha256: self.sha256,
+        })
+    }
 }
 
 enum Object {
@@ -148,7 +180,23 @@ struct Uncertain {
     digest: Sha256Digest,
 }
 
+// A clipboard offer adds a second directional permission to the ordinary
+// file grant. Keep its history even when the clipboard channel is detached.
+#[derive(Clone, Copy)]
+enum Origin {
+    Clipboard(ActionContinuity),
+    Share(ShareApproval),
+}
+
+fn clipboard_action(direction: Direction) -> ActionKind {
+    match direction {
+        Direction::Download => ActionKind::ClipboardRead,
+        Direction::Upload => ActionKind::ClipboardWrite,
+    }
+}
+
 struct Job {
+    lifetime: std::sync::Arc<()>,
     engine: TransferEngine,
     handle: TransferHandle,
     object: Object,
@@ -160,7 +208,7 @@ struct Job {
     challenge: [u8; 16],
     channel: Option<Channel>,
     paired: bool,
-    share_approval: Option<ShareApproval>,
+    origin: Origin,
     // At most one chunk may be in flight. Its digest suffices to verify
     // a retransmission without keeping plaintext between requests.
     last: Option<Uncertain>,
@@ -184,6 +232,7 @@ impl Routes {
             if !matches!(ws.phase(), Phase::Active | Phase::Detached)
                 || history.device.as_ref() != Some(&job.owner.device)
                 || continuity != Some(job.continuity)
+                || !job.origin_current(ws)
             {
                 return false;
             }
@@ -198,10 +247,11 @@ impl Routes {
         &mut self,
         share_policy: Option<&(u64, crate::workstation::setup::WorkstationProvisioning)>,
     ) {
-        self.0.retain(|_, job| {
-            job.share_approval.is_none_or(|approval| {
+        self.0.retain(|_, job| match job.origin {
+            Origin::Clipboard(_) => true,
+            Origin::Share(approval) => {
                 share_policy.is_some_and(|(rev, prov)| approval.validate(prov, *rev).is_ok())
-            })
+            }
         });
     }
 
@@ -280,7 +330,7 @@ fn paired(
     file: File,
     resume: bool,
 ) -> Result<Prepared<work_bind::Response>, work_bind::Error> {
-    let stream = stream_id()?;
+    let stream = binding.file_stream_id()?;
     let (request, channel, reply) = binding.file(stream, file, resume)?;
     Ok(Prepared {
         stream,
@@ -295,7 +345,7 @@ fn paired_direct(
     file: File,
     policy_revision: u64,
 ) -> Result<Prepared<work_bind::Response>, work_bind::Error> {
-    let stream = stream_id()?;
+    let stream = binding.file_stream_id()?;
     let (request, channel, reply) = binding.direct_file(stream, file, policy_revision)?;
     Ok(Prepared {
         stream,
@@ -623,9 +673,16 @@ impl<P: WorkstationProvider> Coordinator<P> {
             }
         };
         let auth = authorize_fresh(self, owner, spec.direction.action_kind()).map_err(failure)?;
-        if let Some(approval) = share_approval {
+        let origin = if let Some(approval) = share_approval {
             self.verify_share_approval(approval)?;
-        }
+            Origin::Share(approval)
+        } else {
+            let ws = self.workstation().ok_or(Error::Denied)?;
+            Origin::Clipboard(
+                ws.action_continuity(owner, clipboard_action(file.direction))
+                    .map_err(|_| Error::Denied)?,
+            )
+        };
         let link = Link {
             id: handle.id,
             stream,
@@ -633,6 +690,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.files.0.insert(
             handle.id,
             Job {
+                lifetime: Default::default(),
                 engine,
                 handle,
                 object,
@@ -644,7 +702,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 challenge: request.challenge,
                 channel: Some(channel),
                 paired: via_tls,
-                share_approval,
+                origin,
                 last: None,
                 retry: false,
             },
@@ -708,6 +766,11 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.files.0.len()
     }
 
+    pub fn file_lifetime(&self, link: Link) -> Option<FileLifetime> {
+        let job = self.files.0.get(&link.id).filter(|job| job.link == link)?;
+        Some(FileLifetime(std::sync::Arc::downgrade(&job.lifetime)))
+    }
+
     /// Direction of an active or paused transfer handle, exposed only when
     /// `owner` is the currently live, authorized controller with intact
     /// directional continuity (and intact share approval for direct transfers).
@@ -724,18 +787,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         {
             return None;
         }
-        if ws
-            .action_continuity(owner, job.spec.direction.action_kind())
-            .ok()
-            != Some(job.continuity)
-        {
-            return None;
-        }
-        if let Some(approval) = job.share_approval
-            && self.verify_share_approval(approval).is_err()
-        {
-            return None;
-        }
+        job.verify_grants(self, owner).ok()?;
         Some(job.file.direction)
     }
 
@@ -760,13 +812,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
                     && job.owner.device == owner.device
                     && job.owner.presentation == owner.presentation
                     && job.owner.id != owner.id
-                    && ws
-                        .action_continuity(owner, job.spec.direction.action_kind())
-                        .ok()
-                        == Some(job.continuity)
-                    && job
-                        .share_approval
-                        .is_none_or(|approval| self.verify_share_approval(approval).is_ok())
+                    && job.verify_grants(self, owner).is_ok()
             })
             .map(|job| job.link)
             .collect()
@@ -778,16 +824,37 @@ impl<P: WorkstationProvider> Coordinator<P> {
         let job = self.files.0.get(&link.id).ok_or(Error::Stale)?;
         if job.link != link
             || job.owner.device != owner.device
+            || job.owner.presentation != owner.presentation
             || (job.channel.is_some() && job.owner != *owner)
         {
             return Err(Error::Stale);
         }
-        self.workstation()
-            .ok_or(Error::Denied)?
-            .action_continuity(owner, job.spec.direction.action_kind())
-            .map_err(|_| Error::Denied)?;
+        job.verify_grants(self, owner)?;
         self.files.0.remove(&link.id);
         Ok(())
+    }
+
+    /// Called only after the Work transport authenticates a cancellation.
+    /// A replay for a retired stream is harmless, including after a resume.
+    pub fn cancel_file_tls(
+        &mut self,
+        owner: &Attachment,
+        connection: std::sync::Weak<()>,
+        stream: [u8; 16],
+    ) -> Result<Option<Link>, Error> {
+        self.pin_controller(owner, connection)?;
+        self.recheck_isolation().map_err(|_| Error::Denied)?;
+        let Some(link) = self
+            .files
+            .0
+            .values()
+            .find(|job| job.paired && job.link.stream == stream)
+            .map(|job| job.link)
+        else {
+            return Ok(None);
+        };
+        self.cancel_file(owner, link)?;
+        Ok(Some(link))
     }
 
     pub fn resume_file(
@@ -810,10 +877,38 @@ impl<P: WorkstationProvider> Coordinator<P> {
         record: &[u8],
         send: impl FnOnce(&work_bind::Response) -> bool,
     ) -> Result<Link, Error> {
+        self.resume_selected_file_tls(owner, &[prior], tls, record, send)
+            .map(|(_, current)| current)
+    }
+
+    /// Select exactly one retained storage pin using the authenticated file
+    /// claim. Accepting a new transfer after reconnect must never replace a
+    /// different paused transfer or select a job just by its direction.
+    pub fn resume_selected_file_tls(
+        &mut self,
+        owner: &Attachment,
+        retained: &[Link],
+        tls: &mut work_bind::Server,
+        record: &[u8],
+        send: impl FnOnce(&work_bind::Response) -> bool,
+    ) -> Result<(Link, Link), Error> {
         let binding = self.file_binding(owner, tls, record, true)?;
+        let mut candidates = self.files.0.values().filter(|job| {
+            job.paired
+                && job.channel.is_none()
+                && job.owner.device == owner.device
+                && job.owner.presentation == owner.presentation
+                && retained.contains(&job.link)
+                && binding.matches_resume_file(job.file)
+        });
+        let prior = candidates.next().ok_or(Error::Stale)?.link;
+        if candidates.next().is_some() {
+            return Err(Error::Conflict);
+        }
         let (link, reply) =
             self.resume_file_with(owner, prior, true, |file| paired(binding, file, true))?;
         self.send_file_reply(link, reply, send)
+            .map(|link| (prior, link))
     }
 
     fn resume_file_with<T>(
@@ -846,16 +941,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         if retry && job.last.as_ref().map(|chunk| chunk.offset) != Some(request.offset) {
             return Err(Error::Conflict);
         }
-        if self.workstation().and_then(|ws| {
-            ws.action_continuity(owner, job.spec.direction.action_kind())
-                .ok()
-        }) != Some(job.continuity)
-        {
-            return Err(Error::Denied);
-        }
-        if let Some(approval) = job.share_approval {
-            self.verify_share_approval(approval)?;
-        }
+        job.verify_grants(self, owner)?;
         let mut job = self.files.0.remove(&prior.id).ok_or(Error::Stale)?;
         let req = ResumeRequest {
             id: prior.id,
@@ -878,6 +964,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         };
         job.channel = Some(channel);
         job.link = link;
+        job.lifetime = Default::default();
         job.challenge = request.challenge;
         job.retry = retry;
         if !retry {
@@ -948,16 +1035,50 @@ impl<P: WorkstationProvider> Coordinator<P> {
 }
 
 impl Job {
+    fn origin_current(&self, ws: &Workstation) -> bool {
+        let Origin::Clipboard(expected) = self.origin else {
+            return true;
+        };
+        let Some(grant) = ws.permissions(&self.owner.device) else {
+            return false;
+        };
+        match self.file.direction {
+            Direction::Download => {
+                grant.clipboard_read && ws.transfers.clipboard_read == Some(expected)
+            }
+            Direction::Upload => {
+                grant.clipboard_write && ws.transfers.clipboard_write == Some(expected)
+            }
+        }
+    }
+
+    fn verify_grants<P: WorkstationProvider>(
+        &self,
+        host: &Coordinator<P>,
+        owner: &Attachment,
+    ) -> Result<(), Error> {
+        let ws = host.workstation().ok_or(Error::Denied)?;
+        if ws
+            .action_continuity(owner, self.spec.direction.action_kind())
+            .ok()
+            != Some(self.continuity)
+            || !self.origin_current(ws)
+        {
+            return Err(Error::Denied);
+        }
+        if let Origin::Share(approval) = self.origin {
+            host.verify_share_approval(approval)?;
+        }
+        Ok(())
+    }
+
     fn verify<P: WorkstationProvider>(&self, host: &mut Coordinator<P>) -> Result<(), Error> {
         let auth = authorize_fresh(host, &self.owner, self.spec.direction.action_kind())
             .map_err(failure)?;
         if auth.continuity != self.continuity {
             return Err(Error::Denied);
         }
-        if let Some(approval) = self.share_approval {
-            host.verify_share_approval(approval)?;
-        }
-        Ok(())
+        self.verify_grants(host, &self.owner)
     }
 
     fn channel(&mut self) -> Result<&mut Channel, Error> {
@@ -1110,7 +1231,10 @@ impl Job {
         // Full reads, sync and file metadata inspection may have blocked.
         // Own the handle privately until the last route check succeeds.
         self.verify(host)?;
-        let confirmation = self.channel()?.seal(&Record::Commit { sha256 })?;
+        let confirmation = Box::new(Confirmation {
+            channel: self.channel.take().ok_or(Error::Stale)?,
+            sha256,
+        });
         Ok(Reply::Committed { confirmation, file })
     }
 }

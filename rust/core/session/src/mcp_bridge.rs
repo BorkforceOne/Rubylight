@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rubylight_native_api::mcp_ipc::{
-    AgentControlAction, AgentGuard, AgentGuardConfig, AgentHudSnapshot, AgentState, CaptureCrop,
-    CaptureFormat, DevConfigAction, DevFaultKind, DevLogEntry, DisplayGeometry, FrameCaptureResult,
-    HeldRelease, IPC_PROTOCOL_VERSION, MAX_AUDIT_ENTRIES, MAX_IPC_REQUEST_BYTES,
-    MAX_IPC_RESPONSE_BYTES, McpErrorCode, McpIpcError, McpIpcRequest, McpIpcResponse, McpOp,
-    McpProfile, McpResult, McpTarget, MouseActionKind, MouseActionReq, MouseButton,
-    SessionStatusResult, TelemetrySnapshot, WatchdogReport, redact_clipboard_summary,
+    AgentControlAction, AgentGuard, AgentGuardConfig, AgentHudSnapshot, AgentState, BridgeInfo,
+    CaptureCrop, CaptureFormat, DevConfigAction, DevFaultKind, DevLogEntry, DisplayGeometry,
+    FrameCaptureResult, HeldRelease, IPC_PROTOCOL_VERSION, MAX_AUDIT_ENTRIES,
+    MAX_IPC_REQUEST_BYTES, MAX_IPC_RESPONSE_BYTES, McpErrorCode, McpIpcError, McpIpcRequest,
+    McpIpcResponse, McpOp, McpProfile, McpResult, McpTarget, MouseActionKind, MouseActionReq,
+    MouseButton, SessionStatusResult, TelemetrySnapshot, WatchdogReport, redact_clipboard_summary,
 };
 
 /// Current wall-clock time in milliseconds since the Unix epoch.
@@ -26,10 +26,51 @@ pub fn unix_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Metadata describing an active isolated spectator virtual display lease.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpectatorDisplayLeaseInfo {
+    pub display_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub dpi_scale_pct: u32,
+    pub isolated: bool,
+}
+
 /// Platform-agnostic host operations exposed behind [`HostMcpDispatcher`].
 pub trait HostMcpBackend: Send + Sync {
     /// Returns `(streaming, mode, active_app, geometry)`.
     fn session_status(&self) -> (bool, String, Option<String>, DisplayGeometry);
+
+    /// Optional bridge identity and capability metadata surfaced on
+    /// `session_status` JSON responses as additive `bridge_info`.
+    fn bridge_info(&self) -> Option<BridgeInfo> {
+        None
+    }
+
+    /// Requests an isolated spectator virtual display lease from the host.
+    ///
+    /// Backends without an available virtual display driver must return an
+    /// explicit [`McpIpcError`] rather than pretending isolation is active.
+    fn request_spectator_display(&self) -> Result<SpectatorDisplayLeaseInfo, McpIpcError> {
+        Err(McpIpcError::new(
+            McpErrorCode::Unsupported,
+            "spectator virtual display is not supported on this backend",
+        ))
+    }
+
+    /// Releases a previously acquired spectator virtual display lease.
+    fn release_spectator_display(&self, _display_id: &str) {}
+
+    /// Reports live verification status for any active spectator virtual display lease.
+    ///
+    /// Backends with dynamic topology recovery must override this so a failed
+    /// recovery immediately invalidates `spectator_isolated` in `SessionStatus`
+    /// until re-verified. Returns `None` by default, deferring to the acquired
+    /// lease's `isolated` flag and the `geometry.spectator_isolated` reported by
+    /// [`Self::session_status`].
+    fn spectator_isolation_verified(&self) -> Option<bool> {
+        None
+    }
 
     /// Captures the active frame as packed RGBA8 bytes: `(width, height, rgba, seq)`.
     fn capture_frame_rgba(&self) -> Result<(u32, u32, Vec<u8>, u64), McpIpcError>;
@@ -95,6 +136,7 @@ pub trait HostMcpBackend: Send + Sync {
 /// handling, human-input preemption, or HUD snapshot polling.
 pub struct HostMcpDispatcher {
     guard: Mutex<AgentGuard>,
+    spectator_lease: Mutex<Option<SpectatorDisplayLeaseInfo>>,
     backend: Arc<dyn HostMcpBackend>,
     allow_dev: bool,
 }
@@ -108,6 +150,7 @@ impl HostMcpDispatcher {
     ) -> Self {
         Self {
             guard: Mutex::new(AgentGuard::new(config)),
+            spectator_lease: Mutex::new(None),
             backend,
             allow_dev,
         }
@@ -121,6 +164,18 @@ impl HostMcpDispatcher {
     /// Returns whether Profile B (`dev_*`) operations are permitted.
     pub fn allow_dev(&self) -> bool {
         self.allow_dev
+    }
+
+    /// Returns the currently effective [`AgentGuardConfig`].
+    pub fn config(&self) -> AgentGuardConfig {
+        self.lock_guard().config().clone()
+    }
+
+    /// Returns the display ID of the currently held spectator virtual display lease, if any.
+    pub fn active_spectator_display_id(&self) -> Option<String> {
+        self.lock_spectator_lease()
+            .as_ref()
+            .map(|lease| lease.display_id.clone())
     }
 
     /// Returns a lightweight safety HUD snapshot for the Host Web Console.
@@ -137,41 +192,63 @@ impl HostMcpDispatcher {
         held
     }
 
-    /// Triggers the panic kill switch, releases held inputs, and notifies
-    /// [`HostMcpBackend::on_panic_kill_switch`].
+    /// Triggers the panic kill switch, releases held inputs and any spectator
+    /// display lease, and notifies [`HostMcpBackend::on_panic_kill_switch`].
     pub fn trigger_panic_kill_switch(&self, now_ms: u64) -> HeldRelease {
         let held = self.lock_guard().trigger_panic_kill_switch(now_ms);
         if !held.is_empty() {
             self.backend.release_held(&held);
         }
+        self.release_spectator_lease_if_held();
         self.backend.on_panic_kill_switch();
         held
     }
 
+    /// Resets the panic kill switch after explicit local human UI action.
+    pub fn reset_kill_local(&self) {
+        self.lock_guard().reset_kill_switch();
+    }
+
     /// Resets the panic kill switch after explicit human action.
     pub fn reset_kill_switch(&self) {
-        self.lock_guard().reset_kill_switch();
+        self.reset_kill_local();
+    }
+
+    /// Approves a pending session request from the local human operator UI.
+    pub fn approve_local(&self, now_ms: u64) -> Result<AgentState, McpIpcError> {
+        self.lock_guard().approve_session(now_ms)
     }
 
     /// Approves a pending session request from the human operator UI.
     pub fn approve_session(&self, now_ms: u64) -> Result<AgentState, McpIpcError> {
-        self.lock_guard().approve_session(now_ms)
+        self.approve_local(now_ms)
     }
 
-    /// Denies a pending or active session and releases any held inputs.
-    pub fn deny_session(&self, now_ms: u64) -> HeldRelease {
+    /// Denies a pending or active session from the local human operator UI and
+    /// releases any held inputs and spectator lease.
+    pub fn deny_local(&self, now_ms: u64) -> HeldRelease {
         let held = self.lock_guard().deny_session(now_ms);
         if !held.is_empty() {
             self.backend.release_held(&held);
         }
+        self.release_spectator_lease_if_held();
         held
     }
 
-    /// Updates guardrail configuration and releases held inputs if disabled.
+    /// Denies a pending or active session and releases any held inputs and spectator lease.
+    pub fn deny_session(&self, now_ms: u64) -> HeldRelease {
+        self.deny_local(now_ms)
+    }
+
+    /// Updates guardrail configuration and releases held inputs / spectator lease if disabled.
     pub fn update_config(&self, config: AgentGuardConfig) -> HeldRelease {
+        let should_release_spectator = !config.enabled || !config.prefer_spectator_virtual_display;
         let held = self.lock_guard().update_config(config);
         if !held.is_empty() {
             self.backend.release_held(&held);
+        }
+        if should_release_spectator {
+            self.release_spectator_lease_if_held();
         }
         held
     }
@@ -185,12 +262,13 @@ impl HostMcpDispatcher {
         held
     }
 
-    /// Releases the active agent lease and any held inputs on client disconnect.
+    /// Releases the active agent lease, any held inputs, and any spectator lease on disconnect.
     pub fn on_client_disconnect(&self, now_ms: u64) -> HeldRelease {
         let held = self.lock_guard().on_client_disconnect(now_ms);
         if !held.is_empty() {
             self.backend.release_held(&held);
         }
+        self.release_spectator_lease_if_held();
         held
     }
 
@@ -213,7 +291,26 @@ impl HostMcpDispatcher {
             }
         };
 
-        let encoded = match serde_json::to_string(&resp) {
+        let is_session_status = matches!(resp.result, Some(McpResult::SessionStatus(_)));
+        let encoded = match serde_json::to_value(&resp) {
+            Ok(mut value) => {
+                if resp.ok
+                    && is_session_status
+                    && let Some(mut info) = self.backend.bridge_info()
+                {
+                    info.effective_guard_config = Some(self.lock_guard().config().clone());
+                    if let (Some(result_obj), Ok(info_val)) = (
+                        value.get_mut("result").and_then(|v| v.as_object_mut()),
+                        serde_json::to_value(info),
+                    ) {
+                        result_obj.insert("bridge_info".to_owned(), info_val);
+                    }
+                }
+                serde_json::to_string(&value)
+            }
+            Err(err) => Err(err),
+        };
+        let encoded = match encoded {
             Ok(s) => s,
             Err(err) => {
                 let fallback = McpIpcResponse::err(
@@ -283,7 +380,16 @@ impl HostMcpDispatcher {
     fn dispatch_op(&self, op: McpOp, now_ms: u64) -> Result<McpResult, McpIpcError> {
         match op {
             McpOp::SessionStatus => {
-                let (streaming, mode, active_app, geometry) = self.backend.session_status();
+                let (streaming, mode, active_app, mut geometry) = self.backend.session_status();
+                let lease = self.lock_spectator_lease().clone();
+                if let Some(lease) = lease {
+                    let verified = self
+                        .backend
+                        .spectator_isolation_verified()
+                        .unwrap_or(lease.isolated && geometry.spectator_isolated);
+                    geometry.spectator_isolated = verified;
+                    geometry.display_id = verified.then_some(lease.display_id);
+                }
                 let guard = self.lock_guard();
                 let agent_state = guard.state(now_ms);
                 Ok(McpResult::SessionStatus(SessionStatusResult {
@@ -400,6 +506,7 @@ impl HostMcpDispatcher {
         now_ms: u64,
     ) -> Result<McpResult, McpIpcError> {
         let mut release = HeldRelease::default();
+        let mut release_spectator = false;
         let mut audit = None;
         let mut spectator_display_id = None;
         let mut detail = None;
@@ -413,16 +520,63 @@ impl HostMcpDispatcher {
             AgentControlAction::ReleaseControl => {
                 let mut guard = self.lock_guard();
                 release = guard.release_control(now_ms);
+                release_spectator = true;
                 (guard.state(now_ms), guard.hud_snapshot(now_ms))
             }
             AgentControlAction::SelectSpectatorDisplay => {
-                let (_, _, _, geom) = self.backend.session_status();
-                spectator_display_id = geom.display_id;
-                detail = Some(if geom.spectator_isolated {
-                    "spectator display isolated".to_owned()
-                } else {
-                    "primary display active".to_owned()
+                let (enabled, prefer_spectator) = {
+                    let guard = self.lock_guard();
+                    (
+                        guard.config().enabled,
+                        guard.config().prefer_spectator_virtual_display,
+                    )
+                };
+                if !enabled {
+                    return Err(McpIpcError::new(
+                        McpErrorCode::Disabled,
+                        "MCP computer use is disabled in host configuration",
+                    ));
+                }
+                if !prefer_spectator {
+                    return Err(McpIpcError::new(
+                        McpErrorCode::Disabled,
+                        "spectator virtual display is disabled (mcp_spectator_virtual_display = false)",
+                    ));
+                }
+                let existing = self.lock_spectator_lease().clone();
+                let existing_verified = existing.and_then(|lease| {
+                    let verified = self
+                        .backend
+                        .spectator_isolation_verified()
+                        .unwrap_or(lease.isolated);
+                    verified.then_some(lease.display_id)
                 });
+                if let Some(existing_id) = existing_verified {
+                    spectator_display_id = Some(existing_id);
+                    detail = Some("spectator virtual display lease active".to_owned());
+                } else {
+                    let lease = self.backend.request_spectator_display()?;
+                    let still_allowed = {
+                        let guard = self.lock_guard();
+                        guard.config().enabled && guard.config().prefer_spectator_virtual_display
+                    };
+                    if !still_allowed {
+                        self.backend.release_spectator_display(&lease.display_id);
+                        return Err(McpIpcError::new(
+                            McpErrorCode::Disabled,
+                            "spectator virtual display was disabled while acquiring lease",
+                        ));
+                    }
+                    let new_id = lease.display_id.clone();
+                    spectator_display_id = Some(new_id.clone());
+                    detail = Some("spectator virtual display lease acquired".to_owned());
+                    let replaced = self.lock_spectator_lease().replace(lease);
+                    if let Some(old) = replaced
+                        && old.display_id != new_id
+                    {
+                        self.backend.release_spectator_display(&old.display_id);
+                    }
+                }
                 let guard = self.lock_guard();
                 (guard.state(now_ms), guard.hud_snapshot(now_ms))
             }
@@ -433,20 +587,13 @@ impl HostMcpDispatcher {
                 }
                 (guard.state(now_ms), guard.hud_snapshot(now_ms))
             }
-            AgentControlAction::ApproveSession => {
-                let mut guard = self.lock_guard();
-                let state = guard.approve_session(now_ms)?;
-                (state, guard.hud_snapshot(now_ms))
-            }
-            AgentControlAction::DenySession => {
-                let mut guard = self.lock_guard();
-                release = guard.deny_session(now_ms);
-                (guard.state(now_ms), guard.hud_snapshot(now_ms))
-            }
-            AgentControlAction::ResetKillSwitch => {
-                let mut guard = self.lock_guard();
-                guard.reset_kill_switch();
-                (guard.state(now_ms), guard.hud_snapshot(now_ms))
+            AgentControlAction::ApproveSession
+            | AgentControlAction::DenySession
+            | AgentControlAction::ResetKillSwitch => {
+                return Err(McpIpcError::new(
+                    McpErrorCode::Unsupported,
+                    "human approval, denial, and kill-switch reset are local UI actions and cannot be triggered over MCP IPC",
+                ));
             }
             AgentControlAction::Status => {
                 let guard = self.lock_guard();
@@ -462,6 +609,9 @@ impl HostMcpDispatcher {
 
         if !release.is_empty() {
             self.backend.release_held(&release);
+        }
+        if release_spectator {
+            self.release_spectator_lease_if_held();
         }
 
         Ok(McpResult::AgentControl {
@@ -638,6 +788,27 @@ impl HostMcpDispatcher {
         self.guard
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_spectator_lease(&self) -> MutexGuard<'_, Option<SpectatorDisplayLeaseInfo>> {
+        self.spectator_lease
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn release_spectator_lease_if_held(&self) {
+        let held = self.lock_spectator_lease().take();
+        if let Some(lease) = held {
+            self.backend.release_spectator_display(&lease.display_id);
+        }
+    }
+}
+
+impl Drop for HostMcpDispatcher {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lock_spectator_lease().take() {
+            self.backend.release_spectator_display(&lease.display_id);
+        }
     }
 }
 
@@ -1184,6 +1355,12 @@ mod tests {
         clipboard: Option<String>,
         panic_calls: u64,
         faults: Vec<(DevFaultKind, Option<f64>)>,
+        spectator_supported: bool,
+        spectator_acquired: Vec<String>,
+        spectator_released: Vec<String>,
+        spectator_isolation_verified: Option<bool>,
+        session_geometry_isolated: Option<bool>,
+        bridge_info: Option<BridgeInfo>,
     }
 
     struct FakeBackend {
@@ -1206,6 +1383,7 @@ mod tests {
 
     impl HostMcpBackend for FakeBackend {
         fn session_status(&self) -> (bool, String, Option<String>, DisplayGeometry) {
+            let isolated = self.state().session_geometry_isolated.unwrap_or(true);
             (
                 true,
                 "work".to_owned(),
@@ -1216,10 +1394,41 @@ mod tests {
                     logical_width: 1280,
                     logical_height: 720,
                     dpi_scale: 1.5,
-                    display_id: Some("spectator-1".to_owned()),
-                    spectator_isolated: true,
+                    display_id: isolated.then(|| "spectator-1".to_owned()),
+                    spectator_isolated: isolated,
                 },
             )
+        }
+
+        fn bridge_info(&self) -> Option<BridgeInfo> {
+            self.state().bridge_info.clone()
+        }
+
+        fn request_spectator_display(&self) -> Result<SpectatorDisplayLeaseInfo, McpIpcError> {
+            let mut st = self.state();
+            if !st.spectator_supported {
+                return Err(McpIpcError::new(
+                    McpErrorCode::Unsupported,
+                    "virtual display driver unavailable",
+                ));
+            }
+            let id = format!("mcp-spec-{}", st.spectator_acquired.len() + 1);
+            st.spectator_acquired.push(id.clone());
+            Ok(SpectatorDisplayLeaseInfo {
+                display_id: id,
+                width: 1280,
+                height: 720,
+                dpi_scale_pct: 100,
+                isolated: true,
+            })
+        }
+
+        fn release_spectator_display(&self, display_id: &str) {
+            self.state().spectator_released.push(display_id.to_owned());
+        }
+
+        fn spectator_isolation_verified(&self) -> Option<bool> {
+            self.state().spectator_isolation_verified
         }
 
         fn capture_frame_rgba(&self) -> Result<(u32, u32, Vec<u8>, u64), McpIpcError> {
@@ -1914,5 +2123,345 @@ mod tests {
 
         drop(server);
         assert!(!socket_path.exists());
+    }
+
+    #[test]
+    fn spectator_display_lease_is_honest_and_released_on_stop() {
+        let backend = FakeBackend::new();
+
+        // Disabled config rejects selection before touching backend.
+        let disabled = HostMcpDispatcher::disabled(backend.clone());
+        let resp = disabled.handle_request(
+            req(
+                1,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::SelectSpectatorDisplay,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            0,
+        );
+        assert_eq!(resp.error.unwrap().code, McpErrorCode::Disabled);
+        assert!(backend.state().spectator_acquired.is_empty());
+
+        // Enabled with prefer_spectator_virtual_display = false rejects honestly.
+        let mut no_spec = enabled_cfg(false, 10);
+        no_spec.prefer_spectator_virtual_display = false;
+        let disp_no_spec = HostMcpDispatcher::new(no_spec, backend.clone(), false);
+        let resp = disp_no_spec.handle_request(
+            req(
+                2,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::SelectSpectatorDisplay,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            10,
+        );
+        assert_eq!(resp.error.unwrap().code, McpErrorCode::Disabled);
+
+        // Backend without virtual display driver returns Unsupported (never fakes isolation).
+        let disp = HostMcpDispatcher::new(enabled_cfg(false, 10), backend.clone(), false);
+        let resp = disp.handle_request(
+            req(
+                3,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::SelectSpectatorDisplay,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            20,
+        );
+        assert_eq!(resp.error.unwrap().code, McpErrorCode::Unsupported);
+        assert!(disp.active_spectator_display_id().is_none());
+
+        // When driver is available, lease is acquired, reflected in session_status, and released on kill/release/disconnect.
+        backend.state().spectator_supported = true;
+        let acquired = disp.handle_request(
+            req(
+                4,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::SelectSpectatorDisplay,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            30,
+        );
+        assert!(acquired.ok);
+        let Some(McpResult::AgentControl {
+            spectator_display_id: Some(id),
+            ..
+        }) = acquired.result
+        else {
+            panic!("expected spectator_display_id");
+        };
+        assert_eq!(id, "mcp-spec-1");
+        assert_eq!(
+            disp.active_spectator_display_id().as_deref(),
+            Some("mcp-spec-1")
+        );
+
+        let status = disp.handle_request(req(5, McpProfile::ComputerUse, McpOp::SessionStatus), 31);
+        match status.result.unwrap() {
+            McpResult::SessionStatus(s) => {
+                assert!(s.geometry.spectator_isolated);
+                assert_eq!(s.geometry.display_id.as_deref(), Some("mcp-spec-1"));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+
+        disp.trigger_panic_kill_switch(40);
+        assert!(disp.active_spectator_display_id().is_none());
+        assert_eq!(backend.state().spectator_released, vec!["mcp-spec-1"]);
+
+        // Re-acquire after kill switch reset, then verify disconnect releases it.
+        disp.reset_kill_switch();
+        let acquired2 = disp.handle_request(
+            req(
+                6,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::SelectSpectatorDisplay,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            50,
+        );
+        assert!(acquired2.ok);
+        assert_eq!(
+            disp.active_spectator_display_id().as_deref(),
+            Some("mcp-spec-2")
+        );
+        disp.on_client_disconnect(60);
+        assert!(disp.active_spectator_display_id().is_none());
+        assert_eq!(
+            backend.state().spectator_released,
+            vec!["mcp-spec-1", "mcp-spec-2"]
+        );
+    }
+
+    #[test]
+    fn handle_json_line_includes_bridge_info_on_session_status() {
+        let backend = FakeBackend::new();
+        backend.state().bridge_info = Some(BridgeInfo {
+            target: McpTarget::Host,
+            version: "8.0.0".to_owned(),
+            build_sha: Some("deadbeef".to_owned()),
+            run_id: None,
+            session_id: Some("sess-1".to_owned()),
+            capabilities: vec!["session_status".to_owned(), "agent_control".to_owned()],
+            effective_guard_config: None,
+            endpoint: "/tmp/test.sock".to_owned(),
+        });
+        let disp = HostMcpDispatcher::new(enabled_cfg(true, 12), backend, false);
+        let line =
+            serde_json::to_string(&req(7, McpProfile::ComputerUse, McpOp::SessionStatus)).unwrap();
+        let raw_out = disp.handle_json_line(&line, 100);
+        let val: serde_json::Value = serde_json::from_str(&raw_out).unwrap();
+        assert_eq!(val["ok"], serde_json::json!(true));
+        let info = &val["result"]["bridge_info"];
+        assert_eq!(info["target"], serde_json::json!("host"));
+        assert_eq!(info["version"], serde_json::json!("8.0.0"));
+        assert_eq!(info["endpoint"], serde_json::json!("/tmp/test.sock"));
+        assert_eq!(
+            info["effective_guard_config"]["max_actions_per_sec"],
+            serde_json::json!(12)
+        );
+    }
+
+    #[test]
+    fn ipc_dispatch_rejects_human_only_approve_deny_and_reset_kill_while_local_methods_succeed() {
+        let backend = FakeBackend::new();
+        let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), backend.clone(), false);
+
+        // Request control -> AwaitingApproval.
+        let req_ctrl = disp.handle_request(
+            req(
+                1,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::RequestControl,
+                    reason: Some("assist".to_owned()),
+                    limit: None,
+                },
+            ),
+            100,
+        );
+        assert!(req_ctrl.ok);
+        assert_eq!(disp.hud_snapshot(100).state, AgentState::AwaitingApproval);
+
+        // IPC ApproveSession MUST be refused and leave state untouched.
+        let ipc_approve = disp.handle_request(
+            req(
+                2,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::ApproveSession,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            105,
+        );
+        assert!(!ipc_approve.ok);
+        let err = ipc_approve.error.expect("IPC approve must fail");
+        assert_eq!(err.code, McpErrorCode::Unsupported);
+        assert!(err.message.contains("local UI actions"), "{}", err.message);
+        assert_eq!(disp.hud_snapshot(105).state, AgentState::AwaitingApproval);
+
+        // IPC DenySession MUST also be refused over raw JSON line dispatch.
+        let deny_line = serde_json::to_string(&req(
+            3,
+            McpProfile::ComputerUse,
+            McpOp::AgentControl {
+                action: AgentControlAction::DenySession,
+                reason: None,
+                limit: None,
+            },
+        ))
+        .unwrap();
+        let deny_val: serde_json::Value =
+            serde_json::from_str(&disp.handle_json_line(&deny_line, 106)).unwrap();
+        assert_eq!(deny_val["ok"], serde_json::json!(false));
+        assert_eq!(deny_val["error"]["code"], serde_json::json!("unsupported"));
+        assert_eq!(disp.hud_snapshot(106).state, AgentState::AwaitingApproval);
+
+        // Trusted local approval succeeds and activates agent control.
+        assert_eq!(disp.approve_local(110).unwrap(), AgentState::Active);
+        assert_eq!(disp.hud_snapshot(110).state, AgentState::Active);
+
+        // Acquire a spectator lease and hold a button, then verify trusted local denial releases both.
+        assert!(
+            disp.handle_request(
+                req(
+                    4,
+                    McpProfile::ComputerUse,
+                    McpOp::MouseAction(MouseActionReq {
+                        kind: MouseActionKind::Down,
+                        x: Some(25.0),
+                        y: Some(25.0),
+                        to_x: None,
+                        to_y: None,
+                        button: Some(MouseButton::Left),
+                        scroll_x: 0,
+                        scroll_y: 0,
+                    }),
+                ),
+                115,
+            )
+            .ok
+        );
+        let held = disp.deny_local(120);
+        assert_eq!(held.buttons, vec![MouseButton::Left]);
+        assert_eq!(disp.hud_snapshot(120).state, AgentState::Idle);
+
+        // Trigger panic kill switch; IPC ResetKillSwitch MUST be refused and leave Killed.
+        let _ = disp.trigger_panic_kill_switch(130);
+        assert_eq!(disp.hud_snapshot(130).state, AgentState::Killed);
+        let ipc_reset = disp.handle_request(
+            req(
+                5,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::ResetKillSwitch,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            135,
+        );
+        assert!(!ipc_reset.ok);
+        let reset_err = ipc_reset.error.expect("IPC reset kill must fail");
+        assert_eq!(reset_err.code, McpErrorCode::Unsupported);
+        assert!(
+            reset_err.message.contains("local UI actions"),
+            "{}",
+            reset_err.message
+        );
+        assert_eq!(disp.hud_snapshot(135).state, AgentState::Killed);
+
+        // Trusted local kill-switch reset succeeds.
+        disp.reset_kill_local();
+        assert_eq!(disp.hud_snapshot(140).state, AgentState::Idle);
+    }
+
+    #[test]
+    fn spectator_isolation_invalidation_on_recovery_failure_and_restoration() {
+        let backend = FakeBackend::new();
+        backend.state().spectator_supported = true;
+        backend.state().spectator_isolation_verified = Some(true);
+        let disp = HostMcpDispatcher::new(enabled_cfg(false, 10), backend.clone(), false);
+
+        // Acquire verified spectator lease.
+        let acquired = disp.handle_request(
+            req(
+                1,
+                McpProfile::ComputerUse,
+                McpOp::AgentControl {
+                    action: AgentControlAction::SelectSpectatorDisplay,
+                    reason: None,
+                    limit: None,
+                },
+            ),
+            10,
+        );
+        assert!(acquired.ok);
+        assert_eq!(
+            disp.active_spectator_display_id().as_deref(),
+            Some("mcp-spec-1")
+        );
+
+        let check_status = |id, ts| match disp
+            .handle_request(req(id, McpProfile::ComputerUse, McpOp::SessionStatus), ts)
+            .result
+            .unwrap()
+        {
+            McpResult::SessionStatus(s) => s.geometry,
+            other => panic!("unexpected result: {other:?}"),
+        };
+
+        // Initially verified -> spectator_isolated is true with leased display_id.
+        let initial = check_status(2, 11);
+        assert!(initial.spectator_isolated);
+        assert_eq!(initial.display_id.as_deref(), Some("mcp-spec-1"));
+
+        // Backend topology recovery fails -> dispatcher must NOT force spectator_isolated = true.
+        backend.state().spectator_isolation_verified = Some(false);
+        let failed = check_status(3, 12);
+        assert!(!failed.spectator_isolated);
+        assert_eq!(failed.display_id, None);
+        // Lease handle remains tracked so teardown/disconnect still cleans it up.
+        assert_eq!(
+            disp.active_spectator_display_id().as_deref(),
+            Some("mcp-spec-1")
+        );
+
+        // Subsequent verified recovery restores spectator_isolated = true.
+        backend.state().spectator_isolation_verified = Some(true);
+        let restored = check_status(4, 13);
+        assert!(restored.spectator_isolated);
+        assert_eq!(restored.display_id.as_deref(), Some("mcp-spec-1"));
+
+        // Even when a backend omits spectator_isolation_verified (None), a false
+        // geometry.spectator_isolated from session_status() clears spectator_isolated.
+        backend.state().spectator_isolation_verified = None;
+        backend.state().session_geometry_isolated = Some(false);
+        let fallback_failed = check_status(5, 14);
+        assert!(!fallback_failed.spectator_isolated);
+        assert_eq!(fallback_failed.display_id, None);
+
+        backend.state().session_geometry_isolated = Some(true);
+        let fallback_restored = check_status(6, 15);
+        assert!(fallback_restored.spectator_isolated);
+        assert_eq!(fallback_restored.display_id.as_deref(), Some("mcp-spec-1"));
     }
 }

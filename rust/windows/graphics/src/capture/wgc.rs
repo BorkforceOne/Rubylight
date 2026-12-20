@@ -847,6 +847,25 @@ impl Wgc {
             self.high_rate,
         )
         .context("Windows Graphics Capture could not follow the game window's new size")?;
+        self.replace_session(pool, session)
+            .context("Windows Graphics Capture did not restart at the game window's new size")?;
+        tracing::info!(
+            from = ?self.size,
+            to = ?size,
+            "game window resized; WGC capture restarted at the new size"
+        );
+        self.size = size;
+        self.client_crop.clear();
+        Ok(())
+    }
+
+    /// Swap only the frame pool and its configured session. Keep the
+    /// original capture item, including its permanent Closed notification.
+    fn replace_session(
+        &mut self,
+        pool: Direct3D11CaptureFramePool,
+        session: GraphicsCaptureSession,
+    ) -> Result<()> {
         // Revoked before the old pool closes, as in `close`.
         let notifications = self.notifications.take();
         if let Some((_, token)) = &notifications {
@@ -859,16 +878,7 @@ impl Wgc {
         if let Some((arrived, _)) = notifications {
             self.notify(arrived)?;
         }
-        self.session
-            .StartCapture()
-            .context("Windows Graphics Capture did not restart at the game window's new size")?;
-        tracing::info!(
-            from = ?self.size,
-            to = ?size,
-            "game window resized; WGC capture restarted at the new size"
-        );
-        self.size = size;
-        self.client_crop.clear();
+        self.session.StartCapture()?;
         Ok(())
     }
     /// Whether the compositions since the last call changed the foreground

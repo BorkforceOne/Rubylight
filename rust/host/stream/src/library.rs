@@ -733,7 +733,7 @@ pub fn sync(h: &Shared) -> Result<Value> {
 /// automatically (Library sync › Sync automatically).
 fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
     let mut summary = None;
-    let result = sync_discovering(h, automatic, |settings| {
+    let (result, change, kept) = sync_discovering_reported(h, automatic, |settings| {
         let discovery = butterpollo_win_io::library::in_background(|| {
             butterpollo_win_io::library::discover(settings)
         });
@@ -773,8 +773,12 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
     if !automatic && let Some((discovered, sources)) = summary {
         tracing::info!(
             discovered,
-            added = result["added"].as_u64().unwrap_or(0),
-            removed = result["removed"].as_u64().unwrap_or(0),
+            added = change.added,
+            removed = change.removed,
+            updated = change.updated,
+            handed_over = change.handed_over,
+            kept_uninstalled_owned = kept.owned,
+            kept_uninstalled_setting = kept.setting,
             sources = %sources,
             "manual launcher library sync finished"
         );
@@ -784,11 +788,19 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
 /// One sync at a time, Sync now's and the tick's: an older discovery reconciling last would remove
 /// an app a newer one just added.
 static SYNC: Mutex<()> = Mutex::new(());
+#[cfg(test)]
 fn sync_discovering(
     h: &Shared,
     automatic: bool,
     discover: impl FnOnce(&library::Settings) -> (Vec<library::Game>, Vec<library::Source>),
 ) -> Result<Value> {
+    Ok(sync_discovering_reported(h, automatic, discover)?.0)
+}
+fn sync_discovering_reported(
+    h: &Shared,
+    automatic: bool,
+    discover: impl FnOnce(&library::Settings) -> (Vec<library::Game>, Vec<library::Source>),
+) -> Result<(Value, library::SyncChange, KeptUninstalled)> {
     let _one = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
     let settings = settings(h);
     if crate::playnite::syncs_launchers(h) {
@@ -798,7 +810,11 @@ fn sync_discovering(
                 "manual launcher library sync skipped because Playnite sync is active"
             );
         }
-        return Ok(json!({ "status": true, "added": 0, "removed": 0, "playnite": true }));
+        return Ok((
+            json!({ "status": true, "added": 0, "removed": 0, "playnite": true }),
+            library::SyncChange::default(),
+            KeptUninstalled::default(),
+        ));
     }
     let (games, read) = discover(&settings);
     let keeping = if automatic {
@@ -806,10 +822,12 @@ fn sync_discovering(
     } else {
         settings
     };
-    let change = sync_games(h, &keeping, games, &read)?;
-    Ok(
+    let (change, kept) = sync_games_reported(h, &keeping, games, &read)?;
+    Ok((
         json!({ "status": true, "added": change.added, "removed": change.removed, "playnite": false }),
-    )
+        change,
+        kept,
+    ))
 }
 
 /// Each game's cover made ready where the sync may use it: for a game no app has yet, and for
@@ -865,18 +883,81 @@ fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct KeptUninstalled {
+    /// Uninstalled apps kept because the user owns them (no `synced-by: "launcher"`):
+    /// manually imported, saved in the console, or handed over after an external edit.
+    owned: usize,
+    /// Uninstalled synced apps kept because `remove_uninstalled` is off.
+    setting: usize,
+}
+
+/// Counts uninstalled apps from cleanly read, enabled launcher sources that remain in
+/// `apps` after reconciliation, split by whether they are user-owned or kept by setting.
+fn kept_uninstalled(
+    apps: &[Value],
+    games: &[library::Game],
+    settings: &library::Settings,
+    read: &[library::Source],
+) -> KeptUninstalled {
+    let mut kept = KeptUninstalled::default();
+    let installed: HashSet<(library::Source, &str)> = games
+        .iter()
+        .map(|game| (game.source, game.id.as_str()))
+        .collect();
+    for app in apps {
+        let Some(source) = app["launcher-source"]
+            .as_str()
+            .and_then(|key| library::Source::ALL.into_iter().find(|s| s.key() == key))
+        else {
+            continue;
+        };
+        if !read.contains(&source) {
+            continue;
+        }
+        let Some(options) = settings.options(source).filter(|o| o.enabled) else {
+            continue;
+        };
+        let Some(id) = app["launcher-id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if installed.contains(&(source, id)) {
+            continue;
+        }
+        if library::synced_by(app, "launcher") {
+            if !options.remove_uninstalled && options.sync_all_installed {
+                kept.setting += 1;
+            }
+        } else {
+            kept.owned += 1;
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
 fn sync_games(
+    h: &Shared,
+    settings: &library::Settings,
+    games: Vec<library::Game>,
+    read: &[library::Source],
+) -> Result<library::SyncChange> {
+    Ok(sync_games_reported(h, settings, games, read)?.0)
+}
+fn sync_games_reported(
     h: &Shared,
     settings: &library::Settings,
     mut games: Vec<library::Game>,
     read: &[library::Source],
-) -> Result<library::SyncChange> {
+) -> Result<(library::SyncChange, KeptUninstalled)> {
     // Only what the sync keeps needs a cover.
     games.retain(|game| settings.options(game.source).is_some_and(|o| o.enabled));
     prepare_covers(h, &mut games)?;
     let mut change = library::SyncChange::default();
+    let mut kept = KeptUninstalled::default();
     crate::steam::update_library(h, |apps, document| {
         change = library::reconcile(apps, &games, settings, read, &dismissed(document));
+        kept = kept_uninstalled(apps, &games, settings, read);
         change.changed()
     })?;
     if change.changed() {
@@ -884,6 +965,10 @@ fn sync_games(
             added = change.added,
             removed = change.removed,
             covered = change.covered,
+            updated = change.updated,
+            handed_over = change.handed_over,
+            kept_uninstalled_owned = kept.owned,
+            kept_uninstalled_setting = kept.setting,
             "launcher library synced"
         );
         invalidate(h);
@@ -891,7 +976,7 @@ fn sync_games(
             crate::steamgriddb::trigger(h);
         }
     }
-    Ok(change)
+    Ok((change, kept))
 }
 
 /// The last automatic launcher sync by profile directory, with the settings it ran with.

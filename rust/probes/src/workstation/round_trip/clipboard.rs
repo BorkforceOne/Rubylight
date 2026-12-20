@@ -308,6 +308,41 @@ fn text_and_picture_round_trip_without_initial_copy_echo_or_repeat_publication()
 }
 
 #[test]
+fn local_changes_are_filtered_before_reading_or_staging_unrequested_contents() {
+    let write_only = Access {
+        write: true,
+        files_write: true,
+        ..Default::default()
+    };
+    let plain = Access {
+        files_read: false,
+        ..ALL
+    };
+    for (grants, consent, text, files) in [
+        (ALL, write_only, false, false),
+        (write_only, ALL, false, false),
+        (plain, ALL, true, false),
+        (ALL, plain, true, false),
+        (ALL, ALL, true, true),
+    ] {
+        let mut p = pair(grants, consent);
+        for (format, allowed) in [
+            (Format::Text, text),
+            (Format::Image, text),
+            (Format::Files, files),
+        ] {
+            assert_eq!(
+                p.host.can_offer_clipboard(&p.owner, p.link, format),
+                allowed
+            );
+        }
+        assert_eq!(p.calls.board.lock().unwrap().reads, 0);
+        p.host.close_clipboard(&p.owner, p.link).unwrap();
+        assert!(!p.host.can_offer_clipboard(&p.owner, p.link, Format::Text));
+    }
+}
+
+#[test]
 fn separate_directions_and_file_grants_are_checked_before_accessing_contents() {
     for (grants, consent) in [
         (

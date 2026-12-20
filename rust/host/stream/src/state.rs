@@ -321,6 +321,26 @@ impl Host {
         self.maintain_wake.notify_one();
     }
 
+    /// Whether Windows Work is active, starting, detached, running startup
+    /// measurement/configuration, or waiting on pending recovery cleanup.
+    pub fn workstation_busy(&self) -> bool {
+        self.work_setup.is_busy()
+            || crate::workstation::services::cleanup_pending_at(&self.directory)
+            || self
+                .work_runtime
+                .get()
+                .is_some_and(|runtime| runtime.is_busy())
+    }
+
+    pub(crate) fn workstation_busy_with_admission_held(&self) -> bool {
+        self.work_setup.is_busy()
+            || crate::workstation::services::cleanup_pending_at(&self.directory)
+            || self
+                .work_runtime
+                .get()
+                .is_some_and(|runtime| runtime.is_busy_with_admission_held())
+    }
+
     /// Probe whether the installed Rubylight virtual display driver advertises
     /// `CAP_HARDWARE_CURSOR` and publish the result for protocol offers.
     pub fn refresh_vdisplay_hardware_cursor(&self) {

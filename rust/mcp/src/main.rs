@@ -1,9 +1,15 @@
 //! CLI entrypoint for the standalone `rubylight-mcp` server.
 //!
-//! Runs over `stdio` by default. When `--http <127.0.0.1:port>` is specified,
-//! serves hardened loopback-only Streamable HTTP requiring a CSPRNG Bearer
-//! token, exact loopback `Host` header, loopback-only `Origin`, and a 2 MiB
-//! request body cap.
+//! Runs over `stdio` by default. Supports:
+//! - `--manifest <path>`: optional JSON run manifest scoping `dev_process`
+//!   ownership verification and endpoint discovery.
+//! - `--doctor`: probes Nightjar Desktop and Rubylight Host bridges (or strictly
+//!   the `--manifest` endpoints when `--manifest` is supplied, verifying
+//!   `bridge_info` identity), prints a JSON diagnostic report, and exits `0`
+//!   when healthy or `2` otherwise.
+//! - `--http <127.0.0.1:port>`: hardened loopback-only Streamable HTTP
+//!   requiring a CSPRNG Bearer token, exact loopback `Host` header, loopback-only
+//!   `Origin`, and a 2 MiB request body cap.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -13,9 +19,11 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use rmcp::ServiceExt;
 use rubylight_mcp::{
-    HttpServerConfig, IpcTargetMode, McpIpcClient, RubylightMcpServer, build_http_router,
-    generate_bearer_token, validate_loopback_addr,
+    HttpServerConfig, IpcTargetMode, McpIpcClient, ProcessManager, RubylightMcpServer, RunManifest,
+    build_http_router_with_process_manager, evaluate_doctor_probes, generate_bearer_token,
+    validate_loopback_addr, validate_socket_override,
 };
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
@@ -52,8 +60,20 @@ struct Cli {
     target: TargetArg,
 
     /// Explicit Unix domain socket or Windows named-pipe path override.
-    #[arg(long)]
+    #[arg(long, alias = "pipe")]
     socket: Option<PathBuf>,
+
+    /// Optional JSON run manifest identifying owned test processes and IPC endpoints.
+    #[arg(long)]
+    manifest: Option<PathBuf>,
+
+    /// Probe reachable bridges, print a JSON diagnostic report, and exit (0 if reachable, 2 if none).
+    #[arg(long)]
+    doctor: bool,
+
+    /// Emit JSON output for `--doctor` (enabled by default; accepted for CLI compatibility).
+    #[arg(long)]
+    json: bool,
 
     /// Optional loopback-only Streamable HTTP bind address (e.g. 127.0.0.1:8787).
     #[arg(long)]
@@ -101,7 +121,43 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let ipc = Arc::new(McpIpcClient::new(cli.target.into(), cli.socket.clone()));
+    let manifest = match &cli.manifest {
+        Some(path) => Some(RunManifest::load(path).map_err(anyhow::Error::msg)?),
+        None => None,
+    };
+
+    let target: IpcTargetMode = cli.target.into();
+    validate_socket_override(target, cli.socket.as_deref(), manifest.as_ref())
+        .map_err(anyhow::Error::msg)?;
+
+    let ipc = Arc::new(McpIpcClient::new_with_manifest(
+        target,
+        cli.socket.clone(),
+        manifest.as_ref(),
+    ));
+
+    if cli.doctor {
+        let probes = ipc.probe_candidates().await;
+        let eval = evaluate_doctor_probes(probes, manifest.as_ref());
+        let report = json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "dev_enabled": cli.dev,
+            "manifest": manifest,
+            "ok": eval.ok,
+            "reachable_count": eval.reachable_count,
+            "verified_count": eval.verified_count,
+            "expected_count": eval.expected_count,
+            "error": eval.error,
+            "endpoints": eval.endpoints,
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if !eval.ok {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
+
+    let process_manager = Arc::new(ProcessManager::new(manifest));
 
     if let Some(http_arg) = &cli.http {
         let parsed: SocketAddr = http_arg.parse().with_context(|| {
@@ -116,13 +172,16 @@ async fn main() -> Result<()> {
         let local_addr = listener.local_addr()?;
 
         let ct = CancellationToken::new();
-        let router = build_http_router(HttpServerConfig {
-            port: local_addr.port(),
-            bearer_token,
-            dev_enabled: cli.dev,
-            ipc,
-            cancellation_token: ct.clone(),
-        });
+        let router = build_http_router_with_process_manager(
+            HttpServerConfig {
+                port: local_addr.port(),
+                bearer_token,
+                dev_enabled: cli.dev,
+                ipc,
+                cancellation_token: ct.clone(),
+            },
+            process_manager,
+        );
 
         eprintln!("rubylight-mcp listening on http://{local_addr}/mcp");
 
@@ -137,7 +196,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    let server = RubylightMcpServer::new(ipc, cli.dev);
+    let server = RubylightMcpServer::new_with_process_manager(ipc, cli.dev, process_manager);
     let service = server
         .serve(rmcp::transport::io::stdio())
         .await

@@ -175,6 +175,12 @@ pub struct Reply {
     status: Status,
 }
 
+impl Reply {
+    pub fn is_refused(&self) -> bool {
+        matches!(self.status, Status::Refused {})
+    }
+}
+
 impl Request {
     pub fn generation(&self) -> u64 {
         self.generation
@@ -494,14 +500,23 @@ impl<L: Launcher> SupervisedDesktop<L> {
             parent: evidence.console_session_id,
             child: evidence.target.session_id,
         };
-        let stamp = WorkerStamp {
-            pid: evidence.target.worker_pid,
-            created: evidence.target.worker_created,
-            logon: evidence.target.logon_id,
-        };
+        let stamp = Self::worker_stamp(&evidence);
         require(self.check_pair(pair, stamp)?.0 == evidence.target.account)?;
         self.evidence = Some(evidence.clone());
         Ok(evidence)
+    }
+
+    fn worker_stamp(evidence: &SessionEvidence) -> WorkerStamp {
+        WorkerStamp {
+            pid: evidence.target.worker_pid,
+            created: evidence.target.worker_created,
+            logon: evidence.target.logon_id,
+        }
+    }
+
+    fn check_helpers(owner: &mut Link<L::Handle>, worker: &mut Link<L::Handle>) -> Result<()> {
+        require(worker.call(Command::Check {})? == Status::Checked {})?;
+        require(owner.call(Command::Check {})? == Status::Checked {})
     }
 
     fn check_pair(&mut self, pair: ChildSessions, stamp: WorkerStamp) -> Result<AccountKey> {
@@ -510,8 +525,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
         let before = self
             .launcher
             .verify(&owner.handle, &worker.handle, pair, stamp)?;
-        require(worker.call(Command::Check {})? == Status::Checked {})?;
-        require(owner.call(Command::Check {})? == Status::Checked {})?;
+        Self::check_helpers(owner, worker)?;
         let after = self
             .launcher
             .verify(&owner.handle, &worker.handle, pair, stamp)?;
@@ -697,6 +711,39 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
             .clone()
             .map(Some)
             .ok_or(ProviderError::Unavailable)
+    }
+
+    fn with_checked_worker<T>(
+        &mut self,
+        generation: u64,
+        pair: ChildSessions,
+        run: impl FnOnce(Option<&SessionEvidence>) -> Result<T>,
+    ) -> Result<T> {
+        require(generation != 0 && generation == self.generation)?;
+        // A single SYSTEM bracket covers both sets of helper checks and this
+        // one operation. Keep the pin unavailable until every check succeeds.
+        // Standalone session_evidence still has its own complete bracket.
+        let evidence = self.evidence.take().ok_or(ProviderError::Unavailable)?;
+        require(
+            pair.parent == evidence.console_session_id && pair.child == evidence.target.session_id,
+        )?;
+        let stamp = Self::worker_stamp(&evidence);
+        let owner = self.owner.as_mut().ok_or(ProviderError::Unavailable)?;
+        let worker = self.worker.as_mut().ok_or(ProviderError::Unavailable)?;
+        let before = self
+            .launcher
+            .verify(&owner.handle, &worker.handle, pair, stamp)?;
+        require(before.0 == evidence.target.account)?;
+        Self::check_helpers(owner, worker)?;
+        let result = run(Some(&evidence));
+        Self::check_helpers(owner, worker)?;
+        require(
+            self.launcher
+                .verify(&owner.handle, &worker.handle, pair, stamp)?
+                == before,
+        )?;
+        self.evidence = Some(evidence);
+        result
     }
 
     fn end(&mut self, generation: u64) -> Result<()> {

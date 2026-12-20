@@ -4,7 +4,7 @@
 // Unix domain socket test harness used on Linux/macOS CI and local Tier 0 runs.
 #[cfg(unix)]
 mod unix_e2e {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Stdio;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -42,11 +42,13 @@ mod unix_e2e {
     ];
 
     const DEV_TOOLS: &[&str] = &[
+        "dev_assert_frame",
         "dev_config",
         "dev_fault_inject",
         "dev_logs",
         "dev_process",
         "dev_telemetry",
+        "dev_wait_for_state",
         "dev_watchdogs",
     ];
 
@@ -55,6 +57,20 @@ mod unix_e2e {
         clipboard: String,
         frame_seq: u64,
         mutate_on_second_frame: bool,
+        blank_frame: bool,
+        rate_limit_next_captures: u32,
+        capture_count: u32,
+        status_polls: u32,
+        flip_mode_after_polls: Option<(u32, String)>,
+        mode: String,
+        bridge_info: Option<Value>,
+        last_capture_crop: Option<rubylight_native_api::mcp_ipc::CaptureCrop>,
+        last_capture_max_width: Option<u32>,
+        last_capture_raw_rgba: Option<bool>,
+        last_capture_format: Option<rubylight_native_api::mcp_ipc::CaptureFormat>,
+        enforce_capture_rate_limit: bool,
+        reject_webp_over_ipc: bool,
+        use_preencoded_png: bool,
         last_mouse: Option<(f64, f64)>,
         last_hotkey: Option<Vec<String>>,
         released_events: Vec<HeldRelease>,
@@ -71,6 +87,20 @@ mod unix_e2e {
                 clipboard: "initial-clipboard".to_owned(),
                 frame_seq: 0,
                 mutate_on_second_frame: false,
+                blank_frame: false,
+                rate_limit_next_captures: 0,
+                capture_count: 0,
+                status_polls: 0,
+                flip_mode_after_polls: None,
+                mode: "work".to_owned(),
+                bridge_info: None,
+                last_capture_crop: None,
+                last_capture_max_width: None,
+                last_capture_raw_rgba: None,
+                last_capture_format: None,
+                enforce_capture_rate_limit: false,
+                reject_webp_over_ipc: false,
+                use_preencoded_png: false,
                 last_mouse: None,
                 last_hotkey: None,
                 released_events: Vec::new(),
@@ -97,7 +127,11 @@ mod unix_e2e {
             }
         }
 
-        fn render_frame(&mut self) -> FrameCaptureResult {
+        fn render_frame(
+            &mut self,
+            crop: Option<rubylight_native_api::mcp_ipc::CaptureCrop>,
+            max_width: Option<u32>,
+        ) -> FrameCaptureResult {
             self.frame_seq += 1;
             let w = 64u32;
             let h = 36u32;
@@ -106,10 +140,21 @@ mod unix_e2e {
             for y in 0..h {
                 for x in 0..w {
                     let i = ((y * w + x) * 4) as usize;
-                    if flipped && x < 32 && y < 18 {
+                    if self.blank_frame {
+                        rgba[i] = 10;
+                        rgba[i + 1] = 10;
+                        rgba[i + 2] = 10;
+                        rgba[i + 3] = 255;
+                    } else if flipped && x < 32 && y < 18 {
                         rgba[i] = 250;
                         rgba[i + 1] = 20;
                         rgba[i + 2] = 20;
+                        rgba[i + 3] = 255;
+                    } else if x >= 48 && y >= 24 {
+                        // Subtle non-blank landmark outside the top-left diff region.
+                        rgba[i] = 220;
+                        rgba[i + 1] = 220;
+                        rgba[i + 2] = 80;
                         rgba[i + 3] = 255;
                     } else {
                         rgba[i] = 30;
@@ -119,7 +164,41 @@ mod unix_e2e {
                     }
                 }
             }
-            let hash = if flipped { 2 } else { 1 };
+            let hash = if self.blank_frame {
+                99
+            } else if flipped {
+                2
+            } else {
+                1
+            };
+
+            if self.use_preencoded_png {
+                let (scaled, sw, sh) = rubylight_native_api::mcp_ipc::crop_and_scale_rgba(
+                    &rgba, w, h, crop, max_width, None,
+                )
+                .expect("crop_and_scale_rgba");
+                let mut png_bytes = Vec::new();
+                image::write_buffer_with_format(
+                    &mut std::io::Cursor::new(&mut png_bytes),
+                    &scaled,
+                    sw,
+                    sh,
+                    image::ColorType::Rgba8,
+                    image::ImageFormat::Png,
+                )
+                .expect("encode png");
+                return FrameCaptureResult {
+                    width: sw,
+                    height: sh,
+                    rgba_base64: None,
+                    encoded_base64: Some(BASE64_STANDARD.encode(&png_bytes)),
+                    format: Some(rubylight_native_api::mcp_ipc::CaptureFormat::Png),
+                    geometry: Self::geometry(),
+                    seq: self.frame_seq,
+                    frame_hash: hash,
+                };
+            }
+
             FrameCaptureResult {
                 width: w,
                 height: h,
@@ -219,7 +298,8 @@ mod unix_e2e {
                 Ok(r) => r,
                 Err(err) => {
                     let resp = McpIpcResponse::err(0, McpErrorCode::Invalid, err.to_string());
-                    let _ = write_json_line(&mut write_half, &resp).await;
+                    let val = serde_json::to_value(resp).expect("serialize error");
+                    let _ = write_json_line(&mut write_half, &val).await;
                     continue;
                 }
             };
@@ -240,7 +320,7 @@ mod unix_e2e {
 
     async fn write_json_line(
         writer: &mut tokio::net::unix::OwnedWriteHalf,
-        resp: &McpIpcResponse,
+        resp: &Value,
     ) -> std::io::Result<()> {
         let mut bytes = serde_json::to_vec(resp).expect("serialize response");
         bytes.push(b'\n');
@@ -248,38 +328,99 @@ mod unix_e2e {
         writer.flush().await
     }
 
-    async fn dispatch_op(state: &Arc<Mutex<BridgeState>>, req: McpIpcRequest) -> McpIpcResponse {
+    async fn dispatch_op(state: &Arc<Mutex<BridgeState>>, req: McpIpcRequest) -> Value {
         let mut st = state.lock().await;
         let now = st.now_ms();
         let id = req.id;
 
-        match req.op {
-            McpOp::SessionStatus => {
-                let agent_state = st.guard.state(now);
-                let status = SessionStatusResult {
-                    target: McpTarget::Nightjar,
-                    streaming: true,
-                    mode: "work".to_owned(),
-                    active_app: Some("Desktop".to_owned()),
-                    geometry: BridgeState::geometry(),
-                    agent_state,
-                    human_override_active: agent_state == AgentState::HumanPaused,
-                    cooldown_remaining_ms: st.guard.cooldown_remaining_ms(now),
-                    takeover_hotkey: DEFAULT_PANIC_HOTKEY.to_owned(),
-                    held_keys: st.guard.held_keys_count(),
-                    held_buttons: st.guard.held_buttons_count(),
-                    audit_count: st.guard.audit_len(),
-                };
-                McpIpcResponse::ok(id, McpResult::SessionStatus(status))
+        if matches!(req.op, McpOp::SessionStatus) {
+            st.status_polls += 1;
+            if let Some((threshold, ref next_mode)) = st.flip_mode_after_polls
+                && st.status_polls >= threshold
+            {
+                st.mode = next_mode.clone();
             }
-            McpOp::ScreenCapture { .. } => {
-                let frame = st.render_frame();
-                McpIpcResponse::ok(id, McpResult::ScreenCapture(frame))
+            let agent_state = st.guard.state(now);
+            let status = SessionStatusResult {
+                target: McpTarget::Nightjar,
+                streaming: true,
+                mode: st.mode.clone(),
+                active_app: Some("Desktop".to_owned()),
+                geometry: BridgeState::geometry(),
+                agent_state,
+                human_override_active: agent_state == AgentState::HumanPaused,
+                cooldown_remaining_ms: st.guard.cooldown_remaining_ms(now),
+                takeover_hotkey: DEFAULT_PANIC_HOTKEY.to_owned(),
+                held_keys: st.guard.held_keys_count(),
+                held_buttons: st.guard.held_buttons_count(),
+                audit_count: st.guard.audit_len(),
+            };
+            let mut val =
+                serde_json::to_value(McpIpcResponse::ok(id, McpResult::SessionStatus(status)))
+                    .expect("serialize session_status");
+            if let Some(info) = &st.bridge_info {
+                val["result"]["bridge_info"] = info.clone();
             }
+            return val;
+        }
+
+        if let McpOp::ScreenCapture {
+            crop,
+            max_width,
+            format,
+            raw_rgba,
+            ..
+        } = req.op
+        {
+            st.capture_count += 1;
+            st.last_capture_crop = crop;
+            st.last_capture_max_width = max_width;
+            st.last_capture_raw_rgba = Some(raw_rgba);
+            st.last_capture_format = format;
+            if st.enforce_capture_rate_limit
+                && let Err(err) = st.guard.authorize_action(now, "screen_capture", "capture")
+            {
+                return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
+                    .expect("serialize capture rate limit");
+            }
+            if st.reject_webp_over_ipc
+                && matches!(
+                    format,
+                    Some(rubylight_native_api::mcp_ipc::CaptureFormat::Webp)
+                )
+            {
+                return serde_json::to_value(McpIpcResponse::err(
+                    id,
+                    McpErrorCode::Unsupported,
+                    "WebP encoding is not built into bridge; request png",
+                ))
+                .expect("serialize unsupported webp");
+            }
+            if st.rate_limit_next_captures > 0 {
+                st.rate_limit_next_captures -= 1;
+                return serde_json::to_value(McpIpcResponse::err(
+                    id,
+                    McpErrorCode::RateLimited,
+                    "synthetic rate limit backoff test",
+                ))
+                .expect("serialize rate limit");
+            }
+            let frame = st.render_frame(crop, max_width);
+            let mut val =
+                serde_json::to_value(McpIpcResponse::ok(id, McpResult::ScreenCapture(frame)))
+                    .expect("serialize capture");
+            val["result"]["frame_seq"] = json!(st.frame_seq);
+            val["result"]["timestamp_ms"] = json!(1_700_000_000_000u64 + st.frame_seq);
+            return val;
+        }
+
+        let resp = match req.op {
+            McpOp::SessionStatus | McpOp::ScreenCapture { .. } => unreachable!("handled above"),
             McpOp::MouseAction(m) => {
                 let summary = format!("{:?}", m.kind);
                 if let Err(err) = st.guard.authorize_action(now, "mouse_action", &summary) {
-                    return McpIpcResponse::err(id, err.code, err.message);
+                    return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
+                        .expect("serialize error response");
                 }
                 if let (Some(x), Some(y)) = (m.x, m.y) {
                     st.last_mouse = Some((x, y));
@@ -301,14 +442,16 @@ mod unix_e2e {
                     "keyboard_type",
                     &format!("{} chars", text.len()),
                 ) {
-                    return McpIpcResponse::err(id, err.code, err.message);
+                    return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
+                        .expect("serialize error response");
                 }
                 McpIpcResponse::ok(id, McpResult::Ack { detail: None })
             }
             McpOp::KeyboardHotkey { keys } => {
                 let summary = keys.join("+");
                 if let Err(err) = st.guard.authorize_action(now, "keyboard_hotkey", &summary) {
-                    return McpIpcResponse::err(id, err.code, err.message);
+                    return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
+                        .expect("serialize error response");
                 }
                 for k in &keys {
                     st.guard.note_key_down(k.clone(), now);
@@ -327,14 +470,16 @@ mod unix_e2e {
             McpOp::ClipboardGet => {
                 let red = redact_clipboard_summary(st.clipboard.len());
                 if let Err(err) = st.guard.authorize_action(now, "clipboard_get", &red) {
-                    return McpIpcResponse::err(id, err.code, err.message);
+                    return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
+                        .expect("serialize error response");
                 }
                 let text = st.clipboard.clone();
                 McpIpcResponse::ok(id, McpResult::Clipboard { text })
             }
             McpOp::ClipboardSet { text } => {
                 if let Err(err) = st.guard.authorize_action(now, "clipboard_set", &text) {
-                    return McpIpcResponse::err(id, err.code, err.message);
+                    return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
+                        .expect("serialize error response");
                 }
                 st.clipboard = text;
                 McpIpcResponse::ok(id, McpResult::Ack { detail: None })
@@ -509,7 +654,8 @@ mod unix_e2e {
                     agent_watchdog_ok: true,
                 }),
             ),
-        }
+        };
+        serde_json::to_value(resp).expect("serialize response")
     }
 
     struct StdioClient {
@@ -520,10 +666,33 @@ mod unix_e2e {
     }
 
     impl StdioClient {
-        async fn spawn(socket_path: &PathBuf, dev: bool) -> Self {
+        async fn spawn(socket_path: &Path, dev: bool) -> Self {
+            Self::spawn_args(
+                &[
+                    "--socket".to_owned(),
+                    socket_path.to_string_lossy().into_owned(),
+                ],
+                dev,
+            )
+            .await
+        }
+
+        async fn spawn_with_manifest(manifest_path: &Path, target: &str, dev: bool) -> Self {
+            Self::spawn_args(
+                &[
+                    "--target".to_owned(),
+                    target.to_owned(),
+                    "--manifest".to_owned(),
+                    manifest_path.to_string_lossy().into_owned(),
+                ],
+                dev,
+            )
+            .await
+        }
+
+        async fn spawn_args(extra_args: &[String], dev: bool) -> Self {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"));
-            cmd.arg("--socket")
-                .arg(socket_path)
+            cmd.args(extra_args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
@@ -950,7 +1119,7 @@ mod unix_e2e {
             .collect();
         expected.sort();
         assert_eq!(tools, expected);
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 17);
 
         let telem = text_json(&client.call_tool("dev_telemetry", json!({})).await);
         assert_eq!(telem["frames"], 500);
@@ -1289,5 +1458,461 @@ mod unix_e2e {
 
         proc.close().await;
         server.shutdown();
+    }
+
+    #[tokio::test]
+    async fn capture_forwards_bounds_passthrough_and_honest_visual_diff_baseline() {
+        let bridge = MockBridge::start(AgentGuardConfig::default()).await;
+        {
+            let mut st = bridge.state.lock().await;
+            st.use_preencoded_png = true;
+            st.bridge_info = Some(json!({
+                "target": "nightjar",
+                "version": "8.0.0",
+                "effective_guard_config": {
+                    "enabled": true,
+                    "require_session_approval": false,
+                    "panic_hotkey": "Ctrl+Alt+Esc",
+                    "human_takeover_cooldown_ms": 5000,
+                    "max_actions_per_sec": 5,
+                    "stuck_key_timeout_ms": 5000,
+                    "prefer_spectator_virtual_display": true
+                },
+                "endpoint": bridge.socket_path.to_string_lossy()
+            }));
+        }
+
+        let mut client = StdioClient::spawn(&bridge.socket_path, true).await;
+
+        // 1. screen_capture forwards crop, max_width, and raw_rgba=false and exposes frame_seq/timestamp_ms/sha256_hash
+        let cap = client
+            .call_tool(
+                "screen_capture",
+                json!({
+                    "format": "png",
+                    "crop": { "x": 4, "y": 4, "width": 32, "height": 18 },
+                    "max_width": 16
+                }),
+            )
+            .await;
+        let meta = text_json(&cap);
+        assert_eq!(meta["width"], 16);
+        assert_eq!(meta["height"], 9);
+        assert!(meta["frame_seq"].as_u64().unwrap() >= 1);
+        assert!(meta["timestamp_ms"].as_u64().unwrap() >= 1_700_000_000_000);
+        assert_eq!(meta["sha256_hash"].as_str().unwrap().len(), 64);
+
+        {
+            let st = bridge.state.lock().await;
+            assert_eq!(st.last_capture_raw_rgba, Some(false));
+            assert_eq!(st.last_capture_max_width, Some(16));
+            let c = st.last_capture_crop.expect("crop forwarded");
+            assert_eq!((c.x, c.y, c.width, c.height), (4, 4, 32, 18));
+        }
+
+        // 2. wait_for_visual_change with uncached since_hash NEVER fabricates diff_pct: 100.0
+        let wait_uncached = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({
+                    "since_hash": 999999,
+                    "timeout_ms": 500,
+                    "format": "png"
+                }),
+            )
+            .await;
+        let wait_meta = text_json(&wait_uncached);
+        assert_eq!(wait_meta["baseline_available"], false);
+        assert!(
+            wait_meta["diff_pct"].is_null(),
+            "must not fabricate diff_pct: {wait_meta}"
+        );
+        assert!(wait_meta["sha256_hash"].as_str().unwrap().len() == 64);
+
+        // 3. wait_for_visual_change backs off cleanly on RateLimited and still detects change
+        {
+            let mut st = bridge.state.lock().await;
+            st.frame_seq = 0;
+            st.mutate_on_second_frame = true;
+            st.rate_limit_next_captures = 0;
+        }
+        let _ = client
+            .call_tool("screen_capture", json!({ "format": "png" }))
+            .await;
+        {
+            let mut st = bridge.state.lock().await;
+            st.rate_limit_next_captures = 1;
+        }
+        let wait_rl = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({
+                    "since_hash": 1,
+                    "timeout_ms": 3000,
+                    "min_diff_pct": 1.0,
+                    "format": "png"
+                }),
+            )
+            .await;
+        let rl_meta = text_json(&wait_rl);
+        assert_eq!(
+            rl_meta["changed"], true,
+            "rate-limit backoff failed: {rl_meta}"
+        );
+        assert_eq!(rl_meta["baseline_available"], true);
+        assert!(rl_meta["diff_pct"].as_f64().unwrap() > 0.0);
+
+        client.close().await;
+    }
+
+    #[tokio::test]
+    async fn dev_wait_for_state_and_dev_assert_frame_and_doctor() {
+        let bridge = MockBridge::start(AgentGuardConfig::default()).await;
+        {
+            let mut st = bridge.state.lock().await;
+            st.flip_mode_after_polls = Some((2, "gaming".to_owned()));
+            st.bridge_info = Some(json!({
+                "target": "nightjar",
+                "version": "8.0.0",
+                "run_id": "test-run-1",
+                "capabilities": ["screen_capture", "compressed"],
+                "endpoint": bridge.socket_path.to_string_lossy()
+            }));
+        }
+
+        let mut client = StdioClient::spawn(&bridge.socket_path, true).await;
+
+        // dev_wait_for_state polls until mode flips to "gaming"
+        let waited = text_json(
+            &client
+                .call_tool(
+                    "dev_wait_for_state",
+                    json!({
+                        "field": "mode",
+                        "equals": "gaming",
+                        "timeout_ms": 3000
+                    }),
+                )
+                .await,
+        );
+        assert_eq!(waited["matched"], true);
+        assert_eq!(waited["actual"], "gaming");
+        assert!(waited["attempts"].as_u64().unwrap() >= 2);
+
+        // dev_assert_frame passes on non-blank frame with matching dimensions & hash
+        let pass = text_json(
+            &client
+                .call_tool(
+                    "dev_assert_frame",
+                    json!({
+                        "expect_non_blank": true,
+                        "expect_width": 64,
+                        "expect_height": 36,
+                        "expect_hash_eq": "1",
+                        "format": "png"
+                    }),
+                )
+                .await,
+        );
+        assert_eq!(pass["passed"], true);
+        assert_eq!(pass["blank"], false);
+        assert_eq!(pass["sha256_hash"].as_str().unwrap().len(), 64);
+
+        // dev_assert_frame fails honestly on blank frame
+        {
+            let mut st = bridge.state.lock().await;
+            st.blank_frame = true;
+        }
+        let fail_res = client
+            .call_tool(
+                "dev_assert_frame",
+                json!({ "expect_non_blank": true, "format": "png" }),
+            )
+            .await;
+        assert_eq!(fail_res["isError"], true);
+        let fail_text = fail_res["content"][0]["text"].as_str().unwrap();
+        let fail_json: Value = serde_json::from_str(fail_text).unwrap();
+        assert_eq!(fail_json["passed"], false);
+        assert_eq!(fail_json["blank"], true);
+
+        client.close().await;
+
+        // --doctor with --manifest (including named isolated ports and isolated profile_dir) finds reachable bridge and exits 0
+        let manifest_dir = tempfile::tempdir().expect("tempdir");
+        let manifest_path = manifest_dir.path().join("manifest.json");
+        let iso_profile = manifest_dir.path().join("profile");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string(&json!({
+                "run_id": "test-run-1",
+                "isolated": true,
+                "profile_dir": iso_profile,
+                "client_pipe": bridge.socket_path,
+                "ports": {
+                    "https": 48518,
+                    "http": 48523,
+                    "web": 48524,
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let doc_ok = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+            .args(["--doctor", "--target", "nightjar", "--manifest"])
+            .arg(&manifest_path)
+            .output()
+            .await
+            .expect("run --doctor");
+        assert_eq!(doc_ok.status.code(), Some(0));
+        let doc_json: Value = serde_json::from_slice(&doc_ok.stdout).expect("doctor JSON");
+        assert_eq!(doc_json["ok"], true);
+        assert_eq!(doc_json["verified_count"], 1);
+        assert_eq!(doc_json["reachable_count"], 1);
+        assert_eq!(doc_json["manifest"]["ports"]["https"], 48518);
+        assert_eq!(doc_json["manifest"]["ports"]["http"], 48523);
+        assert_eq!(doc_json["manifest"]["ports"]["web"], 48524);
+        assert_eq!(
+            doc_json["endpoints"][0]["bridge_info"]["run_id"],
+            "test-run-1"
+        );
+
+        // Explicit --socket outside --manifest MUST fail closed at startup!
+        let outside_sock = manifest_dir.path().join("outside.sock");
+        let doc_outside = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+            .args(["--doctor", "--target", "nightjar", "--manifest"])
+            .arg(&manifest_path)
+            .arg("--socket")
+            .arg(&outside_sock)
+            .output()
+            .await
+            .expect("run --doctor outside --socket");
+        assert!(!doc_outside.status.success());
+        let stderr_outside = String::from_utf8_lossy(&doc_outside.stderr);
+        assert!(
+            stderr_outside.contains("outside --manifest"),
+            "expected outside-manifest refusal on stderr, got: {stderr_outside}"
+        );
+
+        // --doctor with --manifest fails closed (exit 2) when bridge_info.run_id mismatches manifest
+        let bad_run_manifest = manifest_dir.path().join("bad-run-manifest.json");
+        std::fs::write(
+            &bad_run_manifest,
+            serde_json::to_string(&json!({
+                "run_id": "different-run-id",
+                "isolated": true,
+                "profile_dir": iso_profile,
+                "client_pipe": bridge.socket_path,
+                "ports": { "http": 48523 },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let doc_mismatch = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+            .args(["--doctor", "--target", "nightjar", "--manifest"])
+            .arg(&bad_run_manifest)
+            .output()
+            .await
+            .expect("run --doctor mismatch");
+        assert_eq!(doc_mismatch.status.code(), Some(2));
+        let mismatch_json: Value =
+            serde_json::from_slice(&doc_mismatch.stdout).expect("mismatch JSON");
+        assert_eq!(mismatch_json["ok"], false);
+        assert_eq!(mismatch_json["verified_count"], 0);
+
+        // Ordinary stdio tool call under --manifest verifies bridge_info on connect:
+        // matching run_id succeeds; omitting run_id on the bridge fails closed in BOTH --doctor and stdio tool calls!
+        let mut manifest_client =
+            StdioClient::spawn_with_manifest(&manifest_path, "nightjar", false).await;
+        let ok_status = text_json(&manifest_client.call_tool("session_status", json!({})).await);
+        assert_eq!(ok_status["target"], "nightjar");
+        manifest_client.close().await;
+
+        {
+            let mut st = bridge.state.lock().await;
+            st.bridge_info = Some(json!({
+                "target": "nightjar",
+                "version": "8.0.0",
+                "capabilities": ["session_status"],
+                "endpoint": bridge.socket_path.to_string_lossy()
+            }));
+        }
+        let doc_no_run = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+            .args(["--doctor", "--target", "nightjar", "--manifest"])
+            .arg(&manifest_path)
+            .output()
+            .await
+            .expect("run --doctor missing run_id");
+        assert_eq!(doc_no_run.status.code(), Some(2));
+        let no_run_json: Value =
+            serde_json::from_slice(&doc_no_run.stdout).expect("missing run_id JSON");
+        assert_eq!(no_run_json["ok"], false);
+        assert_eq!(no_run_json["verified_count"], 0);
+
+        let mut unverified_client =
+            StdioClient::spawn_with_manifest(&manifest_path, "nightjar", false).await;
+        let failed_status = unverified_client
+            .call_tool("session_status", json!({}))
+            .await;
+        assert_eq!(
+            failed_status["isError"], true,
+            "ordinary tool call must fail closed when bridge omits run_id: {failed_status}"
+        );
+        let failed_text = failed_status["content"][0]["text"].as_str().unwrap_or("");
+        assert!(
+            failed_text.contains("omitted run_id"),
+            "expected omitted run_id error, got: {failed_text}"
+        );
+        unverified_client.close().await;
+
+        // --doctor pointing at a missing socket exits 2 cleanly
+        let doc_miss = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+            .args(["--doctor", "--socket"])
+            .arg(manifest_dir.path().join("missing.sock"))
+            .output()
+            .await
+            .expect("run --doctor missing");
+        assert_eq!(doc_miss.status.code(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn webp_capture_consumes_single_rate_limit_action_when_bridge_rejects_webp() {
+        let bridge = MockBridge::start(AgentGuardConfig {
+            enabled: true,
+            require_session_approval: false,
+            max_actions_per_sec: 1,
+            ..AgentGuardConfig::default()
+        })
+        .await;
+        {
+            let mut st = bridge.state.lock().await;
+            st.use_preencoded_png = true;
+            st.enforce_capture_rate_limit = true;
+            st.reject_webp_over_ipc = true;
+            st.bridge_info = Some(json!({
+                "target": "nightjar",
+                "version": "8.0.0",
+                "capabilities": ["session_status", "screen_capture"],
+                "effective_guard_config": {
+                    "enabled": true,
+                    "require_session_approval": false,
+                    "panic_hotkey": "Ctrl+Alt+Esc",
+                    "human_takeover_cooldown_ms": 5000,
+                    "max_actions_per_sec": 1,
+                    "stuck_key_timeout_ms": 5000,
+                    "prefer_spectator_virtual_display": true
+                },
+                "endpoint": bridge.socket_path.to_string_lossy()
+            }));
+        }
+
+        let mut client = StdioClient::spawn(&bridge.socket_path, false).await;
+
+        let req_ctrl = client
+            .call_tool(
+                "agent_control",
+                json!({ "action": "request_control", "reason": "webp-rate-budget-test" }),
+            )
+            .await;
+        assert_ne!(req_ctrl["isError"], Value::Bool(true));
+
+        // Caller requests format="webp" under max_actions_per_sec=1 on a bridge that
+        // rejects WebP AFTER counting the rate-limit action. rubylight-mcp must fetch
+        // PNG in ONE IPC call and transcode locally to WebP without burning 2 actions!
+        let cap = client
+            .call_tool("screen_capture", json!({ "format": "webp" }))
+            .await;
+        assert_ne!(
+            cap["isError"],
+            Value::Bool(true),
+            "webp capture must succeed in a single rate-limited action: {cap}"
+        );
+        assert_eq!(cap["content"][0]["mimeType"], "image/webp");
+        let b64 = cap["content"][0]["data"].as_str().expect("base64 webp");
+        let raw_bytes = BASE64_STANDARD.decode(b64).expect("decode base64");
+        assert!(
+            raw_bytes.starts_with(b"RIFF") && &raw_bytes[8..12] == b"WEBP",
+            "returned image must be valid WebP"
+        );
+        let meta = text_json(&cap);
+        assert_eq!(meta["format"], "webp");
+
+        {
+            let st = bridge.state.lock().await;
+            assert_eq!(
+                st.capture_count, 1,
+                "must consume exactly 1 bridge capture action, not 2"
+            );
+            assert_eq!(
+                st.last_capture_format,
+                Some(rubylight_native_api::mcp_ipc::CaptureFormat::Png)
+            );
+        }
+
+        client.close().await;
+    }
+
+    #[tokio::test]
+    async fn dev_process_refuses_unowned_process_stop_and_tracks_owned_manifest() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let identity =
+            rubylight_mcp::ProcessIdentity::query(pid).expect("query sleep process identity");
+
+        // Manifest pointing at a different exe must NOT authorize stopping pid.
+        let wrong_mgr = rubylight_mcp::ProcessManager::new(Some(rubylight_mcp::RunManifest {
+            client_pid: Some(pid),
+            client_exe: Some(PathBuf::from("/nonexistent/nightjar")),
+            client_started_unix_ms: Some(identity.started_unix_ms),
+            ..rubylight_mcp::RunManifest::default()
+        }));
+        assert!(!wrong_mgr.is_verified_owned(rubylight_mcp::ManagedProcess::Nightjar, pid));
+
+        // Status without ownership reports owned: false.
+        let status = wrong_mgr
+            .execute(
+                rubylight_mcp::ManagedProcess::Nightjar,
+                rubylight_mcp::ProcessAction::Status,
+            )
+            .await
+            .expect("status");
+        assert!(!status.owned);
+
+        // Manifest with matching exe but missing client_started_unix_ms MUST be refused!
+        let missing_ts_mgr = rubylight_mcp::ProcessManager::new(Some(rubylight_mcp::RunManifest {
+            client_pid: Some(pid),
+            client_exe: Some(identity.exe_path.clone()),
+            client_started_unix_ms: None,
+            ..rubylight_mcp::RunManifest::default()
+        }));
+        assert!(!missing_ts_mgr.is_verified_owned(rubylight_mcp::ManagedProcess::Nightjar, pid));
+        let missing_err = missing_ts_mgr
+            .execute(
+                rubylight_mcp::ManagedProcess::Nightjar,
+                rubylight_mcp::ProcessAction::Stop,
+            )
+            .await
+            .expect_err("stop without client_started_unix_ms must fail closed");
+        assert!(missing_err.contains("client_started_unix_ms"));
+
+        // Manifest with matching exe AND recorded creation timestamp verifies and stops cleanly.
+        let ok_mgr = rubylight_mcp::ProcessManager::new(Some(rubylight_mcp::RunManifest {
+            client_pid: Some(pid),
+            client_exe: Some(identity.exe_path),
+            client_started_unix_ms: Some(identity.started_unix_ms),
+            ..rubylight_mcp::RunManifest::default()
+        }));
+        let stopped = ok_mgr
+            .execute(
+                rubylight_mcp::ManagedProcess::Nightjar,
+                rubylight_mcp::ProcessAction::Stop,
+            )
+            .await
+            .expect("stop owned");
+        assert!(stopped.detail.contains("owned pids"));
+        let _ = child.wait();
     }
 }

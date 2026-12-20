@@ -103,9 +103,11 @@ class Plan(unittest.TestCase):
             'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-desktop-usb',
             'nightjar-policy', 'nightjar-webos',
         ])
-        # The Workstation loopback test uses Nightjar policy in the probes
-        # crate. No other host crate besides the interop suite needs to run.
-        self.assertEqual(planned['host'].items, ['butterpollo-probes', 'rubylight-interop'])
+        # Both the loopback probes and the Windows live viewer tests run
+        # a Nightjar client with the same policy as the interop suite.
+        self.assertEqual(planned['host'].items, [
+            'butterpollo-host-tests', 'butterpollo-probes', 'rubylight-interop',
+        ])
         planned, _ = checks('client/protocol/desktop/src/main.rs')
         self.assertEqual(planned['client-protocol'].items, ['nightjar-desktop'])
         self.assertNotIn('host', planned)
@@ -1517,7 +1519,7 @@ class LinuxTier0(unittest.TestCase):
         planned, _ = checks('rust/core/config/src/lib.rs', platform='linux')
         self.assertEqual(
             planned['host'].items,
-            ['butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session'],
+            ['butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session', 'rubylight-mcp'],
         )
         self.assertEqual(planned['host'].skip, '')
         self.assertIn('host-windows', planned)
@@ -1533,7 +1535,7 @@ class LinuxTier0(unittest.TestCase):
         self.assertEqual(planned['host'].items, ['butterpollo-config'])
         self.assertEqual(
             planned['host'].check_only,
-            ['butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session'],
+            ['butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session', 'rubylight-mcp'],
         )
         self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
 

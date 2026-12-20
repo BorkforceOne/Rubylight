@@ -7,20 +7,24 @@ mod files;
 pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
-pub(crate) use startup::Setup;
+#[cfg(test)]
+pub(crate) use startup::set_cleanup_pending_for_test;
 pub use startup::{
     STALE_SETUP, cleanup_pending, configure, host_reserved_ports, provisioning,
     provisioning_revision, readiness, setup_state, start,
 };
+pub(crate) use startup::{Setup, cleanup_pending_at};
 
 use super::{
     recovery::{Mutation, Outcome, Recovery, Step},
-    worker::{Action, FileCompletion, FileRequest, Inventory, Result, Services},
+    worker::{
+        Action, BrowserDriverClaim, FileCompletion, FileRequest, Inventory, Result, Services,
+    },
 };
 use crate::state::{Host, Shared};
 use anyhow::ensure;
 use butterpollo_session::workstation::{
-    Attachment, Effects, IsolationEvidence, PresentationId, Role,
+    Attachment, AttachmentId, Effects, IsolationEvidence, PresentationId, Role,
     catalog::Approved,
     presentation::{
         bridge::AccessUnit,
@@ -59,6 +63,12 @@ pub trait BrowserPeers: Send + Sync {
         false
     }
     fn close(&self, visit: u64);
+    fn close_member(&self, _member: &Attachment) -> Vec<u64> {
+        Vec::new()
+    }
+    fn pending_visits(&self, _member: &Attachment) -> Vec<u64> {
+        Vec::new()
+    }
     fn interrupt(&self);
 }
 pub type BrowserInputHandler = Arc<dyn Fn(Event, Option<(i16, bool)>) -> bool + Send + Sync>;
@@ -107,9 +117,17 @@ pub(super) fn credential(
 }
 struct Observation {
     controller: Option<butterpollo_session::workstation::AttachmentId>,
+    pinned: Option<(butterpollo_session::workstation::AttachmentId, u64)>,
     session: ProviderSession,
     at: Instant,
     audio: (u64, u64),
+}
+struct BrowserDecision {
+    owner: Attachment,
+    visit: u64,
+    generation: u64,
+    epoch: u64,
+    access: butterpollo_session::workstation::access::ControllerAccess,
 }
 struct Counters {
     since: Instant,
@@ -129,6 +147,7 @@ pub struct WindowsServices {
     host: Weak<Host>,
     pub(super) worker: WorkerLink,
     pub(super) playback: bool,
+    pub(super) microphone: bool,
     initial: u64,
     desktop_id: u64,
     browser_app: AtomicU64,
@@ -140,18 +159,223 @@ pub struct WindowsServices {
     transfers: Mutex<std::collections::BTreeMap<u64, (u64, u64)>>,
     started: AtomicBool,
     playback_route: Arc<AtomicU64>,
+    microphone_route: Arc<AtomicU64>,
     listening: Arc<AtomicBool>,
     admission: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
     apps: Approved,
     observed: Mutex<Option<Observation>>,
     counters: Mutex<Counters>,
     epoch: Arc<AtomicU64>,
-    clipboard: Mutex<Option<(clipboard::Link, clipboard::Revision)>>,
     uploads: Mutex<files::Uploads>,
     policy: Mutex<(u64, WorkstationProvisioning)>,
     sockets: Mutex<Vec<Weak<std::net::TcpStream>>>,
     browser: Arc<dyn BrowserPeers>,
-    decision: Mutex<Option<(Attachment, u64, u64)>>,
+    browser_live: Arc<Mutex<std::collections::BTreeSet<u64>>>,
+    browser_viewers: Mutex<std::collections::BTreeMap<AttachmentId, (Attachment, Attachment)>>,
+    browser_drivers: Mutex<BrowserDriverBook<AttachmentId>>,
+    decision: Mutex<Option<BrowserDecision>>,
+}
+#[derive(Clone, Copy)]
+struct BrowserDriverSlot {
+    token: u64,
+    stop: bool,
+}
+struct BrowserDriverBook<K> {
+    drivers: std::collections::BTreeMap<K, BrowserDriverSlot>,
+    natives: std::collections::BTreeSet<K>,
+    next: u64,
+}
+impl<K> Default for BrowserDriverBook<K> {
+    fn default() -> Self {
+        Self {
+            drivers: std::collections::BTreeMap::new(),
+            natives: std::collections::BTreeSet::new(),
+            next: 0,
+        }
+    }
+}
+impl<K: Ord + Copy> BrowserDriverBook<K> {
+    fn claim(&mut self, key: K) -> BrowserDriverClaim {
+        if self.natives.contains(&key) {
+            return BrowserDriverClaim::Native;
+        }
+        if let Some(slot) = self.drivers.get(&key) {
+            return if slot.stop {
+                BrowserDriverClaim::Stopping
+            } else {
+                BrowserDriverClaim::Busy
+            };
+        }
+        // A fresh controller gets a new attachment id, but still uses
+        // the same worker's capture sources. Wait for the retiring owner.
+        if !self.natives.is_empty() || !self.drivers.is_empty() {
+            return BrowserDriverClaim::Stopping;
+        }
+        let token = self.next.checked_add(1).unwrap_or(1).max(1);
+        self.next = token;
+        self.drivers
+            .insert(key, BrowserDriverSlot { token, stop: false });
+        BrowserDriverClaim::Claimed(token)
+    }
+    fn release(&mut self, key: K, token: u64) -> bool {
+        if self
+            .drivers
+            .get(&key)
+            .is_some_and(|slot| slot.token == token)
+        {
+            self.drivers.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
+    fn request_stop(&mut self, key: K, token: u64) -> bool {
+        if let Some(slot) = self.drivers.get_mut(&key)
+            && slot.token == token
+        {
+            slot.stop = true;
+            true
+        } else {
+            false
+        }
+    }
+    fn stop_requested(&self, key: K, token: u64) -> bool {
+        self.drivers
+            .get(&key)
+            .is_some_and(|slot| slot.token == token && slot.stop)
+    }
+    fn capture_busy(&self, key: K) -> bool {
+        !self.drivers.is_empty() || self.natives.iter().any(|id| *id != key)
+    }
+    fn publisher_begin(&mut self, key: K) -> bool {
+        if !self.natives.insert(key) {
+            return false;
+        }
+        for slot in self.drivers.values_mut() {
+            slot.stop = true;
+        }
+        true
+    }
+    fn publisher_end(&mut self, key: K) {
+        self.natives.remove(&key);
+    }
+    fn publisher_handoff(&mut self, key: K) -> Option<u64> {
+        if self.capture_busy(key) || !self.natives.remove(&key) {
+            return None;
+        }
+        match self.claim(key) {
+            BrowserDriverClaim::Claimed(token) => Some(token),
+            _ => None,
+        }
+    }
+}
+fn should_release_browser_driver(
+    stop: bool,
+    native: bool,
+    pending: bool,
+    surviving_viewer: bool,
+) -> bool {
+    stop || native || (!pending && !surviving_viewer)
+}
+fn valid_browser_viewer(issuer: &Attachment, viewer: &Attachment) -> bool {
+    issuer.role == Role::Control
+        && viewer.role == Role::Viewer
+        && viewer.device.starts_with("browser-viewer:")
+        && viewer.presentation == issuer.presentation
+        && viewer.generation == issuer.generation
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ResolvedBrowserTarget {
+    app: u64,
+    size: (u32, u32),
+}
+/// An exchanged browser invitation can outlive its publisher. Remember
+/// one authorized top-level source from the actual subscription for a
+/// later work-attach. Never promote a dialog or terminal into that role.
+fn pinned_browser_target(
+    ids: &[u64],
+    selected: u64,
+    preferred: u64,
+    initial: u64,
+    allowed: impl Fn(u64) -> bool,
+) -> Option<u64> {
+    ids.iter()
+        .copied()
+        .filter(|&id| id != 0 && (selected == 0 || id == selected) && allowed(id))
+        .min_by_key(|&id| (id != preferred, id != initial, id))
+}
+
+/// Resolve a browser capture target only from the current authorized process
+/// snapshot. Explicit missing targets fail closed. A stale cached apps target
+/// is cleared, and only currently running authorized processes may replace it.
+fn resolve_browser_target(
+    selected: u64,
+    preferred: u64,
+    desktop_id: u64,
+    desktop_size: Option<(u32, u32)>,
+    desktop_allowed: bool,
+    initial: Option<u64>,
+    running_authorized: &[(u64, (u32, u32))],
+) -> (Option<ResolvedBrowserTarget>, bool) {
+    let size_for = |app: u64| {
+        running_authorized
+            .iter()
+            .find(|(id, _)| *id == app)
+            .map(|(_, size)| *size)
+    };
+    let preferred_valid = if preferred == desktop_id {
+        selected == desktop_id && desktop_allowed && desktop_size.is_some()
+    } else {
+        preferred != 0 && size_for(preferred).is_some()
+    };
+    let clear_stale = preferred != 0 && !preferred_valid;
+    if selected == desktop_id {
+        if !desktop_allowed {
+            return (None, clear_stale);
+        }
+        return (
+            desktop_size.map(|size| ResolvedBrowserTarget {
+                app: desktop_id,
+                size,
+            }),
+            clear_stale,
+        );
+    }
+    if selected != 0 {
+        return (
+            size_for(selected).map(|size| ResolvedBrowserTarget {
+                app: selected,
+                size,
+            }),
+            clear_stale,
+        );
+    }
+    if preferred_valid {
+        return (
+            Some(ResolvedBrowserTarget {
+                app: preferred,
+                size: size_for(preferred).expect("checked"),
+            }),
+            false,
+        );
+    }
+    let Some(initial) = initial else {
+        return (None, clear_stale);
+    };
+    let chosen = running_authorized
+        .iter()
+        .min_by_key(|(app, _)| (*app != initial, *app))
+        .copied()
+        .map(|(app, size)| ResolvedBrowserTarget { app, size });
+    (chosen, clear_stale)
+}
+fn detach_browser_viewer_entry<K: Ord, T: PartialEq>(
+    viewers: &mut std::collections::BTreeMap<K, (T, T)>,
+    member: &T,
+) {
+    // Exact attachment identity only: a stale teardown must not remove a
+    // replacement viewer that happens to reuse an identifier or label.
+    viewers.retain(|_, (_, current)| current != member);
 }
 fn require(check: bool) -> Result<()> {
     check.then_some(()).ok_or(Unavailable)
@@ -196,6 +420,31 @@ fn warn_file_error(op: &'static str, error: &anyhow::Error) {
     );
 }
 
+fn video_record_into(
+    out: &mut Vec<u8>,
+    generation: u64,
+    (window, incarnation): (u64, u64),
+    packet: &[u8],
+) -> bool {
+    const MAX_DATAGRAM: usize = 65535;
+    if generation == 0
+        || window == 0
+        || incarnation == 0
+        || packet.is_empty()
+        || packet.len() > MAX_DATAGRAM
+    {
+        return false;
+    }
+    out.clear();
+    out.reserve(32 + packet.len());
+    out.extend_from_slice(b"RWVD\x01\0\0\0");
+    for id in [generation, window, incarnation] {
+        out.extend_from_slice(&id.to_le_bytes());
+    }
+    out.extend_from_slice(packet);
+    true
+}
+
 fn live(h: &Shared) -> bool {
     !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
@@ -224,6 +473,98 @@ impl WindowsServices {
     fn browser_target(&self) -> Option<u64> {
         let id = self.browser_app.load(Ordering::Acquire);
         (id != 0 && id != self.terminal_id).then_some(id)
+    }
+    fn observed_session(&self) -> Option<ProviderSession> {
+        self.observed
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|observation| observation.session.clone())
+    }
+    fn exact_browser_viewer(&self, issuer: &Attachment) -> Option<Attachment> {
+        let viewers = self.browser_viewers.lock().ok()?;
+        let (stored, member) = viewers.get(&issuer.id)?;
+        (stored == issuer && valid_browser_viewer(issuer, member)).then(|| member.clone())
+    }
+    fn clear_stale_browser_selection(&self, preferred: u64) {
+        let mut surface = self
+            .browser_surface
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        if self
+            .browser_app
+            .compare_exchange(preferred, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            surface.revision = surface.revision.saturating_add(1);
+            surface.size = (0, 0);
+        }
+    }
+    fn browser_target_for_session(
+        &self,
+        m: &Attachment,
+        session: &ProviderSession,
+        pinned_only: bool,
+    ) -> Result<(u64, (u32, u32))> {
+        let (topology, processes) = self.snapshot(session)?;
+        let running = processes
+            .iter()
+            .filter(|p| {
+                p.app != self.terminal_id
+                    && p.app != self.desktop_id
+                    && self.apps.contains_key(&p.app)
+                    && self.can_stream(m, p.app)
+            })
+            .filter_map(|p| p.size.map(|size| (p.app, size)))
+            .collect::<Vec<_>>();
+        let desktop_allowed =
+            self.desktop_verified.load(Ordering::Acquire) && self.can_stream(m, self.desktop_id);
+        let desktop_size = topology
+            .displays()
+            .first()
+            .map(|display| (display.width, display.height));
+        let selected = self.selected.load(Ordering::Acquire);
+        let preferred = if pinned_only {
+            let observed = self.observed.lock().map_err(|_| Unavailable)?;
+            let (issuer, target) = observed
+                .as_ref()
+                .and_then(|o| o.pinned)
+                .ok_or(Unavailable)?;
+            require(issuer == m.id && (selected == 0 || selected == target))?;
+            target
+        } else {
+            self.browser_app.load(Ordering::Acquire)
+        };
+        let (resolved, clear_stale) = resolve_browser_target(
+            selected,
+            preferred,
+            self.desktop_id,
+            desktop_size,
+            desktop_allowed,
+            (!pinned_only).then_some(self.initial),
+            &running,
+        );
+        if clear_stale && !pinned_only {
+            self.clear_stale_browser_selection(preferred);
+        }
+        let resolved = resolved.ok_or(Unavailable)?;
+        Ok((resolved.app, resolved.size))
+    }
+    /// Resolve the one application granted by the active presentation, never
+    /// an arbitrary first window. Controller requests require the live
+    /// controller session; a surviving viewer may continue only an exact
+    /// previously pinned source against the current authorized processes.
+    fn browser_attach_target(&self, m: &Attachment, control: bool) -> Result<(u64, (u32, u32))> {
+        let (session, pinned_only) = match self.controller_session(m) {
+            Ok(session) => (session, false),
+            Err(_) if control => return Err(Unavailable),
+            Err(_) => {
+                require(self.valid(m) && self.exact_browser_viewer(m).is_some())?;
+                let session = self.observed_session().ok_or(Unavailable)?;
+                (session, true)
+            }
+        };
+        self.browser_target_for_session(m, &session, pinned_only)
     }
     fn session(&self, generation: u64) -> Result<ProviderSession> {
         self.observed
@@ -269,6 +610,20 @@ impl WindowsServices {
         let epoch = self.epoch.load(Ordering::Acquire);
         self.worker
             .call(s, op, &|| {
+                self.active() && self.epoch.load(Ordering::Acquire) == epoch && allowed()
+            })
+            .map_err(|_| Unavailable)
+    }
+    fn rpc_playback(
+        &self,
+        s: &ProviderSession,
+        op: Operation,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Answer> {
+        require(&self.session(s.generation)? == s)?;
+        let epoch = self.epoch.load(Ordering::Acquire);
+        self.worker
+            .call_playback(s, op, &|| {
                 self.active() && self.epoch.load(Ordering::Acquire) == epoch && allowed()
             })
             .map_err(|_| Unavailable)
@@ -321,12 +676,14 @@ impl WindowsServices {
         Ok((Topology::decode(&displays).ok_or(Unavailable)?, processes))
     }
     fn release(&self, generation: u64, input: bool, media: bool) -> Result<()> {
-        if input || media {
+        if media {
+            // Stopping all media retires every remote sender. Releasing only
+            // a departing paired holder's input must leave surviving browser
+            // viewers and their shared feed untouched.
+            self.epoch.fetch_add(1, Ordering::AcqRel);
             self.browser.interrupt();
-            if media {
-                self.listening.store(false, Ordering::Release);
-            }
-            *self.decision.lock().map_err(|_| Unavailable)? = None;
+            self.listening.store(false, Ordering::Release);
+            self.microphone_route.store(0, Ordering::Release);
         }
         let Ok(session) = self.session(generation) else {
             return Ok(());
@@ -334,7 +691,14 @@ impl WindowsServices {
         let result = self
             .worker
             .call(&session, Operation::Release { input, media }, &|| true);
-        require(matches!(result, Ok(Answer::Done)))
+        // A terminated worker has no remaining input or capture handles
+        // and can never acknowledge Release. Only the original process
+        // handle can prove this. The owner still verifies and ends its own
+        // desktop, and recovery still checks that Windows removed the child.
+        require(
+            matches!(result, Ok(Answer::Done))
+                || matches!(self.worker.confirm_exit(&session), Ok(true)),
+        )
     }
 }
 const OWNER: &str = "rubylight.windows.child.v1";
@@ -367,21 +731,29 @@ impl Recovery for WindowsServices {
         Ok(Outcome::AlreadyReleased)
     }
 }
-fn windows_capabilities(desktop_presentation: bool) -> wire::WorkstationCapabilities {
+fn windows_capabilities(
+    desktop_presentation: bool,
+    microphone: bool,
+) -> wire::WorkstationCapabilities {
     wire::WorkstationCapabilities {
         wheel_input: true,
         pen_input: true,
         multi_app: true,
+        microphone,
         desktop_presentation,
         clipboard_image: true,
         files_download: true,
+        file_cancel: true,
         ..Default::default()
     }
 }
 
 impl Services for WindowsServices {
     fn capabilities(&self) -> wire::WorkstationCapabilities {
-        windows_capabilities(self.desktop_verified.load(Ordering::Acquire))
+        windows_capabilities(
+            self.desktop_verified.load(Ordering::Acquire),
+            self.microphone,
+        )
     }
     fn playback_available(&self) -> bool {
         self.playback
@@ -400,11 +772,20 @@ impl Services for WindowsServices {
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.listening.store(false, Ordering::Release);
         self.playback_route.store(0, Ordering::Release);
+        self.microphone_route.store(0, Ordering::Release);
         self.worker.interrupt();
         let sockets = std::mem::take(&mut *self.sockets.lock().unwrap_or_else(|e| e.into_inner()));
         for stream in sockets.into_iter().filter_map(|s| s.upgrade()) {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+        self.browser_live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.browser_viewers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.browser.interrupt();
     }
     fn track_socket(&self, socket: Weak<std::net::TcpStream>) -> bool {
@@ -567,7 +948,37 @@ impl Services for WindowsServices {
             && &o.session == s
             && m.role == Role::Control
         {
+            if o.controller != Some(m.id) {
+                o.pinned = None;
+            }
             o.controller = Some(m.id);
+        }
+    }
+    fn publisher_pinned(&self, owner: &Attachment, ids: &[u64]) {
+        let target = pinned_browser_target(
+            ids,
+            self.selected.load(Ordering::Acquire),
+            self.browser_app.load(Ordering::Acquire),
+            self.initial,
+            |id| {
+                id != self.terminal_id
+                    && (id == self.desktop_id || self.apps.contains_key(&id))
+                    && self.can_stream(owner, id)
+            },
+        );
+        if let Ok(mut observed) = self.observed.lock()
+            && let Some(o) = observed.as_mut()
+        {
+            if o.controller == Some(owner.id) {
+                o.pinned = target.map(|id| (owner.id, id));
+            } else if o
+                .pinned
+                .is_some_and(|(original, id)| original == owner.id && !ids.contains(&id))
+            {
+                // After a disconnect only retire a lost source. Surviving
+                // viewers never acquire another app as a fallback.
+                o.pinned = None;
+            }
         }
     }
     fn observe(&self, s: &ProviderSession) -> Result<IsolationEvidence> {
@@ -576,8 +987,10 @@ impl Services for WindowsServices {
         let mut last = self.observed.lock().map_err(|_| Unavailable)?;
         require(last.as_ref().is_none_or(|o| o.session == *s))?;
         let controller = last.as_ref().and_then(|o| o.controller);
+        let pinned = last.as_ref().and_then(|o| o.pinned);
         *last = Some(Observation {
             controller,
+            pinned,
             session: s.clone(),
             at: Instant::now(),
             audio: (proof.media.audio_lease, proof.device.device_lease),
@@ -617,15 +1030,23 @@ impl Services for WindowsServices {
             self.worker.interrupt_keys();
         }
         if effects.close_channels || effects.stop_media {
-            if let Some(o) = self.observed.lock().map_err(|_| Unavailable)?.as_mut() {
+            if effects.retires_controller()
+                && let Some(o) = self.observed.lock().map_err(|_| Unavailable)?.as_mut()
+            {
                 o.controller = None;
+                if effects.stop_media {
+                    o.pinned = None;
+                }
             }
-            *self.clipboard.lock().map_err(|_| Unavailable)? = None;
-            *self.uploads.lock().map_err(|_| Unavailable)? = Default::default();
+            let pending = self
+                .uploads
+                .lock()
+                .map_err(|_| Unavailable)?
+                .close_channels(effects);
             if let Ok(session) = self.session(generation) {
                 let _ = self
                     .worker
-                    .call(&session, Operation::ClearClipboard, &|| true);
+                    .call(&session, Operation::ClearClipboard { pending }, &|| true);
             }
         }
         if effects.release_input
@@ -660,6 +1081,8 @@ impl Services for WindowsServices {
         )?;
         *slot = None;
         self.started.store(false, Ordering::Release);
+        self.browser_app.store(0, Ordering::Release);
+        *self.browser_surface.write().map_err(|_| Unavailable)? = BrowserSurface::default();
         *self.uploads.lock().map_err(|_| Unavailable)? = Default::default();
         *self.counters.lock().map_err(|_| Unavailable)? = Default::default();
         self.transfers.lock().map_err(|_| Unavailable)?.clear();
@@ -920,20 +1343,23 @@ impl Services for WindowsServices {
         send: &mut dyn FnMut(&[u8]) -> bool,
     ) -> bool {
         let epoch = self.epoch.load(Ordering::Acquire);
+        let Some(host) = self.host.upgrade() else {
+            return false;
+        };
         let attachment_valid = || {
             self.epoch.load(Ordering::Acquire) == epoch
-                && self.valid(m)
+                && current(&host, m)
                 && (m.role != Role::Control || self.controller_session(m).is_ok())
         };
         if packets.is_empty() || !attachment_valid() {
             return false;
         }
         let mut bytes = 0;
+        let mut record = Vec::with_capacity(32 + packets[0].len());
         for packet in packets {
-            let Ok(record) = rubylight_wire::work_bind::video_record(m.generation, track, packet)
-            else {
+            if !video_record_into(&mut record, m.generation, track, packet) {
                 return false;
-            };
+            }
             if !attachment_valid() || !send(&record) {
                 return false;
             }
@@ -946,7 +1372,10 @@ impl Services for WindowsServices {
         true
     }
     fn audio(&self, route: &audio::Route) -> Result<Option<Box<dyn audio::AudioPort>>> {
-        if !self.playback || route.direction() != audio::Direction::Playback {
+        let direction = route.direction();
+        if (direction == audio::Direction::Playback && !self.playback)
+            || (direction == audio::Direction::Microphone && !self.microphone)
+        {
             return Ok(None);
         }
         let observed = self.observed.lock().map_err(|_| Unavailable)?;
@@ -957,35 +1386,50 @@ impl Services for WindowsServices {
         )?;
         let id = rand::random::<u64>().max(1);
         let opened = self.epoch.load(Ordering::Acquire);
-        require(
-            self.playback_route
-                .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok(),
-        )?;
-        self.listening.store(true, Ordering::Release);
-        Ok(Some(Box::new(Playback {
-            link: self.worker.clone(),
-            id,
-            active: self.playback_route.clone(),
-            listening: self.listening.clone(),
-            route: route.clone(),
-            epoch: self.epoch.clone(),
-            opened,
-        })))
+        match direction {
+            audio::Direction::Playback => {
+                require(
+                    self.playback_route
+                        .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok(),
+                )?;
+                self.listening.store(true, Ordering::Release);
+                Ok(Some(Box::new(Playback {
+                    link: self.worker.clone(),
+                    id,
+                    active: self.playback_route.clone(),
+                    listening: self.listening.clone(),
+                    route: route.clone(),
+                    epoch: self.epoch.clone(),
+                    opened,
+                })))
+            }
+            audio::Direction::Microphone => {
+                require(
+                    self.microphone_route
+                        .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok(),
+                )?;
+                Ok(Some(Box::new(Microphone {
+                    link: self.worker.clone(),
+                    id,
+                    active: self.microphone_route.clone(),
+                    route: route.clone(),
+                    epoch: self.epoch.clone(),
+                    opened,
+                })))
+            }
+        }
     }
     fn revision(&self, s: &ProviderSession) -> Result<clipboard::Revision> {
         self.clipboard_revision(s).map(|v| v.0)
     }
-    fn clipboard_change(
+    fn clipboard_status(
         &self,
         m: &Attachment,
-        link: clipboard::Link,
-    ) -> Option<(clipboard::Revision, clipboard::Format)> {
-        let (n, text) = self
-            .clipboard_revision(&self.controller_session(m).ok()?)
-            .ok()?;
-        let old = self.clipboard.lock().ok()?.replace((link, n))?;
-        (old.0 == link && old.1 < n).then_some((n, text?))
+    ) -> Option<(clipboard::Revision, Option<clipboard::Format>)> {
+        self.clipboard_revision(&self.controller_session(m).ok()?)
+            .ok()
     }
     fn copy(
         &self,
@@ -1140,10 +1584,26 @@ impl Services for WindowsServices {
             .ok()?
             .prepare(&h, m, offer, kind, download, &expected)
     }
-    fn file_bound(&self, m: &Attachment, link: service::Link) {
-        if let Ok(mut uploads) = self.uploads.lock() {
-            uploads.bound(m, link)
-        }
+    fn file_bound(
+        &self,
+        m: &Attachment,
+        prior: Option<service::Link>,
+        link: service::Link,
+        lifetime: service::FileLifetime,
+    ) -> Result<()> {
+        require(
+            self.uploads
+                .lock()
+                .map_err(|_| Unavailable)?
+                .bound(m, prior, link, lifetime),
+        )
+    }
+    fn file_cancelled(&self, m: &Attachment, link: service::Link) -> Result<()> {
+        self.uploads
+            .lock()
+            .map_err(|_| Unavailable)?
+            .cancel(m, link);
+        Ok(())
     }
     fn downloaded(&self, m: &Attachment, link: service::Link) -> Result<()> {
         require(
@@ -1202,7 +1662,8 @@ impl Services for WindowsServices {
                 )? {
                     Answer::Revision(now, _) if now > files.revision => files.keep(),
                     Answer::Denied if authorized() => {
-                        tracing::info!("Work clipboard changed after file upload")
+                        tracing::info!("Work clipboard changed after file upload");
+                        return Err(Unavailable);
                     }
                     _ => return Err(Unavailable),
                 }
@@ -1228,51 +1689,180 @@ impl Services for WindowsServices {
         if !allowed || !self.valid(m) {
             return false;
         }
+        let Some(access) = self.host.upgrade().and_then(|h| credential(&h, m)) else {
+            return false;
+        };
         self.decision.lock().is_ok_and(|mut slot| {
             if mark != self.epoch.load(Ordering::Acquire)
-                || slot.as_ref().is_some_and(|(_, _, when)| *when == mark)
+                || slot.as_ref().is_some_and(|d| d.epoch == mark)
             {
                 return false;
             }
-            *slot = Some((m.clone(), visit, mark));
+            *slot = Some(BrowserDecision {
+                owner: m.clone(),
+                visit,
+                generation: m.generation,
+                epoch: mark,
+                access,
+            });
+            true
+        })
+    }
+    fn rebind_browser_control(&self, old: &Attachment, new: &Attachment, visit: u64) -> bool {
+        if old.id == new.id
+            || new.role != Role::Control
+            || new.device != old.device
+            || new.path != old.path
+            || new.presentation != old.presentation
+            || new.generation < old.generation
+            || !self.valid(new)
+        {
+            return false;
+        }
+        let Some(h) = self.host.upgrade() else {
+            return false;
+        };
+        let Some(access) = credential(&h, new) else {
+            return false;
+        };
+        let mark = self.epoch.load(Ordering::Acquire);
+        self.decision.lock().is_ok_and(|mut slot| {
+            let Some(decision) = slot.as_mut() else {
+                return false;
+            };
+            if decision.epoch != mark
+                || decision.owner != *old
+                || decision.visit != visit
+                || decision.generation != old.generation
+                || !decision.access.same_grant(&access)
+            {
+                return false;
+            }
+            decision.owner = new.clone();
+            decision.generation = new.generation;
             true
         })
     }
     fn browser_control(&self, m: &Attachment, visit: u64) -> bool {
+        if !self.valid(m) {
+            return false;
+        }
+        let Some(h) = self.host.upgrade() else {
+            return false;
+        };
+        let Some(access) = credential(&h, m) else {
+            return false;
+        };
         self.decision.lock().is_ok_and(|d| {
-            d.as_ref().is_some_and(|(owner, id, mark)| {
-                owner == m && *id == visit && *mark == self.epoch.load(Ordering::Acquire)
+            d.as_ref().is_some_and(|decision| {
+                decision.owner == *m
+                    && decision.visit == visit
+                    && decision.generation == m.generation
+                    && decision.epoch == self.epoch.load(Ordering::Acquire)
+                    && decision.access.same_grant(&access)
             })
-        }) && self.valid(m)
+        })
+    }
+    fn browser_driver_claim(&self, owner: &Attachment) -> BrowserDriverClaim {
+        self.browser_drivers
+            .lock()
+            .map_or(BrowserDriverClaim::Busy, |mut book| book.claim(owner.id))
+    }
+    fn browser_driver_release(&self, owner: &Attachment, token: u64) {
+        if let Ok(mut book) = self.browser_drivers.lock() {
+            book.release(owner.id, token);
+        }
+    }
+    fn browser_driver_request_stop(&self, owner: &Attachment, token: u64) -> bool {
+        self.browser_drivers
+            .lock()
+            .is_ok_and(|mut book| book.request_stop(owner.id, token))
+    }
+    fn browser_driver_active(&self, owner: &Attachment) -> bool {
+        self.browser_drivers
+            .lock()
+            .is_ok_and(|book| book.capture_busy(owner.id))
+    }
+    fn browser_driver_stop_requested(&self, owner: &Attachment, token: u64) -> bool {
+        self.browser_drivers
+            .lock()
+            .is_ok_and(|book| book.stop_requested(owner.id, token))
+    }
+    fn browser_driver_finish(&self, owner: &Attachment, token: u64) -> bool {
+        let Ok(mut book) = self.browser_drivers.lock() else {
+            return true;
+        };
+        let Some(slot) = book.drivers.get(&owner.id).copied() else {
+            return true;
+        };
+        if slot.token != token {
+            return true;
+        }
+        let native = book.natives.contains(&owner.id);
+        if should_release_browser_driver(
+            slot.stop,
+            native,
+            self.browser.pending(owner),
+            self.exact_browser_viewer(owner).is_some(),
+        ) {
+            // Keep the slot in the closing state until the caller drops the
+            // feed/source and then releases this exact token. A concurrent
+            // work-attach sees Stopping and retries after the source is gone.
+            book.request_stop(owner.id, token);
+            return true;
+        }
+        false
+    }
+    fn browser_publisher_begin(&self, owner: &Attachment) -> bool {
+        self.browser_drivers
+            .lock()
+            .is_ok_and(|mut book| book.publisher_begin(owner.id))
+    }
+    fn browser_publisher_end(&self, owner: &Attachment) {
+        if let Ok(mut book) = self.browser_drivers.lock() {
+            book.publisher_end(owner.id);
+        }
+    }
+    fn browser_publisher_handoff(&self, owner: &Attachment) -> Option<u64> {
+        self.browser_drivers
+            .lock()
+            .ok()?
+            .publisher_handoff(owner.id)
+    }
+    fn close_browser_member(&self, owner: &Attachment) {
+        for visit in self.browser.close_member(owner) {
+            self.close_browser(visit);
+        }
     }
     fn signal(
         self: Arc<Self>,
         m: &Attachment,
         visit: u64,
         control: bool,
-        deadline: Instant,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
         message: &Value,
+        activity: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Value>> {
-        require(self.valid(m) && (!control || self.browser_control(m, visit)))?;
-        let session = self.controller_session(m)?;
+        require(current() && self.valid(m) && (!control || self.browser_control(m, visit)))?;
+        let route = if control {
+            Some(self.controller_session(m)?)
+        } else {
+            self.controller_session(m).ok()
+        };
+        let target = if message["type"] == "work-attach" {
+            Some(self.browser_attach_target(m, control)?)
+        } else {
+            None
+        };
         let epoch = self.epoch.clone();
         let mark = epoch.load(Ordering::Acquire);
         let h = self.host.clone();
-        let grant = credential(&h.upgrade().ok_or(Unavailable)?, m).ok_or(Unavailable)?;
-        let app = self.windows(m, m)?.first().ok_or(Unavailable)?.id;
-        require(app != self.terminal_id)?;
-        let (topology, processes) = self.snapshot(&session)?;
-        let size = if app == self.desktop_id {
-            let d = topology.displays().first().ok_or(Unavailable)?;
-            (d.width, d.height)
-        } else {
-            processes
-                .iter()
-                .find(|p| p.app == app)
-                .and_then(|p| p.size)
-                .ok_or(Unavailable)?
-        };
-        if message["type"] == "work-attach" {
+        let was_new = self
+            .browser_live
+            .lock()
+            .map_err(|_| Unavailable)?
+            .insert(visit);
+        if let Some((app, size)) = target {
             let mut surface = self.browser_surface.write().map_err(|_| Unavailable)?;
             if self.browser_app.load(Ordering::Acquire) != app || surface.size != size {
                 surface.revision = surface.revision.checked_add(1).ok_or(Unavailable)?;
@@ -1280,30 +1870,42 @@ impl Services for WindowsServices {
                 self.browser_app.store(app, Ordering::Release);
             }
         }
-        let current = grant.watch_grant();
         let connected = Arc::new(AtomicBool::new(true));
         let flag = connected.clone();
+        let live_visits = self.browser_live.clone();
+        let weak_control = Arc::downgrade(&self);
+        let control_member = m.clone();
         let valid = Arc::new(move || {
             flag.load(Ordering::Acquire)
-                && Instant::now() < deadline
                 && epoch.load(Ordering::Acquire) == mark
                 && current()
                 && h.upgrade().is_some_and(|h| live(&h))
+                && live_visits
+                    .lock()
+                    .is_ok_and(|visits| visits.contains(&visit))
+                && (!control
+                    || weak_control
+                        .upgrade()
+                        .is_some_and(|provider| provider.browser_control(&control_member, visit)))
         });
         let link = self.worker.clone();
-        let route = session.clone();
+        let release_route = route.clone();
         let release = Arc::new(move || {
-            if control {
-                let _ = link.call(&route, Operation::ReleaseBrowser(visit), &|| true);
+            if control && let Some(route) = &release_route {
+                let _ = link.call(route, Operation::ReleaseBrowser(visit), &|| true);
             }
         });
         let allowed = valid.clone();
         let worker = self.worker.clone();
         let weak = Arc::downgrade(&self);
+        let input_route = route.clone();
         let input = Arc::new(move |event: Event, wheel| {
             if !control || !allowed() {
                 return false;
             }
+            let Some(session) = &input_route else {
+                return false;
+            };
             let Some(provider) = weak.upgrade() else {
                 return false;
             };
@@ -1313,9 +1915,9 @@ impl Services for WindowsServices {
             let Ok(event) = event.encode() else {
                 return false;
             };
-            matches!(
+            let delivered = matches!(
                 worker.call(
-                    &session,
+                    session,
                     Operation::Browser {
                         visit,
                         app,
@@ -1325,27 +1927,93 @@ impl Services for WindowsServices {
                     &*allowed
                 ),
                 Ok(Answer::Done)
-            )
+            );
+            if delivered {
+                activity();
+            }
+            delivered
         });
-        self.browser
-            .signal(
-                visit,
-                BrowserSession {
-                    access: control.then(|| BrowserAccess::new(&self, m, visit, valid.clone())),
-                    member: m.clone(),
-                    control,
-                    current: valid,
-                    input,
-                    surface: self.browser_surface.clone(),
-                    connected,
-                    release,
-                },
-                message,
-            )
-            .map_err(|_| Unavailable)
+        let result = self.browser.signal(
+            visit,
+            BrowserSession {
+                access: control.then(|| BrowserAccess::new(&self, m, visit, valid.clone())),
+                member: m.clone(),
+                control,
+                current: valid,
+                input,
+                surface: self.browser_surface.clone(),
+                connected,
+                release,
+            },
+            message,
+        );
+        if result.is_err()
+            && was_new
+            && let Ok(mut visits) = self.browser_live.lock()
+        {
+            visits.remove(&visit);
+        }
+        result.map_err(|_| Unavailable)
+    }
+    fn browser_viewer_attach(&self, issuer: &Attachment, member: &Attachment) {
+        if valid_browser_viewer(issuer, member)
+            && let Ok(mut viewers) = self.browser_viewers.lock()
+        {
+            viewers.insert(issuer.id, (issuer.clone(), member.clone()));
+        }
+    }
+    fn browser_viewer_detach(&self, member: &Attachment) {
+        if let Ok(mut viewers) = self.browser_viewers.lock() {
+            detach_browser_viewer_entry(&mut viewers, member);
+        }
+    }
+    fn browser_viewer_member(&self, issuer: &Attachment) -> Option<Attachment> {
+        self.exact_browser_viewer(issuer)
+    }
+    fn browser_video_app(&self) -> Option<u64> {
+        self.browser_target()
+    }
+    fn browser_source(
+        &self,
+        owner: &Attachment,
+        viewer: Option<&Attachment>,
+    ) -> Result<Application> {
+        let (session, pinned_only) = match self.controller_session(owner) {
+            Ok(session) => (session, false),
+            Err(_) => {
+                require(owner.role == Role::Control && self.valid(owner))?;
+                let viewer = viewer.ok_or(Unavailable)?;
+                let expected = self.exact_browser_viewer(owner).ok_or(Unavailable)?;
+                require(&expected == viewer)?;
+                let session = self.observed_session().ok_or(Unavailable)?;
+                (session, true)
+            }
+        };
+        if let Some(viewer) = viewer {
+            require(self.exact_browser_viewer(owner).as_ref() == Some(viewer))?;
+        }
+        let (app, _) = self.browser_target_for_session(owner, &session, pinned_only)?;
+        Ok(Application {
+            id: app,
+            reopen: None,
+        })
     }
     fn browser_video(&self, m: &Attachment, app: u64, unit: &AccessUnit) -> bool {
-        self.browser_target() == Some(app) && self.can_stream(m, app) && self.browser.video(m, unit)
+        if self.browser_target() != Some(app) {
+            return false;
+        }
+        let issuer = self
+            .browser_viewers
+            .lock()
+            .ok()
+            .and_then(|viewers| {
+                viewers
+                    .values()
+                    .find(|(stored, member)| member == m && valid_browser_viewer(stored, member))
+                    .map(|(issuer, _)| issuer.clone())
+            })
+            .unwrap_or_else(|| m.clone());
+        self.can_stream(&issuer, app) && self.browser.video(&issuer, unit)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)
@@ -1353,18 +2021,56 @@ impl Services for WindowsServices {
     fn browser_pending(&self, m: &Attachment) -> bool {
         self.browser.pending(m)
     }
+    fn browser_pending_visits(&self, m: &Attachment) -> Vec<u64> {
+        self.browser.pending_visits(m)
+    }
     fn close_browser(&self, visit: u64) {
+        if let Ok(mut visits) = self.browser_live.lock() {
+            visits.remove(&visit);
+        }
         self.browser.close(visit);
-        if let Ok(mut slot) = self.decision.lock()
-            && slot.as_ref().is_some_and(|(_, id, _)| *id == visit)
-            && let Some((m, _, _)) = slot.take()
-            && let Ok(s) = self.controller_session(&m)
+        let decision = if let Ok(mut slot) = self.decision.lock() {
+            if slot
+                .as_ref()
+                .is_some_and(|decision| decision.visit == visit)
+            {
+                slot.take()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(decision) = decision
+            && let Some(s) = self
+                .controller_session(&decision.owner)
+                .ok()
+                .or_else(|| self.observed_session())
         {
             let _ = self
                 .worker
                 .call(&s, Operation::ReleaseBrowser(visit), &|| true);
         }
     }
+}
+
+fn blocks_from_packets(
+    start: Instant,
+    packets: Vec<workstation::supervisor::service::PlaybackPacket>,
+) -> Result<Vec<audio::PlaybackBlock>> {
+    packets
+        .into_iter()
+        .map(|packet| {
+            let captured = start
+                .checked_sub(Duration::from_micros(packet.age_us.into()))
+                .ok_or(Unavailable)?;
+            let block = audio::Block::new(audio::Direction::Playback, &packet.samples);
+            Ok(audio::PlaybackBlock {
+                captured,
+                block: block.map_err(|_| Unavailable)?,
+            })
+        })
+        .collect()
 }
 
 struct Playback {
@@ -1384,29 +2090,39 @@ impl audio::AudioPort for Playback {
         )?;
         Ok(&self.route)
     }
-    fn playback(&mut self, allowed: &dyn Fn() -> bool) -> Result<Option<audio::Block>> {
+    fn playback(
+        &mut self,
+        limit: usize,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Vec<audio::PlaybackBlock>> {
         self.recheck()?;
+        require((1..=audio::MAX_PLAYBACK_BLOCKS).contains(&limit))?;
         if !self.listening.load(Ordering::Acquire) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let start = Instant::now();
-        let Answer::Audio(samples) = self
-            .link
-            .call(self.route.session(), Operation::Playback(self.id), &|| {
-                allowed() && self.listening.load(Ordering::Acquire) && self.recheck().is_ok()
-            })
-            .map_err(|_| Unavailable)?
-        else {
-            return Err(Unavailable);
+        let op = Operation::Playback {
+            route: self.id,
+            limit: limit as u8,
         };
-        if samples.is_empty() || start.elapsed() >= Duration::from_millis(50) {
-            return Ok(None);
-        }
-        audio::Block::new(audio::Direction::Playback, &samples)
-            .map(Some)
-            .map_err(|_| Unavailable)
+        let answer = self.link.call_playback(self.route.session(), op, &|| {
+            allowed() && self.listening.load(Ordering::Acquire) && self.recheck().is_ok()
+        });
+        let batch = match answer {
+            Ok(Answer::Audio(batch)) => batch,
+            Ok(_) | Err(_) => {
+                // A concurrent route stop/detach leaves the original route
+                // identity intact but silences it; an epoch/port loss does not.
+                if !self.listening.load(Ordering::Acquire) && self.recheck().is_ok() {
+                    return Ok(Vec::new());
+                }
+                return Err(Unavailable);
+            }
+        };
+        require(batch.len() <= limit)?;
+        blocks_from_packets(start, batch)
     }
-    fn microphone(&mut self, _: &audio::Block, _: &dyn Fn() -> bool) -> Result<()> {
+    fn microphone(&mut self, _: &audio::Block, _: Instant, _: &dyn Fn() -> bool) -> Result<()> {
         Err(Unavailable)
     }
 }
@@ -1419,11 +2135,63 @@ impl Drop for Playback {
         {
             self.listening.store(false, Ordering::Release);
         }
-        let _ = self.link.call(
+        let _ = self.link.call_playback(
             self.route.session(),
             Operation::StopPlayback(self.id),
             &|| true,
         );
+    }
+}
+
+struct Microphone {
+    link: WorkerLink,
+    id: u64,
+    active: Arc<AtomicU64>,
+    route: audio::Route,
+    epoch: Arc<AtomicU64>,
+    opened: u64,
+}
+impl audio::AudioPort for Microphone {
+    fn recheck(&self) -> Result<&audio::Route> {
+        require(
+            self.epoch.load(Ordering::Acquire) == self.opened
+                && self.active.load(Ordering::Acquire) == self.id,
+        )?;
+        Ok(&self.route)
+    }
+    fn playback(&mut self, _: usize, _: &dyn Fn() -> bool) -> Result<Vec<audio::PlaybackBlock>> {
+        Err(Unavailable)
+    }
+    fn microphone(
+        &mut self,
+        block: &audio::Block,
+        started: Instant,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.recheck()?;
+        if block.direction() != audio::Direction::Microphone {
+            return Err(Unavailable);
+        }
+        if !allowed() {
+            return Ok(());
+        }
+        let _ = self
+            .link
+            .call_microphone(self.route.session(), block.samples(), started, &|| {
+                allowed() && self.recheck().is_ok()
+            })
+            .map_err(|_| Unavailable)?;
+        Ok(())
+    }
+}
+impl Drop for Microphone {
+    fn drop(&mut self) {
+        let _ = self
+            .active
+            .compare_exchange(self.id, 0, Ordering::AcqRel, Ordering::Acquire);
+        let _ = self
+            .link
+            .call_microphone(self.route.session(), &[], Instant::now(), &|| true);
     }
 }
 
@@ -1432,15 +2200,250 @@ mod tests {
     use super::*;
 
     #[test]
+    fn playback_packets_keep_the_original_capture_age_without_refreshing() {
+        let start = Instant::now();
+        let packet = |age_us| workstation::supervisor::service::PlaybackPacket {
+            age_us,
+            samples: vec![1234; audio::Direction::Playback.samples()],
+        };
+        let blocks = blocks_from_packets(start, vec![packet(20_000), packet(5_000)]).unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].captured, start - Duration::from_micros(20_000));
+        assert_eq!(blocks[1].captured, start - Duration::from_micros(5_000));
+        assert_eq!(
+            blocks[0].block.samples(),
+            &[1234; audio::Direction::Playback.samples()]
+        );
+        assert!(blocks[0].captured.elapsed() >= Duration::from_micros(20_000));
+    }
+
+    #[test]
     fn windows_services_advertises_native_pen_input_capability() {
-        let apps_only = windows_capabilities(false);
+        let apps_only = windows_capabilities(false, false);
         assert!(apps_only.pen_input);
         assert!(apps_only.wheel_input);
         assert!(apps_only.multi_app);
+        assert!(!apps_only.microphone);
         assert!(!apps_only.desktop_presentation);
 
-        let with_desktop = windows_capabilities(true);
-        assert!(with_desktop.pen_input);
-        assert!(with_desktop.desktop_presentation);
+        let with_desktop_and_mic = windows_capabilities(true, true);
+        assert!(with_desktop_and_mic.pen_input);
+        assert!(with_desktop_and_mic.microphone);
+        assert!(with_desktop_and_mic.desktop_presentation);
+    }
+
+    #[test]
+    fn browser_driver_claim_is_exclusive_and_released_only_by_same_token() {
+        let mut book = BrowserDriverBook::<u64>::default();
+        let BrowserDriverClaim::Claimed(first) = book.claim(7) else {
+            panic!("first claim");
+        };
+        assert_eq!(book.claim(7), BrowserDriverClaim::Busy);
+        assert_eq!(book.claim(8), BrowserDriverClaim::Stopping);
+        assert!(!book.release(7, first + 1));
+        assert!(book.capture_busy(7));
+        assert!(book.release(7, first));
+        let BrowserDriverClaim::Claimed(other) = book.claim(8) else {
+            panic!("second owner");
+        };
+        assert!(!book.release(7, other));
+        assert!(!book.release(7, first));
+        assert!(book.capture_busy(7));
+        assert!(book.capture_busy(8));
+        assert!(book.release(8, other));
+        assert_eq!(book.claim(7).token_if_claimed(), Some(first + 2));
+    }
+
+    trait ClaimToken {
+        fn token_if_claimed(self) -> Option<u64>;
+    }
+    impl ClaimToken for BrowserDriverClaim {
+        fn token_if_claimed(self) -> Option<u64> {
+            match self {
+                BrowserDriverClaim::Claimed(token) => Some(token),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn browser_driver_stop_targets_only_the_exact_current_token() {
+        let mut book = BrowserDriverBook::<u64>::default();
+        let BrowserDriverClaim::Claimed(first) = book.claim(7) else {
+            panic!("claim");
+        };
+        assert!(book.request_stop(7, first));
+        assert!(book.stop_requested(7, first));
+        assert!(!book.stop_requested(7, first + 1));
+        assert!(!book.stop_requested(8, first));
+        assert_eq!(book.claim(7), BrowserDriverClaim::Stopping);
+        assert!(book.release(7, first));
+        let BrowserDriverClaim::Claimed(replacement) = book.claim(7) else {
+            panic!("replacement");
+        };
+        assert_ne!(replacement, first);
+        assert!(!book.request_stop(7, first));
+        assert!(!book.stop_requested(7, replacement));
+        assert!(!book.request_stop(99, replacement));
+    }
+
+    #[test]
+    fn new_controller_waits_for_the_previous_capture_even_after_attachment_rotation() {
+        let mut book = BrowserDriverBook::<u64>::default();
+        book.publisher_begin(7);
+        assert_eq!(book.claim(8), BrowserDriverClaim::Stopping);
+        book.publisher_begin(8);
+        assert!(book.capture_busy(8));
+        assert_eq!(book.publisher_handoff(7), None);
+        assert!(book.capture_busy(8));
+        book.publisher_end(7);
+        assert!(!book.capture_busy(8));
+        let token = book.publisher_handoff(8).unwrap();
+        book.publisher_begin(9);
+        assert!(book.stop_requested(8, token));
+        assert!(book.capture_busy(9));
+        assert!(!book.release(9, token));
+        assert!(book.release(8, token));
+        assert!(!book.capture_busy(9));
+        assert_eq!(book.publisher_handoff(8), None);
+        assert_eq!(book.claim(9), BrowserDriverClaim::Native);
+    }
+
+    #[test]
+    fn browser_driver_handover_and_native_owner_are_atomic() {
+        let mut book = BrowserDriverBook::<u64>::default();
+        let BrowserDriverClaim::Claimed(first) = book.claim(7) else {
+            panic!("claim");
+        };
+        assert!(book.publisher_begin(7));
+        assert!(!book.publisher_begin(7));
+        assert!(book.stop_requested(7, first));
+        // While native serve owns the publisher, work-attach cannot open a
+        // second capture path.
+        assert_eq!(book.claim(7), BrowserDriverClaim::Native);
+        assert!(book.release(7, first));
+        assert_eq!(book.claim(7), BrowserDriverClaim::Native);
+        // Handoff atomically releases the native marker into one continuation
+        // claim; a second handoff cannot duplicate it.
+        let token = book.publisher_handoff(7).expect("handoff claim");
+        assert_eq!(book.claim(7), BrowserDriverClaim::Busy);
+        book.publisher_begin(7);
+        assert_eq!(book.publisher_handoff(7), None);
+        assert!(book.release(7, token));
+        // A stale release cannot remove the replacement claim.
+        book.publisher_end(7);
+        let BrowserDriverClaim::Claimed(replacement) = book.claim(7) else {
+            panic!("replacement");
+        };
+        assert!(!book.release(7, token));
+        assert!(book.release(7, replacement));
+    }
+
+    #[test]
+    fn browser_followup_pins_only_an_authorized_source_in_the_bound_layout() {
+        let allowed = |id| matches!(id, 10 | 20 | 999);
+        let bound = [4, 20, 10, 5];
+        assert_eq!(pinned_browser_target(&bound, 0, 0, 20, allowed), Some(20));
+        assert_eq!(pinned_browser_target(&bound, 0, 10, 20, allowed), Some(10));
+        assert_eq!(pinned_browser_target(&bound, 20, 10, 10, allowed), Some(20));
+        assert_eq!(pinned_browser_target(&bound, 999, 10, 20, allowed), None);
+        assert_eq!(
+            pinned_browser_target(&[999], 999, 10, 20, allowed),
+            Some(999)
+        );
+        assert_eq!(pinned_browser_target(&[4, 5], 0, 4, 5, allowed), None);
+        assert_eq!(pinned_browser_target(&bound, 4, 10, 20, allowed), None);
+        assert_eq!(pinned_browser_target(&[], 0, 10, 20, allowed), None);
+    }
+
+    #[test]
+    fn browser_driver_finish_keeps_slot_for_racing_join_or_surviving_viewer() {
+        assert!(should_release_browser_driver(false, false, false, false));
+        assert!(!should_release_browser_driver(false, false, true, false));
+        assert!(!should_release_browser_driver(false, false, false, true));
+        assert!(should_release_browser_driver(true, false, true, true));
+        assert!(should_release_browser_driver(false, true, true, true));
+    }
+
+    #[test]
+    fn browser_target_uses_current_authorized_process_geometry() {
+        let running = [(10, (640, 480)), (20, (1280, 720))];
+        let (target, clear) =
+            resolve_browser_target(0, 10, 999, Some((1920, 1080)), true, Some(20), &running);
+        assert_eq!(
+            target,
+            Some(ResolvedBrowserTarget {
+                app: 10,
+                size: (640, 480)
+            })
+        );
+        assert!(!clear);
+        // Stale cached target is cleared and only a current running authorized
+        // process may replace it in the apps presentation.
+        let running = [(20, (1280, 720)), (30, (800, 600))];
+        let (target, clear) =
+            resolve_browser_target(0, 10, 999, Some((1920, 1080)), true, Some(20), &running);
+        assert_eq!(
+            target,
+            Some(ResolvedBrowserTarget {
+                app: 20,
+                size: (1280, 720)
+            })
+        );
+        assert!(clear);
+    }
+
+    #[test]
+    fn browser_target_explicit_missing_target_fails_closed_without_fallback() {
+        let running = [(20, (1280, 720))];
+        let (target, clear) =
+            resolve_browser_target(10, 10, 999, Some((1920, 1080)), true, Some(20), &running);
+        assert_eq!(target, None);
+        assert!(clear);
+        // Desktop is explicit too: missing verified geometry never falls back.
+        let (target, _) = resolve_browser_target(999, 10, 999, None, true, Some(20), &running);
+        assert_eq!(target, None);
+        let (target, _) =
+            resolve_browser_target(999, 10, 999, Some((1920, 1080)), false, Some(20), &running);
+        assert_eq!(target, None);
+    }
+
+    #[test]
+    fn browser_target_surviving_viewer_requires_previously_pinned_source() {
+        let running = [(20, (1280, 720))];
+        let (target, clear) =
+            resolve_browser_target(0, 10, 999, Some((1920, 1080)), true, None, &running);
+        assert_eq!(target, None);
+        assert!(clear);
+        // Never publishes a new default source for a surviving viewer.
+        let (target, clear) =
+            resolve_browser_target(0, 0, 999, Some((1920, 1080)), true, None, &running);
+        assert_eq!(target, None);
+        assert!(!clear);
+        // A still-running pinned source keeps its current geometry.
+        let running = [(10, (1024, 600))];
+        let (target, clear) =
+            resolve_browser_target(0, 10, 999, Some((1920, 1080)), true, None, &running);
+        assert_eq!(
+            target,
+            Some(ResolvedBrowserTarget {
+                app: 10,
+                size: (1024, 600)
+            })
+        );
+        assert!(!clear);
+    }
+
+    #[test]
+    fn browser_viewer_detach_matches_exact_attachment_only() {
+        let mut viewers = std::collections::BTreeMap::new();
+        viewers.insert(1u64, (10u64, 11u64));
+        viewers.insert(2u64, (12u64, 13u64));
+        // Stale/replacement value does not detach the exact stored viewer.
+        detach_browser_viewer_entry(&mut viewers, &99u64);
+        assert_eq!(viewers.len(), 2);
+        detach_browser_viewer_entry(&mut viewers, &11u64);
+        assert!(!viewers.contains_key(&1));
+        assert_eq!(viewers.get(&2), Some(&(12u64, 13u64)));
     }
 }

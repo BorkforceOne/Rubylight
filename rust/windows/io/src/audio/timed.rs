@@ -95,6 +95,8 @@ impl super::CaptureSamples {
         // A Work pull drains up to six 5 ms blocks. Preserve the tail of a
         // short stall for the next pull. Beyond the playback deadline keep
         // a single batch, still subject to each block's original timestamp.
-        self.read_bounded(frames, out, 50, 30)
+        // Disable PI drift correction so CaptureTimes stays strictly 1:1 with
+        // 240 input frames per 240-frame output block and never clears timestamps.
+        self.read_bounded(frames, out, 50, 30, false)
     }
 }

@@ -260,7 +260,11 @@ fn the_cap_fades_in_at_the_trim_boundary_like_bound() {
         "second frame crossfaded smoothly: {}",
         out[2]
     );
-    assert_eq!(out[2 * 96], 1.0, "past the 2 ms crossfade the level is whole");
+    assert_eq!(
+        out[2 * 96],
+        1.0,
+        "past the 2 ms crossfade the level is whole"
+    );
     assert!(out[2..2 * 96].iter().all(|&v| (-1.0..=1.0).contains(&v)));
 }
 #[test]

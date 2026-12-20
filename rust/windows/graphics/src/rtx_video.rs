@@ -208,6 +208,8 @@ impl Filter {
                     model_size,
                     is_hdr,
                 );
+                // Flush the prepared proxy pass before VSR reads it on NGX/CUDA.
+                self.device.context.Flush();
                 Ok((copy, passes.proxy.as_raw()))
             })();
             self.lock.Leave();

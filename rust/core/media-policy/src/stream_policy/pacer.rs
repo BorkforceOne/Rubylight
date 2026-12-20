@@ -161,48 +161,65 @@ impl GridPhase {
             return false;
         }
         let (chron, n) = self.ordered();
-        let slice = &chron[..n];
-        let max_drift = Self::max_half_drift_ns(period_ns);
-        let max_iqr = Self::max_iqr_ns(period_ns);
-        if Self::half_drift_ns(slice) > max_drift {
+        let half_drift_ns = Self::half_drift_ns(&chron[..n]);
+        if half_drift_ns > Self::max_half_drift_ns(period_ns) {
             return true;
         }
         let mut sorted = chron;
         sorted[..n].sort_unstable();
-        let iqr = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
-        if iqr <= max_iqr {
+        let iqr_ns = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
+        Self::is_unlocked_sweep_with(&chron, n, iqr_ns, half_drift_ns, period_ns)
+    }
+
+    fn is_unlocked_sweep_with(
+        chron: &[i64; Self::WINDOW],
+        n: usize,
+        iqr_ns: i64,
+        half_drift_ns: i64,
+        period_ns: i64,
+    ) -> bool {
+        if n < 4 {
             return false;
+        }
+        let max_drift = Self::max_half_drift_ns(period_ns);
+        let max_iqr = Self::max_iqr_ns(period_ns);
+        if iqr_ns <= max_iqr && half_drift_ns <= max_drift {
+            return false;
+        }
+        if half_drift_ns > max_drift {
+            return true;
         }
         // Check whether wide spread is merely a regular 1x or 2x source
         // straddling the availability edge (alternating near 0 and period or
         // period/2).
         let half_p = period_ns / 2;
-        let mut folded1 = chron;
+        let mut folded1 = *chron;
         for sample in &mut folded1[..n] {
             if *sample >= half_p {
                 *sample -= period_ns;
             }
         }
-        let mut s1 = folded1;
-        s1[..n].sort_unstable();
-        let iqr1 = s1[(n * 3) / 4].saturating_sub(s1[n / 4]);
-        if iqr1 <= max_iqr && Self::half_drift_ns(&folded1[..n]) <= max_drift {
-            return false;
+        if Self::half_drift_ns(&folded1[..n]) <= max_drift {
+            folded1[..n].sort_unstable();
+            let iqr1 = folded1[(n * 3) / 4].saturating_sub(folded1[n / 4]);
+            if iqr1 <= max_iqr {
+                return false;
+            }
         }
         if half_p > 0 {
             let quarter_p = half_p / 2;
-            let mut folded2 = chron;
+            let mut folded2 = *chron;
             for sample in &mut folded2[..n] {
                 if *sample >= quarter_p {
                     *sample -= half_p;
                 }
             }
-            let mut s2 = folded2;
-            s2[..n].sort_unstable();
-            let iqr2 = s2[(n * 3) / 4].saturating_sub(s2[n / 4]);
-            if iqr2 <= max_iqr.min(period_ns / 8) && Self::half_drift_ns(&folded2[..n]) <= max_drift
-            {
-                return false;
+            if Self::half_drift_ns(&folded2[..n]) <= max_drift {
+                folded2[..n].sort_unstable();
+                let iqr2 = folded2[(n * 3) / 4].saturating_sub(folded2[n / 4]);
+                if iqr2 <= max_iqr.min(period_ns / 8) {
+                    return false;
+                }
             }
         }
         true
@@ -330,8 +347,8 @@ impl Cadence {
         let p05_slack_ns = sorted[n / 20];
         let iqr_ns = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
 
-        if !self.phase.is_unlocked_sweep(period_ns)
-            && p05_slack_ns < target_ns - GridPhase::late_deadband_ns(period_ns)
+        if p05_slack_ns < target_ns - GridPhase::late_deadband_ns(period_ns)
+            && !GridPhase::is_unlocked_sweep_with(&chron, n, iqr_ns, half_drift_ns, period_ns)
         {
             self.phase.pulling_early = false;
             let need_ns = target_ns.saturating_sub(p05_slack_ns);
@@ -472,6 +489,17 @@ pub struct Pacer {
     phase_step: Option<Duration>,
     /// The source presents faster than the stream rate.
     faster: bool,
+    /// Hybrid pacing: keep fresh frames on arrival, but schedule a surplus
+    /// source's claims on fixed stream slots so capture jitter does not reach
+    /// the wire. Only applies when no learned source phase or phase lock is
+    /// active; `Grid` and VRR keep their dedicated paths.
+    hybrid: bool,
+    /// Next fixed stream slot for a hybrid surplus-source claim.
+    hybrid_slot: Option<Instant>,
+    /// Slot handed out by `decide_capture` as a hybrid `Pace::Claim`, held
+    /// until `claimed_capture` confirms the claim so backpressure, sheds, or
+    /// cursor-only skips never advance the slot or drop a stream period.
+    hybrid_due: Option<Instant>,
     /// The source's mean frame interval, when the capture knows it.
     source_rate: Option<Duration>,
     /// When the source's latest picture was first captured.
@@ -532,6 +560,9 @@ impl Pacer {
             claimed_presented: None,
             last_source_cycle: None,
             faster: false,
+            hybrid: false,
+            hybrid_slot: None,
+            hybrid_due: None,
             source_rate: None,
             picture: None,
             late_picture: None,
@@ -564,11 +595,23 @@ impl Pacer {
     pub fn set_period(&mut self, now: Instant, period: Duration) {
         self.credit = self.credit(now);
         self.credit_at = now;
+        if self.period != period {
+            self.hybrid_slot = None;
+            self.hybrid_due = None;
+        }
         self.period = period;
     }
     pub fn with_spacing(mut self, periods: f64) -> Self {
         self.spacing = periods;
         self.base_spacing = periods;
+        self
+    }
+    /// Keep fresh frames on arrival while claiming a faster-than-stream
+    /// source on fixed stream slots. This is the default Arrival behavior for
+    /// backends without learned source phase; VRR and Grid streams leave it
+    /// off.
+    pub fn with_hybrid(mut self, hybrid: bool) -> Self {
+        self.hybrid = hybrid;
         self
     }
     /// Engages or releases Phase Lock pacing authority: while locked, credit refills at unity
@@ -582,6 +625,8 @@ impl Pacer {
         self.credit = self.credit(now);
         self.credit_at = now;
         self.phase_locked = locked;
+        self.hybrid_slot = None;
+        self.hybrid_due = None;
         if !locked {
             self.phase_step = None;
         }
@@ -658,8 +703,17 @@ impl Pacer {
         self.picture = start;
         self.late_picture = late;
     }
+    /// Clears a pending hybrid slot handed out by `decide_capture` when a
+    /// subsequent bypass (IDR, rebuild, or invalidation) skips `decide_capture`
+    /// before the frame is claimed, so `claimed_capture` resets the slot grid
+    /// instead of consuming the stale slot.
+    pub fn cancel_hybrid_claim(&mut self) {
+        self.hybrid_due = None;
+    }
     /// Capture recovery or replacement invalidates the learned source phase.
     pub fn reset_source_phase(&mut self) {
+        self.hybrid_slot = None;
+        self.hybrid_due = None;
         if self.source_phase.is_some() {
             self.source_phase = Some(SourcePhase::new(self.nominal_period));
         }
@@ -724,6 +778,10 @@ impl Pacer {
     /// this long past the budget, plus the late picture interval's lead over
     /// the median (`observe_picture`), at most a quarter period.
     pub(super) const PREDICTED_NOTICE: Duration = Duration::from_millis(1);
+    #[cfg(test)]
+    pub(super) fn grace(&self) -> f64 {
+        self.grace
+    }
     /// The earliest instant the next frame may be claimed: no two claims closer
     /// than three quarters of a period, and no more than the stream rate overall.
     pub fn allowed_at(&self, now: Instant) -> Instant {
@@ -937,6 +995,7 @@ impl Pacer {
                     .map_or(interval, |refresh| interval.max(self.period + refresh));
                 let due = start + next + Self::PREDICTED_NOTICE.min(self.period / 4);
                 if now < due {
+                    self.hybrid_due = None;
                     return match pace {
                         Pace::WaitUntil(later) if later > due => pace,
                         _ => Pace::WaitUntil(due),
@@ -960,6 +1019,7 @@ impl Pacer {
                     _ => now,
                 };
                 if earliest + spacing + notice > predicted && now < due {
+                    self.hybrid_due = None;
                     return match pace {
                         Pace::WaitUntil(later) if later > due => pace,
                         _ => Pace::WaitUntil(due),
@@ -993,10 +1053,29 @@ impl Pacer {
                 .as_ref()
                 .filter(|phase| phase.count >= 32)
                 .is_none_or(|phase| phase.has_surplus());
-        if self.faster && !self.phase_locked {
+        let hybrid =
+            self.hybrid && self.faster && !self.phase_locked && self.source_phase.is_none();
+        if !hybrid {
+            self.hybrid_slot = None;
+            self.hybrid_due = None;
+        }
+        if !hybrid && self.faster && !self.phase_locked {
             self.lend_grace(now);
         }
         self.last_presented = Some((presented, desktop_updated));
+        if hybrid {
+            let slot = self
+                .hybrid_slot
+                .unwrap_or_else(|| self.last_claim.map_or(now, |last| last + self.period));
+            let due = slot.max(self.allowed_at(now));
+            self.hybrid_slot = Some(slot);
+            if now >= due {
+                self.hybrid_due = Some(slot);
+                return Pace::Claim;
+            }
+            self.hybrid_due = None;
+            return Pace::WaitUntil(due);
+        }
         if let Some(cycle) = self
             .source_phase
             .as_ref()
@@ -1326,6 +1405,18 @@ impl Pacer {
     /// `desktop_updated` flag, so both pacing bypasses (IDR/rebuild) and pointer-only DDX
     /// updates anchor the next Phase Lock discrete step to the underlying desktop picture.
     pub fn claimed_capture(&mut self, now: Instant, presented: Instant, desktop_updated: bool) {
+        if let Some(due) = self.hybrid_due.take() {
+            // Keep the fixed slot grid for timer noise, but a slot missed
+            // by a real late wake must start the next slot from the actual
+            // claim instead of following it with a too-short gap.
+            self.hybrid_slot = Some(if now.saturating_duration_since(due) < self.period / 8 {
+                due + self.period
+            } else {
+                now + self.period
+            });
+        } else {
+            self.hybrid_slot = None;
+        }
         // The picture of the newest capture, which every claim encodes.
         let half_cycle = self.phase_step.or(self.last_source_cycle).map(|c| c / 2);
         self.claimed_picture = self.picture;
@@ -1556,5 +1647,103 @@ mod grid_phase_tests {
         let interval = Duration::from_millis(18);
         cadence.submitted_after(origin, interval);
         assert_eq!(cadence.deadline(), origin + interval);
+    }
+
+    #[test]
+    fn is_unlocked_sweep_with_fast_returns_and_matches_full_check() {
+        let period_ns = 16_666_667_i64;
+        let max_iqr = GridPhase::max_iqr_ns(period_ns);
+        let max_drift = GridPhase::max_half_drift_ns(period_ns);
+        let eval = |samples: &[i64]| -> (bool, bool) {
+            let mut phase = GridPhase::new();
+            for &s in samples {
+                phase.push(s);
+            }
+            let (chron, n) = phase.ordered();
+            let half_drift_ns = GridPhase::half_drift_ns(&chron[..n]);
+            let mut sorted = chron;
+            sorted[..n].sort_unstable();
+            let iqr_ns = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
+            (
+                phase.is_unlocked_sweep(period_ns),
+                GridPhase::is_unlocked_sweep_with(&chron, n, iqr_ns, half_drift_ns, period_ns),
+            )
+        };
+
+        // Fast-return path: tight IQR and drift.
+        let tight = [1_000_000_i64; 16];
+        let (a, b) = eval(&tight);
+        assert_eq!((a, b), (false, false));
+
+        // Drift ceiling exceeded even with tight IQR.
+        let mut dummy = [0_i64; GridPhase::WINDOW];
+        dummy[..8].fill(1_000_000);
+        assert!(GridPhase::is_unlocked_sweep_with(
+            &dummy,
+            8,
+            max_iqr,
+            max_drift + 1,
+            period_ns
+        ));
+        assert!(!GridPhase::is_unlocked_sweep_with(
+            &dummy, 8, max_iqr, max_drift, period_ns
+        ));
+
+        // 1x source straddling the availability edge (alternating near 0 and period).
+        let edge_1x: [i64; 16] = std::array::from_fn(|i| {
+            if i % 2 == 0 {
+                200_000
+            } else {
+                period_ns - 200_000
+            }
+        });
+        assert_eq!(eval(&edge_1x), (false, false));
+
+        // 2x source straddling period / 2.
+        let half_p = period_ns / 2;
+        let edge_2x: [i64; 16] = std::array::from_fn(|i| {
+            if i % 2 == 0 {
+                150_000
+            } else {
+                half_p - 150_000
+            }
+        });
+        assert_eq!(eval(&edge_2x), (false, false));
+
+        // Wide non-drifting unlocked spread that fails both 1x and 2x folding.
+        let wide_unlocked: [i64; 16] = std::array::from_fn(|i| ((i % 4) as i64) * (period_ns / 4));
+        assert_eq!(eval(&wide_unlocked), (true, true));
+
+        // Genuine drifting sweep across the full period.
+        let sweep: [i64; 16] = std::array::from_fn(|i| (i as i64) * (period_ns / 16));
+        assert_eq!(eval(&sweep), (true, true));
+    }
+
+    #[test]
+    fn composited_cursor_wait_clears_stale_hybrid_due() {
+        let period = Duration::from_millis(16);
+        let start = Instant::now();
+        // Both branches of decide_composited_cursor: 1x interval and slower-than-stream interval.
+        for interval in [period, Duration::from_millis(24)] {
+            let mut pacer = Pacer::new(start, period);
+            pacer.hybrid = true;
+            pacer.prediction = true;
+            pacer.source_rate = Some(Duration::from_millis(12));
+            pacer.picture = Some(start);
+            pacer.claimed_capture(start, start, true);
+            assert_eq!(pacer.claimed_picture, Some(start));
+
+            let now = start + period;
+            let presented = start + Duration::from_millis(1);
+            let pace = pacer.decide_composited_cursor(now, presented, Some(interval), None);
+            assert!(
+                matches!(pace, Pace::WaitUntil(_)),
+                "interval={interval:?}: expected WaitUntil, got {pace:?}"
+            );
+            assert_eq!(
+                pacer.hybrid_due, None,
+                "interval={interval:?}: stale hybrid_due must be cleared when returning WaitUntil"
+            );
+        }
     }
 }

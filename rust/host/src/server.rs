@@ -3,9 +3,9 @@ use crate::service_tasks;
 use anyhow::{Context, Result};
 use butterpollo_stream::{
     dsu, game_files, game_settings, host_warnings, internet_play, invites, library, logging,
-    multiclient, network, nvhttp, nvidia_component, radeon_session, remote_display, rtsp_server,
-    runtime, session_end, state, steamgriddb, stream, tls, webrtc_bridge::WebRtcWebService,
-    win_bridge,
+    mcp_bridge, multiclient, network, nvhttp, nvidia_component, radeon_session, remote_display,
+    rtsp_server, runtime, session_end, state, steamgriddb, stream, tls,
+    webrtc_bridge::WebRtcWebService, win_bridge,
 };
 use butterpollo_web::{native_api, web};
 use butterpollo_webrtc::WebRtcRuntime;
@@ -618,6 +618,61 @@ async fn run_logged(
         bind,
         Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
     );
+    // Start the local MCP bridge when opted in via CLI flags or host config,
+    // and track config_version so guard settings apply live without restart.
+    let mcp_watcher = {
+        use butterpollo_session::config_ext::ConfigExt;
+        let read_guard_cfg = |host: &state::Shared, force_control: bool| {
+            let mut cfg = host.config.read().unwrap().mcp_guard_config();
+            if force_control {
+                cfg.enabled = true;
+            }
+            cfg
+        };
+        let force_start = args.enable_mcp_bridge || args.mcp_allow_control || args.mcp_allow_dev;
+        let force_control = args.mcp_allow_control;
+        let allow_dev = args.mcp_allow_dev;
+        let endpoint_override = args.mcp_socket.clone();
+        let initial_cfg = read_guard_cfg(&h, force_control);
+        if (force_start || initial_cfg.enabled)
+            && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
+                h.clone(),
+                initial_cfg,
+                allow_dev,
+                endpoint_override.clone(),
+            )
+        {
+            tracing::error!(%err, "host MCP bridge failed to start");
+        }
+        let host_watch = h.clone();
+        let mut last_ver = h.config_version.load(Ordering::Acquire);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if host_watch.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let ver = host_watch.config_version.load(Ordering::Acquire);
+                if ver == last_ver {
+                    continue;
+                }
+                last_ver = ver;
+                let next_cfg = read_guard_cfg(&host_watch, force_control);
+                if let Some(bridge) = mcp_bridge::active_bridge(&host_watch) {
+                    let _ = bridge.update_config(next_cfg);
+                } else if next_cfg.enabled
+                    && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
+                        host_watch.clone(),
+                        next_cfg,
+                        allow_dev,
+                        endpoint_override.clone(),
+                    )
+                {
+                    tracing::error!(%err, "host MCP bridge failed to start after config update");
+                }
+            }
+        })
+    };
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         web_port = ports.web,
@@ -742,6 +797,17 @@ async fn run_logged(
         port_forward.stop();
     }
     // Nothing waits on a monitor's wake on the way out; the next start puts back what is left.
+    mcp_watcher.abort();
+    if let Some(bridge) = mcp_bridge::remove_bridge(&h) {
+        let _ = within(
+            left(Duration::from_secs(2)),
+            "mcp bridge shutdown",
+            move || {
+                bridge.shutdown();
+            },
+        )
+        .await;
+    }
     if let Some(work) = h.work_runtime.get() {
         work.interrupt();
     }

@@ -192,9 +192,13 @@ unsafe fn copy_mapped_rows(
     );
     ensure!(
         shape
-            .uv_offset
-            .checked_add((shape.height / 2).saturating_mul(shape.pitch))
-            .is_some_and(|end| end <= shape.total),
+            .height
+            .checked_mul(shape.pitch)
+            .is_some_and(|y_end| y_end <= shape.uv_offset)
+            && shape
+                .uv_offset
+                .checked_add((shape.height / 2).saturating_mul(shape.pitch))
+                .is_some_and(|end| end <= shape.total),
         "Quick Sync surface plane layout overflow"
     );
     ensure!(
@@ -215,19 +219,28 @@ unsafe fn copy_mapped_rows(
         let source_uv = source.add(chroma_start);
         let destination = slot._data.as_mut_ptr();
         let destination_uv = destination.add(shape.uv_offset);
-        for row in 0..shape.height {
+        if row_pitch == shape.pitch && shape.row_bytes == shape.pitch {
+            std::ptr::copy_nonoverlapping(source, destination, shape.height * shape.pitch);
             std::ptr::copy_nonoverlapping(
-                source.add(row * row_pitch),
-                destination.add(row * shape.pitch),
-                shape.row_bytes,
+                source_uv,
+                destination_uv,
+                (shape.height / 2) * shape.pitch,
             );
-        }
-        for row in 0..shape.height / 2 {
-            std::ptr::copy_nonoverlapping(
-                source_uv.add(row * row_pitch),
-                destination_uv.add(row * shape.pitch),
-                shape.row_bytes,
-            );
+        } else {
+            for row in 0..shape.height {
+                std::ptr::copy_nonoverlapping(
+                    source.add(row * row_pitch),
+                    destination.add(row * shape.pitch),
+                    shape.row_bytes,
+                );
+            }
+            for row in 0..shape.height / 2 {
+                std::ptr::copy_nonoverlapping(
+                    source_uv.add(row * row_pitch),
+                    destination_uv.add(row * shape.pitch),
+                    shape.row_bytes,
+                );
+            }
         }
     }
     Ok(())
@@ -286,40 +299,56 @@ pub(super) fn readback(
         });
     }
     let staging_texture = &staging.as_ref().expect("staging set above").texture;
-    let _guard = DeviceLock::enter(lock);
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    let start = Instant::now();
+    let mut guard = DeviceLock::enter(lock);
     // SAFETY: the staging texture and source belong to this device, have matching size and
     // format, and Map/Unmap pair around the copy. `slot`'s system-memory planes are sized for
     // the mapped frame and remain live in the slot.
     unsafe {
         gpu.context.CopyResource(staging_texture, source);
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         gpu.context.Flush();
-        let start = Instant::now();
-        loop {
-            match gpu.context.Map(
+    }
+    let mut spins = 0u32;
+    loop {
+        // SAFETY: `guard` holds the context lock and `staging_texture` matches this device.
+        let status = unsafe {
+            gpu.context.Map(
                 staging_texture,
                 0,
                 D3D11_MAP_READ,
                 D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
                 Some(&mut mapped),
-            ) {
-                Ok(()) => break,
-                Err(error)
-                    if error.code()
-                        == windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING =>
-                {
-                    ensure!(
-                        start.elapsed() < READBACK_TIMEOUT,
-                        "timed out waiting for the Quick Sync staging texture"
-                    );
-                    std::thread::yield_now();
-                }
-                Err(error) => return Err(error).context("mapping Quick Sync staging texture"),
+            )
+        };
+        match status {
+            Ok(()) => {
+                // SAFETY: `Map` succeeded under `guard`; copy while mapped, then unmap once.
+                let result = unsafe { copy_mapped_rows(&mapped, slot, shape) };
+                // SAFETY: pairs with the successful `Map` above while `guard` is held.
+                unsafe { gpu.context.Unmap(staging_texture, 0) };
+                return result;
             }
+            Err(error)
+                if error.code() == windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING =>
+            {
+                // Release the D3D11 multithread lock before backing off so capture and
+                // conversion work sharing this context can continue while the copy retires.
+                drop(guard);
+                ensure!(
+                    start.elapsed() < READBACK_TIMEOUT,
+                    "timed out waiting for the Quick Sync staging texture"
+                );
+                if spins < 4 {
+                    spins += 1;
+                    std::thread::yield_now();
+                } else {
+                    crate::timing::wait(Duration::from_micros(200));
+                }
+                guard = DeviceLock::enter(lock);
+            }
+            Err(error) => return Err(error).context("mapping Quick Sync staging texture"),
         }
-        let result = copy_mapped_rows(&mapped, slot, shape);
-        gpu.context.Unmap(staging_texture, 0);
-        result
     }
 }
 
@@ -405,5 +434,46 @@ mod tests {
         mapping.RowPitch = 35;
         // SAFETY: a short pitch needs fewer bytes than the original mapping.
         assert!(unsafe { copy_mapped_rows(&mapping, &mut slot, shape) }.is_err());
+    }
+
+    #[test]
+    fn nv12_contiguous_readback_coalesces_planes_and_leaves_padding_zero() {
+        let config = Negotiated {
+            width: 32,
+            height: 18,
+            hdr: false,
+            ..Negotiated::default()
+        };
+        let shape = Shape::new(&config).unwrap();
+        assert_eq!(
+            (shape.row_bytes, shape.pitch, shape.uv_offset),
+            (32, 32, 32 * 32)
+        );
+        let info = super::super::config::frame_info(&config);
+        let mut slot = SurfaceSlot::new(info, shape, true).unwrap();
+        let mut pixels = vec![0xA5u8; 32 * 27];
+        for (row, line) in pixels.as_chunks_mut::<32>().0.iter_mut().enumerate() {
+            line.fill((row + 1) as u8);
+        }
+        let mapping = D3D11_MAPPED_SUBRESOURCE {
+            pData: pixels.as_mut_ptr().cast(),
+            RowPitch: 32,
+            DepthPitch: 0,
+        };
+        // SAFETY: pixels holds all 27 contiguous 32-byte rows, separate from the slot.
+        unsafe { copy_mapped_rows(&mapping, &mut slot, shape) }.unwrap();
+        // SAFETY: the entire aligned block is initialized and still owned by slot.
+        let result = unsafe { std::slice::from_raw_parts(slot._data.as_mut_ptr(), shape.total) };
+        for (row, line) in result.as_chunks::<32>().0.iter().enumerate() {
+            let expected = match row {
+                0..=17 => row + 1,
+                32..=40 => row - 32 + 19,
+                _ => 0,
+            };
+            assert!(
+                line.iter().all(|&b| b == expected as u8),
+                "unexpected bytes in row {row}"
+            );
+        }
     }
 }

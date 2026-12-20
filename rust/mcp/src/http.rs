@@ -24,6 +24,7 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
 use crate::ipc::McpIpcClient;
+use crate::process::ProcessManager;
 use crate::tools::RubylightMcpServer;
 
 /// Maximum allowed HTTP request body size (2 MiB).
@@ -73,6 +74,15 @@ pub fn generate_bearer_token() -> Result<String, String> {
 /// Builds the hardened loopback-only Axum router serving MCP Streamable HTTP
 /// at `/mcp`.
 pub fn build_http_router(cfg: HttpServerConfig) -> Router {
+    build_http_router_with_process_manager(cfg, Arc::new(ProcessManager::new(None)))
+}
+
+/// Builds the hardened loopback-only Axum router using a caller-supplied
+/// [`ProcessManager`] (for `--manifest` and owned child verification).
+pub fn build_http_router_with_process_manager(
+    cfg: HttpServerConfig,
+    process_manager: Arc<ProcessManager>,
+) -> Router {
     let allowed_hosts = vec![
         format!("127.0.0.1:{}", cfg.port),
         format!("[::1]:{}", cfg.port),
@@ -96,7 +106,13 @@ pub fn build_http_router(cfg: HttpServerConfig) -> Router {
     let dev_enabled = cfg.dev_enabled;
     let service: StreamableHttpService<RubylightMcpServer, LocalSessionManager> =
         StreamableHttpService::new(
-            move || Ok(RubylightMcpServer::new(Arc::clone(&ipc), dev_enabled)),
+            move || {
+                Ok(RubylightMcpServer::new_with_process_manager(
+                    Arc::clone(&ipc),
+                    dev_enabled,
+                    Arc::clone(&process_manager),
+                ))
+            },
             Arc::new(LocalSessionManager::default()),
             rmcp_config,
         );

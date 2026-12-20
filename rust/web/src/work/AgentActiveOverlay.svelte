@@ -9,6 +9,9 @@
   export interface WorkAgentState {
     active: boolean;
     paused: boolean;
+    awaiting_approval?: boolean;
+    killed?: boolean;
+    cooldown_remaining_ms?: number;
     hotkey: string;
     recent_actions: WorkAgentAction[];
   }
@@ -22,24 +25,38 @@
    */
   let {
     agent = null,
+    busy = false,
     onpause,
     ontakeover,
+    onapprove,
+    ondeny,
   }: {
     agent?: WorkAgentState | null;
+    busy?: boolean;
     onpause?: () => void;
     ontakeover?: () => void;
+    onapprove?: () => void;
+    ondeny?: () => void;
   } = $props();
 
   let feedOpen = $state(false);
 
-  const visible = $derived(Boolean(agent && (agent.active || agent.paused)));
-  const isPaused = $derived(Boolean(agent?.paused));
-  const hotkey = $derived(agent?.hotkey?.trim() || 'Ctrl+Alt+Shift+A');
+  const visible = $derived(
+    Boolean(agent && (agent.active || agent.paused || agent.awaiting_approval || agent.killed)),
+  );
+  const isPaused = $derived(
+    Boolean(agent?.paused || agent?.awaiting_approval || agent?.killed),
+  );
+  const hotkey = $derived(agent?.hotkey?.trim() || 'Ctrl+Alt+Esc');
   const lastFiveActions = $derived(agent?.recent_actions ? agent.recent_actions.slice(-5) : []);
   const badgeText = $derived(
-    isPaused
-      ? `AI AGENT PAUSED — Press ${hotkey} to take over`
-      : `AI AGENT ACTIVE — Press ${hotkey} to take over`,
+    agent?.killed
+      ? 'AI AGENT STOPPED — Held inputs released'
+      : agent?.awaiting_approval
+        ? 'AI AGENT REQUESTING APPROVAL'
+        : agent?.paused
+          ? `AI AGENT PAUSED — Press ${hotkey} to take over`
+          : `AI AGENT ACTIVE — Press ${hotkey} to take over`,
   );
 
   function formatTime(ms: number): string {
@@ -57,15 +74,28 @@
     <div class="agent-badge">
       <span class="agent-label">{badgeText}</span>
       <div class="agent-controls">
-        {#if !isPaused && onpause}
-          <button type="button" class="agent-btn" onclick={onpause}>
-            Pause
-          </button>
-        {/if}
-        {#if ontakeover}
-          <button type="button" class="agent-btn takeover" onclick={ontakeover}>
-            Take over
-          </button>
+        {#if agent.awaiting_approval}
+          {#if onapprove}
+            <button type="button" class="agent-btn takeover" disabled={busy} onclick={onapprove}>
+              Approve
+            </button>
+          {/if}
+          {#if ondeny}
+            <button type="button" class="agent-btn" disabled={busy} onclick={ondeny}>
+              Deny
+            </button>
+          {/if}
+        {:else}
+          {#if agent.active && !agent.paused && onpause}
+            <button type="button" class="agent-btn" disabled={busy} onclick={onpause}>
+              Pause
+            </button>
+          {/if}
+          {#if !agent.killed && ontakeover}
+            <button type="button" class="agent-btn takeover" disabled={busy} onclick={ontakeover}>
+              Take over
+            </button>
+          {/if}
         {/if}
         {#if lastFiveActions.length > 0}
           <button

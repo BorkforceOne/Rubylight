@@ -14,7 +14,10 @@ use butterpollo_session::workstation::{
     provider::ProviderError,
     supervisor::{WorkerStamp, confirmation::Identity, handshake::Link},
 };
-use std::sync::Mutex;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 type PrivateResult<T> = Result<T, ProviderError>;
 
@@ -45,7 +48,36 @@ pub(super) enum Relationship {
     Direct,
     // Every bound app and device watch shares the same sequence and
     // invalidation. Losing the console can never select Direct.
-    Supervised(Arc<Mutex<Option<Link<ConsolePipe>>>>),
+    Supervised(Arc<Mutex<Option<Confirmation>>>),
+}
+
+pub(super) struct Confirmation {
+    link: Link<ConsolePipe>,
+    verified: Option<Instant>,
+}
+
+// Each capture, focus pin and input action nests a number of process
+// checks. The SYSTEM peer monitors both logons independently throughout
+// the interval. Never extend it on the strength of a local check.
+const CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
+
+fn check_local(expected: &WorkerEvidence) -> Result<()> {
+    super::ensure_no_thread_impersonation("worker")?;
+    let pid = std::process::id();
+    let current = observe_handle_process(pid, &open_process(pid)?)?;
+    let active = |id, time| {
+        super::super::logon_snapshot(id) == Some((time, super::super::ConnectionStatus::Active))
+    };
+    ensure!(
+        current.process == expected.process
+            && current.token == expected.token
+            && crate::process::console_session() == expected.parent
+            && active(expected.parent, expected.parent_logon.time)
+            && active(expected.child, expected.logon.time)
+            && super::observe_desktop() == expected.desktop,
+        "workstation worker context changed"
+    );
+    Ok(())
 }
 
 pub(super) fn local_stamp(e: &WorkerEvidence) -> PrivateResult<Identity> {
@@ -103,7 +135,10 @@ impl WorkerIdentity {
             .map_err(|_| anyhow::anyhow!("workstation sign-in could not be verified"))?;
         let identity = Self {
             evidence,
-            relationship: Relationship::Supervised(Arc::new(Mutex::new(Some(link)))),
+            relationship: Relationship::Supervised(Arc::new(Mutex::new(Some(Confirmation {
+                link,
+                verified: None,
+            })))),
         };
         identity.recheck()?;
         Ok(identity)
@@ -120,18 +155,37 @@ impl Relationship {
             .lock()
             .map_err(|_| anyhow::anyhow!("workstation check interrupted"))?;
         // Taking the link makes any failure permanent across all clones.
-        let mut link = guard.take().context("workstation confirmation lost")?;
+        let mut confirmation = guard.take().context("workstation confirmation lost")?;
+        if confirmation
+            .verified
+            .is_some_and(|at| at.elapsed() < CONFIRM_INTERVAL)
+        {
+            check_local(expected)?;
+            confirmation
+                .link
+                .check_open()
+                .map_err(|_| anyhow::anyhow!("workstation supervisor lost"))?;
+            if confirmation
+                .verified
+                .is_some_and(|at| at.elapsed() < CONFIRM_INTERVAL)
+            {
+                *guard = Some(confirmation);
+                return Ok(());
+            }
+        }
         let sample = || -> Result<WorkerEvidence> {
             let fresh = observe_worker(expected.parent, expected.child, Observer::LocalView)?;
             validate_worker_recheck(expected, &fresh)?;
             Ok(fresh)
         };
+        let started = Instant::now();
         let local = sample()?;
         local_stamp(&local)
-            .and_then(|stamp| link.confirm(stamp))
+            .and_then(|stamp| confirmation.link.confirm(stamp))
             .map_err(|_| anyhow::anyhow!("workstation console confirmation failed"))?;
         sample()?;
-        *guard = Some(link);
+        confirmation.verified = Some(started);
+        *guard = Some(confirmation);
         Ok(())
     }
 }
@@ -162,6 +216,12 @@ fn verify_launched(
 }
 
 impl WorkerProcess {
+    /// Only used after a failed release. A broken pipe or reused PID
+    /// cannot establish that the originally pinned worker is gone.
+    pub(in crate::workstation) fn confirm_exit(&self) -> Result<bool> {
+        super::process_exited(&self.handle, 250)
+    }
+
     pub(in crate::workstation) fn pin(
         stamp: WorkerStamp,
         child: u32,

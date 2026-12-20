@@ -12,7 +12,9 @@
 mod adapter;
 mod child;
 mod properties;
+mod readback;
 mod silence;
+mod volume;
 pub use child::{ChildPlaybackPin, InterruptedPlayback};
 pub use properties::{CallbackTimes, PropertyChanges, SilenceWindow};
 
@@ -192,6 +194,8 @@ struct TopologyWatch {
     events: Arc<AtomicU64>,
     silence: Option<Arc<SilentProperties>>,
     // Dropped before `_com` so COM remains initialized while unregistering.
+    volume: Option<volume::Watch>,
+    monitor: Option<readback::Monitor>,
     _watch: EndpointWatch,
     _com: ComGuard,
     _not_send: PhantomData<Rc<()>>,
@@ -249,25 +253,40 @@ impl SilentProperties {
     }
 }
 
+enum WatchPurpose {
+    Strict,
+    Playback(properties::PlaybackProperties),
+    SilenceTest,
+}
+
 impl TopologyWatch {
     fn start() -> Result<Self> {
-        Self::register(None)
+        Self::register(WatchPurpose::Strict)
     }
 
-    fn register(silence: Option<Arc<SilentProperties>>) -> Result<Self> {
+    fn register(purpose: WatchPurpose) -> Result<Self> {
         let _com = ComGuard::new().context(PinRefusal::Com)?;
         let events = Arc::new(AtomicU64::new(0));
         let wake_events = Arc::clone(&events);
         let retire: Wake = Arc::new(move || wake_events.store(1, Ordering::SeqCst));
-        let watch = if let Some(silent) = silence.clone() {
-            EndpointWatch::diagnostic(retire.clone(), retire, silent.listener(events.clone()))
-        } else {
-            EndpointWatch::new_filtered(retire, NotifyFilter::All)
+        let mut silence = None;
+        let watch = match purpose {
+            WatchPurpose::SilenceTest => {
+                let silent = Arc::new(SilentProperties::default());
+                silence = Some(silent.clone());
+                EndpointWatch::diagnostic(retire.clone(), retire, silent.listener(events.clone()))
+            }
+            WatchPurpose::Playback(pin) => {
+                EndpointWatch::diagnostic(retire.clone(), retire.clone(), pin.listener(retire))
+            }
+            WatchPurpose::Strict => EndpointWatch::new_filtered(retire, NotifyFilter::All),
         }
         .context(PinRefusal::Watch)?;
         Ok(Self {
             events,
             silence,
+            volume: None,
+            monitor: None,
             _watch: watch,
             _com,
             _not_send: PhantomData,
@@ -375,10 +394,33 @@ impl PlaybackCandidate {
         CandidatePin::watch(PinCore::playback).map(Self)
     }
 
+    /// Only the supervised playback path can tolerate a volume initialization
+    /// after establishing the endpoint. Preflight and diagnostic pins stay strict.
+    pub(crate) fn for_feed() -> Result<Self> {
+        let properties = properties::PlaybackProperties::default();
+        let watch = TopologyWatch::register(WatchPurpose::Playback(properties.clone()))?;
+        let mut pin = CandidatePin::from_watch(watch, PinCore::playback)?;
+        if let Pinned::Playback(output) = &pin.state.borrow().pinned {
+            pin.watch.volume = Some(volume::Watch::start(
+                &output.endpoint_id,
+                pin.watch.events.clone(),
+            )?);
+            properties.bind(&output.endpoint_id)?;
+        } else {
+            bail!(PinRefusal::RenderCandidate);
+        }
+        pin.watch.monitor = Some(readback::Monitor::start(
+            pin.state.borrow().clone(),
+            pin.watch.events.clone(),
+        )?);
+        pin.watch.check()?;
+        Ok(Self(pin))
+    }
+
     /// Dedicated diagnostic only. This pin cannot be used for duplex or to
     /// authorize a feed. Normal playback preflight remains strict.
     pub fn for_silence_test() -> Result<Self> {
-        let watch = TopologyWatch::register(Some(Arc::default()))?;
+        let watch = TopologyWatch::register(WatchPurpose::SilenceTest)?;
         CandidatePin::from_watch(watch, PinCore::playback).map(Self)
     }
 
@@ -424,6 +466,33 @@ impl PlaybackCandidate {
         let result = self.0.recheck();
         if result.is_err() {
             self.0.watch.events.store(1, Ordering::SeqCst);
+        }
+        result
+    }
+
+    /// Only a live feed owns both a topology subscription and an independent
+    /// endpoint volume callback. Re-read all controls between full device
+    /// enumerations. Uncertainty retires the binding held by the RDP thread.
+    pub(crate) fn check_feed(&self) -> Result<()> {
+        let pin = &self.0;
+        let check = || -> Result<()> {
+            ensure!(pin.owner == std::thread::current().id() && !pin.state.borrow().invalid);
+            pin.watch.check()?;
+            pin.watch
+                .monitor
+                .as_ref()
+                .ok_or(PinRefusal::Watch)?
+                .check()?;
+            pin.watch
+                .volume
+                .as_ref()
+                .ok_or(PinRefusal::Watch)?
+                .recheck()?;
+            pin.watch.check()
+        };
+        let result = check();
+        if result.is_err() {
+            pin.watch.events.store(1, Ordering::SeqCst);
         }
         result
     }
@@ -523,6 +592,9 @@ impl CandidatePin {
         );
         let result = (|| -> Result<()> {
             let snapshot = self.watch.snapshot()?;
+            if let Some(volume) = &self.watch.volume {
+                volume.recheck()?;
+            }
             self.state
                 .borrow_mut()
                 .verify(&snapshot, self.watch.events.load(Ordering::SeqCst))?;

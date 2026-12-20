@@ -226,7 +226,9 @@ impl ControllerAccess {
         self.lifetime.epoch.same_profile(&other.lifetime.epoch)
     }
 
-    pub(super) fn same_grant(&self, current: &Self) -> bool {
+    /// Compare only the live grant, path and paired identity. Changes to
+    /// unrelated devices or the default layout are not a new authorization.
+    pub fn same_grant(&self, current: &Self) -> bool {
         self.current()
             && self.lifetime == current.lifetime
             && self.grant_id == current.grant_id
@@ -241,6 +243,50 @@ impl ControllerAccess {
 /// control a workstation, attach peripherals or prune another device's layout.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ViewerAccess(pub(super) ControllerAccess);
+
+/// An invitation can outlive a roster refresh but cannot survive revocation,
+/// a same-value grant replacement or an emergency disconnect. Only a fresh
+/// `viewer_evidence` check on the joining peer's actual path admits a viewer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ViewerCandidate {
+    key: String,
+    name: String,
+    grant: uuid::Uuid,
+    lifetime: GrantLifetime,
+}
+
+impl ViewerCandidate {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn device_key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn current(&self) -> bool {
+        self.lifetime.current()
+    }
+
+    pub fn matches(&self, viewer: &ViewerAccess) -> bool {
+        self.current()
+            && self.lifetime == viewer.0.lifetime
+            && self.key == viewer.device_key()
+            && self.grant == viewer.0.grant_id
+    }
+
+    /// Opaque selection for the current attachment. Neither the persistent
+    /// Work key nor a pairing identifier needs to leave the host.
+    pub fn handle(&self, attachment: &str) -> String {
+        let mut hash = Sha256::new();
+        hash.update(b"rubylight-workstation-invitee-v1\0");
+        hash.update((attachment.len() as u64).to_be_bytes());
+        hash.update(attachment.as_bytes());
+        hash.update(self.grant.as_bytes());
+        hash.update(self.key.as_bytes());
+        format!("invitee-{}", hex::encode(hash.finalize()))
+    }
+}
 
 /// Live senders only retain the paired label and a weak grant reference.
 /// Exclude the device, profile and saved permissions from the media queue.
@@ -593,6 +639,37 @@ impl AccessStore {
     ) -> Option<ViewerAccess> {
         self.resolve_evidence(clients, client, path, super::Role::Viewer)
             .map(ViewerAccess)
+    }
+
+    /// Resolve the complete paired roster with a single journal read. Do
+    /// not expose a label for an ambiguous certificate, including aliases
+    /// that cannot themselves be selected as a Work device.
+    pub fn viewer_candidates(&self, clients: &[Client]) -> Option<Vec<ViewerCandidate>> {
+        let epoch = self.epoch()?;
+        let resolved = resolve_clients(clients).ok()?;
+        let mut certificates = BTreeMap::<_, usize>::new();
+        for der in clients.iter().filter_map(|client| client.der().ok()) {
+            *certificates.entry(der).or_default() += 1;
+        }
+        let mut live = self.lock();
+        let journal = live.load(&self.path).ok()?;
+        let mut candidates = Vec::new();
+        for Resolved { client, id } in resolved {
+            if !client.allows(crate::native::VIEW)
+                || certificates.get(&client.der().ok()?) != Some(&1)
+            {
+                continue;
+            }
+            if let Some(record) = journal.devices.iter().find(|r| r.id == id && r.grant.view) {
+                candidates.push(ViewerCandidate {
+                    key: id,
+                    name: client.name.clone(),
+                    grant: record.grant_id,
+                    lifetime: live.bind(record, epoch.clone()),
+                });
+            }
+        }
+        epoch.current().then_some(candidates)
     }
 
     fn resolve_evidence(
@@ -1731,6 +1808,61 @@ mod tests {
         let unattended = view().unwrap();
         assert_eq!(unattended.0.grant, Grant::view_only());
         assert!(unattended.0.layout_owners.is_none());
+    }
+
+    #[test]
+    fn viewer_choices_hide_ineligible_pairs_and_expire_with_the_exact_grant() {
+        use super::super::AccessPath::{Lan, Wan};
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(dir.path());
+        let mut device = client("viewer-uuid", "Viewer");
+        device.perm = crate::native::VIEW;
+        let mut peer = client("peer-uuid", "Peer");
+        peer.perm = crate::native::VIEW;
+        let roster = [device.clone(), peer];
+        let key = device_id_of(&store, &device);
+        let saved = Grant {
+            wan: true,
+            ..Grant::view_only()
+        };
+        assert!(store.viewer_candidates(&roster).unwrap().is_empty());
+        store.update(&roster, grant_update(0, &key, saved)).unwrap();
+        let choices = store.viewer_candidates(&roster).unwrap();
+        assert_eq!(choices.len(), 1);
+        let selected = &choices[0];
+        assert_eq!(selected.name(), "Viewer");
+        assert_eq!(selected.device_key(), key);
+        assert_ne!(selected.handle("a"), key);
+        assert_ne!(selected.handle("a"), selected.handle("b"));
+        let lan = store.viewer_evidence(&roster, &device, Lan).unwrap();
+        assert!(selected.matches(&lan));
+        assert!(selected.matches(&store.viewer_evidence(&roster, &device, Wan).unwrap()));
+        for disabled in [true, false] {
+            let mut denied = device.clone();
+            if disabled {
+                denied.enabled = false;
+            } else {
+                denied.perm = 0;
+            }
+            assert!(store.viewer_candidates(&[denied]).unwrap().is_empty());
+        }
+        let mut alias = device.clone();
+        alias.uuid = "alias".into();
+        alias.extra.insert("webrtc".into(), json!(true));
+        assert!(
+            store
+                .viewer_candidates(&[device.clone(), alias])
+                .unwrap()
+                .is_empty()
+        );
+        store.update(&roster, grant_update(1, &key, saved)).unwrap();
+        let renewed = store.viewer_evidence(&roster, &device, Lan).unwrap();
+        assert!(!selected.current());
+        assert!(!selected.matches(&lan));
+        assert!(!selected.matches(&renewed));
+        let next = store.viewer_candidates(&roster).unwrap().remove(0);
+        assert_ne!(selected.handle("a"), next.handle("a"));
+        assert!(next.matches(&renewed));
     }
 
     #[test]

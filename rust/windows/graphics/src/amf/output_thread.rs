@@ -99,11 +99,17 @@ unsafe fn extract_and_release(
     unsafe {
         let buffer = data as *mut AMFBuffer;
         // Checked acquisition: a driver without these slots fails the
-        // extraction instead of panicking the output thread (the data
-        // reference leaks on this broken-driver path).
+        // extraction instead of panicking the output thread; still release
+        // `data` when the base `Release` slot is present.
         if super::validate_data(data, "AMF encoder output").is_err()
             || super::validate_buffer(buffer, "AMF encoder output").is_err()
         {
+            if !data.is_null()
+                && !(*data).pVtbl.is_null()
+                && let Some(release) = (*(*data).pVtbl).Release
+            {
+                release(data);
+            }
             return Err(AMF_RESULT_AMF_FAIL);
         }
         let pts = ((*(*data).pVtbl).GetPts.unwrap())(data);

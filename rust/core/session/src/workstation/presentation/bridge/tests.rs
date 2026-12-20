@@ -68,6 +68,9 @@ impl WindowSource for Pending {
     fn stream_format(&self) -> Result<super::super::feed::StreamFormat> {
         super::super::feed::StreamFormat::new(59_940, 6000, true)
     }
+    fn capture_lead(&self) -> Duration {
+        Duration::from_millis(50)
+    }
     fn recheck(&mut self) -> Result<()> {
         Ok(())
     }
@@ -109,6 +112,7 @@ fn fixture() -> (Worker<Inbox, Pending>, Inbox, [u8; 16]) {
             rate_millihz: 59_940,
             bitrate_kbps: 6000,
             full_chroma: true,
+            capture_lead_ns: 50_000_000,
             window: None,
         })
     ));
@@ -244,6 +248,41 @@ fn partial_or_misordered_control_permanently_closes_the_worker() {
         assert!(worker.pump().is_err(), "case {case}");
         assert!(port.try_receive().unwrap().is_none());
         assert!(worker.pump().is_err());
+    }
+}
+
+#[test]
+fn refreshing_a_static_window_discards_queued_pixels_and_never_interrupts_encoding() {
+    for pending in [false, true] {
+        let (mut worker, mut port, key) = fixture();
+        port.try_send(&encode(key, 2, Request::Acquire {}).unwrap())
+            .unwrap();
+        assert!(worker.pump().unwrap());
+        assert!(matches!(
+            decode::<Reply>(key, 2, &port.try_receive().unwrap().unwrap()),
+            Ok(Reply::Captured { .. })
+        ));
+        if pending {
+            port.try_send(&encode(key, 3, submit(2)).unwrap()).unwrap();
+            assert!(worker.pump().unwrap());
+            assert!(matches!(
+                decode::<Reply>(key, 3, &port.try_receive().unwrap().unwrap()),
+                Ok(Reply::Pending { image: 2 })
+            ));
+        }
+        let sequence = if pending { 4 } else { 3 };
+        port.try_send(&encode(key, sequence, Request::RefreshCapture {}).unwrap())
+            .unwrap();
+        if !pending {
+            assert!(worker.pump().unwrap());
+            assert!(matches!(
+                decode::<Reply>(key, 3, &port.try_receive().unwrap().unwrap()),
+                Ok(Reply::Refreshed {})
+            ));
+            port.try_send(&encode(key, 4, submit(2)).unwrap()).unwrap();
+        }
+        assert!(worker.pump().is_err());
+        assert!(port.try_receive().unwrap().is_none());
     }
 }
 
@@ -496,4 +535,441 @@ fn cold_encode_timeout_budget_and_reply_deadline_tolerate_slow_hardware_init() {
     })
     .unwrap();
     assert_eq!(payload, [0xaa, 0xbb, 0xcc, 0xdd]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkFault {
+    None,
+    DropOnAcquire,
+    DropOnEncode,
+    DropOnPoll,
+}
+
+struct CountingState {
+    checks: usize,
+    workspace_reads: usize,
+    acquires: usize,
+    encodes: usize,
+    polls: usize,
+    alive: bool,
+    fault: WorkFault,
+    drift: bool,
+}
+
+impl CountingState {
+    fn new() -> Self {
+        Self {
+            checks: 0,
+            workspace_reads: 0,
+            acquires: 0,
+            encodes: 0,
+            polls: 0,
+            alive: true,
+            fault: WorkFault::None,
+            drift: false,
+        }
+    }
+}
+
+struct CountingSource {
+    state: Rc<RefCell<CountingState>>,
+    window: bool,
+}
+
+impl CountingSource {
+    fn new(state: Rc<RefCell<CountingState>>, window: bool) -> Self {
+        Self { state, window }
+    }
+}
+
+fn counting_topology(offset: i32) -> Topology {
+    use rubylight_native_api::workspace::Layout;
+    let mut display = Layout::single_display(1920, 1080).displays[0];
+    display.x = offset;
+    Topology::new(&[display]).unwrap()
+}
+
+fn counting_stream(window: bool) -> super::super::feed::StreamFormat {
+    let format = super::super::feed::StreamFormat::new(60_000, 6000, false).unwrap();
+    if !window {
+        return format;
+    }
+    use super::super::feed::video::WindowFormat;
+    use butterpollo_media_policy::rtsp::Negotiated;
+    let negotiated = Negotiated {
+        whole_frames: true,
+        codec: 0,
+        ..Default::default()
+    };
+    format
+        .with_window(WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap())
+        .unwrap()
+}
+
+impl WindowSource for CountingSource {
+    type Image = u64;
+    type Encoded = Vec<u8>;
+
+    fn stream_format(&self) -> Result<super::super::feed::StreamFormat> {
+        Ok(counting_stream(self.window))
+    }
+
+    fn workspace_displays(&mut self) -> Result<Topology> {
+        let mut state = self.state.borrow_mut();
+        state.workspace_reads += 1;
+        Ok(counting_topology(i32::from(state.drift)))
+    }
+
+    fn recheck(&mut self) -> Result<()> {
+        let mut state = self.state.borrow_mut();
+        state.checks += 1;
+        state.alive.then_some(()).ok_or(ProviderError::Unavailable)
+    }
+
+    fn acquire(&mut self) -> Result<Option<(Instant, u64)>> {
+        let mut state = self.state.borrow_mut();
+        state.acquires += 1;
+        if state.fault == WorkFault::DropOnAcquire {
+            state.alive = false;
+        }
+        Ok(Some((Instant::now(), state.acquires as u64)))
+    }
+
+    fn encode(&mut self, _: u64, _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+        let mut state = self.state.borrow_mut();
+        state.encodes += 1;
+        if state.fault == WorkFault::DropOnEncode {
+            state.alive = false;
+        }
+        Ok(Output::Pending)
+    }
+
+    fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+        let mut state = self.state.borrow_mut();
+        state.polls += 1;
+        if state.fault == WorkFault::DropOnPoll {
+            state.alive = false;
+        }
+        Ok(Output::Pending)
+    }
+}
+
+fn counting_worker(
+    window: bool,
+    fault: WorkFault,
+) -> (
+    Worker<Inbox, CountingSource>,
+    Inbox,
+    [u8; 16],
+    Rc<RefCell<CountingState>>,
+) {
+    let port = Inbox::default();
+    let binding = Binding::new(
+        5,
+        Selection::new(5, ApprovalScope([9; 16]))
+            .unwrap()
+            .for_application(42.try_into().unwrap()),
+        [64; 16],
+    )
+    .unwrap();
+    let key = binding.key();
+    let state = Rc::new(RefCell::new(CountingState::new()));
+    state.borrow_mut().fault = fault;
+    let source = CountingSource::new(state.clone(), window);
+    let worker = Worker::new(port.clone(), binding, source).unwrap();
+    (worker, port, key, state)
+}
+
+fn pump_reply(
+    worker: &mut Worker<Inbox, CountingSource>,
+    port: &mut Inbox,
+    key: [u8; 16],
+    sequence: u64,
+    request: Request,
+) -> Reply {
+    port.try_send(&encode(key, sequence, request).unwrap())
+        .unwrap();
+    assert!(worker.pump().unwrap());
+    decode(key, sequence, &port.try_receive().unwrap().unwrap()).unwrap()
+}
+
+#[test]
+fn worker_brackets_capture_encode_and_poll_once_but_check_performs_one_full_check() {
+    let (mut worker, mut port, key, state) = counting_worker(false, WorkFault::None);
+    assert_eq!(state.borrow().checks, 1, "new source is checked once");
+
+    assert!(matches!(
+        pump_reply(&mut worker, &mut port, key, 1, Request::Describe {}),
+        Reply::Format { .. }
+    ));
+    assert_eq!(state.borrow().checks, 3, "Describe keeps pre/post checks");
+    assert!(matches!(
+        pump_reply(&mut worker, &mut port, key, 2, Request::Acquire {}),
+        Reply::Captured { .. }
+    ));
+    assert_eq!(state.borrow().checks, 5, "Acquire keeps pre/post checks");
+    assert!(matches!(
+        pump_reply(
+            &mut worker,
+            &mut port,
+            key,
+            3,
+            Request::Encode {
+                image: 2,
+                keyframe: true,
+                bitrate_kbps: 6000,
+            }
+        ),
+        Reply::Pending { image: 2 }
+    ));
+    assert_eq!(state.borrow().checks, 7, "Encode keeps pre/post checks");
+    assert!(matches!(
+        pump_reply(&mut worker, &mut port, key, 4, Request::Poll { image: 2 }),
+        Reply::Pending { image: 2 }
+    ));
+    assert_eq!(state.borrow().checks, 9, "Poll keeps pre/post checks");
+    assert!(matches!(
+        pump_reply(&mut worker, &mut port, key, 5, Request::Check {}),
+        Reply::Checked {}
+    ));
+    assert_eq!(
+        state.borrow().checks,
+        10,
+        "Check itself performs exactly one full source check"
+    );
+    assert!(matches!(
+        pump_reply(&mut worker, &mut port, key, 6, Request::Check {}),
+        Reply::Checked {}
+    ));
+    assert_eq!(
+        state.borrow().checks,
+        11,
+        "repeated Check requests remain one full source check each"
+    );
+    {
+        let state = state.borrow();
+        assert_eq!((state.acquires, state.encodes, state.polls), (1, 1, 1));
+        assert_eq!(state.workspace_reads, 0);
+    }
+
+    // A source that disappears during Check fails closed without a reply and
+    // does not run a second source check before retiring the worker.
+    state.borrow_mut().alive = false;
+    port.try_send(&encode(key, 7, Request::Check {}).unwrap())
+        .unwrap();
+    assert!(worker.pump().is_err());
+    assert_eq!(state.borrow().checks, 12);
+    assert!(port.try_receive().unwrap().is_none());
+    assert!(worker.pump().is_err());
+}
+
+#[test]
+fn workspace_drift_is_rejected_on_encode_poll_and_single_check_without_a_reply() {
+    for case in ["encode", "poll", "check"] {
+        let (mut worker, mut port, key, state) = counting_worker(true, WorkFault::None);
+        assert!(matches!(
+            pump_reply(&mut worker, &mut port, key, 1, Request::Describe {}),
+            Reply::Format { .. }
+        ));
+        assert!(matches!(
+            pump_reply(
+                &mut worker,
+                &mut port,
+                key,
+                2,
+                Request::WorkspaceDisplays {}
+            ),
+            Reply::WorkspaceDisplays { .. }
+        ));
+        assert!(matches!(
+            pump_reply(&mut worker, &mut port, key, 3, Request::Acquire {}),
+            Reply::Captured { .. }
+        ));
+        let mut next = 4;
+        if case == "poll" {
+            assert!(matches!(
+                pump_reply(
+                    &mut worker,
+                    &mut port,
+                    key,
+                    next,
+                    Request::Encode {
+                        image: 3,
+                        keyframe: true,
+                        bitrate_kbps: 6000,
+                    }
+                ),
+                Reply::Pending { image: 3 }
+            ));
+            next += 1;
+        }
+        state.borrow_mut().drift = true;
+        let request = match case {
+            "encode" => Request::Encode {
+                image: 3,
+                keyframe: true,
+                bitrate_kbps: 6000,
+            },
+            "poll" => Request::Poll { image: 3 },
+            "check" => Request::Check {},
+            _ => unreachable!(),
+        };
+        port.try_send(&encode(key, next, request).unwrap()).unwrap();
+        assert!(worker.pump().is_err(), "{case} must reject display drift");
+        assert!(
+            port.try_receive().unwrap().is_none(),
+            "{case} must not emit a stale reply after drift"
+        );
+        assert!(worker.pump().is_err(), "{case} retires the worker");
+        if case == "poll" {
+            assert_eq!(
+                state.borrow().polls,
+                0,
+                "pre-poll check rejects drift first"
+            );
+        }
+    }
+}
+
+#[test]
+fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_recheck() {
+    use std::collections::VecDeque;
+
+    const KEY: [u8; 16] = [0x44; 16];
+    struct Script {
+        state: Arc<Mutex<ScriptState>>,
+    }
+    #[derive(Default)]
+    struct ScriptState {
+        replies: VecDeque<Vec<u8>>,
+        inbound: Option<Vec<u8>>,
+        sent: Vec<Vec<u8>>,
+    }
+    impl Port for Script {
+        fn try_send(&mut self, data: &[u8]) -> Result<bool> {
+            let mut state = self.state.lock().unwrap();
+            state.sent.push(data.to_owned());
+            state.inbound = Some(
+                state
+                    .replies
+                    .pop_front()
+                    .ok_or(ProviderError::Unavailable)?,
+            );
+            Ok(true)
+        }
+        fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+            Ok(self.state.lock().unwrap().inbound.take())
+        }
+    }
+
+    let state = Arc::new(Mutex::new(ScriptState {
+        replies: VecDeque::from([
+            encode(KEY, 1, Reply::Captured { age_ns: 0 }).unwrap(),
+            encode(KEY, 2, Reply::Pending { image: 1 }).unwrap(),
+            encode(KEY, 3, Reply::Pending { image: 1 }).unwrap(),
+            encode(KEY, 4, Reply::Checked {}).unwrap(),
+        ]),
+        inbound: None,
+        sent: Vec::new(),
+    }));
+    let script = Script {
+        state: state.clone(),
+    };
+    let exchange = Exchange {
+        port: script,
+        key: KEY,
+        sequence: 0,
+        pending: None,
+        captured: None,
+        last_picture: None,
+    };
+    let mut remote = Remote {
+        exchange: Arc::new(Mutex::new(Some(exchange))),
+        application: Some(42),
+        capture_lead: Duration::ZERO,
+    };
+    assert!(matches!(remote.acquire_checked().unwrap(), Some((_, 1))));
+    assert!(matches!(
+        remote.encode_checked(1, true, 6000).unwrap(),
+        Output::Pending
+    ));
+    assert!(matches!(remote.poll_checked().unwrap(), Output::Pending));
+    remote.recheck().unwrap();
+
+    let ops: Vec<String> = state
+        .lock()
+        .unwrap()
+        .sent
+        .iter()
+        .enumerate()
+        .map(|(index, bytes)| {
+            let _ = decode::<Request>(KEY, index as u64 + 1, bytes).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            value["body"]["op"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(ops, ["acquire", "encode", "poll", "check"]);
+}
+
+#[test]
+fn worker_rejects_disappearance_during_capture_encode_or_poll_before_any_reply() {
+    for (fault, acquires, encodes, polls) in [
+        (WorkFault::DropOnAcquire, 1, 0, 0),
+        (WorkFault::DropOnEncode, 1, 1, 0),
+        (WorkFault::DropOnPoll, 1, 1, 1),
+    ] {
+        let (mut worker, mut port, key, state) = counting_worker(false, fault);
+        assert!(matches!(
+            pump_reply(&mut worker, &mut port, key, 1, Request::Describe {}),
+            Reply::Format { .. }
+        ));
+        if matches!(fault, WorkFault::DropOnAcquire) {
+            port.try_send(&encode(key, 2, Request::Acquire {}).unwrap())
+                .unwrap();
+            assert!(worker.pump().is_err());
+        } else {
+            assert!(matches!(
+                pump_reply(&mut worker, &mut port, key, 2, Request::Acquire {}),
+                Reply::Captured { .. }
+            ));
+            port.try_send(
+                &encode(
+                    key,
+                    3,
+                    Request::Encode {
+                        image: 2,
+                        keyframe: true,
+                        bitrate_kbps: 6000,
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            if matches!(fault, WorkFault::DropOnEncode) {
+                assert!(worker.pump().is_err());
+            } else {
+                assert!(worker.pump().unwrap());
+                assert!(matches!(
+                    decode::<Reply>(key, 3, &port.try_receive().unwrap().unwrap()),
+                    Ok(Reply::Pending { image: 2 })
+                ));
+                port.try_send(&encode(key, 4, Request::Poll { image: 2 }).unwrap())
+                    .unwrap();
+                assert!(worker.pump().is_err());
+            }
+        }
+        let state = state.borrow();
+        assert_eq!(
+            (state.acquires, state.encodes, state.polls),
+            (acquires, encodes, polls),
+            "fault {fault:?} reached the intended mutable work"
+        );
+        assert!(!state.alive);
+        drop(state);
+        assert!(
+            port.try_receive().unwrap().is_none(),
+            "fault must close without returning a stale reply"
+        );
+        assert!(worker.pump().is_err());
+    }
 }

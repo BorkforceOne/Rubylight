@@ -290,6 +290,49 @@ fn explicit_stop_during_pending_image_retires_only_clipboard_and_allows_rebind()
 }
 
 #[test]
+fn a_local_replacement_before_the_locked_read_keeps_both_clipboard_modes_live() {
+    for interleaved in [false, true] {
+        let mut p = paired();
+        let (board, copy) = if interleaved {
+            p.bind_interleaved()
+        } else {
+            p.bind(Service::Clipboard)
+        };
+        let old = p.calls.board.lock().unwrap().put(Item::Text("old".into()));
+        let new = p.calls.board.lock().unwrap().put(Item::Text("new".into()));
+        let mut send = |revision| {
+            if interleaved {
+                p.host
+                    .queue_clipboard(&mut p.member, &board, revision, Format::Text)
+            } else {
+                p.host
+                    .send_clipboard(&mut p.member, &board, revision, Format::Text)
+            }
+        };
+        assert_eq!(send(old), Err(ChannelError::Conflict));
+        assert_eq!(p.calls.board.lock().unwrap().reads, 0);
+        send(new).unwrap();
+        if interleaved {
+            wait_for("flush fresh text", || {
+                p.host
+                    .flush_clipboard(&mut p.member, &board)
+                    .unwrap()
+                    .then_some(())
+            });
+        }
+        let event = wait_for("replacement", || {
+            p.tick_client(Some(rev(1)), |expected, item| {
+                assert_eq!(expected, rev(1));
+                assert_eq!(item, Item::Text("new".into()));
+                Ok(rev(2))
+            })
+        });
+        assert!(matches!(event, Event::Received(r) if r == copy));
+        assert_eq!(p.calls.board.lock().unwrap().reads, 1);
+    }
+}
+
+#[test]
 fn wrong_mode_or_busy_queue_does_not_read_another_selection() {
     let mut p = paired();
     let (board, clip) = p.bind(Service::Clipboard);

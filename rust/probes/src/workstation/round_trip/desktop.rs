@@ -54,6 +54,7 @@ struct Calls {
     board: std::sync::Mutex<clipboard::Board>,
     connected: AtomicU32,
     bound: AtomicU32,
+    worker_observes: AtomicU32,
     worker_stopped: AtomicBool,
     helper_stopped: AtomicBool,
     heartbeat_lost: AtomicBool,
@@ -238,6 +239,7 @@ impl ChildWorker for Worker {
         Ok(pinned.clone())
     }
     fn observe(&mut self, _: &ProviderSession) -> Result<host::IsolationEvidence, ProviderError> {
+        self.calls.worker_observes.fetch_add(1, SeqCst);
         self.sample += 1;
         let mut sample = evidence(self.sample);
         sample.session = self.proof.clone().unwrap();

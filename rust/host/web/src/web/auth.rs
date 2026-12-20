@@ -942,6 +942,7 @@ pub(super) async fn change_password_http(
     }
 }
 
+#[cfg(test)]
 pub(super) fn change_password(h: &Shared, data: &Value) -> anyhow::Result<Value> {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     let previous = h.credentials.read().unwrap().clone();
@@ -1234,7 +1235,7 @@ mod tests {
     #[test]
     fn token_authenticated_tracks_generation_and_direct_mutations() {
         let f = Fixture::new();
-        let stored = Credentials::new("tok-user".into(), "pw").unwrap();
+        let stored = Credentials::new("tok-user".into(), "test-password-1").unwrap();
         f.host.save_credentials(&stored).unwrap();
         *f.host.credentials.write().unwrap() = Some(stored);
 

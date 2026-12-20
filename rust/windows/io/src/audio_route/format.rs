@@ -8,6 +8,13 @@ use windows::{Win32::Media::Audio::*, core::GUID};
 pub(super) trait FormatPolicy {
     fn format(&self, id: &str) -> Result<Vec<u8>>;
     fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()>;
+    /// The endpoint's configured speaker layout, None when Windows stores none.
+    fn speakers(&self, _id: &str) -> Result<Option<u32>> {
+        Ok(None)
+    }
+    fn set_speakers(&self, _id: &str, _mask: u32) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl FormatPolicy for Policy {
@@ -16,6 +23,92 @@ impl FormatPolicy for Policy {
     }
     fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
         Policy::set_format(self, id, bytes)
+    }
+    fn speakers(&self, id: &str) -> Result<Option<u32>> {
+        Policy::speakers(self, id)
+    }
+    fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
+        Policy::set_speakers(self, id, mask)
+    }
+}
+
+/// The speaker mask a format describes: an extensible format's own mask, else the
+/// standard layout for its channel count. None when it has no known layout.
+pub(super) fn channel_mask(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() < size_of::<WAVEFORMATEX>() {
+        return None;
+    }
+    // SAFETY: `bytes` was just checked to hold a whole WAVEFORMATEX, and the read is unaligned.
+    let format = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<WAVEFORMATEX>()) };
+    if format.wFormatTag == 65534 && bytes.len() >= size_of::<WAVEFORMATEXTENSIBLE>() {
+        // SAFETY: `bytes` was just checked to hold a whole WAVEFORMATEXTENSIBLE, and the read is
+        // unaligned.
+        let mask =
+            unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<WAVEFORMATEXTENSIBLE>()) }
+                .dwChannelMask;
+        if mask != 0 && mask.count_ones() == u32::from(format.nChannels) {
+            return Some(mask);
+        }
+    }
+    match format.nChannels {
+        2 => Some(3),
+        6 => Some(0x3f),
+        8 => Some(0x63f),
+        12 => Some(0x2d63f),
+        _ => None,
+    }
+}
+
+/// Makes the virtual sink's Windows speaker layout match its mix `format`. Steam's driver
+/// takes a 7.1 mix format while its speaker setup stays stereo, and the speaker test and
+/// games that read the speaker setup then render stereo into a 7.1 stream (#299). A sink
+/// whose layout already matches is not written. Returns `true` when the layout was updated;
+/// failure is logged and keeps the stream.
+pub(super) fn align_speakers(policy: &dyn FormatPolicy, id: &str, format: &[u8]) -> bool {
+    let Some(mask) = channel_mask(format) else {
+        return false;
+    };
+    match policy.speakers(id) {
+        Ok(Some(current)) if current == mask => false,
+        Ok(current) => match policy.set_speakers(id, mask) {
+            Ok(()) => {
+                tracing::info!(
+                    previous = ?current.map(|m| format!("{m:#x}")),
+                    mask = %format!("{mask:#x}"),
+                    "virtual audio sink speaker layout set to match its format"
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    mask = %format!("{mask:#x}"),
+                    "could not set the virtual audio sink's speaker layout; apps may render stereo into surround"
+                );
+                false
+            }
+        },
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "could not read the virtual audio sink's speaker layout"
+            );
+            false
+        }
+    }
+}
+
+/// Aligns the virtual sink's speaker layout to `format` and reloads the endpoint graph via
+/// `set_format` when the layout changed so Windows' audio engine picks up the new speaker
+/// configuration even on the format-match fast path (#299).
+pub(super) fn align_speakers_and_reload(policy: &dyn FormatPolicy, id: &str, format: &[u8]) {
+    if align_speakers(policy, id, format)
+        && let Err(error) = policy.set_format(id, format)
+    {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "could not reload virtual audio sink format after updating its speaker layout"
+        );
     }
 }
 
@@ -265,6 +358,7 @@ pub(super) fn apply_virtual_format_with(
     let counts = fallback_channels(channels)?;
     let previous = journal.format.clone();
     let current = policy.format(id)?;
+    let initial_speakers = policy.speakers(id).ok().flatten();
     if journal.format.is_none() {
         journal.format = Some(FormatChange {
             id: id.to_owned(),
@@ -274,12 +368,14 @@ pub(super) fn apply_virtual_format_with(
     }
     let mut last_error = None;
     let mut wrote_journal = false;
+    let mut speakers_mutated = false;
     for &target in counts {
         // If the endpoint is already in a usable 48 kHz standard PCM/IEEE float
         // format with the target channel count, keep it without calling
         // `policy.set_format()` (re-setting an active endpoint can stall ~2 s
         // and invalidate running games' WASAPI clients, #226) while preserving
-        // any existing journaled `before` format.
+        // any existing journaled `before` format. If Windows' speaker layout
+        // drifted from the format, update it and reload once (#299).
         if is_usable_virtual_format(&current, target) {
             tracing::debug!(
                 target_channels = target,
@@ -290,16 +386,29 @@ pub(super) fn apply_virtual_format_with(
                 Some(prev) if prev.id == id => FormatChange {
                     id: prev.id,
                     before: prev.before,
-                    applied: current,
+                    applied: current.clone(),
                 },
                 _ => FormatChange {
                     id: id.to_owned(),
                     before: current.clone(),
-                    applied: current,
+                    applied: current.clone(),
                 },
             });
             if wrote_journal {
                 save(directory, journal)?;
+            }
+            // Reload `set_format` only when Windows' speaker layout was already drifted
+            // before this call (not merely mutated by a rejected higher-channel candidate
+            // in an earlier loop iteration).
+            let drifted = initial_speakers != channel_mask(&current);
+            if align_speakers(policy, id, &current)
+                && drifted
+                && let Err(error) = policy.set_format(id, &current)
+            {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "could not reload virtual audio sink format after updating its speaker layout"
+                );
             }
             return Ok(target);
         }
@@ -312,15 +421,31 @@ pub(super) fn apply_virtual_format_with(
             save(directory, journal)?;
             wrote_journal = true;
             mark_audio(true)?;
+            // Align PhysicalSpeakers + FullRangeSpeakers BEFORE SetDeviceFormat so
+            // Windows' audio engine builds the endpoint graph for the new surround
+            // speaker layout on the first switch (#299).
+            speakers_mutated |= align_speakers(policy, id, &desired);
             match policy.set_format(id, &desired) {
                 Ok(()) => {
-                    journal.format.as_mut().unwrap().applied = policy.format(id)?;
+                    let applied = policy.format(id)?;
+                    journal.format.as_mut().unwrap().applied = applied.clone();
                     save(directory, journal)?;
+                    align_speakers_and_reload(policy, id, &applied);
                     return Ok(target);
                 }
                 Err(error) => last_error = Some(error),
             }
         }
+    }
+    if speakers_mutated
+        && let Some(mask) = initial_speakers
+        && let Err(error) = policy.set_speakers(id, mask)
+    {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            mask = %format!("{mask:#x}"),
+            "failed to restore virtual audio sink speaker layout after rejected format"
+        );
     }
     // Restore the previous applied format so a rejected candidate is never
     // left in `audio-recovery.json`.

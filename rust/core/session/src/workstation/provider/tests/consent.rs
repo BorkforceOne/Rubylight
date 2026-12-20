@@ -31,6 +31,47 @@ pub(super) fn allow(host: &mut Host, attempt: StartAttempt) -> LocalApproval {
 }
 
 #[test]
+fn browser_resume_preflight_preserves_the_paired_consent_requirement() {
+    let device = Paired::new(true);
+    let mut host = Host::new(FakeProvider::new());
+    let start = device.reserve(&mut host);
+    let first = allow(&mut host, start);
+    let identity = || Some((signed_in("laptop"), device.access()));
+    let original = host
+        .complete_paired_start(start, Some(first), identity)
+        .unwrap()
+        .attachment;
+    host.disconnect("laptop").unwrap();
+    host.browser_control_ready(signed_in("laptop"), device.access(), original.presentation)
+        .unwrap();
+    let reserve = |host: &mut Host| {
+        host.begin_browser_resume(signed_in("laptop"), device.access(), original.presentation)
+            .unwrap()
+    };
+    let refused = reserve(&mut host);
+    assert!(host.local_prompt(refused).is_some());
+    assert!(matches!(
+        host.complete_paired_start(refused, None, identity),
+        Err(CoordinatorError::ConfirmationRequired)
+    ));
+    assert!(host.workstation().unwrap().owner().is_none());
+    let next = reserve(&mut host);
+    let consent = allow(&mut host, next);
+    let holder = host
+        .complete_paired_start(next, Some(consent), identity)
+        .unwrap()
+        .attachment;
+    assert_ne!(original.id, holder.id);
+    assert_eq!(holder.presentation, original.presentation);
+    assert!(
+        host.workstation()
+            .unwrap()
+            .validate_attachment(&original)
+            .is_err()
+    );
+}
+
+#[test]
 fn one_question_only_and_no_wait_for_unattended_grants() {
     let device = Paired::new(true);
     let mut host = Host::new(FakeProvider::new());

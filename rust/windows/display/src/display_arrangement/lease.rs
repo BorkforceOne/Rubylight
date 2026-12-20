@@ -101,7 +101,7 @@ impl Lease {
             let after_cut = joins_a_cut_watch(state.following.as_ref());
             let prev_arrangement = state.arrangement;
             let requester_isolated = arrangement == Arrangement::Isolated;
-            if let Some(owner) = state.owners.iter_mut().find(|(t, _)| *t == target_id) {
+            if let Some(pos) = state.owners.iter().position(|(t, _)| *t == target_id) {
                 let owner_isolated = state.isolated_owners.contains(&target_id);
                 let effective = if owner_isolated {
                     Arrangement::Isolated
@@ -115,7 +115,7 @@ impl Lease {
                         "reusing display already leased with its current isolation mode"
                     );
                 }
-                owner.1 += 1;
+                state.owners[pos].1 += 1;
                 state.users += 1;
                 return Ok(Self {
                     arrangement: effective,

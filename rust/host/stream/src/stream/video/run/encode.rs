@@ -511,7 +511,7 @@ pub(super) fn encode_frame(
         }
     }
     let cap_key = FrameCapKey {
-        session_ptr: s as *const Session as usize,
+        session_ptr: Arc::as_ptr(s) as usize,
         peer,
         period,
         bitrate,

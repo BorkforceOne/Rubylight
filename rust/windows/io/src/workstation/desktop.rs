@@ -98,6 +98,8 @@ const PROMPT_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 // Keep the control alive while the audio channel drains. Windows can
 // still report a connected control five seconds after Disconnect returns.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const WTS_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CHILD_TRANSITION_TIMEOUT: Duration = Duration::from_secs(8);
 const CHILD_ENUMERATION_TIMEOUT: Duration = Duration::from_secs(2);
 const CHILD_LOGOFF_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -1052,6 +1054,7 @@ fn cleanup(
     let child = logon.session();
     let mut detached = None;
     let mut transition = None;
+    let wts_deadline = Instant::now() + WTS_DISCONNECT_TIMEOUT;
     // The local control can finish disconnecting before WTS publishes
     // the transition. A still-connected desktop must never be signed out.
     loop {
@@ -1063,7 +1066,7 @@ fn cleanup(
         }
         let state = disconnect_sample(&now, child, transition.is_some(), detached.is_some())?;
         if state == ConnectionStatus::Unknown
-            && transition.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2)
+            && transition.get_or_insert_with(Instant::now).elapsed() >= CHILD_TRANSITION_TIMEOUT
         {
             return Err("child_transition_timeout");
         }
@@ -1075,7 +1078,7 @@ fn cleanup(
             if !observe || since.elapsed() >= Duration::from_secs(8) {
                 break;
             }
-        } else if Instant::now() >= deadline {
+        } else if Instant::now() >= wts_deadline {
             return Err("disconnect_timeout");
         }
         pump_messages();

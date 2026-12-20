@@ -1,12 +1,14 @@
 //! Limited-thread service dispatcher. Every route is minted once after a
 //! real child observation and retired permanently on an uncertain sample.
 use super::super::service::{self, Answer, Envelope, Operation};
+use super::playback::PlaybackServer;
 use super::*;
 use crate::workstation::{
     clipboard::bridge::Bridge,
     controllers::ControllerWatch,
     identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
+use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
@@ -19,6 +21,7 @@ use windows::{
 pub(super) struct Routes {
     pub display: ChildDisplayPin,
     devices: ControllerWatch,
+    device_readback: Option<Instant>,
     clipboard: Bridge,
     leases: [u64; 5],
     sample: u64,
@@ -114,6 +117,7 @@ impl Routes {
         let mut routes = Self {
             display,
             devices,
+            device_readback: None,
             clipboard,
             leases: [lease()?, lease()?, lease()?, lease()?, lease()?],
             sample: 0,
@@ -124,30 +128,185 @@ impl Routes {
     }
     fn check(&mut self, w: &PrivateWorker) -> Result<()> {
         w.recheck()?;
+        self.read_devices()?;
+        self.check_routes(w)?;
+        w.recheck()
+    }
+
+    fn read_devices(&mut self) -> Result<()> {
+        self.device_readback = None;
+        let started = Instant::now();
         self.devices
             .recheck()
             .map_err(|_| anyhow::anyhow!("device boundary lost"))?;
+        self.device_readback = Some(started);
+        Ok(())
+    }
+
+    fn check_routes(&mut self, w: &PrivateWorker) -> Result<()> {
+        ensure!(self.devices.unchanged());
         self.display.check_desktop(&w.identity)?;
         self.clipboard.revision()?;
-        w.recheck()
+        ensure!(self.devices.unchanged());
+        Ok(())
+    }
+
+    // Sample the desktop and sequence on every observation. An intervening
+    // notification invalidates the device, audio or clipboard pin even when
+    // Windows has already restored the original settings.
+    fn observe(&mut self, w: &PrivateWorker) -> Result<()> {
+        w.check_live()?;
+        if readback_due(self.device_readback, Instant::now()) {
+            self.read_devices()?;
+        }
+        self.check_routes(w)?;
+        w.check_live()?;
+        ensure!(self.devices.unchanged());
+        Ok(())
+    }
+}
+
+struct PlaybackService {
+    enabled: bool,
+    audio_pipe: Option<WorkstationMedia>,
+    gate: PlaybackGate<Vec<PlaybackSource>>,
+    server: Option<PlaybackServer>,
+    last_verify: Option<Instant>,
+}
+
+impl PlaybackService {
+    fn new(
+        enabled: bool,
+        pipe: Option<WorkstationMedia>,
+        gate: PlaybackGate<Vec<PlaybackSource>>,
+    ) -> Self {
+        Self {
+            enabled,
+            audio_pipe: pipe,
+            gate,
+            server: None,
+            last_verify: None,
+        }
+    }
+
+    fn verify<F: WindowFactory>(
+        &mut self,
+        routes_ready: bool,
+        worker: &PrivateWorker,
+        generation: u64,
+        video: &mut WindowsVideo<F>,
+    ) -> Result<()> {
+        if !self.enabled {
+            self.gate.invalidate();
+            return Ok(());
+        }
+        if self.server.is_none() {
+            let pipe = self
+                .audio_pipe
+                .take()
+                .context("missing Work playback pipe")?;
+            self.server = Some(PlaybackServer::start(pipe, self.gate.clone(), generation)?);
+        }
+        if !worker.playback || !routes_ready {
+            self.gate.invalidate();
+            return Ok(());
+        }
+        let invalid = self.gate.valid_epoch() == 0;
+        let due = self
+            .last_verify
+            .is_none_or(|at| at.elapsed() >= PLAYBACK_VERIFY_INTERVAL);
+        if !invalid && !due {
+            return Ok(());
+        }
+        self.last_verify = Some(Instant::now());
+        let epoch = self.gate.begin_verify();
+        let verified_at = match worker.verify_playback() {
+            Ok(at) => at,
+            Err(error) => {
+                self.gate.invalidate();
+                return Err(error);
+            }
+        };
+        let sources = match video.factory.playback_sources(&worker.identity) {
+            Ok(sources) => sources,
+            Err(error) => {
+                self.gate.invalidate();
+                return Err(error);
+            }
+        };
+        if !self.gate.publish(epoch, sources, verified_at) {
+            self.gate.invalidate();
+        }
+        Ok(())
+    }
+
+    fn invalidate(&mut self) {
+        self.gate.invalidate();
+        if let Some(server) = &self.server {
+            server.invalidate();
+        }
+    }
+
+    fn stop_route(&mut self, route: u64) {
+        if let Some(server) = &self.server {
+            server.stop_route(route);
+        }
+    }
+
+    fn stop_all(&mut self) {
+        self.gate.invalidate();
+        if let Some(server) = &self.server {
+            server.stop_all();
+        }
     }
 }
 
 pub(super) struct Server {
     pipe: WorkstationMedia,
     fence: WorkstationMedia,
+    playback: PlaybackService,
     sequence: u64,
     routes: Option<Routes>,
 }
+
 impl Server {
-    pub fn new(ids: (String, String), host: u32) -> Result<Self> {
+    pub fn new(
+        ids: (String, String, String),
+        host: u32,
+        playback: bool,
+        gate: PlaybackGate<Vec<PlaybackSource>>,
+    ) -> Result<Self> {
         Ok(Self {
             pipe: WorkstationMedia::client(&ids.0, host)?,
             fence: WorkstationMedia::client(&ids.1, host)?,
+            playback: PlaybackService::new(
+                playback,
+                Some(WorkstationMedia::client(&ids.2, host)?),
+                gate,
+            ),
             sequence: 0,
             routes: None,
         })
     }
+
+    pub(super) fn verify_playback<F: WindowFactory>(
+        &mut self,
+        worker: &PrivateWorker,
+        generation: u64,
+        video: &mut WindowsVideo<F>,
+    ) -> Result<()> {
+        self.playback
+            .verify(self.routes.is_some(), worker, generation, video)
+    }
+
+    pub(super) fn invalidate_playback(&mut self) {
+        self.playback.invalidate();
+    }
+
+    pub(super) fn stop_playback_all(&mut self) {
+        self.playback.stop_all();
+    }
+
     pub fn pump<F: WindowFactory>(
         &mut self,
         worker: &PrivateWorker,
@@ -157,6 +316,7 @@ impl Server {
         if self.fence.try_receive()?.is_some() {
             video.fence()?;
             while self.fence.try_receive()?.is_some() {}
+            self.playback.stop_all();
         }
         if let Some(routes) = &self.routes {
             ensure!(routes.devices.unchanged() && worker.unchanged());
@@ -201,6 +361,9 @@ impl Server {
             confirm().unwrap_or(false)
         };
         if let Operation::Release { input, media } = request.body {
+            if media {
+                self.playback.stop_all();
+            }
             video.release(input, media)?;
             send(Answer::Done)?;
             return Ok(true);
@@ -209,188 +372,209 @@ impl Server {
             ensure!(matches!(request.body, Operation::Observe));
             self.routes = Some(Routes::acquire(worker, &mut video.factory)?);
         }
-        let routes = self.routes.as_mut().context("missing Work routes")?;
-        // Observe brackets the entire device sample in Routes::check.
-        // Use those same checks on its request and reply boundaries. The
-        // other operations may dispatch work outside that sample.
         let observing = matches!(request.body, Operation::Observe);
-        if !observing {
-            worker.recheck()?;
-        }
-        let result = match request.body {
-            Operation::Observe => {
-                routes.check(worker)?;
-                routes.sample = routes.sample.checked_add(1).context("sample exhausted")?;
-                Answer::Sample {
-                    leases: routes.leases,
-                    n: routes.sample,
-                }
+        let watched = matches!(request.body, Operation::Clipboard);
+        let result = {
+            let routes = self.routes.as_mut().context("missing Work routes")?;
+            // Sequence polls read no clipboard content. Process loopback runs
+            // on its dedicated pipe and audio thread; these routes still
+            // require fresh identity and uninterrupted endpoint and privacy
+            // watches before and after each operation. Clipboard content
+            // transfers retain full checks and the check under the lock.
+            if watched {
+                worker.check_live()?;
+            } else if !observing {
+                worker.recheck()?;
             }
-            Operation::Inventory => {
-                routes.check(worker)?;
-                Answer::Inventory {
-                    displays: routes.display.topology().encode(),
-                    processes: video.factory.inventory(&worker.identity)?,
+            let result = match request.body {
+                Operation::Observe => {
+                    routes.observe(worker)?;
+                    routes.sample = routes.sample.checked_add(1).context("sample exhausted")?;
+                    Answer::Sample {
+                        leases: routes.leases,
+                        n: routes.sample,
+                    }
                 }
-            }
-            Operation::Resize { previous, desired } => {
-                routes.check(worker)?;
-                ensure!(routes.display.topology().encode() == previous);
-                let [current_display] = routes.display.topology().displays() else {
-                    anyhow::bail!(
-                        "child display topology lost single-display isolation before resize"
-                    );
-                };
-                let expected_slot = current_display.id;
-                video.release(true, true)?;
-                if !allowed() {
-                    Answer::Denied
-                } else {
-                    match wait_for_resize(
-                        expected_slot,
-                        &desired,
-                        RESIZE_TIMEOUT,
-                        RESIZE_POLL,
-                        || {
-                            worker.recheck()?;
-                            ensure!(routes.devices.unchanged());
-                            Ok(())
-                        },
-                        || match ChildDisplayPin::observe_desktop_for_resize(
-                            &worker.identity,
+                Operation::Inventory => {
+                    routes.check(worker)?;
+                    Answer::Inventory {
+                        displays: routes.display.topology().encode(),
+                        processes: video.factory.inventory(&worker.identity)?,
+                    }
+                }
+                Operation::Resize { previous, desired } => {
+                    routes.check(worker)?;
+                    ensure!(routes.display.topology().encode() == previous);
+                    let [current_display] = routes.display.topology().displays() else {
+                        anyhow::bail!(
+                            "child display topology lost single-display isolation before resize"
+                        );
+                    };
+                    let expected_slot = current_display.id;
+                    self.playback.stop_all();
+                    video.release(true, true)?;
+                    if !allowed() {
+                        Answer::Denied
+                    } else {
+                        match wait_for_resize(
                             expected_slot,
-                        ) {
-                            Ok(ResizeDesktopObservation::Pinned(fresh)) => {
-                                let displays = fresh.topology().displays();
-                                let display_count = displays.len();
-                                let display_slot = displays.first().map(|display| display.id);
-                                let geometry = fresh.topology().encode();
-                                ResizeObservation::Geometry {
-                                    pin: *fresh,
-                                    display_count,
-                                    display_slot,
-                                    geometry,
+                            &desired,
+                            RESIZE_TIMEOUT,
+                            RESIZE_POLL,
+                            || {
+                                worker.recheck()?;
+                                ensure!(routes.devices.unchanged());
+                                Ok(())
+                            },
+                            || match ChildDisplayPin::observe_desktop_for_resize(
+                                &worker.identity,
+                                expected_slot,
+                            ) {
+                                Ok(ResizeDesktopObservation::Pinned(fresh)) => {
+                                    let displays = fresh.topology().displays();
+                                    let display_count = displays.len();
+                                    let display_slot = displays.first().map(|display| display.id);
+                                    let geometry = fresh.topology().encode();
+                                    ResizeObservation::Geometry {
+                                        pin: *fresh,
+                                        display_count,
+                                        display_slot,
+                                        geometry,
+                                    }
                                 }
+                                Ok(ResizeDesktopObservation::TransientGeometryChange) => {
+                                    ResizeObservation::TransientGeometryChange
+                                }
+                                Err(error) => ResizeObservation::Fatal(error),
+                            },
+                            std::thread::sleep,
+                        )? {
+                            ResizeWait::Matched(fresh) => {
+                                routes.display = fresh;
+                                routes.check(worker)?;
+                                Answer::Done
                             }
-                            Ok(ResizeDesktopObservation::TransientGeometryChange) => {
-                                ResizeObservation::TransientGeometryChange
+                            ResizeWait::TimedOut => {
+                                // Re-pin the live verified single child display on the
+                                // original slot and return Denied cleanly without crashing.
+                                let live = ChildDisplayPin::desktop(&worker.identity)?;
+                                ensure!(
+                                    live.topology().displays().len() == 1
+                                        && live.topology().displays()[0].id == expected_slot,
+                                    "child display topology lost original single-display slot after resize timeout"
+                                );
+                                routes.display = live;
+                                routes.check(worker)?;
+                                Answer::Denied
                             }
-                            Err(error) => ResizeObservation::Fatal(error),
-                        },
-                        std::thread::sleep,
-                    )? {
-                        ResizeWait::Matched(fresh) => {
-                            routes.display = fresh;
-                            routes.check(worker)?;
-                            Answer::Done
-                        }
-                        ResizeWait::TimedOut => {
-                            // Re-pin the live verified single child display on the
-                            // original slot and return Denied cleanly without crashing.
-                            let live = ChildDisplayPin::desktop(&worker.identity)?;
-                            ensure!(
-                                live.topology().displays().len() == 1
-                                    && live.topology().displays()[0].id == expected_slot,
-                                "child display topology lost original single-display slot after resize timeout"
-                            );
-                            routes.display = live;
-                            routes.check(worker)?;
-                            Answer::Denied
                         }
                     }
                 }
-            }
-            Operation::Restart {
-                generation: requested,
-            } => {
-                ensure!(requested == generation);
-                routes.check(worker)?;
-                video.release(true, true)?;
-                let answer = video
-                    .factory
-                    .dispatch(
-                        &worker.identity,
-                        Operation::Restart { generation },
-                        &allowed,
-                    )
-                    .unwrap_or(Answer::Denied);
-                routes.check(worker)?;
-                answer
-            }
-            Operation::Desktop {
-                generation: requested,
-                ..
-            }
-            | Operation::Terminal {
-                generation: requested,
-                ..
-            } if requested != generation => Answer::Denied,
-            op @ (Operation::First | Operation::Desktop { .. }) => {
-                routes.check(worker)?;
-                if matches!(op, Operation::First) {
-                    video
-                        .factory
-                        .first(&worker.identity, generation, &allowed)?;
-                } else if !matches!(
-                    video.factory.dispatch(&worker.identity, op, &allowed),
-                    Ok(Answer::Done)
-                ) {
+                Operation::Restart {
+                    generation: requested,
+                } => {
+                    ensure!(requested == generation);
                     routes.check(worker)?;
-                    send(Answer::Denied)?;
-                    return Ok(true);
+                    self.playback.stop_all();
+                    video.release(true, true)?;
+                    let answer = video
+                        .factory
+                        .dispatch(
+                            &worker.identity,
+                            Operation::Restart { generation },
+                            &allowed,
+                        )
+                        .unwrap_or(Answer::Denied);
+                    routes.check(worker)?;
+                    answer
                 }
-                routes.check(worker)?;
-                routes.frames = routes
-                    .frames
-                    .checked_add(1)
-                    .context("frame counter exhausted")?;
-                Answer::Frame(routes.frames)
-            }
-            Operation::ClearClipboard => routes
-                .clipboard
-                .clear_owned()
-                .map(|()| Answer::Done)
-                .unwrap_or(Answer::Denied),
-            op @ Operation::ReleaseBrowser(_) => {
-                // Always release held browser input even if another child app
-                // transiently holds the clipboard open.
-                let cleared = routes.clipboard.clear_owned();
-                let released = video
+                Operation::Desktop {
+                    generation: requested,
+                    ..
+                }
+                | Operation::Terminal {
+                    generation: requested,
+                    ..
+                } if requested != generation => Answer::Denied,
+                op @ (Operation::First | Operation::Desktop { .. }) => {
+                    routes.check(worker)?;
+                    if matches!(op, Operation::First) {
+                        video
+                            .factory
+                            .first(&worker.identity, generation, &allowed)?;
+                    } else if !matches!(
+                        video.factory.dispatch(&worker.identity, op, &allowed),
+                        Ok(Answer::Done)
+                    ) {
+                        routes.check(worker)?;
+                        send(Answer::Denied)?;
+                        return Ok(true);
+                    }
+                    routes.check(worker)?;
+                    routes.frames = routes
+                        .frames
+                        .checked_add(1)
+                        .context("frame counter exhausted")?;
+                    Answer::Frame(routes.frames)
+                }
+                Operation::ClearClipboard { pending } => routes
+                    .clipboard
+                    .clear_except_pending(pending)
+                    .map(|()| Answer::Done)
+                    .unwrap_or(Answer::Denied),
+                op @ Operation::ReleaseBrowser(_) => {
+                    // Always release held browser input even if another child app
+                    // transiently holds the clipboard open.
+                    let cleared = routes.clipboard.clear_owned();
+                    let released = video
+                        .factory
+                        .dispatch(&worker.identity, op, &allowed)
+                        .unwrap_or(Answer::Denied);
+                    if cleared.is_err() {
+                        Answer::Denied
+                    } else {
+                        released
+                    }
+                }
+                Operation::Clipboard => {
+                    let (n, text) = routes.clipboard.revision()?;
+                    Answer::Revision(n, text)
+                }
+                Operation::Read(n, kind) => routes
+                    .clipboard
+                    .copy(n, kind, &worker.clipboard, allowed)
+                    .map(Answer::Data)
+                    .unwrap_or(Answer::Denied),
+                Operation::Write(n, data) => routes
+                    .clipboard
+                    .paste(n, data, &worker.clipboard, allowed)
+                    .map(|n| Answer::Revision(n, None))
+                    .unwrap_or(Answer::Denied),
+                Operation::Playback { .. } => Answer::Denied,
+                Operation::StopPlayback(route) => {
+                    self.playback.stop_route(route);
+                    Answer::Done
+                }
+                op => video
                     .factory
                     .dispatch(&worker.identity, op, &allowed)
-                    .unwrap_or(Answer::Denied);
-                if cleared.is_err() {
-                    Answer::Denied
-                } else {
-                    released
-                }
+                    .unwrap_or(Answer::Denied),
+            };
+            if watched {
+                worker.check_live()?;
+            } else if !observing {
+                worker.recheck()?;
             }
-            Operation::Clipboard => {
-                let (n, text) = routes.clipboard.revision()?;
-                Answer::Revision(n, text)
-            }
-            Operation::Read(n, kind) => routes
-                .clipboard
-                .copy(n, kind, &worker.clipboard, allowed)
-                .map(Answer::Data)
-                .unwrap_or(Answer::Denied),
-            Operation::Write(n, data) => routes
-                .clipboard
-                .paste(n, data, &worker.clipboard, allowed)
-                .map(|n| Answer::Revision(n, None))
-                .unwrap_or(Answer::Denied),
-            Operation::Playback(_) if !worker.playback => Answer::Denied,
-            op => video
-                .factory
-                .dispatch(&worker.identity, op, &allowed)
-                .unwrap_or(Answer::Denied),
+            ensure!(routes.devices.unchanged());
+            result
         };
-        if !observing {
-            worker.recheck()?;
+        if observing {
+            self.playback
+                .verify(self.routes.is_some(), worker, generation, video)?;
         }
-        ensure!(routes.devices.unchanged());
         if cancelled.get() {
             video.fence()?;
+            self.playback.stop_all();
         }
         send(result)?;
         Ok(true)
@@ -423,6 +607,10 @@ impl<F: WindowFactory> WindowsVideo<F> {
 
 const RESIZE_TIMEOUT: Duration = Duration::from_secs(5);
 const RESIZE_POLL: Duration = Duration::from_millis(25);
+// RDP can report the requested mode before the child shell has finished
+// updating its work area and DPI. Require an unchanged full pin across
+// multiple observations, with the original timeout and authorization.
+const STABLE_RESIZE_SAMPLES: usize = 5;
 
 #[derive(Debug, PartialEq, Eq)]
 enum ResizeWait<P> {
@@ -441,7 +629,7 @@ enum ResizeObservation<P> {
     Fatal(anyhow::Error),
 }
 
-fn wait_for_resize<P>(
+fn wait_for_resize<P: PartialEq>(
     expected_slot: u64,
     desired: &[u8],
     timeout: Duration,
@@ -451,6 +639,8 @@ fn wait_for_resize<P>(
     mut sleep: impl FnMut(Duration),
 ) -> Result<ResizeWait<P>> {
     let until = Instant::now() + timeout;
+    let mut previous = None;
+    let mut matches = 0;
     loop {
         check_worker()?;
         match observe() {
@@ -465,10 +655,21 @@ fn wait_for_resize<P>(
                     "child display topology lost original single-display slot during resize"
                 );
                 if geometry == desired {
-                    return Ok(ResizeWait::Matched(pin));
+                    if previous.as_ref() == Some(&pin) {
+                        matches += 1;
+                    } else {
+                        matches = 1;
+                    }
+                    if matches >= STABLE_RESIZE_SAMPLES && Instant::now() < until {
+                        return Ok(ResizeWait::Matched(pin));
+                    }
+                    previous = Some(pin);
+                } else {
+                    previous = None;
                 }
             }
             ResizeObservation::TransientGeometryChange => {
+                previous = None;
                 // Re-verify worker and device isolation before retrying a
                 // classified single-display mode transition.
                 check_worker()?;
@@ -513,12 +714,20 @@ mod tests {
                 geometry: b"900x1600@125:90".to_vec(),
             },
             ResizeObservation::Geometry {
-                pin: "desired",
+                pin: "new mode with old work area",
                 display_count: 1,
                 display_slot: Some(slot),
                 geometry: desired.clone(),
             },
         ]);
+        samples.extend(
+            (0..STABLE_RESIZE_SAMPLES).map(|_| ResizeObservation::Geometry {
+                pin: "desired",
+                display_count: 1,
+                display_slot: Some(slot),
+                geometry: desired.clone(),
+            }),
+        );
         let mut checks = 0usize;
         let mut sleeps = 0usize;
         let outcome = wait_for_resize(
@@ -534,9 +743,9 @@ mod tests {
             |_| sleeps += 1,
         )?;
         assert_eq!(outcome, ResizeWait::Matched("desired"));
-        // 5 loop-entry checks + 1 post-transient recheck = 6 worker checks.
-        assert_eq!(checks, 6);
-        assert_eq!(sleeps, 4);
+        assert!(samples.is_empty());
+        assert_eq!(checks, 6 + STABLE_RESIZE_SAMPLES);
+        assert_eq!(sleeps, 4 + STABLE_RESIZE_SAMPLES);
         Ok(())
     }
 

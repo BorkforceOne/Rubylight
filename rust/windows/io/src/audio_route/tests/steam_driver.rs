@@ -606,3 +606,278 @@ fn steam_speakers_install_decisions_and_unlocked_execution() -> Result<()> {
     assert!(!ran);
     Ok(())
 }
+
+#[test]
+fn disabled_virtual_sink_skips_inf_install_and_reenables_with_journal_safety() -> Result<()> {
+    let steam_disabled = steam_endpoint("{steam-disabled}");
+    assert!(has_disabled_virtual_sink(std::slice::from_ref(
+        &steam_disabled
+    )));
+    assert!(!has_disabled_virtual_sink(&[user_sink_endpoint("{cable}")]));
+
+    // Hardware ID multi-SZ encoding for ROOT\SteamStreamingSpeakers has double-NUL UTF-16LE end.
+    let bytes = multi_sz_utf16_bytes(r"ROOT\SteamStreamingSpeakers");
+    assert!(bytes.len().is_multiple_of(2));
+    assert_eq!(&bytes[bytes.len() - 4..], &[0, 0, 0, 0]);
+    let decoded = String::from_utf16(
+        &bytes[..bytes.len() - 4]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect::<Vec<_>>(),
+    )?;
+    assert_eq!(decoded, r"ROOT\SteamStreamingSpeakers");
+
+    // Candidate selection: finds disabled Steam Streaming Speakers when no active virtual sink exists.
+    let speakers = Endpoint {
+        id: "{speakers}".into(),
+        name: "Haut-parleurs (High Definition Audio Device)".into(),
+        description: "Haut-parleurs".into(),
+        adapter: "High Definition Audio Device".into(),
+        default: true,
+        virtual_sink: false,
+    };
+    let default_cfg = Config::default();
+    assert_eq!(
+        disabled_virtual_sink_candidate(
+            std::slice::from_ref(&speakers),
+            std::slice::from_ref(&steam_disabled),
+            &default_cfg
+        )
+        .map(|ep| ep.id.as_str()),
+        Some("{steam-disabled}")
+    );
+    // Already active: does not re-enable anything.
+    assert!(
+        disabled_virtual_sink_candidate(
+            &[speakers.clone(), steam_endpoint("{steam-active}")],
+            std::slice::from_ref(&steam_disabled),
+            &default_cfg
+        )
+        .is_none()
+    );
+    // Configured custom virtual_sink that is disabled is selected; when active, None.
+    let custom_cfg = Config::parse("virtual_sink=VB-Audio Virtual Cable\n")?;
+    let disabled_cable = user_sink_endpoint("{cable-disabled}");
+    assert_eq!(
+        disabled_virtual_sink_candidate(
+            std::slice::from_ref(&speakers),
+            std::slice::from_ref(&disabled_cable),
+            &custom_cfg
+        )
+        .map(|ep| ep.id.as_str()),
+        Some("{cable-disabled}")
+    );
+    assert!(
+        disabled_virtual_sink_candidate(
+            &[speakers, disabled_cable.clone()],
+            std::slice::from_ref(&disabled_cable),
+            &custom_cfg
+        )
+        .is_none()
+    );
+
+    // Re-enable helper arms the recovery journal BEFORE mutating endpoint visibility.
+    let events = std::cell::RefCell::new(Vec::new());
+    let mut polls = 0usize;
+    let active = reenable_disabled_virtual_sink_with(
+        &steam_disabled,
+        || {
+            events.borrow_mut().push("arm_journal".to_owned());
+            Ok(())
+        },
+        |id, visible| {
+            events
+                .borrow_mut()
+                .push(format!("visibility:{id}:{visible}"));
+            Ok(())
+        },
+        || {
+            polls += 1;
+            Ok(vec![steam_disabled.clone()])
+        },
+        Duration::from_millis(200),
+    )
+    .map_err(|e| e.error)?;
+    assert_eq!(active.len(), 1);
+    assert_eq!(polls, 1);
+    assert_eq!(
+        *events.borrow(),
+        vec![
+            "arm_journal".to_owned(),
+            "visibility:{steam-disabled}:true".to_owned(),
+        ]
+    );
+
+    // If the re-enabled endpoint never appears active, visibility is rolled back to false.
+    let mut rollback_events = Vec::new();
+    let err = reenable_disabled_virtual_sink_with(
+        &steam_disabled,
+        || Ok(()),
+        |id, visible| {
+            rollback_events.push(format!("visibility:{id}:{visible}"));
+            Ok(())
+        },
+        || Ok(Vec::new()),
+        Duration::ZERO,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("did not become active"), "{err}");
+    assert!(!err.journal_must_remain_armed);
+    assert_eq!(
+        rollback_events,
+        vec![
+            "visibility:{steam-disabled}:true".to_owned(),
+            "visibility:{steam-disabled}:false".to_owned(),
+        ]
+    );
+
+    // If arming the journal fails, visibility is never touched.
+    let mut touched = false;
+    assert!(
+        reenable_disabled_virtual_sink_with(
+            &steam_disabled,
+            || bail!("disk full"),
+            |_, _| {
+                touched = true;
+                Ok(())
+            },
+            || unreachable!(),
+            Duration::ZERO,
+        )
+        .is_err()
+    );
+    assert!(!touched);
+    Ok(())
+}
+
+#[test]
+fn post_enable_enumeration_failure_with_failed_rollback_preserves_armed_recovery_journal()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let steam_disabled = steam_endpoint("{steam-disabled}");
+    let before = std::array::from_fn(|_| Some("{speakers}".into()));
+
+    // 1. Post-enable enumeration error + FAILED rollback: rollback is attempted,
+    //    `journal_must_remain_armed` is true, and `audio-recovery.json` keeps
+    //    `reenabled_endpoint = Some("{steam-disabled}")` intact.
+    let mut visibility_calls = Vec::new();
+    let err = try_reenable_disabled_virtual_sink_with(
+        dir.path(),
+        &steam_disabled,
+        None,
+        &before,
+        Default::default(),
+        |_| Ok(()),
+        |id, visible| {
+            visibility_calls.push((id.to_owned(), visible));
+            if visible {
+                Ok(())
+            } else {
+                bail!("policy config service unavailable during rollback")
+            }
+        },
+        || bail!("IMMDeviceEnumerator::EnumAudioEndpoints failed"),
+        Duration::from_millis(50),
+    )
+    .unwrap_err();
+    assert!(err.journal_must_remain_armed);
+    assert_eq!(
+        visibility_calls,
+        vec![
+            ("{steam-disabled}".to_owned(), true),
+            ("{steam-disabled}".to_owned(), false),
+        ]
+    );
+    let persisted = read_journal(dir.path())?;
+    assert_eq!(
+        persisted.reenabled_endpoint.as_deref(),
+        Some("{steam-disabled}"),
+        "failed rollback must leave armed recovery journal intact on disk"
+    );
+    assert_eq!(persisted.before, before);
+
+    // 2. Post-enable enumeration error + SUCCEEDED rollback: clears the newly-armed
+    //    `reenabled_endpoint` back to the prior state.
+    let dir2 = tempfile::tempdir()?;
+    let err2 = try_reenable_disabled_virtual_sink_with(
+        dir2.path(),
+        &steam_disabled,
+        None,
+        &before,
+        Default::default(),
+        |_| Ok(()),
+        |_, _| Ok(()),
+        || bail!("IMMDeviceEnumerator::EnumAudioEndpoints failed"),
+        Duration::from_millis(50),
+    )
+    .unwrap_err();
+    assert!(!err2.journal_must_remain_armed);
+    let restored = read_journal(dir2.path())?;
+    assert_eq!(restored.reenabled_endpoint, None);
+    Ok(())
+}
+
+#[test]
+fn refuses_second_disabled_sink_while_earlier_reenabled_endpoint_remains_armed() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let before = std::array::from_fn(|_| Some("{speakers}".into()));
+    let armed_journal = Journal {
+        before: before.clone(),
+        reenabled_endpoint: Some("{steam-disabled-a}".into()),
+        ..Journal::default()
+    };
+    save(dir.path(), &armed_journal)?;
+
+    let sink_b = steam_endpoint("{steam-disabled-b}");
+    let mut marked = false;
+    let mut visibility_calls = Vec::new();
+    let mut refreshed = false;
+
+    let err = try_reenable_disabled_virtual_sink_with(
+        dir.path(),
+        &sink_b,
+        Some(&armed_journal),
+        &before,
+        Default::default(),
+        |_| {
+            marked = true;
+            Ok(())
+        },
+        |id, visible| {
+            visibility_calls.push((id.to_owned(), visible));
+            Ok(())
+        },
+        || {
+            refreshed = true;
+            Ok(Vec::new())
+        },
+        Duration::from_millis(50),
+    )
+    .unwrap_err();
+
+    assert!(err.journal_must_remain_armed);
+    assert!(
+        err.to_string().contains("{steam-disabled-a}"),
+        "error should name the unresolved armed endpoint: {err}"
+    );
+    assert!(!marked, "must not re-mark audio when refusing second sink");
+    assert!(
+        visibility_calls.is_empty(),
+        "must not toggle visibility for second disabled sink"
+    );
+    assert!(
+        !refreshed,
+        "must not poll endpoints for refused second sink"
+    );
+
+    let persisted = read_journal(dir.path())?;
+    assert_eq!(
+        persisted.reenabled_endpoint.as_deref(),
+        Some("{steam-disabled-a}"),
+        "earlier armed recovery obligation for sink A must remain untouched on disk"
+    );
+    assert_eq!(persisted.before, before);
+    Ok(())
+}

@@ -218,7 +218,7 @@ impl Drop for BrowserChannel {
                 .is_ok()
         {
             p.listening.store(false, Ordering::Release);
-            let _ = p.worker.call(
+            let _ = p.worker.call_playback(
                 &self.session,
                 Operation::StopPlayback(self.access.visit),
                 &|| true,
@@ -242,49 +242,24 @@ fn listing(
     expected_user: &ExpectedUser,
     allowed: &dyn Fn() -> bool,
 ) -> Result<(Value, Option<usize>)> {
-    let directory = folder.resolve_relative(path)?;
-    let user = UserContext::open(expected_user)?;
-    let mut next = None;
-    let entries = user.run(|| -> Result<Vec<Value>> {
-        let _pins = share::pin_directories(&directory)?;
-        let mut entries = Vec::new();
-        for (index, item) in std::fs::read_dir(&directory)?.enumerate().skip(start) {
-            ensure!(allowed());
-            if entries.len() == 512 || index - start >= 2048 {
-                next = Some(index);
-                break;
-            }
-            let item = item?;
-            let Ok(name) = item.file_name().into_string() else {
-                continue;
-            };
-            let relative = if path.is_empty() {
-                name.clone()
-            } else {
-                format!("{path}/{name}")
-            };
-            if folder.resolve_relative(&relative).is_err() {
-                continue;
-            }
-            let Ok(meta) = item.metadata() else {
-                continue;
-            };
-            if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file()) {
-                continue;
-            }
-            let kind = if meta.is_dir() { "directory" } else { "file" };
-            let modified_at_ms = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as u64);
-            entries.push(
-                json!({"name":name,"kind":kind,"path":relative,"size":meta.len(),
-                "modified_at_ms":modified_at_ms}),
-            );
-        }
-        Ok(entries)
-    })??;
+    let (entries, next) = directory_page(
+        folder,
+        path,
+        start,
+        (512, 2048),
+        expected_user,
+        allowed,
+        |item| {
+            let kind = if item.is_dir { "directory" } else { "file" };
+            Some(json!({
+                "name": item.name,
+                "kind": kind,
+                "path": item.relative,
+                "size": item.size,
+                "modified_at_ms": item.modified_unix_ms,
+            }))
+        },
+    )?;
     Ok((
         json!({"type":"files_list","share_id":folder.id,"path":path,"entries":entries}),
         next,
@@ -331,22 +306,40 @@ impl BrowserChannel {
                 && p.playback_route.load(Ordering::Acquire) == self.access.visit
                 && p.listening.load(Ordering::Acquire)
         };
-        let Answer::Audio(samples) = p
-            .rpc(&s, Operation::Playback(self.access.visit), &allowed)
+        let began = Instant::now();
+        let op = Operation::Playback {
+            route: self.access.visit,
+            limit: 1,
+        };
+        let Answer::Audio(mut packets) = p
+            .rpc_playback(&s, op, &allowed)
             .ok()
             .context("playback retired")?
         else {
             bail!("playback refused")
         };
-        if samples.is_empty() {
+        let Some(mut packet) = packets.pop() else {
+            return Ok(None);
+        };
+        ensure!(packets.is_empty() && packet.samples.len() == 480 && allowed());
+        let captured = began
+            .checked_sub(Duration::from_micros(packet.age_us.into()))
+            .context("invalid playback age")?;
+        if captured.elapsed() >= rubylight_wire::work_audio::BLOCK_EXPIRY {
+            packet.samples.fill(0);
             return Ok(None);
         }
-        ensure!(samples.len() == 480 && allowed());
-        let samples = samples
-            .into_iter()
-            .map(|n| f32::from(n) / 32768.)
+        let mut samples = packet
+            .samples
+            .iter()
+            .map(|&n| f32::from(n) / 32768.)
             .collect::<Vec<_>>();
-        Ok(Some(encoder.encode(&samples)?))
+        packet.samples.fill(0);
+        let encoded = encoder.encode(&samples);
+        samples.fill(0.);
+        let encoded = encoded?;
+        ensure!(allowed());
+        Ok((captured.elapsed() < rubylight_wire::work_audio::BLOCK_EXPIRY).then_some(encoded))
     }
     pub fn request(&mut self, msg: &Value, bytes: &[u8]) -> Result<Option<Response>> {
         let (p, s, rights) = self.access.check()?;

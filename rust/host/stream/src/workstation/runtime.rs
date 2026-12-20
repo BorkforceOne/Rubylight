@@ -17,7 +17,7 @@ use butterpollo_session::{
     workstation::{
         AccessPath, Attachment, AttachmentId, IsolationEvidence, LockPolicy, Phase, PresentationId,
         Role,
-        access::{ControllerAccess, ViewerAccess},
+        access::{ControllerAccess, ViewerAccess, ViewerCandidate},
         catalog::Endpoint,
         child::{ChildDesktop, ChildProvider},
         native::{self, CallerGrant, Facts, MemberFacts, OpVerdict, SessionVerdict},
@@ -47,6 +47,7 @@ use std::{
 
 mod browser;
 mod console;
+mod viewers;
 pub use browser::BrowserCommand;
 pub use console::Management;
 
@@ -94,7 +95,7 @@ pub struct WorkstationRuntime {
     pub(super) port: u16,
     pub(super) changed: tokio::sync::watch::Sender<u64>,
     pub(super) management: Mutex<()>,
-    pub(super) admission: Mutex<()>,
+    pub(crate) admission: Mutex<()>,
 }
 pub(super) struct Engine<D: ChildDesktop> {
     pub live: Arc<Mutex<Live<D>>>,
@@ -107,6 +108,7 @@ pub(super) struct Engine<D: ChildDesktop> {
 }
 trait Plane: Send + Sync {
     fn game_available(&self) -> bool;
+    fn is_idle(&self) -> bool;
     fn update_policy(
         &self,
         h: &Shared,
@@ -184,8 +186,13 @@ impl WorkstationRuntime {
         sign_in: SignIn,
         apps: Vec<ApprovedApplication>,
     ) -> AnyResult<()> {
-        let desktop =
-            provisioned_desktop(sign_in, apps, services.worker.clone(), services.playback)?;
+        let desktop = provisioned_desktop(
+            sign_in,
+            apps,
+            services.worker.clone(),
+            services.playback,
+            services.microphone,
+        )?;
         Self::install(
             h,
             evidence,
@@ -217,8 +224,8 @@ impl WorkstationRuntime {
             socket,
             desktop,
             Hooks {
-                serve: listener::test_connection,
-                start_browser: |_, _, _, _| Ok(()),
+                serve: listener::fixture::connect,
+                start_browser: listener::fixture::start,
                 launch_app: |live, services, owner, app_id, allowed| {
                     let session = live
                         .owned_session()
@@ -383,7 +390,7 @@ impl WorkstationRuntime {
             .map_err(|_| anyhow::anyhow!("retired Work runtime"))?;
         self.engine.update_policy(h, revision, policy)
     }
-    pub(super) fn retry_cleanup(&self) -> AnyResult<()> {
+    pub(crate) fn retry_cleanup(&self) -> AnyResult<()> {
         self.engine.retry_cleanup()
     }
     pub fn capabilities(&self) -> wire::WorkstationCapabilities {
@@ -413,6 +420,14 @@ impl WorkstationRuntime {
     }
     pub(super) fn game_available(&self) -> bool {
         self.engine.game_available()
+    }
+    /// Whether this workstation runtime has any active, starting, detached,
+    /// blocked, or pending-cleanup session (or an active admission/retirement).
+    pub fn is_busy(&self) -> bool {
+        self.admission.try_lock().is_err() || self.is_busy_with_admission_held()
+    }
+    pub(crate) fn is_busy_with_admission_held(&self) -> bool {
+        self.retired.try_read().is_err() || !self.engine.is_idle()
     }
     pub fn interrupt(&self) {
         self.resources.services.interrupt()
@@ -455,6 +470,7 @@ struct Visit {
     since: u64,
     deadline: Instant,
     connected: bool,
+    fenced: bool,
     last_active: Instant,
 }
 struct Receipt {
@@ -470,12 +486,27 @@ struct Book {
     revision: u64,
     visits: Vec<Visit>,
     next_visit: u64,
-    invitations: Vec<(AttachmentId, String, Instant)>,
+    invitations: Vec<(AttachmentId, ViewerCandidate, Instant)>,
     grants: Vec<browser::Grant>,
+    viewer_members: Vec<(Attachment, Attachment)>,
     receipts: VecDeque<Receipt>,
     preferences: console::Preferences,
+    idle_timer: console::IdleTimer,
 }
 impl Book {
+    fn publisher(&self, member: &Attachment) -> Option<&Attachment> {
+        self.visits
+            .iter()
+            .find(|v| {
+                !v.fenced
+                    && v.member.role == Role::Control
+                    && v.member.presentation == member.presentation
+                    && v.member.generation == member.generation
+            })
+            .map(|v| &v.member)
+            .or_else(|| self.browser_publisher(member))
+    }
+
     fn number(&mut self) -> u64 {
         self.next_visit += 1;
         self.next_visit
@@ -484,18 +515,39 @@ impl Book {
         self.revision += 1;
         runtime(h).notify()
     }
-    fn prune<D: ChildDesktop>(&mut self, h: &Shared, live: &Live<D>) {
+    fn prune<D: ChildDesktop>(&mut self, h: &Shared, live: &mut Live<D>) {
         let before = self.visits.len();
+        let control = self.browser_controls();
         self.visits.retain(|v| {
-            live.workstation()
-                .is_some_and(|s| s.validate_attachment(&v.member).is_ok())
+            if v.fenced {
+                control && v.deadline > Instant::now()
+            } else {
+                live.workstation()
+                    .is_some_and(|s| s.validate_attachment(&v.member).is_ok())
+            }
         });
-        self.invitations.retain(|(id, _, until)| {
-            *until > Instant::now() && self.visits.iter().any(|v| v.member.id == *id)
+        self.invitations.retain(|(id, candidate, until)| {
+            *until > Instant::now()
+                && candidate.current()
+                && self.visits.iter().any(|v| !v.fenced && v.member.id == *id)
         });
         self.receipts
             .retain(|r| self.visits.iter().any(|v| v.member.id == r.attachment));
-        self.expire_grants(h);
+        self.expire_grants_live(h, live);
+        let control = self.browser_controls();
+        if self
+            .visits
+            .iter()
+            .any(|v| v.fenced && (!control || v.deadline <= Instant::now()))
+        {
+            self.visits
+                .retain(|v| !v.fenced || (control && v.deadline > Instant::now()));
+            self.invitations.retain(|(id, _, until)| {
+                *until > Instant::now() && self.visits.iter().any(|v| v.member.id == *id)
+            });
+            self.receipts
+                .retain(|r| self.visits.iter().any(|v| v.member.id == r.attachment));
+        }
         if self.visits.len() != before {
             self.update(h)
         }
@@ -507,16 +559,19 @@ impl Book {
         path: AccessPath,
         i: &Inventory,
     ) -> Facts {
-        let visit = self
-            .visits
-            .iter()
-            .find(|v| v.member.device == c.uuid && v.member.path == path);
+        let visit = self.visits.iter().find(|v| {
+            !v.fenced
+                && v.member.device == c.uuid
+                && v.member.path == path
+                && v.client.cert == c.cert
+        });
         Facts {
             phase: live.workstation().map_or(Phase::Ended, |s| s.phase()),
             generation: live.workstation().map_or(0, |s| s.generation()),
             revision: self.revision,
             attached: visit.is_some(),
             caller_is_controller: visit.is_some_and(|v| v.member.role == Role::Control),
+            has_controller: live.workstation().is_some_and(|s| s.owner().is_some()),
             displays: i.displays.len() as u32,
             apps: i.apps.len() as u32,
             peripherals_attached: i.peripherals.iter().filter(|p| p.attached).count() as u32,
@@ -547,6 +602,9 @@ impl Book {
         if !v.connected && v.deadline <= Instant::now() {
             return Err(Stale);
         }
+        if v.fenced {
+            return Err(Stale);
+        }
         v.last_active = Instant::now();
         Ok(v.member.clone())
     }
@@ -558,16 +616,26 @@ fn role(m: &Attachment) -> wire::WorkRole {
         wire::WorkRole::Viewer
     }
 }
-fn ticket(h: &Shared, m: &Attachment, id: u64, scope: &str) -> Value {
+fn ticket<D: ChildDesktop>(
+    h: &Shared,
+    live: &Live<D>,
+    m: &Attachment,
+    id: u64,
+    scope: &str,
+) -> Value {
+    let mut ticket = native::ticket(
+        m.workspace_token(),
+        m.generation,
+        role(m),
+        scope.into(),
+        runtime(h).port,
+    );
+    if scope != "released" {
+        ticket.resume_binding = live.workstation().and_then(|w| w.resume_binding(m));
+    }
     json!(wire::SessionReply::Ticket {
         request_id: id,
-        ticket: native::ticket(
-            m.workspace_token(),
-            m.generation,
-            role(m),
-            scope.into(),
-            runtime(h).port
-        )
+        ticket,
     })
 }
 fn refused(id: u64, reason: wire::RefusalReason, message: &str) -> Value {
@@ -616,6 +684,25 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             ) && !live.has_pending_cleanup()
         })
     }
+    fn is_idle(&self) -> bool {
+        let journal_clean = self
+            .resources
+            .journal
+            .try_lock()
+            .is_ok_and(|journal| journal.checkpoint() == 0);
+        journal_clean
+            && self.live.try_lock().is_ok_and(|live| {
+                matches!(
+                    live.phase(),
+                    CoordinatorPhase::Idle | CoordinatorPhase::Ended
+                ) && !live.has_pending_cleanup()
+                    && !live.admission_pending()
+                    && live.owned_session().is_none()
+                    && live
+                        .workstation()
+                        .is_none_or(|ws| ws.phase() == Phase::Ended)
+            })
+    }
     fn request(
         &self,
         h: &Shared,
@@ -633,7 +720,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             let _ = live.recheck_isolation();
         }
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
-        book.prune(h, &live);
+        book.prune(h, &mut live);
         let inventory = self.inventory(&live)?;
         let facts = book.facts(&live, c, path, &inventory);
         if facts.attached && !facts.caller_is_controller {
@@ -643,6 +730,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             let mut members = book
                 .visits
                 .iter()
+                .filter(|v| !v.fenced)
                 .map(|v| MemberFacts {
                     role: role(&v.member),
                     device: v.client.name.clone(),
@@ -656,17 +744,36 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             status.capabilities = self.resources.services.capabilities();
             return Ok(json!(status));
         }
-        if facts.caller_is_controller
-            && book.browser_controls()
-            && !matches!(
-                &r,
-                Request::Browser(wire::BrowserRequest {
-                    operation: wire::BrowserOperation::Revoke { .. },
-                    ..
-                })
-            )
-        {
-            return Err(ErrorCode::SessionBusy);
+        // A superseded paired controller can still withdraw its own invitation
+        // briefly. That proof never counts as a live attachment for any other
+        // operation, including replay of an old session receipt.
+        if let Some(issuer) = book.visits.iter().find(|v| {
+            v.fenced
+                && v.member.device == c.uuid
+                && v.member.path == path
+                && v.client.cert == c.cert
+        }) {
+            let Request::Browser(req) = r else {
+                return Err(ErrorCode::SessionBusy);
+            };
+            if !matches!(req.operation, wire::BrowserOperation::Revoke { .. }) {
+                return Err(ErrorCode::SessionBusy);
+            }
+            req.validate().map_err(|_| Invalid)?;
+            if !book.browser_controls()
+                || !grant.can_control()
+                || !authorized(h, issuer)
+                || issuer.deadline <= Instant::now()
+                || issuer.member.generation != req.generation
+                || !butterpollo_crypto::crypto::equal(
+                    issuer.member.workspace_token().as_bytes(),
+                    req.attachment.as_bytes(),
+                )
+            {
+                return Err(Stale);
+            }
+            let origin = issuer.member.clone();
+            return book.browser_grant(h, origin, req, &mut live);
         }
         // Check the fresh attachment and directional grants before even
         // returning an idempotent reply containing filenames or metadata.
@@ -708,22 +815,40 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 }
                 use wire::SessionAction::*;
                 match req.action {
-                    Start {} | Resume {} | Watch {} => {
+                    Start {} | Resume {} | Watch {} | Handoff {}
+                        if !matches!(req.action, Handoff {}) || !facts.attached =>
+                    {
                         if !req.attachment.is_empty() {
                             return Err(Invalid);
+                        }
+                        // Continue here reserves the same admission path as
+                        // resume, with the current controller pinned for release.
+                        let handoff = matches!(req.action, Handoff {});
+                        if handoff && book.browser_controls() {
+                            return Err(ErrorCode::SessionBusy);
                         }
                         let watch = matches!(req.action, Watch {});
                         let fresh = matches!(
                             live.phase(),
                             CoordinatorPhase::Idle | CoordinatorPhase::Ended
                         );
-                        // Serialize reservation with game launch, but never hold
-                        // the admission gate while waiting for local approval.
+                        // Serialize reservation with game launch and automatic updates,
+                        // but never hold either gate while waiting for local approval.
+                        if crate::updater::installing(h) {
+                            return Err(Unavailable);
+                        }
                         let registered = runtime(h);
                         let admission = registered
                             .admission
                             .try_lock()
                             .map_err(|_| ErrorCode::SessionBusy)?;
+                        let transition = h
+                            .launch_transition
+                            .try_lock()
+                            .map_err(|_| ErrorCode::SessionBusy)?;
+                        if crate::updater::installing(h) {
+                            return Err(Unavailable);
+                        }
                         if self
                             .resources
                             .services
@@ -738,34 +863,53 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             let owner = book
                                 .visits
                                 .iter()
-                                .find(|v| v.member.role == Role::Control)
-                                .ok_or(Stale)?
+                                .find(|v| !v.fenced && v.member.role == Role::Control)
+                                // Watch has no attachment to expire. Without
+                                // a live paired issuer it lacks permission.
+                                .ok_or(Denied)?
                                 .member
                                 .clone();
                             let index = book
                                 .invitations
                                 .iter()
-                                .position(|(id, k, _)| *id == owner.id && k == &key)
+                                .position(|(id, candidate, until)| {
+                                    *id == owner.id
+                                        && *until > Instant::now()
+                                        && candidate.matches(&a)
+                                })
                                 .ok_or(Denied)?;
                             book.invitations.remove(index);
                             (live.begin_paired_viewer(&owner, device(c), a), key)
                         } else {
                             let a = control(h, c, path).ok_or(Denied)?;
                             let key = a.device_key().to_string();
-                            let p = PresentationId::new();
-                            let attempt = if fresh {
+                            let attempt = if handoff
+                                && let Some(owner) = live.workstation().and_then(|s| {
+                                    s.attachments().find(|a| a.role == Role::Control).cloned()
+                                }) {
+                                live.begin_paired_handoff(&owner, device(c), a, owner.presentation)
+                            } else if fresh {
                                 live.begin_paired_start(
                                     device(c),
                                     a,
-                                    p,
+                                    PresentationId::new(),
                                     book.preferences.lock_policy(),
                                 )
                             } else {
-                                live.begin_paired_resume(device(c), a, p)
+                                // Viewers can keep a session active without an owner.
+                                // Continue here then needs ordinary resume admission,
+                                // including the original scope for the same grant.
+                                let presentation = live
+                                    .previous_presentation(&a)
+                                    .map(|(_, p)| p)
+                                    .or_else(|| live.workstation()?.shared_presentation())
+                                    .unwrap_or_default();
+                                live.begin_paired_resume(device(c), a, presentation)
                             };
                             (attempt, key)
                         };
                         let attempt = attempt.map_err(error)?;
+                        drop(transition);
                         drop(admission);
                         let prompt = approval::prompt(h, &mut live, attempt).map_err(error)?;
                         drop(book);
@@ -782,7 +926,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                     break Some(result.map_err(error)?);
                                 }
                                 drop(locked);
-                                std::thread::sleep(Duration::from_millis(40));
+                                butterpollo_win_graphics::timing::wait(Duration::from_millis(10));
                             }
                         } else {
                             None
@@ -794,7 +938,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 && !h.stop.load(Ordering::Acquire)
                                 && !h.work_access.disconnect_pending()
                         };
-                        if !current() {
+                        if !current() || (handoff && book.browser_controls()) {
                             let _ = live.cancel_start(attempt);
                             return Err(Denied);
                         }
@@ -853,6 +997,11 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 return Err(error(e));
                             }
                         };
+                        if handoff {
+                            // Drop the retired controller's visit and receipts
+                            // before publishing the replacement.
+                            book.prune(h, &mut live);
+                        }
                         if member.role == Role::Control
                             && let Some(session) = live.owned_session()
                         {
@@ -870,7 +1019,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             )
                             .map_err(error)?;
                         }
-                        let result = ticket(h, &member, id, &scope);
+                        let result = ticket(h, &live, &member, id, &scope);
                         book.visits.push(Visit {
                             member,
                             client: c.clone(),
@@ -879,6 +1028,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             since: now(),
                             deadline: Instant::now() + Duration::from_secs(30),
                             connected: false,
+                            fenced: false,
                             last_active: Instant::now(),
                         });
                         book.update(h);
@@ -886,27 +1036,33 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                     }
                     action => {
                         let m = book.verify(c, path, &req.attachment, req.generation)?;
+                        live.workstation()
+                            .ok_or(Stale)?
+                            .validate_attachment(&m)
+                            .map_err(|_| Stale)?;
                         match action {
                             End { .. } => {
                                 live.end(&device(c), m.generation, EndConfirmation::EndConfirmed)
                                     .map_err(error)?;
-                                book.prune(h, &live);
+                                book.prune(h, &mut live);
                                 // v1 only has Ticket/Refused replies. Echo the retired
                                 // visit as the acknowledgement. It can never bind again.
-                                ticket(h, &m, id, "released")
+                                ticket(h, &live, &m, id, "released")
                             }
                             Restart { .. } => {
                                 self.run(&mut live, Action::RestartApps, || {
                                     control(h, c, path).is_some()
                                 })?;
                                 live.detach().map_err(error)?;
-                                book.prune(h, &live);
-                                ticket(h, &m, id, "released")
+                                book.prune(h, &mut live);
+                                ticket(h, &live, &m, id, "released")
                             }
+                            // A handoff by the attached controller releases
+                            // only that exact verified attachment.
                             Disconnect {} | Handoff {} => {
                                 live.disconnect(&m.device).map_err(error)?;
-                                book.prune(h, &live);
-                                ticket(h, &m, id, "released")
+                                book.prune(h, &mut live);
+                                ticket(h, &live, &m, id, "released")
                             }
                             SwitchPresentation {
                                 target,
@@ -926,7 +1082,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                     // Same-target requests are clean no-ops matching browser
                                     // `work-switch-presentation`: never demand fresh consent,
                                     // revoke grants/invitations, or bump the revision.
-                                    ticket(h, &m, id, scope)
+                                    ticket(h, &live, &m, id, scope)
                                 } else {
                                     if desktop
                                         && !self
@@ -944,7 +1100,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                     let live_viewers: Vec<_> = book
                                         .visits
                                         .iter()
-                                        .filter(|v| v.member.role == Role::Viewer)
+                                        .filter(|v| !v.fenced && v.member.role == Role::Viewer)
                                         .collect();
                                     let active_browser = book.active_browser_viewers();
                                     let audience: std::collections::BTreeSet<u64> = live_viewers
@@ -970,13 +1126,15 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                                     "The active viewer list changed before switching to the full desktop. Refresh and retry.",
                                                 ));
                                             }
-                                            decision =
-                                                Some(ViewerSharingDecision::ReauthorizeViewers(
-                                                    live_viewers
-                                                        .iter()
-                                                        .map(|v| v.member.device.clone())
-                                                        .collect(),
-                                                ));
+                                            let mut approved: std::collections::BTreeSet<String> =
+                                                live_viewers
+                                                    .iter()
+                                                    .map(|v| v.member.device.clone())
+                                                    .collect();
+                                            approved.extend(book.browser_viewer_devices(&live));
+                                            decision = Some(
+                                                ViewerSharingDecision::ReauthorizeViewers(approved),
+                                            );
                                         } else if disconnect_viewers {
                                             decision =
                                                 Some(ViewerSharingDecision::DisconnectViewers);
@@ -986,6 +1144,12 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                                 wire::RefusalReason::ConfirmRequired,
                                                 "Confirm whether to disconnect or reauthorize active viewers before sharing the full desktop.",
                                             ));
+                                        } else if !book.browser_viewer_devices(&live).is_empty() {
+                                            // Only unredeemed or unauthenticated browser joins
+                                            // hold viewer attachments. Nobody is watching yet, so
+                                            // retire them rather than refuse the switch.
+                                            decision =
+                                                Some(ViewerSharingDecision::DisconnectViewers);
                                         }
                                     }
                                     let core_target = if desktop {
@@ -1007,9 +1171,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                     if desktop {
                                         book.finish_desktop_switch(h, None, disconnect_viewers);
                                     }
-                                    book.prune(h, &live);
+                                    book.prune(h, &mut live);
                                     book.update(h);
-                                    ticket(h, &m, id, scope)
+                                    ticket(h, &live, &m, id, scope)
                                 }
                             }
                             _ => unreachable!(),
@@ -1046,7 +1210,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                     live = self.live.lock().map_err(|_| Unavailable)?;
                     live.recheck_isolation().map_err(error)?;
                     book = self.book.lock().map_err(|_| Unavailable)?;
-                    book.prune(h, &live);
+                    book.prune(h, &mut live);
                     if !allowed()
                         || book.browser_controls()
                         || book.verify(c, path, &req.attachment, req.generation)? != owner
@@ -1097,7 +1261,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         if let Some(attachment) = book
             .visits
             .iter()
-            .find(|v| v.member.device == c.uuid && v.member.path == path)
+            .find(|v| !v.fenced && v.member.device == c.uuid && v.member.path == path)
             .map(|v| v.member.id)
         {
             if book
@@ -1150,7 +1314,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let Ok(mut book) = self.book.try_lock() else {
             return;
         };
-        book.prune(h, &live);
+        book.prune(h, &mut live);
         for v in &book.visits {
             if !v.connected
                 && !(v.member.role == Role::Control && book.browser_controls())
@@ -1163,7 +1327,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             }
         }
         book.idle(&mut live);
-        book.prune(h, &live);
+        book.prune(h, &mut live);
     }
     fn accept(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
         self.connect(h, c, path, stream)
@@ -1271,19 +1435,22 @@ impl<D: ChildDesktop> Engine<D> {
                         if owner.role != Role::Control || !allowed() {
                             return Err(Denied);
                         }
-                        let paired = h.paired.read().map_err(|_| Unavailable)?;
-                        if !paired.clients.iter().any(|target| {
-                            target.uuid != c.uuid
-                                && h.work_access
-                                    .viewer_evidence(&paired.clients, target, AccessPath::Lan)
-                                    .is_some_and(|a| a.device_key() == device)
-                        }) {
+                        let candidate = book
+                            .viewer_candidates(h)?
+                            .into_iter()
+                            .find(|target| {
+                                target.handle(&req.attachment) == device
+                                    || target.device_key() == device
+                            })
+                            .ok_or(Denied)?;
+                        if !allowed() || !candidate.current() {
                             return Err(Denied);
                         }
-                        book.invitations.retain(|(_, key, _)| *key != device);
+                        book.invitations
+                            .retain(|(_, other, _)| other.device_key() != candidate.device_key());
                         book.invitations.push((
                             owner.id,
-                            device,
+                            candidate,
                             Instant::now() + Duration::from_secs(60),
                         ));
                         book.update(h);
@@ -1299,6 +1466,9 @@ impl<D: ChildDesktop> Engine<D> {
                             book.prune(h, live);
                         } else if book.has_viewer(viewer) {
                             book.remove_browser(h, viewer);
+                            // Retire the synthetic browser-viewer attachment now,
+                            // not on the next tick, once no grant needs it.
+                            book.prune(h, live);
                         } else {
                             return Err(Stale);
                         }
@@ -1309,7 +1479,9 @@ impl<D: ChildDesktop> Engine<D> {
                     .visits
                     .iter()
                     .filter(|v| {
-                        v.member.role == Role::Viewer && v.member.presentation == owner.presentation
+                        !v.fenced
+                            && v.member.role == Role::Viewer
+                            && v.member.presentation == owner.presentation
                     })
                     .map(|v| wire::ViewerEntry {
                         visit: v.visit,
@@ -1319,11 +1491,21 @@ impl<D: ChildDesktop> Engine<D> {
                     })
                     .collect();
                 viewers.extend(book.connected_browser_viewer_entries(owner.presentation));
+                let invitees = if owner.role == Role::Control {
+                    let entries = book.viewer_invitees(h, &owner, &req.attachment)?;
+                    if !allowed() {
+                        return Err(Denied);
+                    }
+                    Some(entries)
+                } else {
+                    None
+                };
                 Ok(json!(wire::Viewers {
                     generation: facts.generation,
                     revision: book.revision,
                     request_id: req.request_id,
                     viewers,
+                    invitees,
                 }))
             }
             Request::Displays(req) => {
@@ -1438,7 +1620,7 @@ impl<D: ChildDesktop> Engine<D> {
                 if m.role != Role::Control || !allowed() {
                     return Err(Denied);
                 }
-                book.browser_grant(h, m, req)
+                book.browser_grant(h, m, req, live)
             }
             _ => unreachable!(),
         }
@@ -1448,12 +1630,7 @@ impl<D: ChildDesktop> Engine<D> {
         book: &Book,
         m: &Attachment,
     ) -> Result<Vec<butterpollo_session::workstation::supervisor::Application>, ErrorCode> {
-        let publisher = &book
-            .visits
-            .iter()
-            .find(|v| v.member.role == Role::Control && v.member.presentation == m.presentation)
-            .ok_or(Stale)?
-            .member;
+        let publisher = book.publisher(m).ok_or(Stale)?;
         self.resources
             .services
             .windows(publisher, m)
@@ -1467,12 +1644,7 @@ impl<D: ChildDesktop> Engine<D> {
         Vec<butterpollo_session::workstation::supervisor::Application>,
     )> {
         let book = self.book.lock().ok()?;
-        let publisher = book
-            .visits
-            .iter()
-            .find(|v| v.member.role == Role::Control && v.member.presentation == m.presentation)?
-            .member
-            .clone();
+        let publisher = book.publisher(m)?.clone();
         let windows = self.publisher_windows(&book, m).ok()?;
         let approved = self.resources.services.approved()?;
         windows
@@ -1489,10 +1661,11 @@ impl<D: ChildDesktop> Engine<D> {
             let mut live = self.live.lock().ok()?;
             live.recheck_isolation().ok()?;
             let mut book = self.book.lock().ok()?;
-            book.prune(h, &live);
+            book.prune(h, &mut live);
             let browser_controls = book.browser_controls();
             let v = book.visits.iter_mut().find(|v| {
-                v.member.device == c.uuid
+                !v.fenced
+                    && v.member.device == c.uuid
                     && !(v.member.role == Role::Control
                         && (browser_controls || self.resources.services.browser_pending(&v.member)))
                     && v.member.path == path
@@ -1530,7 +1703,7 @@ impl<D: ChildDesktop> Engine<D> {
                 let _ = live.disconnect(&member.device);
             }
             if let Ok(mut book) = self.book.lock() {
-                book.prune(h, &live)
+                book.prune(h, &mut live)
             }
         }
     }

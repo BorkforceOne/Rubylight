@@ -4,18 +4,19 @@
 mod webauthn;
 use super::{
     runtime::{Engine, Live, access_path},
-    worker::FileRequest,
+    worker::{BrowserDriverClaim, FileRequest, Services},
 };
 use crate::state::Shared;
 use butterpollo_session::workstation::{
     Attachment, Role,
     child::ChildDesktop,
-    connection::{Event, Service},
+    connection::{ChannelPoll, Event, Route, Service},
     presentation::{
+        Receiver,
         bridge::AccessUnit,
         feed::{Feed, WindowSource, video},
     },
-    provider::{CoordinatorPhase, clipboard},
+    provider::{CoordinatorError, CoordinatorPhase, ProviderError, clipboard},
     supervisor::{SupervisedDesktop, VideoLauncher},
     transfer::service,
 };
@@ -23,13 +24,15 @@ use rubylight_wire::work_bind::{self, transport::ServerTransport};
 use rubylight_wire::work_webauthn::CancelReason;
 use rustls::{ServerConnection, StreamOwned};
 use std::{
+    collections::VecDeque,
     net::{TcpListener, TcpStream},
-    sync::{Arc, atomic::Ordering, mpsc},
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
 
 const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONTROL_BURST: usize = 16;
+const MAX_DEFERRED_INPUT: usize = 64;
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// Cumulative wall-clock budget for writing all `RWVD` records of one picture
 /// so a slow/stalled peer cannot renew a fresh 15 s socket timeout per fragment.
@@ -104,9 +107,9 @@ pub(super) fn prepare(
                             });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(20))
+                        butterpollo_win_graphics::timing::wait(Duration::from_millis(5))
                     }
-                    Err(_) => std::thread::sleep(Duration::from_millis(200)),
+                    Err(_) => butterpollo_win_graphics::timing::wait(Duration::from_millis(50)),
                 }
             }
         })?;
@@ -124,7 +127,7 @@ fn handshake(mut tcp: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<St
             Ok((0, 0)) => return None,
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(2))
+                butterpollo_win_graphics::timing::wait(Duration::from_millis(2))
             }
             Err(_) => return None,
         }
@@ -138,6 +141,229 @@ fn handshake(mut tcp: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<St
     .then(|| StreamOwned::new(tls, tcp))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BrowserExit {
+    Idle,
+    Closed,
+    Stopped,
+    Failed,
+}
+
+/// Own the native capture slot until every source is gone or it has
+/// atomically moved to a continuation. Admission failures also release it.
+struct NativeClaim<'a> {
+    services: &'a dyn Services,
+    owner: &'a Attachment,
+    active: bool,
+}
+impl<'a> NativeClaim<'a> {
+    fn begin(services: &'a dyn Services, owner: &'a Attachment) -> Result<Self, Error> {
+        if !services.browser_publisher_begin(owner) {
+            return Err(Error::Conflict);
+        }
+        Ok(Self {
+            services,
+            owner,
+            active: true,
+        })
+    }
+
+    fn handoff(&mut self) -> Option<u64> {
+        let token = self.services.browser_publisher_handoff(self.owner)?;
+        self.active = false;
+        Some(token)
+    }
+}
+impl Drop for NativeClaim<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.services.browser_publisher_end(self.owner);
+        }
+    }
+}
+
+struct BrowserClaim {
+    services: Arc<dyn Services>,
+    owner: Attachment,
+    token: Option<u64>,
+}
+impl BrowserClaim {
+    fn new(services: Arc<dyn Services>, owner: Attachment, token: u64) -> Self {
+        Self {
+            services,
+            owner,
+            token: Some(token),
+        }
+    }
+    fn token(&self) -> u64 {
+        self.token.expect("active browser driver")
+    }
+    fn release(&mut self) {
+        if let Some(token) = self.token.take() {
+            self.services.browser_driver_release(&self.owner, token);
+        }
+    }
+}
+impl Drop for BrowserClaim {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn exact_browser_viewer(owner: &Attachment, viewer: &Attachment) -> bool {
+    owner.role == Role::Control
+        && viewer.role == Role::Viewer
+        && viewer.device.starts_with("browser-viewer:")
+        && viewer.presentation == owner.presentation
+        && viewer.generation == owner.generation
+}
+fn source_member_live<D: ChildDesktop>(
+    live: &Live<D>,
+    owner: &Attachment,
+    viewer: Option<&Attachment>,
+) -> (bool, bool) {
+    let surface = live.publisher_surface_live(owner);
+    let member = match viewer {
+        Some(viewer) => {
+            exact_browser_viewer(owner, viewer)
+                && live
+                    .workstation()
+                    .is_some_and(|ws| ws.validate_attachment(viewer).is_ok())
+        }
+        None => live
+            .workstation()
+            .is_some_and(|ws| ws.validate_attachment(owner).is_ok()),
+    };
+    (surface, member)
+}
+fn browser_feed_indices(ids: &[u64], target: Option<u64>, preserve_native: bool) -> Vec<usize> {
+    if preserve_native {
+        return (0..ids.len()).collect();
+    }
+    let target = target.filter(|id| *id != 0);
+    ids.iter()
+        .enumerate()
+        .filter_map(|(index, id)| (Some(*id) == target).then_some(index))
+        .collect()
+}
+fn prune_browser_feeds<S: WindowSource>(
+    feeds: &mut Vec<Feed<S>>,
+    ids: &mut Vec<u64>,
+    target: Option<u64>,
+    preserve_native: bool,
+) {
+    if preserve_native || feeds.len() != ids.len() {
+        return;
+    }
+    let keep = browser_feed_indices(ids, target, false);
+    let mut keep = keep.into_iter().peekable();
+    let old_feeds = std::mem::take(feeds);
+    let old_ids = std::mem::take(ids);
+    for (index, (mut feed, id)) in old_feeds.into_iter().zip(old_ids).enumerate() {
+        if keep.peek() == Some(&index) {
+            keep.next();
+            feeds.push(feed);
+            ids.push(id);
+        } else {
+            feed.retire();
+        }
+    }
+}
+fn close_pending_visits(services: &dyn Services, visits: Vec<u64>) {
+    for visit in visits {
+        services.close_browser(visit);
+    }
+}
+enum BrowserDriverFinish {
+    Keep,
+    Release,
+    Failed(Vec<u64>),
+}
+fn finish_browser_driver(
+    claim: &mut BrowserClaim,
+    services: &dyn Services,
+    owner: &Attachment,
+    exit: BrowserExit,
+) -> BrowserDriverFinish {
+    let Some(token) = claim.token else {
+        return BrowserDriverFinish::Release;
+    };
+    match exit {
+        BrowserExit::Idle => {
+            if services.browser_driver_finish(owner, token) {
+                BrowserDriverFinish::Release
+            } else {
+                BrowserDriverFinish::Keep
+            }
+        }
+        BrowserExit::Closed | BrowserExit::Stopped => {
+            // Keep the closing slot occupied while the caller retires its
+            // pinned source, then release the exact token after the drop.
+            services.browser_driver_request_stop(owner, token);
+            BrowserDriverFinish::Release
+        }
+        BrowserExit::Failed => {
+            // Mark the slot as closing first so a concurrent work-attach
+            // retries instead of silently giving up, then tear down only the
+            // visits that belonged to this failed driver.
+            if !services.browser_driver_request_stop(owner, token) {
+                return BrowserDriverFinish::Release;
+            }
+            let failed = services.browser_pending_visits(owner);
+            BrowserDriverFinish::Failed(failed)
+        }
+    }
+}
+mod viewers;
+use viewers::{Audience, SharedFeeds, ViewerRelay, continue_viewers};
+
+// A pending viewer can outlive its signaller. Until signalling has
+// resolved an exact, approved application there is no eligible track.
+fn browser_track(ids: &[u64], target: Option<u64>) -> Option<usize> {
+    let target = target.filter(|id| *id != 0)?;
+    ids.iter().position(|id| *id == target)
+}
+
+// Native and WebRTC drivers must pin the same approved app and revalidate
+// the worker's application ID and its live grant at each boundary.
+fn open_approved_feed<L>(
+    live: &mut Live<SupervisedDesktop<L>>,
+    services: &Arc<dyn Services>,
+    owner: &Attachment,
+    app: butterpollo_session::workstation::supervisor::Application,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L>>, Error>
+where
+    L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia> + Send + 'static,
+    L::Handle: Send,
+{
+    if app.reopen.is_some() {
+        return Err(Error::Denied);
+    }
+    let selection = live
+        .select_running_window(owner, app)
+        .map_err(|_| Error::Denied)?;
+    let mut feed = live
+        .open_window(owner, selection)
+        .map_err(|_| Error::Unavailable)?;
+    let approved = services.clone();
+    let owner = owner.clone();
+    feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
+        .map_err(|_| Error::Denied)?;
+    if let Some(choices) = choices {
+        feed.set_choices(choices).map_err(|_| Error::Unavailable)?;
+    }
+    Ok(feed)
+}
+
+type OpenBrowserFeed<D, S> = fn(
+    &mut Live<D>,
+    &Arc<dyn Services>,
+    &Attachment,
+    butterpollo_session::workstation::supervisor::Application,
+    Option<butterpollo_media_policy::workstation::UserChoices>,
+) -> Result<Feed<S>, Error>;
+
 /// Without a native publisher socket, drive the same approved feed for
 /// browser recipients until their last grant or the surface goes away.
 pub(super) fn start_browser<L>(
@@ -150,90 +376,307 @@ where
     L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia> + Send + 'static,
     L::Handle: Send,
 {
-    use rubylight_native_api::error::ErrorCode::TemporarilyUnavailable as Unavailable;
+    start_browser_with(engine, live, owner, choices, open_approved_feed)
+}
+
+// Only the capture source differs in loopback tests. Keep driver claims,
+// viewer membership checks and handover on the installed host's path.
+fn start_browser_with<D, S>(
+    engine: &Engine<D>,
+    live: &mut Live<D>,
+    owner: &Attachment,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+    open: OpenBrowserFeed<D, S>,
+) -> Result<(), rubylight_native_api::error::ErrorCode>
+where
+    D: ChildDesktop + Send + 'static,
+    S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+{
     let services = engine.resources.services.clone();
-    let app = services
-        .windows(owner, owner)
-        .map_err(|_| Unavailable)?
-        .into_iter()
-        .next()
-        .ok_or(Unavailable)?;
-    let selection = live
-        .select_running_window(owner, app)
-        .map_err(|_| Unavailable)?;
-    let mut feed = live
-        .open_window(owner, selection)
-        .map_err(|_| Unavailable)?;
-    if let Some(choices) = choices {
-        feed.set_choices(choices).map_err(|_| Unavailable)?;
-    }
-    let mut receiver = feed.subscribe(live, owner).map_err(|_| Unavailable)?;
-    let mut active_id = app.id;
-    let mut presentation = services.presentation();
     let coordinator = engine.live.clone();
+    let token = match services.browser_driver_claim(owner) {
+        BrowserDriverClaim::Claimed(token) => token,
+        BrowserDriverClaim::Busy | BrowserDriverClaim::Native => {
+            // The current healthy driver or native publisher loop owns the
+            // capture path and will serve the pending join. Never duplicate it.
+            return Ok(());
+        }
+        BrowserDriverClaim::Stopping => {
+            // Handover/failure is racing this work-attach. Wait off the
+            // coordinator lock and restart the driver only if it is still
+            // needed once the old slot is released.
+            return spawn_browser_retry(coordinator, services, owner.clone(), choices, open);
+        }
+    };
+    let result = launch_browser_driver(
+        live,
+        coordinator,
+        services.clone(),
+        owner,
+        choices,
+        token,
+        open,
+    );
+    if result.is_err() {
+        services.browser_driver_release(owner, token);
+    }
+    result
+}
+
+fn spawn_browser_retry<D, S>(
+    coordinator: Arc<Mutex<Live<D>>>,
+    services: Arc<dyn Services>,
+    owner: Attachment,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+    open: OpenBrowserFeed<D, S>,
+) -> Result<(), rubylight_native_api::error::ErrorCode>
+where
+    D: ChildDesktop + Send + 'static,
+    S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+{
+    // Snapshot the visits while work-attach holds the coordinator. A timeout
+    // belongs to these visits alone. Later arrivals have their own attempt.
+    let waiting = services.browser_pending_visits(&owner);
+    std::thread::Builder::new()
+        .name("work-browser-start".into())
+        .spawn(move || {
+            let until = Instant::now() + Duration::from_secs(11);
+            let failed = loop {
+                let Ok(mut live) = coordinator.lock() else {
+                    break waiting;
+                };
+                if !services.browser_pending(&owner) {
+                    return;
+                }
+                match services.browser_driver_claim(&owner) {
+                    BrowserDriverClaim::Claimed(token) => {
+                        let attempts = services.browser_pending_visits(&owner);
+                        if launch_browser_driver(
+                            &mut live,
+                            coordinator.clone(),
+                            services.clone(),
+                            &owner,
+                            choices,
+                            token,
+                            open,
+                        )
+                        .is_ok()
+                        {
+                            return;
+                        }
+                        services.browser_driver_release(&owner, token);
+                        break attempts;
+                    }
+                    BrowserDriverClaim::Busy | BrowserDriverClaim::Native => return,
+                    BrowserDriverClaim::Stopping => {
+                        if Instant::now() >= until {
+                            break waiting;
+                        }
+                        drop(live);
+                        butterpollo_win_graphics::timing::wait(Duration::from_millis(2));
+                    }
+                }
+            };
+            close_pending_visits(services.as_ref(), failed);
+        })
+        .map(|_| ())
+        .map_err(|_| rubylight_native_api::error::ErrorCode::TemporarilyUnavailable)
+}
+
+fn launch_browser_driver<D, S>(
+    live: &mut Live<D>,
+    coordinator: Arc<Mutex<Live<D>>>,
+    services: Arc<dyn Services>,
+    owner: &Attachment,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+    token: u64,
+    open: OpenBrowserFeed<D, S>,
+) -> Result<(), rubylight_native_api::error::ErrorCode>
+where
+    D: ChildDesktop + Send + 'static,
+    S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+{
+    use rubylight_native_api::error::ErrorCode::TemporarilyUnavailable as Unavailable;
+    let viewer = services.browser_viewer_member(owner);
+    let subscriber = match &viewer {
+        Some(viewer) => {
+            let (surface, member) = source_member_live(live, owner, Some(viewer));
+            if !surface || !member {
+                return Err(Unavailable);
+            }
+            viewer.clone()
+        }
+        None => {
+            let (surface, member) = source_member_live(live, owner, None);
+            if !surface || !member {
+                return Err(Unavailable);
+            }
+            owner.clone()
+        }
+    };
+    let app = services
+        .browser_source(owner, viewer.as_ref())
+        .map_err(|_| Unavailable)?;
+    let mut feed = open(live, &services, owner, app, choices).map_err(|_| Unavailable)?;
+    let receiver = feed.subscribe(live, &subscriber).map_err(|_| Unavailable)?;
+    let active_id = app.id;
+    services.publisher_pinned(owner, &[active_id]);
+    let presentation = services.presentation();
     let owner = owner.clone();
+    let thread_services = services.clone();
+    let claim = BrowserClaim::new(services, owner.clone(), token);
     std::thread::Builder::new()
         .name("work-browser-video".into())
         .spawn(move || {
-            while services.browser_pending(&owner) {
-                let current = services.presentation();
-                if current != presentation {
-                    let Ok(mut live) = coordinator.lock() else {
-                        break;
-                    };
-                    let Some(app) = services
-                        .windows(&owner, &owner)
-                        .ok()
-                        .and_then(|v| v.first().copied())
-                    else {
-                        break;
-                    };
-                    if app.id != active_id {
-                        let Ok(selection) = live.select_running_window(&owner, app) else {
-                            break;
-                        };
-                        let Ok(mut next) = live.open_window(&owner, selection) else {
-                            break;
-                        };
-                        if let Some(choices) = choices
-                            && next.set_choices(choices).is_err()
-                        {
-                            break;
-                        }
-                        let Ok(subscription) = next.subscribe(&mut *live, &owner) else {
-                            break;
-                        };
-                        receiver = subscription;
-                        feed = next;
-                        active_id = app.id;
-                    } else {
-                        feed.request_keyframe();
+            let mut claim = claim;
+            let services = thread_services;
+            let token = claim.token();
+            let mut feed = feed;
+            let mut receiver = receiver;
+            let mut subscriber = subscriber;
+            let mut active_id = active_id;
+            let mut presentation = presentation;
+            'driver: loop {
+                let exit = loop {
+                    if services.browser_driver_stop_requested(&owner, token) {
+                        break BrowserExit::Stopped;
                     }
-                    presentation = current;
-                }
-                match feed.advance_unlocked(&*coordinator, u32::MAX) {
-                    Ok(true) => {
-                        let mut key = false;
-                        if feed
-                            .deliver_unlocked(&*coordinator, &mut receiver, |member, _, unit| {
-                                key = services.browser_video(member, active_id, unit);
-                                true
-                            })
-                            .is_err()
-                        {
-                            break;
+                    let current_viewer = services.browser_viewer_member(&owner);
+                    if let Some(viewer) = &current_viewer
+                        && !exact_browser_viewer(&owner, viewer)
+                    {
+                        break BrowserExit::Failed;
+                    }
+                    let (surface_live, member_live) = match coordinator.lock() {
+                        Ok(live) => source_member_live(&*live, &owner, current_viewer.as_ref()),
+                        Err(_) => break BrowserExit::Failed,
+                    };
+                    if !surface_live || !member_live {
+                        let pending = services.browser_pending(&owner);
+                        break if pending {
+                            BrowserExit::Failed
+                        } else if current_viewer.is_some() {
+                            BrowserExit::Closed
+                        } else {
+                            BrowserExit::Idle
+                        };
+                    }
+                    let pending = services.browser_pending(&owner);
+                    if !pending {
+                        if current_viewer.is_some() {
+                            // Continue the already-pinned source for the exact
+                            // surviving viewer; a new join reuses this feed.
+                            butterpollo_win_graphics::timing::wait(Duration::from_millis(15));
+                            continue;
                         }
-                        if key {
+                        break BrowserExit::Idle;
+                    }
+                    let target_now = services.browser_video_app();
+                    let presentation_now = services.presentation();
+                    if target_now != Some(active_id) || presentation_now != presentation {
+                        let desired = match services.browser_source(&owner, current_viewer.as_ref())
+                        {
+                            Ok(app) => app,
+                            Err(_) => break BrowserExit::Failed,
+                        };
+                        if desired.id != active_id {
+                            let expected_subscriber =
+                                current_viewer.clone().unwrap_or_else(|| owner.clone());
+                            let Ok(mut live) = coordinator.lock() else {
+                                break BrowserExit::Failed;
+                            };
+                            let (surface, member) =
+                                source_member_live(&*live, &owner, current_viewer.as_ref());
+                            if !surface || !member {
+                                break BrowserExit::Failed;
+                            }
+                            let Ok(mut next) = open(&mut live, &services, &owner, desired, choices)
+                            else {
+                                break BrowserExit::Failed;
+                            };
+                            let Ok(subscription) = next.subscribe(&mut *live, &expected_subscriber)
+                            else {
+                                break BrowserExit::Failed;
+                            };
+                            receiver = subscription;
+                            feed = next;
+                            active_id = desired.id;
+                            services.publisher_pinned(&owner, &[active_id]);
+                            subscriber = expected_subscriber;
+                        } else {
                             feed.request_keyframe();
                         }
+                        presentation = presentation_now;
                     }
-                    Ok(false) => {}
-                    Err(_) => break,
+                    let expected_subscriber =
+                        current_viewer.clone().unwrap_or_else(|| owner.clone());
+                    if expected_subscriber != subscriber {
+                        let Ok(mut live) = coordinator.lock() else {
+                            break BrowserExit::Failed;
+                        };
+                        let (surface, member) =
+                            source_member_live(&*live, &owner, current_viewer.as_ref());
+                        if !surface || !member {
+                            break BrowserExit::Failed;
+                        }
+                        let Ok(next) = feed.subscribe(&mut *live, &expected_subscriber) else {
+                            break BrowserExit::Failed;
+                        };
+                        receiver = next;
+                        subscriber = expected_subscriber;
+                        feed.request_keyframe();
+                    }
+                    match feed.advance_unlocked(&*coordinator, u32::MAX) {
+                        Ok(true) => {
+                            let mut key = false;
+                            let delivered = feed.deliver_unlocked(
+                                &*coordinator,
+                                &mut receiver,
+                                |member, _, unit| {
+                                    key = services.browser_video(member, active_id, unit);
+                                    true
+                                },
+                            );
+                            if delivered.is_ok() {
+                                if key {
+                                    feed.request_keyframe();
+                                }
+                            } else {
+                                // A revoked browser recipient must not tear down
+                                // the shared feed for another join/grant.
+                                butterpollo_win_graphics::timing::wait(Duration::from_millis(8));
+                                continue;
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(_) => break BrowserExit::Failed,
+                    }
+                    butterpollo_win_graphics::timing::wait(Duration::from_millis(4));
+                };
+                let finish = {
+                    // Signalling also holds this lock. A new join either
+                    // belongs to the failing driver or sees its closing slot.
+                    let _live = coordinator.lock();
+                    finish_browser_driver(&mut claim, services.as_ref(), &owner, exit)
+                };
+                match finish {
+                    BrowserDriverFinish::Keep => continue 'driver,
+                    BrowserDriverFinish::Release => {
+                        drop(receiver);
+                        feed.retire();
+                        drop(feed);
+                        claim.release();
+                        break;
+                    }
+                    BrowserDriverFinish::Failed(failed) => {
+                        drop(receiver);
+                        feed.retire();
+                        drop(feed);
+                        claim.release();
+                        close_pending_visits(services.as_ref(), failed);
+                        break;
+                    }
                 }
-                std::thread::sleep(Duration::from_millis(4));
-            }
-            if services.browser_pending(&owner) {
-                services.interrupt();
             }
         })
         .map_err(|_| Unavailable)?;
@@ -248,13 +691,22 @@ pub(super) struct Publisher {
     apps: Vec<u64>,
     joins: std::sync::Weak<mpsc::SyncSender<Viewer>>,
 }
+const VIEWER_SYNC_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const VIEWER_SYNC_MAX_SHIFT: u32 = 4;
+
 struct Viewer {
     member: Attachment,
     socket: ServerTransport,
     first: Instant,
+    next_sync: Instant,
+    idle_syncs: u32,
     _lease: mpsc::Sender<()>,
 }
 impl Viewer {
+    fn wants_sync(&self, now: Instant) -> bool {
+        now >= self.next_sync
+    }
+
     fn poll<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
         &mut self,
         live: &std::sync::Mutex<Live<D>>,
@@ -273,7 +725,18 @@ impl Viewer {
         if senders.is_empty() && self.first.elapsed() > Duration::from_secs(10) {
             return Err(Error::Stale);
         }
+        // The socket may arrive before the publisher's first video bind.
+        // Leave the request pending until there is a real layout to send.
+        if feeds.is_empty() {
+            return Ok(());
+        }
         let Some(record) = self.socket.receive_if_ready()? else {
+            if senders.is_empty() {
+                let shift = self.idle_syncs.min(VIEWER_SYNC_MAX_SHIFT);
+                let backoff = VIEWER_SYNC_INITIAL_BACKOFF.saturating_mul(1u32 << shift);
+                self.idle_syncs = self.idle_syncs.saturating_add(1);
+                self.next_sync = Instant::now() + backoff;
+            }
             return Ok(());
         };
         if !record.starts_with(b"RWBN") || record.get(5) != Some(&5) {
@@ -289,11 +752,11 @@ impl Viewer {
         Ok(())
     }
 }
-/// The installed launcher opens a separate WorkstationMedia pipe for each
-/// window and verifies the OS client PID before the feed can be consumed.
-pub(super) fn supervised<L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia>>(
-    engine: &Engine<SupervisedDesktop<L>>,
-    h: &Shared,
+/// Native viewers join the same pinned publisher on both the installed
+/// host and the synthetic test adapter. Waiting here keeps the exact
+/// transport lease alive while the publisher loop owns the socket.
+fn join_publisher<D: ChildDesktop>(
+    engine: &Engine<D>,
     member: Attachment,
     socket: ServerTransport,
 ) {
@@ -301,152 +764,72 @@ pub(super) fn supervised<L: VideoLauncher<Media = butterpollo_win_io::ipc::Works
         return;
     };
     let ids = apps.iter().map(|app| app.id).collect::<Vec<_>>();
-    if member.role == Role::Viewer {
-        let Some(joins) = engine.publisher.lock().ok().and_then(|p| {
-            p.as_ref()
-                .filter(|p| p.owner == publisher && p.apps == ids)?
-                .joins
-                .upgrade()
-        }) else {
-            return;
-        };
-        let (lease, done) = mpsc::channel();
-        if joins
-            .try_send(Viewer {
-                member,
-                socket,
-                first: Instant::now(),
-                _lease: lease,
-            })
-            .is_ok()
-        {
-            drop(joins);
-            // Dropping the viewer or the publisher frees its transport and
-            // lets Engine::connect run normal per-member cleanup.
-            let _ = done.recv();
-        }
+    let Some(joins) = engine.publisher.lock().ok().and_then(|p| {
+        p.as_ref()
+            .filter(|p| p.owner == publisher && p.apps == ids)?
+            .joins
+            .upgrade()
+    }) else {
         return;
+    };
+    let (lease, done) = mpsc::channel();
+    let now = Instant::now();
+    if joins
+        .try_send(Viewer {
+            member,
+            socket,
+            first: now,
+            next_sync: now,
+            idle_syncs: 0,
+            _lease: lease,
+        })
+        .is_ok()
+    {
+        drop(joins);
+        // Dropping the viewer or the publisher frees its transport and
+        // lets Engine::connect run normal per-member cleanup.
+        let _ = done.recv();
     }
-    let open = |live: &mut Live<SupervisedDesktop<L>>,
-                app: butterpollo_session::workstation::supervisor::Application| {
-        let selection = live
-            .select_running_window(&publisher, app)
-            .map_err(|_| Error::Denied)?;
-        let mut feed = live
-            .open_window(&publisher, selection)
-            .map_err(|_| Error::Unavailable)?;
-        let approved = engine.resources.services.clone();
-        let owner = publisher.clone();
-        if app.reopen.is_some() {
-            return Err(Error::Denied);
-        }
-        feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
-            .map_err(|_| Error::Denied)?;
-        if let Some(choices) = engine.choices() {
-            feed.set_choices(choices).map_err(|_| Error::Unavailable)?;
-        }
-        Ok(feed)
-    };
-    let (joins, incoming) = mpsc::sync_channel(32);
-    let joins = Arc::new(joins);
-    let Ok(mut slot) = engine.publisher.lock() else {
-        return;
-    };
-    *slot = Some(Publisher {
-        owner: publisher.clone(),
-        apps: ids,
-        joins: Arc::downgrade(&joins),
-    });
-    drop(slot);
-    let _ = serve(engine, h, member, socket, open, incoming);
-    drop(joins);
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub(super) fn test_connection<D: ChildDesktop>(
-    engine: &Engine<D>,
+/// The installed launcher opens a separate WorkstationMedia pipe for each
+/// window and verifies the OS client PID before the feed can be consumed.
+pub(super) fn supervised<
+    L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia> + Send + 'static,
+>(
+    engine: &Engine<SupervisedDesktop<L>>,
     h: &Shared,
     member: Attachment,
     socket: ServerTransport,
-) {
-    use butterpollo_session::workstation::{
-        game::audio,
-        presentation::{
-            Surface,
-            feed::{
-                InputTarget, Output, StreamFormat, TargetObservation, TargetPin, input,
-                video::Topology,
-            },
-        },
-        provider::ProviderError,
-    };
-    struct BoxedWindow(Box<dyn WindowSource<Image = (), Encoded = AccessUnit> + Send>);
-    impl WindowSource for BoxedWindow {
-        type Image = ();
-        type Encoded = AccessUnit;
-        fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
-            self.0.stream_format()
-        }
-        fn workspace_displays(&mut self) -> Result<Topology, ProviderError> {
-            self.0.workspace_displays()
-        }
-        fn recheck(&mut self) -> Result<(), ProviderError> {
-            self.0.recheck()
-        }
-        fn observe_target(
-            &mut self,
-            target: InputTarget,
-        ) -> Result<TargetObservation, ProviderError> {
-            self.0.observe_target(target)
-        }
-        fn pin_target(&mut self, target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
-            self.0.pin_target(target)
-        }
-        fn application_id(&self) -> Option<u64> {
-            self.0.application_id()
-        }
-        fn game_audio(
-            &mut self,
-            format: audio::Format,
-        ) -> Result<Option<audio::Packet>, ProviderError> {
-            self.0.game_audio(format)
-        }
-        fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
-            self.0.open_input()
-        }
-        fn acquire(&mut self) -> Result<Option<(Instant, ())>, ProviderError> {
-            self.0.acquire()
-        }
-        fn encode(
-            &mut self,
-            image: (),
-            request_key: bool,
-            bitrate_kbps: u32,
-        ) -> Result<Output<AccessUnit>, ProviderError> {
-            self.0.encode(image, request_key, bitrate_kbps)
-        }
-        fn poll(&mut self) -> Result<Output<AccessUnit>, ProviderError> {
-            self.0.poll()
-        }
+) where
+    L::Handle: Send,
+{
+    if member.role == Role::Viewer {
+        return join_publisher(engine, member, socket);
     }
     let publisher = member.clone();
-    let open = |live: &mut Live<D>,
+    let open = |live: &mut Live<SupervisedDesktop<L>>,
                 app: butterpollo_session::workstation::supervisor::Application| {
-        let Some(source) = engine.resources.services.test_window(app.id) else {
-            return Err(Error::Unavailable);
-        };
-        let format = source.stream_format().map_err(|_| Error::Unavailable)?;
-        let surface = Surface::open(live, &publisher, publisher.presentation)
-            .map_err(|_| Error::Unavailable)?;
-        let mut feed = Feed::paced(surface, BoxedWindow(source), format);
-        let approved = engine.resources.services.clone();
-        let owner = publisher.clone();
-        feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
-            .map_err(|_| Error::Denied)?;
-        Ok(feed)
+        open_approved_feed(
+            live,
+            &engine.resources.services,
+            &publisher,
+            app,
+            engine.choices(),
+        )
     };
-    let _ = serve::<D, BoxedWindow>(engine, h, member, socket, open, mpsc::sync_channel(0).1);
+    let restart =
+        |engine: &Engine<SupervisedDesktop<L>>,
+         live: &mut Live<SupervisedDesktop<L>>,
+         owner: &Attachment| { start_browser(engine, live, owner, engine.choices()) };
+    if let Err(error) = serve(engine, h, member, socket, open, restart) {
+        tracing::debug!(?error, "workstation mTLS session ended");
+    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod fixture;
+
 type Error = work_bind::Error;
 type StagedVideo = (Attachment, (u64, u64), Vec<Vec<u8>>);
 
@@ -461,14 +844,16 @@ enum ClipboardEvent {
 /// clipboard stop + rebind within one control burst never flushes a discarded
 /// copy on the replacement link.
 struct ClipboardLoopState<L = clipboard::Link> {
+    link: Option<L>,
     copy_pending: Option<L>,
-    last_clip_poll: Option<(L, Instant)>,
+    last_clip_poll: Option<Instant>,
     cached_destination: Option<clipboard::Revision>,
 }
 
 impl<L> Default for ClipboardLoopState<L> {
     fn default() -> Self {
         Self {
+            link: None,
             copy_pending: None,
             last_clip_poll: None,
             cached_destination: None,
@@ -477,31 +862,45 @@ impl<L> Default for ClipboardLoopState<L> {
 }
 
 impl<L: Copy + PartialEq> ClipboardLoopState<L> {
-    fn on_event(
-        &mut self,
-        event: Option<ClipboardEvent>,
-        current_link: Option<L>,
-        refreshed_destination: &mut bool,
-    ) {
+    fn on_event(&mut self, event: Option<ClipboardEvent>, current_link: Option<L>) {
+        self.sync_link(current_link);
         if let Some(kind) = event {
             self.cached_destination = None;
-            *refreshed_destination = false;
             self.last_clip_poll = None;
             if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
                 self.copy_pending = None;
             }
         }
-        self.sync_link(current_link);
     }
 
     fn sync_link(&mut self, current_link: Option<L>) {
-        if self.copy_pending.is_some() && self.copy_pending != current_link {
-            self.copy_pending = None;
+        if self.link != current_link {
+            *self = Self {
+                link: current_link,
+                ..Self::default()
+            };
         }
-        if current_link.is_none() {
-            self.last_clip_poll = None;
-            self.cached_destination = None;
-        }
+    }
+
+    fn poll_due(&self, now: Instant) -> bool {
+        self.link.is_some()
+            && !self.has_pending_copy()
+            && self
+                .last_clip_poll
+                .is_none_or(|at| now.saturating_duration_since(at) >= CLIPBOARD_POLL_INTERVAL)
+    }
+
+    // One metadata sample supplies both directions. Never echo an inbound
+    // paste, or offer the clipboard contents that predate a fresh binding.
+    fn sampled(
+        &mut self,
+        at: Instant,
+        revision: clipboard::Revision,
+        format: Option<clipboard::Format>,
+    ) -> Option<clipboard::Format> {
+        self.last_clip_poll = Some(at);
+        let previous = self.cached_destination.replace(revision)?;
+        format.filter(|_| revision > previous)
     }
 
     fn has_pending_copy(&self) -> bool {
@@ -576,7 +975,402 @@ fn check_transfer<D: ChildDesktop>(
     Ok(())
 }
 
-fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
+fn serve<
+    D: ChildDesktop + Send + 'static,
+    S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+    F: Fn(&Engine<D>, &mut Live<D>, &Attachment) -> Result<(), rubylight_native_api::error::ErrorCode>,
+>(
+    engine: &Engine<D>,
+    h: &Shared,
+    m: Attachment,
+    socket: ServerTransport,
+    open: impl Fn(
+        &mut Live<D>,
+        butterpollo_session::workstation::supervisor::Application,
+    ) -> Result<Feed<S>, Error>,
+    restart_browser: F,
+) -> Result<(), Error> {
+    let services = engine.resources.services.clone();
+    let authorized = |live: &Live<D>| {
+        m.role == Role::Control
+            && live.publisher_surface_live(&m)
+            && live
+                .workstation()
+                .is_some_and(|ws| ws.validate_attachment(&m).is_ok())
+    };
+    let mut claim = {
+        // A superseded socket must never ask a replacement's driver to stop.
+        let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+        if !authorized(&live) {
+            return Err(Error::Denied);
+        }
+        NativeClaim::begin(services.as_ref(), &m)?
+    };
+    let until = Instant::now() + Duration::from_secs(11);
+    while services.browser_driver_active(&m) {
+        if Instant::now() >= until
+            || h.stop.load(Ordering::Acquire)
+            || h.restart.load(Ordering::Acquire)
+            || h.work_access.disconnect_pending()
+        {
+            return Err(Error::Conflict);
+        }
+        butterpollo_win_graphics::timing::wait(Duration::from_millis(2));
+    }
+    let (joins, incoming) = mpsc::sync_channel(32);
+    let joins = Arc::new(joins);
+    {
+        let apps = engine
+            .windows(&m)
+            .filter(|(owner, _)| owner == &m)
+            .map(|(_, apps)| apps.into_iter().map(|app| app.id).collect())
+            .unwrap_or_default();
+        let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+        if !authorized(&live) {
+            return Err(Error::Denied);
+        }
+        *engine.publisher.lock().map_err(|_| Error::Unavailable)? = Some(Publisher {
+            owner: m.clone(),
+            apps,
+            joins: Arc::downgrade(&joins),
+        });
+    }
+    let connection = socket.connection_id();
+    let mut audience = Audience {
+        members: Vec::new(),
+        started: Instant::now(),
+    };
+    let mut feeds: Vec<Feed<S>> = vec![];
+    let mut ids = Vec::new();
+    let mut browser = None;
+    let mut browser_feed = None;
+    let mut browser_member = None;
+    let result = serve_loop(
+        engine,
+        h,
+        m.clone(),
+        socket,
+        open,
+        incoming,
+        &mut audience,
+        &mut feeds,
+        &mut ids,
+        &mut browser,
+        &mut browser_feed,
+        &mut browser_member,
+    );
+    drop(joins);
+    let stopping = h.stop.load(Ordering::Acquire)
+        || h.restart.load(Ordering::Acquire)
+        || h.work_access.disconnect_pending();
+    // Discharge the exact controller pin before moving its sources.
+    // Otherwise the first viewer poll would reap the dead connection
+    // during feed revalidation and retire a still-shared surface.
+    let surface_live = engine.live.lock().is_ok_and(|mut live| {
+        live.member_lost(&connection).is_ok() && live.publisher_surface_live(&m)
+    });
+    let needs_browser = !stopping
+        && surface_live
+        && (services.browser_viewer_member(&m).is_some() || services.browser_pending(&m));
+    // New subscriptions still require a live publisher. Only already
+    // authenticated viewers with an established sender may continue.
+    audience.members.retain(|(_, senders)| !senders.is_empty());
+    let continuing = !stopping && surface_live && !audience.members.is_empty();
+    // Drop old receiver leases before a different publisher can start.
+    drop(browser);
+    let shared = SharedFeeds {
+        feeds,
+        ids,
+        audience,
+    };
+    let handed_off = if (needs_browser || continuing)
+        && !shared.feeds.is_empty()
+        && let Some(token) = claim.handoff()
+    {
+        let coordinator = engine.live.clone();
+        let h = h.clone();
+        let owner = m.clone();
+        let thread_services = services.clone();
+        let spawned = std::thread::Builder::new()
+            .name("work-viewer-cont".into())
+            .spawn(move || {
+                continue_viewers(coordinator, thread_services, h, owner, token, shared);
+            })
+            .is_ok();
+        if !spawned {
+            services.browser_driver_release(&m, token);
+        }
+        spawned
+    } else {
+        drop(shared);
+        false
+    };
+    drop(claim);
+    if !handed_off
+        && needs_browser
+        && (services.browser_pending(&m) || services.browser_video_app().is_some())
+        && let Ok(mut live) = engine.live.lock()
+        && restart_browser(engine, &mut live, &m).is_err()
+    {
+        let failed = services.browser_pending_visits(&m);
+        close_pending_visits(services.as_ref(), failed);
+    }
+    result
+}
+
+/// Reusable per-feed background worker that runs `Feed::advance_unlocked` off
+/// `serve_loop` so playback audio and incoming control/input records never
+/// stall behind slow window capture or encode. Ownership of the `Feed` moves
+/// cleanly across the channel; `Drop` joins the thread unconditionally.
+type FeedAdvanceResult<S> = (Feed<S>, Result<bool, CoordinatorError>);
+
+struct FeedWorker<S: WindowSource<Encoded = AccessUnit> + Send + 'static> {
+    feed: Option<Feed<S>>,
+    req_tx: Option<mpsc::SyncSender<Feed<S>>>,
+    done_rx: Option<mpsc::Receiver<FeedAdvanceResult<S>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    started: Option<Instant>,
+}
+
+const WORKER_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
+
+impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
+    fn new(feed: Feed<S>) -> Self {
+        Self {
+            feed: Some(feed),
+            req_tx: None,
+            done_rx: None,
+            thread: None,
+            started: None,
+        }
+    }
+
+    fn feed_mut(&mut self) -> Option<&mut Feed<S>> {
+        self.feed.as_mut()
+    }
+
+    fn is_advancing(&self) -> bool {
+        self.feed.is_none()
+    }
+
+    fn start_advance<D: ChildDesktop + Send + 'static>(
+        &mut self,
+        live: &Arc<Mutex<Live<D>>>,
+    ) -> Result<(), Error> {
+        let Some(feed) = self.feed.take() else {
+            return Ok(());
+        };
+        if self.req_tx.is_none() {
+            let (req_tx, req_rx) = mpsc::sync_channel::<Feed<S>>(1);
+            let (done_tx, done_rx) = mpsc::sync_channel(1);
+            let live = live.clone();
+            let thread = match std::thread::Builder::new()
+                .name("work-video-feed".into())
+                .spawn(move || {
+                    while let Ok(mut feed) = req_rx.recv() {
+                        let result = feed.advance_unlocked(&*live, u32::MAX);
+                        if done_tx.send((feed, result)).is_err() {
+                            break;
+                        }
+                    }
+                }) {
+                Ok(thread) => thread,
+                Err(_) => {
+                    self.feed = Some(feed);
+                    return Err(Error::Unavailable);
+                }
+            };
+            self.req_tx = Some(req_tx);
+            self.done_rx = Some(done_rx);
+            self.thread = Some(thread);
+        }
+        let Some(req_tx) = &self.req_tx else {
+            self.feed = Some(feed);
+            return Err(Error::Unavailable);
+        };
+        match req_tx.try_send(feed) {
+            Ok(()) => {
+                self.started = Some(Instant::now());
+                Ok(())
+            }
+            Err(mpsc::TrySendError::Full(feed) | mpsc::TrySendError::Disconnected(feed)) => {
+                self.feed = Some(feed);
+                Err(Error::Unavailable)
+            }
+        }
+    }
+
+    fn finish_with(
+        &mut self,
+        outcome: (Feed<S>, Result<bool, CoordinatorError>),
+    ) -> Result<(bool, Duration), CoordinatorError> {
+        let elapsed = self
+            .started
+            .take()
+            .map(|at| at.elapsed())
+            .unwrap_or_default();
+        self.feed = Some(outcome.0);
+        outcome.1.map(|ready| (ready, elapsed))
+    }
+
+    fn poll_advance(&mut self) -> Option<Result<(bool, Duration), CoordinatorError>> {
+        if self.feed.is_some() {
+            return None;
+        }
+        let rx = self.done_rx.as_ref()?;
+        match rx.try_recv() {
+            Ok(outcome) => Some(self.finish_with(outcome)),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.started = None;
+                Some(Err(CoordinatorError::Provider(ProviderError::Unavailable)))
+            }
+        }
+    }
+
+    /// Wait for any in-flight advance to return. Callers MUST NOT hold
+    /// `engine.live` while calling this.
+    fn finish_advance(&mut self) -> Option<Result<(bool, Duration), CoordinatorError>> {
+        if self.feed.is_some() {
+            return None;
+        }
+        let rx = self.done_rx.as_ref()?;
+        match rx.recv() {
+            Ok(outcome) => Some(self.finish_with(outcome)),
+            Err(_) => {
+                self.started = None;
+                Some(Err(CoordinatorError::Provider(ProviderError::Unavailable)))
+            }
+        }
+    }
+
+    /// Wait for any in-flight advance, stop the worker thread, and recover the
+    /// feed, bounding teardown wait so a hung worker cannot wedge shutdown.
+    /// Callers MUST NOT hold `engine.live`.
+    fn into_feed(self) -> Option<Feed<S>> {
+        self.into_feed_until(Instant::now() + WORKER_TEARDOWN_TIMEOUT)
+    }
+
+    fn into_feed_until(mut self, deadline: Instant) -> Option<Feed<S>> {
+        drop(self.req_tx.take());
+        let joined_safely = if self.feed.is_none() {
+            self.wait_teardown(deadline)
+        } else {
+            true
+        };
+        if let Some(thread) = self.thread.take() {
+            if joined_safely {
+                let _ = thread.join();
+            } else {
+                tracing::warn!("detaching stalled workstation video worker thread during teardown");
+                drop(thread);
+            }
+        }
+        self.feed.take()
+    }
+
+    fn wait_teardown(&mut self, deadline: Instant) -> bool {
+        let Some(rx) = self.done_rx.as_ref() else {
+            self.started = None;
+            return true;
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(outcome) => {
+                let _ = self.finish_with(outcome);
+                true
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.started = None;
+                true
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.started = None;
+                false
+            }
+        }
+    }
+}
+
+impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Drop for FeedWorker<S> {
+    fn drop(&mut self) {
+        drop(self.req_tx.take());
+        if self.thread.is_some() {
+            let joined_safely = if self.feed.is_none() {
+                self.wait_teardown(Instant::now() + WORKER_TEARDOWN_TIMEOUT)
+            } else {
+                true
+            };
+            if let Some(thread) = self.thread.take() {
+                if joined_safely {
+                    let _ = thread.join();
+                } else {
+                    tracing::warn!("detaching stalled workstation video worker thread on drop");
+                    drop(thread);
+                }
+            }
+        }
+    }
+}
+
+fn with_ready_feeds<S: WindowSource<Encoded = AccessUnit> + Send + 'static, R>(
+    workers: &mut [FeedWorker<S>],
+    f: impl FnOnce(&mut [Feed<S>]) -> R,
+) -> R {
+    let mut indices = Vec::with_capacity(workers.len());
+    let mut feeds = Vec::with_capacity(workers.len());
+    for (i, worker) in workers.iter_mut().enumerate() {
+        if let Some(feed) = worker.feed.take() {
+            indices.push(i);
+            feeds.push(feed);
+        }
+    }
+    let result = f(&mut feeds);
+    for (i, feed) in indices.into_iter().zip(feeds) {
+        workers[i].feed = Some(feed);
+    }
+    result
+}
+
+fn drain_workers<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
+    workers: &mut Vec<FeedWorker<S>>,
+    out: &mut Vec<Feed<S>>,
+) {
+    // Signal every idle/advancing worker up front so they unwind in parallel
+    // under one shared teardown deadline.
+    for worker in workers.iter_mut() {
+        drop(worker.req_tx.take());
+    }
+    let deadline = Instant::now() + WORKER_TEARDOWN_TIMEOUT;
+    out.extend(
+        workers
+            .drain(..)
+            .filter_map(|worker| worker.into_feed_until(deadline)),
+    );
+}
+
+fn retire_worker<S: WindowSource<Encoded = AccessUnit> + Send + 'static>(
+    workers: &mut Vec<FeedWorker<S>>,
+    ids: &mut Vec<u64>,
+    members: &mut [(Viewer, Vec<video::Sender>)],
+    index: usize,
+) {
+    if let Some(mut feed) = workers.remove(index).into_feed() {
+        feed.retire();
+    }
+    ids.remove(index);
+    for (_, outputs) in members {
+        if index < outputs.len() {
+            outputs.remove(index);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn serve_loop<
+    D: ChildDesktop + Send + 'static,
+    S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+>(
     engine: &Engine<D>,
     h: &Shared,
     m: Attachment,
@@ -586,10 +1380,56 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
         butterpollo_session::workstation::supervisor::Application,
     ) -> Result<Feed<S>, Error>,
     incoming: mpsc::Receiver<Viewer>,
+    viewers: &mut Audience,
+    feeds: &mut Vec<Feed<S>>,
+    ids: &mut Vec<u64>,
+    browser: &mut Option<Receiver>,
+    browser_feed: &mut Option<usize>,
+    browser_member: &mut Option<Attachment>,
 ) -> Result<(), Error> {
-    let mut feeds: Vec<Feed<S>> = vec![];
-    let mut ids = Vec::new();
-    let mut audience = Vec::new();
+    let mut workers: Vec<FeedWorker<S>> = feeds.drain(..).map(FeedWorker::new).collect();
+    let result = serve_loop_inner(
+        engine,
+        h,
+        m,
+        socket,
+        open,
+        incoming,
+        viewers,
+        &mut workers,
+        ids,
+        browser,
+        browser_feed,
+        browser_member,
+    );
+    // Unconditionally join all background feed workers and return every live
+    // feed before returning, including on error paths.
+    drain_workers(&mut workers, feeds);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn serve_loop_inner<
+    D: ChildDesktop + Send + 'static,
+    S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+>(
+    engine: &Engine<D>,
+    h: &Shared,
+    m: Attachment,
+    socket: ServerTransport,
+    open: impl Fn(
+        &mut Live<D>,
+        butterpollo_session::workstation::supervisor::Application,
+    ) -> Result<Feed<S>, Error>,
+    incoming: mpsc::Receiver<Viewer>,
+    viewers: &mut Audience,
+    workers: &mut Vec<FeedWorker<S>>,
+    ids: &mut Vec<u64>,
+    browser: &mut Option<Receiver>,
+    browser_feed: &mut Option<usize>,
+    browser_member: &mut Option<Attachment>,
+) -> Result<(), Error> {
+    let audience = &mut viewers.members;
     let mut connection = webauthn::Connection {
         keys: webauthn::Keys::new(h, &m),
         member: None,
@@ -607,9 +1447,11 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
     } else {
         viewer = Some(socket);
     }
-    let start = Instant::now();
+    let start = viewers.started;
     let mut senders = Vec::<video::Sender>::new();
-    let mut browser = None;
+    let mut live_keys = Vec::<(u64, u64)>::new();
+    let mut deferred_input: VecDeque<(Route, Vec<u8>)> = VecDeque::new();
+    let mut pending_input_bind = false;
     let mut transfer = None;
     let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
     let mut first = true;
@@ -624,17 +1466,22 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
         }
         // Drain ready incoming TLS records before advancing video feeds so
         // RWIP input and RWCL clipboard are never starved behind capture/encode.
+        // Acquire engine.live once and reuse the guard for send_playback and
+        // clipboard checks when the control poll returns None.
         let mut drained = false;
-        let mut refreshed_destination = false;
-        for _ in 0..MAX_CONTROL_BURST {
+        let mut live = Some(engine.live.lock().map_err(|_| Error::Unavailable)?);
+        for burst_idx in 0..MAX_CONTROL_BURST {
             if h.stop.load(Ordering::Acquire)
                 || h.restart.load(Ordering::Acquire)
                 || h.work_access.disconnect_pending()
             {
                 break;
             }
-            let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-            if !live
+            if live.is_none() {
+                live = Some(engine.live.lock().map_err(|_| Error::Unavailable)?);
+            }
+            let live_ref = live.as_mut().expect("live guard acquired");
+            if !live_ref
                 .workstation()
                 .is_some_and(|s| s.validate_attachment(&m).is_ok())
             {
@@ -644,44 +1491,106 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                 return Err(Error::Denied);
             }
             let (socket, clip, event) = if let Some(member) = member.as_mut() {
-                keys.poll(&mut live, &m, member.transport())?;
+                if burst_idx == 0 {
+                    keys.poll(live_ref, &m, member.transport())?;
+                }
                 let clip = member.clipboard_link();
-                let destination = match clip {
-                    None => {
-                        clip_state.sync_link(None);
-                        None
+                clip_state.sync_link(clip);
+                if let Some(link) = clip
+                    && clip_state.cached_destination.is_none()
+                {
+                    // Binding and paste already sampled the worker. Keep the
+                    // same expectation through partial reads. A later local
+                    // change invalidates the paste at the worker.
+                    clip_state.cached_destination = live_ref.clipboard_destination(&m, link).ok();
+                }
+                let destination = clip_state.cached_destination;
+                live_keys.clear();
+                live_keys.extend(senders.iter().map(video::Sender::window_key));
+                let mut targets = Vec::with_capacity(senders.len().min(workers.len()));
+                for (sender, worker) in senders.iter_mut().zip(workers.iter_mut()) {
+                    if let Some(feed) = worker.feed_mut() {
+                        targets.push((sender, feed));
                     }
-                    Some(link) => {
-                        clip_state.sync_link(Some(link));
-                        if !refreshed_destination
-                            || clip_state.cached_destination.is_none()
-                            || clip_state
-                                .last_clip_poll
-                                .is_none_or(|(prev, _)| prev != link)
-                            || member.transport().receive_deadline().is_some()
+                }
+                // Replay any deferred RWIP packets in strict FIFO order as soon
+                // as their pinned feed returns from background video advance.
+                while deferred_input.front().is_some()
+                    && live_ref.input_target_ready(member, &targets)
+                {
+                    let Some((route, record)) = deferred_input.pop_front() else {
+                        break;
+                    };
+                    match live_ref.deliver_deferred_input(member, &mut targets, &route, &record) {
+                        Ok(Some(Event::Stopped(stopped)))
+                            if stopped.service() == Service::Input =>
                         {
-                            clip_state.cached_destination = live
-                                .owned_session()
-                                .and_then(|s| engine.resources.services.revision(s).ok());
-                            refreshed_destination = true;
+                            deferred_input.clear();
+                            drained = true;
+                            break;
                         }
-                        clip_state.cached_destination
-                    }
-                };
-                let mut targets = senders.iter_mut().zip(&mut feeds).collect::<Vec<_>>();
-                let event =
-                    match live.serve_channels_windows(member, &mut targets, destination, false) {
-                        Ok(event) => event,
+                        Ok(Some(_)) => {
+                            drained = true;
+                            first = false;
+                            engine.activity(&m);
+                        }
+                        Ok(None) => {}
                         Err(error) => {
+                            tracing::debug!(?error, "deferred workstation input ended session");
                             let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
                             return Err(error);
                         }
-                    };
+                    }
+                }
+                if pending_input_bind {
+                    break;
+                }
+                let poll = match live_ref.serve_channels_windows_with_live(
+                    member,
+                    &mut targets,
+                    &live_keys,
+                    destination,
+                    false,
+                ) {
+                    Ok(poll) => poll,
+                    Err(error) => {
+                        tracing::debug!(?error, "workstation channels poll ended session");
+                        let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                        return Err(error);
+                    }
+                };
+                let event = match poll {
+                    None => None,
+                    Some(ChannelPoll::DeferredInput { route, record }) => {
+                        deferred_input.push_back((route, record));
+                        drained = true;
+                        first = false;
+                        engine.activity(&m);
+                        if deferred_input.len() >= MAX_DEFERRED_INPUT {
+                            break;
+                        }
+                        continue;
+                    }
+                    Some(ChannelPoll::DeferredInputBind) => {
+                        pending_input_bind = true;
+                        drained = true;
+                        first = false;
+                        engine.activity(&m);
+                        break;
+                    }
+                    Some(ChannelPoll::Event(event)) => Some(event),
+                };
                 if matches!(
                     &event,
                     Some(Event::Stopped(route)) if route.service() == Service::WebAuthn
                 ) {
                     keys.peer_stopped();
+                }
+                if matches!(
+                    &event,
+                    Some(Event::Stopped(route)) if route.service() == Service::Input
+                ) {
+                    deferred_input.clear();
                 }
                 let clip = member.clipboard_link();
                 let clip_event = match event.as_ref() {
@@ -696,18 +1605,19 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                     }
                     _ => None,
                 };
-                clip_state.on_event(clip_event, clip, &mut refreshed_destination);
+                clip_state.on_event(clip_event, clip);
                 (member.transport(), clip, event)
             } else {
                 let socket = viewer.as_mut().ok_or(Error::Stale)?;
                 if check.elapsed() >= Duration::from_millis(500) {
-                    live.recheck_isolation().map_err(|_| Error::Denied)?;
+                    live_ref.recheck_isolation().map_err(|_| Error::Denied)?;
                     check = Instant::now();
                 }
                 let event = socket.receive_if_ready()?.map(Event::Other);
                 (socket, None, event)
             };
             let Some(event) = event else {
+                // Keep `live` held so send_playback and clipboard share this lock.
                 break;
             };
             drained = true;
@@ -717,11 +1627,11 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
             if let Event::Other(bytes) = event {
                 match (bytes.get(..4), bytes.get(5)) {
                     (Some(b"RWBN"), Some(10)) if m.role == Role::Control => {
-                        keys.bind(engine, &mut live, &m, socket)?;
+                        keys.bind(engine, live_ref, &m, socket)?;
                         stop_burst = true;
                     }
                     (Some(b"RWWA"), _) if m.role == Role::Control => {
-                        keys.receive(&mut live, &m, socket, &bytes)?;
+                        keys.receive(live_ref, &m, socket, &bytes)?;
                         stop_burst = true;
                     }
                     (Some(b"RWBN"), Some(5 | 6)) => {
@@ -731,25 +1641,40 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                         if socket.route(Service::Input).is_some() {
                             return Err(Error::Conflict);
                         }
+                        deferred_input.clear();
+                        pending_input_bind = false;
+                        // Drop engine.live before joining background feed workers.
+                        drop(live.take());
+                        let mut feeds = Vec::with_capacity(workers.len());
+                        drain_workers(workers, &mut feeds);
                         let (_, apps) = engine.windows(&m).ok_or(Error::Denied)?;
                         let next = apps.iter().map(|app| app.id).collect::<Vec<_>>();
-                        if next != ids {
-                            let mut retained = std::mem::take(&mut ids)
+                        if next != *ids {
+                            let mut re_live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                            if !re_live
+                                .workstation()
+                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            {
+                                return Err(Error::Denied);
+                            }
+                            let mut retained = std::mem::take(ids)
                                 .into_iter()
                                 .zip(std::mem::take(&mut feeds))
                                 .collect::<std::collections::BTreeMap<_, _>>();
                             for app in apps {
                                 feeds.push(match retained.remove(&app.id) {
                                     Some(feed) => feed,
-                                    None => open(&mut live, app)?,
+                                    None => open(&mut re_live, app)?,
                                 });
                             }
+                            drop(re_live);
                             if !retained.is_empty() || !senders.is_empty() {
                                 // A viewer must explicitly subscribe to the new layout.
                                 audience.clear();
-                                browser = None;
+                                *browser = None;
+                                *browser_member = None;
                             }
-                            ids = next;
+                            *ids = next;
                             if let Some(p) = engine
                                 .publisher
                                 .lock()
@@ -757,10 +1682,9 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                                 .as_mut()
                                 && p.owner == m
                             {
-                                p.apps.clone_from(&ids);
+                                p.apps.clone_from(&*ids);
                             }
                         }
-                        drop(live);
                         let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
                         senders = socket
                             .respond(|tls, r, send| {
@@ -774,6 +1698,8 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                                 )
                             })
                             .map_err(|_| Error::Denied)?;
+                        workers.extend(feeds.drain(..).map(FeedWorker::new));
+                        engine.resources.services.publisher_pinned(&m, ids);
                         next_feed = 0;
                         break;
                     }
@@ -784,9 +1710,9 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                         let download = bytes.get(6) == Some(&1);
                         let offer = clip.filter(|_| bytes[5] == 7).and_then(|link| {
                             let pending = if download {
-                                live.pending_download(&m, link)
+                                live_ref.pending_download(&m, link)
                             } else {
-                                live.pending_upload(&m, link)
+                                live_ref.pending_upload(&m, link)
                             };
                             pending.map(|(offer, index)| service::Offer { link, offer, index })
                         });
@@ -794,80 +1720,125 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                             .resources
                             .services
                             .file(&m, offer, bytes[5], download);
-                        let link = socket
+                        let (prior, link) = socket
                             .respond(|tls, r, send| match selected {
                                 Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
                                     let (offer, target) = *begin;
-                                    live.begin_file_tls(&m, offer, target, tls, r, |reply| {
-                                        send(reply)
-                                    })
+                                    live_ref
+                                        .begin_file_tls(&m, offer, target, tls, r, |reply| {
+                                            send(reply)
+                                        })
+                                        .map(|link| (None, link))
                                 }
                                 Some(FileRequest::Direct(selection)) => {
                                     let (file, destination, direction, target) = *selection;
-                                    let approval = live.approve_share_transfer(
+                                    let approval = live_ref.approve_share_transfer(
                                         file.share,
                                         destination,
                                         direction,
                                     )?;
-                                    live.begin_direct_file_tls(
-                                        &m,
-                                        file,
-                                        approval,
-                                        target,
-                                        tls,
-                                        r,
-                                        |reply| send(reply),
-                                    )
+                                    live_ref
+                                        .begin_direct_file_tls(
+                                            &m,
+                                            file,
+                                            approval,
+                                            target,
+                                            tls,
+                                            r,
+                                            |reply| send(reply),
+                                        )
+                                        .map(|link| (None, link))
                                 }
-                                Some(FileRequest::Resume(prior)) => {
-                                    live.resume_file_tls(&m, prior, tls, r, |reply| send(reply))
-                                }
+                                Some(FileRequest::Resume(retained)) => live_ref
+                                    .resume_selected_file_tls(&m, &retained, tls, r, |reply| {
+                                        send(reply)
+                                    })
+                                    .map(|(prior, link)| (Some(prior), link)),
                                 _ => {
                                     tls.receive(&m.workspace_token(), m.generation, r)?;
                                     Err(service::Error::Denied)
                                 }
                             })
                             .map_err(|_| Error::Denied)?;
-                        engine.resources.services.file_bound(&m, link);
+                        let lifetime = live_ref.file_lifetime(link).ok_or(Error::Denied)?;
+                        if engine
+                            .resources
+                            .services
+                            .file_bound(&m, prior, link, lifetime)
+                            .is_err()
+                        {
+                            let _ = live_ref.cancel_file(&m, link);
+                            return Err(Error::Unavailable);
+                        }
                         transfer = Some((link, download));
                         if download {
-                            send_chunk(&mut live, &m, socket, link)?
+                            send_chunk(live_ref, &m, socket, link)?
                         }
+                        stop_burst = true;
+                    }
+                    (Some(b"RWFC"), _) if m.role == Role::Control => {
+                        let connection = socket.connection_id();
+                        socket.handle_file_cancel(&bytes, |stream| {
+                            if let Some(link) = live_ref
+                                .cancel_file_tls(&m, connection, stream)
+                                .map_err(|_| Error::Denied)?
+                            {
+                                engine
+                                    .resources
+                                    .services
+                                    .file_cancelled(&m, link)
+                                    .map_err(|_| Error::Unavailable)?;
+                                transfer.take_if(|(current, _)| *current == link);
+                            }
+                            Ok(())
+                        })?;
                         stop_burst = true;
                     }
                     (Some(b"RWFT"), _) if m.role == Role::Control => {
                         let (link, download) = transfer.ok_or(Error::Denied)?;
-                        match live
+                        match live_ref
                             .receive_file(&m, link, &bytes)
                             .map_err(|_| Error::Denied)?
                         {
                             service::Reply::Acknowledged if download => {
-                                send_chunk(&mut live, &m, socket, link)?
+                                send_chunk(live_ref, &m, socket, link)?
                             }
                             service::Reply::Ack(ack) => socket.send(&ack)?,
                             service::Reply::Committed { confirmation, file } => {
-                                if let Some(file) = file {
-                                    let policy = live.share_policy().map(|p| p.0);
-                                    drop(live);
-                                    let complete = engine
-                                        .resources
-                                        .services
-                                        .stage_upload(&m, link, file)
-                                        .map_err(|_| Error::Unavailable)?;
-                                    live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                                    check_transfer(&mut live, &m, policy)?;
-                                    complete().map_err(|_| Error::Unavailable)?;
+                                let response = if let Some(file) = file {
+                                    let policy = live_ref.share_policy().map(|p| p.0);
+                                    drop(live.take());
+                                    let services = &engine.resources.services;
+                                    let staged = services.stage_upload(&m, link, file);
+                                    let mut guard =
+                                        engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                    check_transfer(&mut guard, &m, policy)?;
+                                    let reply = if staged.and_then(|complete| complete()).is_ok() {
+                                        confirmation.committed()
+                                    } else {
+                                        // A clipboard replacement or destination conflict
+                                        // retires only this upload. Never acknowledge a
+                                        // rolled-back file as successfully published.
+                                        services
+                                            .file_cancelled(&m, link)
+                                            .map_err(|_| Error::Unavailable)?;
+                                        confirmation.publication_failed()
+                                    };
+                                    live = Some(guard);
+                                    reply
                                 } else if download {
                                     engine
                                         .resources
                                         .services
                                         .downloaded(&m, link)
                                         .map_err(|_| Error::Unavailable)?;
+                                    confirmation.committed()
                                 } else {
                                     return Err(Error::Denied);
                                 }
+                                .map_err(|_| Error::Unavailable)?;
                                 transfer = None;
-                                socket.send(&confirmation)?;
+                                socket.send(&response)?;
                                 stop_burst = true;
                             }
                             _ => return Err(Error::Invalid),
@@ -876,7 +1847,6 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                     _ => return Err(Error::Denied),
                 }
             }
-            drop(live);
             if stop_burst {
                 break;
             }
@@ -887,11 +1857,15 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
         {
             break;
         }
-        // Pump playback, throttled clipboard change checks, and viewer joins
-        // while releasing the live lock before per-feed video advance.
+        // Pump playback, throttled clipboard change checks, and clipboard flush,
+        // reusing the live lock acquired for the control poll whenever possible.
+        let mut clip_progressed = false;
         {
-            let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-            if !live
+            let mut live_guard = match live.take() {
+                Some(guard) => guard,
+                None => engine.live.lock().map_err(|_| Error::Unavailable)?,
+            };
+            if !live_guard
                 .workstation()
                 .is_some_and(|s| s.validate_attachment(&m).is_ok())
             {
@@ -902,76 +1876,180 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
             }
             if let Some(member) = member.as_mut() {
                 if let Some(route) = member.transport().route(Service::Playback).cloned() {
-                    live.send_playback(member, &route)?;
+                    live_guard.send_playback(member, &route)?;
                 }
                 let clip = member.clipboard_link();
                 clip_state.sync_link(clip);
                 if let Some(link) = clip
                     && let Some(route) = member.transport().route(Service::Clipboard).cloned()
                 {
-                    let poll_due = clip_state.last_clip_poll.is_none_or(|(prev, at)| {
-                        prev != link || at.elapsed() >= CLIPBOARD_POLL_INTERVAL
-                    });
-                    if !clip_state.has_pending_copy() && poll_due {
-                        clip_state.last_clip_poll = Some((link, Instant::now()));
-                        if let Some((revision, format)) =
-                            engine.resources.services.clipboard_change(&m, link)
+                    if clip_state.poll_due(Instant::now()) {
+                        if clip_state.cached_destination.is_none() {
+                            clip_state.cached_destination =
+                                live_guard.clipboard_destination(&m, link).ok();
+                        }
+                        drop(live_guard);
+                        let status = engine.resources.services.clipboard_status(&m);
+                        live_guard = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                        if !live_guard
+                            .workstation()
+                            .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            || member.clipboard_link() != Some(link)
+                            || live_guard.clipboard_destination(&m, link).is_err()
                         {
-                            clip_state.cached_destination = Some(revision);
+                            return Err(Error::Stale);
+                        }
+                        let (revision, format) = status.ok_or(Error::Unavailable)?;
+                        if let Some(format) = clip_state.sampled(Instant::now(), revision, format)
+                            && live_guard.can_offer_clipboard(&m, link, format)
+                        {
                             let available = if format == clipboard::Format::Files {
-                                let policy = live.share_policy().map(|p| p.0);
-                                drop(live);
+                                let policy = live_guard.share_policy().map(|p| p.0);
+                                drop(live_guard);
                                 let prepared =
                                     engine.resources.services.stage_clipboard(&m, revision);
-                                live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                                check_transfer(&mut live, &m, policy)?;
+                                live_guard = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                check_transfer(&mut live_guard, &m, policy)?;
                                 prepared.and_then(|complete| complete()).is_ok()
                             } else {
                                 true
                             };
                             if available && member.clipboard_link() == Some(link) {
-                                if route.interleaved() {
-                                    live.queue_clipboard(member, &route, revision, format)?;
-                                    clip_state.copy_pending = Some(link);
+                                let sent = if route.interleaved() {
+                                    live_guard.queue_clipboard(member, &route, revision, format)
                                 } else {
-                                    live.send_clipboard(member, &route, revision, format)?;
+                                    live_guard.send_clipboard(member, &route, revision, format)
+                                };
+                                match sent {
+                                    Ok(()) if route.interleaved() => {
+                                        clip_state.copy_pending = Some(link);
+                                    }
+                                    Ok(()) | Err(Error::Conflict) => {}
+                                    Err(error) => return Err(error),
                                 }
                             }
                         }
                     }
-                    if clip_state.pending_for(link) && live.flush_clipboard(member, &route)? {
+                    if clip_state.pending_for(link) && live_guard.flush_clipboard(member, &route)? {
                         clip_state.copy_pending = None;
+                        clip_progressed = true;
                     }
                 } else {
                     clip_state.sync_link(None);
                 }
             }
         }
+        // `engine.live` is unlocked here; safe to wait on background workers
+        // when required for deferred input bind or bounded deferred RWIP drain.
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
-        audience.retain_mut(|(viewer, outputs)| {
-            viewer.poll(&*engine.live, &mut feeds, outputs).is_ok()
-        });
+        let must_sync_workers = pending_input_bind || deferred_input.len() >= MAX_DEFERRED_INPUT;
         let mut video_work = false;
-        let count = feeds.len().min(senders.len());
-        for _ in 0..count {
-            if h.stop.load(Ordering::Acquire)
-                || h.restart.load(Ordering::Acquire)
-                || h.work_access.disconnect_pending()
-                || feeds.is_empty()
-                || senders.is_empty()
-            {
-                break;
+        let mut completed_index: Option<usize> = None;
+        let mut failed_index: Option<usize> = None;
+        let len = workers.len().min(senders.len());
+        for offset in 0..len {
+            let i = (next_feed + offset) % len;
+            let polled = if must_sync_workers && workers[i].is_advancing() {
+                workers[i].finish_advance()
+            } else {
+                workers[i].poll_advance()
+            };
+            let Some(result) = polled else {
+                continue;
+            };
+            match result {
+                Ok((ready, elapsed)) => {
+                    if tracing::enabled!(tracing::Level::DEBUG)
+                        && elapsed >= Duration::from_millis(100)
+                    {
+                        tracing::debug!(feed = i, ?elapsed, "slow workstation video advance");
+                    }
+                    if ready {
+                        if completed_index.is_none() {
+                            completed_index = Some(i);
+                        }
+                        if !must_sync_workers {
+                            break;
+                        }
+                    }
+                }
+                Err(error) => {
+                    let reason = match error {
+                        CoordinatorError::Provider(_) => "provider",
+                        CoordinatorError::CleanupFailed(_) => "cleanup",
+                        CoordinatorError::Isolation(_) => "isolation",
+                        CoordinatorError::Policy(_) => "policy",
+                        _ => "session",
+                    };
+                    tracing::debug!(
+                        feed = i,
+                        app_id = ids[i],
+                        reason,
+                        "workstation feed advance failed"
+                    );
+                    if failed_index.is_none() {
+                        failed_index = Some(i);
+                    }
+                    if !must_sync_workers {
+                        break;
+                    }
+                }
             }
-            let len = feeds.len().min(senders.len());
-            let i = next_feed % len;
+        }
+        if pending_input_bind
+            && !workers.iter().any(FeedWorker::is_advancing)
+            && failed_index.is_none()
+            && !h.stop.load(Ordering::Acquire)
+            && !h.restart.load(Ordering::Acquire)
+            && !h.work_access.disconnect_pending()
+        {
+            if let Some(member) = member.as_mut() {
+                let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                if !live
+                    .workstation()
+                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                    return Err(Error::Denied);
+                }
+                let mut targets = Vec::with_capacity(senders.len().min(workers.len()));
+                for (sender, worker) in senders.iter_mut().zip(workers.iter_mut()) {
+                    if let Some(feed) = worker.feed_mut() {
+                        targets.push((sender, feed));
+                    }
+                }
+                if let Err(error) = live.complete_deferred_input_bind(member, &mut targets) {
+                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                    return Err(error);
+                }
+            }
+            pending_input_bind = false;
+        }
+        if completed_index.is_none()
+            && failed_index.is_none()
+            && !workers.iter().any(FeedWorker::is_advancing)
+        {
+            with_ready_feeds(workers, |ready_feeds| {
+                audience.retain_mut(|(viewer, outputs)| {
+                    viewer.poll(&*engine.live, ready_feeds, outputs).is_ok()
+                });
+            });
+        }
+        if let Some(i) = completed_index {
             let services = &engine.resources.services;
-            let mut feed_failed = false;
-
-            if i == 0 && m.role == Role::Control {
-                if !services.browser_pending(&m) {
-                    browser = None;
-                } else if browser.is_none() {
-                    let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+            let browser_index = if m.role == Role::Control && !ids.is_empty() {
+                browser_track(ids, services.browser_video_app())
+            } else {
+                None
+            };
+            if browser_index != *browser_feed {
+                *browser = None;
+                *browser_member = None;
+                *browser_feed = browser_index;
+            }
+            if browser_index == Some(i) && browser.is_some() {
+                {
+                    let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
                     if !live
                         .workstation()
                         .is_some_and(|s| s.validate_attachment(&m).is_ok())
@@ -981,288 +2059,254 @@ fn serve<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
                         }
                         return Err(Error::Denied);
                     }
-                    match feeds[i].subscribe(&mut *live, &m) {
-                        Ok(sub) => browser = Some(sub),
-                        Err(_) => feed_failed = true,
+                }
+                if let Some(receiver) = browser.as_mut()
+                    && let Some(feed) = workers[i].feed_mut()
+                {
+                    let mut key = false;
+                    let delivered =
+                        feed.deliver_unlocked(&*engine.live, receiver, |owner, _, unit| {
+                            key = services.browser_video(owner, ids[i], unit);
+                            true
+                        });
+                    match delivered {
+                        Ok(_) => {
+                            if key {
+                                feed.request_keyframe();
+                            }
+                        }
+                        Err(_) => {
+                            // Revoking/replacing one browser viewer must
+                            // not retire the shared native feed.
+                            *browser = None;
+                            *browser_member = None;
+                        }
                     }
                 }
             }
-
-            let advanced = if feed_failed {
-                Err(())
-            } else {
-                // Release `engine.live` across blocking capture/encode work on
-                // the window source and strictly revalidate on every lock reentry.
-                feeds[i]
-                    .advance_unlocked(&*engine.live, u32::MAX)
-                    .map_err(|_| ())
+            let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
+            let relay = ViewerRelay {
+                live: &engine.live,
+                h,
+                services: services.as_ref(),
+                publisher: &m,
             };
-
-            match advanced {
-                Ok(false) => {
-                    next_feed = (i + 1) % len;
-                    continue;
+            if let Some(feed) = workers[i].feed_mut()
+                && let Err(error) = relay.deliver(audience, feed, i, ts)
+            {
+                if let Some(member) = member.as_mut() {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
                 }
-                Ok(true) => {
-                    if i == 0 && browser.is_some() {
-                        {
-                            let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                            if !live
-                                .workstation()
-                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                            {
-                                if let Some(member) = member.as_mut() {
-                                    keys.stop(member.transport(), CancelReason::Disconnected)?;
-                                }
-                                return Err(Error::Denied);
-                            }
-                        }
-                        if let Some(receiver) = browser.as_mut() {
-                            let mut key = false;
-                            if feeds[i]
-                                .deliver_unlocked(&*engine.live, receiver, |owner, _, unit| {
-                                    key = services.browser_video(owner, ids[i], unit);
-                                    true
-                                })
-                                .is_err()
-                            {
-                                feed_failed = true;
-                            } else if key {
-                                feeds[i].request_keyframe();
-                            }
-                        }
+                return Err(error);
+            }
+            {
+                let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                if !live
+                    .workstation()
+                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                {
+                    if let Some(member) = member.as_mut() {
+                        keys.stop(member.transport(), CancelReason::Disconnected)?;
                     }
-
-                    if !feed_failed {
-                        let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
-
-                        // Stage each viewer's encrypted packets without holding
-                        // `engine.live` across packetization or blocking worker
-                        // recheck, then revalidate exact viewer attachment
-                        // authority before every packet written to the socket.
-                        let mut idx = 0;
-                        while idx < audience.len() {
-                            let has_track = audience[idx].1.get(i).is_some();
-                            if !has_track {
-                                if audience[idx].1.is_empty() {
-                                    idx += 1;
-                                } else {
-                                    audience.remove(idx);
-                                }
-                                continue;
-                            }
-                            {
-                                let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                                if !live
-                                    .workstation()
-                                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                                {
-                                    if let Some(member) = member.as_mut() {
-                                        keys.stop(member.transport(), CancelReason::Disconnected)?;
-                                    }
-                                    return Err(Error::Denied);
-                                }
-                            }
-                            let staged = {
-                                let (_, outputs) = &mut audience[idx];
-                                stage_video_packets_unlocked(
-                                    &mut feeds[i],
-                                    &*engine.live,
-                                    &mut outputs[i],
-                                    ts,
-                                )
-                            };
-                            match staged {
-                                Ok(Some((owner, track, packets))) => {
-                                    let (viewer, _) = &mut audience[idx];
-                                    let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
-                                    let viewer_member = &viewer.member;
-                                    let still_authorized = || {
-                                        if h.stop.load(Ordering::Acquire)
-                                            || h.restart.load(Ordering::Acquire)
-                                            || h.work_access.disconnect_pending()
-                                        {
-                                            return false;
-                                        }
-                                        engine.live.lock().is_ok_and(|live| {
-                                            live.workstation()
-                                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                                                && live.allows_video_packet(viewer_member, track)
-                                        })
-                                    };
-                                    if deliver_staged_video(
-                                        services.as_ref(),
-                                        still_authorized,
-                                        viewer_member,
-                                        &owner,
-                                        track,
-                                        &packets,
-                                        deadline,
-                                        |record, limit| viewer.socket.send_until(record, limit),
-                                    )
-                                    .is_ok()
-                                    {
-                                        idx += 1;
-                                    } else {
-                                        audience.remove(idx);
-                                    }
-                                }
-                                Ok(None) => {
-                                    idx += 1;
-                                }
-                                Err(_) => {
-                                    let live =
-                                        engine.live.lock().map_err(|_| Error::Unavailable)?;
-                                    if !live
-                                        .workstation()
-                                        .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                                    {
-                                        if let Some(member) = member.as_mut() {
-                                            keys.stop(
-                                                member.transport(),
-                                                CancelReason::Disconnected,
-                                            )?;
-                                        }
-                                        return Err(Error::Denied);
-                                    }
-                                    audience.remove(idx);
-                                }
-                            }
-                        }
-
-                        // Stage controller/main viewer packets without holding
-                        // `engine.live` across packetization or blocking worker
-                        // recheck, then revalidate exact attachment authority
-                        // before every packet written to the socket.
-                        {
-                            let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                            if !live
-                                .workstation()
-                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                            {
-                                if let Some(member) = member.as_mut() {
-                                    keys.stop(member.transport(), CancelReason::Disconnected)?;
-                                }
-                                return Err(Error::Denied);
-                            }
-                        }
-                        let main_staged = stage_video_packets_unlocked(
-                            &mut feeds[i],
-                            &*engine.live,
-                            &mut senders[i],
-                            ts,
-                        );
-                        match main_staged {
-                            Ok(Some((owner, track, packets))) => {
-                                let socket = if let Some(member) = member.as_mut() {
-                                    member.transport()
-                                } else {
-                                    viewer.as_mut().ok_or(Error::Stale)?
-                                };
-                                let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
-                                let still_authorized = || {
-                                    if h.stop.load(Ordering::Acquire)
-                                        || h.restart.load(Ordering::Acquire)
-                                        || h.work_access.disconnect_pending()
-                                    {
-                                        return false;
-                                    }
-                                    engine
-                                        .live
-                                        .lock()
-                                        .is_ok_and(|live| live.allows_video_packet(&m, track))
-                                };
-                                if let Err(error) = deliver_staged_video(
-                                    services.as_ref(),
-                                    still_authorized,
-                                    &m,
-                                    &owner,
-                                    track,
-                                    &packets,
-                                    deadline,
-                                    |record, limit| socket.send_until(record, limit),
-                                ) {
-                                    if let Some(member) = member.as_mut() {
-                                        let _ = keys
-                                            .stop(member.transport(), CancelReason::Disconnected);
-                                    }
-                                    return Err(error);
-                                }
-                                video_work = true;
-                                next_feed = (i + 1) % len;
-                                // Yield after delivering one picture so queued RWIP/RWCL
-                                // records and concurrent HTTP requests run immediately.
-                                break;
-                            }
-                            Ok(None) => {
-                                video_work = true;
-                                next_feed = (i + 1) % len;
-                                break;
-                            }
-                            Err(_) => {
-                                let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                                if !live
-                                    .workstation()
-                                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                                {
-                                    if let Some(member) = member.as_mut() {
-                                        keys.stop(member.transport(), CancelReason::Disconnected)?;
-                                    }
-                                    return Err(Error::Denied);
-                                }
-                                feed_failed = true;
-                            }
-                        }
-                    }
-                }
-                Err(()) => {
-                    feed_failed = true;
+                    return Err(Error::Denied);
                 }
             }
-
-            if feed_failed {
-                // Only terminate mTLS on verified loss of session isolation or
-                // attachment; a single-window capture error retires only that
-                // track while keeping RWIP/RWCL and healthy sibling tracks up.
+            let main_staged = match workers[i].feed_mut() {
+                Some(feed) => {
+                    stage_video_packets_unlocked(feed, &*engine.live, &mut senders[i], ts)
+                }
+                None => Ok(None),
+            };
+            match main_staged {
+                Ok(Some((owner, track, packets))) => {
+                    let socket = if let Some(member) = member.as_mut() {
+                        member.transport()
+                    } else {
+                        viewer.as_mut().ok_or(Error::Stale)?
+                    };
+                    let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
+                    let still_authorized = || {
+                        if h.stop.load(Ordering::Acquire)
+                            || h.restart.load(Ordering::Acquire)
+                            || h.work_access.disconnect_pending()
+                        {
+                            return false;
+                        }
+                        engine
+                            .live
+                            .lock()
+                            .is_ok_and(|live| live.allows_video_packet(&m, track))
+                    };
+                    if let Err(error) = deliver_staged_video(
+                        services.as_ref(),
+                        still_authorized,
+                        &m,
+                        &owner,
+                        track,
+                        &packets,
+                        deadline,
+                        |record, limit| socket.send_until(record, limit),
+                    ) {
+                        if let Some(member) = member.as_mut() {
+                            let _ = keys.stop(member.transport(), CancelReason::Disconnected);
+                        }
+                        return Err(error);
+                    }
+                    video_work = true;
+                    next_feed = (i + 1) % len;
+                }
+                Ok(None) => {
+                    video_work = true;
+                    next_feed = (i + 1) % len;
+                }
+                Err(error) => {
+                    tracing::debug!(
+                        feed = i,
+                        app_id = ids[i],
+                        ?error,
+                        "workstation video packet staging failed"
+                    );
+                    let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                    if !live
+                        .workstation()
+                        .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                    {
+                        if let Some(member) = member.as_mut() {
+                            keys.stop(member.transport(), CancelReason::Disconnected)?;
+                        }
+                        return Err(Error::Denied);
+                    }
+                    failed_index = Some(i);
+                }
+            }
+        }
+        if let Some(i) = failed_index {
+            // Only terminate mTLS on verified loss of session isolation or
+            // attachment; a single-window capture error retires only that
+            // track while keeping RWIP/RWCL and healthy sibling tracks up.
+            let session_healthy = {
                 let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                let session_healthy = live.phase() == CoordinatorPhase::Active
+                live.phase() == CoordinatorPhase::Active
                     && live.recheck_isolation().is_ok()
                     && live
                         .workstation()
-                        .is_some_and(|s| s.validate_attachment(&m).is_ok());
-                if !session_healthy {
+                        .is_some_and(|s| s.validate_attachment(&m).is_ok())
+            };
+            if !session_healthy {
+                if let Some(member) = member.as_mut() {
+                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                }
+                return Err(Error::Unavailable);
+            }
+            deferred_input.clear();
+            retire_worker(workers, ids, audience, i);
+            senders.remove(i);
+            engine.resources.services.publisher_pinned(&m, ids);
+            *browser = None;
+            *browser_member = None;
+            if let Some(p) = engine
+                .publisher
+                .lock()
+                .map_err(|_| Error::Unavailable)?
+                .as_mut()
+                && p.owner == m
+            {
+                p.apps.clone_from(&*ids);
+            }
+            next_feed = if workers.is_empty() {
+                0
+            } else {
+                i % workers.len()
+            };
+            video_work = true;
+        }
+        // Start background advance on ready workers without blocking the loop.
+        // Only pause `start_advance` while an unsubscribed viewer is due for a
+        // subscribe poll; a silent viewer backs off instead of freezing video.
+        let now = Instant::now();
+        let waiting_viewer = audience
+            .iter()
+            .any(|(viewer, outputs)| outputs.is_empty() && viewer.wants_sync(now));
+        if !waiting_viewer && !pending_input_bind && deferred_input.is_empty() {
+            let len = workers.len().min(senders.len());
+            let services = &engine.resources.services;
+            let browser_index = if m.role == Role::Control && !ids.is_empty() {
+                browser_track(ids, services.browser_video_app())
+            } else {
+                None
+            };
+            if browser_index != *browser_feed {
+                *browser = None;
+                *browser_member = None;
+                *browser_feed = browser_index;
+            }
+            for offset in 0..len {
+                if h.stop.load(Ordering::Acquire)
+                    || h.restart.load(Ordering::Acquire)
+                    || h.work_access.disconnect_pending()
+                {
+                    break;
+                }
+                let i = (next_feed + offset) % len;
+                if workers[i].is_advancing() {
+                    continue;
+                }
+                if browser_index == Some(i) {
+                    if !services.browser_pending(&m) {
+                        *browser = None;
+                        *browser_member = None;
+                    } else {
+                        let subscriber = services.browser_viewer_member(&m);
+                        if subscriber.is_none() {
+                            *browser = None;
+                            *browser_member = None;
+                        } else if *browser_member != subscriber {
+                            *browser = None;
+                            *browser_member = subscriber.clone();
+                        }
+                        if browser.is_none()
+                            && let Some(subscriber) = subscriber
+                            && let Some(feed) = workers[i].feed_mut()
+                        {
+                            let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                            if !live
+                                .workstation()
+                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            {
+                                if let Some(member) = member.as_mut() {
+                                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                                }
+                                return Err(Error::Denied);
+                            }
+                            match feed.subscribe(&mut *live, &subscriber) {
+                                Ok(sub) => *browser = Some(sub),
+                                Err(_) => {
+                                    *browser = None;
+                                    *browser_member = None;
+                                }
+                            }
+                        }
+                    }
+                }
+                if workers[i].start_advance(&engine.live).is_err() {
                     if let Some(member) = member.as_mut() {
-                        let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                        let _ = keys.stop(member.transport(), CancelReason::Disconnected);
                     }
                     return Err(Error::Unavailable);
                 }
-                feeds.remove(i).retire();
-                senders.remove(i);
-                ids.remove(i);
-                if i == 0 {
-                    browser = None;
-                }
-                for (_, outputs) in &mut audience {
-                    if i < outputs.len() {
-                        outputs.remove(i);
-                    }
-                }
-                if let Some(p) = engine
-                    .publisher
-                    .lock()
-                    .map_err(|_| Error::Unavailable)?
-                    .as_mut()
-                    && p.owner == m
-                {
-                    p.apps.clone_from(&ids);
-                }
-                next_feed = if feeds.is_empty() { 0 } else { i % feeds.len() };
-                video_work = true;
-                break;
             }
         }
-        if !drained && !video_work && !clip_state.has_pending_copy() {
-            std::thread::sleep(Duration::from_millis(3));
+        let has_active_rt = member.as_mut().is_some_and(|member| {
+            let t = member.transport();
+            t.route(Service::Playback).is_some() || t.route(Service::Input).is_some()
+        });
+        let any_advancing = workers.iter().any(FeedWorker::is_advancing);
+        if !drained && !video_work && !clip_progressed {
+            butterpollo_win_graphics::timing::wait(if has_active_rt || any_advancing {
+                Duration::from_millis(1)
+            } else {
+                Duration::from_millis(3)
+            });
         }
     }
     if let Some(member) = member.as_mut() {
@@ -1374,6 +2418,16 @@ mod tests {
         provider::{ProviderFrame, ProviderSession},
     };
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn browser_video_only_uses_the_granted_track() {
+        let ids = [45, 93, 12];
+        assert_eq!(super::browser_track(&ids, None), None);
+        assert_eq!(super::browser_track(&ids, Some(99)), None);
+        assert_eq!(super::browser_track(&[0, 3], Some(0)), None);
+        assert_eq!(super::browser_track(&ids, Some(12)), Some(2));
+        assert_eq!(super::browser_track(&[12, 45, 93], Some(12)), Some(0));
+    }
 
     struct EmitStub;
 
@@ -1498,32 +2552,63 @@ mod tests {
     }
 
     #[test]
+    fn idle_clipboard_polls_once_per_interval_and_only_offers_new_content() {
+        let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+        let start = Instant::now();
+        let initial = clipboard::Revision::new(1).unwrap();
+        let pasted = clipboard::Revision::new(2).unwrap();
+        let changed = clipboard::Revision::new(3).unwrap();
+        let text = Some(clipboard::Format::Text);
+        assert!(!state.poll_due(start));
+        state.on_event(Some(ClipboardEvent::Bound), Some(1));
+        state.cached_destination = Some(initial);
+        assert!(state.poll_due(start));
+        assert_eq!(state.sampled(start, initial, text), None);
+        for ms in 0..CLIPBOARD_POLL_INTERVAL.as_millis() as u64 {
+            state.on_event(None, Some(1));
+            assert!(!state.poll_due(start + Duration::from_millis(ms)));
+        }
+        let next = start + CLIPBOARD_POLL_INTERVAL;
+        assert!(state.poll_due(next));
+        state.on_event(Some(ClipboardEvent::Received), Some(1));
+        state.cached_destination = Some(pasted);
+        assert_eq!(state.sampled(next, pasted, text), None);
+        assert_eq!(state.sampled(next, changed, text), text);
+        assert_eq!(state.sampled(next, changed, text), None);
+        state.copy_pending = Some(1);
+        assert!(!state.poll_due(next + CLIPBOARD_POLL_INTERVAL));
+        state.sync_link(Some(2));
+        assert!(state.cached_destination.is_none());
+        assert!(state.poll_due(next));
+    }
+
+    #[test]
     fn clipboard_stop_and_rebind_in_one_burst_clears_copy_pending() {
         let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
-        let mut refreshed = true;
+        state.sync_link(Some(1));
         state.copy_pending = Some(1);
         state.cached_destination = clipboard::Revision::new(5);
-        state.last_clip_poll = Some((1, Instant::now()));
+        state.last_clip_poll = Some(Instant::now());
 
         // Control burst step 1: peer stops Clipboard link 1 -> pending copy is cleared.
-        state.on_event(Some(ClipboardEvent::Stopped), None, &mut refreshed);
+        state.on_event(Some(ClipboardEvent::Stopped), None);
         assert!(!state.has_pending_copy());
-        assert!(!refreshed);
         assert!(state.cached_destination.is_none());
         assert!(state.last_clip_poll.is_none());
 
         // Control burst step 2: peer immediately rebinds Clipboard link 2 in the same burst.
-        state.on_event(Some(ClipboardEvent::Bound), Some(2), &mut refreshed);
+        state.on_event(Some(ClipboardEvent::Bound), Some(2));
         assert!(!state.has_pending_copy());
         assert!(!state.pending_for(2));
 
         // Even if copy_pending was still pointing at link 1 when link changed directly to link 2,
         // sync_link / Bound clears it so flush_clipboard is never invoked for link 2.
         state.copy_pending = Some(1);
-        state.on_event(Some(ClipboardEvent::Bound), Some(2), &mut refreshed);
+        state.on_event(Some(ClipboardEvent::Bound), Some(2));
         assert!(!state.has_pending_copy());
         assert!(!state.pending_for(2));
 
+        state.sync_link(Some(1));
         state.copy_pending = Some(1);
         state.sync_link(Some(2));
         assert!(!state.has_pending_copy());
@@ -1531,7 +2616,7 @@ mod tests {
 
         // Non-clipboard event on the same link preserves pending copy.
         state.copy_pending = Some(2);
-        state.on_event(None, Some(2), &mut refreshed);
+        state.on_event(None, Some(2));
         assert!(state.pending_for(2));
     }
 
@@ -1612,6 +2697,185 @@ mod tests {
         );
         assert_eq!(result, Err(Error::Unavailable));
         assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn browser_feed_pruning_drops_unselected_only_when_safe() {
+        let ids = [10, 20, 30];
+        assert_eq!(browser_feed_indices(&ids, Some(20), false), vec![1]);
+        assert_eq!(browser_feed_indices(&ids, Some(20), true), vec![0, 1, 2]);
+        assert!(browser_feed_indices(&ids, None, false).is_empty());
+        assert!(browser_feed_indices(&ids, Some(99), false).is_empty());
+    }
+
+    #[test]
+    fn exact_browser_viewer_requires_exact_scope_and_generation() {
+        let owner = test_attachment();
+        let mut viewer = owner.clone();
+        viewer.role = Role::Viewer;
+        viewer.device = "browser-viewer:1".into();
+        assert!(exact_browser_viewer(&owner, &viewer));
+        let mut stale = viewer.clone();
+        stale.generation += 1;
+        assert!(!exact_browser_viewer(&owner, &stale));
+        let mut wrong_scope = viewer.clone();
+        wrong_scope.presentation = PresentationId::new();
+        assert!(!exact_browser_viewer(&owner, &wrong_scope));
+        let mut paired_viewer = viewer.clone();
+        paired_viewer.device = "phone".into();
+        assert!(!exact_browser_viewer(&owner, &paired_viewer));
+    }
+
+    struct BrowserFinishStub {
+        events: Arc<Mutex<Vec<String>>>,
+        finish_releases: bool,
+        visits: Vec<u64>,
+    }
+
+    impl Recovery for BrowserFinishStub {
+        fn restore_if_owned(&self, _: &Mutation) -> anyhow::Result<Outcome> {
+            Ok(Outcome::AlreadyReleased)
+        }
+    }
+
+    impl Services for BrowserFinishStub {
+        fn interrupt(&self) {}
+        fn approved(&self) -> Option<butterpollo_session::workstation::catalog::Approved> {
+            Some(Default::default())
+        }
+        fn observe(&self, _: &ProviderSession) -> worker::Result<IsolationEvidence> {
+            unreachable!()
+        }
+        fn first_frame(
+            &self,
+            _: &ProviderSession,
+            _: PresentationId,
+        ) -> worker::Result<ProviderFrame> {
+            unreachable!()
+        }
+        fn effects(&self, _: u64, _: Effects) -> worker::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self, _: u64) -> worker::Result<()> {
+            Ok(())
+        }
+        fn inventory(&self, _: &ProviderSession) -> worker::Result<Inventory> {
+            Ok(Inventory::default())
+        }
+        fn plan(&self, _: u64, _: &Action) -> worker::Result<Vec<Mutation>> {
+            Ok(vec![])
+        }
+        fn execute(
+            &self,
+            _: &ProviderSession,
+            _: &Action,
+            _: &dyn Fn() -> bool,
+        ) -> worker::Result<()> {
+            Ok(())
+        }
+        fn browser_driver_finish(&self, _: &Attachment, _: u64) -> bool {
+            self.events.lock().unwrap().push("finish".into());
+            self.finish_releases
+        }
+        fn browser_driver_request_stop(&self, _: &Attachment, _: u64) -> bool {
+            self.events.lock().unwrap().push("stop".into());
+            true
+        }
+        fn browser_driver_release(&self, _: &Attachment, _: u64) {
+            self.events.lock().unwrap().push("release".into());
+        }
+        fn browser_pending_visits(&self, _: &Attachment) -> Vec<u64> {
+            self.visits.clone()
+        }
+        fn close_browser(&self, visit: u64) {
+            self.events.lock().unwrap().push(format!("close:{visit}"));
+        }
+    }
+
+    fn finish_stub(
+        finish_releases: bool,
+        visits: Vec<u64>,
+    ) -> (Arc<BrowserFinishStub>, Arc<Mutex<Vec<String>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let stub = Arc::new(BrowserFinishStub {
+            events: events.clone(),
+            finish_releases,
+            visits,
+        });
+        (stub, events)
+    }
+
+    #[test]
+    fn browser_finish_idle_keeps_racing_join_or_releases_after_feed_drop() {
+        let owner = test_attachment();
+        let (stub, events) = finish_stub(true, vec![]);
+        let services: Arc<dyn Services> = stub.clone();
+        let mut claim = BrowserClaim::new(services, owner.clone(), 7);
+        assert!(matches!(
+            finish_browser_driver(&mut claim, stub.as_ref(), &owner, BrowserExit::Idle),
+            BrowserDriverFinish::Release
+        ));
+        claim.release();
+        assert_eq!(
+            &events.lock().unwrap()[..],
+            &["finish".to_string(), "release".to_string()][..]
+        );
+
+        let (stub, events) = finish_stub(false, vec![]);
+        let services: Arc<dyn Services> = stub.clone();
+        let mut claim = BrowserClaim::new(services, owner.clone(), 8);
+        assert!(matches!(
+            finish_browser_driver(&mut claim, stub.as_ref(), &owner, BrowserExit::Idle),
+            BrowserDriverFinish::Keep
+        ));
+        drop(claim);
+        assert_eq!(
+            &events.lock().unwrap()[..],
+            &["finish".to_string(), "release".to_string()][..]
+        );
+    }
+
+    #[test]
+    fn browser_failure_teardown_stops_before_source_release_and_closes_only_owned_visits() {
+        let owner = test_attachment();
+        let (stub, events) = finish_stub(true, vec![11, 12]);
+        let services: Arc<dyn Services> = stub.clone();
+        let mut claim = BrowserClaim::new(services, owner.clone(), 9);
+        let BrowserDriverFinish::Failed(failed) =
+            finish_browser_driver(&mut claim, stub.as_ref(), &owner, BrowserExit::Failed)
+        else {
+            panic!("failed exit");
+        };
+        claim.release();
+        close_pending_visits(stub.as_ref(), failed);
+        assert_eq!(
+            &events.lock().unwrap()[..],
+            &[
+                "stop".to_string(),
+                "release".to_string(),
+                "close:11".to_string(),
+                "close:12".to_string()
+            ][..]
+        );
+    }
+
+    #[test]
+    fn browser_stopped_and_closed_exits_release_without_closing_newer_joins() {
+        for exit in [BrowserExit::Stopped, BrowserExit::Closed] {
+            let owner = test_attachment();
+            let (stub, events) = finish_stub(true, vec![11]);
+            let services: Arc<dyn Services> = stub.clone();
+            let mut claim = BrowserClaim::new(services, owner.clone(), 10);
+            assert!(matches!(
+                finish_browser_driver(&mut claim, stub.as_ref(), &owner, exit),
+                BrowserDriverFinish::Release
+            ));
+            claim.release();
+            assert_eq!(
+                &events.lock().unwrap()[..],
+                &["stop".to_string(), "release".to_string()][..]
+            );
+        }
     }
 
     #[test]

@@ -3,12 +3,15 @@
 
 use super::{Coordinator, CoordinatorError, ProviderError, ProviderSession};
 use crate::workstation::{
-    ActionKind, Attachment, PeripheralClass, Role, Workstation,
+    ActionKind, Attachment, PeripheralClass, Phase, Role, Workstation,
     child::{ChildDesktop, ChildProvider, ChildWorker},
 };
+use butterpollo_media_policy::workstation::playback::PLAYBACK_VERIFY_INTERVAL;
 use rand::{RngCore as _, rngs::OsRng};
 use rubylight_wire::work_audio::{BLOCK_EXPIRY, Channel};
-pub use rubylight_wire::work_audio::{Block, Direction, Error, Invitation, Request};
+pub use rubylight_wire::work_audio::{
+    Block, Direction, Error, Invitation, MAX_PLAYBACK_BLOCKS, Request,
+};
 use rubylight_wire::work_bind;
 use std::time::Instant;
 use zeroize::Zeroizing;
@@ -52,6 +55,13 @@ impl Route {
     }
 }
 
+/// Keep the original capture time across worker waits and transport writes.
+/// Dropping a late block wipes its samples without consuming a wire sequence.
+pub struct PlaybackBlock {
+    pub captured: Instant,
+    pub block: Block,
+}
+
 /// A dedicated child-side lease. Dropping it must stop the corresponding
 /// operation, flush queued samples and release the endpoint. A worker with
 /// thread-affine resources must keep them in the child and return a proxy.
@@ -60,10 +70,14 @@ pub trait AudioPort: Send {
     /// Returns the original binding only while the endpoint is still pinned.
     fn recheck(&self) -> Result<&Route, ProviderError>;
 
-    /// Return one fresh child playback block. After waiting for the endpoint,
-    /// check the original controller immediately before taking samples.
-    /// Return None if access ended or no block is ready.
-    fn playback(&mut self, authorized: &dyn Fn() -> bool) -> Result<Option<Block>, ProviderError>;
+    /// Take up to `limit` blocks already available, oldest first. Never wait
+    /// for the batch to fill. Check the original controller immediately before
+    /// reading. Return an empty batch if access ended or no block is ready.
+    fn playback(
+        &mut self,
+        limit: usize,
+        authorized: &dyn Fn() -> bool,
+    ) -> Result<Vec<PlaybackBlock>, ProviderError>;
 
     /// Deliver only to the isolated virtual microphone. Check the live grant
     /// and sample age via the callback immediately before delivery, after
@@ -73,6 +87,7 @@ pub trait AudioPort: Send {
     fn microphone(
         &mut self,
         block: &Block,
+        started: Instant,
         authorized: &dyn Fn() -> bool,
     ) -> Result<(), ProviderError>;
 }
@@ -149,6 +164,85 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
         Ok(())
     }
 
+    /// Cheap per-batch route, attachment, grant and phase check. Full route
+    /// and worker pin verification is supplied by the bounded verifier and
+    /// fenced by `playback_gate`; this never runs the blocking desktop/helper
+    /// observation on the 5 ms playback or microphone path.
+    fn audio_allowed(&self, owner: &Attachment, link: Link) -> bool {
+        if owner.role != Role::Control {
+            return false;
+        }
+        let Some(ws) = self.policy.as_ref() else {
+            return false;
+        };
+        if ws.phase() != Phase::Active || ws.validate_attachment(owner).is_err() {
+            return false;
+        }
+        let bound = match link.direction {
+            Direction::Playback => self.audio.playback.as_ref(),
+            Direction::Microphone => self.audio.microphone.as_ref(),
+        };
+        bound.is_some_and(|b| {
+            b.owner == *owner
+                && b.route.link == link
+                && ws
+                    .permissions(&owner.device)
+                    .is_some_and(|p| p.allows_peripheral(class(link.direction)))
+        })
+    }
+
+    fn playback_allowed(&self, owner: &Attachment, link: Link) -> bool {
+        link.direction == Direction::Playback && self.audio_allowed(owner, link)
+    }
+
+    fn microphone_allowed(&self, owner: &Attachment, link: Link) -> bool {
+        link.direction == Direction::Microphone && self.audio_allowed(owner, link)
+    }
+
+    fn audio_still_authorized(&self, owner: &Attachment) -> bool {
+        super::io_authority(
+            owner.id,
+            self.start_access.as_ref(),
+            self.controller.as_ref(),
+            self.window_input.as_ref(),
+        )()
+    }
+
+    /// Bounded full-isolation verifier for an audio route. Runs only when
+    /// the cheap gate expires or is invalidated, never once per block or
+    /// pull. A failed verification fences first and blocks the workstation.
+    fn verify_audio(&mut self, owner: &Attachment, link: Link) -> Result<(), Error> {
+        if !self.audio_allowed(owner, link) {
+            self.playback_gate.invalidate();
+            return Err(Error::Stale);
+        }
+        let epoch = self.playback_gate.begin_verify();
+        if let Err(error) = self.recheck_isolation() {
+            self.playback_gate.invalidate();
+            return Err(match error {
+                CoordinatorError::Policy(_) => Error::Denied,
+                _ => Error::Unavailable,
+            });
+        }
+        if let Err(error) = self.check_live_grant() {
+            self.playback_gate.invalidate();
+            return Err(match error {
+                CoordinatorError::Policy(_) => Error::Denied,
+                _ => Error::Unavailable,
+            });
+        }
+        if !self.audio_allowed(owner, link) {
+            self.playback_gate.invalidate();
+            self.audio.reconcile(self.policy.as_ref());
+            return Err(Error::Stale);
+        }
+        if !self.playback_gate.publish(epoch, (), Instant::now()) {
+            self.playback_gate.invalidate();
+            return Err(Error::Unavailable);
+        }
+        Ok(())
+    }
+
     /// Check the worker and the policy on both sides of each operation.
     /// No captured samples can escape on an uncertain or changed route.
     fn audio_io<T>(
@@ -163,22 +257,14 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             self.controller.as_ref(),
             self.window_input.as_ref(),
         );
-        let result = self.provider.checked(
-            session.generation,
-            Some(&session.identity),
-            |worker, _, pinned| {
-                if pinned.is_none() || !authorized() {
-                    return Err(ProviderError::Unavailable);
-                }
-                operation(worker, &mut self.audio, &authorized)
-            },
-        );
-        let Ok(value) = result else {
-            self.block_current().map_err(|_| Error::Unavailable)?;
-            return Err(Error::Unavailable);
-        };
-        self.recheck_isolation().map_err(|_| Error::Unavailable)?;
-        Ok(value)
+        let result = self.provider.checked_observed(session, |worker, pinned| {
+            if pinned.is_none() || !authorized() {
+                return Err(ProviderError::Unavailable);
+            }
+            operation(worker, &mut self.audio, &authorized)
+        });
+        self.finish_observed_io(result)
+            .map_err(|_| Error::Unavailable)
     }
 
     /// The attachment comes from the authenticated stream. A local opt-in
@@ -275,6 +361,11 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             port,
             channel,
         });
+        // The bind above already completed a full bracketed observation and
+        // opened the port; publish its epoch so the first pull or microphone
+        // block does not repeat the full pin checks.
+        let epoch = self.playback_gate.begin_verify();
+        let _ = self.playback_gate.publish(epoch, (), Instant::now());
         Ok((link, invite))
     }
 
@@ -298,33 +389,152 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
 
     pub fn close_audio(&mut self, owner: &Attachment, link: Link) -> Result<(), Error> {
         self.audio.get(owner, link)?;
+        self.playback_gate.invalidate();
         *self.audio.slot(link.direction) = None;
         Ok(())
     }
 
     pub fn playback(&mut self, owner: &Attachment, link: Link) -> Result<Option<Vec<u8>>, Error> {
-        if link.direction != Direction::Playback {
+        let Some(block) = self.read_playback(owner, link, 1)?.pop() else {
+            return Ok(None);
+        };
+        self.seal_playback(owner, link, block)
+    }
+
+    pub(in crate::workstation) fn read_playback(
+        &mut self,
+        owner: &Attachment,
+        link: Link,
+        limit: usize,
+    ) -> Result<Vec<PlaybackBlock>, Error> {
+        if link.direction != Direction::Playback || !(1..=MAX_PLAYBACK_BLOCKS).contains(&limit) {
             return Err(Error::Denied);
         }
         self.audio.get(owner, link)?;
-        self.authorize_audio(owner, link.direction)?;
-        let block = self.audio_io(owner, |_, routes, authorized| {
-            let stream = routes
-                .get(owner, link)
-                .map_err(|_| ProviderError::Unavailable)?;
-            stream.verify()?;
-            let block = stream.port.playback(authorized)?;
-            if block
-                .as_ref()
-                .is_some_and(|b| b.direction() != Direction::Playback)
-            {
-                return Err(ProviderError::Unavailable);
+        if self.check_live_grant().is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Denied);
+        }
+        if let Err(error) = self.reap_connections() {
+            self.playback_gate.invalidate();
+            return Err(match error {
+                CoordinatorError::Policy(_) => Error::Denied,
+                _ => Error::Unavailable,
+            });
+        }
+        if !self.playback_allowed(owner, link) {
+            self.playback_gate.invalidate();
+            return Err(Error::Stale);
+        }
+        let now = Instant::now();
+        if self.playback_gate.verify_due(now, PLAYBACK_VERIFY_INTERVAL)
+            || !self.playback_gate.is_valid(now)
+        {
+            self.verify_audio(owner, link)?;
+        }
+        let session = self
+            .provider_session
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .clone();
+        if self.provider.check_playback(&session).is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Unavailable);
+        }
+        let outcome: Result<Vec<PlaybackBlock>, ProviderError> = {
+            let authorized = super::io_authority(
+                owner.id,
+                self.start_access.as_ref(),
+                self.controller.as_ref(),
+                self.window_input.as_ref(),
+            );
+            let gate = self.playback_gate.clone();
+            let allowed = || authorized() && gate.is_valid(Instant::now());
+            let stream = self.audio.get(owner, link)?;
+            (|| -> Result<Vec<PlaybackBlock>, ProviderError> {
+                stream.verify()?;
+                let batch = stream.port.playback(limit, &allowed)?;
+                let now = Instant::now();
+                if batch.len() > limit
+                    || batch
+                        .iter()
+                        .any(|b| b.block.direction() != Direction::Playback || b.captured > now)
+                    || !batch.is_sorted_by_key(|b| b.captured)
+                {
+                    return Err(ProviderError::Unavailable);
+                }
+                stream.verify()?;
+                Ok(batch)
+            })()
+        };
+        let batch = match outcome {
+            Ok(batch) => batch,
+            Err(_) => {
+                self.playback_gate.invalidate();
+                let _ = self.provider_lost();
+                return Err(Error::Unavailable);
             }
-            stream.verify()?;
-            Ok(block)
-        })?;
+        };
+        if let Err(error) = self.reap_connections() {
+            self.playback_gate.invalidate();
+            return Err(match error {
+                CoordinatorError::Policy(_) => Error::Denied,
+                _ => Error::Unavailable,
+            });
+        }
+        if self.check_live_grant().is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Denied);
+        }
+        if !self.playback_allowed(owner, link)
+            || !self.audio_still_authorized(owner)
+            || !self.playback_gate.is_valid(Instant::now())
+        {
+            self.playback_gate.invalidate();
+            if self.reap_connections().is_err() {
+                return Err(Error::Denied);
+            }
+            if self.check_live_grant().is_err() {
+                return Err(Error::Denied);
+            }
+            let _ = self.provider_lost();
+            return Err(Error::Unavailable);
+        }
+        Ok(batch)
+    }
+
+    pub(in crate::workstation) fn seal_playback(
+        &mut self,
+        owner: &Attachment,
+        link: Link,
+        sample: PlaybackBlock,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        if self.check_live_grant().is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Denied);
+        }
+        if !self.playback_allowed(owner, link) || !self.audio_still_authorized(owner) {
+            self.playback_gate.invalidate();
+            return Err(Error::Denied);
+        }
+        if !self.playback_gate.is_valid(Instant::now()) {
+            // If explicitly invalidated (epoch == 0), fail closed immediately.
+            // If the gate merely aged out mid-batch, re-verify before failing.
+            if self.playback_gate.valid_epoch() == 0 {
+                return Err(Error::Denied);
+            }
+            self.verify_audio(owner, link)?;
+        }
         let stream = self.audio.get(owner, link)?;
-        block.map(|b| stream.channel.seal(&b)).transpose()
+        if stream.verify().is_err() {
+            self.playback_gate.invalidate();
+            self.provider_lost().map_err(|_| Error::Unavailable)?;
+            return Err(Error::Unavailable);
+        }
+        if sample.captured.elapsed() >= BLOCK_EXPIRY {
+            return Ok(None);
+        }
+        stream.channel.seal(&sample.block).map(Some)
     }
 
     pub fn microphone(
@@ -351,26 +561,95 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
         // Authenticate before touching any worker or endpoint. Even a failed
         // delivery consumes its sequence, so there is no replay after loss.
         let block = self.audio.get(owner, link)?.channel.open(record)?;
-        self.authorize_audio(owner, link.direction)?;
-        self.audio_io(owner, |_, routes, authorized| {
-            let stream = routes
-                .get(owner, link)
-                .map_err(|_| ProviderError::Unavailable)?;
-            stream.verify()?;
-            // Consume authenticated late blocks without publishing them or
-            // closing a healthy route. Waiting inside the port can also
-            // exhaust the remaining budget.
-            let fresh = || {
-                Instant::now()
-                    .checked_duration_since(started)
-                    .is_some_and(|age| age < BLOCK_EXPIRY)
-            };
-            if fresh() {
-                stream
-                    .port
-                    .microphone(&block, &|| authorized() && fresh())?;
+        if self.check_live_grant().is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Denied);
+        }
+        if let Err(error) = self.reap_connections() {
+            self.playback_gate.invalidate();
+            return Err(match error {
+                CoordinatorError::Policy(_) => Error::Denied,
+                _ => Error::Unavailable,
+            });
+        }
+        if !self.microphone_allowed(owner, link) {
+            self.playback_gate.invalidate();
+            return Err(Error::Stale);
+        }
+        let now = Instant::now();
+        if self.playback_gate.verify_due(now, PLAYBACK_VERIFY_INTERVAL)
+            || !self.playback_gate.is_valid(now)
+        {
+            self.verify_audio(owner, link)?;
+        }
+        let session = self
+            .provider_session
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .clone();
+        if self.provider.check_playback(&session).is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Unavailable);
+        }
+        let outcome: Result<(), ProviderError> = {
+            let authorized = super::io_authority(
+                owner.id,
+                self.start_access.as_ref(),
+                self.controller.as_ref(),
+                self.window_input.as_ref(),
+            );
+            let gate = self.playback_gate.clone();
+            let allowed = || authorized() && gate.is_valid(Instant::now());
+            let stream = self.audio.get(owner, link)?;
+            (|| -> Result<(), ProviderError> {
+                stream.verify()?;
+                // Consume authenticated late blocks without publishing them or
+                // closing a healthy route. Waiting inside the port can also
+                // exhaust the remaining budget.
+                let fresh = || {
+                    Instant::now()
+                        .checked_duration_since(started)
+                        .is_some_and(|age| age < BLOCK_EXPIRY)
+                };
+                if fresh() {
+                    stream
+                        .port
+                        .microphone(&block, started, &|| allowed() && fresh())?;
+                }
+                stream.verify()?;
+                Ok(())
+            })()
+        };
+        if outcome.is_err() {
+            self.playback_gate.invalidate();
+            let _ = self.provider_lost();
+            return Err(Error::Unavailable);
+        }
+        if let Err(error) = self.reap_connections() {
+            self.playback_gate.invalidate();
+            return Err(match error {
+                CoordinatorError::Policy(_) => Error::Denied,
+                _ => Error::Unavailable,
+            });
+        }
+        if self.check_live_grant().is_err() {
+            self.playback_gate.invalidate();
+            return Err(Error::Denied);
+        }
+        if !self.microphone_allowed(owner, link)
+            || !self.audio_still_authorized(owner)
+            || !self.playback_gate.is_valid(Instant::now())
+        {
+            self.playback_gate.invalidate();
+            if self.reap_connections().is_err() {
+                return Err(Error::Denied);
             }
-            stream.verify()
-        })
+            if self.check_live_grant().is_err() {
+                return Err(Error::Denied);
+            }
+            let _ = self.provider_lost();
+            return Err(Error::Unavailable);
+        }
+        Ok(())
     }
 }

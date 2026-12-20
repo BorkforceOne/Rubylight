@@ -300,9 +300,11 @@ fn capture_discontinuities_keep_the_combined_backlog_bounded() {
             let expected = &input[input.len() - kept_ms * 48 * 2..];
             assert_eq!(output.len(), expected.len());
             if captured_ms > limit_ms {
-                // `Resampler::bound` applies a 2 ms (96-frame) fade-in at the trim boundary.
+                // `Resampler::bound` applies a 2 ms (96-frame) crossfade from the last
+                // discarded frame so trims do not dip to silence or click.
                 let fade = 48_000 / 500;
-                assert_eq!(output[0], 0.0);
+                let last_discarded = input[input.len() - kept_ms * 48 * 2 - 2];
+                assert_eq!(output[0], last_discarded);
                 assert_eq!(
                     output[fade * 2..],
                     expected[fade * 2..],
@@ -533,6 +535,23 @@ fn position_tracker_ignores_startup_priming_jumps_and_counts_mid_stream_drops() 
 }
 
 #[test]
+fn work_playback_preserves_a_short_stall_and_bounds_a_long_one_to_one_batch() {
+    for (queued, kept) in [(7, 7), (8, 8), (12, 6)] {
+        let mut samples = capture_samples(48_000);
+        for _ in 0..queued {
+            captured(&mut samples, &[0.25; 480], 0);
+        }
+        let mut block = Vec::new();
+        for _ in 0..kept {
+            assert!(samples.read_playback(240, &mut block));
+            assert_eq!(block.len(), 480);
+        }
+        assert!(!samples.read_playback(240, &mut block));
+        assert_eq!(samples.trimmed, (queued - kept) * 240);
+    }
+}
+
+#[test]
 fn capture_samples_bounds_post_stall_backlog_using_output_rate() {
     for (rate, packet_frames) in [(96_000, 480), (176_400, 882), (44_100, 221)] {
         let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, 2).unwrap();
@@ -640,4 +659,60 @@ fn opus_decoder_uses_previous_frame_size_for_in_band_fec_and_preserves_it() {
         state.decode_calls,
         vec![(true, 960, 1), (true, 480, 0), (false, 480, 0)]
     );
+}
+
+#[test]
+fn timed_work_playback_disables_pi_drift_and_preserves_timestamps_across_many_reads() {
+    use butterpollo_media_policy::workstation::playback::CaptureTimes;
+    use std::time::{Duration, Instant};
+
+    let mut samples = capture_samples(48_000);
+    let mut times = CaptureTimes::default();
+    let origin = Instant::now();
+    let block = vec![0.25f32; 240 * 2];
+    let mut out = Vec::new();
+
+    // Seed an off-target queue depth (40 ms = 1920 frames > 30 ms target) that would
+    // trigger PI drift steps (239/241-frame consumption) within ~40 reads if enabled.
+    for i in 0..8u64 {
+        captured(&mut samples, &block, 0);
+        times.push(
+            240,
+            Some(origin + Duration::from_millis(i * 5)),
+            samples.resampler.queued(),
+        );
+    }
+    assert_eq!(samples.resampler.queued(), 1920);
+
+    // Run 80 consecutive 240-frame timed Work reads (> 40 reads) while feeding 240 frames
+    // per read: every read must consume exactly 240 input frames (no drift step) and keep
+    // CaptureTimes strictly 1:1 without ever clearing timestamps.
+    for i in 0..80u64 {
+        assert!(
+            samples.read_playback(240, &mut out),
+            "read {i} must succeed"
+        );
+        assert_eq!(out.len(), 240 * 2);
+        let remaining = samples.resampler.queued();
+        assert_eq!(
+            remaining, 1680,
+            "timed Work read {i} must consume exactly 240 input frames with zero drift step"
+        );
+        let stamp = times.read(240, remaining);
+        assert_eq!(
+            stamp,
+            Some(origin + Duration::from_millis(i * 5)),
+            "timed Work timestamp diverged at read {i}"
+        );
+
+        let next_idx = i + 8;
+        captured(&mut samples, &block, 0);
+        times.push(
+            240,
+            Some(origin + Duration::from_millis(next_idx * 5)),
+            samples.resampler.queued(),
+        );
+        assert_eq!(samples.resampler.queued(), 1920);
+    }
+    assert_eq!(samples.take_trimmed(48_000), 0);
 }

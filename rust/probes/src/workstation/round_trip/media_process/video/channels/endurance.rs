@@ -56,6 +56,61 @@ fn continuous_duplex_on_one_worker() {
 }
 
 #[test]
+fn playback_route_lost_during_a_burst_retires_even_the_staged_prefix() {
+    let mut p = paired();
+    let (speaker, _) = p.bind(Service::Playback);
+    p.calls.audio.burst.store(6, SeqCst);
+    let calls = p.calls.clone();
+    *p.calls.audio.at_delivery.lock().unwrap() = Some(Box::new(move || {
+        // Verify the read and first seal. Lose the original port on the
+        // second seal, before the burst has been submitted to the socket.
+        calls.audio.lose_on_check.store(3, SeqCst);
+    }));
+    let socket = p.member.transport().connection_id();
+    assert!(p.host.send_playback(&mut p.member, &speaker).is_err());
+    assert!(p.calls.audio.lost.load(SeqCst));
+    assert_eq!(p.host.phase(), CoordinatorPhase::Blocked);
+    assert!(socket.upgrade().is_none());
+    assert!(
+        p.channels
+            .receive(&mut p.client, None, |_, _| panic!(), true)
+            .is_err()
+    );
+}
+
+#[test]
+fn one_capture_drains_a_bounded_burst_and_skips_stale_blocks_without_sequence_gaps() {
+    let mut p = paired();
+    let (speaker, play) = p.bind(Service::Playback);
+    p.calls.audio.burst.store(10, SeqCst);
+    p.calls.audio.expired_prefix.store(2, SeqCst);
+    assert!(p.host.send_playback(&mut p.member, &speaker).unwrap());
+    assert_eq!(p.calls.audio.reads.load(SeqCst), 1);
+    for value in 545..549 {
+        assert!(matches!(p.device(), Event::Received(r) if r == play));
+        p.channels
+            .play(&p.client, &play, |samples| {
+                assert_eq!(samples, &[value; 480]);
+                Ok(())
+            })
+            .unwrap();
+    }
+    p.calls.audio.expired_prefix.store(10, SeqCst);
+    assert!(!p.host.send_playback(&mut p.member, &speaker).unwrap());
+    p.calls.audio.burst.store(1, SeqCst);
+    p.calls.audio.expired_prefix.store(0, SeqCst);
+    assert!(p.host.send_playback(&mut p.member, &speaker).unwrap());
+    assert!(matches!(p.device(), Event::Received(r) if r == play));
+    p.channels
+        .play(&p.client, &play, |samples| {
+            assert_eq!(samples, &[543; 480]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(p.calls.media.reaped.load(SeqCst), 0);
+}
+
+#[test]
 fn expired_playback_is_discarded_and_the_same_route_recovers() {
     let mut p = paired();
     let (speaker, play) = p.bind(Service::Playback);
