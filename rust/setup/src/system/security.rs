@@ -642,10 +642,10 @@ fn no_reparse_points_except(folder: &Path, opaque: &[PathBuf]) -> Result<()> {
 pub fn restrict(folder: &Path, users_read: bool) -> Result<()> {
     restrict_except(folder, users_read, &[])
 }
-/// Enable `SeTakeOwnershipPrivilege` and `SeBackupPrivilege` on the current
-/// process token for the duration of this guard, restoring any privilege that
-/// transitioned from disabled to enabled on drop so child processes never
-/// inherit extra privileges.
+/// Enable `SeTakeOwnershipPrivilege`, `SeBackupPrivilege`, and `SeRestorePrivilege`
+/// on the current process token for the duration of this guard, restoring any
+/// privilege that transitioned from disabled to enabled on drop so child processes
+/// never inherit extra privileges.
 struct ScopedPrivileges {
     token: Option<windows::Win32::Foundation::HANDLE>,
     restore_disabled: Vec<windows::Win32::Foundation::LUID>,
@@ -657,8 +657,8 @@ impl ScopedPrivileges {
             Foundation::{CloseHandle, HANDLE, LUID},
             Security::{
                 AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
-                SE_PRIVILEGE_ENABLED, SE_TAKE_OWNERSHIP_NAME, TOKEN_ADJUST_PRIVILEGES,
-                TOKEN_PRIVILEGES, TOKEN_QUERY,
+                SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SE_TAKE_OWNERSHIP_NAME,
+                TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
             },
             System::Threading::{GetCurrentProcess, OpenProcessToken},
         };
@@ -678,7 +678,7 @@ impl ScopedPrivileges {
                 };
             }
             let mut restore_disabled = Vec::new();
-            for name in [SE_TAKE_OWNERSHIP_NAME, SE_BACKUP_NAME] {
+            for name in [SE_TAKE_OWNERSHIP_NAME, SE_BACKUP_NAME, SE_RESTORE_NAME] {
                 let mut luid = LUID::default();
                 if LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid).is_err() {
                     continue;
@@ -791,7 +791,7 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
             BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, OPEN_EXISTING,
-            WRITE_DAC, WRITE_OWNER,
+            READ_CONTROL, WRITE_DAC, WRITE_OWNER,
         },
     };
     struct OwnedWinHandle(HANDLE);
@@ -858,9 +858,13 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
             .ok()?;
             // Keep `owner_handle` open (no `FILE_SHARE_DELETE`) while opening the `WRITE_DAC`
             // handle and confirm both handles refer to the exact same non-reparse object.
+            // `READ_CONTROL` is required by `SetSecurityInfo` on `SE_FILE_OBJECT` when setting
+            // a protected DACL so Windows can read the existing control bits/ACEs for
+            // inheritance propagation; as the new owner, Administrators implicitly hold both
+            // `READ_CONTROL` and `WRITE_DAC`.
             let dacl_handle = OwnedWinHandle(CreateFileW(
                 &target,
-                WRITE_DAC.0 | FILE_READ_ATTRIBUTES.0,
+                WRITE_DAC.0 | READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0,
                 share,
                 None,
                 OPEN_EXISTING,

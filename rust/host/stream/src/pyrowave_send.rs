@@ -189,6 +189,7 @@ struct Slot {
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     stop_signal: Signal,
+    idle_wait: Duration,
 }
 impl Slot {
     /// Hand an idle sender each block of a frame as it is built; `first`
@@ -270,12 +271,25 @@ impl Sender {
         start: Instant,
         stamper: Option<butterpollo_win_graphics::present_timing::Stamper>,
     ) -> Result<Self> {
-        let mut sender = Self::packetizer(
+        Self::new_with_idle_wait(socket, session, config, host, start, stamper, IDLE_WAIT)
+    }
+
+    fn new_with_idle_wait(
+        socket: Arc<ReplySocket>,
+        session: Arc<Session>,
+        config: Config,
+        host: Shared,
+        start: Instant,
+        stamper: Option<butterpollo_win_graphics::present_timing::Stamper>,
+        idle_wait: Duration,
+    ) -> Result<Self> {
+        let mut sender = Self::packetizer_with_idle_wait(
             session.clone(),
             config.clone(),
             host.clone(),
             start,
             stamper,
+            idle_wait,
         )?;
         let shared = sender.slot.clone();
         let weak_slot = Arc::downgrade(&shared);
@@ -310,12 +324,24 @@ impl Sender {
         Ok(sender)
     }
 
+    #[cfg(test)]
     fn packetizer(
         session: Arc<Session>,
         config: Config,
         host: Shared,
         start: Instant,
         stamper: Option<butterpollo_win_graphics::present_timing::Stamper>,
+    ) -> Result<Self> {
+        Self::packetizer_with_idle_wait(session, config, host, start, stamper, IDLE_WAIT)
+    }
+
+    fn packetizer_with_idle_wait(
+        session: Arc<Session>,
+        config: Config,
+        host: Shared,
+        start: Instant,
+        stamper: Option<butterpollo_win_graphics::present_timing::Stamper>,
+        idle_wait: Duration,
     ) -> Result<Self> {
         let slot = Arc::new(Slot {
             pending: Mutex::new(None),
@@ -327,6 +353,7 @@ impl Sender {
             error: Mutex::new(None),
             stop: AtomicBool::new(false),
             stop_signal: Signal::new()?,
+            idle_wait,
         });
         let shared = slot.clone();
         let current = session.clone();
@@ -366,7 +393,11 @@ impl Sender {
                         && !current.stopping()
                         && !host.stop.load(Ordering::Acquire)
                     {
-                        pending = shared.changed.wait_timeout(pending, IDLE_WAIT).unwrap().0;
+                        pending = shared
+                            .changed
+                            .wait_timeout(pending, shared.idle_wait)
+                            .unwrap()
+                            .0;
                     }
                     if shared.stop.load(Ordering::Acquire)
                         || current.stopping()

@@ -49,7 +49,7 @@ pub(super) fn run(
                         let _ = shared.ready_signal.reset();
                         drop(ready);
                         let _ = timer.until_or_signals(
-                            due.min(Instant::now() + IDLE_WAIT),
+                            due.min(Instant::now() + shared.idle_wait),
                             &shared.ready_signal,
                             Some(&shared.stop_signal),
                         );
@@ -59,7 +59,7 @@ pub(super) fn run(
                 } else {
                     ready = shared
                         .ready_changed
-                        .wait_timeout(ready, IDLE_WAIT)
+                        .wait_timeout(ready, shared.idle_wait)
                         .unwrap()
                         .0;
                     ready.wake_idle = false;
