@@ -19,7 +19,7 @@ use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod recover;
 pub use recover::{Recovered, recover, recover_before};
@@ -221,6 +221,18 @@ fn free_bytes_for(dir: &Path) -> Option<u64> {
         })
 }
 
+/// NTFS stamps file mtimes from Windows' coarse (~15.6 ms) interrupt clock while
+/// `SystemTime::now()` uses `GetSystemTimePreciseAsFileTime`, so a file created right
+/// after `now()` can observe `mtime < now()`. Step the sweep cutoff back by 50 ms so
+/// newly armed clips are never mistaken for crash leftovers from an earlier session.
+const SWEEP_CLOCK_SLACK: Duration = Duration::from_millis(50);
+
+fn sweep_cutoff() -> SystemTime {
+    SystemTime::now()
+        .checked_sub(SWEEP_CLOCK_SLACK)
+        .unwrap_or(UNIX_EPOCH)
+}
+
 /// Resolves what a crash left in the clips folder ([`recover`]) on a thread of its own, so the
 /// host starts at once. A folder that does not exist yet is left alone.
 pub fn recover_at_start(h: &crate::state::Shared) {
@@ -231,7 +243,7 @@ pub fn recover_at_start(h: &crate::state::Shared) {
     if refused(&dir) || !dir.is_dir() {
         return;
     }
-    let started = SystemTime::now();
+    let started = sweep_cutoff();
     let spawned = std::thread::Builder::new()
         .name("dvr-recover".into())
         .spawn(move || {
@@ -252,7 +264,7 @@ pub fn sweep_at_arm(dir: &Path) {
     if refused(dir) || !dir.is_dir() {
         return;
     }
-    let started = SystemTime::now();
+    let started = sweep_cutoff();
     let dir = dir.to_owned();
     let spawned = std::thread::Builder::new()
         .name("dvr-sweep".into())

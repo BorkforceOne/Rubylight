@@ -283,6 +283,11 @@ mod tests {
         std::fs::create_dir_all(&armed_dir).unwrap();
         std::fs::create_dir_all(&configured_dir).unwrap();
 
+        let armed_id = "20261220-110000-replay-aaaa";
+        let configured_id = "20261220-110001-replay-bbbb";
+        write_test_clip(&armed_dir, armed_id, b"armed-mp4-bytes");
+        write_test_clip(&configured_dir, configured_id, b"configured-mp4-bytes");
+
         {
             let mut config = h.config.write().unwrap();
             config.values.insert("dvr_enabled".into(), "true".into());
@@ -295,11 +300,6 @@ mod tests {
             h.dvr.active().is_some(),
             "DVR must arm on the eligible owner stream"
         );
-
-        let armed_id = "20261220-110000-replay-aaaa";
-        let configured_id = "20261220-110001-replay-bbbb";
-        write_test_clip(&armed_dir, armed_id, b"armed-mp4-bytes");
-        write_test_clip(&configured_dir, configured_id, b"configured-mp4-bytes");
 
         // Change the configured clips folder mid-stream while DVR remains armed on `armed_dir`.
         {
