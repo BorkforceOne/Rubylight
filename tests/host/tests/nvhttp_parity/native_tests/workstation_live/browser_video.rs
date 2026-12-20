@@ -51,7 +51,7 @@ impl Browser {
         let mut socket = Ws::connect_with(
             addr,
             "/work/signal",
-            "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n",
+            "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n",
         )
         .await;
         socket

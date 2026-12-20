@@ -560,8 +560,8 @@ async fn web(
     let mut request = Request::builder()
         .method(if body.is_some() { "POST" } else { "GET" })
         .uri(path)
-        .header("host", "test")
-        .header("origin", "https://test")
+        .header("host", "localhost")
+        .header("origin", "https://localhost")
         .header("content-type", "application/json");
     if let Some((cookie, csrf)) = login {
         request = request
@@ -1120,7 +1120,7 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let headers = format!(
-        "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\nCookie: {}\r\n",
+        "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\nCookie: {}\r\n",
         auth.0
     );
     let mut unauthorized = Ws::connect_with(addr, "/work/signal", &headers).await;
@@ -1827,7 +1827,7 @@ async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disco
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":browser_grant_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
@@ -2306,7 +2306,7 @@ async fn browser_desktop_switch_clears_pending_native_invitations() {
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
@@ -2411,7 +2411,7 @@ async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_
         let router = butterpollo_web::web::guest_router(s.host().clone())
             .layer(Extension(s.connection.clone()));
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+        let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
         let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
         ws.send(
             json!({"version":2,"type":"work-authenticate","grant_token":token,
@@ -2486,7 +2486,7 @@ async fn browser_viewer_continues_after_paired_publisher_disconnects_without_con
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
@@ -2695,7 +2695,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut stale = Ws::connect_with(addr, "/work/signal", headers).await;
     stale.send(json!({"version":2,"type":"work-authenticate","grant_token":expired_token,"role":"viewer","generation":owner.generation})).await;
     tokio::time::timeout(Duration::from_secs(5), stale.closed())
@@ -2909,7 +2909,7 @@ async fn browser_controller_requires_approval_fences_holder_and_hands_off_truthf
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let before = stub.admitted.lock().unwrap().len();
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
@@ -3147,7 +3147,7 @@ async fn browser_controller_readmits_after_paired_disconnect_and_releases_on_han
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":generation})).await;
     ws.expect("work-authenticated").await;
@@ -3260,7 +3260,7 @@ async fn paired_revocation_retires_active_browser_controller_and_returns_to_fres
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     let authenticated = loop {
@@ -3412,7 +3412,7 @@ async fn browser_controller_approval_survives_paired_disconnect_before_authentic
     let router =
         butterpollo_web::web::guest_router(s.host().clone()).layer(Extension(s.connection.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let headers = "Origin: https://test\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
+    let headers = "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n";
     let mut ws = Ws::connect_with(addr, "/work/signal", headers).await;
     ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     let authenticated = loop {

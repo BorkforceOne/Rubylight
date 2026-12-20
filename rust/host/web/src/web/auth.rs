@@ -437,11 +437,16 @@ fn local_host_allowed(host: &str, pc_name: Option<&str>) -> bool {
         .trim_end_matches('.')
         .to_ascii_lowercase();
     if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
-        // IP literals cannot be DNS-rebound; allow loopback and local/private LAN literals.
+        // IP literals cannot be DNS-rebound; allow loopback, private LAN, link-local,
+        // and RFC 6598 CGNAT (100.64.0.0/10, e.g. Tailscale/overlay VPNs).
         let ip = ip.to_canonical();
         return ip.is_loopback()
             || match ip {
-                std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+                std::net::IpAddr::V4(v4) => {
+                    let octets = v4.octets();
+                    let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+                    v4.is_private() || v4.is_link_local() || is_cgnat
+                }
                 std::net::IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local(),
             };
     }
@@ -454,33 +459,29 @@ fn local_host_allowed(host: &str, pc_name: Option<&str>) -> bool {
     })
 }
 
-fn origin_matches_host(headers: &HeaderMap, origin: &str, pc_name: Option<&str>) -> bool {
-    let Some(origin_authority) = origin.strip_prefix("https://") else {
-        return false;
-    };
+fn host_authority_matches_origin(
+    headers: &HeaderMap,
+    origin: &str,
+) -> Option<axum::http::uri::Authority> {
+    let origin_authority = origin.strip_prefix("https://")?;
     let mut hosts = headers.get_all(header::HOST).iter();
-    let Some(host_value) = hosts.next() else {
-        return false;
-    };
+    let host_value = hosts.next()?;
     if hosts.next().is_some() {
-        return false;
+        return None;
     }
-    let Ok(host_raw) = host_value.to_str() else {
-        return false;
-    };
-    let Some(authority) = valid_host_authority(host_raw) else {
-        return false;
-    };
-    origin_authority.eq_ignore_ascii_case(host_raw) && local_host_allowed(authority.host(), pc_name)
+    let host_raw = host_value.to_str().ok()?;
+    let authority = valid_host_authority(host_raw)?;
+    origin_authority
+        .eq_ignore_ascii_case(host_raw)
+        .then_some(authority)
 }
 
-/// Whether `origin` is the console's own (`https://` and a valid local `Host` authority)
-/// or one of `csrf_allowed_origins`. Rejects untrusted `Host` names to block DNS rebinding.
-pub(super) fn origin_allowed(h: &Shared, headers: &HeaderMap, origin: &str) -> bool {
-    let pc_name = butterpollo_win_io::net::host_name();
-    if origin_matches_host(headers, origin, pc_name.as_deref()) {
-        return true;
-    }
+fn origin_matches_host(headers: &HeaderMap, origin: &str, pc_name: Option<&str>) -> bool {
+    host_authority_matches_origin(headers, origin)
+        .is_some_and(|authority| local_host_allowed(authority.host(), pc_name))
+}
+
+fn configured_origin_allowed(h: &Shared, origin: &str) -> bool {
     let configured = h
         .config
         .read()
@@ -492,6 +493,19 @@ pub(super) fn origin_allowed(h: &Shared, headers: &HeaderMap, origin: &str) -> b
         .unwrap_or_default()
         .iter()
         .any(|allowed| allowed == origin)
+}
+
+/// Whether `origin` is the console's own (`https://` and a valid local `Host` authority)
+/// or one of `csrf_allowed_origins`. Rejects untrusted `Host` names to block DNS rebinding.
+pub(super) fn origin_allowed(h: &Shared, headers: &HeaderMap, origin: &str) -> bool {
+    let pc_name = butterpollo_win_io::net::host_name();
+    origin_matches_host(headers, origin, pc_name.as_deref()) || configured_origin_allowed(h, origin)
+}
+
+/// Whether `origin` matches the single validated HTTPS `Host` authority for public guest links
+/// (which may arrive over the internet via a public IP or DDNS hostname) or `csrf_allowed_origins`.
+pub(super) fn public_origin_allowed(h: &Shared, headers: &HeaderMap, origin: &str) -> bool {
+    host_authority_matches_origin(headers, origin).is_some() || configured_origin_allowed(h, origin)
 }
 
 async fn issue_session(
@@ -1137,6 +1151,7 @@ mod tests {
             ("LOCALHOST:47990", "https://localhost:47990"),
             ("192.168.1.50:47990", "https://192.168.1.50:47990"),
             ("10.0.0.2:47990", "https://10.0.0.2:47990"),
+            ("100.64.1.2:47990", "https://100.64.1.2:47990"),
             ("gaming-pc:47990", "https://gaming-pc:47990"),
             ("gaming-pc.local:47990", "https://gaming-pc.local:47990"),
             ("localhost", "https://localhost"),
@@ -1198,6 +1213,36 @@ mod tests {
             &f.host,
             &headers_with("evil.example"),
             "https://evil.example"
+        ));
+
+        // Public guest links allow matching HTTPS public IPs and DDNS hosts, while still
+        // rejecting mismatched origins, plain HTTP, malformed authorities, and duplicate Host.
+        for (host, origin) in [
+            ("203.0.113.5:47991", "https://203.0.113.5:47991"),
+            (
+                "myhost.duckdns.org:47991",
+                "https://myhost.duckdns.org:47991",
+            ),
+        ] {
+            assert!(
+                public_origin_allowed(&f.host, &headers_with(host), origin),
+                "expected public guest {host} / {origin} to be allowed"
+            );
+        }
+        for (host, origin) in [
+            ("203.0.113.5:47991", "http://203.0.113.5:47991"),
+            ("203.0.113.5:47991", "https://evil.example:47991"),
+            ("user@203.0.113.5:47991", "https://user@203.0.113.5:47991"),
+        ] {
+            assert!(
+                !public_origin_allowed(&f.host, &headers_with(host), origin),
+                "expected invalid public guest {host} / {origin} to be rejected"
+            );
+        }
+        assert!(!public_origin_allowed(
+            &f.host,
+            &dup,
+            "https://127.0.0.1:47990"
         ));
     }
 

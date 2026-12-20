@@ -890,6 +890,13 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
                 .is_none_or(|at| now.saturating_duration_since(at) >= CLIPBOARD_POLL_INTERVAL)
     }
 
+    // Record a poll attempt when metadata was transiently unavailable so the
+    // loop backs off for `CLIPBOARD_POLL_INTERVAL` instead of spinning or
+    // terminating an otherwise healthy workstation attachment.
+    fn note_poll_attempt(&mut self, at: Instant) {
+        self.last_clip_poll = Some(at);
+    }
+
     // One metadata sample supplies both directions. Never echo an inbound
     // paste, or offer the clipboard contents that predate a fresh binding.
     fn sampled(
@@ -1899,35 +1906,40 @@ fn serve_loop_inner<
                         {
                             return Err(Error::Stale);
                         }
-                        let (revision, format) = status.ok_or(Error::Unavailable)?;
-                        if let Some(format) = clip_state.sampled(Instant::now(), revision, format)
-                            && live_guard.can_offer_clipboard(&m, link, format)
-                        {
-                            let available = if format == clipboard::Format::Files {
-                                let policy = live_guard.share_policy().map(|p| p.0);
-                                drop(live_guard);
-                                let prepared =
-                                    engine.resources.services.stage_clipboard(&m, revision);
-                                live_guard = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                                check_transfer(&mut live_guard, &m, policy)?;
-                                prepared.and_then(|complete| complete()).is_ok()
-                            } else {
-                                true
-                            };
-                            if available && member.clipboard_link() == Some(link) {
-                                let sent = if route.interleaved() {
-                                    live_guard.queue_clipboard(member, &route, revision, format)
+                        if let Some((revision, format)) = status {
+                            if let Some(format) =
+                                clip_state.sampled(Instant::now(), revision, format)
+                                && live_guard.can_offer_clipboard(&m, link, format)
+                            {
+                                let available = if format == clipboard::Format::Files {
+                                    let policy = live_guard.share_policy().map(|p| p.0);
+                                    drop(live_guard);
+                                    let prepared =
+                                        engine.resources.services.stage_clipboard(&m, revision);
+                                    live_guard =
+                                        engine.live.lock().map_err(|_| Error::Unavailable)?;
+                                    check_transfer(&mut live_guard, &m, policy)?;
+                                    prepared.and_then(|complete| complete()).is_ok()
                                 } else {
-                                    live_guard.send_clipboard(member, &route, revision, format)
+                                    true
                                 };
-                                match sent {
-                                    Ok(()) if route.interleaved() => {
-                                        clip_state.copy_pending = Some(link);
+                                if available && member.clipboard_link() == Some(link) {
+                                    let sent = if route.interleaved() {
+                                        live_guard.queue_clipboard(member, &route, revision, format)
+                                    } else {
+                                        live_guard.send_clipboard(member, &route, revision, format)
+                                    };
+                                    match sent {
+                                        Ok(()) if route.interleaved() => {
+                                            clip_state.copy_pending = Some(link);
+                                        }
+                                        Ok(()) | Err(Error::Conflict) => {}
+                                        Err(error) => return Err(error),
                                     }
-                                    Ok(()) | Err(Error::Conflict) => {}
-                                    Err(error) => return Err(error),
                                 }
                             }
+                        } else {
+                            clip_state.note_poll_attempt(Instant::now());
                         }
                     }
                     if clip_state.pending_for(link) && live_guard.flush_clipboard(member, &route)? {
@@ -2580,6 +2592,13 @@ mod tests {
         state.sync_link(Some(2));
         assert!(state.cached_destination.is_none());
         assert!(state.poll_due(next));
+        // A transiently unavailable metadata poll backs off for one interval without
+        // disturbing the cached destination baseline.
+        state.cached_destination = Some(initial);
+        state.note_poll_attempt(next);
+        assert!(!state.poll_due(next + Duration::from_millis(1)));
+        assert!(state.poll_due(next + CLIPBOARD_POLL_INTERVAL));
+        assert_eq!(state.cached_destination, Some(initial));
     }
 
     #[test]
