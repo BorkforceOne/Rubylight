@@ -306,6 +306,18 @@ battery temperature limits in client/app/src/main/java/com/limelight/binding/vid
 DecoderCpuWarmup.java follow derflacco's app/src/main/java/com/limelight/perf/
 CpuWarmUp.java, branch Artemide_Experimental_Async, commit bfdadbb8 (GPL-3.0).
 
+Nightjar's opt-in Fast V-Sync cooperative pacing helper (client/app/src/main/java/
+com/limelight/binding/video/NanoPacer.java), opt-in Immediate frame release
+(releaseOutputBuffer with timestamp 0L, GPU Raw mode), and opt-in MediaTek Boost
+preset keys (media.low-latency.enable, vendor.low-latency.enable, ultra-low-latency,
+KEY_PRIORITY=0, and try 1 vdec-lowlatency) are adapted from derflacco's fork
+(https://github.com/derflacco/moonlight-android, branch Artemide_Experimental_Async,
+NanoPacer.java commit 6796bc6c and MediaCodecHelper.java/MediaCodecDecoderRenderer.java
+commit bfdadbb8, GPL-3.0). Modified for Rubylight/Nightjar by RamazanKara
+(https://github.com/RamazanKara/Rubylight, GPL-3.0-only) on 2026-12-21 to add stop
+signaling, direct BufferInfo forwarding, format-change propagation, strict 1:1 rate
+matching, bounded drain/wait/spin, static rate tables, and propagated codec errors.
+
 Moonlight iOS/tvOS (Apple TV controller selection)
 
 Nightjar's Apple TV controller filter (client/protocol/desktop-media/src/gamepad.rs)

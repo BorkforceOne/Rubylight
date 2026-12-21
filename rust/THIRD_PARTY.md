@@ -193,6 +193,8 @@ Nightjar's decoder low-latency setup and vendor key tables (`client/app/src/main
 
 The base work and rest intervals for Balanced, Strong and Sustained and the battery temperature limits in `client/app/src/main/java/com/limelight/binding/video/DecoderCpuWarmup.java` follow [derflacco's CpuWarmUp.java](https://github.com/derflacco/moonlight-android/blob/bfdadbb88009c0369bc3bc66bd22ecbc63c9bbd0/app/src/main/java/com/limelight/perf/CpuWarmUp.java) (GPL-3.0). Nightjar keeps its own worker limits and foreground, thermal and Battery Saver checks.
 
+The opt-in Fast V-Sync cooperative pacing loop (`client/app/src/main/java/com/limelight/binding/video/NanoPacer.java`), opt-in Immediate frame release (`releaseOutputBuffer(index, 0L)`), and opt-in MediaTek Boost keys (`media.low-latency.enable`, `vendor.low-latency.enable`, `ultra-low-latency`, `KEY_PRIORITY = 0`, and try 1 `vdec-lowlatency` in `MediaCodecLowLatencyOptions.java`) are adapted from `derflacco/moonlight-android` branch `Artemide_Experimental_Async` (`NanoPacer.java` commit `6796bc6c`, `MediaCodecHelper.java`/`MediaCodecDecoderRenderer.java` commit `bfdadbb8`, GPL-3.0).
+
 ## PyroWave patches from Punktfunk
 
 The PyroWave SDK patches `0002-payload-data-444-sizing` and `0003-decoder-reject-short-block` in `rust/codec-patches/pyrowave` are adapted from patches 0001 and 0008 of [Punktfunk](https://git.unom.io/unom/punktfunk) (MIT OR Apache-2.0), used here under the MIT License. They are compiled into the shipped `libpyrowave-shared-1.dll`.
