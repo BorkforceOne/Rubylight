@@ -46,3 +46,4 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [30-r71-parity.md](30-r71-parity.md) | Rubylight 7.1 parity (Waves 1–5) | In progress / design |
 | [31-vdd-in-driver-encode-and-throughput.md](31-vdd-in-driver-encode-and-throughput.md) | In-driver virtual display encoding & host encoder throughput | Design / roadmap |
 | [32-workstation-mode.md](32-workstation-mode.md) | Workstation Mode for Rubylight and Nightjar 8.0 | Windows feasibility checks in progress |
+| [34-android-passthrough-format.md](34-android-passthrough-format.md) | Android passthrough format selection and Opus fallback | Implemented, awaiting device verification |
