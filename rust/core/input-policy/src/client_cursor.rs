@@ -782,6 +782,16 @@ impl ClientCursor {
     /// also goes reliably: the first after an enable, the first after the stream changed
     /// display, and any change beyond the position. Nothing before the session's first frame.
     pub fn take_state(&self, owner: usize) -> Option<(Vec<u8>, bool)> {
+        self.take_state_with_os(owner, None)
+    }
+
+    /// Apply this pass's optional Windows reading and take the state under
+    /// one lock. A failed read retains the last observation for this owner.
+    pub fn take_state_with_os(
+        &self,
+        owner: usize,
+        os: Option<OsCursor>,
+    ) -> Option<(Vec<u8>, bool)> {
         let mut state = self.state.lock().unwrap();
         let State {
             session, pos_seq, ..
@@ -789,6 +799,9 @@ impl ClientCursor {
         let session = session
             .as_mut()
             .filter(|s| s.owner == owner && s.want_state)?;
+        if let Some(os) = os {
+            session.os = Some(os);
+        }
         let mut frame = session.frame?;
         frame.blank = frame.visible
             && match &session.noted {

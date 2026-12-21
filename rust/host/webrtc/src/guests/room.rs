@@ -144,7 +144,7 @@ impl WebRtcVideoSink for FanoutVideoSink {
             let capture = monotonic(&self.last, frame.presentation.unwrap_or(claimed));
             let bytes = frame.bytes.len() as u64;
             if let Some(feeds) = &feeds {
-                match FrameData::Owned(std::mem::take(&mut frame.bytes)).share(self.codec) {
+                match FrameData::take_encoder_buffer(&mut frame.bytes).share(self.codec) {
                     Ok(shared) => {
                         for (_, feed) in feeds.iter() {
                             feed.submit_video(VideoFrame {

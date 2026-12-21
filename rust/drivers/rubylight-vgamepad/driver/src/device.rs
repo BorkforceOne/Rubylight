@@ -3,10 +3,12 @@
 //
 // Ported from Nonary/libvirtualgamepad driver/src/driver.cpp.
 // Adapted for Rubylight by RamazanKara (https://github.com/RamazanKara/Rubylight).
+// Modified 2026-12-21 to wake only active submit drain waiters.
 
 //! Device state coordinator, Configuration Manager child collision check, and IOCTL router.
 
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 
 use rubylight_vgamepad_proto::lifecycle::{
     DeviceState, DriverStatus, OwnerToken, PendingSubmit, VhidKind, VhidPendingSubmit,
@@ -103,6 +105,30 @@ struct SubmitTrackers {
     vhid: [SubmitTracker; 3],
 }
 
+/// Both registration and notification run under `state_lock`. The mutex
+/// orders the counter accesses and the transition into the condvar wait.
+/// Avoid waking the shared condvar on each report during normal operation.
+#[derive(Default)]
+struct SubmitDrain {
+    cv: Condvar,
+    waiters: AtomicUsize,
+}
+
+impl SubmitDrain {
+    fn wait<'a, T>(&self, state: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+        self.waiters.fetch_add(1, Ordering::Relaxed);
+        let state = self.cv.wait(state).unwrap();
+        self.waiters.fetch_sub(1, Ordering::Relaxed);
+        state
+    }
+
+    fn notify_all(&self) {
+        if self.waiters.load(Ordering::Relaxed) != 0 {
+            self.cv.notify_all();
+        }
+    }
+}
+
 pub struct DeviceContext {
     /// Outer lifecycle lock: read by IOCTLs and file cleanup, write by PnP/power stop/cleanup.
     /// Never acquired from `EvtVhf*` callbacks (which `VhfDelete` waits on).
@@ -114,7 +140,7 @@ pub struct DeviceContext {
     /// (always acquired after `state_lock`, never held across VHF calls).
     active_submits: Mutex<SubmitTrackers>,
     vhf_target: Mutex<VhfTargetState>,
-    submits_cv: Condvar,
+    submits_cv: SubmitDrain,
     transfer_slots: [Mutex<Box<SlotTransfer>>; MAX_CONTROLLERS as usize],
     vhid_transfers: [Mutex<Box<SlotTransfer>>; 3],
     pub pid_timer: PidTimer,
@@ -133,7 +159,7 @@ impl DeviceContext {
                 file_handle: 0,
                 open: false,
             }),
-            submits_cv: Condvar::new(),
+            submits_cv: SubmitDrain::default(),
             transfer_slots: core::array::from_fn(|_| Mutex::new(SlotTransfer::new())),
             vhid_transfers: core::array::from_fn(|_| Mutex::new(SlotTransfer::new())),
             pid_timer: PidTimer::new(),
@@ -385,7 +411,7 @@ impl DeviceContext {
         {
             let mut state = self.state_lock.lock().unwrap();
             while state.vhid.header(kind).submits_in_flight > 0 {
-                state = self.submits_cv.wait(state).unwrap();
+                state = self.submits_cv.wait(state);
             }
         }
         vhf::delete_sync(vhf);
@@ -395,7 +421,7 @@ impl DeviceContext {
         {
             let mut state = self.state_lock.lock().unwrap();
             while state.slots[controller_id as usize].submits_in_flight > 0 {
-                state = self.submits_cv.wait(state).unwrap();
+                state = self.submits_cv.wait(state);
             }
         }
         vhf::delete_sync(vhf);
@@ -1331,7 +1357,39 @@ fn cm_child_exists_for_slot(controller_id: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::SubmitTracker;
+    use super::{Arc, Mutex, Ordering, SubmitDrain, SubmitTracker};
+
+    #[test]
+    fn submit_drain_wakes_all_waiters_and_returns_to_idle() {
+        let drain = Arc::new(SubmitDrain::default());
+        let pending = Arc::new(Mutex::new(true));
+        let (ready, wait) = std::sync::mpsc::channel();
+        let mut threads = Vec::new();
+        for _ in 0..2 {
+            let (drain, pending, ready) = (drain.clone(), pending.clone(), ready.clone());
+            threads.push(std::thread::spawn(move || {
+                let mut state = pending.lock().unwrap();
+                ready.send(()).unwrap();
+                while *state {
+                    state = drain.wait(state);
+                }
+            }));
+        }
+        for _ in 0..2 {
+            wait.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+        }
+        {
+            let mut state = pending.lock().unwrap();
+            assert_eq!(drain.waiters.load(Ordering::Relaxed), 2);
+            *state = false;
+            drain.notify_all();
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(drain.waiters.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn ready_during_active_submit_is_deferred_until_finish() {

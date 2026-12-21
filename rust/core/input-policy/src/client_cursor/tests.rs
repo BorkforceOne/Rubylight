@@ -760,6 +760,45 @@ fn state(visible: bool, composited: bool, (x_norm, y_norm): (u16, u16)) -> Curso
 /// pointer is in the video, and for a cursor the capture cannot see. A hidden cursor keeps its
 /// last visible position.
 #[test]
+fn combined_os_read_and_state_take_preserves_owner_sequence_and_failed_reads() {
+    let (split, combined) = (ClientCursor::default(), ClientCursor::default());
+    for cursor in [&split, &combined] {
+        assert_eq!(cursor.on_request(&state_request(true), true, 1), Some(true));
+    }
+    for (step, (owner, reading)) in [
+        (1, os(true, Some((10, 20)))),
+        (2, os(false, None)),
+        (1, None),
+        (1, os(true, Some((80, 90)))),
+        (1, None),
+        (1, os(false, None)),
+        (
+            1,
+            Some(OsCursor {
+                clip: Some([10, 20, 30, 40]),
+                ..Default::default()
+            }),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if step == 1 {
+            for cursor in [&split, &combined] {
+                cursor.note_frame(None, "", None, (640, 480), false, None);
+            }
+        }
+        if let Some(reading) = reading {
+            split.note_os(owner, reading);
+        }
+        assert_eq!(
+            combined.take_state_with_os(owner, reading),
+            split.take_state(owner)
+        );
+    }
+}
+
+#[test]
 fn the_state_comes_from_the_capture_or_from_windows() {
     let last = (100, 200);
     let frame_at = (1000, 2000);

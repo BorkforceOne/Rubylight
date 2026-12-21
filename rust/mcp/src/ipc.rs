@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rubylight_native_api::mcp_ipc::{
-    BridgeInfo, DEFAULT_CAPTURE_DEADLINE_MS, DEFAULT_CONTROL_DEADLINE_MS, IPC_PROTOCOL_VERSION,
-    MAX_IPC_REQUEST_BYTES, MAX_IPC_RESPONSE_BYTES, McpErrorCode, McpIpcError, McpIpcRequest,
-    McpIpcResponse, McpOp, McpProfile, McpResult, SessionStatusResult, windows_pipe_name,
+    AgentControlAction, BridgeInfo, DEFAULT_CAPTURE_DEADLINE_MS, DEFAULT_CONTROL_DEADLINE_MS,
+    IPC_PROTOCOL_VERSION, MAX_IPC_REQUEST_BYTES, MAX_IPC_RESPONSE_BYTES, McpErrorCode, McpIpcError,
+    McpIpcRequest, McpIpcResponse, McpOp, McpProfile, McpResult, SessionStatusResult,
+    windows_pipe_name,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -20,6 +21,11 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::sync::Mutex;
 
 use crate::process::RunManifest;
+
+// A single long-lived connection also carries multi-megabyte screenshots.
+// The independent MAX_IPC_RESPONSE_BYTES limit still bounds complete replies.
+const IPC_READ_BUFFER_BYTES: usize = 64 * 1024;
+pub(crate) const CAPTURE_CHANGED: &str = "The capture target changed. Start a new capture or wait.";
 
 /// Timeout for `screen_capture` IPC round-trips.
 pub const CAPTURE_REQUEST_TIMEOUT: Duration = Duration::from_millis(DEFAULT_CAPTURE_DEADLINE_MS);
@@ -580,6 +586,25 @@ struct FramedConn {
     path: PathBuf,
 }
 
+/// On cancellation, timeout or a broken frame, the next caller must
+/// reconnect. A partial write or unread reply cannot be reused, and a
+/// reconnect can select a different bridge even at the same endpoint.
+struct PendingExchange<'a> {
+    conn: &'a mut Option<FramedConn>,
+    retired: &'a AtomicU64,
+    id: u64,
+    complete: bool,
+}
+
+impl Drop for PendingExchange<'_> {
+    fn drop(&mut self) {
+        if !self.complete {
+            self.retired.store(self.id, Ordering::Release);
+            *self.conn = None;
+        }
+    }
+}
+
 // Unix domain socket transport for Linux/macOS localhost IPC.
 #[cfg(unix)]
 async fn connect_path(path: &Path) -> std::io::Result<Box<dyn AsyncIpcStream>> {
@@ -602,6 +627,9 @@ pub struct McpIpcClient {
     manifest: Option<RunManifest>,
     override_rejection: Option<String>,
     next_id: AtomicU64,
+    // Set under the connection lock, read by outstanding image workers. A
+    // request ID is local to this IPC client and never comes from the bridge.
+    retired_captures: AtomicU64,
     conn: Mutex<Option<FramedConn>>,
 }
 
@@ -627,6 +655,7 @@ impl McpIpcClient {
             manifest: manifest.cloned(),
             override_rejection,
             next_id: AtomicU64::new(1),
+            retired_captures: AtomicU64::new(0),
             conn: Mutex::new(None),
         }
     }
@@ -643,6 +672,7 @@ impl McpIpcClient {
             manifest: self.manifest.clone(),
             override_rejection: self.override_rejection.clone(),
             next_id: AtomicU64::new(1),
+            retired_captures: AtomicU64::new(0),
             conn: Mutex::new(None),
         }
     }
@@ -671,44 +701,79 @@ impl McpIpcClient {
         profile: McpProfile,
         op: McpOp,
     ) -> Result<(McpResult, Value), IpcError> {
+        self.call_ordered(profile, op, None)
+            .await
+            .map(|(result, raw, _)| (result, raw))
+    }
+
+    /// A frame from this request or earlier belongs to a previous selection.
+    pub(crate) fn retired_captures(&self) -> u64 {
+        self.retired_captures.load(Ordering::Acquire)
+    }
+
+    /// Include the existing IPC request order for work completed off-thread.
+    pub(crate) async fn call_ordered(
+        &self,
+        profile: McpProfile,
+        op: McpOp,
+        capture_selection: Option<u64>,
+    ) -> Result<(McpResult, Value, u64), IpcError> {
         let timeout = match op {
             McpOp::ScreenCapture { .. } => CAPTURE_REQUEST_TIMEOUT,
             _ => CONTROL_REQUEST_TIMEOUT,
         };
 
         let mut guard = self.conn.lock().await;
+        // Selection changes and outgoing requests are serialized here. A
+        // waiting capture cannot spend an action on a newly selected display.
+        if capture_selection.is_some_and(|id| id != self.retired_captures()) {
+            return Err(IpcError::Protocol(CAPTURE_CHANGED.to_owned()));
+        }
         if guard.is_none() {
             let conn = self.connect_any().await?;
             *guard = Some(conn);
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let changes_target = matches!(&op, McpOp::AgentControl { action, .. }
+            if !matches!(action, AgentControlAction::Status | AgentControlAction::AuditTail));
         let encoded = encode_request(id, profile, op)?;
+        // Retire before sending. A cancelled call can still change the bridge.
+        if changes_target {
+            self.retired_captures.store(id, Ordering::Release);
+        }
 
-        let Some(conn) = guard.as_mut() else {
+        let mut pending = PendingExchange {
+            conn: &mut guard,
+            retired: &self.retired_captures,
+            id,
+            complete: false,
+        };
+        let Some(conn) = pending.conn.as_mut() else {
             return Err(IpcError::Connect("no active IPC connection".to_owned()));
         };
 
         let exchange = tokio::time::timeout(timeout, exchange_frame(&mut conn.reader, &encoded));
-        let line = match exchange.await {
-            Ok(Ok(line)) => line,
-            Ok(Err(err)) => {
-                // Drop broken connection so the next request reconnects cleanly.
-                *guard = None;
-                return Err(err);
-            }
-            Err(_) => {
-                // Drop timed-out connection so stale responses cannot desync ids.
-                *guard = None;
-                return Err(IpcError::Timeout(timeout));
-            }
+        let result = match exchange.await {
+            Ok(Ok(line)) => decode_response_with_raw(&line, id),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(IpcError::Timeout(timeout)),
         };
-
-        match decode_response_with_raw(&line, id) {
-            Ok(pair) => Ok(pair),
-            Err(err @ (IpcError::Protocol(_) | IpcError::Framing(_))) => {
-                *guard = None;
-                Err(err)
+        pending.complete = matches!(result, Ok(_) | Err(IpcError::Remote(_)));
+        match result {
+            Ok((result, raw)) => Ok((result, raw, id)),
+            Err(IpcError::Remote(err)) => {
+                if matches!(
+                    err.code,
+                    McpErrorCode::Disabled
+                        | McpErrorCode::AwaitingApproval
+                        | McpErrorCode::Preempted
+                        | McpErrorCode::KillSwitch
+                        | McpErrorCode::NoSession
+                ) {
+                    self.retired_captures.store(id, Ordering::Release);
+                }
+                Err(IpcError::Remote(err))
             }
             Err(err) => Err(err),
         }
@@ -866,7 +931,7 @@ impl McpIpcClient {
         for path in &self.candidates {
             match connect_path(path).await {
                 Ok(stream) => {
-                    let mut reader = BufReader::new(stream);
+                    let mut reader = BufReader::with_capacity(IPC_READ_BUFFER_BYTES, stream);
                     if let Some(manifest) = &self.manifest
                         && let Err(reason) = self
                             .verify_connection_against_manifest(&mut reader, path, manifest)
@@ -981,7 +1046,10 @@ async fn read_bounded_line<R: AsyncBufReadExt + Unpin>(
             ));
         }
 
-        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+        // Slice::contains uses a bulk byte scan for full image chunks.
+        if (buf.len() < 1024 || buf.contains(&b'\n'))
+            && let Some(pos) = buf.iter().position(|&b| b == b'\n')
+        {
             if out.len() + pos > max_bytes {
                 reader.consume(pos + 1);
                 return Err(IpcError::Framing(format!(
@@ -1010,6 +1078,48 @@ async fn read_bounded_line<R: AsyncBufReadExt + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelling_a_sent_request_drops_the_unread_reply_and_retires_captures() {
+        let client = McpIpcClient::new(IpcTargetMode::Host, None);
+        let (endpoint, bridge) = tokio::io::duplex(4096);
+        *client.conn.lock().await = Some(FramedConn {
+            reader: BufReader::new(Box::new(endpoint)),
+            path: "test-bridge".into(),
+        });
+        let mut bridge = BufReader::new(bridge);
+        let id = {
+            let mut line = Vec::new();
+            let request = client.call(McpProfile::ComputerUse, McpOp::SessionStatus);
+            tokio::select! {
+                _ = request => panic!("bridge has not replied"),
+                sent = bridge.read_until(b'\n', &mut line) => assert!(sent.unwrap() > 0),
+            }
+            serde_json::from_slice::<McpIpcRequest>(&line).unwrap().id
+        };
+        assert!(client.connected_endpoint().await.is_none());
+        assert_eq!(client.retired_captures(), id);
+    }
+
+    #[tokio::test]
+    async fn bounded_capture_reader_preserves_line_limits_and_buffered_replies() {
+        let n = IPC_READ_BUFFER_BYTES * 2 + 17;
+        let mut bytes = vec![b'x'; n];
+        bytes.extend_from_slice(b"\r\nnext\n");
+        let mut reader = BufReader::with_capacity(IPC_READ_BUFFER_BYTES, bytes.as_slice());
+        assert_eq!(
+            read_bounded_line(&mut reader, n + 1).await.unwrap(),
+            &bytes[..n]
+        );
+        assert_eq!(read_bounded_line(&mut reader, 4).await.unwrap(), b"next");
+        for max_bytes in [n, IPC_READ_BUFFER_BYTES - 1] {
+            let mut reader = BufReader::with_capacity(IPC_READ_BUFFER_BYTES, bytes.as_slice());
+            assert!(matches!(
+                read_bounded_line(&mut reader, max_bytes).await,
+                Err(IpcError::Framing(_))
+            ));
+        }
+    }
 
     #[test]
     fn windows_candidates_prefer_canonical_scoped_then_unscoped_then_legacy() {
@@ -1487,6 +1597,7 @@ mod tests {
             .call(McpProfile::ComputerUse, McpOp::ClipboardGet)
             .await
             .expect_err("dropped connection must error and clear cached conn");
+        assert!(client.retired_captures() > 0);
         assert!(client.connected_endpoint().await.is_none());
 
         // Reconnect MUST re-verify bridge_info and fail closed on the mismatched run_id!

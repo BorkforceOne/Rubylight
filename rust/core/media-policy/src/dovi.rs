@@ -25,9 +25,11 @@
 //! syntax. The AV1 carriage (the T.35 header and the EMDF container around the
 //! RPU) follows the same crate's `av1/mod.rs` and `av1/emdf.rs`, and FFmpeg's
 //! `libavcodec/dovi_rpuenc.c` (`FF_DOVI_WRAP_T35`) writes the same bytes.
+//! RPU buffer reuse and caching modified 2026-12-21 by RamazanKara
+//! (<https://github.com/RamazanKara/Rubylight>).
 use crate::bitstream::rbsp::Writer as Bits;
 use crate::hdr::Metadata;
-use crate::hdr_dynamic::{FrameStats, Smoothed, av1_t35_obu, escape, nits_to_pq};
+use crate::hdr_dynamic::{FrameStats, Smoothed, av1_t35_obu_into, escape, nits_to_pq};
 
 /// HEVC NAL unit type 62 (unspecified), layer 0, TemporalId 0.
 const NAL_HEADER: [u8; 2] = [62 << 1, 0x01];
@@ -165,7 +167,7 @@ pub struct Frame {
     /// carry its temporal filtering across it.
     pub scene_refresh: bool,
     pub profile: Profile,
-    /// The base layer is full range; profile 8.1 only, the others ignore it.
+    /// Full-range base layer for profiles 8.1 and 10.1. Profile 8.4 ignores it.
     pub full_range: bool,
 }
 
@@ -173,30 +175,49 @@ impl Frame {
     /// The RPU payload: prefix, header, mapping, display-management data,
     /// CRC-32 and the final byte, before emulation prevention.
     pub fn rpu(&self) -> Vec<u8> {
-        let mut bits = Bits::with_capacity_prefix(256, &[RPU_PREFIX]);
-        header(&mut bits);
+        let mut bits = Bits::default();
+        let crc = self.write_prefix(&mut bits);
+        self.finish_rpu(&mut bits, crc);
+        bits.into_bytes()
+    }
+
+    fn write_prefix(&self, bits: &mut Bits) -> u32 {
+        bits.clear();
+        bits.bytes_mut().reserve(256);
+        bits.put(8, RPU_PREFIX.into());
+        header(bits);
         match self.profile {
-            Profile::P81 | Profile::P101 => mapping(&mut bits),
-            Profile::P84 => mapping_84(&mut bits),
+            Profile::P81 | Profile::P101 => mapping(bits),
+            Profile::P84 => mapping_84(bits),
         }
-        self.dm_data(&mut bits);
+        self.dm_header(bits);
+        crc32_mpeg2(&bits.as_bytes()[1..])
+    }
+
+    fn finish_rpu(&self, bits: &mut Bits, prefix_crc: u32) {
+        let start = bits.as_bytes().len();
+        self.extensions(bits);
         bits.align();
-        let crc = crc32_mpeg2(&bits.as_bytes()[1..]);
+        let crc = extend_crc(prefix_crc, &bits.as_bytes()[start..]);
         let bytes = bits.bytes_mut();
         bytes.extend_from_slice(&crc.to_be_bytes());
         bytes.push(RPU_FINAL_BYTE);
-        bits.into_bytes()
     }
 
     /// The RPU as an Annex B NAL unit (four-byte start code, type 62), with
     /// emulation prevention: what goes after the frame's last VCL NAL unit.
     pub fn nal(&self) -> Vec<u8> {
-        let rpu = self.rpu();
-        let mut nal = Vec::with_capacity(rpu.len() + rpu.len() / 64 + 6);
+        let mut nal = Vec::new();
+        Self::write_nal(&self.rpu(), &mut nal);
+        nal
+    }
+
+    fn write_nal(rpu: &[u8], nal: &mut Vec<u8>) {
+        nal.clear();
+        nal.reserve(rpu.len() + rpu.len() / 64 + 6);
         nal.extend_from_slice(&[0, 0, 0, 1]);
         nal.extend_from_slice(&NAL_HEADER);
-        escape(&rpu, &mut nal);
-        nal
+        escape(rpu, nal);
     }
 
     /// The RPU as an AV1 metadata OBU (ITU-T T.35, with a size field): the
@@ -204,10 +225,17 @@ impl Frame {
     /// header, padded with one bits to a whole byte. What goes before the
     /// frame's first frame OBU.
     pub fn obu(&self) -> Vec<u8> {
-        let rpu = self.rpu();
+        let mut obu = Vec::new();
+        Self::write_obu(&self.rpu(), &mut Bits::default(), &mut obu);
+        obu
+    }
+
+    fn write_obu(rpu: &[u8], bits: &mut Bits, out: &mut Vec<u8>) {
         let payload = &rpu[1..];
-        let mut bits =
-            Bits::with_capacity_prefix(AV1_T35_HEADER.len() + payload.len() + 16, &AV1_T35_HEADER);
+        bits.clear();
+        bits.bytes_mut()
+            .reserve(AV1_T35_HEADER.len() + payload.len() + 16);
+        bits.put_bytes(&AV1_T35_HEADER);
         bits.put(2, 0); // emdf_version
         bits.put(3, 6); // key_id
         bits.put(5, 31); // emdf_payload_id: 31 and an extension
@@ -226,7 +254,7 @@ impl Frame {
         while !bits.byte_aligned() {
             bits.put(1, 1);
         }
-        av1_t35_obu(bits.as_bytes())
+        av1_t35_obu_into(bits.as_bytes(), out);
     }
 
     /// The RPU in its profile's carriage: [`Frame::nal`] for profile 8,
@@ -242,7 +270,7 @@ impl Frame {
         self.full_range && matches!(self.profile, Profile::P81 | Profile::P101)
     }
 
-    fn dm_data(&self, bits: &mut Bits) {
+    fn dm_header(&self, bits: &mut Bits) {
         let metadata = &self.metadata;
         bits.ue(0); // affected_dm_metadata_id
         bits.ue(0); // current_dm_metadata_id
@@ -283,6 +311,10 @@ impl Frame {
         // CM v2.9 extension blocks, in level order.
         bits.ue(3); // num_ext_blocks
         bits.align(); // dm_alignment_zero_bit
+    }
+
+    fn extensions(&self, bits: &mut Bits) {
+        let metadata = &self.metadata;
         let l1 = self.level1;
         extension_block(bits, 1, 5, |bits| {
             bits.put(12, l1.min_pq.into());
@@ -503,7 +535,10 @@ const CRC32_MPEG2_TABLE: [u32; 256] = {
 /// CRC-32/MPEG-2 (polynomial 0x04C11DB7, initial value all ones, unreflected,
 /// no final XOR), which RPUs carry over everything after their prefix byte.
 pub fn crc32_mpeg2(data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
+    extend_crc(u32::MAX, data)
+}
+
+fn extend_crc(mut crc: u32, data: &[u8]) -> u32 {
     for &byte in data {
         crc = (crc << 8) ^ CRC32_MPEG2_TABLE[((crc >> 24) ^ u32::from(byte)) as usize];
     }
@@ -520,6 +555,14 @@ pub struct Writer {
     metadata: Metadata,
     target_nits: u16,
     measured: Option<Level1>,
+    fallback: Level1,
+    last: Option<Frame>,
+    // The aligned header and its running CRC differ on refresh frames, but
+    // neither depends on the per-picture L1 values or the display target.
+    prefixes: [(Bits, u32); 2],
+    rpu: Bits,
+    emdf: Bits,
+    unit: Vec<u8>,
     /// The next frame starts a scene: the first one, and after a cut.
     refresh: bool,
 }
@@ -533,6 +576,12 @@ impl Writer {
             metadata: Metadata::default(),
             target_nits,
             measured: None,
+            fallback: Level1::from_static(&Metadata::default()),
+            last: None,
+            prefixes: Default::default(),
+            rpu: Bits::default(),
+            emdf: Bits::default(),
+            unit: Vec::new(),
             refresh: true,
         }
     }
@@ -563,7 +612,10 @@ impl Writer {
 
     /// The stream's static HDR10 metadata, for the source display and L6.
     pub fn set_metadata(&mut self, metadata: Metadata) {
-        self.metadata = metadata;
+        if self.metadata != metadata {
+            self.metadata = metadata;
+            self.fallback = Level1::from_static(&metadata);
+        }
     }
 
     /// One smoothed analysis sample ([`crate::hdr_dynamic::Writer::sample`]).
@@ -587,13 +639,45 @@ impl Writer {
         }
     }
 
+    /// Advance the scene-refresh flag once per frame. A repeated analysis sample
+    /// can use the exact bytes from the previous frame, including its carriage.
+    pub fn unit(&mut self, keyframe: bool) -> &[u8] {
+        let frame = self.frame(keyframe);
+        if self.last != Some(frame) {
+            if self.last.is_some_and(|previous| {
+                previous.profile != frame.profile
+                    || previous.full_range != frame.full_range
+                    || previous.metadata != frame.metadata
+            }) {
+                for (bits, _) in &mut self.prefixes {
+                    bits.clear();
+                }
+            }
+            let (prefix, crc) = &mut self.prefixes[usize::from(frame.scene_refresh)];
+            if prefix.as_bytes().is_empty() {
+                *crc = frame.write_prefix(prefix);
+            }
+            self.rpu.clear();
+            self.rpu.put_bytes(prefix.as_bytes());
+            frame.finish_rpu(&mut self.rpu, *crc);
+            match frame.profile {
+                Profile::P81 | Profile::P84 => {
+                    Frame::write_nal(self.rpu.as_bytes(), &mut self.unit)
+                }
+                Profile::P101 => {
+                    Frame::write_obu(self.rpu.as_bytes(), &mut self.emdf, &mut self.unit)
+                }
+            }
+            self.last = Some(frame);
+        }
+        &self.unit
+    }
+
     /// What the next frame's RPU says. A keyframe refreshes the scene too, so
     /// a client that starts there does not filter against what it never saw.
     pub fn frame(&mut self, keyframe: bool) -> Frame {
         let frame = Frame {
-            level1: self
-                .measured
-                .unwrap_or_else(|| Level1::from_static(&self.metadata)),
+            level1: self.measured.unwrap_or(self.fallback),
             target_nits: self.target_nits,
             metadata: self.metadata,
             scene_refresh: self.refresh || keyframe,

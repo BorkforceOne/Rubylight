@@ -11,6 +11,7 @@
 //! for a client that takes repeated packets. The formats and the 5 % audio budget follow
 //! Punktfunk (`punktfunk-core/src/audio/pcm.rs` and `audio/layout.rs`, Copyright (c) 2026
 //! unom - Enrico Bühler, used under MIT; <https://github.com/punktfunk/punktfunk>).
+//! Modified 2026-12-21 for RamazanKara/Rubylight to pack PCM directly into the output.
 use anyhow::{Result, bail};
 use rubylight_protocol::audio_ext::{self, CHUNK_BYTES, ChunkHeader};
 use std::time::{Duration, Instant};
@@ -233,11 +234,9 @@ pub fn pcm_s16le(samples: &[f32]) -> Vec<u8> {
 
 /// [`pcm_s16le`] writing into `out` (emptied first), reusing its buffer across packets.
 pub fn pcm_s16le_into(samples: &[f32], out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(samples.len() * 2);
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
-        out.extend_from_slice(&value.to_le_bytes());
+    out.resize(samples.len() * 2, 0);
+    for (dst, &sample) in out.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
+        *dst = (quantize_pcm(sample, f32::from(i16::MAX)) as i16).to_le_bytes();
     }
 }
 
@@ -247,12 +246,23 @@ const S24_FULL_SCALE: f32 = 8_388_607.0;
 /// Interleaved samples as 24-bit little-endian PCM (three bytes a sample), clamped to full
 /// scale, written into `out` (emptied first).
 pub fn pcm_s24le_into(samples: &[f32], out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(samples.len() * 3);
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * S24_FULL_SCALE).round() as i32;
-        out.extend_from_slice(&value.to_le_bytes()[..3]);
+    out.resize(samples.len() * 3, 0);
+    for (dst, &sample) in out.as_chunks_mut::<3>().0.iter_mut().zip(samples) {
+        let [a, b, c, _] = quantize_pcm(sample, S24_FULL_SCALE).to_le_bytes();
+        *dst = [a, b, c];
     }
+}
+
+/// All supported integer codes fit exactly in f32. Comparing the remainder
+/// rounds halfway cases away from zero without a per-sample roundf call or
+/// rounding up the float immediately below a half. NaN casts to zero and
+/// neither comparison matches, as in the original saturating float cast.
+#[inline]
+fn quantize_pcm(sample: f32, full_scale: f32) -> i32 {
+    let scaled = sample.clamp(-1.0, 1.0) * full_scale;
+    let whole = scaled as i32;
+    let fraction = scaled - whole as f32;
+    whole + i32::from(fraction >= 0.5) - i32::from(fraction <= -0.5)
 }
 
 /// Interleaved samples at `format`'s depth, written into `out` (emptied first).
@@ -620,6 +630,41 @@ mod tests {
         // 16-bit Hi-Res is legacy PCM's encoding.
         pcm_into(&[0.25, -0.5], PcmFormat::LEGACY, &mut bytes);
         assert_eq!(bytes, pcm_s16le(&[0.25, -0.5]));
+    }
+
+    #[test]
+    fn pcm_rounding_matches_scalar_at_half_steps_and_nonfinite_inputs() {
+        let mut samples = vec![0.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        let mut seed = 0x7d13_5bafu32;
+        let mut out = vec![0xff; 1_024];
+        for (width, full) in [(2, f32::from(i16::MAX)), (3, S24_FULL_SCALE)] {
+            for _ in 0..4_096 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let half = ((seed % full as u32) as f32 + 0.5) / full;
+                samples.extend([
+                    half.next_down(),
+                    half,
+                    half.next_up(),
+                    -half.next_down(),
+                    -half,
+                    -half.next_up(),
+                    f32::from_bits(seed),
+                ]);
+            }
+            if width == 2 {
+                pcm_s16le_into(&samples, &mut out);
+            } else {
+                pcm_s24le_into(&samples, &mut out);
+            }
+            assert_eq!(out.len(), samples.len() * width);
+            for (bytes, sample) in out.chunks_exact(width).zip(&samples) {
+                let code = (sample.clamp(-1.0, 1.0) * full).round() as i32;
+                assert_eq!(bytes, &code.to_le_bytes()[..width], "{sample:?}");
+            }
+            samples.truncate(5);
+        }
+        pcm_s24le_into(&[], &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

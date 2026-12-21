@@ -29,6 +29,42 @@ fn the_loss_switch_drops_only_video_and_about_the_share_asked_for() {
 }
 
 #[test]
+fn filtering_a_batch_preserves_the_per_packet_loss_sequence() {
+    for permille in [0, 173, 1000] {
+        let queue = || {
+            SendQueue::new(Pacing::Off, 30_000, PERIOD, false, Instant::now()).with_loss(permille)
+        };
+        let (mut reference, mut batched) = (queue(), queue());
+        for len in [0, 1, 64, 15, 128] {
+            let packets = || {
+                (0..len)
+                    .map(|i| {
+                        if i % 4 == 0 {
+                            control_packet()
+                        } else {
+                            rtp_packet(i + 30)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let mut expected = packets();
+            expected.retain(|p| !reference.lost_in_the_air(p));
+            let mut actual = packets();
+            assert_eq!(
+                batched.remove_simulated_losses(&mut actual),
+                len - expected.len()
+            );
+            assert!(
+                actual
+                    .iter()
+                    .map(|p| &p.data)
+                    .eq(expected.iter().map(|p| &p.data))
+            );
+        }
+    }
+}
+
+#[test]
 fn simulated_losses_are_counted_and_reported_only_with_the_switch_on() {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();

@@ -12,17 +12,12 @@ use crate::hdr::Metadata;
 use crate::hdr_dynamic::{self, Codec};
 
 const HEVC_PREFIX_SEI: u8 = 39;
-const HEVC_LAST_VCL: u8 = 31;
 /// ITU-T H.265 D.2.28 `mastering_display_colour_volume`.
 pub const HEVC_SEI_MASTERING_DISPLAY: usize = 137;
 /// ITU-T H.265 D.2.35 `content_light_level_info`.
 pub const HEVC_SEI_CONTENT_LIGHT_LEVEL: usize = 144;
 
-const OBU_FRAME_HEADER: u8 = 3;
-const OBU_TILE_GROUP: u8 = 4;
 const OBU_METADATA: u8 = 5;
-const OBU_FRAME: u8 = 6;
-const OBU_REDUNDANT_FRAME_HEADER: u8 = 7;
 /// AV1 6.7.3 `METADATA_TYPE_HDR_CLL`.
 pub const AV1_METADATA_HDR_CLL: u64 = 1;
 /// AV1 6.7.4 `METADATA_TYPE_HDR_MDCV`.
@@ -99,81 +94,38 @@ pub fn av1_content_light_level_obu(metadata: &Metadata) -> Vec<u8> {
 /// Returns whether an Annex B HEVC access unit already contains a prefix SEI message
 /// with `target_payload_type` before its first VCL NAL unit.
 pub fn hevc_has_prefix_sei(frame: &[u8], target_payload_type: usize) -> bool {
-    let mut from = 0;
-    let mut rbsp = Vec::new();
-    while let Some(code) = find_start_code(frame, from) {
-        let Some(&header) = frame.get(code + 3) else {
-            return false;
-        };
-        if header & 0x80 != 0 {
-            return false;
-        }
-        let nal_type = (header >> 1) & 0x3F;
-        if nal_type <= HEVC_LAST_VCL {
-            return false;
-        }
-        let body_start = code + 5; // start code (3) + 2-byte HEVC NAL header
-        let next = find_start_code(frame, body_start);
-        if nal_type == HEVC_PREFIX_SEI && body_start <= frame.len() {
-            let mut body_end = next.unwrap_or(frame.len());
-            // Strip leading zero bytes that belong to the next four-byte start code.
-            while body_end > body_start && frame[body_end - 1] == 0 {
-                body_end -= 1;
-            }
-            unescape(&frame[body_start..body_end], &mut rbsp);
-            if sei_rbsp_has_payload(&rbsp, target_payload_type) {
-                return true;
-            }
-        }
-        let Some(next) = next else {
-            return false;
-        };
-        from = next;
-    }
-    false
+    let mut found = false;
+    visit_types(Codec::Hevc, frame, |kind| {
+        found |= kind == target_payload_type as u64
+    });
+    found
 }
 
-/// Returns whether an AV1 OBU frame (size-delimited OBUs) already contains an
-/// `OBU_METADATA` with `target_type` before its first frame/header/tile OBU.
+/// Whether an AV1 frame contains this metadata type before its first picture unit.
 pub fn av1_has_metadata_obu(frame: &[u8], target_type: u64) -> bool {
-    let mut at = 0;
-    while let Some(&header) = frame.get(at) {
-        if header & 0x80 != 0 {
-            return false;
-        }
-        let obu_type = (header >> 3) & 0x0F;
-        if matches!(
-            obu_type,
-            OBU_FRAME_HEADER | OBU_TILE_GROUP | OBU_FRAME | OBU_REDUNDANT_FRAME_HEADER
-        ) {
-            return false;
-        }
-        if header & 0x02 == 0 {
-            return false;
-        }
-        let mut payload_start = at + 1 + usize::from(header & 0x04 != 0);
-        let Some(size) =
-            read_leb128(frame, &mut payload_start).and_then(|s| usize::try_from(s).ok())
-        else {
-            return false;
-        };
-        let Some(payload_end) = payload_start
-            .checked_add(size)
-            .filter(|&end| end <= frame.len())
-        else {
-            return false;
-        };
-        if obu_type == OBU_METADATA {
-            let mut cursor = payload_start;
-            if let Some(kind) = read_leb128(&frame[..payload_end], &mut cursor)
-                && kind == target_type
-            {
-                return true;
+    let mut found = false;
+    visit_types(Codec::Av1, frame, |kind| found |= kind == target_type);
+    found
+}
+
+fn visit_types(codec: Codec, frame: &[u8], mut visit: impl FnMut(u64)) -> Option<usize> {
+    let mut rbsp = Vec::new();
+    hdr_dynamic::visit_prefix(codec, frame, |body| match codec {
+        Codec::Av1 => {
+            if let Some(kind) = hdr_dynamic::read_leb128(body, &mut 0) {
+                visit(kind);
             }
         }
-        at = payload_end;
-    }
-    false
+        Codec::Hevc => {
+            // Exclude the zero_byte from a following four-byte Annex B start code.
+            let mut end = body.len();
+            while end > 0 && body[end - 1] == 0 {
+                end -= 1;
+            }
+            unescape(&body[..end], &mut rbsp);
+            visit_sei_types(&rbsp, &mut visit);
+        }
+    })
 }
 
 /// Ensures an HDR10 PQ keyframe carries in-band static mastering display metadata
@@ -184,46 +136,45 @@ pub fn av1_has_metadata_obu(frame: &[u8], target_type: u64) -> bool {
 /// metadata, when `metadata.maximum_nits == 0` and light levels are zero, or when
 /// the bitstream has no valid insertion point.
 pub fn ensure_static_hdr_metadata(codec: Codec, frame: &mut Vec<u8>, metadata: &Metadata) -> usize {
-    let has_light = metadata.max_cll > 0 || metadata.max_fall > 0;
-    let units = match codec {
-        Codec::Hevc => {
-            let need_mastering = metadata.maximum_nits > 0
-                && !hevc_has_prefix_sei(frame, HEVC_SEI_MASTERING_DISPLAY);
-            let need_light = has_light && !hevc_has_prefix_sei(frame, HEVC_SEI_CONTENT_LIGHT_LEVEL);
-            if !need_mastering && !need_light {
-                return 0;
-            }
-            let mut out = Vec::with_capacity(48);
-            if need_mastering {
-                out.extend_from_slice(&hevc_mastering_display_sei(metadata));
-            }
-            if need_light {
-                out.extend_from_slice(&hevc_content_light_level_sei(metadata));
-            }
-            out
-        }
-        Codec::Av1 => {
-            let need_mastering =
-                metadata.maximum_nits > 0 && !av1_has_metadata_obu(frame, AV1_METADATA_HDR_MDCV);
-            let need_light = has_light && !av1_has_metadata_obu(frame, AV1_METADATA_HDR_CLL);
-            if !need_mastering && !need_light {
-                return 0;
-            }
-            let mut out = Vec::with_capacity(40);
-            if need_mastering {
-                out.extend_from_slice(&av1_mastering_display_obu(metadata));
-            }
-            if need_light {
-                out.extend_from_slice(&av1_content_light_level_obu(metadata));
-            }
-            out
-        }
-    };
-    if hdr_dynamic::splice(codec, frame, &units) {
-        units.len()
-    } else {
-        0
+    let mut mastering = metadata.maximum_nits > 0;
+    let mut light = metadata.max_cll > 0 || metadata.max_fall > 0;
+    if !mastering && !light {
+        return 0;
     }
+    let (mastering_type, light_type) = match codec {
+        Codec::Hevc => (
+            HEVC_SEI_MASTERING_DISPLAY as u64,
+            HEVC_SEI_CONTENT_LIGHT_LEVEL as u64,
+        ),
+        Codec::Av1 => (AV1_METADATA_HDR_MDCV, AV1_METADATA_HDR_CLL),
+    };
+    let Some(at) = visit_types(codec, frame, |kind| {
+        mastering &= kind != mastering_type;
+        light &= kind != light_type;
+    }) else {
+        return 0;
+    };
+    if !mastering && !light {
+        return 0;
+    }
+    let mut units = Vec::with_capacity(64);
+    if mastering {
+        let bytes = match codec {
+            Codec::Hevc => hevc_mastering_display_sei(metadata),
+            Codec::Av1 => av1_mastering_display_obu(metadata),
+        };
+        units.extend_from_slice(&bytes);
+    }
+    if light {
+        let bytes = match codec {
+            Codec::Hevc => hevc_content_light_level_sei(metadata),
+            Codec::Av1 => av1_content_light_level_obu(metadata),
+        };
+        units.extend_from_slice(&bytes);
+    }
+    let added = units.len();
+    frame.splice(at..at, units);
+    added
 }
 
 fn hevc_prefix_sei(payload_type: usize, payload: &[u8]) -> Vec<u8> {
@@ -246,7 +197,7 @@ fn av1_metadata_obu(payload: &[u8]) -> Vec<u8> {
     obu
 }
 
-fn sei_rbsp_has_payload(rbsp: &[u8], target_payload_type: usize) -> bool {
+fn visit_sei_types(rbsp: &[u8], visit: &mut impl FnMut(u64)) {
     let mut pos = 0;
     while pos < rbsp.len() {
         // rbsp_trailing_bits at end of SEI NAL (0x80 followed only by zero bytes).
@@ -265,12 +216,9 @@ fn sei_rbsp_has_payload(rbsp: &[u8], target_payload_type: usize) -> bool {
         if next > rbsp.len() {
             break;
         }
-        if payload_type == target_payload_type {
-            return true;
-        }
+        visit(payload_type as u64);
         pos = next;
     }
-    false
 }
 
 fn unescape(escaped: &[u8], out: &mut Vec<u8>) {
@@ -289,13 +237,6 @@ fn unescape(escaped: &[u8], out: &mut Vec<u8>) {
             0
         };
     }
-}
-
-fn find_start_code(data: &[u8], from: usize) -> Option<usize> {
-    data.get(from..)?
-        .windows(3)
-        .position(|window| window == [0, 0, 1])
-        .map(|at| from + at)
 }
 
 fn push_ff_coded(mut value: usize, out: &mut Vec<u8>) {
@@ -328,19 +269,6 @@ fn push_leb128(mut value: usize, out: &mut Vec<u8>) {
         }
         out.push(byte | 0x80);
     }
-}
-
-fn read_leb128(data: &[u8], at: &mut usize) -> Option<u64> {
-    let mut value = 0u64;
-    for index in 0..8 {
-        let byte = *data.get(*at)?;
-        *at += 1;
-        value |= u64::from(byte & 0x7F) << (index * 7);
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

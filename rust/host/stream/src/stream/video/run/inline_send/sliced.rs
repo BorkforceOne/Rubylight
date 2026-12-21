@@ -357,12 +357,12 @@ impl InlineSender {
             ..
         } = st;
         let (bps, wire_frame) = (*bps, *wire_frame);
-        let pushed = streamed.push(
+        let pushed = streamed.push_slab(
             &mut self.packetizer,
             unit,
             last,
             &mut self.packets,
-            |shards, block| {
+            |slab, block| {
                 if s.stopping() || h.stop.load(Ordering::Acquire) {
                     stopped = true;
                     anyhow::bail!("video stream stopped");
@@ -386,8 +386,9 @@ impl InlineSender {
                         .video_frame
                         .store(u64::from(wire_frame) + 1, Ordering::Release);
                 }
-                let mut remaining = &shards[..];
-                let budget = remaining.first().map_or(0, |first| {
+                let stride = slab.stride();
+                let mut offset = 0;
+                let budget = {
                     let max_batch = butterpollo_media_policy::network_pacing::recv_buf_batch_cap(
                         s.config.client_recv_buf_kib,
                         self.batch_kb * 1024,
@@ -395,13 +396,13 @@ impl InlineSender {
                     butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
                         wire_frame,
                         bps,
-                        first.len(),
+                        stride,
                         crate::video_send::peer_is_ipv6(peer.ip()),
                         max_batch,
                         stream_period,
                     )
-                });
-                while !remaining.is_empty() {
+                };
+                while offset < slab.len() {
                     if s.stopping() || h.stop.load(Ordering::Acquire) {
                         stopped = true;
                         anyhow::bail!("video stream stopped");
@@ -428,42 +429,19 @@ impl InlineSender {
                             }
                         }
                     }
-                    let count = butterpollo_win_io::net::Batch::count(remaining, budget);
+                    let count = butterpollo_win_io::net::Batch::slab_count(slab.len() - offset, stride, budget);
+                    let chunk = slab.range_bytes(offset, count);
                     let send_started = Instant::now();
                     let batch_before = self.batch.drops();
-                    let result = match self
-                        .send_outage
-                        .filter(|outage| outage.active(self.start, Instant::now()))
-                    {
-                        Some(outage) if outage.in_air() => Ok((
-                            remaining[..count].iter().map(Vec::len).sum(),
-                            count,
-                            crate::video_send::recovery::full_mask(count),
-                        )),
-                        Some(_) => {
-                            self.batch.refuse(count);
-                            Ok((0, 0, 0))
-                        }
-                        None => match self.send_drop.as_mut() {
-                            Some(drop) => crate::video_send::recovery::send_lossy_masked(
-                                &mut self.batch,
-                                socket,
-                                &remaining[..count],
-                                peer,
-                                drop,
-                            ),
-                            None => self
-                                .batch
-                                .send(socket, &remaining[..count], peer)
-                                .map(|bytes| {
-                                    (
-                                        bytes,
-                                        self.batch.sent_packets().min(count),
-                                        self.batch.last_sent_mask(),
-                                    )
-                                }),
-                        },
-                    };
+                    let result = crate::video_send::recovery::send_slab_masked(
+                        &mut self.batch,
+                        socket,
+                        chunk,
+                        stride,
+                        peer,
+                        self.send_outage.filter(|outage| outage.active(self.start, Instant::now())),
+                        self.send_drop.as_mut(),
+                    );
                     let (bytes, sent_count, sent_mask) = match result {
                         Ok(triple) => triple,
                         Err(error) => {
@@ -475,7 +453,7 @@ impl InlineSender {
                     super::record_inline_sent(
                         s,
                         &mut self.network_pacer,
-                        &remaining[..count],
+                        (chunk, stride),
                         (bytes, sent_count, sent_mask),
                         peer,
                         bps,
@@ -483,7 +461,7 @@ impl InlineSender {
                         now,
                     );
                     sent.first_sent.get_or_insert(now);
-                    remaining = &remaining[count..];
+                    offset += count;
                     sent.packets += count;
                     sent.bytes += bytes;
                     s.stats
@@ -509,14 +487,14 @@ impl InlineSender {
                             batch_drops,
                         );
                         sent.abandoned = true;
-                        abandoned_in_block = remaining.len();
+                        abandoned_in_block = slab.len() - offset;
                         anyhow::bail!("streamed video block unrecoverable");
                     }
                 }
                 Ok(())
             },
         );
-        butterpollo_media_policy::packet::trim_recycled_block(&mut self.packets);
+        self.packets.trim_for_pool();
         if stopped {
             return Ok(true);
         }
@@ -669,10 +647,9 @@ mod tests {
         let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
         let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
         let mut sender = test_inline_sender(&session, None);
-        // Oversized capacity above RECYCLED_BLOCK_MAX_PACKETS must be trimmed after unit send.
-        sender.packets =
-            vec![vec![0u8; 32]; butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS + 64];
-        let before_capacity = sender.packets.capacity();
+        let limit = butterpollo_media_policy::packet::RECYCLED_SLAB_MAX_BYTES;
+        sender.packets.prepare(limit / 1024 + 64, 1024);
+        assert!(sender.packets.capacity_bytes() > limit);
         seed_streaming(&mut sender, 2, 100 * 1008);
         assert!(
             !sender
@@ -688,13 +665,7 @@ mod tests {
                 )
                 .unwrap()
         );
-        assert!(
-            sender.packets.len() <= butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS
-                && sender.packets.capacity() < before_capacity,
-            "expected trimmed packet capacity below {before_capacity}, got len={} capacity={}",
-            sender.packets.len(),
-            sender.packets.capacity()
-        );
+        assert!(sender.packets.capacity_bytes() <= limit);
 
         // Roaming updates `routed` and resets cached `link` before re-resolving for the new peer.
         let p1 = receiver.local_addr().unwrap();

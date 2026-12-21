@@ -825,7 +825,7 @@ fn dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly() -> Re
     reset();
     state(|d| {
         d.asynchronous = true;
-        d.lock_busy = 1;
+        d.lock_busy = 3;
     });
     let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
     assert!(encoder.start_output_thread()?);
@@ -839,6 +839,11 @@ fn dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly() -> Re
     assert!(encoder.async_output_event().is_some());
     encoder.drain()?;
     let frames = encoder.poll()?;
+    // Three transient busy locks before success, then the second picture.
+    state(|driver| {
+        assert_eq!(driver.lock_busy, 0);
+        assert_eq!(driver.lock_do_not_wait, [1; 5]);
+    });
     assert_eq!(frames.len(), 2);
     assert!(frames[0].idr);
     assert!(!frames[1].idr);

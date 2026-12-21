@@ -510,45 +510,49 @@ pub(super) fn encode_frame(
             *metadata_due = now + Duration::from_secs(1);
         }
     }
-    let cap_key = FrameCapKey {
-        session_ptr: Arc::as_ptr(s) as usize,
-        peer,
-        period,
-        bitrate,
-        fec_percent: s.fec_percent(),
-        fec_ceiling: s.fec_ceiling(),
-        packet_size: recovery_packetizer.packet_size,
-        statistical_fec: s.statistical_fec(),
-        fec_gf16: s.config.fec_gf16,
-        capture_timing: s.config.capture_timing,
-        client_wireless: s.client_wireless(),
-        remote_unknown_link: s.remote_unknown_link(),
-        manual_pacing_kbps: inline_sender.pacing_config.manual_pacing_kbps,
-        client_recv_buf_kib: s.config.client_recv_buf_kib,
-        adaptive_pacing_bps: s.adaptive_pacing_bps(u64::MAX),
-    };
-    let reuse_frame_cap = fast_repeat
-        && FRAME_CAP_CACHE.with(|cache| {
-            cache.get().is_some_and(|(cached_key, checked_at)| {
-                cached_key == cap_key
-                    && now.saturating_duration_since(checked_at) < FRAME_CAP_REFRESH
-            })
-        });
-    if !reuse_frame_cap {
-        apply_frame_cap(
-            s,
-            inline_sender.pacing_config,
-            active,
+    // PyroWave owns its frame budget. Skip both the recovery cap and its
+    // cache key, including the per-frame reads of FEC and link state.
+    if s.config.codec != 3 {
+        let cap_key = FrameCapKey {
+            session_ptr: Arc::as_ptr(s) as usize,
             peer,
             period,
             bitrate,
-            &inline_sender.link_watch,
-            recovery_packetizer,
-            fec_whole,
-            fec_whole_due,
-            &mut frame_checks,
-        );
-        FRAME_CAP_CACHE.with(|cache| cache.set(Some((cap_key, now))));
+            fec_percent: s.fec_percent(),
+            fec_ceiling: s.fec_ceiling(),
+            packet_size: recovery_packetizer.packet_size,
+            statistical_fec: s.statistical_fec(),
+            fec_gf16: s.config.fec_gf16,
+            capture_timing: s.config.capture_timing,
+            client_wireless: s.client_wireless(),
+            remote_unknown_link: s.remote_unknown_link(),
+            manual_pacing_kbps: inline_sender.pacing_config.manual_pacing_kbps,
+            client_recv_buf_kib: s.config.client_recv_buf_kib,
+            adaptive_pacing_bps: s.adaptive_pacing_bps(u64::MAX),
+        };
+        let reuse_frame_cap = fast_repeat
+            && FRAME_CAP_CACHE.with(|cache| {
+                cache.get().is_some_and(|(cached_key, checked_at)| {
+                    cached_key == cap_key
+                        && now.saturating_duration_since(checked_at) < FRAME_CAP_REFRESH
+                })
+            });
+        if !reuse_frame_cap {
+            apply_frame_cap(
+                s,
+                inline_sender.pacing_config,
+                active,
+                peer,
+                period,
+                bitrate,
+                &inline_sender.link_watch,
+                recovery_packetizer,
+                fec_whole,
+                fec_whole_due,
+                &mut frame_checks,
+            );
+            FRAME_CAP_CACHE.with(|cache| cache.set(Some((cap_key, now))));
+        }
     }
     // A map that failed on a frame turned focus off in
     // the encoder; keep it off for the stream, loudly.

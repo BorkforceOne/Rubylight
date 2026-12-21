@@ -205,6 +205,8 @@ Nightjar's Android PyroWave renderer is adapted from [joemossjr16/artemis-androi
 
 ## Nightjar's Vulkan renderer from Moonlight-X
 
+On 2026-12-21, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) updated the frame pacer and HDR metadata queue. The [modification notice](../NOTICE) also covers the changes to the other ports in this profiling pass.
+
 Nightjar's Vulkan renderer for MediaCodec streams is adapted from [MoreOrLessSoftware/moonlight-android](https://github.com/MoreOrLessSoftware/moonlight-android) at commit `3e6665e7d192ac5e7f639f8f8172cda04701924e` (GPL-3.0): the renderer files in `client/app/src/main/jni/vulkan` (including `frame_pacer` and `present_scheduler`) and `VulkanRendererBridge.java` (`client/app/src/main/java/com/limelight/binding/video/VulkanRendererBridge.java`), as `client/app/src/main/jni/vulkan/SOURCE` records. The shipped notice is in `client/app/src/main/assets/pyrowave_notices.txt`.
 
 ## Rubylight virtual display driver
@@ -239,13 +241,13 @@ Rubylight 7.4's parity work ([design](../docs/designs/30-r71-parity.md)) ports o
 
 | Area | Punktfunk source | Rubylight |
 | --- | --- | --- |
-| GF(2^16) video FEC | `crates/core/punktfunk-core/src/fec/gf16.rs`, `fec/mod.rs` | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/client/src/fec_gf16.rs`, `rust/core/media-policy/src/fec_gf16.rs` |
+| GF(2^16) video FEC | `crates/core/punktfunk-core/src/fec/gf16.rs`, `fec/mod.rs` | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/client/src/fec_gf16.rs`, `client/protocol/wire/src/fec.rs` (shared coder adapted 2026-12-21), `rust/core/media-policy/src/fec_gf16.rs` |
 | Lossless 16/24-bit PCM, loss-gated audio redundancy | `crates/core/punktfunk-core/src/audio/pcm.rs`, `audio/recovery.rs` | `client/protocol/core/src/audio_ext.rs`, `rust/core/media-policy/src/audio_passthrough.rs` |
 | Certificate-bound SPAKE2 PIN pairing, ChaCha20-Poly1305 session cipher | `crates/core/punktfunk-core/src/quic/pake.rs`, `quic/pairing.rs`, `crypto.rs` | `rust/core/crypto/src/spake2.rs`, `rust/core/crypto/src/aead_media.rs`, `client/protocol/wire/src/spake2.rs`, `client/protocol/wire/src/aead_media.rs` |
 | Deterministic bitrate and pacing simulator | `crates/core/punktfunk-core/src/abr/sim/` | `rust/core/media-policy/src/abr_sim/` |
 | Post-loss recovery gate, client-acknowledged long-term references | `crates/core/punktfunk-core/src/reanchor.rs`, `crates/client/punktfunk-ffi/src/reanchor.rs`, `crates/host/pf-encode-core` | `client/protocol/policy/src/reanchor_gate.rs`, `rust/core/media-policy/src/ltr.rs` |
 
-Dependencies these ports bring are recorded in `rust-dependencies.json` and `Cargo.lock`, not ported: `reed-solomon-simd` 3.1 (MIT, Anders Trier Olesen; a port of Christopher A. Taylor's Leopard-RS, BSD-3-Clause) for GF(2^16) in `butterpollo-media-policy` and `nightjar-core`, `spake2` (MIT OR Apache-2.0) and `chacha20poly1305` (Apache-2.0 OR MIT). Punktfunk's vendored `fec-rs` (BSD-2-Clause, Hans Gaiser) is not used; Rubylight keeps its own GF(2^8) Reed-Solomon. The MIT notice under which Rubylight uses Punktfunk:
+Dependencies these ports bring are recorded in `rust-dependencies.json` and `Cargo.lock`, not ported: `reed-solomon-simd` 3.1 (MIT, Anders Trier Olesen; a port of Christopher A. Taylor's Leopard-RS, BSD-3-Clause) for GF(2^16) in `rubylight-wire` (the `video-fec` feature used by `butterpollo-media-policy` and `nightjar-core`), `spake2` (MIT OR Apache-2.0) and `chacha20poly1305` (Apache-2.0 OR MIT). Punktfunk's vendored `fec-rs` (BSD-2-Clause, Hans Gaiser) is not used; Rubylight keeps its own GF(2^8) Reed-Solomon. The MIT notice under which Rubylight uses Punktfunk:
 
 MIT License
 

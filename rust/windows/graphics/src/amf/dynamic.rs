@@ -17,6 +17,7 @@ use crate::encoder::Unit;
 use butterpollo_media_policy::WarningSink as Warnings;
 use butterpollo_media_policy::dovi;
 use butterpollo_media_policy::hdr_dynamic::{self, Codec, Writer};
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 /// What an HDR stream's frames carry beside the picture.
@@ -301,18 +302,37 @@ pub(crate) fn sample(
 pub(crate) fn output_cow(
     dynamic: Option<&mut Dynamic>,
     unit: Unit,
-    bytes: std::borrow::Cow<'_, [u8]>,
+    bytes: Cow<'_, [u8]>,
     cap: Option<u64>,
     keyframe: bool,
 ) -> (Vec<u8>, Option<u64>) {
-    match (dynamic, bytes) {
-        (None, std::borrow::Cow::Borrowed(slice)) => (crate::frame_pool::copy(slice), cap),
-        (None, std::borrow::Cow::Owned(owned)) => (owned, cap),
-        (Some(dynamic), std::borrow::Cow::Owned(owned)) => {
-            output(Some(dynamic), unit, owned, cap, keyframe)
-        }
-        (Some(dynamic), std::borrow::Cow::Borrowed(slice)) => {
-            dynamic.output_borrowed(unit, slice, cap, keyframe)
+    let Some(dynamic) = dynamic else {
+        return (assemble(bytes, 0, &[], &[]), cap);
+    };
+    let first = matches!(
+        unit,
+        Unit::Whole | Unit::Slice { index: 0 } | Unit::Last { index: 0 }
+    );
+    let last = matches!(unit, Unit::Whole | Unit::Last { .. });
+    if first {
+        dynamic.next_rpu(!bytes.is_empty(), keyframe);
+    }
+    let bytes = dynamic.compose(bytes, first, last);
+    (bytes, dynamic.cap(cap))
+}
+
+/// Borrowed encoder output is copied once. Preserve owned buffers (including the
+/// output thread's reserved headroom) and open the prefix gap without zero-filling it.
+fn assemble(bytes: Cow<'_, [u8]>, at: usize, prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
+    match bytes {
+        Cow::Borrowed(slice) => crate::frame_pool::copy_spliced(slice, at, prefix, suffix),
+        Cow::Owned(mut out) => {
+            if !prefix.is_empty() {
+                out.reserve(prefix.len() + suffix.len());
+                out.splice(at..at, prefix.iter().copied());
+            }
+            out.extend_from_slice(suffix);
+            out
         }
     }
 }
@@ -320,7 +340,7 @@ pub(crate) fn output_cow(
 /// An output `unit` as the sender gets it, from the bytes AMF wrote and
 /// its frame `cap`: HDR10+ and HDR Vivid go before a frame's first slice or
 /// tile, the Dolby Vision RPU after its last (a whole frame gets both) or,
-/// on AV1, before its first tile after HDR10+, and every unit of that frame
+/// on AV1, in place of HDR10+ before its first tile, and every unit of that frame
 /// gets a cap that counts what the frame gained. A `keyframe` refreshes the
 /// RPU's scene. The unit's own buffer is spliced; without dynamic metadata,
 /// a middle unit, or nothing added, it comes back as it went in.
@@ -331,22 +351,7 @@ pub(crate) fn output(
     cap: Option<u64>,
     keyframe: bool,
 ) -> (Vec<u8>, Option<u64>) {
-    let Some(dynamic) = dynamic else {
-        return (bytes, cap);
-    };
-    let first = matches!(
-        unit,
-        Unit::Whole | Unit::Slice { index: 0 } | Unit::Last { index: 0 }
-    );
-    let mut out = bytes;
-    if first {
-        dynamic.next_rpu(!out.is_empty(), keyframe);
-        out = dynamic.first_unit(out);
-    }
-    if matches!(unit, Unit::Whole | Unit::Last { .. }) {
-        out = dynamic.last_unit(out);
-    }
-    (out, dynamic.cap(cap))
+    output_cow(dynamic, unit, Cow::Owned(bytes), cap, keyframe)
 }
 
 /// One encoder's dynamic metadata.
@@ -457,88 +462,6 @@ impl Dynamic {
         let rpu = if self.dovi.is_some() { 512 } else { 0 };
         t35 + rpu
     }
-    /// Single-pass copy + splice for borrowed encoder bytes: writes the head,
-    /// HDR10+/Vivid (and AV1 RPU), body, and HEVC RPU suffix linearly into one
-    /// pooled buffer with no reallocation and no `copy_within`.
-    fn output_borrowed(
-        &mut self,
-        unit: Unit,
-        slice: &[u8],
-        cap: Option<u64>,
-        keyframe: bool,
-    ) -> (Vec<u8>, Option<u64>) {
-        let first = matches!(
-            unit,
-            Unit::Whole | Unit::Slice { index: 0 } | Unit::Last { index: 0 }
-        );
-        let last = matches!(unit, Unit::Whole | Unit::Last { .. });
-        if !first {
-            let out = if last && !self.rpu.is_empty() {
-                let suffix = std::mem::take(&mut self.rpu);
-                crate::frame_pool::copy_spliced(slice, slice.len(), &[], &suffix)
-            } else {
-                crate::frame_pool::copy(slice)
-            };
-            return (out, self.cap(cap));
-        }
-        self.next_rpu(!slice.is_empty(), keyframe);
-        let started = Instant::now();
-        self.added = 0;
-        if slice.is_empty() {
-            return (Vec::new(), self.cap(cap));
-        }
-        self.report.frames += 1;
-        let codec = self.writer.codec();
-        let t35 = if self.emit_t35() {
-            self.writer.units()
-        } else {
-            &[]
-        };
-        let (av1_rpu, suffix) = if codec == Codec::Av1 {
-            (std::mem::take(&mut self.rpu), Vec::new())
-        } else {
-            self.added = self.rpu.len() as u64;
-            let suffix = if last {
-                std::mem::take(&mut self.rpu)
-            } else {
-                Vec::new()
-            };
-            (Vec::new(), suffix)
-        };
-        let out = if t35.is_empty() && av1_rpu.is_empty() {
-            if suffix.is_empty() {
-                crate::frame_pool::copy(slice)
-            } else {
-                crate::frame_pool::copy_spliced(slice, slice.len(), &[], &suffix)
-            }
-        } else if let Some(at) = hdr_dynamic::insert_offset(codec, slice) {
-            // On AV1 Dolby Vision (`av1_rpu` non-empty), `emit_t35()` is always
-            // false so only the Dolby Vision RPU T.35 OBU (`0x003B`) is spliced.
-            let prefix = if av1_rpu.is_empty() { t35 } else { &av1_rpu };
-            let out = crate::frame_pool::copy_spliced(slice, at, prefix, &suffix);
-            self.added += prefix.len() as u64;
-            self.report.spliced += 1;
-            self.report.stand_in += u64::from(!t35.is_empty() && !self.writer.measured());
-            self.report.splice.add(started);
-            out
-        } else {
-            if self.report.no_insertion == 0 {
-                tracing::warn!(
-                    codec = ?codec,
-                    bytes = slice.len(),
-                    dolby_vision = !av1_rpu.is_empty(),
-                    "AMF output frame has no place for HDR dynamic metadata; sending it without. Report this with the host log"
-                );
-            }
-            self.report.no_insertion += 1;
-            if suffix.is_empty() {
-                crate::frame_pool::copy(slice)
-            } else {
-                crate::frame_pool::copy_spliced(slice, slice.len(), &[], &suffix)
-            }
-        };
-        (out, self.cap(cap))
-    }
     /// The conversion the last sample measured, for
     /// [`crate::compute::Converter::latest_hdr_stats`].
     pub(crate) fn sampled(&self) -> u64 {
@@ -639,64 +562,69 @@ impl Dynamic {
             }
         }
     }
-    /// The first unit of an output frame with the current HDR10+ and HDR
-    /// Vivid units in it, and on AV1 the frame's RPU OBU after them,
-    /// spliced into the unit's own buffer, or the unit as it came in:
-    /// without them, when it has no insertion point, or when AMF produced
-    /// nothing. Counts what the frame gains for its cap, an HEVC frame's
-    /// RPU ([`Dynamic::next_rpu`]) included.
-    pub(crate) fn first_unit(&mut self, bytes: Vec<u8>) -> Vec<u8> {
-        let started = Instant::now();
-        self.added = 0;
-        if bytes.is_empty() {
-            return bytes;
-        }
-        self.report.frames += 1;
+    /// Compute one insertion plan for both forms of encoder output. AV1 consumes
+    /// its RPU on the first unit even on a failed splice. HEVC holds its suffix
+    /// across all slices and counts it in the cap from the first slice on.
+    fn compose(&mut self, bytes: Cow<'_, [u8]>, first: bool, last: bool) -> Vec<u8> {
         let codec = self.writer.codec();
-        let t35 = if self.emit_t35() {
-            self.writer.units()
+        let av1 = codec == Codec::Av1;
+        let mut at = 0;
+        let mut prefix = &[][..];
+        let mut timed = None;
+        if first {
+            self.added = if av1 { 0 } else { self.rpu.len() as u64 };
+            if !bytes.is_empty() {
+                self.report.frames += 1;
+                let started = Instant::now();
+                let dolby = av1 && !self.rpu.is_empty();
+                if dolby {
+                    prefix = &self.rpu;
+                } else if self.emit_t35() {
+                    prefix = self.writer.units();
+                }
+                if !prefix.is_empty() {
+                    if let Some(offset) = hdr_dynamic::insert_offset(codec, &bytes) {
+                        at = offset;
+                        self.added += prefix.len() as u64;
+                        self.report.spliced += 1;
+                        self.report.stand_in += u64::from(!dolby && !self.writer.measured());
+                        timed = Some(started);
+                    } else {
+                        if self.report.no_insertion == 0 {
+                            tracing::warn!(
+                                codec = ?codec,
+                                bytes = bytes.len(),
+                                dolby_vision = dolby,
+                                "AMF output frame has no place for HDR dynamic metadata; sending it without. Report this with the host log"
+                            );
+                        }
+                        self.report.no_insertion += 1;
+                        prefix = &[];
+                    }
+                }
+            }
+        }
+        let suffix = if last && !av1 {
+            self.rpu.as_slice()
         } else {
             &[]
         };
-        // AV1 carries the RPU in a metadata OBU before the frame (replacing
-        // HDR10+ T.35); HEVC's NAL unit ends the access unit (`last_unit`).
-        let rpu = if codec == Codec::Av1 {
-            std::mem::take(&mut self.rpu)
-        } else {
-            self.added = self.rpu.len() as u64;
-            Vec::new()
-        };
-        let prefix = if rpu.is_empty() { t35 } else { &rpu };
-        if prefix.is_empty() {
-            return bytes;
+        let out = assemble(bytes, at, prefix, suffix);
+        if last || (first && av1) {
+            self.rpu.clear();
         }
-        let Some(at) = hdr_dynamic::insert_offset(codec, &bytes) else {
-            if self.report.no_insertion == 0 {
-                tracing::warn!(
-                    codec = ?codec,
-                    bytes = bytes.len(),
-                    dolby_vision = !rpu.is_empty(),
-                    "AMF output frame has no place for HDR dynamic metadata; sending it without. Report this with the host log"
-                );
-            }
-            self.report.no_insertion += 1;
-            return bytes;
-        };
-        // The metadata is written into the unit's own buffer, shifted apart
-        // at `at`, so a spliced frame is copied once: into the buffer it
-        // arrives in.
-        let len = bytes.len();
-        let mut spliced = bytes;
-        spliced.resize(len + prefix.len(), 0);
-        spliced.copy_within(at..len, at + prefix.len());
-        spliced[at..at + prefix.len()].copy_from_slice(prefix);
-        self.added += prefix.len() as u64;
-        self.report.spliced += 1;
-        self.report.stand_in += u64::from(!t35.is_empty() && !self.writer.measured());
-        self.report.splice.add(started);
-        spliced
+        if let Some(started) = timed {
+            self.report.splice.add(started);
+        }
+        out
     }
-    /// The RPU of a frame that starts, for [`Dynamic::first_unit`] to place
+
+    #[cfg(test)]
+    fn first_unit(&mut self, bytes: Vec<u8>) -> Vec<u8> {
+        self.compose(Cow::Owned(bytes), true, false)
+    }
+
+    /// The RPU of a frame that starts, for [`Dynamic::compose`] to place
     /// and count: none for a frame AMF produced nothing for, or without Dolby
     /// Vision.
     fn next_rpu(&mut self, frame: bool, keyframe: bool) {
@@ -706,19 +634,10 @@ impl Dynamic {
         };
         let started = Instant::now();
         let measured = rpus.measured();
-        self.rpu = rpus.frame(keyframe).unit();
+        self.rpu.extend_from_slice(rpus.unit(keyframe));
         self.report.rpus += 1;
         self.report.unmeasured_rpus += u64::from(!measured);
         self.report.rpu.add(started);
-    }
-    /// A frame's last unit with the frame's RPU after it, the last NAL unit
-    /// of the access unit, appended onto the unit's own buffer.
-    fn last_unit(&mut self, mut out: Vec<u8>) -> Vec<u8> {
-        if self.rpu.is_empty() {
-            return out;
-        }
-        out.append(&mut self.rpu);
-        out
     }
     /// A frame cap that counts the units the current frame gained. Zero (the
     /// driver's unrestricted default) and unknown stay as they are.

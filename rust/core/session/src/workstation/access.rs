@@ -462,23 +462,28 @@ impl Journal {
         Ok(())
     }
 
-    fn load(path: &Path) -> Result<Self, AccessError> {
-        let mut file = match File::open(path) {
+    fn read(path: &Path, bytes: &mut Vec<u8>) -> Result<(), AccessError> {
+        bytes.clear();
+        let file = match File::open(path) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::empty());
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(_) => return Err(AccessError::Unavailable),
         };
-        let mut bytes = Vec::new();
-        file.by_ref()
-            .take(MAX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
+        file.take(MAX_BYTES as u64 + 1)
+            .read_to_end(bytes)
             .map_err(|_| AccessError::Unavailable)?;
-        if bytes.len() > MAX_BYTES {
+        // An absent file means a new profile. An existing empty file is corrupt.
+        if bytes.is_empty() || bytes.len() > MAX_BYTES {
             return Err(AccessError::Unavailable);
         }
-        let journal: Self = serde_json::from_slice(&bytes).map_err(|_| AccessError::Unavailable)?;
+        Ok(())
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, AccessError> {
+        if bytes.is_empty() {
+            return Ok(Self::empty());
+        }
+        let journal: Self = serde_json::from_slice(bytes).map_err(|_| AccessError::Unavailable)?;
         journal.validate()?;
         Ok(journal)
     }
@@ -521,8 +526,35 @@ impl Journal {
     }
 }
 
-/// The writer drops the previous lifetime before committing an access
-/// change. No worker needs disk I/O or the profile mutex on a packet path.
+/// Keep the previous parse only for the lifetime of a single operation
+/// (one video picture). Reread under the profile lock on every use, including
+/// replacement, deletion and unreadable files with an unchanged revision.
+struct JournalReader {
+    validated: Vec<u8>,
+    scratch: Vec<u8>,
+    journal: Journal,
+}
+
+impl JournalReader {
+    fn new() -> Self {
+        Self {
+            validated: Vec::new(),
+            scratch: Vec::new(),
+            journal: Journal::empty(),
+        }
+    }
+
+    fn read(&mut self, path: &Path) -> Result<&Journal, AccessError> {
+        Journal::read(path, &mut self.scratch)?;
+        if self.scratch != self.validated {
+            self.journal = Journal::parse(&self.scratch)?;
+            std::mem::swap(&mut self.scratch, &mut self.validated);
+        }
+        Ok(&self.journal)
+    }
+}
+
+/// The writer drops the previous lifetime before committing an access change.
 #[derive(Debug, Default)]
 struct LiveGrants {
     grants: BTreeMap<String, (uuid::Uuid, Grant, Arc<()>)>,
@@ -530,8 +562,20 @@ struct LiveGrants {
 
 impl LiveGrants {
     fn load(&mut self, path: &Path) -> Result<Journal, AccessError> {
-        let journal = Journal::load(path).inspect_err(|_| self.grants.clear())?;
-        self.retain(&journal);
+        let mut reader = JournalReader::new();
+        self.refresh(path, &mut reader)?;
+        Ok(reader.journal)
+    }
+
+    fn refresh<'r>(
+        &mut self,
+        path: &Path,
+        reader: &'r mut JournalReader,
+    ) -> Result<&'r Journal, AccessError> {
+        let journal = reader.read(path).inspect_err(|_| self.grants.clear())?;
+        // Another operation may have bound a different grant since our last
+        // read, even when this picture sees identical file contents.
+        self.retain(journal);
         Ok(journal)
     }
 
@@ -625,7 +669,13 @@ impl AccessStore {
         client: &Client,
         path: super::AccessPath,
     ) -> Option<ControllerAccess> {
-        self.resolve_evidence(clients, client, path, super::Role::Control)
+        self.resolve_evidence(
+            clients,
+            client,
+            path,
+            super::Role::Control,
+            &mut JournalReader::new(),
+        )
     }
 
     /// Recheck TLS identity, pairing and Work view grants on every boundary.
@@ -637,8 +687,68 @@ impl AccessStore {
         client: &Client,
         path: super::AccessPath,
     ) -> Option<ViewerAccess> {
-        self.resolve_evidence(clients, client, path, super::Role::Viewer)
-            .map(ViewerAccess)
+        self.resolve_evidence(
+            clients,
+            client,
+            path,
+            super::Role::Viewer,
+            &mut JournalReader::new(),
+        )
+        .map(ViewerAccess)
+    }
+
+    /// Recheck a single picture's exact live grant under the caller's pairing
+    /// read lock. No lock or strong grant reference crosses a socket write.
+    pub fn video_recheck<'a>(
+        &'a self,
+        clients: &[Client],
+        device: &str,
+        path: super::AccessPath,
+        role: super::Role,
+    ) -> Option<impl FnMut(&[Client]) -> bool + use<'a>> {
+        let index = clients.iter().position(|c| c.uuid == device)?;
+        let client = &clients[index];
+        let mut reader = JournalReader::new();
+        let access = self.resolve_evidence(clients, client, path, role, &mut reader)?;
+        let binding = client.extra.get(BINDING_KEY).cloned();
+        // Certificate verification and alias detection are deterministic over
+        // these exact inputs. Bound the snapshot even for malformed rosters.
+        let mut budget = MAX_BYTES;
+        let roster = clients
+            .iter()
+            .map(|c| {
+                budget = budget
+                    .checked_sub(c.uuid.len())?
+                    .checked_sub(c.cert.len())?;
+                Some((c.uuid.clone(), c.cert.clone()))
+            })
+            .collect::<Option<Vec<_>>>();
+        Some(move |clients: &[Client]| {
+            if !access.current() {
+                return false;
+            }
+            if !roster.as_ref().is_some_and(|roster| {
+                roster.len() == clients.len()
+                    && clients
+                        .iter()
+                        .zip(roster)
+                        .all(|(c, (uuid, cert))| c.uuid == *uuid && c.cert == *cert)
+            }) {
+                // A reordered or unusually large roster still gets the full
+                // alias, identity and grant checks without changing the grant.
+                return clients
+                    .iter()
+                    .find(|c| c.uuid == access.uuid)
+                    .and_then(|c| self.resolve_evidence(clients, c, path, role, &mut reader))
+                    .is_some_and(|current| access.same_grant(&current));
+            }
+            let paired = &clients[index];
+            paired.allows(crate::native::VIEW)
+                && !paired.extra.contains_key("webrtc")
+                && paired.extra.get(BINDING_KEY) == binding.as_ref()
+                && self.lock().refresh(&self.path, &mut reader).is_ok()
+                && access.current()
+        })
     }
 
     /// Resolve the complete paired roster with a single journal read. Do
@@ -678,6 +788,7 @@ impl AccessStore {
         client: &Client,
         path: super::AccessPath,
         kind: super::Role,
+        reader: &mut JournalReader,
     ) -> Option<ControllerAccess> {
         use crate::native::VIEW;
         let epoch = self.epoch()?;
@@ -717,7 +828,7 @@ impl AccessStore {
             }
         }
         let mut live = self.lock();
-        let journal = live.load(&self.path).ok()?;
+        let journal = live.refresh(&self.path, reader).ok()?;
         let record = journal.devices.iter().find(|row| row.id == device_key)?;
         let grant = record.grant;
         if !grant.view || (path == super::AccessPath::Wan && !grant.wan) {
@@ -844,8 +955,7 @@ impl AccessStore {
     /// The effective grant for one current client. Ineligible or disabled devices always get the
     /// denied default; this never creates, modifies or authorizes live access.
     pub fn grant(&self, client: &Client) -> Result<Grant, AccessError> {
-        let _guard = self.lock();
-        let journal = Journal::load(&self.path)?;
+        let journal = self.lock().load(&self.path)?;
         if !client.enabled {
             return Ok(Grant::default());
         }
@@ -1708,6 +1818,194 @@ mod tests {
         let snapshot = other.snapshot(std::slice::from_ref(&device)).unwrap();
         assert_eq!(snapshot.revision, 1);
         assert_eq!(snapshot.devices[0].grant, Grant::view_only());
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark, run with --ignored --nocapture"]
+    fn bench_video_recheck() {
+        use super::super::{AccessPath::Lan, Role::Control};
+        use std::{hint::black_box, time::Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(dir.path());
+        let mut device = client("controller-uuid", "Controller");
+        device.perm = crate::native::VIEW;
+        let id = device_id_of(&store, &device);
+        let roster = [device, client("peer-uuid", "Peer")];
+        let grant = Grant {
+            control: true,
+            ..Grant::view_only()
+        };
+        store.update(&roster, grant_update(0, &id, grant)).unwrap();
+        let uuid = &roster[0].uuid;
+        let full = |clients: &[Client]| {
+            clients
+                .iter()
+                .find(|c| &c.uuid == uuid)
+                .is_some_and(|c| store.control_evidence(clients, c, Lan).is_some())
+        };
+        let picture = || {
+            store
+                .video_recheck(black_box(&roster), uuid, Lan, Control)
+                .unwrap()
+        };
+
+        // Time only the access part of emit, once at picture start and again
+        // before each packet. Warm both paths and alternate their order.
+        const PICTURES: usize = 10;
+        for packets in [1, 32, 128] {
+            let mut samples = [[0; 7]; 2];
+            for round in 0..=7 {
+                for mode in [round % 2, 1 - round % 2] {
+                    let start = Instant::now();
+                    for _ in 0..PICTURES {
+                        if mode == 0 {
+                            for _ in 0..=packets {
+                                assert!(full(black_box(&roster)));
+                            }
+                        } else {
+                            let mut check = picture();
+                            for _ in 0..packets {
+                                assert!(check(black_box(&roster)));
+                            }
+                        }
+                    }
+                    if round > 0 {
+                        samples[mode][round - 1] =
+                            start.elapsed().as_nanos() / (PICTURES * packets) as u128;
+                    }
+                }
+            }
+            let [full_ns, recheck_ns] = samples.map(|mut times| {
+                times.sort_unstable();
+                times[3]
+            });
+            eprintln!(
+                "packets/picture={packets} median ns/packet full={full_ns} recheck={recheck_ns}"
+            );
+        }
+
+        let mut check = picture();
+        let mut changed = roster.clone();
+        changed.swap(0, 1);
+        assert!(full(&changed) && check(&changed));
+        changed[1].enabled = false;
+        assert!(!full(&changed) && !check(&changed));
+        store
+            .update(&roster, grant_update(1, &id, Grant::view_only()))
+            .unwrap();
+        assert!(!full(&roster) && !check(&roster));
+    }
+
+    #[test]
+    fn video_rechecks_current_roster_path_and_original_grant() {
+        use super::super::{
+            AccessPath::{Lan, Wan},
+            Role::{Control, Viewer},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(dir.path());
+        let mut device = client("viewer-uuid", "Viewer");
+        device.perm = crate::native::VIEW;
+        let peer = client("peer-uuid", "Peer");
+        let roster = [device.clone(), peer.clone()];
+        let id = device_id_of(&store, &device);
+        store
+            .update(&roster, grant_update(0, &id, Grant::view_only()))
+            .unwrap();
+        assert!(
+            store
+                .video_recheck(&roster, &device.uuid, Lan, Control)
+                .is_none()
+        );
+        assert!(
+            store
+                .video_recheck(&roster, &device.uuid, Wan, Viewer)
+                .is_none()
+        );
+        let mut check = store
+            .video_recheck(&roster, &device.uuid, Lan, Viewer)
+            .unwrap();
+        assert!(check(&roster));
+        assert!(check(&[peer.clone(), device.clone()]));
+        let mut changed = roster.clone();
+        changed[0].enabled = false;
+        assert!(!check(&changed));
+        changed[0].enabled = true;
+        changed[0].perm = 0;
+        assert!(!check(&changed));
+        changed[0] = device.clone();
+        changed[0].extra.insert("webrtc".into(), json!(null));
+        assert!(!check(&changed));
+        changed[0] = device.clone();
+        renew_binding(&mut changed[0]);
+        assert!(!check(&changed));
+        assert!(!check(std::slice::from_ref(&peer)));
+        changed = roster.clone();
+        changed[1].uuid.clone_from(&device.uuid);
+        assert!(!check(&changed));
+        changed[1] = peer;
+        changed[1].enabled = false;
+        changed[1].cert = format!("{}\n", device.cert);
+        assert!(!check(&changed));
+        store
+            .update(
+                &roster,
+                Update::Profile {
+                    expected_revision: 1,
+                    profile: Profile::WorkstationPriority,
+                },
+            )
+            .unwrap();
+        assert!(check(&roster));
+        store
+            .update(&roster, grant_update(2, &id, Grant::view_only()))
+            .unwrap();
+        assert!(!check(&roster));
+        let mut next = store
+            .video_recheck(&roster, &device.uuid, Lan, Viewer)
+            .unwrap();
+        assert!(next(&roster));
+        let stop = store.interrupt().unwrap();
+        assert!(!next(&roster));
+        assert!(stop.finish());
+        assert!(!next(&roster));
+    }
+
+    #[test]
+    fn video_reopens_journal_and_never_resurrects_a_revoked_picture() {
+        use super::super::{AccessPath::Wan, Role::Control};
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(dir.path());
+        let mut device = client("controller-uuid", "Controller");
+        device.perm = crate::native::VIEW;
+        let roster = std::slice::from_ref(&device);
+        let id = device_id_of(&store, &device);
+        let grant = Grant {
+            wan: true,
+            control: true,
+            ..Grant::view_only()
+        };
+        store.update(roster, grant_update(0, &id, grant)).unwrap();
+        let saved = std::fs::read(&store.path).unwrap();
+        let mut replaced = Journal::parse(&saved).unwrap();
+        replaced.devices[0].grant_id = uuid::Uuid::new_v4();
+        let replaced = serde_json::to_vec_pretty(&replaced).unwrap();
+        assert_eq!(saved.len(), replaced.len());
+        for mutation in [None, Some(&b""[..]), Some(&b"{"[..]), Some(&replaced[..])] {
+            let mut check = store
+                .video_recheck(roster, &device.uuid, Wan, Control)
+                .unwrap();
+            assert!(check(roster));
+            if let Some(bytes) = mutation {
+                std::fs::write(&store.path, bytes).unwrap();
+            } else {
+                std::fs::remove_file(&store.path).unwrap();
+            }
+            assert!(!check(roster));
+            std::fs::write(&store.path, &saved).unwrap();
+            assert!(!check(roster));
+        }
     }
 
     #[test]

@@ -132,11 +132,13 @@ export class MoveQueue {
   private schedule() {
     if (this.scheduled) return;
     this.scheduled = true;
-    this.frame(() => {
-      this.scheduled = false;
-      this.flush();
-    });
+    this.frame(this.flushScheduled);
   }
+
+  private readonly flushScheduled = () => {
+    this.scheduled = false;
+    this.flush();
+  };
 }
 
 /** Relative mouse delta while pointer-locked; drops zero and non-finite values. */
@@ -212,7 +214,18 @@ export class CachedRect {
     doc?.addEventListener('fullscreenchange', invalidate);
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(invalidate) : null;
     ro?.observe(el);
-    const mo = typeof MutationObserver === 'function' ? new MutationObserver(invalidate) : null;
+    // A cursor-only style change cannot move the video. Keep invalidating
+    // both when another inline property appears and when the last one goes.
+    const cursorOnly = () => {
+      const style = (el as HTMLElement).style;
+      return !!style && (style.length === 0 || (style.length === 1 && style[0] === 'cursor'));
+    };
+    let wasCursorOnly = cursorOnly();
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver((changes) => {
+      const onlyCursor = cursorOnly();
+      if (!onlyCursor || !wasCursorOnly || changes.some((change) => change.attributeName !== 'style')) invalidate();
+      wasCursorOnly = onlyCursor;
+    }) : null;
     mo?.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
     this.stopObs = () => {
       window.removeEventListener('resize', invalidate);

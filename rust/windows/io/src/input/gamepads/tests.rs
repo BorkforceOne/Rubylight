@@ -361,6 +361,43 @@ fn a_feedback_poll_never_brings_back_a_pad_the_client_removed() {
     );
 }
 
+#[test]
+fn unchanged_controller_mask_retries_unplug_and_cleans_late_state() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    let slot = Slot::reserve().unwrap();
+    let global = slot.id();
+    std::mem::forget(slot);
+    pads.active.insert(0, global);
+    pads.profiles.insert(0, 4);
+    script(&mut pads)
+        .unplugs
+        .push_back(Err(anyhow::anyhow!("driver busy")));
+    pads.apply(&state(0, 0)).unwrap();
+    assert!(pads.dropped.contains(&0));
+    pads.apply(&state(0, 0)).unwrap();
+    assert!(pads.active.is_empty());
+    assert_eq!(
+        script(&mut pads).calls,
+        [format!("unplug {global}"), format!("unplug {global}")]
+    );
+    pads.apply(&Event::Motion {
+        id: 0,
+        kind: 2,
+        xyz: [1., 0., 0.],
+    })
+    .unwrap();
+    assert_eq!(pads.motion_seen, 1);
+    pads.apply(&state(0, 0)).unwrap();
+    assert_eq!(pads.motion_seen, 0);
+    pads.remember(PadMemory {
+        steam_at_arrival: BTreeMap::from([(0, true)]),
+        steam_fallbacks: BTreeSet::from([0]),
+    });
+    pads.apply(&state(0, 0)).unwrap();
+    assert_eq!(pads.memory(), PadMemory::default());
+}
+
 /// A client that sends the controller active again says the removal is over:
 /// the pad must not be forgotten as removed by the next feedback poll.
 #[test]

@@ -7,6 +7,8 @@
 //! Parts are ported from Foundation Sunshine (AlkaidLab/foundation-sunshine, commit
 //! 880f1ef): `video_hdr_metadata.h`, `video_hdr_metadata.cpp` and `video_hdr_bitstream.cpp`.
 //! Copyright (c) Foundation Sunshine authors, GPL-3.0.
+//! Histogram and OBU writing modified 2026-12-21 by RamazanKara
+//! (<https://github.com/RamazanKara/Rubylight>).
 
 use crate::bitstream::rbsp::Writer as BitWriter;
 use std::time::{Duration, Instant};
@@ -75,12 +77,22 @@ impl FrameStats {
         if total == 0 || !(0. ..=1.).contains(&min_pq) || !(min_pq..=1.).contains(&max_pq) {
             return None;
         }
+        // Bin centres on the GPU's fixed grid repeat exactly. Keep the f32 rounding
+        // of the scalar transfer function and the original f64 accumulation order.
+        const GPU_BINS: usize = 1024;
+        static NITS: std::sync::OnceLock<[f32; GPU_BINS]> = std::sync::OnceLock::new();
+        let lut = (bins.len() == GPU_BINS).then(|| {
+            NITS.get_or_init(|| {
+                std::array::from_fn(|i| pq_to_nits((i as f32 + 0.5) / GPU_BINS as f32))
+            })
+        });
         let width = 1. / bins.len() as f64;
         let (mut pq_sum, mut nits_sum) = (0f64, 0f64);
         for (bin, &count) in bins.iter().enumerate().filter(|(_, count)| **count > 0) {
             let centre = (bin as f64 + 0.5) * width;
             pq_sum += centre * f64::from(count);
-            nits_sum += f64::from(pq_to_nits(centre as f32)) * f64::from(count);
+            let nits = lut.map_or_else(|| pq_to_nits(centre as f32), |table| table[bin]);
+            nits_sum += f64::from(nits) * f64::from(count);
         }
         let mut percentiles_pq = [0.; 9];
         let (mut bin, mut below) = (0, 0u64);
@@ -360,14 +372,20 @@ pub fn hevc_t35_sei(t35: &[u8]) -> Vec<u8> {
 
 /// An AV1 metadata OBU (metadata_type ITU-T T.35) with a size field and no extension.
 pub fn av1_t35_obu(t35: &[u8]) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(t35.len() + 2);
-    push_leb128(METADATA_TYPE_ITUT_T35, &mut payload);
-    payload.extend_from_slice(t35);
-    payload.push(0x80); // trailing_bits
-    let mut obu = vec![(OBU_METADATA << 3) | 0x02];
-    push_leb128(payload.len(), &mut obu);
-    obu.extend(payload);
+    let mut obu = Vec::new();
+    av1_t35_obu_into(t35, &mut obu);
     obu
+}
+
+/// Write one complete T.35 metadata OBU, reusing the output of the previous frame.
+pub(crate) fn av1_t35_obu_into(t35: &[u8], obu: &mut Vec<u8>) {
+    obu.clear();
+    obu.reserve(t35.len() + 11); // header, up to 8 size bytes, type and trailing bits
+    obu.push((OBU_METADATA << 3) | 0x02);
+    push_leb128(t35.len() + 2, obu); // one byte for metadata_type, one for trailing_bits
+    push_leb128(METADATA_TYPE_ITUT_T35, obu);
+    obu.extend_from_slice(t35);
+    obu.push(0x80);
 }
 
 /// Where metadata units belong in one encoded frame. HEVC (Annex B): before the first VCL
@@ -376,9 +394,15 @@ pub fn av1_t35_obu(t35: &[u8]) -> Vec<u8> {
 /// delimiter and sequence header. `None` when the frame has no such point or cannot be
 /// walked (no start codes, forbidden bit set, OBUs without sizes, truncated sizes).
 pub fn insert_offset(codec: Codec, frame: &[u8]) -> Option<usize> {
+    visit_prefix(codec, frame, |_| {})
+}
+
+/// Visit raw prefix SEI bodies or metadata OBU payloads during the same walk
+/// that locates the first picture unit. The dynamic-only path has no visitor work.
+pub(crate) fn visit_prefix(codec: Codec, frame: &[u8], visit: impl FnMut(&[u8])) -> Option<usize> {
     match codec {
-        Codec::Hevc => hevc_insert_offset(frame),
-        Codec::Av1 => av1_insert_offset(frame),
+        Codec::Hevc => hevc_insert_offset(frame, visit),
+        Codec::Av1 => av1_insert_offset(frame, visit),
     }
 }
 
@@ -516,14 +540,15 @@ fn stand_in_units(codec: Codec, metadata: &crate::hdr::Metadata) -> Vec<u8> {
         .expect("static levels make valid statistics")
 }
 
-fn hevc_insert_offset(frame: &[u8]) -> Option<usize> {
-    let mut from = 0;
-    while let Some(code) = find_start_code(frame, from) {
+fn hevc_insert_offset(frame: &[u8], mut visit: impl FnMut(&[u8])) -> Option<usize> {
+    let mut next = find_start_code(frame, 0);
+    while let Some(code) = next {
         let header = *frame.get(code + 3)?;
         if header & 0x80 != 0 {
             return None; // forbidden_zero_bit: not an HEVC NAL unit
         }
-        if (header >> 1) & 0x3F <= HEVC_LAST_VCL {
+        let kind = (header >> 1) & 0x3F;
+        if kind <= HEVC_LAST_VCL {
             // Leading zero_byte included, so the slice keeps its four-byte start code.
             let mut at = code;
             while at > 0 && frame[at - 1] == 0 {
@@ -531,7 +556,12 @@ fn hevc_insert_offset(frame: &[u8]) -> Option<usize> {
             }
             return Some(at);
         }
-        from = code + 4;
+        next = find_start_code(frame, code + 4);
+        if kind == HEVC_PREFIX_SEI
+            && let Some(body) = frame.get(code + 5..next.unwrap_or(frame.len()))
+        {
+            visit(body);
+        }
     }
     None
 }
@@ -543,7 +573,7 @@ fn find_start_code(data: &[u8], from: usize) -> Option<usize> {
         .map(|at| from + at)
 }
 
-fn av1_insert_offset(frame: &[u8]) -> Option<usize> {
+fn av1_insert_offset(frame: &[u8], mut visit: impl FnMut(&[u8])) -> Option<usize> {
     let mut at = 0;
     while let Some(&header) = frame.get(at) {
         if header & 0x80 != 0 {
@@ -561,6 +591,9 @@ fn av1_insert_offset(frame: &[u8]) -> Option<usize> {
         let mut next = at + 1 + usize::from(header & 0x04 != 0);
         let size = usize::try_from(read_leb128(frame, &mut next)?).ok()?;
         at = next.checked_add(size).filter(|&end| end <= frame.len())?;
+        if (header >> 3) & 0x0F == OBU_METADATA {
+            visit(&frame[next..at]);
+        }
     }
     None
 }
@@ -598,7 +631,7 @@ fn push_leb128(mut value: usize, out: &mut Vec<u8>) {
     }
 }
 
-fn read_leb128(data: &[u8], at: &mut usize) -> Option<u64> {
+pub(crate) fn read_leb128(data: &[u8], at: &mut usize) -> Option<u64> {
     let mut value = 0;
     for index in 0..8 {
         let byte = *data.get(*at)?;

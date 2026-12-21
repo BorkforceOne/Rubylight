@@ -100,6 +100,11 @@ pub trait WindowSource {
         Err(ProviderError::Unavailable)
     }
     fn recheck(&mut self) -> Result<(), ProviderError>;
+    /// Revalidate the source immediately after endpoint delivery. A remote
+    /// source may consume a full check from that same acknowledged operation.
+    fn recheck_after_input(&mut self) -> Result<(), ProviderError> {
+        self.recheck()
+    }
     fn observe_target(&mut self, _target: InputTarget) -> Result<TargetObservation, ProviderError> {
         Ok(TargetObservation::Unconfirmed)
     }
@@ -107,6 +112,17 @@ pub trait WindowSource {
     /// key or button. Workers without this guard must refuse input.
     fn pin_target(&mut self, _target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
         Ok(None)
+    }
+    /// Observe the event's target and acquire its continuity guard. A source
+    /// whose pin operation itself observes focus can do both in one call.
+    fn observe_and_pin_target(
+        &mut self,
+        target: InputTarget,
+    ) -> Result<Option<TargetPin>, ProviderError> {
+        if self.observe_target(target)? != TargetObservation::Matched {
+            return Ok(None);
+        }
+        self.pin_target(target)
     }
     fn application_id(&self) -> Option<u64> {
         None

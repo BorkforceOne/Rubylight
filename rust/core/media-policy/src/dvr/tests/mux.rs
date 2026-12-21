@@ -552,3 +552,67 @@ fn streaming_fragment_muxer_is_byte_identical_to_mux_fragment() {
         }
     }
 }
+
+#[test]
+fn planned_payloads_match_the_streaming_normalizer_including_short_writes() {
+    use crate::dvr::fmp4::{append_sample, prepare_fragment};
+    use std::io::{self, Write};
+
+    #[derive(Default)]
+    struct Sink {
+        bytes: Vec<u8>,
+        limit: usize,
+        writes: usize,
+    }
+    impl Write for Sink {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            let n = data.len().min(self.limit);
+            self.bytes.extend_from_slice(&data[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let canonical = vec![0x12, 0, 0x0a, 1, 0xab, 0x32, 2, 0xcd, 0xef];
+    for (codec, data) in [
+        (VideoCodec::Av1, canonical.clone()),
+        (VideoCodec::Av1, vec![0x32, 0x81, 0, 0xab]), // overlong leb128
+        (VideoCodec::Av1, vec![0x34, 0x20, 0xca, 0xfe]), // unsized extension
+        (
+            VideoCodec::Av1,
+            vec![0x32, 1, 1, 0x7a, 1, 0, 0x32, 1, 2, 0xff],
+        ),
+        (VideoCodec::H264, [0, 0, 1, 0x65, 0x45].repeat(80)),
+        (VideoCodec::Hevc, [0, 0, 0, 1, 0x26, 1, 0xaa].repeat(3)),
+    ] {
+        let mut sample = Vec::new();
+        append_sample(codec, &data, &mut sample);
+        let video = vec![VideoFrame::new(0, true, data.clone())];
+        let fragment = prepare_fragment(1, codec, (0, video, &[1]), (0, vec![], &[]));
+        let mut sink = Sink {
+            limit: usize::MAX,
+            ..Default::default()
+        };
+        assert_eq!(
+            fragment.write_to(&mut sink).unwrap(),
+            sink.bytes.len() as u64
+        );
+        assert!(sink.bytes.ends_with(&sample));
+        if data == canonical {
+            assert_eq!(sink.writes, 2, "one header and one contiguous AV1 sample");
+        }
+        let mut short = Sink {
+            limit: 2,
+            ..Default::default()
+        };
+        fragment.write_to(&mut short).unwrap();
+        assert_eq!(short.bytes, sink.bytes);
+        let mut stalled = Sink::default();
+        assert_eq!(
+            fragment.write_to(&mut stalled).unwrap_err().kind(),
+            io::ErrorKind::WriteZero
+        );
+    }
+}

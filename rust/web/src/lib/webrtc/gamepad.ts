@@ -131,7 +131,7 @@ export class Pads {
   private seq = 0;
   private tick = 0;
 
-  poll(pads: readonly (PadSnapshot | null)[], now: number): { control: PadMessage[]; gamepad: PadMessage[] } {
+  poll(pads: readonly (PadSnapshot | null)[], now: number, idle = false): { control: PadMessage[]; gamepad: PadMessage[] } {
     const control: PadMessage[] = [];
     const gamepad: PadMessage[] = [];
     const tick = ++this.tick;
@@ -167,15 +167,17 @@ export class Pads {
         known.seen = tick;
         presentCount++;
       }
-      const buttons = padButtons(pad);
-      const padBtns = pad.buttons;
-      const padAxes = pad.axes;
-      const leftTrigger = padBtns[6]?.value ?? 0;
-      const rightTrigger = padBtns[7]?.value ?? 0;
-      const leftStickX = padAxes[0] ?? 0;
-      const leftStickY = padAxes[1] ?? 0;
-      const rightStickX = padAxes[2] ?? 0;
-      const rightStickY = padAxes[3] ?? 0;
+      // A blurred page still announces the real pad, then emits neutral state
+      // without manufacturing a second Gamepad and button array every frame.
+      const buttons = idle ? 0 : padButtons(pad);
+      const padBtns = idle ? null : pad.buttons;
+      const padAxes = idle ? null : pad.axes;
+      const leftTrigger = padBtns?.[6]?.value ?? 0;
+      const rightTrigger = padBtns?.[7]?.value ?? 0;
+      const leftStickX = padAxes?.[0] ?? 0;
+      const leftStickY = padAxes?.[1] ?? 0;
+      const rightStickX = padAxes?.[2] ?? 0;
+      const rightStickY = padAxes?.[3] ?? 0;
       const changed =
         !known.hasState ||
         known.buttons !== buttons ||

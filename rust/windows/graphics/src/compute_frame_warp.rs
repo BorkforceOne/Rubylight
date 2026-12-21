@@ -372,7 +372,7 @@ impl FrameWarpGpu {
             }
             list.SetComputeRootUnorderedAccessView(2, self.thumbnail.GetGPUVirtualAddress());
             list.SetPipelineState(&self.thumb);
-            list.Dispatch((thumb_width / 4).div_ceil(8), thumb_height.div_ceil(8), 1);
+            list.Dispatch(thumb_width.div_ceil(32), thumb_height.div_ceil(8), 1);
             let thumbnail_copy = thumbnail(
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,

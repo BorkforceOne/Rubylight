@@ -1,4 +1,4 @@
-//! Unit tests for block-by-block whole-frame handoff, recovery lead progress, and packet block pooling.
+//! Unit tests for block-by-block whole-frame handoff, recovery lead progress, and slab pooling.
 
 use super::super::*;
 use super::*;
@@ -38,14 +38,9 @@ fn an_idle_sender_gets_a_whole_frame_block_by_block() {
         first.frame_wire_bytes,
         Some(packets * (1040 + butterpollo_media_policy::network_pacing::overhead(false)))
     );
-    match &first.blocks {
-        PreparedBlocks::Slabs(slabs) => {
-            assert_eq!(slabs.len(), 1);
-            assert_eq!(slabs[0].stride(), 1040);
-            assert_eq!(slabs[0].len(), first.counts[0]);
-        }
-        PreparedBlocks::Blocks(_) => panic!("whole frame must be prepared as a slab"),
-    }
+    assert_eq!(first.blocks.len(), 1);
+    assert_eq!(first.blocks[0].stride(), 1040);
+    assert_eq!(first.blocks[0].len(), first.counts[0]);
     // The paced sender sends block 0 while the packetizer hands over block 1
     // and waits to hand over block 2: one frame in the backlog, not three.
     {
@@ -290,7 +285,7 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
     let template = wire.clone();
     let now = Instant::now();
     let make = |blocks, counts, block, part, planned: Option<(usize, usize)>| Prepared {
-        blocks: PreparedBlocks::Slabs(blocks),
+        blocks,
         counts,
         layout: InlineBlocks::one(block),
         packetizer: template.clone(),
@@ -353,10 +348,6 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
         assert!(state.ready.is_none());
         assert!(!state.whole_open && !state.transmitting_keyframe);
         assert_eq!(state.transmitting_remaining, None);
-        assert!(
-            state.recycled.is_empty(),
-            "slab blocks leave the block pool"
-        );
     }
     let recycled = slot.take_slab();
     assert!(
@@ -364,99 +355,39 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
         "block 1's slab returned to the slab pool"
     );
 }
-/// Whole frames and blocks sent one at a time draw on one pool: after warm-up,
-/// alternating cycles allocate no block and the pool stays within its cap.
+/// Whole frames and single blocks draw on one slab pool after warm-up.
 #[test]
-fn block_pool_serves_whole_and_block_by_block_frames_without_allocating() {
-    let mut state = empty_state();
+fn slab_pool_serves_whole_and_block_by_block_frames_without_allocating() {
+    let pool = SlabPool::default();
     let mut misses = 0;
-    // A whole frame of four blocks stays in flight for two more frames; a
-    // block-by-block frame is one block, recycled as soon as it is sent.
     let mut in_flight = std::collections::VecDeque::new();
     let mut warmed_up = None;
     for round in 0..24 {
+        let mut build = || {
+            let mut slab = pool.take();
+            if slab.capacity_bytes() < 8 * 1400 {
+                misses += 1;
+            }
+            slab.prepare(8, 1400);
+            slab
+        };
         if round % 2 == 0 {
-            let frame: Vec<_> = (0..4)
-                .map(|_| build_block(&mut state, &mut misses))
-                .collect();
+            let frame: Vec<_> = (0..4).map(|_| build()).collect();
             in_flight.push_back(frame);
             if in_flight.len() > 2 {
-                let mut spill = Vec::new();
-                state.recycle(in_flight.pop_front().unwrap(), &mut spill);
-                assert!(spill.is_empty());
+                for slab in in_flight.pop_front().unwrap() {
+                    pool.give(slab);
+                }
             }
         } else {
-            let block = build_block(&mut state, &mut misses);
-            let mut spill = Vec::new();
-            state.recycle(vec![block], &mut spill);
-            assert!(spill.is_empty());
+            pool.give(build());
         }
-        assert!(state.recycled.len() <= RECYCLED_BLOCKS);
         if round == 6 {
             warmed_up = Some(misses);
         }
     }
     assert!(misses > 0, "the first cycles must allocate");
-    assert_eq!(warmed_up, Some(misses), "blocks allocated after warm-up");
-    assert!(!state.recycled.is_empty());
-}
-
-/// Blocks past the cap are handed back for the caller to free outside the lock,
-/// and the pool keeps exactly its cap.
-#[test]
-fn block_pool_hands_blocks_past_its_cap_to_the_caller() {
-    let mut state = empty_state();
-    let mut misses = 0;
-    let blocks: Vec<_> = (0..RECYCLED_BLOCKS + 4)
-        .map(|_| build_block(&mut state, &mut misses))
-        .collect();
-    let mut spill = Vec::new();
-    state.recycle(blocks, &mut spill);
-    assert_eq!(state.recycled.len(), RECYCLED_BLOCKS);
-    assert_eq!(spill.len(), 4);
-}
-
-#[test]
-fn block_pool_trims_oversized_gf16_burst_blocks_and_clears_on_finish() {
-    use butterpollo_media_policy::packet::{RECYCLED_BLOCK_MAX_PACKETS, RECYCLED_POOL_MAX_PACKETS};
-
-    let mut state = empty_state();
-    let burst: PacketBlock = (0..RECYCLED_BLOCK_MAX_PACKETS + 200)
-        .map(|_| vec![0u8; 64])
-        .collect();
-    let mut spill = Vec::new();
-    state.recycle(vec![burst], &mut spill);
-    assert_eq!(state.recycled.len(), 1);
-    assert_eq!(state.recycled[0].len(), RECYCLED_BLOCK_MAX_PACKETS);
-    assert_eq!(spill.len(), 1);
-    assert_eq!(spill[0].len(), 200);
-
-    // Further full-sized blocks stop entering once RECYCLED_POOL_MAX_PACKETS is reached.
-    let max_full = RECYCLED_POOL_MAX_PACKETS / RECYCLED_BLOCK_MAX_PACKETS;
-    let mut spill_all = Vec::new();
-    for _ in 0..max_full + 2 {
-        let block: PacketBlock = (0..RECYCLED_BLOCK_MAX_PACKETS)
-            .map(|_| vec![0u8; 32])
-            .collect();
-        state.recycle(vec![block], &mut spill_all);
-    }
-    assert_eq!(state.recycled.len(), max_full);
-    assert_eq!(spill_all.len(), 3);
-
-    // Slot::finish drops all recycled blocks immediately on stream teardown.
-    let slot = Slot {
-        state: Mutex::new(state),
-        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
-        slabs: SlabPool::default(),
-        changed: Condvar::new(),
-        ready_changed: Condvar::new(),
-        ready_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
-        stop: AtomicBool::new(false),
-        stop_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
-        stream_id: "teardown".into(),
-    };
-    slot.finish(Ok(()));
-    assert!(slot.state.lock().unwrap().recycled.is_empty());
+    assert_eq!(warmed_up, Some(misses), "slabs allocated after warm-up");
 }
 
 #[test]

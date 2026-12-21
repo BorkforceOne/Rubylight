@@ -322,7 +322,7 @@ pub(super) fn continue_viewers<D, S>(
                     break BrowserExit::Failed;
                 }
             }
-            butterpollo_win_graphics::timing::wait(Duration::from_millis(4));
+            wait_for_feeds(feeds);
         };
         let finish = {
             let _live = coordinator.lock();

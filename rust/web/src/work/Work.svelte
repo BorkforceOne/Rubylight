@@ -982,9 +982,7 @@
       if (prev.downloadUrl && nextRecord.downloadUrl && prev.downloadUrl !== nextRecord.downloadUrl) {
         revokeObjectUrl(prev.downloadUrl);
       }
-      const next = [...transfers];
-      next[index] = nextRecord;
-      transfers = next;
+      transfers[index] = nextRecord;
     } else {
       const combined = [record, ...transfers];
       if (combined.length > MAX_TRANSFER_HISTORY) {
@@ -1090,9 +1088,7 @@
 
     let downloadUrl: string | undefined;
     if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      const copy = new Uint8Array(file.bytes.byteLength);
-      copy.set(file.bytes);
-      const blob = new Blob([copy.buffer], { type: file.mime });
+      const blob = new Blob([file.bytes], { type: file.mime });
       downloadUrl = URL.createObjectURL(blob);
       objectUrls.add(downloadUrl);
       if (typeof document !== 'undefined') {

@@ -78,7 +78,7 @@ fn a_keyframe_waiting_for_the_sender_also_blocks_the_next_claim() {
         transmitting_keyframe: false,
         transmitting_remaining: None,
         recovery_lead: None,
-        recycled: Vec::new(),
+        timed_wait: false,
         streaming: false,
         whole_open: false,
         whole_open_frame: None,
@@ -660,7 +660,7 @@ fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
     let make_prepared = || {
         let now = Instant::now();
         Prepared {
-            blocks: PreparedBlocks::Blocks(InlineBlocks::new()),
+            blocks: InlineBlocks::new(),
             counts: InlineBlocks::new(),
             layout: InlineBlocks::new(),
             packetizer: packetizer(None),

@@ -72,7 +72,10 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                 event,
             };
             match channel.call(request, Instant::now() + WAIT)? {
-                Reply::InputResult { stream, delivered } if stream == self.stream => Ok(delivered),
+                Reply::InputResult { stream, delivered } if stream == self.stream => {
+                    channel.input_checked = true;
+                    Ok(delivered)
+                }
                 _ => Err(ProviderError::Unavailable),
             }
         })?;
@@ -303,18 +306,17 @@ impl Route {
         };
         // This is the worker that owns the actual image. A prior host-side
         // target observation is never accepted as authorization.
-        if source.observe_target(target)? != TargetObservation::Matched {
-            return Ok(false);
-        }
         let held = match target {
             InputTarget::Keyboard {} => &mut self.keyboard,
             InputTarget::Pointer { .. } => &mut self.pointer,
         };
         if held.is_none() {
-            let Some(pin) = source.pin_target(target)? else {
+            let Some(pin) = source.observe_and_pin_target(target)? else {
                 return Ok(false);
             };
             *held = Some(pin);
+        } else if source.observe_target(target)? != TargetObservation::Matched {
+            return Ok(false);
         }
         source.recheck()?;
         if !self.focus_matches(Some(target)) {

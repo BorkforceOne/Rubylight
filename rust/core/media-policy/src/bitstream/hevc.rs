@@ -86,6 +86,9 @@ pub struct PictureOrder {
     /// Reusable scratch buffers so steady-state slice rewriting allocates nothing.
     rbsp: Scratch,
     known_scratch: Vec<i64>,
+    /// Slice-local sets do not outlive the parse. Retain their backing
+    /// storage, independently of parameter sets kept for later pictures.
+    slice_rps: Rps,
     long_term: Vec<(u32, bool, Option<u32>)>,
     resolved: Vec<(u32, i64)>,
 }
@@ -281,10 +284,15 @@ impl PictureOrder {
         }
         let poc_at = reader.at;
         let lsb = reader.bits(sps.lsb_bits)?;
-        let owned_rps;
         let short_term: &Rps = if !reader.flag()? {
-            owned_rps = short_term_set(&mut reader, sps.sets.len(), sps.sets.len(), &sps.sets)?;
-            &owned_rps
+            short_term_set_into(
+                &mut reader,
+                sps.sets.len(),
+                sps.sets.len(),
+                &sps.sets,
+                &mut self.slice_rps,
+            )?;
+            &self.slice_rps
         } else {
             let bits = ceil_log2(sps.sets.len() as u32);
             let index = reader.bits(bits)? as usize;
@@ -474,6 +482,20 @@ fn scaling_list_data(reader: &mut Reader) -> Result<()> {
 /// st_ref_pic_set(`index`) of `count` in the SPS, and its derivation (H.265
 /// 7.3.7, 7.4.8). The slice header's own set has `index == count`.
 fn short_term_set(reader: &mut Reader, index: usize, count: usize, sets: &[Rps]) -> Result<Rps> {
+    let mut set = Rps::default();
+    short_term_set_into(reader, index, count, sets, &mut set)?;
+    Ok(set)
+}
+
+fn short_term_set_into(
+    reader: &mut Reader,
+    index: usize,
+    count: usize,
+    sets: &[Rps],
+    set: &mut Rps,
+) -> Result<()> {
+    set.negative.clear();
+    set.positive.clear();
     let parsing_slice = index == count;
     if index != 0 && reader.flag()? {
         let delta_index = if parsing_slice {
@@ -488,13 +510,14 @@ fn short_term_set(reader: &mut Reader, index: usize, count: usize, sets: &[Rps])
         let sign = reader.flag()?;
         let magnitude = reader.ue_max(1 << 15, "RPS delta")? as i32 + 1;
         let delta = if sign { -magnitude } else { magnitude };
-        let mut used = Vec::with_capacity(reference.len() + 1);
-        for _ in 0..=reference.len() {
+        // An explicit set below accepts up to 16 negative and 16 positive
+        // pictures. Prediction also reads one flag for deltaRps itself.
+        let mut used = [(false, false); 16 + 16 + 1];
+        for flags in &mut used[..=reference.len()] {
             let current = reader.flag()?;
-            used.push((current, current || reader.flag()?));
+            *flags = (current, current || reader.flag()?);
         }
         let negatives = reference.negative.len();
-        let mut set = Rps::default();
         for (index, &(base, _)) in reference.positive.iter().enumerate().rev() {
             let (current, kept) = used[negatives + index];
             if base + delta < 0 && kept {
@@ -529,11 +552,10 @@ fn short_term_set(reader: &mut Reader, index: usize, count: usize, sets: &[Rps])
         if set.len() > 16 {
             return Err(Unsupported("RPS over 16 pictures"));
         }
-        return Ok(set);
+        return Ok(());
     }
     let negatives = reader.ue_max(16, "RPS size")?;
     let positives = reader.ue_max(16, "RPS size")?;
-    let mut set = Rps::default();
     let mut poc = 0i32;
     for _ in 0..negatives {
         poc -= reader.ue_max(1 << 15, "RPS delta")? as i32 + 1;
@@ -544,7 +566,7 @@ fn short_term_set(reader: &mut Reader, index: usize, count: usize, sets: &[Rps])
         poc += reader.ue_max(1 << 15, "RPS delta")? as i32 + 1;
         set.positive.push((poc, reader.flag()?));
     }
-    Ok(set)
+    Ok(())
 }
 
 /// The SPS, its id and the bit range of log2_max_pic_order_cnt_lsb_minus4.
