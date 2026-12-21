@@ -109,5 +109,7 @@ No. Configure Workstation Mode directly under **Workstations → Setup** in the 
 **Why do isolation checks fail?**
 Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the guided **Repair** actions in **Workstations** where offered, then **Refresh**.
 
+If a check stays blocked, record the check name and the message beside it. In the host log, find the matching `stage="open_err"` line and include its `role` and `reason` with your report. For example, `owner_sign_in` points to Windows child sign-in, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
+
 **Does background gaming use Workstation Mode?**
 Workstation is the default background game mode. If Windows isolation checks fail (or isolated game audio and controllers remain unverified), the game stays closed rather than sharing the console desktop. For supported controller-only games, you can explicitly choose the **Co-op helper** in the game's settings ([background streams](nucleus-coop.md#background-streams)).

@@ -217,7 +217,11 @@ If it happens on your PC:
 
 ## Monitors stay on, or the display layout does not return
 
-Check **All settings → Picture → Streamed display** and app or device overrides first. The **Extend** layouts intentionally keep physical displays alongside the virtual display; exclusive and isolated layouts behave differently. A client may also request its own virtual-display arrangement.
+Check **All settings → Picture → Streamed display → Monitor layout while streaming** and any app or device overrides. The **Extend** layouts keep physical displays on. A client can also request its own layout.
+
+If the picture keeps going black for a few seconds with **Exclusive (monitors off)**, try **Extend (make stream primary)** for one stream. If that stops the blackouts, note the time of the affected stream and include the host log with your report. A monitor can return from standby or Windows can deactivate the virtual display, forcing another layout change.
+
+In Exclusive, Rubylight leaves a monitor on for the rest of the stream after its third qualifying return within five minutes. This limit applies during virtual display recovery too. Each monitor has its own count. Returns around the lock screen, a UAC prompt or a session switch have a grace period.
 
 Check **When a device disconnects**, **Restore delay** and **Keep a disconnected display for** against how long you want displays kept. An app or a retained remote-monitor session may still own a display after video disconnects.
 
@@ -317,9 +321,13 @@ Set **Log level** to **Debug** before reproducing so the log includes `Playnite 
 
 Open **All settings → Picture → Integrations → Frame limiter** during the affected stream. Record **Configured**, **Active now**, the RTSS detection and running state, and **RTSS folder**. A missing tray icon alone does not show whether the limiter is active.
 
-In **All settings → Picture**, check **Limiter**, **Frame limit** and **Virtual display refresh** in the **Frame limiter** group, and **RTSS folder** in the collapsed **RTSS** group. **None** turns limiting off. Physical-monitor streams need **Limit every stream** for a cap on every stream; virtual-display policy can apply its own cap. A frame limit of `0` follows the stream rate, including fractional values such as 59.94.
+In **All settings → Picture → Frame limiter**, check **Frame limiter**, **Custom FPS cap** and **Virtual display refresh rate**. Choose **Always (physical and virtual)** for a cap on every stream, or **Off (never use RTSS)** to disable it. A custom cap of `0` follows the stream rate, including fractional values such as 59.94.
 
-The folder must contain the RTSS executable and its hook library, not just a shortcut. If the log says RTSS requires administrator privileges, start RTSS as administrator before streaming or use Rubylight's installed service. If it is found and running but one game ignores the limit, check that game's RTSS profile and include the game and graphics API in the report. If RTSS's window keeps your own limit during a stream, Rubylight could not reach the elevated RTSS: use the installed service, or run a portable copy as administrator. RTSS 7.3.7 ignores edits of its settings file and takes a new limit only through its own interface, which Rubylight uses; the log line `RTSS frame limit applied and verified` names the RTSS version.
+If RTSS shows the requested limit but the game still runs faster, compare the game's FPS with the cap. A verified profile write tells you which settings RTSS accepted. Only the game’s frame rate shows whether the cap took effect. If Automatic selected NVIDIA Reflex, try **All settings → Picture → RTSS → RTSS sync mode → Asynchronous**, save and reconnect to the same game. Setting it in Rubylight keeps your choice across streams. Check for game and device overrides if the mode changes again. Select **Automatic** to undo the test.
+
+If detection fails, check **All settings → Picture → RTSS → RTSS install folder**. The folder must contain the RTSS executable and its hook library. If the log says RTSS requires administrator privileges, start RTSS as administrator before streaming or use Rubylight's installed service. If only one game ignores the limit, check that game's RTSS profile and include the game, graphics API, driver and sync mode in the report. The log line `RTSS frame limit applied and verified` names the RTSS version.
+
+If RTSS keeps showing your previous limit during a stream, check whether Rubylight can reach an elevated RTSS instance. Use the installed service or run the portable host as administrator. RTSS 7.3.7 ignores edits to its settings file while running. Rubylight uses the RTSS interface to change the limit.
 
 Rubylight restores limiter values after the last stream owning the limit disconnects, and a game keeping its display does not keep the cap active. If a cap remains, check for another pending or connected stream and keep the before, during and after values with the log.
 
