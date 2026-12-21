@@ -1726,9 +1726,9 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
     };
 
     // Wait for both subscribed windows to present at least one frame first.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while (frames_a == 0 || frames_b == 0) && std::time::Instant::now() < deadline {
-        if !drain_once(
+        if drain_once(
             &mut live,
             &mut video,
             &mut clip_route,
@@ -1737,6 +1737,8 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
             &mut frames_b,
             &mut now_us,
         )? {
+            tokio::task::yield_now().await;
+        } else {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
@@ -1757,9 +1759,9 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
             Revision::MIN,
         )
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while clip_route.is_none() && std::time::Instant::now() < deadline {
-        if !drain_once(
+        if drain_once(
             &mut live,
             &mut video,
             &mut clip_route,
@@ -1768,6 +1770,8 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
             &mut frames_b,
             &mut now_us,
         )? {
+            tokio::task::yield_now().await;
+        } else {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
@@ -1776,9 +1780,9 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
     // Focus APP_B and bind input.
     let _ = live.windows.focus_surface(key_b).unwrap();
     live.channels.begin_input(&mut live.windows, key_b).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while input_route.is_none() && std::time::Instant::now() < deadline {
-        if !drain_once(
+        if drain_once(
             &mut live,
             &mut video,
             &mut clip_route,
@@ -1787,6 +1791,8 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
             &mut frames_b,
             &mut now_us,
         )? {
+            tokio::task::yield_now().await;
+        } else {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }

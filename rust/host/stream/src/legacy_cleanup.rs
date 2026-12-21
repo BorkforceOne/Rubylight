@@ -3686,22 +3686,30 @@ mod tests {
         std::thread::sleep(Duration::from_millis(35));
         assert!(has_pending(&h.app_document.read().unwrap()));
 
-        fs::create_dir_all(&app_offline).unwrap();
-        fs::write(app_offline.join("dxgi.dll"), b"old").unwrap();
+        // Stage both folders with their files and manifests before moving them into place so
+        // the 15 ms background retry worker never observes a half-populated directory without
+        // its Rubylight manifest.
+        let app_stage = app_offline.with_file_name("app_offline.stage");
+        fs::create_dir_all(&app_stage).unwrap();
+        fs::write(app_stage.join("dxgi.dll"), b"old").unwrap();
         fs::write(
-            app_offline.join(name),
+            app_stage.join(name),
             json!({ "by": "Rubylight", "proxy": "dxgi.dll", "files": { "dxgi.dll": placed() } })
                 .to_string(),
         )
         .unwrap();
-        fs::create_dir_all(&neural_offline).unwrap();
-        fs::write(neural_offline.join("winmm.dll"), b"old").unwrap();
+        fs::rename(&app_stage, &app_offline).unwrap();
+
+        let neural_stage = neural_offline.with_file_name("neural_offline.stage");
+        fs::create_dir_all(&neural_stage).unwrap();
+        fs::write(neural_stage.join("winmm.dll"), b"old").unwrap();
         fs::write(
-            neural_offline.join(RECORDS[1].1),
+            neural_stage.join(RECORDS[1].1),
             json!({ "by": "Rubylight", "proxy": "winmm.dll", "files": { "winmm.dll": placed() } })
                 .to_string(),
         )
         .unwrap();
+        fs::rename(&neural_stage, &neural_offline).unwrap();
 
         worker.join().unwrap();
         assert!(!app_offline.join("dxgi.dll").exists());
