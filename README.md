@@ -29,10 +29,10 @@
 
 | What you want to do | How Rubylight 8.0 delivers |
 | --- | --- |
-| **Game at 4K120 HDR anywhere** | Direct Driver Push virtual displays (`rubylight-vdisplay`), Fixed Grid pacing + Phase Lock, Real VRR, **PyroWave 4:4:4**, **Frame Warp 2**, and signed virtual gamepads (`rubylight-vgamepad`). |
+| **Game at 4K120 HDR anywhere** | Direct Driver Push virtual displays (`rubylight-vdisplay`), **zero-latency local cursor &amp; automatic mouse mode**, Fixed Grid pacing + Phase Lock, Real VRR, **PyroWave 4:4:4** (up to 8 Gbps), **Frame Warp 2**, Direct-UDP input, and first-party signed HID drivers (`rubylight-vgamepad` for controllers, keyboard, mouse &amp; Precision Touchpad). |
 | **Share one PC without fighting over the screen** | **Workstation Mode** runs approved apps or a full desktop on an isolated background session while someone games at the desk — with pinned input, private clipboard, scoped files, and timed audio. |
 | **Let an AI assistant operate your PC safely** | Standalone **`rubylight-mcp`** server with direct host capture &amp; input, isolated Spectator virtual display, explicit local approval, live audit feed, and instant **`Ctrl+Alt+Esc`** panic takeover. |
-| **Play on TVs, phones, handhelds, or any browser** | Native [Nightjar](client/README.md) across Android, TV, Desktop, Apple &amp; webOS, stock Moonlight clients, zero-install **`/play`** &amp; **`/guest`** browser streaming, host-drawn Couch Menu, and Instant Replay DVR. |
+| **Play on TVs, phones, handhelds, or any browser** | Native [Nightjar](client/README.md) across Android, TV, Desktop, Apple &amp; webOS, stock Moonlight clients, zero-install **`/play`** &amp; **`/guest`** browser streaming (with local cursor), host-drawn Couch Menu, Couch Party Audio, Launch Curtain, Quick Suspend, Instant Replay DVR, and Away Wake Relay. |
 
 ---
 
@@ -176,11 +176,13 @@ When a stream is live, **Home** becomes your real-time telemetry stage. Blank or
 
 | Stage | What Rubylight does under the hood |
 | --- | --- |
-| **Virtual Display &amp; Capture** | **Direct Driver Push** pulls frames straight out of `rubylight-vdisplay` with zero extra copies. Physical monitors capture via Windows Graphics Capture or Desktop Duplication. |
-| **Pacing &amp; VRR** | **Fixed Grid** source-aware pacing and **Display Phase Lock** align capture to fixed-refresh screens; [Real VRR](client/docs/real-vrr.md) follows the game’s cadence natively on variable-refresh displays. |
-| **Hardware Encoding &amp; 4:4:4** | Native **AMD Radeon AMF** and **NVIDIA NVENC** for H.264, HEVC, and AV1, plus Intel Quick Sync codec probing. **PyroWave 4:4:4** preserves razor-sharp chroma detail for text and HUDs (with [Metal GPU decode](client/docs/pyrowave-decode.md) on Apple Silicon). |
-| **HDR, Audio &amp; Frame Warp** | HDR10, HDR10+, HLG, Dolby Vision, up to 7.1.4 surround or receiver passthrough, and [Frame Warp 2](docs/frame-warp.md) so Nightjar responds to camera turns between host frames. [Trace a single frame](docs/timing-record.md) |
-| **Virtual Controllers** | Signed `rubylight-vgamepad` driver for **Xbox**, **DualSense** (with composite [haptics &amp; speaker](docs/dualsense-haptics.md)), **Switch 2 Pro**, and wired **Steam Controller (2026)**, plus optional [USB forwarding](docs/usb-forwarding.md). |
+| **Virtual Display &amp; Capture** | **Direct Driver Push** pulls composed frames straight out of `rubylight-vdisplay` (480/1000 Hz modes, separate per-device Desktop displays, zero WGC fallback on shared displays) with D3D12 compute queues beside your game. Physical monitors use Windows Graphics Capture with automatic Desktop Duplication failover (plus constant-rate WGC) and lock-screen / headless VM capture. |
+| **Local Cursor &amp; Automatic Mouse** | Hardware cursor separation streams your PC’s live cursor shapes, hotspots, visibility, and clip bounds off the frame path so Nightjar (Desktop—including Captured mode—and Android **Local cursor**) and WebRTC browsers render a **zero-latency local cursor** at native screen refresh. Nightjar’s **Automatic mouse mode** switches seamlessly between captured FPS mouse-look and desktop pointer with zero timers, and separates cleanly before RTX HDR/Video. |
+| **Pacing, Real VRR &amp; Frame Warp 2** | **Fixed Grid** source-aware pacing and **Display Phase Lock** align capture to fixed-refresh screens; [Real VRR](client/docs/real-vrr.md) follows the game’s cadence natively on variable-refresh displays; [Frame Warp 2](docs/frame-warp.md) projects mouse, right-stick, and gyro turns in 3D with central crosshair lock. [Trace a single frame](docs/timing-record.md) |
+| **Hardware Encoding, HDR &amp; 4:4:4** | Native **AMD Radeon AMF** and **NVIDIA NVENC** (including single-pass **High refresh mode**, fence-synced **RTX HDR &amp; RTX Video**, and native NVIDIA 4:4:4) for H.264, HEVC, and AV1, plus **Intel Quick Sync** codec probing. **HDR10, HDR10+, HLG, Dolby Vision**, BT.2446 HDR-to-SDR highlights, 3-step HDR calibration, and **PyroWave 4:4:4** up to 8 Gbps (with [native Metal GPU decode](client/docs/pyrowave-decode.md) on Apple Silicon). |
+| **Audio &amp; Couch Party Mixing** | Up to **7.1.4 Opus**, **lossless Hi-Res PCM**, and Dolby Digital / DD+ passthrough; **Display app (stereo)** per-display audio; game-only audio isolation; **Couch Party Audio** per-guest voice mixing &amp; ducking; and per-game **Play audio on this PC too**. |
+| **First-Party HID Drivers &amp; Direct-UDP** | Signed `rubylight-vgamepad` driver delivers **Xbox**, **DualSense** (with composite [haptics &amp; speaker](docs/dualsense-haptics.md)), **Switch Pro / Switch 2 Pro**, and wired **Steam Controller (2026)** (250 Hz gyro) **plus** hardware-origin **virtual keyboard, mouse, and Windows Precision Touchpad** built in (never flagged as injected input, [details](docs/virtual-mouse.md)), paired with **Direct-UDP input**, DSU emulator motion, and optional [USB forwarding](docs/usb-forwarding.md). |
+| **Wi-Fi &amp; WAN Resilience** | Packet-slab UDP GSO, **GF(2<sup>16</sup>) SIMD FEC**, 4K slice delivery, packet-arrival congestion control, bidirectional **Keep Wi-Fi awake**, oversize scene-cut protection, no-keyframe LTR recovery, SPAKE2 / ChaCha20-Poly1305 security, and dual-stack IPv4/IPv6 roaming &amp; direct P2P internet play. |
 
 ### Interactive Display Topology &amp; Blanket Host Defaults
 
@@ -201,7 +203,7 @@ Create virtual displays automatically matched to every phone, handheld, laptop, 
 
 ### Every Launcher, One Cover-Lit Override Studio
 
-Import your library automatically from **Steam, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox, Microsoft Store, Playnite**, ROM folders, or custom commands. Every title inherits your Blanket host defaults — or click any game to open its cover-lit **Override Studio** for per-game bitrate, frame limit, display mode, config-file swaps, or AMD Radeon / NVIDIA driver profiles (automatically restored on exit).
+Import your library automatically from **Steam** (with optional stream-scoped Big Picture), **Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox, Microsoft Store, Playnite**, **ROM folders** (with emulator profiles), or custom commands (with 6-style auto-generated covers). **Launch Curtain** keeps the game’s cover over desktop and launcher splash windows while it starts, and **Host Hub Sync** keeps per-game profiles and covers synced across paired Nightjar devices. Every title inherits your Blanket host defaults — or click any game to open its cover-lit **Override Studio** for per-game bitrate, RTSS frame limits, Lossless Scaling, emulated controller type, display mode, per-device config-file &amp; registry swaps, or AMD Radeon / NVIDIA driver profiles (automatically restored on exit).
 
 <p align="center">
   <picture>
@@ -251,8 +253,8 @@ No app required on a borrowed laptop, TV browser, or friend’s computer. Pair a
   <sub><b>DEMO</b> · Real CPU-rasterized 8.0 Couch Menu over sample scene (left) and Stream DVR Clips browser (right)</sub>
 </p>
 
-- **Play Together (Co-op &amp; Multi-Client):** Invite another paired device or browser guest into your session, or [set up co-op](docs/nucleus-coop.md) for up to **4 independent players** — each player gets their own picture, audio, and virtual controller.
-- **90-Day Sessions History &amp; Away Wake Relay:** Track frame rate, bitrate, packet loss, and end reasons across every device in **Sessions**, and enrol an always-on home PC as a Nightjar wake relay to [wake a sleeping PC from away](docs/play-anywhere.md#wake-the-pc-from-away) over VPN or [direct internet play](docs/internet-play.md).
+- **Play Together (Co-op &amp; Multi-Client):** Invite another paired device or browser guest into your session, move a live game across devices with **Continue here** or **Dual screen**, or [set up co-op](docs/nucleus-coop.md) for up to **4 independent players** — each player gets their own picture, audio, and virtual controller.
+- **90-Day Sessions History, Clipboard, Remote Power &amp; Self-Healing:** Track frame rate, bitrate, packet loss, and end reasons across every device in **Sessions**, sync text/image/file clipboard bidirectionally, adjust bitrate &amp; presets right from the **system tray**, repair drivers automatically (including **USB/IP Repair Doctor**), remotely **Sleep, Hibernate, Restart, or Shut down**, and enrol an always-on home PC as a Nightjar wake relay to [wake a sleeping PC from away](docs/play-anywhere.md#wake-the-pc-from-away) over VPN or [direct internet play](docs/internet-play.md).
 
 <p align="center">
   <picture>
@@ -288,11 +290,11 @@ Keep your existing Moonlight client. Rubylight speaks the standard Moonlight pro
 
 | Client | Platforms | What it unlocks |
 | --- | --- | --- |
-| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, macOS, iOS, iPadOS, Apple TV, webOS | Workstation Mode, Blanket defaults, Frame Warp 2, Real VRR, locally drawn cursor, Host Hub Sync, Couch Party Audio, PyroWave &amp; packed 4:4:4, QR pairing, full game library, Quick Suspend &amp; Instant Replay, Radeon &amp; NVIDIA driver toggles, MCP takeover HUD |
+| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iOS, iPadOS, Apple TV, webOS | Workstation Mode, Blanket defaults, **local cursor &amp; automatic mouse mode**, Frame Warp 2, Real VRR, Direct-UDP input, 3D LUT calibration, Host Hub Sync, Couch Party Audio, PyroWave &amp; packed 4:4:4, QR pairing, full game library, Quick Suspend &amp; Instant Replay, Radeon &amp; NVIDIA driver toggles, MCP takeover HUD, Decky Loader plugin |
 | [Moonlight](https://moonlight-stream.org) | Windows, macOS, Linux, Android, iOS, Apple TV, Xbox &amp; community ports | H.264, HEVC, and AV1 in SDR or HDR, plus the host-drawn Couch Menu (`L3 + R3`) |
 | [Artemis](https://github.com/ClassicOldSong/moonlight-android) | Android | Virtual displays matched to the device |
 | [Nonary’s Moonlight](https://github.com/Nonary/moonlight-qt) | Desktop (Moonlight-Qt fork) | PyroWave 4:4:4 &amp; DualSense controller speakers |
-| Browsers &amp; Samsung Tizen TVs | WebRTC (`/play`, `/guest`, `/work`) | H.264, HEVC, and AV1 with HDR, surround sound, gamepads, locally drawn cursor, Play Dock &amp; adaptive bitrate ([WebRTC](docs/webrtc.md)) |
+| Browsers &amp; Samsung Tizen TVs | WebRTC (`/play`, `/guest`, `/work`) | H.264, HEVC, and AV1 with HDR, surround sound, gamepads, **local cursor**, Play Dock &amp; adaptive bitrate ([WebRTC](docs/webrtc.md)) |
 
 ---
 
@@ -413,8 +415,13 @@ Rubylight is licensed under **GPL-3.0**. Everyone who helped, with their GitHub 
 - **Wan Arif** ([@zerofltexx](https://github.com/zerofltexx)) for Apple TV (tvOS) support ([#284](https://github.com/RamazanKara/Rubylight/pull/284)), **Cliwen21** ([@cliwen21](https://github.com/cliwen21)) for iPhone Duo screens and fold-aware layouts ([#295](https://github.com/RamazanKara/Rubylight/pull/295)), **Karan Misra** ([@kidoman](https://github.com/kidoman)) for Apple CI runner retries and release verification ([#300](https://github.com/RamazanKara/Rubylight/pull/300)), and **harleybong** ([@harleybong](https://github.com/harleybong)) for webOS packaging, quit handling, build optimization, defaults, polling, and cover-blur memory improvements ([nightjar#388](https://github.com/RamazanKara/nightjar/pull/388)–[#393](https://github.com/RamazanKara/nightjar/pull/393)).
 - Also thank you to [@justin-delano](https://github.com/justin-delano), [@umbertomarotta](https://github.com/umbertomarotta), [@griff12](https://github.com/griff12), [@kobimx](https://github.com/kobimx), [@fpanizza1](https://github.com/fpanizza1), [@MarcAlmirallBertran](https://github.com/MarcAlmirallBertran), [@chakib-belgaid](https://github.com/chakib-belgaid), [@madesho](https://github.com/madesho), and [@Sapd](https://github.com/Sapd) for their merged pull requests.
 
-- It began as a fork of [Vibepollo](https://github.com/Nonary/Vibepollo), whose native AMF encoder came from the same author ([#342](https://github.com/Nonary/Vibepollo/pull/342)). Improvements made here are GPL-3.0 and available for Vibepollo to adopt.
-- Thanks to **Nonary** for Vibepollo, **ClassicOldSong** for Apollo, and **LizardByte and the Sunshine contributors**.
+Rubylight began as a fork of [Vibepollo](https://github.com/Nonary/Vibepollo) (whose native AMF encoder came from the same author, [#342](https://github.com/Nonary/Vibepollo/pull/342)); improvements made here remain GPL-3.0 and available for Vibepollo to adopt. Thanks to **Nonary** for Vibepollo, **ClassicOldSong** for Apollo, and **LizardByte and the Sunshine contributors**.
+
+[License](LICENSE) · [NOTICE](NOTICE) · [Third-party components](rust/THIRD_PARTY.md) · [Project history](docs/butterpollo-cpp.md) · [Code signing policy](docs/code-signing-policy.md) · [Privacy](docs/privacy.md)
+
+<details>
+<summary><strong>Upstream ports &amp; third-party credits</strong></summary>
+
 - The AMD encoder’s low-latency defaults, the statistical video FEC, and the encoder/FEC budget split draw on **qiin2333’s** and the contributors’ work in AlkaidLab’s Foundation Sunshine. The HDR10+ and HDR Vivid metadata writers, their GPU luminance statistics, and the HLG encoding curve are ported in part from **the Foundation Sunshine authors’** code (GPL-3.0), as are the BT.2446 Method B conversion of HDR desktops for SDR streams, AMD Direct Capture’s settings for capturing AMD Fluid Motion Frames, and per-app stream-menu commands and the settings backup and restore follow theirs. The per-app RTX HDR and RTX Video enhancement, and the HDR proxy RTX Video enhancement uses, follow their image enhancement design; the NVIDIA component and its adapter’s NGX set-up follow their native sideload components and TrueHDR adapter. Forcing NVIDIA’s Vertical sync on for virtual display streams follows theirs too.
 - NVENC high refresh mode follows the automatic pass selection in **the Foundation Sunshine authors’** [frame budget code](https://github.com/AlkaidLab/foundation-sunshine/blob/9a4542b42084c325a37f0565f40cf4bdc80f88e0/src/nvenc/frame_budget.cpp) (GPL-3.0).
 - The NVIDIA encoder’s native YUV 4:4:4 input, its conversion layout, and capability check are ported from **LizardByte and the Sunshine contributors’** Sunshine (GPL-3.0), compared against Foundation Sunshine’s copy of the same path; the DSCP switch follows Sunshine’s.
@@ -444,7 +451,7 @@ Rubylight is licensed under **GPL-3.0**. Everyone who helped, with their GitHub 
 - The Windows child desktop and its diagnostic draw on **mattxslv’s** [Annex](https://github.com/mattxslv/annex) (MIT) with **ocr1n’s** launcher rework.
 - Co-op and the optional background game helper run games through **SplitScreen.Me’s** [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) (GPL-3.0) and **Ilyaki’s** ProtoInput (MIT), which you download yourself; Rubylight neither bundles nor downloads them.
 
-[License](LICENSE) · [Third-party components](rust/THIRD_PARTY.md) · [Project history](docs/butterpollo-cpp.md) · [Code signing policy](docs/code-signing-policy.md) · [Privacy](docs/privacy.md)
+</details>
 
 Windows releases after 4.7.1 are signed with a Certum code signing certificate for open-source developers (Open Source Developer Ramazan Kara); earlier releases are unsigned.
 
