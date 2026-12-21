@@ -598,4 +598,12 @@ fn only_the_hosts_and_the_users_own_folders_are_used() {
     let typed = ["ACE type 5".to_string()];
     let entry = verdict(path, 0x10, "S-1-5-18", (&typed, &none), &[SID]).unwrap_err();
     assert!(entry.to_string().contains("ACE type 5"), "{entry}");
+    // AppContainer package and capability SIDs do not grant rights on their own.
+    let cap = [
+        "S-1-5-18".to_string(),
+        "S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176".to_string(),
+        "S-1-15-2-1".to_string(),
+    ];
+    assert!(verdict(path, 0x10, "S-1-5-18", (&cap, &cap), &[SID]).is_ok());
+    assert!(verdict(path, 0x10, &cap[1], (&none, &none), &[SID]).is_err());
 }

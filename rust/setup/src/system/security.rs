@@ -193,16 +193,7 @@ pub(crate) fn other_writer(path: &Path) -> Result<Option<String>> {
                         .add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart))
                         .cast(),
                 );
-                let trusted = [
-                    WinLocalSystemSid,
-                    WinBuiltinAdministratorsSid,
-                    WinCreatorOwnerSid,
-                    WinCreatorOwnerRightsSid,
-                ]
-                .into_iter()
-                .any(|known| IsWellKnownSid(sid, known).as_bool())
-                    || trusted_installer(sid);
-                if !trusted {
+                if !trusted_dacl_sid(sid) {
                     return Ok(Some(account_name(sid)));
                 }
             }
@@ -212,23 +203,60 @@ pub(crate) fn other_writer(path: &Path) -> Result<Option<String>> {
         result.with_context(|| format!("reading the permissions of {}", path.display()))
     }
 }
-/// Whether `sid` is TrustedInstaller's service SID.
-fn trusted_installer(sid: PSID) -> bool {
+/// `sid` in string form (`S-1-...`), if Windows can format it.
+///
+/// # Safety
+/// `sid` must point to a valid SID.
+unsafe fn sid_string(sid: PSID) -> Option<String> {
     use windows::Win32::{
         Foundation::{HLOCAL, LocalFree},
         Security::Authorization::ConvertSidToStringSidW,
     };
     let mut text = PWSTR::null();
-    // SAFETY: text is freed once below after it is read.
+    // SAFETY: the caller ensures `sid` is valid; `text` is freed once below after it is read.
     unsafe {
-        let installer = ConvertSidToStringSidW(sid, &mut text).is_ok()
-            && text.to_string().is_ok_and(|sid| {
-                sid == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
-            });
+        let formatted = ConvertSidToStringSidW(sid, &mut text)
+            .ok()
+            .and_then(|()| text.to_string().ok());
         if !text.is_null() {
             let _ = LocalFree(Some(HLOCAL(text.0.cast())));
         }
-        installer
+        formatted
+    }
+}
+/// Whether `sid` is TrustedInstaller's service SID.
+///
+/// # Safety
+/// `sid` must point to a valid SID.
+unsafe fn trusted_installer(sid: PSID) -> bool {
+    // SAFETY: the caller ensures `sid` is valid.
+    unsafe { sid_string(sid) }.is_some_and(|sid| sid == crate::acl::TRUSTED_INSTALLER)
+}
+/// Whether an allow ACE for `sid` is acceptable in a restricted folder or
+/// ancestor DACL: SYSTEM, Administrators, Creator Owner/Rights,
+/// TrustedInstaller, or an AppContainer package/capability SID
+/// (`S-1-15-2-…`, `S-1-15-3-…`), which never grants rights on its own.
+///
+/// # Safety
+/// `sid` must point to a valid SID.
+unsafe fn trusted_dacl_sid(sid: PSID) -> bool {
+    use windows::Win32::Security::{
+        IsWellKnownSid, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinCreatorOwnerSid,
+        WinLocalSystemSid,
+    };
+    // SAFETY: the caller ensures `sid` is valid.
+    unsafe {
+        [
+            WinLocalSystemSid,
+            WinBuiltinAdministratorsSid,
+            WinCreatorOwnerSid,
+            WinCreatorOwnerRightsSid,
+        ]
+        .into_iter()
+        .any(|known| IsWellKnownSid(sid, known).as_bool())
+            || sid_string(sid).is_some_and(|text| {
+                text == crate::acl::TRUSTED_INSTALLER || !crate::acl::grants_alone(&text)
+            })
     }
 }
 pub fn trusted_ancestors(folder: &Path) -> Result<()> {
@@ -269,9 +297,11 @@ pub fn trusted_parents(folder: &Path) -> Result<()> {
 /// Checks whether a non-trusted principal holds effective rights on an ancestor
 /// directory that allow renaming/deleting the ancestor or its children, or
 /// taking over its ACL. Skips `INHERIT_ONLY_ACE` entries (such as `C:\`'s
-/// `(OI)(CI)(IO)(M)` for Authenticated Users, which do not apply to `C:\` itself)
-/// and allows `C:\ProgramData`'s `FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY` grants.
-fn parent_mutator(
+/// `(OI)(CI)(IO)(M)` for Authenticated Users, which do not apply to `C:\` itself),
+/// allows `C:\ProgramData`'s `FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY` grants, and
+/// skips AppContainer package/capability SIDs (`S-1-15-2-…`, `S-1-15-3-…`),
+/// which Windows 11 places on `C:\` and which never grant rights on their own.
+pub(super) fn parent_mutator(
     path: &Path,
     drive_root: bool,
     administrator_accounts: bool,
@@ -348,15 +378,7 @@ fn parent_mutator(
                         .add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart))
                         .cast(),
                 );
-                let trusted = [
-                    WinLocalSystemSid,
-                    WinBuiltinAdministratorsSid,
-                    WinCreatorOwnerSid,
-                    WinCreatorOwnerRightsSid,
-                ]
-                .into_iter()
-                .any(|known| IsWellKnownSid(sid, known).as_bool())
-                    || trusted_installer(sid)
+                let trusted = trusted_dacl_sid(sid)
                     || (administrator_accounts && administrator_account(sid).unwrap_or(false));
                 if !trusted {
                     return Ok(Some(account_name(sid)));

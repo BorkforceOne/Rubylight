@@ -1139,7 +1139,9 @@ pub fn program_files() -> PathBuf {
 }
 
 #[cfg(test)]
-use security::{administrator_account, not_found, system_drive_root, trusted_owner, vanished};
+use security::{
+    administrator_account, not_found, parent_mutator, system_drive_root, trusted_owner, vanished,
+};
 #[cfg(test)]
 use services::{StartupPlan, open_service, service_start_type, startup_plan};
 #[cfg(test)]

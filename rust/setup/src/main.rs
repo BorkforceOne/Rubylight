@@ -14,6 +14,10 @@
 //! rubylight-setup.exe --repair [--quiet]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+// Shared with butterpollo-session, which uses more of this module.
+#[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
+#[path = "../../core/session/src/acl.rs"]
+mod acl;
 mod detect;
 // Shared with butterpollo-media-policy, which uses more of this module.
 #[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]

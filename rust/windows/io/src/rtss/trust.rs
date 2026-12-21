@@ -7,7 +7,7 @@
 //! while used.
 
 use anyhow::{Context, Result, bail, ensure};
-use butterpollo_session::acl::{ADMINISTRATORS, Rights, Security};
+use butterpollo_session::acl::{ADMINISTRATORS, Rights, Security, grants_alone};
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
@@ -147,7 +147,7 @@ pub(super) fn check_security(path: &Path, security: &Security, mode: TrustMode) 
         let non_admin_writers: Vec<String> = security
             .writers
             .iter()
-            .filter(|sid| !ADMINISTRATORS.contains(&sid.as_str()))
+            .filter(|sid| grants_alone(sid) && !ADMINISTRATORS.contains(&sid.as_str()))
             .map(|sid| account_label(sid))
             .collect();
         if !non_admin_writers.is_empty() {

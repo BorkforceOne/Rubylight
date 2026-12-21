@@ -77,6 +77,7 @@ WINDOWS_ONLY_HOST_PREFIXES = (
 # explicitly pull rust/setup into host_dirs so dev.py catches standalone-compilation breaks.
 SETUP_PATH_INPUTS = (
     'rust/core/media-policy/src/encoder_gpu.rs',
+    'rust/core/session/src/acl.rs',
     'rust/core/session/src/host_service.rs',
     'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs',

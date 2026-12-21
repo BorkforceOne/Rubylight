@@ -511,6 +511,43 @@ fn trust_verdict_accepts_only_administrators_and_rejects_links_and_non_admins() 
         let err = trust::check_security(path, &linked, mode).unwrap_err();
         assert!(err.to_string().contains("link"), "{mode:?}: {err}");
     }
+    // Windows 11 AppContainer package and capability SIDs on C:\ never grant
+    // access on their own, so they must not block RTSS, while still failing as
+    // owner or when paired with a real non-admin writer.
+    const C_CAPABILITY: &str = "S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176";
+    let cap_writer = Security {
+        link: false,
+        owner: "S-1-5-32-544".into(),
+        writers: vec!["S-1-5-18".into(), C_CAPABILITY.into(), "S-1-15-2-1".into()],
+    };
+    trust::check_security(
+        Path::new(r"C:\"),
+        &cap_writer,
+        TrustMode::AdministratorsOnly,
+    )
+    .unwrap();
+    let cap_owner = Security {
+        link: false,
+        owner: C_CAPABILITY.into(),
+        writers: vec!["S-1-5-18".into()],
+    };
+    assert!(
+        trust::check_security(Path::new(r"C:\"), &cap_owner, TrustMode::AdministratorsOnly)
+            .is_err()
+    );
+    let cap_plus_user = Security {
+        link: false,
+        owner: "S-1-5-32-544".into(),
+        writers: vec![C_CAPABILITY.into(), "S-1-5-11".into()],
+    };
+    assert!(
+        trust::check_security(
+            Path::new(r"C:\"),
+            &cap_plus_user,
+            TrustMode::AdministratorsOnly
+        )
+        .is_err()
+    );
 }
 
 #[test]
