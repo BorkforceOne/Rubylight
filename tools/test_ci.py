@@ -1132,7 +1132,13 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         release_job = release['jobs']['release']
         self.assertIn('ios', release_job['needs'])
         publish_run = next(s['run'] for s in release_job['steps'] if s.get('id') == 'publish')
-        self.assertIn('ios/nightjar-ios-*.ipa', publish_run)
+        self.assertIn('ios/nightjar-ios-${VERSION}-arm64.ipa', publish_run)
+        generate = next(s for s in release_job['steps'] if 'gen_ios_source.py' in s.get('run', ''))
+        self.assertIn("!contains(env.VERSION, '-')", generate['if'])
+        self.assertIn('--ipa "$ipa"', generate['run'])
+        self.assertIn('--out nightjar-source.json', generate['run'])
+        self.assertIn('cp nightjar-source.json out/', publish_run)
+        self.assertIn('sha256sum nightjar-*', publish_run)
 
     def test_rc_workflow_deletes_draft_and_tag_on_dispatch_failure_and_keeps_scripts_synced(self):
         rc_wf = yaml.safe_load((ci.ROOT / 'client/.github/workflows/rc.yml').read_text(encoding='utf-8'))
