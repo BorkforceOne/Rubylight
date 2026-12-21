@@ -52,6 +52,19 @@ test('every card is a setting the catalog lets a layer override, and the #140 ke
   assert.equal(allowed.includes('sunshine_name'), false);
 });
 
+test('Desktop on one TV can set a still-picture rate or return to automatic pacing', () => {
+  const key = 'minimum_fps_target';
+  assert.ok(lib.CASCADE_GROUPS.find(group => group.id === 'stream').keys.includes(key));
+  const rate = lib.cascadeSetting(key);
+  const effective = text => lib.resolve(rate, layers({ pair: { [key]: lib.storedValue(rate, text) }, app: { [key]: 20 } }));
+  assert.equal(lib.shown(rate, lib.resolve(rate, layers()).value), 'Automatic');
+  assert.equal(lib.rangeError(rate, '48'), '');
+  assert.equal(lib.shown(rate, effective('48').value), '48 fps');
+  assert.equal(lib.shown(rate, effective('0').value), 'Automatic');
+  assert.equal(effective('').owner, 'app');
+  assert.equal(effective('').value, 20);
+});
+
 test('the deciding layer is the first that sets a value: game on device, game, device, then the host', () => {
   const bitrate = lib.cascadeSetting('max_bitrate');
   const owner = values => lib.resolve(bitrate, layers(values)).owner;

@@ -968,6 +968,8 @@ Display selection has dedicated rules: a device's explicit virtual-display mode 
 
 ### One game on one device
 
+To set a still-picture refresh rate just for the TV, open **Games → Desktop → Per device**, choose the TV and expand **Stream and codec** under **More stream settings**. Set **Static screen refresh rate** to `48` for a 48 fps target whenever the picture is unchanged, or `0` for automatic pacing. Clear the override to inherit the next layer.
+
 An app can have settings of its own for one paired device, such as a 60 fps frame limit on the TV and 120 on a handheld. On the app's page in **Games**, the **Per device** panel adds a paired device and sets its **Stream preset**, **Frame limit** (`frame_limiter_fps_limit`, 0 for the stream's frame rate), **What to stream** (`capture_window`: the display or [the game's window](#the-apps-window-in-place-of-a-display)), **Radeon preset** and [managed game files](#managed-game-files). "Same as the game" leaves the app's own setting in place.
 
 The app stores them in `device-overrides`, an object keyed by the device's id (its uuid in `GET /api/clients/list`). Each block holds the app's own keys for that device: `config-overrides`, `radeon-profile` with `radeon-settings`, and `game-files`.
