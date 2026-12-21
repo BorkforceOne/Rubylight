@@ -21,7 +21,7 @@ python3 tools/mcp.py build --release
 Default staging locations (override with `--install-dir DIR`):
 
 - **Linux / macOS:** `$XDG_CACHE_HOME/rubylight-build/bin/rubylight-mcp` (default `~/.cache/rubylight-build/bin/rubylight-mcp`)
-- **Windows:** `%LOCALAPPDATA%\Rubylight\bin\rubylight-mcp.exe`
+- **Windows:** `%LOCALAPPDATA%\Rubylight\bin\rubylight-mcp.exe` (and bundled directly at `C:\Program Files\Rubylight\rubylight-mcp.exe` by `rubylight-setup.exe`)
 
 `python3 tools/mcp.py build` prints the staged absolute path and its SHA-256 digest.
 

@@ -455,13 +455,13 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
             if !isolated_targets.is_empty() && !isolated_owners_separated(&kept, &isolated_targets)
             {
                 tracing::warn!(displays = ?targets, "refusing kept arrangement that violates isolated display separation");
-                lay_out(state, desired, &current)?
+                lay_out(state, desired, &current, &isolated_targets)?
             } else {
-                lay_out(state, kept, &current).or_else(|error| {
+                lay_out(state, kept, &current, &isolated_targets).or_else(|error| {
                     // Never the reason a stream fails: the next stream lays them out as usual too.
                     tracing::warn!(error = %format!("{error:#}"), displays = ?targets, "Windows refused the kept arrangement of a device's two screens; forgetting it and laying them out as usual");
                     remembered::forget(&targets);
-                    lay_out(state, desired, &current)
+                    lay_out(state, desired, &current, &isolated_targets)
                 })?
             }
         }
@@ -471,7 +471,7 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
             {
                 anyhow::bail!("isolated display layout lost separation gap");
             }
-            lay_out(state, desired, &current)?
+            lay_out(state, desired, &current, &isolated_targets)?
         }
     };
     settle_layout(
@@ -497,9 +497,89 @@ pub(super) fn layout_matches_current(current: &[Node], desired: &[Node]) -> bool
             .is_some_and(|cur| cur.desired_position == want.desired_position)
     })
 }
+/// Validates that every active isolated owner in `nodes` has a strictly
+/// non-overlapping desktop rectangle relative to every other active display
+/// (zero shared interior pixels), even when Windows `SetDisplayConfig` snaps
+/// non-contiguous dead-zone coordinates (such as `(64000, 64000)`) to a
+/// contiguous position.
+pub(super) fn isolated_owners_disjoint(nodes: &[Node], isolated_targets: &[String]) -> bool {
+    let extent = |n: &Node| {
+        let (x, y) = (
+            i64::from(n.desired_position.x),
+            i64::from(n.desired_position.y),
+        );
+        (
+            x,
+            y,
+            x + i64::from(n.mode.width),
+            y + i64::from(n.mode.height),
+        )
+    };
+    nodes
+        .iter()
+        .filter(|n| n.active && isolated_targets.iter().any(|id| id == &n.device_id))
+        .all(|iso| {
+            if iso.mode.width == 0 || iso.mode.height == 0 {
+                return false;
+            }
+            let a = extent(iso);
+            nodes
+                .iter()
+                .filter(|other| other.active && other.device_id != iso.device_id)
+                .all(|other| {
+                    let b = extent(other);
+                    a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1
+                })
+        })
+}
+
+/// Reconciles `desired` positions with the actual desktop positions Windows
+/// committed after `SetDisplayConfig` (`SDC_ALLOW_CHANGES`), which can snap
+/// non-contiguous dead-zone coordinates to a contiguous placement.
+///
+/// Fails closed (leaves `desired` unchanged and returns `false`) if the active
+/// display set changed or if any isolated owner overlaps another active display.
+pub(super) fn reconcile_committed_positions(
+    desired: &mut [Node],
+    committed: &[Node],
+    isolated_targets: &[String],
+) -> bool {
+    if active_ids(desired) != active_ids(committed) {
+        return false;
+    }
+    if !isolated_targets.is_empty() && !isolated_owners_disjoint(committed, isolated_targets) {
+        return false;
+    }
+    for want in desired.iter_mut().filter(|n| n.active) {
+        let Some(actual) = committed
+            .iter()
+            .find(|cur| cur.active && cur.device_id == want.device_id)
+        else {
+            return false;
+        };
+        if want.desired_position != actual.desired_position {
+            tracing::info!(
+                device_id = %want.device_id,
+                requested_x = want.desired_position.x,
+                requested_y = want.desired_position.y,
+                committed_x = actual.desired_position.x,
+                committed_y = actual.desired_position.y,
+                "Windows SetDisplayConfig normalized display position; recording committed placement"
+            );
+            want.desired_position = actual.desired_position;
+        }
+    }
+    true
+}
+
 /// Put `desired` on the displays (on from `current`) and record it for recovery;
 /// returns what it put and whether any `SetDisplayConfig` change was committed.
-fn lay_out(state: &State, mut desired: Vec<Node>, current: &[Node]) -> Result<(Vec<Node>, bool)> {
+fn lay_out(
+    state: &State,
+    mut desired: Vec<Node>,
+    current: &[Node],
+    isolated_targets: &[String],
+) -> Result<(Vec<Node>, bool)> {
     keep_switched_off(&mut desired, &state.applied);
     if let Some(before) = &state.before {
         crate::display_recovery::arrangement(Some((before.clone(), desired.clone())))?;
@@ -518,6 +598,9 @@ fn lay_out(state: &State, mut desired: Vec<Node>, current: &[Node]) -> Result<(V
             .map(|n| (n.device_id.clone(), n.desired_position))
             .collect(),
     )?;
+    if let Ok(committed) = Topology::query().and_then(|t| t.nodes()) {
+        reconcile_committed_positions(&mut desired, &committed, isolated_targets);
+    }
     Ok((desired, true))
 }
 /// The connected displays known to be physical (see [`arriving_displays`]).

@@ -356,10 +356,26 @@ pub fn evaluate_doctor_probes(
 /// Order: canonical scoped `rubylight-mcp-<kind>-<scope>` -> canonical unscoped
 /// `rubylight-mcp-<kind>` -> legacy compatibility names.
 pub fn windows_socket_candidates(target: IpcTargetMode, scope: Option<&str>) -> Vec<PathBuf> {
+    windows_socket_candidates_with_computer(target, scope, None)
+}
+
+/// Builds the ordered Windows named-pipe candidate list for `target`, an
+/// optional per-user `scope`, and an optional machine `computer_scope` (which
+/// matches `ApolloService` running as `LocalSystem`, where `USERNAME` is
+/// `<COMPUTERNAME>$`).
+pub fn windows_socket_candidates_with_computer(
+    target: IpcTargetMode,
+    scope: Option<&str>,
+    computer_scope: Option<&str>,
+) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let push_unique = |list: &mut Vec<PathBuf>, p: String| {
         let pb = PathBuf::from(p);
-        if !list.contains(&pb) {
+        if !list.iter().any(|existing| {
+            existing
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&pb.to_string_lossy())
+        }) {
             list.push(pb);
         }
     };
@@ -380,6 +396,9 @@ pub fn windows_socket_candidates(target: IpcTargetMode, scope: Option<&str>) -> 
     let push_host = |list: &mut Vec<PathBuf>| {
         if let Some(s) = scope {
             push_unique(list, windows_pipe_name("host", Some(s)));
+        }
+        if let Some(cs) = computer_scope {
+            push_unique(list, windows_pipe_name("host", Some(cs)));
         }
         push_unique(list, windows_pipe_name("host", None));
         push_unique(list, r"\\.\pipe\Rubylight.Mcp.default".to_owned());
@@ -402,7 +421,8 @@ pub fn default_socket_candidates(target: IpcTargetMode) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         let scope = rubylight_native_api::mcp_ipc::current_windows_pipe_scope();
-        windows_socket_candidates(target, scope.as_deref())
+        let computer_scope = rubylight_native_api::mcp_ipc::current_windows_computer_pipe_scope();
+        windows_socket_candidates_with_computer(target, scope.as_deref(), computer_scope.as_deref())
     }
     #[cfg(not(windows))]
     {
@@ -1008,6 +1028,31 @@ mod tests {
         );
         assert_eq!(host[1], PathBuf::from(r"\\.\pipe\rubylight-mcp-host"));
         assert!(host.contains(&PathBuf::from(r"\\.\pipe\Rubylight.Mcp.default")));
+
+        let host_with_computer = windows_socket_candidates_with_computer(
+            IpcTargetMode::Host,
+            Some("ramazan"),
+            Some("HOMEPC"),
+        );
+        assert_eq!(
+            host_with_computer[0],
+            PathBuf::from(r"\\.\pipe\rubylight-mcp-host-ramazan")
+        );
+        assert_eq!(
+            host_with_computer[1],
+            PathBuf::from(r"\\.\pipe\rubylight-mcp-host-HOMEPC")
+        );
+        assert_eq!(
+            host_with_computer[2],
+            PathBuf::from(r"\\.\pipe\rubylight-mcp-host")
+        );
+        // Case-insensitive dedup when user scope matches computer scope.
+        let host_dedup = windows_socket_candidates_with_computer(
+            IpcTargetMode::Host,
+            Some("homepc"),
+            Some("HOMEPC"),
+        );
+        assert_eq!(host_dedup.len(), 3);
     }
 
     #[test]

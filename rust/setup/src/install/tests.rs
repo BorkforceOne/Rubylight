@@ -110,8 +110,8 @@ fn replacing_stays_as_it_was_and_side_by_side_touches_only_rubylight() {
     for service in OLD_SERVICES {
         assert!(!keeping.stop.contains(&service), "{service}");
     }
-    assert_eq!(HOST_PROCESSES[..4], OWN_PROCESSES);
-    for other in &HOST_PROCESSES[4..] {
+    assert_eq!(HOST_PROCESSES[..5], OWN_PROCESSES);
+    for other in &HOST_PROCESSES[5..] {
         assert!(!keeping.end.contains(other), "{other}");
     }
 }

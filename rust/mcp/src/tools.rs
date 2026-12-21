@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use rubylight_native_api::mcp_ipc::{
     AgentControlAction as WireAgentControlAction, CaptureCrop, CaptureFormat as WireCaptureFormat,
@@ -452,7 +452,8 @@ impl From<MouseButtonParam> for WireMouseButton {
 /// Parameters for `mouse_action`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct MouseActionParams {
-    /// Mouse action to perform.
+    /// Mouse action to perform (also accepts `"action"` as an alias).
+    #[serde(alias = "action")]
     pub kind: MouseActionKindParam,
     /// Logical X coordinate (mapped and bounds-checked via `DisplayGeometry::logical_to_stream`).
     pub x: Option<f64>,
@@ -1606,11 +1607,15 @@ impl RubylightMcpServer {
 impl ServerHandler for RubylightMcpServer {
     fn get_info(&self) -> ServerConfig {
         let instructions = if self.dev_enabled {
-            "Rubylight dual-mode MCP server (computer-use + dev diagnostics enabled). Control actions require explicit opt-in and human approval; human input always preempts."
+            "Rubylight dual-mode MCP server (computer-use + dev diagnostics enabled). Call agent_control(action=\"request_control\") before screen_capture or input actions; control actions require explicit opt-in and human approval; human input always preempts."
         } else {
-            "Rubylight computer-use MCP server. Control actions require explicit opt-in and human approval; human input always preempts."
+            "Rubylight computer-use MCP server. Call agent_control(action=\"request_control\") before screen_capture or input actions; control actions require explicit opt-in and human approval; human input always preempts."
         };
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                "rubylight-mcp",
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_instructions(instructions)
     }
 }
@@ -1832,5 +1837,22 @@ mod tests {
             diff, 0.0,
             "static checkerboard and crisp text must never false-trigger wait_for_visual_change"
         );
+    }
+
+    #[test]
+    fn server_info_advertises_rubylight_mcp_and_mouse_action_accepts_action_alias() {
+        let ipc = Arc::new(McpIpcClient::new(crate::ipc::IpcTargetMode::Auto, None));
+        let server = RubylightMcpServer::new(ipc, false);
+        let info = server.get_info();
+        assert_eq!(info.server_info.name, "rubylight-mcp");
+        assert_eq!(info.server_info.version, env!("CARGO_PKG_VERSION"));
+
+        let from_kind: MouseActionParams =
+            serde_json::from_str(r#"{"kind":"move","x":10,"y":20}"#).expect("kind field");
+        assert!(matches!(from_kind.kind, MouseActionKindParam::Move));
+
+        let from_action: MouseActionParams =
+            serde_json::from_str(r#"{"action":"click","x":10,"y":20}"#).expect("action alias");
+        assert!(matches!(from_action.kind, MouseActionKindParam::Click));
     }
 }

@@ -218,7 +218,9 @@ pub unsafe extern "C" fn evt_file_cleanup(file_object: WDFFILEOBJECT) {
     if let Some((pid, removed)) = reaped {
         let n = removed.len();
         crate::monitor::depart(removed);
-        dbglog!("[rlvd] owner {pid}: last control handle closed; departed {n} monitor(s)");
+        if n > 0 {
+            dbglog!("[rlvd] owner {pid}: last control handle closed; departed {n} monitor(s)");
+        }
     }
 }
 

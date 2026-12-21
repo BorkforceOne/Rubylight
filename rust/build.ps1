@@ -304,7 +304,7 @@ try {
     # Build all shipped host, installer, Vulkan layer and diagnostic probe targets in one
     # invocation so workspace features unify once (skipping LTO-linking 48 internal dev probes).
     $buildArgs = @('build',
-        '-p', 'butterpollo', '-p', 'butterpollo-setup', '-p', 'butterpollo-vulkan-layer', '-p', 'butterpollo-probes',
+        '-p', 'butterpollo', '-p', 'butterpollo-setup', '-p', 'butterpollo-vulkan-layer', '-p', 'butterpollo-probes', '-p', 'rubylight-mcp',
         '--lib',
         '--bin', 'butterpollo',
         '--bin', 'butterpollo-start',
@@ -312,6 +312,7 @@ try {
         '--bin', 'butterpollo-performance',
         '--bin', 'butterpollo-protocol-performance',
         '--bin', 'butterpollo-video-packet-performance',
+        '--bin', 'rubylight-mcp',
         '--locked')
     $profile = 'debug'
     if (!$DebugBuild) { $buildArgs += '--release'; $profile = 'release' }
@@ -335,8 +336,8 @@ try {
             Remove-Item -LiteralPath $resolvedDistribution -Recurse -Force
         }
         New-Item -ItemType Directory -Path "$distribution\assets\web", "$distribution\licenses" -Force | Out-Null
-        # With the diagnostic probes from rust/probes.
-        foreach ($exe in @('butterpollo.exe', 'butterpollo-service.exe', 'butterpollo-setup.exe', 'butterpollo-performance.exe', 'butterpollo-protocol-performance.exe', 'butterpollo-video-packet-performance.exe')) { Copy-Item -LiteralPath (Join-Path $output $exe) -Destination $distribution }
+        # With the diagnostic probes from rust/probes and the standalone MCP server.
+        foreach ($exe in @('butterpollo.exe', 'butterpollo-service.exe', 'butterpollo-setup.exe', 'butterpollo-performance.exe', 'butterpollo-protocol-performance.exe', 'butterpollo-video-packet-performance.exe', 'rubylight-mcp.exe')) { Copy-Item -LiteralPath (Join-Path $output $exe) -Destination $distribution }
         # The previous release's service, checked against its SHA256SUMS, while
         # the service's version is unchanged: a new windres or CI image cannot
         # change its file. CI fails when it cannot read that release; a local

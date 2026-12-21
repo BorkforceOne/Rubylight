@@ -1948,8 +1948,8 @@ impl HostMcpBackend for StreamMcpBackend {
                         ));
                     }
                 };
-            let (topology_verified, stable_identity) =
-                match (|| -> anyhow::Result<(bool, Option<SpectatorMonitorIdentity>)> {
+            let (topology_verified, stable_identity, diag_matches, diag_stable) =
+                match (|| -> anyhow::Result<(bool, Option<SpectatorMonitorIdentity>, bool, bool)> {
                     let topology = butterpollo_win_display::display::Topology::query()?;
                     let monitors = topology.active_monitors_strict()?;
                     let current_nodes = topology.nodes_of_monitors(&monitors)?;
@@ -1963,13 +1963,14 @@ impl HostMcpBackend for StreamMcpBackend {
                     let (post_out, post_gen) = retained.capture_target();
                     let target_stable =
                         post_out.eq_ignore_ascii_case(&display_id) && post_gen == retained_gen;
-                    Ok(evaluate_spectator_acquisition(
+                    let (verified, identity) = evaluate_spectator_acquisition(
                         Ok(&candidates),
                         &display_id,
                         retained_gen,
                         matches,
                         target_stable,
-                    ))
+                    );
+                    Ok((verified, identity, matches, target_stable))
                 })() {
                     Ok(res) => res,
                     Err(err) => {
@@ -1979,13 +1980,14 @@ impl HostMcpBackend for StreamMcpBackend {
                             error = %msg,
                             "strict active-route topology enumeration failed during spectator display acquisition"
                         );
-                        evaluate_spectator_acquisition(
+                        let (verified, identity) = evaluate_spectator_acquisition(
                             Err(msg.as_str()),
                             &display_id,
                             retained_gen,
                             false,
                             false,
-                        )
+                        );
+                        (verified, identity, false, false)
                     }
                 };
             if !verify_isolated_placement(
@@ -1997,6 +1999,8 @@ impl HostMcpBackend for StreamMcpBackend {
                     display_id = %display_id,
                     arrangement = ?actual,
                     topology_verified,
+                    arrangement_matches = diag_matches,
+                    target_stable = diag_stable,
                     has_identity = stable_identity.is_some(),
                     "spectator virtual display could not be verified in Arrangement::Isolated; releasing display"
                 );

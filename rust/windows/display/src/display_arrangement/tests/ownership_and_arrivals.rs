@@ -193,6 +193,55 @@ fn noop_layout_skips_save_current_and_detects_active_or_position_changes() {
     ));
     assert!(!layout_matches_current(&[cur_a.clone(), cur_b], &[cur_a]));
 }
+
+#[test]
+fn reconcile_committed_positions_accepts_disjoint_windows_snap_and_rejects_overlap() {
+    let mut phys = node("phys", true, true);
+    phys.desired_position = Position { x: 0, y: 0 };
+    phys.mode.width = 2560;
+    phys.mode.height = 1440;
+
+    let mut iso_desired = node("iso", true, false);
+    iso_desired.desired_position = Position { x: 64000, y: 64000 };
+    iso_desired.mode.width = 1280;
+    iso_desired.mode.height = 720;
+
+    // Windows SetDisplayConfig snaps (64000, 64000) to a disjoint adjacent/corner rect.
+    let mut iso_snapped = iso_desired.clone();
+    iso_snapped.desired_position = Position { x: 2560, y: 0 };
+
+    let mut desired = vec![phys.clone(), iso_desired.clone()];
+    let committed = vec![phys.clone(), iso_snapped.clone()];
+    let targets = vec!["iso".to_owned()];
+    assert!(reconcile_committed_positions(
+        &mut desired,
+        &committed,
+        &targets
+    ));
+    assert!(layout_matches_current(&committed, &desired));
+    assert_eq!(desired[1].desired_position, Position { x: 2560, y: 0 });
+
+    // Overlapping/cloned placement MUST fail closed and leave desired untouched.
+    let mut iso_overlap = iso_desired.clone();
+    iso_overlap.desired_position = Position { x: 0, y: 0 };
+    let mut desired_bad = vec![phys.clone(), iso_desired.clone()];
+    let committed_bad = vec![phys.clone(), iso_overlap];
+    assert!(!reconcile_committed_positions(
+        &mut desired_bad,
+        &committed_bad,
+        &targets
+    ));
+    assert!(!layout_matches_current(&committed_bad, &desired_bad));
+
+    // Stray active display MUST fail closed.
+    let stray = node("stray", true, false);
+    let mut desired_stray = vec![phys.clone(), iso_desired];
+    assert!(!reconcile_committed_positions(
+        &mut desired_stray,
+        &[phys, iso_snapped, stray],
+        &targets
+    ));
+}
 #[test]
 fn a_layout_without_a_display_on_its_way_out_is_not_saved_under_its_entry() {
     let mut state = saving_state("a");

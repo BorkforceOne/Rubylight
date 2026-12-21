@@ -121,18 +121,20 @@ fn secure_profile_deferred_retry(profile: &Path, first: anyhow::Error, warnings:
     }
 }
 /// Rubylight's own processes.
-pub const OWN_PROCESSES: [&str; 4] = [
+pub const OWN_PROCESSES: [&str; 5] = [
     "butterpollo.exe",
     "butterpollo-service.exe",
     "Start Rubylight.exe",
     "Start Butterpollo.exe",
+    "rubylight-mcp.exe",
 ];
 /// Processes of Rubylight and of the hosts it replaces.
-pub const HOST_PROCESSES: [&str; 10] = [
+pub const HOST_PROCESSES: [&str; 11] = [
     "butterpollo.exe",
     "butterpollo-service.exe",
     "Start Rubylight.exe",
     "Start Butterpollo.exe",
+    "rubylight-mcp.exe",
     "sunshine.exe",
     "sunshinesvc.exe",
     "sunshine_wgc_capture.exe",
