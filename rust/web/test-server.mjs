@@ -108,7 +108,10 @@ function attachSsrCache(server, configFile) {
       const origInvalidateModule = graph.invalidateModule.bind(graph);
       graph.invalidateModule = (mod, ...rest) => {
         fileHashes.clear();
-        if (mod?.id) deliveredEpoch.set(mod.id, -1);
+        if (mod?.id) {
+          deliveredEpoch.set(mod.id, -1);
+          deliveredEpoch.set(mod.id.replaceAll('\\', '/'), -1);
+        }
         if (mod?.url) deliveredEpoch.set(mod.url, -1);
         return origInvalidateModule(mod, ...rest);
       };

@@ -28,7 +28,10 @@ test('SSR transform cache refreshes after file edits and Vite moduleGraph invali
   assert.equal(afterInvalidateAll.version, 2);
 
   await writeFile(modPath, 'export const version: number = 3;\n', 'utf8');
-  const graphMod = warmServer.moduleGraph.getModuleById(modPath) ?? { id: modPath, url: modUrl, file: modPath };
+  const modId = modPath.replaceAll('\\', '/');
+  const graphMod = warmServer.moduleGraph.getModuleById(modId)
+    ?? warmServer.moduleGraph.getModuleById(modPath)
+    ?? { id: modId, url: modUrl, file: modId };
   warmServer.moduleGraph.invalidateModule(graphMod);
   const afterInvalidateModule = await warmServer.ssrLoadModule(modUrl);
   assert.equal(afterInvalidateModule.version, 3);

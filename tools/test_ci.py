@@ -316,7 +316,12 @@ class Filters(unittest.TestCase):
         self.assertIn('<<< "$changed"', run_script)
         m = re.search(r"if (grep -Eq '[^']+' <<< \"\$changed\"); then", run_script)
         self.assertIsNotNone(m, 'missing here-string grep check in nightjar-macos.yml')
-        if shutil.which('bash'):
+        bash = shutil.which('bash')
+        if os.name == 'nt':
+            # Avoid Windows System32\bash.exe (WSL launcher) which lacks stdin/path parity with CI Bash.
+            git_bash = pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Git/bin/bash.exe'
+            bash = str(git_bash) if git_bash.is_file() else None
+        if bash:
             # Reproduce Astra's >160 KB changed-file list with a matching path on line 1.
             big_changed = '\n'.join(
                 ['rust/codec-patches/pyrowave/0001-metal.patch']
@@ -324,7 +329,7 @@ class Filters(unittest.TestCase):
             )
             self.assertGreater(len(big_changed.encode('utf-8')), 160_000)
             res = subprocess.run(
-                ['bash', '-c', f'set -euo pipefail; changed="$(cat)"; if {m.group(1)}; then echo true; else echo false; fi'],
+                [bash, '-c', f'set -euo pipefail; changed="$(cat)"; if {m.group(1)}; then echo true; else echo false; fi'],
                 input=big_changed, capture_output=True, text=True, timeout=15,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -396,8 +401,13 @@ class Filters(unittest.TestCase):
             dll.unlink()
             missing = run_key(sysroot)
             self.assertNotEqual(missing, base)
-            # Empty SystemRoot falls back to C:\Windows (unavailable on Linux).
-            self.assertEqual(run_key(''), missing)
+            # Empty SystemRoot falls back to C:\Windows (matches explicit C:\Windows when present, else unavailable).
+            expected_default = (
+                run_key(r'C:\Windows')
+                if pathlib.Path(r'C:\Windows\System32\d3dcompiler_47.dll').is_file()
+                else missing
+            )
+            self.assertEqual(run_key(''), expected_default)
 
     def test_android_and_macos_workflows_avoid_redundant_rust_builds(self):
         build_android = (ci.ROOT / 'client/protocol/build-android.sh').read_text(encoding='utf-8')
