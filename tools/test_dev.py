@@ -1701,6 +1701,30 @@ class LinuxTier0(unittest.TestCase):
         for path in ('rust/windows/display/src/lib.rs', 'rust/probes/src/audio_probe.rs'):
             self.assertNotIn('workstation', checks(path, platform='linux')[0])
 
+    def test_editing_probes_enables_dev_probes_feature_on_windows(self):
+        check = checks('rust/probes/src/audio_probe.rs', platform='win32')[0]['host']
+        self.assertEqual(check.features, ['butterpollo-probes/dev-probes'])
+        self.assertIn('--features butterpollo-probes/dev-probes', check.describe())
+        self.assertEqual(checks('rust/core/config/src/lib.rs', platform='win32')[0]['host'].features, [])
+        self.assertEqual(checks('rust/probes/src/workstation.rs', platform='linux')[0]['workstation'].features, [])
+        for fast, nextest in ((True, False), (False, True), (False, False)):
+            with self.subTest(fast=fast, nextest=nextest), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(dev.sys, 'platform', 'win32'), \
+                    mock.patch.object(dev, 'host_env', return_value={}), \
+                    mock.patch.object(dev, 'has_nextest', return_value=nextest), \
+                    mock.patch.object(dev, 'start_user_idle', return_value=None), \
+                    mock.patch.object(dev, 'end_user_idle', return_value=None), \
+                    mock.patch.object(dev, 'doctest_crates', return_value=[]), \
+                    mock.patch.object(dev, 'run', return_value=0) as run:
+                self.assertTrue(dev.execute(check, ROOT, pathlib.Path(directory) / 'log', directory,
+                                            local=True, fast=fast))
+                for call in run.call_args_list:
+                    cmd = call.args[0]
+                    if cmd[1] == 'fmt':
+                        self.assertNotIn('--features', cmd)
+                    else:
+                        self.assertEqual(cmd[cmd.index('--features') + 1], 'butterpollo-probes/dev-probes')
+
     def test_workstation_commands_never_select_the_whole_package_on_linux(self):
         check = checks('rust/probes/src/workstation.rs', platform='linux')[0]['workstation']
         for fast, nextest in ((True, False), (False, True), (False, False)):

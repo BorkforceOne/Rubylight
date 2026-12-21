@@ -10,6 +10,12 @@ publish = false
 # They are bins, not examples of core and windows: building examples brings
 # every member's dev-dependencies into feature resolution, which rebuilt
 # Windows crates with test-only features for the package.
+[features]
+# Internal zero-test hardware dev probes; off by default so workspace clippy and
+# test builds skip compiling and linking them. Probes with unit tests stay
+# un-gated so `cargo nextest run --workspace --locked` always runs every test.
+dev-probes = []
+
 [[bin]]
 name = "butterpollo-performance"
 path = "src/performance.rs"
@@ -29,16 +35,19 @@ test = false
 name = "amf_quality"
 path = "src/amf_quality.rs"
 test = false
+required-features = ["dev-probes"]
 
 [[bin]]
 name = "audio_probe"
 path = "src/audio_probe.rs"
 test = false
+required-features = ["dev-probes"]
 
 [[bin]]
 name = "gpu_load"
 path = "src/gpu_load.rs"
 test = false
+required-features = ["dev-probes"]
 
 [[bin]]
 name = "input_latency_probe"
@@ -56,14 +65,10 @@ path = "src/motion_probe.rs"
 test = true
 
 [[bin]]
-name = "pyrowave_compatibility"
-path = "src/pyrowave_compatibility.rs"
-test = false
-
-[[bin]]
 name = "radeon_probe"
 path = "src/radeon_probe.rs"
 test = false
+required-features = ["dev-probes"]
 
 [[bin]]
 name = "system_launch"
@@ -74,6 +79,7 @@ test = true
 name = "udp_pacing_probe"
 path = "src/udp_pacing_probe.rs"
 test = false
+required-features = ["dev-probes"]
 
 [[bin]]
 name = "udp_shaper"
@@ -84,6 +90,7 @@ test = true
 name = "webrtc_tone"
 path = "src/webrtc_tone.rs"
 test = false
+required-features = ["dev-probes"]
 
 [[bin]]
 name = "workstation_probe"

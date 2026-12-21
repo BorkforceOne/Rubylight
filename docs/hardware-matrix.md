@@ -165,7 +165,7 @@ What the A5 probes found on real hardware. Each section names the machine and dr
 
 The ADLX 3D settings services (`rust/windows/graphics/src/radeon`), probed and then written on this PC. The probe (`radeon_probe`) reads every value and range ADLX offers and never calls a setter, so its "Writable" column comes from ADLX's own `IsSupported` and `GetRange` answers. The "Proven writable" column comes from A5 step 2: the ignored hardware test `prove_configurable_settings_round_trip` wrote a different valid value to every setting through the journaled write path, read it back, restored the original, and a probe afterwards matched the one before.
 
-Regenerate the probe: `cargo run -p butterpollo-probes --bin radeon_probe` (JSON) or `-- --markdown` (the tables below, without the proven column). Re-prove the writes (changes real settings briefly, host must be idle): `cargo test -p butterpollo-win-graphics --lib radeon::hardware -- --ignored --nocapture --test-threads=1`.
+Regenerate the probe: `cargo run -p butterpollo-probes --features dev-probes --bin radeon_probe` (JSON) or `-- --markdown` (the tables below, without the proven column). Re-prove the writes (changes real settings briefly, host must be idle): `cargo test -p butterpollo-win-graphics --lib radeon::hardware -- --ignored --nocapture --test-threads=1`.
 
 | | |
 |---|---|

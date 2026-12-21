@@ -3266,7 +3266,7 @@ mod windows_capture {
     }
 
     #[repr(C)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "Win32 MONITORINFOEXW FFI layout")]
     struct MonitorInfoExW {
         cb_size: u32,
         rc_monitor: Rect,
@@ -3277,7 +3277,7 @@ mod windows_capture {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "Win32 BITMAPINFOHEADER FFI layout")]
     struct BitmapInfoHeader {
         bi_size: u32,
         bi_width: i32,
@@ -3294,7 +3294,7 @@ mod windows_capture {
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "Win32 RGBQUAD FFI layout")]
     struct RgbQuad {
         rgb_blue: u8,
         rgb_green: u8,
@@ -3304,7 +3304,7 @@ mod windows_capture {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "Win32 BITMAPINFO FFI layout")]
     struct BitmapInfo {
         bmi_header: BitmapInfoHeader,
         bmi_colors: [RgbQuad; 1],
@@ -3931,7 +3931,7 @@ mod windows_input {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "Win32 HARDWAREINPUT FFI layout")]
     struct HardwareInput {
         u_msg: u32,
         w_param_l: u16,
@@ -3939,7 +3939,7 @@ mod windows_input {
     }
 
     #[repr(C)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "Win32 INPUT union FFI layout")]
     union InputUnion {
         mi: MouseInput,
         ki: KeybdInput,

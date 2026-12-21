@@ -148,7 +148,7 @@ try {
     Update-CheckBuildLock $held
     # The fixture profile (Cargo.toml): release optimization without its LTO, incremental, in a
     # target kept with the fixtures, so a version bump rebuilds the probes in seconds.
-    cargo build --profile fixture --locked --manifest-path "$checkout\Cargo.toml" --target-dir "$fixtures\target" -p butterpollo-probes `
+    cargo build --profile fixture --locked --manifest-path "$checkout\Cargo.toml" --target-dir "$fixtures\target" -p butterpollo-probes --features dev-probes `
         --bin audio_probe --bin motion_probe --bin udp_shaper *> "$qa\probe-build.log"
 } finally { Exit-CheckLocks $held }
 # udp_shaper is for bottleneck.py, the slow-link check, which this check does not run.

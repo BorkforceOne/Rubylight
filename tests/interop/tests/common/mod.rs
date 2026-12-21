@@ -1,5 +1,8 @@
 //! Shared loopback host/client helpers for the Rubylight-Nightjar interop test binaries.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared across interop test binaries; each uses a subset"
+)]
 
 use anyhow::Result;
 use butterpollo_crypto::crypto;

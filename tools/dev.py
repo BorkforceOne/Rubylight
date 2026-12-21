@@ -294,6 +294,7 @@ class Check:
     skip: str = ''
     check_only: list = dataclasses.field(default_factory=list)
     binary: str = ''
+    features: list = dataclasses.field(default_factory=list)
 
     def describe(self):
         if self.skip:
@@ -301,6 +302,8 @@ class Check:
         base = ', '.join(self.items) if self.items else 'all'
         if self.binary:
             return f'{base} --bin {self.binary}'
+        if self.features:
+            base = f'{base} --features {",".join(self.features)}'
         if self.check_only:
             return f'{base} (+{len(self.check_only)} check-only)'
         return base
@@ -597,7 +600,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         windows = {d for d in affected if not is_windows and is_windows_only_host_dir(d)}
         runnable = affected - windows
         if runnable:
-            checks.append(crate_check('host', 'host', host, runnable, host_dirs if local_tests else ()))
+            check = crate_check('host', 'host', host, runnable, host_dirs if local_tests else ())
+            if 'rust/probes' in host_dirs and 'rust/probes' in runnable:
+                check.features = ['butterpollo-probes/dev-probes']
+            checks.append(check)
         if workstation:
             checks.append(Check('workstation', 'host', [host['rust/probes'][0]], binary='workstation_probe'))
         if windows:
@@ -1738,14 +1744,15 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         env = host_env(target, lock_directory=lock_directory, fast=fast, incremental=incr)
         jobs = str(build_lock.cargo_jobs(lock_directory))
         p_args = [a for c in check.items for a in ('-p', c)]
+        features = ['--features', ','.join(check.features)] if check.features else []
         binary = ['--bin', check.binary] if check.binary else []
         if fast:
-            cmd = ['cargo', 'check', *p_args, *(binary or ['--tests']), '--locked', '-j', jobs,
+            cmd = ['cargo', 'check', *p_args, *features, *(binary or ['--tests']), '--locked', '-j', jobs,
                    '--target-dir', str(target), '--message-format=json']
             return run(cmd, log, root, env, json_messages=True) == 0
         if run(['cargo', 'fmt', *(p_args if local or binary else []), '--', '--check'], log, root, env) != 0:
             return False
-        clippy_cmd = ['cargo', 'clippy', *p_args, *(binary or ['--all-targets']), '--locked', '-j', jobs,
+        clippy_cmd = ['cargo', 'clippy', *p_args, *features, *(binary or ['--all-targets']), '--locked', '-j', jobs,
                       '--target-dir', str(target), '--message-format=json', '--', '-D', 'warnings']
         if run(clippy_cmd, log, root, env, json_messages=True) != 0:
             return False
@@ -1757,10 +1764,10 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 return False
         use_nextest = has_nextest(env)
         if use_nextest:
-            test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, *binary, '--locked',
+            test_cmd = ['cargo', 'nextest', 'run', *nextest_args(root, profile=profile), *p_args, *features, *binary, '--locked',
                         '--build-jobs', jobs, '--target-dir', str(target)]
         else:
-            test_cmd = ['cargo', 'test', *p_args, *binary, '--locked', '-j', jobs, '--target-dir', str(target)]
+            test_cmd = ['cargo', 'test', *p_args, *features, *binary, '--locked', '-j', jobs, '--target-dir', str(target)]
         # Only the Windows idle monitor needs compilation outside the measured interval.
         if sys.platform == 'win32' and run([*test_cmd, '--no-run'], log, root, env) != 0:
             return False

@@ -116,7 +116,10 @@ fn suspended_snapshot() -> SessionSnapshot {
     }
 }
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "method and path retained for Debug failure output; body is asserted"
+)]
 #[derive(Clone, Debug)]
 struct Seen {
     method: String,

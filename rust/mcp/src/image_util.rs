@@ -150,27 +150,6 @@ unsafe fn is_blank_frame_avx2(raw: &[u8]) -> bool {
     true
 }
 
-/// Returns the pre-encoded compressed payload from a bridge capture response
-/// when present and format metadata is available.
-#[allow(dead_code)]
-pub fn capture_encoded_payload(capture: &FrameCaptureResult) -> Option<(EncodedImage, Vec<u8>)> {
-    let b64 = capture.encoded_base64.as_ref()?;
-    let format = capture.format?;
-    let bytes = BASE64_STANDARD.decode(b64).ok()?;
-    let sha256_hash = sha256_hex(&bytes);
-    Some((
-        EncodedImage {
-            width: capture.width,
-            height: capture.height,
-            format,
-            mime_type: mime_type_for(format),
-            base64_data: b64.clone(),
-            sha256_hash,
-        },
-        bytes,
-    ))
-}
-
 /// Moves the pre-encoded compressed payload out of `capture` when its format
 /// matches `expected_format` and base64 decoding succeeds, avoiding clones.
 pub fn take_capture_encoded_payload(

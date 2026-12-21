@@ -15,7 +15,8 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod detect;
-#[allow(dead_code)]
+// Shared with butterpollo-media-policy, which uses more of this module.
+#[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
 #[path = "../../core/media-policy/src/encoder_gpu.rs"]
 mod encoder_gpu;
 mod finish_qr;
@@ -27,7 +28,7 @@ mod libvirtualdisplay;
 mod libvirtualgamepad;
 mod log;
 // Shared with the host's butterpollo-win-io, which uses more of them.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
 #[path = "../../windows/io/src/net_adapter.rs"]
 mod net_adapter;
 mod payload;
@@ -45,7 +46,8 @@ mod usbip;
 #[path = "../../core/session/src/version.rs"]
 mod version;
 mod wake;
-#[allow(dead_code)]
+// Shared with the host's butterpollo-win-io, which uses more of this module.
+#[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
 #[path = "../../windows/io/src/wmi.rs"]
 mod wmi;
 

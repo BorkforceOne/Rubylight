@@ -81,7 +81,14 @@ const REPORT_TIMEOUT_MS: u32 = 2_000;
 const CONTROL_TIMEOUT_MS: u32 = 5_000;
 const CANCEL_WAIT_MS: u32 = 200;
 
-struct PendingIo(OVERLAPPED, #[allow(dead_code)] Vec<u8>);
+struct PendingIo(
+    OVERLAPPED,
+    #[allow(
+        dead_code,
+        reason = "keeps async IOCTL buffer alive until kernel IRP completes"
+    )]
+    Vec<u8>,
+);
 // SAFETY: `PendingIo` is only moved to a reaper thread while the kernel still owns an abandoned
 // async IOCTL buffer after `CancelIoEx`; nothing accesses its fields until `WaitForSingleObject`
 // on the associated event finishes.
