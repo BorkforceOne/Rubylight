@@ -70,7 +70,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("BandwidthProbeVersion", "1"),
             ("AudioCodecs", "15"),
             ("AudioLayouts", "15"),
-            ("TextInputVersion", "2"),
+            ("TextInputVersion", "3"),
             ("KeyboardLayoutVersion", "1"),
             ("PenBarrelRollVersion", "1"),
             ("CursorShapeVersion", "3"),

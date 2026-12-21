@@ -187,6 +187,7 @@ impl ControlPeer {
         &mut self,
         s: &Arc<Session>,
         watch: TextWatch,
+        default_display: String,
         wake: &Arc<UdpSocket>,
     ) {
         if let Some(watcher) = &self.focus_watch {
@@ -196,11 +197,59 @@ impl ControlPeer {
         let TextWatch::On { max_text } = watch else {
             return;
         };
+        let prepare_session = Arc::downgrade(s);
         let session = Arc::downgrade(s);
         let failed = session.clone();
         let wake = wake.clone();
-        let started = butterpollo_win_io::text_focus::FocusWatch::start(
+        // Cache the streamed display's desktop bounding rectangle on the watcher thread keyed by
+        // `(output_revision, display_name)` so keystroke/focus bursts never re-enumerate DXGI.
+        // Runs in `prepare` (outside the watcher's control lock) and only when the client asked
+        // for `field_rect`.
+        let cached_monitor: Mutex<(u64, String, Option<[i32; 4]>, Option<Instant>)> =
+            Mutex::new((u64::MAX, String::new(), None, None));
+        let started = butterpollo_win_io::text_focus::FocusWatch::start_with_prepare(
             max_text,
+            move |focused| {
+                let Some(item) = focused.as_mut() else {
+                    return;
+                };
+                let Some(bounds) = item.bounds else {
+                    return;
+                };
+                let Some(s) = prepare_session.upgrade() else {
+                    return;
+                };
+                if !s.text_input.wants_field_rect() {
+                    return;
+                }
+                let rev = s.output_revision();
+                let active = s.output.read().unwrap().clone();
+                let display = if active.is_empty() {
+                    default_display.as_str()
+                } else {
+                    active.as_str()
+                };
+                let monitor = if display.trim().starts_with("window:") {
+                    None
+                } else {
+                    let mut guard = cached_monitor.lock().unwrap();
+                    let stale_miss = guard.2.is_none()
+                        && guard
+                            .3
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
+                    if guard.0 != rev || guard.1 != display || stale_miss {
+                        guard.0 = rev;
+                        guard.1.clear();
+                        guard.1.push_str(display);
+                        guard.2 = butterpollo_win_graphics::foreground::display_rect(display);
+                        guard.3 = Some(Instant::now());
+                    }
+                    guard.2
+                };
+                item.rect = monitor.and_then(|mon| {
+                    butterpollo_input_policy::text_input::normalize_field_rect(bounds, mon)
+                });
+            },
             move |focused| {
                 if let Some(s) = session.upgrade() {
                     s.text_input.note(focused, Instant::now());

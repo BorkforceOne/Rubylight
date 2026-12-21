@@ -95,11 +95,16 @@
   });
 
   // Each time it opens: an empty field, the first result marked, and fresh games and devices.
+  // Keep `aria-activedescendant` unset until arrow navigation moves the highlight, so Chromium's
+  // UI Automation fires FocusChanged on `<input role="combobox">` instead of `<div role="option">`
+  // (Rubylight#308).
+  let navigated = $state(false);
   $effect(() => {
     if (!open) return;
     untrack(() => {
       query = '';
       active = 0;
+      navigated = false;
       recentIds = readRecent();
       void load();
       void tick().then(() => input?.focus());
@@ -132,11 +137,13 @@
 
   function typed() {
     active = 0;
+    navigated = false;
     if (list) list.scrollTop = 0;
   }
 
   function move(to: number) {
     if (!entries.length) return;
+    navigated = true;
     active = (to + entries.length) % entries.length;
     void tick().then(() => document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' }));
   }
@@ -316,7 +323,7 @@
         aria-expanded={entries.length > 0}
         aria-controls="{id}-results"
         aria-autocomplete="list"
-        aria-activedescendant={entries.length ? optionId(active) : undefined}
+        aria-activedescendant={navigated && entries.length ? optionId(active) : undefined}
         placeholder="Games, devices, settings"
         autocomplete="off"
         spellcheck="false"

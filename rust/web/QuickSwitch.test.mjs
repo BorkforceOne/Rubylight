@@ -142,6 +142,7 @@ test('the switcher is a combobox over a listbox, its first result marked, on the
   const out = render(QuickSwitcher, { props: { open: true } }).body;
   assert.match(out, /<dialog/);
   assert.match(out, /role="combobox"/);
+  assert.doesNotMatch(out, /aria-activedescendant=/);
   assert.match(out, /aria-label="Search games, devices, settings and actions"/);
   assert.match(out, /aria-autocomplete="list"/);
   assert.match(out, /role="listbox"/);

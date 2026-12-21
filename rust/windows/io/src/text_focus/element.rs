@@ -53,6 +53,21 @@ pub(super) unsafe fn describe(element: &IUIAutomationElement) -> FocusedElement 
     }
 }
 
+/// The focused element's cached desktop bounding rectangle (`[left, top, right, bottom]`) from
+/// UI Automation, or `None` when unavailable or zero-area.
+pub(super) unsafe fn bounding_rect(element: &IUIAutomationElement) -> Option<[i32; 4]> {
+    // SAFETY: the caller holds `element` on its COM thread, built with the watcher's cache.
+    unsafe {
+        let rect = element.CachedBoundingRectangle().ok()?;
+        (rect.right > rect.left && rect.bottom > rect.top).then_some([
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+        ])
+    }
+}
+
 /// The UI Automation runtime id of `element`, cached with the focused element and read only
 /// when the focus moves to another field, on the watcher's thread.
 pub(super) unsafe fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {

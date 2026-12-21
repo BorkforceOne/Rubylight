@@ -101,7 +101,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <BandwidthProbeVersion>1</BandwidthProbeVersion>\
              <AudioCodecs>3</AudioCodecs>\
              <AudioLayouts>15</AudioLayouts>\
-             <TextInputVersion>2</TextInputVersion>\
+             <TextInputVersion>3</TextInputVersion>\
              <KeyboardLayoutVersion>1</KeyboardLayoutVersion>\
              <PenBarrelRollVersion>1</PenBarrelRollVersion>\
              <PipelineRatesVersion>1</PipelineRatesVersion>\
@@ -178,7 +178,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <BandwidthProbeVersion>1</BandwidthProbeVersion>\
              <AudioCodecs>3</AudioCodecs>\
              <AudioLayouts>15</AudioLayouts>\
-             <TextInputVersion>2</TextInputVersion>\
+             <TextInputVersion>3</TextInputVersion>\
              <KeyboardLayoutVersion>1</KeyboardLayoutVersion>\
              <PenBarrelRollVersion>1</PenBarrelRollVersion>\
              <PipelineRatesVersion>1</PipelineRatesVersion>\
