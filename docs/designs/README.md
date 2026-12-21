@@ -47,3 +47,5 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [31-vdd-in-driver-encode-and-throughput.md](31-vdd-in-driver-encode-and-throughput.md) | In-driver virtual display encoding & host encoder throughput | Design / roadmap |
 | [32-workstation-mode.md](32-workstation-mode.md) | Workstation Mode for Rubylight and Nightjar 8.0 | Windows feasibility checks in progress |
 | [34-android-passthrough-format.md](34-android-passthrough-format.md) | Android passthrough format selection and Opus fallback | Implemented, awaiting device verification |
+| [35-touch-preset-transfer.md](35-touch-preset-transfer.md) | Move saved Android touch presets by file or paired PC | Implemented, awaiting device verification |
+| [36-touch-gyro.md](36-touch-gyro.md) | Android gyro aiming for Look touch zones | Implemented, awaiting device verification |
