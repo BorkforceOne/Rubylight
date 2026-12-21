@@ -38,5 +38,6 @@ Every spec under `docs/designs/<NN>-<slug>.md` should cover:
    - Declare host settings in `rust/core/config/settings.toml` (`python tools/generated_docs.py`) and client settings in `client/protocol/policy/settings.toml` (`python client/scripts/generate-settings.py`).
    - Prefer safe measured defaults over extra settings; plain-English errors; dynamic input glyphs; zero stream-time blur; zero latency added to the default path.
 6. **Disjoint Slices & Verification Plan**:
-   - Partition parallel work into non-overlapping file lists, and name the narrowest unit, interop, visual, and hardware checks that prove the change.
+   - Map dependencies and assign disjoint files for parallel edits. Keep each registry or catalog and its generated outputs under one owner.
+   - Name the integrator and the narrowest unit, interop, visual and hardware checks for each change.
    - Update `docs/code-map.md` and `client/docs/code-map.md` when modules are added or moved (`python3 tools/code_map.py check`).

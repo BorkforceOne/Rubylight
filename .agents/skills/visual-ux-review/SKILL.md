@@ -1,15 +1,14 @@
 ---
 name: visual-ux-review
 description: >-
-  Use whenever changing or reviewing user-facing Rubylight or Nightjar UI
-  (Console, /play, /guest, /work, Couch Menu, Installer, Tray, Nightjar Phone/Handheld/TV/Desktop,
-  Websites, READMEs) to render and visually inspect screenshots across themes,
-  viewports, and German/CJK stress using Read.
+  Render and inspect screenshots when changing or reviewing Rubylight or
+  Nightjar UI, demos, websites or READMEs. Cover themes, viewports and
+  German/CJK stress cases.
 ---
 
 # Visual UX & Accessibility Review Protocol
 
-Never approve a visual, UI, demo, site, or README change from code inspection alone — render screenshots and inspect EVERY image directly with `Read`.
+Render affected surfaces and inspect every screenshot directly. Report missing or unviewable captures and withhold visual approval.
 
 ## 1. Capture Matrix (Every User-Facing Surface)
 
@@ -41,11 +40,11 @@ Never approve a visual, UI, demo, site, or README change from code inspection al
 - **Nightjar site (`client/site/` + `de/`)**: `node client/site/preview.mjs` + `node client/site/check-links.mjs` -> inspect all 8 HTML pages at **360, 768, 1440 px** in **Light and Dark** mode, asserting `< 6 MB` non-video assets.
 - **READMEs**: `client/scripts/demo/readme-preview.ps1` (1440 px and 393 px GitHub markdown render).
 
-## 2. Multimodal Inspection Checklist (via `Read`)
+## 2. Visual inspection
 
-Open each rendered PNG/JPG/WebP with `Read` and fail the review if ANY of the following occur:
+Record defects by screenshot, theme and viewport. Inspect fresh captures after fixes. Any defect below blocks approval.
 
-1. **Console-Quality Bar**: Does it look like a flagship cohesive console OS (PS5 × Apple tvOS × SteamOS OLED × studio hardware), with strong typography, balanced negative space, and zero legacy/unpolished widgets?
+1. **Console quality** suffers from inconsistent typography, unbalanced spacing or unfinished widgets.
 2. **Contrast & Readability**: text < 4.5:1 or focus/outline < 3.0:1; washed-out text over worst-case white (night) or black (day) cover art; unreadable status badges.
 3. **Layout, Scaling & Cutouts**: horizontal scroll at 360/390 px; broken resolution-aware scaling (#144/#146); clipped headings/values; overlapping chrome, camera cutouts (#152/#190), or floating docks hiding the final list row.
 4. **German, CJK & Large-Font Stress**: truncated values or single-word broken buttons under `?lang=de&stress=1`, CJK (`ja`/`zh`), or 2.0× font scale.

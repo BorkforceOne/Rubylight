@@ -10,11 +10,13 @@ Rubylight is a Windows game-streaming host for Moonlight clients on AMD Radeon a
 
 ## Workflow & workspace discipline
 
-- **Nightjar source of truth:** `client/` ([client/AGENTS.md](client/AGENTS.md)) is the sole editing source of truth; never edit `RamazanKara/nightjar` directly (`nightjar-mirror.yml` mirrors fast-forward; `tools/mirror-nightjar.ps1` fallback).
-- **Worktree-first:** Keep the root `main` checkout clean and current. Do non-trivial or multi-turn edits in a dedicated git worktree branched from `origin/main`. Before starting and right after pushing to `origin/main`, check if the root `main` checkout is clean (`git status --porcelain` empty) and fast-forward it (`git merge --ff-only origin/main`); remove finished worktrees and local branches right after merge.
-- **Structure before code ("Wave 0"):** For non-trivial features or refactors, lock crate/module/protocol boundaries against [docs/architecture.md](docs/architecture.md) and [docs/code-map.md](docs/code-map.md) before coding. Run an independent read-only adversarial review (plus a consolidation/bloat check after multi-wave work) before merging or releasing.
-- **Navigation & tools:** Start from [docs/code-map.md](docs/code-map.md) and its narrowest test; keep maps current (`python3 tools/code_map.py check`). Search `rust/PERFORMANCE.md`, `rust/PERFORMANCE_WORK.md`, `rust/RELEASE_NOTES.md`, `docs/configuration.md`, and `docs/status.md` — never read them whole. Batch locales with `tools/i18n.py`; scaffold boilerplate with `tools/scaffold.py`.
-- **Long waits:** When waiting on CI or remote checks, name the exact blocking job/step and elapsed or expected duration rather than vague status updates.
+- **Edit Nightjar only in [`client/`](client/AGENTS.md).** `nightjar-mirror.yml` fast-forwards `RamazanKara/nightjar` (`tools/mirror-nightjar.ps1` fallback).
+- **Use a dedicated worktree** from `origin/main` for non-trivial or multi-turn edits. Reuse an assigned one and preserve unrelated changes. Before starting and right after pushing to `main`, fetch and fast-forward root `main` only if `git status --porcelain` is empty there. Remove finished worktrees and local branches immediately after merge.
+- **Start with the [code map](docs/code-map.md)** and its narrowest test. Check old briefs against current code and skip completed work. Keep maps current (`python3 tools/code_map.py check`). Use `tools/i18n.py` for locales and `tools/scaffold.py` for boilerplate. Search `rust/PERFORMANCE.md`, `rust/PERFORMANCE_WORK.md`, `rust/RELEASE_NOTES.md`, `docs/configuration.md` and `docs/status.md` without reading them whole.
+- **Before coding** non-trivial features or refactors, settle crate, module and protocol boundaries against the [architecture](docs/architecture.md) and code map (Wave 0). Get an independent read-only adversarial review before merging or releasing. Check multi-wave work for duplication and bloat.
+- **Keep provider, model and effort choices in the task prompt.** Give each agent a goal, owned files, dependencies and a focused test. Return changed paths, results and risks.
+- **The integrator runs Tier 0** on the combined diff from the repo root. `--dry-run` previews coverage. `--paths` replaces change detection. Check for skipped or uncovered work and run required Windows checks even if Tier 0 passes.
+- **While waiting**, continue independent work and report the blocking CI or remote step and elapsed or expected time.
 
 ## Engineering invariants
 
