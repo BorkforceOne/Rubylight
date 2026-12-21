@@ -707,6 +707,12 @@ impl DisplaySessionMachine {
         self.phase = SessionPhase::Restored;
     }
 
+    /// Once the recovery layout is in place, new topology changes need the
+    /// usual maintenance even if an unavailable HDR profile is still pending.
+    pub fn layout_check_due(&mut self, now: Instant) -> bool {
+        !self.recovery.layout_pending() && self.layout_watch.due(now)
+    }
+
     /// Observe whether another stream's display departed since last check.
     pub fn notice_departure(&mut self, departures: u64, now: Instant) -> bool {
         notice_departure(

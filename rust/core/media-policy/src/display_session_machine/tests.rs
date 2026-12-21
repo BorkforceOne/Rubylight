@@ -363,6 +363,26 @@ fn recovery_retries_layout_every_second_but_sets_mode_once() {
 }
 
 #[test]
+fn a_departure_during_hdr_retries_still_gets_a_layout_repair() {
+    let start = Instant::now();
+    let mut machine = DisplaySessionMachine::launch(start, 0, 0, false, false);
+    machine.begin_recovery(start);
+    assert!(!machine.layout_check_due(start));
+    assert!(machine.recovery.due(start));
+    assert!(machine.recovery.take_mode());
+
+    let next = start + Duration::from_secs(1);
+    assert!(machine.layout_check_due(next));
+    assert!(machine.notice_departure(1, next));
+    assert!(machine.recovery.due(next));
+    assert!(!machine.recovery.layout_pending());
+    let settled = next + LayoutWatch::DEPARTURE_SETTLE;
+    assert!(machine.layout_check_due(settled));
+    assert!(machine.layout_watch.departure_due(settled));
+    assert!(machine.recovery.pending);
+}
+
+#[test]
 fn recovery_tracks_the_first_live_layout_through_retries_and_unlock() {
     let start = Instant::now();
     let mut machine = DisplaySessionMachine::launch(start, 0, 0, false, false);

@@ -167,6 +167,9 @@ impl Prepared {
                 self.machine.begin_recovery(std::time::Instant::now());
             }
         }
+        if keep_layout {
+            self.keep_layout(true)?;
+        }
         if self.machine.recovery.due(std::time::Instant::now()) {
             if self.machine.recovery.layout_pending() {
                 self.restore_recovery_layout(keep_layout)?;
@@ -183,8 +186,6 @@ impl Prepared {
                 )?;
             }
             self.machine.finish_recovery();
-        } else if keep_layout {
-            self.keep_layout(true)?;
         }
         Ok(())
     }
@@ -354,7 +355,7 @@ impl Prepared {
 
     fn keep_layout(&mut self, active: bool) -> Result<()> {
         let now = std::time::Instant::now();
-        if self.machine.recovery.pending || !self.machine.layout_watch.due(now) {
+        if !self.machine.layout_check_due(now) {
             return Ok(());
         }
         let departed = self
