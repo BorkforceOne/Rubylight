@@ -2,6 +2,8 @@
 
 Windows Moonlight host by [RamazanKara](https://github.com/RamazanKara/Rubylight), [GPL-3.0-only](LICENSE). Keep Butterpollo/ApolloService internal. Edit Nightjar only in [client/](client/AGENTS.md), never its mirror.
 
+[NOTICE](NOTICE) credits each port file by file with its upstream project, authors, and license.
+
 ## Workflow
 
 - For nontrivial or multi-turn work, reuse the assigned worktree or create one from `origin/main`. Preserve unrelated edits. Before starting and after pushing, fetch and fast-forward root main only when clean. Remove finished worktrees and local branches right after merge.
