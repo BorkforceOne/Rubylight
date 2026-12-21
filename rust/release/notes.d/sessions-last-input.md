@@ -1,2 +1,0 @@
-# Last input activity per stream in the sessions API
-- **`GET /api/rtsp/sessions` now reports per-kind input recency (`last_input_ms_ago`).** Each active session includes `keyboard`, `mouse`, `touch` (touch and pen), and `controller` ages in milliseconds since that stream last admitted client input of that kind (or `null` when none has arrived), ignoring connection metadata, battery telemetry, and idle motion sensors so external tools can detect idle streams or distinguish client controller activity from local PC input. (#311)

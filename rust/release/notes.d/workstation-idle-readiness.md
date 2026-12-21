@@ -1,2 +1,0 @@
-# Workstation readiness on idle and detached hosts
-- **Workstation Mode starts and resumes cleanly from idle and detached hosts.** `GET /api/native/v1/workstation/status` now reports `ready: true` whenever a verified Workstation provider is idle, cleanly ended, or detached without a pending admission, reports `ready: false` while local approval is pending without disrupting live sessions, and reports `phase: "blocked"` with `ready: false` when isolation is lost or recovery cleanup is pending.
