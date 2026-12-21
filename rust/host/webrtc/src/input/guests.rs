@@ -6,7 +6,7 @@ use super::{
     sink::{Reply, controller_event},
 };
 use crate::media::ControlSender;
-use butterpollo_input_policy::input::required_permission;
+use butterpollo_input_policy::input::{Input, required_permission};
 use butterpollo_session::webrtc::{
     gamepad::{self, GamepadMessage, MAX_GAMEPADS, Outcome},
     guests::Permission,
@@ -71,6 +71,11 @@ impl Core {
             Err(error) => return self.invalid("gamepad", &error),
         };
         let remap = |controller_id| guest_controller(tag, controller_id);
+        let state_controller = match &message {
+            GamepadMessage::State(state) => remap(state.controller_id),
+            _ => None,
+        };
+        let record_activity = state_controller.is_some();
         let outcome = match message {
             GamepadMessage::Connected(mut connected) => {
                 remap(connected.controller_id).map(|controller_id| {
@@ -104,7 +109,20 @@ impl Core {
             guest.last_gamepad_at = Some(now);
         }
         self.received = Some(now);
-        self.actions(outcome.actions, now);
+        self.actions(outcome.actions, now, record_activity);
+        if outcome.accepted
+            && permission.keyboard_mouse()
+            && let Some(cid) = state_controller
+            && self.pads.mouse_moving(cid)
+            && self
+                .session
+                .launch
+                .client
+                .allows(required_permission(&Input::Relative { x: 0, y: 0 }))
+        {
+            self.session
+                .note_input(&Input::Relative { x: 0, y: 0 }, now);
+        }
         self.received = None;
     }
 
@@ -161,6 +179,7 @@ impl Core {
                 self.summary.dropped += 1;
                 continue;
             }
+            self.session.note_input(&event, now);
             if let Some(guest) = self.guests.get_mut(&id) {
                 guest.channel.observe(&event);
             }

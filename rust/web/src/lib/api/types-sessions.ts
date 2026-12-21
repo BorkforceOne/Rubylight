@@ -114,6 +114,13 @@ export interface StreamSession {
   chroma?: '420' | '444' | 'packed_444';
   /** Bits per sample the stream is coded at. Absent from older hosts. */
   bit_depth?: 8 | 10;
+  /** Milliseconds since the client last sent each kind of admitted input, or null if never seen during the stream. */
+  last_input_ms_ago?: {
+    keyboard: number | null;
+    mouse: number | null;
+    touch: number | null;
+    controller: number | null;
+  };
   encoder_bitrate_kbps: number;
   /** The host's network bitrate control: `limited` and `floor` mean the picture runs below `ceiling_kbps` because the network lost packets. */
   link_rate?: {

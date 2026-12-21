@@ -41,6 +41,158 @@ pub struct Stats {
     pub pipeline_console: std::sync::Mutex<butterpollo_media_policy::pipeline_rates::Sampler>,
     /// Socket read to injected for ENet input passes, for the `stream timings` line.
     pub input_latency: std::sync::Mutex<butterpollo_input_policy::input_latency::InputLatency>,
+    /// Last admitted client input timestamp per kind, lock-free for `GET /api/rtsp/sessions`.
+    pub last_input: LastInput,
+}
+
+/// Coarse activity category for `last_input_ms_ago` in `GET /api/rtsp/sessions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    Keyboard,
+    Mouse,
+    Touch,
+    Controller,
+}
+
+impl InputKind {
+    /// Classifies an admitted client input event into its activity bucket, returning `None`
+    /// for connection metadata, periodic telemetry, or continuous IMU sensors (`Arrival`,
+    /// `Battery`, `Haptics`, `SteamAttributes`, `ControllerIdentity`, `Motion`) so an idle
+    /// controller sitting on a desk does not mask inactivity.
+    pub fn of(input: &rubylight_wire::input::Input) -> Option<Self> {
+        use rubylight_wire::input::Input;
+        match input {
+            Input::Keyboard { .. } | Input::Text(_) => Some(Self::Keyboard),
+            Input::Relative { .. }
+            | Input::Absolute { .. }
+            | Input::MouseButton { .. }
+            | Input::Scroll { .. }
+            | Input::Touchpad { .. } => Some(Self::Mouse),
+            Input::Touch { .. } | Input::Pen { .. } => Some(Self::Touch),
+            Input::Controller { .. } | Input::ControllerTouch { .. } => Some(Self::Controller),
+            Input::Arrival { .. }
+            | Input::Motion { .. }
+            | Input::Battery { .. }
+            | Input::Haptics(_)
+            | Input::SteamAttributes(_)
+            | Input::ControllerIdentity(_) => None,
+        }
+    }
+}
+
+/// Lock-free per-kind timestamps of the last admitted client input, stored as
+/// `elapsed_ms_since_session_start + 1` so `0` means no input of that kind has been seen yet.
+/// `controller_active` tracks which controller slots (`0..16`) were last non-neutral so repeated
+/// neutral arrival or idle HID snapshots do not mask inactivity, while genuine releases back to
+/// neutral still record activity.
+#[derive(Default)]
+pub struct LastInput {
+    keyboard: AtomicU64,
+    mouse: AtomicU64,
+    touch: AtomicU64,
+    controller: AtomicU64,
+    controller_active: std::sync::atomic::AtomicU16,
+}
+
+/// Snapshot of milliseconds since the client last sent each input kind, or `None` when none
+/// has been received during the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LastInputMsAgo {
+    pub keyboard: Option<u64>,
+    pub mouse: Option<u64>,
+    pub touch: Option<u64>,
+    pub controller: Option<u64>,
+}
+
+impl LastInput {
+    fn slot(&self, kind: InputKind) -> &AtomicU64 {
+        match kind {
+            InputKind::Keyboard => &self.keyboard,
+            InputKind::Mouse => &self.mouse,
+            InputKind::Touch => &self.touch,
+            InputKind::Controller => &self.controller,
+        }
+    }
+
+    pub fn record(&self, kind: InputKind, started: Instant, at: Instant) {
+        let elapsed_ms = at
+            .saturating_duration_since(started)
+            .as_millis()
+            .min(u128::from(u64::MAX - 1)) as u64;
+        self.slot(kind).fetch_max(elapsed_ms + 1, Ordering::Relaxed);
+    }
+
+    /// Clears the tracked non-neutral bit for `controller_id` without advancing any timestamp
+    /// (called on host-synthesized disconnect/release or fresh controller arrival).
+    pub fn clear_controller_active(&self, controller_id: u16) {
+        if let Some(bit) = 1u16.checked_shl(u32::from(controller_id)) {
+            self.controller_active.fetch_and(!bit, Ordering::Relaxed);
+        }
+    }
+
+    /// Records an admitted client input event if it represents real user activity.
+    /// Repeated unchanged neutral controller snapshots (such as controller-arrival reports or
+    /// idle Steam Controller HID polls) are suppressed while genuine transitions back to neutral
+    /// still count as controller activity.
+    pub fn record_input(
+        &self,
+        input: &rubylight_wire::input::Input,
+        started: Instant,
+        at: Instant,
+    ) {
+        if let rubylight_wire::input::Input::Arrival { id, .. } = input {
+            // A fresh controller arriving in `id` starts neutral; clear any stale active bit
+            // from an earlier pad disconnected while holding a button so its first neutral
+            // snapshot does not falsely advance `last_input_ms_ago.controller`.
+            self.clear_controller_active(u16::from(*id));
+            return;
+        }
+        if let rubylight_wire::input::Input::Controller {
+            id,
+            buttons,
+            left_trigger,
+            right_trigger,
+            sticks,
+            ..
+        } = input
+        {
+            let non_neutral =
+                *buttons != 0 || *left_trigger != 0 || *right_trigger != 0 || *sticks != [0; 4];
+            let bit = 1u16.checked_shl(u32::from(*id)).unwrap_or(0);
+            if non_neutral {
+                if bit != 0 {
+                    self.controller_active.fetch_or(bit, Ordering::Relaxed);
+                }
+                self.record(InputKind::Controller, started, at);
+            } else if bit != 0 {
+                let prev = self.controller_active.fetch_and(!bit, Ordering::Relaxed);
+                if prev & bit != 0 {
+                    self.record(InputKind::Controller, started, at);
+                }
+            }
+            return;
+        }
+        if let Some(kind) = InputKind::of(input) {
+            self.record(kind, started, at);
+        }
+    }
+
+    pub fn ms_ago(&self, started: Instant, now: Instant) -> LastInputMsAgo {
+        let now_ms = now
+            .saturating_duration_since(started)
+            .as_millis()
+            .min(u128::from(u64::MAX - 1)) as u64;
+        let age = |slot: &AtomicU64| {
+            let stored = slot.load(Ordering::Relaxed);
+            (stored != 0).then(|| now_ms.saturating_sub(stored - 1))
+        };
+        LastInputMsAgo {
+            keyboard: age(&self.keyboard),
+            mouse: age(&self.mouse),
+            touch: age(&self.touch),
+            controller: age(&self.controller),
+        }
+    }
 }
 /// The most published stutter reports kept for [`Stats::stutter_recent`]. They are
 /// kept by age; this bounds a burst of mode changes, which publish between the
@@ -182,6 +334,22 @@ impl Stats {
     }
 }
 impl<P, A> Session<P, A> {
+    /// Records the timestamp of an admitted client input event without taking any lock.
+    pub fn note_input(&self, input: &rubylight_wire::input::Input, at: Instant) {
+        self.stats.last_input.record_input(input, self.started, at);
+    }
+
+    /// Clears a controller slot's tracked active state on host-synthesized disconnect/release
+    /// without advancing `last_input_ms_ago`.
+    pub fn clear_controller_active(&self, controller_id: u16) {
+        self.stats.last_input.clear_controller_active(controller_id);
+    }
+
+    /// Milliseconds since each kind of client input was last admitted, or `None` if never seen.
+    pub fn last_input_ms_ago(&self) -> LastInputMsAgo {
+        self.stats.last_input.ms_ago(self.started, Instant::now())
+    }
+
     /// Notes a new picture whose last packet was just handed to the socket: for a client
     /// that asked for host timing (0x5536) and for the host-side record. `rtp_timestamp` is
     /// the picture's RTP timestamp on the wire and `epoch` the media clock's start.
@@ -271,6 +439,7 @@ impl<P, A> Session<P, A> {
         // Beside the macro: one more key passes `json!`'s recursion limit.
         session["chroma"] = self.config.chroma().into();
         session["bit_depth"] = self.config.bit_depth().into();
+        session["last_input_ms_ago"] = serde_json::to_value(self.last_input_ms_ago()).unwrap();
         session
     }
 }
@@ -450,5 +619,340 @@ mod tests {
         assert_eq!(snap.codec, "hevc");
         assert!(snap.chroma_444);
         assert!(!snap.hdr);
+    }
+
+    #[test]
+    fn last_input_classifies_user_activity_and_ignores_telemetry_lock_free() {
+        use rubylight_wire::input::{Contact, Input};
+
+        assert_eq!(
+            InputKind::of(&Input::Keyboard {
+                key: 0x41,
+                modifiers: 0,
+                flags: 0,
+                down: true,
+            }),
+            Some(InputKind::Keyboard)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Text("hi".into())),
+            Some(InputKind::Keyboard)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Relative { x: 1, y: -1 }),
+            Some(InputKind::Mouse)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Absolute {
+                x: 10,
+                y: 20,
+                width: 1920,
+                height: 1080,
+            }),
+            Some(InputKind::Mouse)
+        );
+        assert_eq!(
+            InputKind::of(&Input::MouseButton {
+                button: 1,
+                down: true,
+            }),
+            Some(InputKind::Mouse)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Scroll {
+                amount: 120,
+                horizontal: false,
+            }),
+            Some(InputKind::Mouse)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Touchpad {
+                frame: true,
+                buttons: 0,
+                width_mm: 100,
+                height_mm: 60,
+                contacts: [Contact {
+                    event: 0,
+                    id: 0,
+                    x: 0.0,
+                    y: 0.0,
+                }; rubylight_wire::input::MAX_CONTACTS],
+                contacts_len: 0,
+            }),
+            Some(InputKind::Mouse)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Touch {
+                event: 1,
+                id: 1,
+                x: 0.5,
+                y: 0.5,
+                pressure: 1.0,
+                major: 0.0,
+                minor: 0.0,
+                rotation: 0,
+            }),
+            Some(InputKind::Touch)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Pen {
+                event: 1,
+                tool: 1,
+                buttons: 0,
+                x: 0.5,
+                y: 0.5,
+                pressure: 1.0,
+                rotation: 0,
+                tilt: 0,
+                roll: u16::MAX,
+            }),
+            Some(InputKind::Touch)
+        );
+        assert_eq!(
+            InputKind::of(&Input::Controller {
+                id: 0,
+                active: 1,
+                buttons: 0x1000,
+                left_trigger: 0,
+                right_trigger: 0,
+                sticks: [0; 4],
+            }),
+            Some(InputKind::Controller)
+        );
+        assert_eq!(
+            InputKind::of(&Input::ControllerTouch {
+                id: 0,
+                event: 1,
+                touchpad: 0,
+                pointer: 1,
+                x: 0.5,
+                y: 0.5,
+                pressure: 1.0,
+            }),
+            Some(InputKind::Controller)
+        );
+        for non_activity in [
+            Input::Arrival {
+                id: 0,
+                kind: 1,
+                capabilities: 0,
+                buttons: 0,
+            },
+            Input::Motion {
+                id: 0,
+                kind: 1,
+                xyz: [0.0, -9.81, 0.0],
+            },
+            Input::Battery {
+                id: 0,
+                state: 1,
+                percent: 90,
+            },
+            Input::Haptics(true),
+        ] {
+            assert_eq!(InputKind::of(&non_activity), None);
+        }
+
+        let stats = Stats::default();
+        let started = Instant::now();
+        // Hold every mutex on Stats to prove last_input recording and reads are lock-free.
+        let _perf = stats.performance.lock().unwrap();
+        let _stutter = stats.stutter.lock().unwrap();
+        let _history = stats.stutter_history.lock().unwrap();
+        let _pipeline_console = stats.pipeline_console.lock().unwrap();
+        let _input_latency = stats.input_latency.lock().unwrap();
+
+        assert_eq!(
+            stats.last_input.ms_ago(started, started),
+            LastInputMsAgo {
+                keyboard: None,
+                mouse: None,
+                touch: None,
+                controller: None,
+            }
+        );
+        // Input at millisecond 0 is distinguished from never-received (None).
+        stats
+            .last_input
+            .record(InputKind::Keyboard, started, started);
+        stats.last_input.record(
+            InputKind::Mouse,
+            started,
+            started + Duration::from_millis(860),
+        );
+        stats.last_input.record(
+            InputKind::Controller,
+            started,
+            started + Duration::from_millis(1115),
+        );
+        // An older timestamp must not move the recorded instant backwards.
+        stats.last_input.record(
+            InputKind::Controller,
+            started,
+            started + Duration::from_millis(500),
+        );
+
+        let snap = stats
+            .last_input
+            .ms_ago(started, started + Duration::from_millis(1200));
+        assert_eq!(
+            snap,
+            LastInputMsAgo {
+                keyboard: Some(1200),
+                mouse: Some(340),
+                touch: None,
+                controller: Some(85),
+            }
+        );
+        let json = serde_json::to_value(snap).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "keyboard": 1200,
+                "mouse": 340,
+                "touch": null,
+                "controller": 85
+            })
+        );
+        // A reader sampling `now` slightly before a concurrent writer's stamp saturates at 0.
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(1000))
+                .controller,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn repeated_neutral_controller_snapshots_do_not_mask_inactivity() {
+        use rubylight_wire::input::Input;
+
+        let stats = Stats::default();
+        let started = Instant::now();
+        let neutral = |id: u16| Input::Controller {
+            id,
+            active: 0b11,
+            buttons: 0,
+            left_trigger: 0,
+            right_trigger: 0,
+            sticks: [0; 4],
+        };
+        let pressed = |id: u16| Input::Controller {
+            id,
+            active: 0b11,
+            buttons: 0x1000,
+            left_trigger: 0,
+            right_trigger: 0,
+            sticks: [0; 4],
+        };
+
+        // Arrival + repeated neutral reports leave controller activity unset (None).
+        stats.last_input.record_input(
+            &Input::Arrival {
+                id: 0,
+                kind: 1,
+                capabilities: 0,
+                buttons: 0,
+            },
+            started,
+            started + Duration::from_millis(50),
+        );
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(100));
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(500));
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(600))
+                .controller,
+            None
+        );
+
+        // A real press records activity; a neutral report on another already-idle slot does not.
+        stats
+            .last_input
+            .record_input(&pressed(0), started, started + Duration::from_millis(700));
+        stats
+            .last_input
+            .record_input(&neutral(1), started, started + Duration::from_millis(800));
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(900))
+                .controller,
+            Some(200)
+        );
+
+        // Releasing slot 0 back to neutral is genuine user input and advances the timestamp.
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(1000));
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(1050))
+                .controller,
+            Some(50)
+        );
+
+        // Subsequent idle neutral polls on slot 0 do not keep resetting inactivity.
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(1500));
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(2000));
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(2100))
+                .controller,
+            Some(1100)
+        );
+
+        // Slot reuse after disconnecting while held: clearing on disconnect or fresh arrival
+        // must not advance the timestamp, and the new idle pad's neutral snapshot stays ignored.
+        stats
+            .last_input
+            .record_input(&pressed(0), started, started + Duration::from_millis(2200));
+        stats.last_input.clear_controller_active(0);
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(2500));
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(2600))
+                .controller,
+            Some(400)
+        );
+        // Same via Moonlight arrival without an explicit clear_controller_active call.
+        stats
+            .last_input
+            .record_input(&pressed(0), started, started + Duration::from_millis(2700));
+        stats.last_input.record_input(
+            &Input::Arrival {
+                id: 0,
+                kind: 1,
+                capabilities: 0,
+                buttons: 0,
+            },
+            started,
+            started + Duration::from_millis(2800),
+        );
+        stats
+            .last_input
+            .record_input(&neutral(0), started, started + Duration::from_millis(2900));
+        assert_eq!(
+            stats
+                .last_input
+                .ms_ago(started, started + Duration::from_millis(3000))
+                .controller,
+            Some(300)
+        );
     }
 }

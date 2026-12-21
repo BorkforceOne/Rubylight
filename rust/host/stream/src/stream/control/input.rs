@@ -107,6 +107,7 @@ pub(super) fn handle_input_packet(
         // the mouse go only to their one holder (`multiclient`).
         Ok(event) if !h.device_guests.admits(s, required_permission(&event)) => None,
         Ok(mut event) => {
+            s.note_input(&event, p.seen);
             let notice = reliable_direct_input_notice(&event);
             super::ps_speaker::input(p, &mut event, speaker);
             p.audio_haptics
