@@ -232,6 +232,72 @@ fn on_screen_steam_controls_never_pick_a_dualsense_by_their_touchpad() {
         );
     }
 }
+
+#[test]
+fn individual_joycon_identities_select_joycon_profiles_and_fall_back_to_switch_pro() {
+    use rubylight_protocol::controller_identity::{
+        NINTENDO, SWITCH_JOYCON_LEFT, SWITCH_JOYCON_PAIR, SWITCH_JOYCON_RIGHT, SWITCH2_JOYCON_LEFT,
+        SWITCH2_JOYCON_RIGHT,
+    };
+    let policy = Policy::resolve(&Config::default()).unwrap();
+    let base_vhf = (1 << (VHF_XBOX_SERIES - 1))
+        | (1 << (VHF_DS4 - 1))
+        | (1 << (VHF_DUALSENSE - 1))
+        | (1 << (VHF_SWITCH - 1));
+    let full_vhf =
+        base_vhf | (1 << (VHF_SWITCH_JOYCON_LEFT - 1)) | (1 << (VHF_SWITCH_JOYCON_RIGHT - 1));
+
+    // Individual Joy-Con (L) / (R) get dedicated VHF Joy-Con profiles when the driver offers them.
+    for pid in [SWITCH_JOYCON_LEFT, SWITCH2_JOYCON_LEFT] {
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), full_vhf, false),
+            Some(VHF_SWITCH_JOYCON_LEFT)
+        );
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), base_vhf, false),
+            Some(VHF_SWITCH),
+            "older drivers without Joy-Con profiles fall back to Switch Pro before DualSense"
+        );
+        assert_eq!(
+            pad_back_grips(0, Some((NINTENDO, pid))),
+            PADDLES[1] | PADDLES[3]
+        );
+    }
+    for pid in [SWITCH_JOYCON_RIGHT, SWITCH2_JOYCON_RIGHT] {
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), full_vhf, false),
+            Some(VHF_SWITCH_JOYCON_RIGHT)
+        );
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), base_vhf, false),
+            Some(VHF_SWITCH),
+            "older drivers without Joy-Con profiles fall back to Switch Pro before DualSense"
+        );
+        assert_eq!(
+            pad_back_grips(0, Some((NINTENDO, pid))),
+            PADDLES[0] | PADDLES[2]
+        );
+    }
+    // Combined Joy-Con pair (0x2008) and Switch Pro (0x2009) stay on Switch Pro.
+    for pid in [SWITCH_JOYCON_PAIR, 0x2009] {
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), full_vhf, false),
+            Some(VHF_SWITCH)
+        );
+    }
+    // Explicit host gamepad setting overrides Automatic Joy-Con selection.
+    assert_eq!(
+        policy.controller_profile_for(
+            VHF_SWITCH,
+            3,
+            0x30,
+            Some((NINTENDO, SWITCH_JOYCON_RIGHT)),
+            full_vhf,
+            false
+        ),
+        Some(VHF_SWITCH)
+    );
+}
 /// Under Automatic, on-screen Steam Controller controls get a Steam Controller when the
 /// stream's app starts through Steam, Steam was running as the controller connected and the
 /// driver has one. Otherwise, the Desktop and a program started directly included, they get

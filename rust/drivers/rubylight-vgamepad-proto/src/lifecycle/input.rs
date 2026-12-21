@@ -11,8 +11,8 @@ use super::{
     ControllerSlot, DeviceState, DriverStatus, OwnerToken, PendingSubmit, SlotState, VhfHandleToken,
 };
 use crate::profiles::{
-    dualsense, dualshock4, generic, is_playstation, is_steam_controller, steam_controller,
-    switch_pro, xbox_one, xbox_series,
+    dualsense, dualshock4, generic, is_playstation, is_steam_controller, is_switch,
+    steam_controller, switch_pro, xbox_one, xbox_series,
 };
 use crate::protocol::{
     BatteryStateRequest, InputStateRequest, MAX_CONTROLLERS, MotionStateRequest, Profile,
@@ -188,7 +188,7 @@ impl DeviceState {
                 buf[..r.len()].copy_from_slice(&r);
                 (r.len(), steam_controller::INPUT_REPORT_ID, kind)
             }
-            Profile::SwitchPro => {
+            Profile::SwitchPro | Profile::SwitchJoyConLeft | Profile::SwitchJoyConRight => {
                 slot.last_input = *req;
                 slot.have_last_input = true;
                 let kind = slot
@@ -261,10 +261,7 @@ impl DeviceState {
         let Some(profile) = slot.selected_profile else {
             return Err(DriverStatus::DeviceNotReady);
         };
-        if !is_playstation(profile)
-            && profile != Profile::SwitchPro
-            && !is_steam_controller(profile)
-        {
+        if !is_playstation(profile) && !is_switch(profile) && !is_steam_controller(profile) {
             return Err(DriverStatus::NotSupported);
         }
         Ok(profile)
@@ -296,7 +293,7 @@ impl DeviceState {
                 buf[..r.len()].copy_from_slice(&r);
                 (r.len(), dualsense::INPUT_REPORT_ID)
             }
-            Profile::SwitchPro => {
+            Profile::SwitchPro | Profile::SwitchJoyConLeft | Profile::SwitchJoyConRight => {
                 let r = switch_pro::encode_input(&slot.last_input, Some(&mut slot.switch_pro));
                 buf[..r.len()].copy_from_slice(&r);
                 (r.len(), switch_pro::INPUT_REPORT_ID)
@@ -327,7 +324,7 @@ impl DeviceState {
             return Err(DriverStatus::InvalidParameter);
         }
         let profile = self.check_state_update_target(owner, req.controller_id)?;
-        if profile == Profile::SwitchPro {
+        if is_switch(profile) {
             return Err(DriverStatus::NotSupported);
         }
         let slot = &mut self.slots[req.controller_id as usize];
@@ -372,7 +369,9 @@ impl DeviceState {
             Profile::DualShock4 => dualshock4::apply_motion(req, &mut slot.ds4),
             Profile::DualSense => dualsense::apply_motion(req, &mut slot.ds5),
             Profile::SteamController => steam_controller::apply_motion(req, &mut slot.sc26, now_us),
-            Profile::SwitchPro => switch_pro::apply_motion(req, &mut slot.switch_pro),
+            Profile::SwitchPro | Profile::SwitchJoyConLeft | Profile::SwitchJoyConRight => {
+                switch_pro::apply_motion(req, &mut slot.switch_pro)
+            }
             _ => return Err(DriverStatus::NotSupported),
         };
         if !applied {
@@ -399,7 +398,9 @@ impl DeviceState {
             Profile::DualShock4 => dualshock4::apply_battery(req, &mut slot.ds4),
             Profile::DualSense => dualsense::apply_battery(req, &mut slot.ds5),
             Profile::SteamController => steam_controller::apply_battery(req, &mut slot.sc26),
-            Profile::SwitchPro => switch_pro::apply_battery(req, &mut slot.switch_pro),
+            Profile::SwitchPro | Profile::SwitchJoyConLeft | Profile::SwitchJoyConRight => {
+                switch_pro::apply_battery(req, &mut slot.switch_pro)
+            }
             _ => return Err(DriverStatus::NotSupported),
         };
         if !applied {

@@ -424,3 +424,153 @@ fn lifecycle_guards_reject_unpowered_out_of_range_and_unowned_commit_and_clamped
     assert!(pid.set_effect(&se));
     assert_eq!(pid.rumble().low_frequency, 0);
 }
+
+#[test]
+fn joycon_left_and_right_lifecycle_identity_input_motion_and_battery() {
+    use crate::profiles::switch_pro;
+    use crate::protocol::{
+        BatteryState, BatteryStateRequest, MotionKind, MotionStateRequest, button_mask,
+    };
+
+    let mut dev = DeviceState::new();
+    dev.powered = true;
+    let owner: OwnerToken = 77;
+
+    // Create Joy-Con (R) on slot 0 and Joy-Con (L) on slot 1.
+    for (slot, profile, expected_pid, expected_type) in [
+        (
+            0u32,
+            Profile::SwitchJoyConRight,
+            switch_pro::JOYCON_RIGHT_PRODUCT_ID,
+            0x02u8,
+        ),
+        (
+            1u32,
+            Profile::SwitchJoyConLeft,
+            switch_pro::JOYCON_LEFT_PRODUCT_ID,
+            0x01u8,
+        ),
+    ] {
+        let req = CreateControllerRequest::new(slot, profile as u16);
+        let (_, generation) = dev.check_create_preflight(owner, &req).unwrap();
+        let plan = dev.begin_create(owner, &req, generation, false).unwrap();
+        assert_eq!(plan.profile.product_id, expected_pid);
+        assert_eq!(plan.profile.vendor_id, switch_pro::VENDOR_ID);
+        dev.publish_vhf(slot, 0x1000 + slot as usize);
+        assert!(dev.commit_start(slot, owner, true));
+        let (_, _) = dev.on_vhf_ready_for_next_report(slot, 1_000);
+
+        // USB status handshake (0x80 0x01) reports Joy-Con L/R device type.
+        let (st, usb_reply, _) = dev.on_write_report(
+            slot,
+            switch_pro::USB_COMMAND_ID,
+            &[switch_pro::USB_COMMAND_ID, switch_pro::USB_REQUEST_STATUS],
+            2_000,
+        );
+        assert_eq!(st, DriverStatus::Success);
+        let usb_pkt = usb_reply.expect("USB status reply");
+        assert_eq!(usb_pkt.report_id, switch_pro::USB_REPLY_ID);
+        let usb_status = dev.slots[slot as usize].pump.in_flight.data;
+        assert_eq!(usb_status[3], expected_type);
+        let (_, _) = dev.on_vhf_ready_for_next_report(slot, 2_250);
+
+        // Device info subcommand (0x02) reports big-endian MAC matching the reversed USB MAC.
+        let mut info_cmd = [0u8; 64];
+        info_cmd[0] = switch_pro::RUMBLE_SUBCOMMAND_ID;
+        info_cmd[10] = switch_pro::SUB_REQUEST_DEVICE_INFO;
+        let (st, info_reply, _) =
+            dev.on_write_report(slot, switch_pro::RUMBLE_SUBCOMMAND_ID, &info_cmd, 2_400);
+        assert_eq!(st, DriverStatus::Success);
+        assert_eq!(
+            info_reply.unwrap().report_id,
+            switch_pro::SUBCOMMAND_REPLY_ID
+        );
+        let info_data = dev.slots[slot as usize].pump.in_flight.data;
+        assert_eq!(info_data[17], expected_type);
+        let mut reversed_bt_mac = [0u8; 6];
+        reversed_bt_mac.copy_from_slice(&info_data[19..25]);
+        reversed_bt_mac.reverse();
+        assert_eq!(&usb_status[4..10], &reversed_bt_mac);
+        let (_, _) = dev.on_vhf_ready_for_next_report(slot, 2_500);
+
+        // Enable IMU via subcommand 0x40.
+        let mut enable_imu = [0u8; 64];
+        enable_imu[0] = switch_pro::RUMBLE_SUBCOMMAND_ID;
+        enable_imu[10] = switch_pro::SUB_ENABLE_IMU;
+        enable_imu[11] = 1;
+        let (st, ack, _) =
+            dev.on_write_report(slot, switch_pro::RUMBLE_SUBCOMMAND_ID, &enable_imu, 3_000);
+        assert_eq!(st, DriverStatus::Success);
+        assert_eq!(ack.unwrap().report_id, switch_pro::SUBCOMMAND_REPLY_ID);
+        let (_, _) = dev.on_vhf_ready_for_next_report(slot, 3_500);
+    }
+
+    // Battery + motion + R/ZR/SL/SR input on Joy-Con (R).
+    let bat_r = BatteryStateRequest {
+        controller_id: 0,
+        percent: 75,
+        flags: BatteryState::Discharging as u8,
+        ..Default::default()
+    };
+    let _ = dev.submit_battery_state(owner, &bat_r, 4_000).unwrap();
+    let (_, _) = dev.on_vhf_ready_for_next_report(0, 4_100);
+
+    let accel_r = MotionStateRequest {
+        controller_id: 0,
+        motion_type: MotionKind::Accelerometer as u8,
+        x_milli: 0,
+        y_milli: 9807,
+        z_milli: 0,
+        ..Default::default()
+    };
+    let _ = dev
+        .submit_motion_state(owner, &accel_r, 4_200, false)
+        .unwrap();
+    let (_, _) = dev.on_vhf_ready_for_next_report(0, 4_300);
+
+    let input_r = InputStateRequest {
+        controller_id: 0,
+        buttons: button_mask::RIGHT_SHOULDER | button_mask::PADDLE_1 | button_mask::PADDLE_3,
+        right_trigger: 255,
+        ..Default::default()
+    };
+    let (pending_r, _) = dev
+        .submit_input_state(owner, &input_r, 4_400, true)
+        .unwrap();
+    let pkt_r = pending_r.expect("Joy-Con R input report");
+    assert_eq!(pkt_r.report_id, switch_pro::INPUT_REPORT_ID);
+    let data_r = dev.slots[0].pump.in_flight.data;
+    assert_eq!(data_r[3] & 0xF0, 0xF0); // SR | SL | R | ZR
+    // Right Joy-Con upright +1g accel encodes as raw Z = -4096 in IMU sample 0.
+    assert_eq!(i16::from_le_bytes([data_r[17], data_r[18]]), -4096);
+
+    // Motion + L/ZL/SL/SR input on Joy-Con (L).
+    let accel_l = MotionStateRequest {
+        controller_id: 1,
+        motion_type: MotionKind::Accelerometer as u8,
+        x_milli: 0,
+        y_milli: 9807,
+        z_milli: 0,
+        ..Default::default()
+    };
+    let _ = dev
+        .submit_motion_state(owner, &accel_l, 4_500, false)
+        .unwrap();
+    let (_, _) = dev.on_vhf_ready_for_next_report(1, 4_600);
+
+    let input_l = InputStateRequest {
+        controller_id: 1,
+        buttons: button_mask::LEFT_SHOULDER | button_mask::PADDLE_2 | button_mask::PADDLE_4,
+        left_trigger: 255,
+        ..Default::default()
+    };
+    let (pending_l, _) = dev
+        .submit_input_state(owner, &input_l, 4_700, true)
+        .unwrap();
+    let pkt_l = pending_l.expect("Joy-Con L input report");
+    assert_eq!(pkt_l.report_id, switch_pro::INPUT_REPORT_ID);
+    let data_l = dev.slots[1].pump.in_flight.data;
+    assert_eq!(data_l[5] & 0xF0, 0xF0); // SR | SL | L | ZL
+    // Left Joy-Con upright +1g accel encodes as raw Z = +4096 in IMU sample 0.
+    assert_eq!(i16::from_le_bytes([data_l[17], data_l[18]]), 4096);
+}

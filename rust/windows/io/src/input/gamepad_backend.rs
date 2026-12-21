@@ -348,6 +348,7 @@ impl Backend {
     ) -> Result<()> {
         #[cfg(test)]
         if let Self::Fake(driver) = self {
+            driver.last_buttons = Some(buttons);
             return driver.submit(slot);
         }
         if let Self::Vigem(client) = self {
@@ -358,7 +359,8 @@ impl Backend {
     }
     pub(super) fn motion(&mut self, slot: u32, kind: u8, xyz: &[f32; 3]) -> Result<()> {
         #[cfg(test)]
-        if let Self::Fake(_) = self {
+        if let Self::Fake(driver) = self {
+            driver.motion_calls.push((slot, kind));
             return Ok(());
         }
         if let Self::Vigem(client) = self {
@@ -379,7 +381,8 @@ impl Backend {
     }
     pub(super) fn battery(&mut self, slot: u32, state: u8, percent: u8) -> Result<()> {
         #[cfg(test)]
-        if let Self::Fake(_) = self {
+        if let Self::Fake(driver) = self {
+            driver.battery_calls.push((slot, state, percent));
             return Ok(());
         }
         if let Self::Vigem(client) = self {
@@ -522,6 +525,12 @@ pub(crate) mod fake {
         /// Every `steam_attributes` payload forwarded to the virtual driver.
         pub(crate) steam_attributes:
             Vec<(u32, butterpollo_input_policy::steam_pad::SteamAttributes)>,
+        /// Last button word passed to `submit`, for verifying host-side remapping and chords.
+        pub(crate) last_buttons: Option<u32>,
+        /// `(slot, kind)` pairs passed to `motion`.
+        pub(crate) motion_calls: Vec<(u32, u8)>,
+        /// `(slot, state, percent)` triples passed to `battery`.
+        pub(crate) battery_calls: Vec<(u32, u8, u8)>,
     }
     pub(crate) type FeedbackQueue = VecDeque<Result<Option<(u16, Vec<u8>)>>>;
     impl Driver {

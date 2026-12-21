@@ -2,7 +2,9 @@
 
 use super::*;
 use butterpollo_input_policy::{
-    input_policy::{VHF_STEAM_CONTROLLER, VIGEM_DS4},
+    input_policy::{
+        VHF_STEAM_CONTROLLER, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT, VIGEM_DS4,
+    },
     steam_pad,
 };
 
@@ -217,6 +219,28 @@ impl Gamepads {
     ) {
         self.warnings = warnings;
     }
+    pub(super) fn preserves_native_paddles(&self, id: u16) -> bool {
+        self.decks.contains_key(&id)
+            || self.switch2s.contains_key(&id)
+            || matches!(
+                self.profiles.get(&id).copied(),
+                Some(VHF_STEAM_CONTROLLER | VHF_SWITCH_JOYCON_LEFT | VHF_SWITCH_JOYCON_RIGHT)
+            )
+    }
+    pub(super) fn apply_back_grips_for_profile(
+        &self,
+        id: u16,
+        buttons: u32,
+        left_trigger: u8,
+        right_trigger: u8,
+    ) -> (u32, u8, u8) {
+        if self.preserves_native_paddles(id) {
+            (buttons, left_trigger, right_trigger)
+        } else {
+            self.policy
+                .map_back_grips(buttons, left_trigger, right_trigger)
+        }
+    }
     pub(super) fn set_policy(
         &mut self,
         policy: butterpollo_input_policy::input_policy::Policy,
@@ -232,7 +256,7 @@ impl Gamepads {
             if self.dropped.contains(&id) {
                 continue;
             }
-            if let Err(error) = self.ensure(id) {
+            if let Err(error) = self.ensure_and_seed(id) {
                 failure.get_or_insert(error);
                 continue;
             }
@@ -436,15 +460,18 @@ impl Gamepads {
                     return Ok(());
                 }
                 self.ensure(*id)?;
-                // Only the Steam Controller has back grips: on any other pad,
-                // press what each is mapped to.
-                let (buttons, left_trigger, right_trigger) =
-                    if self.profiles.get(id) == Some(&VHF_STEAM_CONTROLLER) {
-                        (*buttons, *left_trigger, *right_trigger)
-                    } else {
-                        self.policy
-                            .map_back_grips(*buttons, *left_trigger, *right_trigger)
-                    };
+                // Steam Controller has back grips and individual Joy-Cons carry SL/SR in paddle
+                // bits: keep their native paddle flags instead of remapping via Steam Deck
+                // back_grip_* settings.
+                let (buttons, left_trigger, right_trigger) = if matches!(
+                    self.profiles.get(id).copied(),
+                    Some(VHF_STEAM_CONTROLLER | VHF_SWITCH_JOYCON_LEFT | VHF_SWITCH_JOYCON_RIGHT)
+                ) {
+                    (*buttons, *left_trigger, *right_trigger)
+                } else {
+                    self.policy
+                        .map_back_grips(*buttons, *left_trigger, *right_trigger)
+                };
                 let mapped = Event::Controller {
                     id: *id,
                     active: *active,
@@ -578,7 +605,7 @@ impl Gamepads {
                 self.dropped.remove(&id);
                 if !self.ensure_switch2(id)? && !self.ensure_deck(id)? {
                     let was_steam = self.profiles.get(&id) == Some(&VHF_STEAM_CONTROLLER);
-                    self.ensure(id)?;
+                    self.ensure_and_seed(id)?;
                     if steam_attrs_updated
                         && was_steam
                         && self.profiles.get(&id) == Some(&VHF_STEAM_CONTROLLER)
@@ -669,11 +696,17 @@ impl Gamepads {
                     pad.apply(event);
                     return Ok(());
                 }
-                // Only the PlayStation, Switch and Steam Controller profiles
-                // have a battery.
+                // Only the PlayStation, Switch (Pro and Joy-Con L/R) and Steam Controller
+                // profiles have a battery.
                 if !matches!(
                     self.profiles.get(&u16::from(*id)).copied(),
-                    Some(5..=7 | VHF_STEAM_CONTROLLER | VIGEM_DS4)
+                    Some(
+                        5..=7
+                            | VHF_STEAM_CONTROLLER
+                            | VHF_SWITCH_JOYCON_LEFT
+                            | VHF_SWITCH_JOYCON_RIGHT
+                            | VIGEM_DS4
+                    )
                 ) {
                     return Ok(());
                 }
@@ -710,11 +743,9 @@ impl Gamepads {
                 let new = (identity.vendor, identity.product);
                 // Another controller in this slot: the arrival that follows
                 // chooses its pad again.
-                if self
-                    .identities
-                    .insert(id, new)
-                    .is_some_and(|old| old != new)
-                {
+                let prev = self.identities.insert(id, new);
+                let changed = prev != Some(new);
+                if prev.is_some_and(|old| old != new) {
                     if let Some(pad) = self.switch2s.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
@@ -746,7 +777,7 @@ impl Gamepads {
                         self.steam_at_arrival.insert(id, running);
                     }
                     self.last_submitted_state.remove(&id);
-                    self.ensure(id)?;
+                    self.ensure_and_seed(id)?;
                     let pad = if self.dualsenses.contains_key(&id) {
                         Some(butterpollo_input_policy::input_policy::VHF_DUALSENSE)
                     } else {
@@ -756,6 +787,16 @@ impl Gamepads {
                         Some(profile) => self.note_steam_controls(id, kind, capabilities, profile),
                         None => self.forget_steam_fallback(id),
                     }
+                } else if changed
+                    && self.active.contains_key(&id)
+                    && self.arrivals.contains_key(&id)
+                    && !self.decks.contains_key(&id)
+                    && !self.switch2s.contains_key(&id)
+                    && !self.dualsenses.contains_key(&id)
+                {
+                    // Reconcile an already-plugged VHF pad if ControllerIdentity arrived late or
+                    // changed (e.g. Joy-Con combining/uncombining), seeding held inputs onto it.
+                    self.ensure_and_seed(id)?;
                 }
             }
             _ => {}

@@ -254,7 +254,13 @@ impl Gamepads {
             || self.switch2s.contains_key(&id)
             || matches!(
                 self.profiles.get(&id).copied(),
-                Some(5..=7 | VHF_STEAM_CONTROLLER | VIGEM_DS4)
+                Some(
+                    5..=7
+                        | VHF_STEAM_CONTROLLER
+                        | VHF_SWITCH_JOYCON_LEFT
+                        | VHF_SWITCH_JOYCON_RIGHT
+                        | VIGEM_DS4
+                )
             )
     }
     /// Effective motion capabilities to request for controller `id`: an attached virtual Steam

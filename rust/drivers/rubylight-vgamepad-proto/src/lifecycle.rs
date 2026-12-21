@@ -339,6 +339,14 @@ impl DeviceState {
         slot.force_feedback = def.force_feedback;
         slot.ds4.features.address[0] = req.controller_id as u8;
         slot.ds5.features.address[0] = req.controller_id as u8;
+        slot.switch_pro = switch_pro::SwitchState::for_slot(
+            match def.id {
+                Profile::SwitchJoyConLeft => switch_pro::SwitchKind::JoyConLeft,
+                Profile::SwitchJoyConRight => switch_pro::SwitchKind::JoyConRight,
+                _ => switch_pro::SwitchKind::Pro,
+            },
+            req.controller_id as u8,
+        );
         slot.sc26.stamp_slot_serial(req.controller_id);
 
         slot.container_id = CONTROLLER_CONTAINER_BASE | u128::from(req.controller_id as u8);

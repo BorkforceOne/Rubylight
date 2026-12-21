@@ -13,8 +13,8 @@ use super::{
 };
 use crate::profiles::pid_ff;
 use crate::profiles::{
-    dualsense, dualshock4, generic, is_playstation, is_steam_controller, is_xbox, steam_controller,
-    switch_pro, xbox_one, xbox_series,
+    dualsense, dualshock4, generic, is_playstation, is_steam_controller, is_switch, is_xbox,
+    steam_controller, switch_pro, xbox_one, xbox_series,
 };
 use crate::protocol::{
     FeedbackEvent, FeedbackType, GenericRumbleRgbFeedback, MAX_CONTROLLERS,
@@ -54,7 +54,7 @@ impl DeviceState {
                 buf[..r.len()].copy_from_slice(&r);
                 (r.len(), dualsense::INPUT_REPORT_ID)
             }
-            Profile::SwitchPro => {
+            Profile::SwitchPro | Profile::SwitchJoyConLeft | Profile::SwitchJoyConRight => {
                 let r = switch_pro::encode_input(&slot.last_input, Some(&mut slot.switch_pro));
                 buf[..r.len()].copy_from_slice(&r);
                 (r.len(), switch_pro::INPUT_REPORT_ID)
@@ -275,7 +275,7 @@ impl DeviceState {
             return (DriverStatus::InvalidParameter, None, false);
         }
 
-        if profile == Profile::SwitchPro {
+        if is_switch(profile) {
             let mut rumble = PlayStationOutputFeedback::default();
             if switch_pro::decode_rumble(data, &mut rumble) {
                 slot.feedback =

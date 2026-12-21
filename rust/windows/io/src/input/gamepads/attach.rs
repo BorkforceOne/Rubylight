@@ -191,6 +191,31 @@ impl Gamepads {
         self.initial_pad_state(id, false)
     }
 
+    pub(super) fn initial_vhf_state(&mut self, id: u16) -> Option<Event> {
+        let state = self.initial_pad_state(id, true)?;
+        let Event::Controller {
+            id,
+            active,
+            buttons,
+            left_trigger,
+            right_trigger,
+            sticks,
+        } = state
+        else {
+            return Some(state);
+        };
+        let (buttons, left_trigger, right_trigger) =
+            self.apply_back_grips_for_profile(id, buttons, left_trigger, right_trigger);
+        Some(Event::Controller {
+            id,
+            active,
+            buttons,
+            left_trigger,
+            right_trigger,
+            sticks,
+        })
+    }
+
     /// Applies any USB/IP pads whose background attachment finished since the last tick.
     pub(super) fn finish_attaches(&mut self) -> Result<()> {
         use butterpollo_input_policy::input_policy::{
@@ -581,6 +606,17 @@ impl Gamepads {
             .fold(0, |mask, id| mask | (1 << id))
     }
     pub(super) fn ensure(&mut self, id: u16) -> Result<()> {
+        self.ensure_inner(id, false)
+    }
+
+    /// Like [`Self::ensure`], but when an already-plugged VHF pad is replaced with a different
+    /// profile (for example a Joy-Con combining/uncombining), immediately seeds the replacement
+    /// pad with any currently held controller state so held buttons and sticks are not lost.
+    pub(super) fn ensure_and_seed(&mut self, id: u16) -> Result<()> {
+        self.ensure_inner(id, true)
+    }
+
+    fn ensure_inner(&mut self, id: u16, seed_replaced: bool) -> Result<()> {
         if id >= 16 {
             bail!("controller ID out of range");
         }
@@ -601,10 +637,12 @@ impl Gamepads {
                 steam,
             )
             .ok_or_else(|| anyhow::anyhow!("gamepad driver has no supported controller profile"))?;
+        let mut replaced = false;
         if let Some(global) = self.active.get(&id).copied() {
             if self.profiles.get(&id) == Some(&profile) {
                 return Ok(());
             }
+            replaced = true;
             // Some clients send arrival capabilities after their first state.
             self.backend.unplug(u32::from(global))?;
             let old_profile = self.profiles.remove(&id);
@@ -655,6 +693,18 @@ impl Gamepads {
                 "virtual Steam Controller connected: never start a controller firmware update from Steam while streaming, it would target the virtual controller, not the real one"
             );
             self.send_steam_attributes(id);
+        }
+        if replaced
+            && seed_replaced
+            && let Some(Event::Controller {
+                buttons,
+                left_trigger,
+                right_trigger,
+                sticks,
+                ..
+            }) = self.initial_vhf_state(id)
+        {
+            self.submit_state(id, buttons, left_trigger, right_trigger, &sticks)?;
         }
         Ok(())
     }
@@ -808,6 +858,8 @@ pub(super) fn profile_name(profile: u16) -> &'static str {
         5 => "vhf_ds4",
         6 => "vhf_ds5",
         7 => "vhf_switch",
+        butterpollo_input_policy::input_policy::VHF_SWITCH_JOYCON_LEFT => "vhf_joycon_left",
+        butterpollo_input_policy::input_policy::VHF_SWITCH_JOYCON_RIGHT => "vhf_joycon_right",
         VHF_STEAM_CONTROLLER => "vhf_steam",
         butterpollo_input_policy::input_policy::USBIP_SWITCH2 => "usbip_switch2",
         _ => "vhf",
@@ -822,8 +874,16 @@ pub(super) fn switch_fallback(
     capabilities: u16,
     profile: u16,
 ) -> Option<String> {
-    use butterpollo_input_policy::input_policy::{VHF_DS4, VHF_DUALSENSE, VHF_SWITCH};
-    if configured != 0 || kind != 3 || profile == VHF_SWITCH {
+    use butterpollo_input_policy::input_policy::{
+        VHF_DS4, VHF_DUALSENSE, VHF_SWITCH, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT,
+    };
+    if configured != 0
+        || kind != 3
+        || matches!(
+            profile,
+            VHF_SWITCH | VHF_SWITCH_JOYCON_LEFT | VHF_SWITCH_JOYCON_RIGHT
+        )
+    {
         return None;
     }
     let pad = match profile {

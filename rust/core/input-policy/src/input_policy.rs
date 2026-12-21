@@ -19,6 +19,10 @@ pub const VHF_DS4: u16 = 5;
 /// The VHF driver's DualSense, the only virtual pad with adaptive triggers.
 pub const VHF_DUALSENSE: u16 = 6;
 pub const VHF_SWITCH: u16 = 7;
+/// Individual Nintendo Joy-Con (L) (`057e:2006`) on the VHF driver.
+pub const VHF_SWITCH_JOYCON_LEFT: u16 = 14;
+/// Individual Nintendo Joy-Con (R) (`057e:2007`) on the VHF driver.
+pub const VHF_SWITCH_JOYCON_RIGHT: u16 = 15;
 /// The VHF driver's Steam Controller (2026): every controller's when `gamepad =
 /// vhf_steam` chooses it, and under Automatic the one physical Steam
 /// Controllers (2026) get while Steam runs (and on-screen Steam Controller
@@ -404,7 +408,17 @@ impl Policy {
         } else if kind == 2 {
             VHF_DUALSENSE
         } else if kind == 3 {
-            VHF_SWITCH
+            if identity.is_some_and(|(v, p)| {
+                rubylight_protocol::controller_identity::is_switch_joycon_left(v, p)
+            }) {
+                VHF_SWITCH_JOYCON_LEFT
+            } else if identity.is_some_and(|(v, p)| {
+                rubylight_protocol::controller_identity::is_switch_joycon_right(v, p)
+            }) {
+                VHF_SWITCH_JOYCON_RIGHT
+            } else {
+                VHF_SWITCH
+            }
         } else if wants_steam_controller
             && steam_running
             && available & (1 << (VHF_STEAM_CONTROLLER - 1)) != 0
@@ -431,13 +445,18 @@ impl Policy {
         } else {
             0
         };
-        // A controller with motion sensors whose profile the driver lacks
-        // (an older driver without the Switch Pro) keeps its gyro on a
+        // An individual Joy-Con whose profile an older driver lacks falls back to Switch Pro
+        // before DualSense/DS4/Xbox; any other motion-capable controller keeps its gyro on
         // DualSense or DS4 rather than becoming an Xbox pad.
-        let fallbacks = if configured == 0 && desired != 0 && capabilities & 0x30 != 0 {
-            [desired, VHF_DUALSENSE, VHF_DS4, VHF_XBOX_SERIES]
+        let joycon = matches!(desired, VHF_SWITCH_JOYCON_LEFT | VHF_SWITCH_JOYCON_RIGHT);
+        let fallbacks: [u16; 5] = if configured == 0 && joycon && capabilities & 0x30 != 0 {
+            [desired, VHF_SWITCH, VHF_DUALSENSE, VHF_DS4, VHF_XBOX_SERIES]
+        } else if configured == 0 && joycon {
+            [desired, VHF_SWITCH, VHF_XBOX_SERIES, VHF_DUALSENSE, VHF_DS4]
+        } else if configured == 0 && desired != 0 && capabilities & 0x30 != 0 {
+            [desired, VHF_DUALSENSE, VHF_DS4, VHF_XBOX_SERIES, 0]
         } else {
-            [desired, VHF_XBOX_SERIES, VHF_DUALSENSE, VHF_DS4]
+            [desired, VHF_XBOX_SERIES, VHF_DUALSENSE, VHF_DS4, 0]
         };
         fallbacks
             .into_iter()
@@ -537,6 +556,20 @@ pub fn pad_back_grips(profile: u16, identity: Option<(u16, u16)>) -> u32 {
         PADDLES.iter().fold(0, |mask, flag| mask | flag)
     } else if wants_switch2(profile, identity) {
         PADDLES[0] | PADDLES[1]
+    } else if profile == VHF_SWITCH_JOYCON_LEFT
+        || (matches!(profile, 0 | VHF_AUTO)
+            && identity.is_some_and(|(v, p)| {
+                rubylight_protocol::controller_identity::is_switch_joycon_left(v, p)
+            }))
+    {
+        PADDLES[1] | PADDLES[3]
+    } else if profile == VHF_SWITCH_JOYCON_RIGHT
+        || (matches!(profile, 0 | VHF_AUTO)
+            && identity.is_some_and(|(v, p)| {
+                rubylight_protocol::controller_identity::is_switch_joycon_right(v, p)
+            }))
+    {
+        PADDLES[0] | PADDLES[2]
     } else {
         0
     }

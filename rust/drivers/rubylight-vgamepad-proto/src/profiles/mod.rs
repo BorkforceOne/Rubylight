@@ -22,6 +22,8 @@ use crate::protocol::Profile;
 const HID_DS4_HARDWARE_IDS: &[u16] = utf16_slice!(b"HID\\VID_054C&PID_09CC\0\0");
 const HID_DS5_HARDWARE_IDS: &[u16] = utf16_slice!(b"HID\\VID_054C&PID_0CE6\0\0");
 const HID_SWITCH_HARDWARE_IDS: &[u16] = utf16_slice!(b"HID\\VID_057E&PID_2009\0\0");
+const HID_SWITCH_JOYCON_LEFT_HARDWARE_IDS: &[u16] = utf16_slice!(b"HID\\VID_057E&PID_2006\0\0");
+const HID_SWITCH_JOYCON_RIGHT_HARDWARE_IDS: &[u16] = utf16_slice!(b"HID\\VID_057E&PID_2007\0\0");
 const HID_SC26_HARDWARE_IDS: &[u16] = utf16_slice!(b"HID\\VID_28DE&PID_1302\0\0");
 
 macro_rules! utf16_slice {
@@ -64,6 +66,13 @@ pub const fn is_xbox(profile: Profile) -> bool {
 
 pub const fn is_steam_controller(profile: Profile) -> bool {
     matches!(profile, Profile::SteamController)
+}
+
+pub const fn is_switch(profile: Profile) -> bool {
+    matches!(
+        profile,
+        Profile::SwitchPro | Profile::SwitchJoyConLeft | Profile::SwitchJoyConRight
+    )
 }
 
 const XBOX_SERIES_DEF: ProfileDefinition = ProfileDefinition {
@@ -116,6 +125,26 @@ const SWITCH_PRO_DEF: ProfileDefinition = ProfileDefinition {
     hardware_ids_utf16: HID_SWITCH_HARDWARE_IDS,
 };
 
+const SWITCH_JOYCON_LEFT_DEF: ProfileDefinition = ProfileDefinition {
+    id: Profile::SwitchJoyConLeft,
+    report_descriptor: switch_pro::DESCRIPTOR,
+    vendor_id: switch_pro::VENDOR_ID,
+    product_id: switch_pro::JOYCON_LEFT_PRODUCT_ID,
+    version_number: switch_pro::VERSION,
+    force_feedback: false,
+    hardware_ids_utf16: HID_SWITCH_JOYCON_LEFT_HARDWARE_IDS,
+};
+
+const SWITCH_JOYCON_RIGHT_DEF: ProfileDefinition = ProfileDefinition {
+    id: Profile::SwitchJoyConRight,
+    report_descriptor: switch_pro::DESCRIPTOR,
+    vendor_id: switch_pro::VENDOR_ID,
+    product_id: switch_pro::JOYCON_RIGHT_PRODUCT_ID,
+    version_number: switch_pro::VERSION,
+    force_feedback: false,
+    hardware_ids_utf16: HID_SWITCH_JOYCON_RIGHT_HARDWARE_IDS,
+};
+
 const STEAM_CONTROLLER_DEF: ProfileDefinition = ProfileDefinition {
     id: Profile::SteamController,
     report_descriptor: steam_controller::REPORT_DESCRIPTOR,
@@ -135,6 +164,8 @@ pub const fn find_profile(profile: Profile) -> Option<&'static ProfileDefinition
         Profile::DualShock4 => Some(&DS4_DEF),
         Profile::DualSense => Some(&DS5_DEF),
         Profile::SwitchPro => Some(&SWITCH_PRO_DEF),
+        Profile::SwitchJoyConLeft => Some(&SWITCH_JOYCON_LEFT_DEF),
+        Profile::SwitchJoyConRight => Some(&SWITCH_JOYCON_RIGHT_DEF),
         Profile::SteamController => {
             if steam_controller::REPORT_DESCRIPTOR_IS_PROVISIONAL {
                 None
@@ -295,6 +326,8 @@ pub const fn available_profiles() -> u32 {
         Profile::DualShock4,
         Profile::DualSense,
         Profile::SwitchPro,
+        Profile::SwitchJoyConLeft,
+        Profile::SwitchJoyConRight,
         Profile::SteamController,
     ];
     let mut mask = 0u32;
@@ -423,7 +456,7 @@ mod tests {
 
     #[test]
     fn available_profiles_matches_upstream_six_profiles() {
-        assert_eq!(available_profiles(), 0x17C);
+        assert_eq!(available_profiles(), 0x617C);
         assert!(find_profile(Profile::GenericHid).is_none());
         assert!(find_profile(Profile::GenericPid).is_none());
         assert!(find_profile(Profile::Xbox360).is_none());
@@ -432,6 +465,8 @@ mod tests {
         assert!(find_profile(Profile::DualShock4).is_some());
         assert!(find_profile(Profile::DualSense).is_some());
         assert!(find_profile(Profile::SwitchPro).is_some());
+        assert!(find_profile(Profile::SwitchJoyConLeft).is_some());
+        assert!(find_profile(Profile::SwitchJoyConRight).is_some());
         assert!(find_profile(Profile::SteamController).is_some());
         assert_ne!(
             DEVICE_INTERFACE_GUID, 0x27debbf5_1d1e_4e9c_906d_d104b1418b2b,
@@ -447,6 +482,8 @@ mod tests {
             Profile::DualShock4,
             Profile::DualSense,
             Profile::SwitchPro,
+            Profile::SwitchJoyConLeft,
+            Profile::SwitchJoyConRight,
             Profile::SteamController,
         ] {
             let def = find_profile(profile).unwrap();
