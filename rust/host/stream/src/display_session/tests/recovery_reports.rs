@@ -383,16 +383,17 @@ fn a_recovery_sets_the_mode_once_while_its_layout_is_retried() {
     recovery.start(now);
     assert!(recovery.due(now));
     assert!(recovery.take_mode());
-    // The layout or HDR profile failed: retried a second later, but a
-    // refused mode is not requested from Windows again.
+    // The HDR profile failed. Retry it without disturbing the displays.
     assert!(!recovery.due(now + Duration::from_millis(100)));
     assert!(recovery.due(now + Duration::from_secs(1)));
+    assert!(!recovery.layout_pending());
     assert!(!recovery.take_mode());
     recovery.finish();
     assert!(!recovery.due(now + Duration::from_secs(5)));
     // The next recovery sets it again.
     recovery.start(now + Duration::from_secs(6));
     assert!(recovery.due(now + Duration::from_secs(6)));
+    assert!(recovery.layout_pending());
     assert!(recovery.take_mode());
 }
 

@@ -406,7 +406,8 @@ pub fn retained_display_matches(
 }
 
 /// A display recovery's steps after the heartbeat brought the display back.
-/// The layout and HDR profile are retried each second until they apply. The
+/// Failed steps are retried each second. Once the layout succeeds, only
+/// the HDR profile can still need a retry. The
 /// stream's mode is set once per recovery, after the layout: a mode Windows
 /// refuses is reported on the stream card, not retried against Windows.
 #[derive(Clone, Debug)]
@@ -447,6 +448,11 @@ impl RecoveryState {
             return true;
         }
         false
+    }
+
+    /// Scale and layout precede the once-only mode request.
+    pub fn layout_pending(&self) -> bool {
+        self.pending && self.mode
     }
 
     pub fn take_mode(&mut self) -> bool {

@@ -168,35 +168,8 @@ impl Prepared {
             }
         }
         if self.machine.recovery.due(std::time::Instant::now()) {
-            // Record lock and session changes even if scaling fails before
-            // the normal layout watch can see them.
-            let watch = keep_layout
-                && self._arrangement.as_ref().is_some_and(|a| a.exclusive())
-                && self.watch_recovery_desktop();
-            scale_display(
-                &self.output,
-                self.recovery_scale,
-                self.recovery_dimensions,
-                display::virtual_scale,
-            )?;
-            if self._arrangement.is_some() {
-                // Recovery can switch physical monitors back off before keep_layout
-                // sees them (#334). A failed layout will be retried, but an
-                // HDR-only retry or a resume must never count another return.
-                let now = std::time::Instant::now();
-                let returns = if watch && self.machine.recovery.live_layout {
-                    self.recovery_returns(now)
-                } else {
-                    Vec::new()
-                };
-                self.lay_out_again()?;
-                self.machine.layout_watch.reapplied(&returns, now);
-            }
-            if self.machine.recovery.take_mode() {
-                if let Some(display) = &self.display {
-                    display.apply_virtual_mode("after recovery layout");
-                }
-                self.mode_report.publish(applied_mode(&self.output));
+            if self.machine.recovery.layout_pending() {
+                self.restore_recovery_layout(keep_layout)?;
             }
             if let Some(profile) = &self.recovery_profile {
                 let output = &self.output;
@@ -212,6 +185,42 @@ impl Prepared {
             self.machine.finish_recovery();
         } else if keep_layout {
             self.keep_layout(true)?;
+        }
+        Ok(())
+    }
+
+    // Once layout succeeds, a missing HDR profile must not keep cycling
+    // displays on every retry. A new display generation starts all steps again.
+    fn restore_recovery_layout(&mut self, keep_layout: bool) -> Result<()> {
+        // Record lock and session changes even if scaling fails before
+        // the normal layout watch can see them.
+        let watch = keep_layout
+            && self._arrangement.as_ref().is_some_and(|a| a.exclusive())
+            && self.watch_recovery_desktop();
+        scale_display(
+            &self.output,
+            self.recovery_scale,
+            self.recovery_dimensions,
+            display::virtual_scale,
+        )?;
+        if self._arrangement.is_some() {
+            // Recovery can switch physical monitors back off before keep_layout
+            // sees them (#334). A failed layout will be retried, but an
+            // HDR-only retry or a resume must never count another return.
+            let now = std::time::Instant::now();
+            let returns = if watch && self.machine.recovery.live_layout {
+                self.recovery_returns(now)
+            } else {
+                Vec::new()
+            };
+            self.lay_out_again()?;
+            self.machine.layout_watch.reapplied(&returns, now);
+        }
+        if self.machine.recovery.take_mode() {
+            if let Some(display) = &self.display {
+                display.apply_virtual_mode("after recovery layout");
+            }
+            self.mode_report.publish(applied_mode(&self.output));
         }
         Ok(())
     }

@@ -343,12 +343,19 @@ fn recovery_retries_layout_every_second_but_sets_mode_once() {
     assert_eq!(machine.phase, SessionPhase::Recovering { streams: 1 });
     assert_eq!(machine.phase.active_streams(), 1);
     assert!(machine.recovery.due(start));
+    assert!(machine.recovery.layout_pending());
+    // The layout failed once and must be tried again.
+    assert!(machine.recovery.due(start + Duration::from_secs(1)));
+    assert!(machine.recovery.layout_pending());
     assert!(machine.recovery.take_mode());
 
-    // Retry cadence is 1s; mode is not retried after first attempt.
-    assert!(!machine.recovery.due(start + Duration::from_millis(200)));
-    assert!(machine.recovery.due(start + Duration::from_secs(1)));
-    assert!(!machine.recovery.take_mode());
+    // Repeated HDR failures must never switch a returning monitor back off.
+    assert!(!machine.recovery.due(start + Duration::from_millis(1200)));
+    for secs in 2..5 {
+        assert!(machine.recovery.due(start + Duration::from_secs(secs)));
+        assert!(!machine.recovery.layout_pending());
+        assert!(!machine.recovery.take_mode());
+    }
 
     machine.finish_recovery();
     assert_eq!(machine.phase, SessionPhase::Active { streams: 1 });
