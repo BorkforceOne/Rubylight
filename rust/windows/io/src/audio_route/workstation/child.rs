@@ -23,12 +23,12 @@ use super::super::{
     notify::{EndpointWatch, NotifyFilter},
     policy,
 };
-use super::{DeviceRecord, PinnedDevice, nonempty_norm, read_endpoints};
+use super::{DeviceRecord, PinRefusal, PinnedDevice, nonempty_norm, read_endpoints};
 use crate::{
     os_helpers::ComGuard,
     workstation::identity::{SettingsWorker, WatchRole, WorkerIdentity, WorkerObservation},
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use butterpollo_media_policy::workstation::playback::PlaybackInvalidator;
 use std::{
     cell::RefCell,
@@ -412,12 +412,14 @@ impl Mode {
             Self::Render => resolve(snapshot).map(|render| (Some(render), None)),
             Self::Capture => {
                 require_absent(&snapshot.render, "playback")?;
-                let capture = resolve_direction(&snapshot.capture, "capture", true)?;
+                let capture = resolve_direction(&snapshot.capture, "capture", true)
+                    .context(PinRefusal::CaptureCandidate)?;
                 Ok((None, Some(capture)))
             }
             Self::Duplex => {
                 let render = resolve_direction(&snapshot.render, "playback", false)?;
-                let capture = resolve_direction(&snapshot.capture, "capture", true)?;
+                let capture = resolve_direction(&snapshot.capture, "capture", true)
+                    .context(PinRefusal::CaptureCandidate)?;
                 Ok((Some(render), Some(capture)))
             }
             Self::Off => {
@@ -893,6 +895,19 @@ mod tests {
                 defaults: std::array::from_fn(|_| DefaultQuery::Absent),
             },
         }
+    }
+
+    #[test]
+    fn missing_duplex_capture_is_distinct_from_a_missing_render_endpoint() {
+        let mut snapshot = valid_snapshot();
+        let error = Mode::Duplex.pin(&snapshot).err().unwrap();
+        assert_eq!(
+            error.downcast_ref::<PinRefusal>(),
+            Some(&PinRefusal::CaptureCandidate)
+        );
+        snapshot.render = snapshot.capture.clone();
+        let error = Mode::Duplex.pin(&snapshot).err().unwrap();
+        assert!(error.downcast_ref::<PinRefusal>().is_none());
     }
 
     #[test]

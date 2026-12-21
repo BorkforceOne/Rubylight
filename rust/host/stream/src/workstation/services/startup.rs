@@ -46,6 +46,7 @@ const OWNER_PLAYBACK: &str = "Work could not set up isolated playback on the PC.
 const OWNER_MICROPHONE: &str = "Work could not set up the private Remote Desktop microphone. Turn off isolated microphone in Setup and retry to check the other routes.";
 const OWNER_SECURITY_KEY: &str = "The private Remote Desktop security key channel could not start. Check the Rubylight installation and Windows policies for Remote Desktop plug-ins.";
 const CHILD_AUDIO: &str = "Windows could not verify the isolated audio route inside the child session. Check your virtual audio devices or turn off isolated audio/microphone in Setup, then try again.";
+const CHILD_MICROPHONE: &str = "Windows could not verify the microphone inside the child session. Check microphone redirection or turn off isolated microphone in Setup and retry.";
 const CHILD_DESKTOP: &str = "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying.";
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
 
@@ -66,7 +67,7 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
             Some(StartupBlocker::Clipboard)
         }
         CHILD_AUDIO | OWNER_PLAYBACK => Some(StartupBlocker::Audio),
-        OWNER_MICROPHONE => Some(StartupBlocker::Microphone),
+        OWNER_MICROPHONE | CHILD_MICROPHONE => Some(StartupBlocker::Microphone),
         OWNER_IDENTITY | OWNER_REDIRECTION | OWNER_SECURITY_KEY | CHILD_DESKTOP | MEASURE => {
             Some(StartupBlocker::Isolation)
         }
@@ -90,6 +91,7 @@ fn measurement_reason(
         Some(RefusalReason::ClipboardRoaming) => CLIPBOARD_ROAMING,
         Some(RefusalReason::ClipboardPrivacy) => CLIPBOARD_PRIVACY,
         Some(RefusalReason::ChildAudio) => CHILD_AUDIO,
+        Some(RefusalReason::ChildMicrophone) => CHILD_MICROPHONE,
         Some(RefusalReason::ChildDesktop) => CHILD_DESKTOP,
         Some(RefusalReason::WorkerCheck) | None => MEASURE,
     }
@@ -680,6 +682,7 @@ mod tests {
             (OwnerRedirection, OWNER_REDIRECTION, Isolation),
             (OwnerPlayback, OWNER_PLAYBACK, Audio),
             (OwnerMicrophone, OWNER_MICROPHONE, Microphone),
+            (ChildMicrophone, CHILD_MICROPHONE, Microphone),
             (OwnerSecurityKey, OWNER_SECURITY_KEY, Isolation),
         ] {
             let proof = Err::<(), _>(reason.into_error());

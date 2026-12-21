@@ -5,7 +5,7 @@ mod playback;
 mod services;
 use super::service::{Answer, Operation, Process, Setup};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
-use crate::audio_route::workstation::{ChildPlaybackPin, PlaybackCandidate};
+use crate::audio_route::workstation::{ChildPlaybackPin, PinRefusal, PlaybackCandidate};
 use crate::workstation::{
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
     desktop::{SignIn, child_desktop},
@@ -476,7 +476,7 @@ impl HelperPlatform for Windows {
                 self.microphone,
                 display.clone(),
             )
-            .map_err(|_| RefusalReason::OwnerPlayback.into_error());
+            .map_err(|error| crate::workstation::desktop::owner_refusal(&error));
         }
         if speakers.is_some() || self.microphone {
             return Err(ProviderError::Unavailable);
@@ -514,7 +514,10 @@ impl HelperPlatform for Windows {
                 self.playback_invalidator.clone(),
             ),
         }
-        .map_err(|_| RefusalReason::ChildAudio.into_error())?;
+        .map_err(|error| match error.downcast_ref::<PinRefusal>() {
+            Some(PinRefusal::CaptureCandidate) => RefusalReason::ChildMicrophone.into_error(),
+            _ => RefusalReason::ChildAudio.into_error(),
+        })?;
         let worker = Rc::new(PrivateWorker {
             identity,
             clipboard,

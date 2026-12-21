@@ -144,6 +144,7 @@ pub enum RefusalReason {
     ClipboardRoaming,
     ClipboardPrivacy,
     ChildAudio,
+    ChildMicrophone,
     WorkerCheck,
 }
 
@@ -169,6 +170,7 @@ impl RefusalReason {
             Self::ClipboardRoaming => "clipboard_roaming",
             Self::ClipboardPrivacy => "clipboard_privacy",
             Self::ChildAudio => "child_audio",
+            Self::ChildMicrophone => "child_microphone",
             Self::WorkerCheck => "worker_check",
         }
     }
@@ -188,6 +190,7 @@ impl RefusalReason {
             "clipboard_roaming" => Some(Self::ClipboardRoaming),
             "clipboard_privacy" => Some(Self::ClipboardPrivacy),
             "child_audio" => Some(Self::ChildAudio),
+            "child_microphone" => Some(Self::ChildMicrophone),
             "worker_check" => Some(Self::WorkerCheck),
             _ => None,
         }

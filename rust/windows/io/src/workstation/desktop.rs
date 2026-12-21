@@ -824,8 +824,8 @@ pub(super) fn interactive_console() -> Result<ProbeLogon> {
 pub fn check_disconnected_playback(
     pin: &crate::audio_route::workstation::PlaybackCandidate,
 ) -> Result<()> {
-    let result = check_disconnected_audio(pin.waveform_id()?);
-    pin.recheck()?;
+    let result = check_disconnected_audio(pin.waveform_id().context(RefusalReason::OwnerPlayback)?);
+    pin.recheck().context(RefusalReason::OwnerPlayback)?;
     result
 }
 
@@ -836,27 +836,34 @@ pub fn check_disconnected_silence() -> Result<()> {
 }
 
 fn check_disconnected_audio(id: String) -> Result<()> {
-    let parent = interactive_console()?;
-    let matched = std::thread::Builder::new()
+    let parent = interactive_console().context(RefusalReason::OwnerConsole)?;
+    std::thread::Builder::new()
         .name("workstation-audio-preflight".into())
         .spawn(move || -> Result<()> {
-            ensure!(interactive_console()? == parent, "console changed");
+            require_console(parent)?;
             let _ole = OleGuard::init()?;
             let window = ControlWindow::create(false, Duration::from_secs(10))?;
             let rdp = Rdp::create(window.hwnd)?;
             rdp.configure(false)?;
             rdp.configure_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
-            rdp.check_audio(Some(&id), false)?;
+            rdp.check_audio(Some(&id), false)
+                .context(RefusalReason::OwnerRedirection)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
-            ensure!(interactive_console()? == parent, "console changed");
-            Ok(())
+            require_console(parent)
         })?
-        .join();
-    ensure!(
-        matches!(matched, Ok(Ok(()))) && interactive_console()? == parent,
-        "playback binding unavailable"
-    );
+        .join()
+        .map_err(|_| anyhow::anyhow!("playback binding unavailable"))?
+        .map_err(|error| {
+            anyhow::anyhow!("playback binding unavailable").context(owner_reason(&error))
+        })?;
+    require_console(parent)
+}
+
+fn require_console(parent: ProbeLogon) -> Result<()> {
+    if interactive_console().context(RefusalReason::OwnerConsole)? != parent {
+        return Err(anyhow::anyhow!("console changed").context(RefusalReason::OwnerConsole));
+    }
     Ok(())
 }
 
@@ -1213,10 +1220,18 @@ pub(super) fn provisioned(
     display: DisplayPipe,
 ) -> Result<RetainedDesktop> {
     let speakers = if let Some(pin) = pin {
-        ensure!(matches!(sign_in, SignIn::Automatic));
-        let speakers = pin.speaker_binding()?;
+        if !matches!(sign_in, SignIn::Automatic) {
+            return Err(
+                anyhow::anyhow!("automatic sign-in required").context(RefusalReason::OwnerSignIn)
+            );
+        }
+        let speakers = pin
+            .speaker_binding()
+            .context(RefusalReason::OwnerPlayback)?;
         check_disconnected_playback(pin)?;
-        speakers.checked_id()?;
+        speakers
+            .checked_id()
+            .context(RefusalReason::OwnerPlayback)?;
         Some(speakers)
     } else {
         None
@@ -1464,12 +1479,15 @@ impl Owner {
 
 // Only typed context crosses the supervised boundary. Never derive a code
 // from Windows messages, identities, file names or COM diagnostics.
-fn owner_refusal(error: &anyhow::Error) -> ProviderError {
+fn owner_reason(error: &anyhow::Error) -> RefusalReason {
     error
         .downcast_ref::<RefusalReason>()
         .copied()
         .unwrap_or(RefusalReason::OwnerControl)
-        .into_error()
+}
+
+pub(super) fn owner_refusal(error: &anyhow::Error) -> ProviderError {
+    owner_reason(error).into_error()
 }
 
 impl DesktopOwner for Owner {

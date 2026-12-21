@@ -867,31 +867,30 @@ fn local_withdrawal_is_generation_bound_and_lost_ack_retires_the_worker() {
 
 #[test]
 fn refusal_reason_propagates_fixed_codes_and_strips_arbitrary_diagnostics() {
-    let mut worker = Responder::new(Role::Worker);
-    let reply = worker
-        .answer(
-            req(
-                1,
-                Command::Enter {
-                    parent: 1,
-                    child: 7,
-                },
-            ),
-            |_, _| Err(RefusalReason::ClipboardHistory.into_error()),
-        )
-        .unwrap();
-    assert!(reply.is_refused());
-    assert_eq!(
-        reply.refusal_reason(),
-        Some(RefusalReason::ClipboardHistory)
-    );
-    let wire = serde_json::to_string(&reply).unwrap();
-    assert!(wire.contains("\"clipboard_history\""));
-    let decoded: Reply = serde_json::from_str(&wire).unwrap();
-    assert_eq!(
-        decoded.refusal_reason(),
-        Some(RefusalReason::ClipboardHistory)
-    );
+    for reason in [
+        RefusalReason::ClipboardHistory,
+        RefusalReason::ChildMicrophone,
+    ] {
+        let mut worker = Responder::new(Role::Worker);
+        let reply = worker
+            .answer(
+                req(
+                    1,
+                    Command::Enter {
+                        parent: 1,
+                        child: 7,
+                    },
+                ),
+                |_, _| Err(reason.into_error()),
+            )
+            .unwrap();
+        assert!(reply.is_refused());
+        assert_eq!(reply.refusal_reason(), Some(reason));
+        let wire = serde_json::to_string(&reply).unwrap();
+        assert!(wire.contains(&format!("\"{}\"", reason.code())));
+        let decoded: Reply = serde_json::from_str(&wire).unwrap();
+        assert_eq!(decoded.refusal_reason(), Some(reason));
+    }
 
     // Arbitrary OS/identity strings must never cross the helper pipe.
     let mut secret_worker = Responder::new(Role::Worker);
