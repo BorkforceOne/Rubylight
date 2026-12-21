@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "뒤로/선택 버튼을 지정된 밀리초 동안 누르고 있으면 홈/가이드 버튼 누름이 에뮬레이션됩니다. 값을 0 미만(기본값)으로 설정하면 뒤로/선택 버튼을 길게 눌러도 홈/가이드 버튼이 에뮬레이션되지 않습니다.",
     "background_mode": "백그라운드 게임 모드",
     "nvenc_high_refresh": "고주사율 모드",
-    "nvenc_high_refresh_desc": "120fps 이상(119.88fps 포함)의 HEVC 및 AV1 스트림에 단일 패스 인코딩을 사용합니다. 인코더 부하가 줄어들 수 있지만 일부 세부 묘사가 손실될 수 있습니다."
+    "nvenc_high_refresh_desc": "120fps 이상(119.88fps 포함)의 HEVC 및 AV1 스트림에 단일 패스 인코딩을 사용합니다. 인코더 부하가 줄어들 수 있지만 일부 세부 묘사가 손실될 수 있습니다.",
+    "guide_button_chord": "가이드 버튼 트리거",
+    "guide_button_chord_desc": "가이드/홈 버튼을 누르기 위해 길게 누를 컨트롤러 버튼 또는 조합(기본값: back). 여러 버튼은 +로 연결합니다(예: lb+rb+y)."
   },
   "index": {
     "description": "Rubylight은 Moonlight의 게임 스트리밍 프로그램입니다.",

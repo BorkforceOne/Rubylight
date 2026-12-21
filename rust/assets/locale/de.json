@@ -713,7 +713,9 @@
     "back_button_timeout_desc": "Wenn die Schaltfläche Zurück/Auswählen für die angegebene Anzahl an Millisekunden gedrückt gehalten wird, wird die Taste Home/Guide emuliert. Wenn auf einen Wert < 0 (Standard) gesetzt ist, wird die Home/Guide-Taste nicht nachgeahmt.",
     "background_mode": "Modus für Spiele im Hintergrund",
     "nvenc_high_refresh": "Modus für hohe Bildraten",
-    "nvenc_high_refresh_desc": "HEVC und AV1 ab 120 fps (einschließlich 119,88 fps) in einem Durchgang kodieren. Das kann den Encoder entlasten, aber feine Details können verloren gehen."
+    "nvenc_high_refresh_desc": "HEVC und AV1 ab 120 fps (einschließlich 119,88 fps) in einem Durchgang kodieren. Das kann den Encoder entlasten, aber feine Details können verloren gehen.",
+    "guide_button_chord": "Auslöser für Guide-Taste",
+    "guide_button_chord_desc": "Controller-Taste oder Tastenkombination, die zum Auslösen von Guide/Home gehalten wird (Standard: back). Mehrere Tasten mit + verbinden, z. B. lb+rb+y."
   },
   "index": {
     "description": "Rubylight ist ein selbst gehosteter Game-Stream-Host für Moonlight.",

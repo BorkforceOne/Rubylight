@@ -458,6 +458,114 @@ fn refresh_recreates_a_pad_whose_driver_device_was_removed() {
     pads.active.clear();
 }
 
+/// A multi-button `guide_button_chord` (`lb+rb+start+select`) triggers Guide
+/// through `Gamepads` and suppresses all four chord buttons until release.
+#[test]
+fn custom_guide_button_chord_emulates_guide_on_gamepads() {
+    let mut pads = scripted_pads();
+    pads.policy.back_button_timeout = Some(Duration::ZERO);
+    pads.policy.guide_button_chord =
+        butterpollo_input_policy::input_policy::GuideButtonChord::parse("lb+rb+start+select")
+            .unwrap();
+    pads.active.insert(0, 2);
+    pads.profiles.insert(0, 4);
+
+    // Partial chord passes through without pressing Guide.
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x0100 | 0x0200 | 0x0010,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert_eq!(script(&mut pads).last_buttons, Some(0x0310));
+
+    // Full chord fires Guide (0x0400) immediately and suppresses LB+RB+Start+Select.
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x0100 | 0x0200 | 0x0010 | 0x0020,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert_eq!(script(&mut pads).last_buttons, Some(0x0400));
+
+    // Staggered release keeps remaining chord buttons suppressed until all four lift.
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x0010 | 0x0020,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert_eq!(script(&mut pads).last_buttons, Some(0x0400));
+
+    // A physical paddle trigger (`r4`) still fires Guide even when `back_grip_r4` is mapped to A:
+    // short press emits A, while firing suppresses R4 so A is not pressed alongside Guide.
+    // Clear prior controller state so the 100 ms Guide pulse from the earlier scenario does not
+    // carry over into these independent assertions.
+    pads.states.clear();
+    pads.policy.back_grips[0] = Some(butterpollo_input_policy::input_policy::GripTarget::Buttons(
+        0x1000,
+    ));
+    pads.policy.guide_button_chord =
+        butterpollo_input_policy::input_policy::GuideButtonChord::parse("r4").unwrap();
+    pads.policy.back_button_timeout = Some(Duration::from_millis(500));
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: butterpollo_input_policy::input_policy::PADDLES[0],
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert_eq!(script(&mut pads).last_buttons, Some(0x1000));
+
+    pads.states.clear();
+    pads.policy.back_button_timeout = Some(Duration::ZERO);
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: butterpollo_input_policy::input_policy::PADDLES[0],
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert_eq!(script(&mut pads).last_buttons, Some(0x0400));
+
+    // Direct USB pads (`initial_usb_state`) apply Guide chord emulation while keeping native grips.
+    pads.states.clear();
+    pads.policy.back_button_timeout = Some(Duration::from_millis(500));
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: butterpollo_input_policy::input_policy::PADDLES[0],
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert!(matches!(
+        pads.initial_usb_state(0),
+        Some(Event::Controller { buttons, .. })
+            if buttons == butterpollo_input_policy::input_policy::PADDLES[0]
+    ));
+    pads.policy.back_button_timeout = Some(Duration::ZERO);
+    assert!(matches!(
+        pads.initial_usb_state(0),
+        Some(Event::Controller { buttons, .. }) if buttons == 0x0400
+    ));
+    pads.active.clear();
+}
+
 /// A driver whose answers a test scripts, for the paths that only a real
 /// sleep can otherwise reach.
 fn scripted_pads() -> Gamepads {

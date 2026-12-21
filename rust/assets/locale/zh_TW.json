@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "如果按住 Back/Select 按鈕達到指定的毫秒數，系統會模擬 Home/Guide 按鈕的按下動作。若設定為小於 0（預設值），則按住 Back/Select 按鈕不會模擬 Home/Guide 按鈕。",
     "background_mode": "背景遊戲模式",
     "nvenc_high_refresh": "高更新率模式",
-    "nvenc_high_refresh_desc": "對 120 fps 以上（含 119.88 fps）的 HEVC 和 AV1 串流使用單次編碼。這能減輕編碼器負載，但可能損失部分畫面細節。"
+    "nvenc_high_refresh_desc": "對 120 fps 以上（含 119.88 fps）的 HEVC 和 AV1 串流使用單次編碼。這能減輕編碼器負載，但可能損失部分畫面細節。",
+    "guide_button_chord": "Guide 鍵觸發方式",
+    "guide_button_chord_desc": "按住以觸發 Guide/首頁鍵的控制器按鍵或組合鍵（預設：back）。使用 + 連接多個按鍵，例如 lb+rb+y。"
   },
   "index": {
     "description": "Rubylight 是 Moonlight 的自架遊戲串流主機。",

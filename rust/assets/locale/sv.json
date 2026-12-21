@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Om knappen Bakåt/Select hålls ned för det angivna antalet millisekunder, emuleras en Hem/Guide knapptryckning. Om satt till ett värde < 0 (standard) kommer inte knappen Hem/Guide att efterliknas knappen.",
     "background_mode": "Läge för spel i bakgrunden",
     "nvenc_high_refresh": "Läge för hög uppdateringsfrekvens",
-    "nvenc_high_refresh_desc": "Koda HEVC- och AV1-strömmar i ett pass vid 120 bilder/s eller mer, inklusive 119,88 bilder/s. Det kan minska belastningen på kodaren men vissa detaljer kan gå förlorade."
+    "nvenc_high_refresh_desc": "Koda HEVC- och AV1-strömmar i ett pass vid 120 bilder/s eller mer, inklusive 119,88 bilder/s. Det kan minska belastningen på kodaren men vissa detaljer kan gå förlorade.",
+    "guide_button_chord": "Utlösare för Guide-knappen",
+    "guide_button_chord_desc": "Handkontrollknapp eller knappkombination som hålls ned för att trycka på Guide/Hem (standard: back). Koppla ihop flera knappar med +, till exempel lb+rb+y."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

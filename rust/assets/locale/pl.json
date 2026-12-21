@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Jeśli przycisk Wstecz/Wybierz zostanie przytrzymany przez określoną liczbę milisekund, nastąpi emulacja naciśnięcia przycisku Home/Guide. Jeśli ustawiono wartość < 0 (domyślnie), przytrzymanie przycisku Wstecz/Wybierz nie będzie emulować przycisku Home/Guide.",
     "background_mode": "Tryb gry w tle",
     "nvenc_high_refresh": "Tryb wysokiej częstotliwości odświeżania",
-    "nvenc_high_refresh_desc": "Koduje w jednym przebiegu strumienie HEVC i AV1 od 120 kl./s, w tym 119,88 kl./s. Może to zmniejszyć obciążenie enkodera kosztem utraty części szczegółów."
+    "nvenc_high_refresh_desc": "Koduje w jednym przebiegu strumienie HEVC i AV1 od 120 kl./s, w tym 119,88 kl./s. Może to zmniejszyć obciążenie enkodera kosztem utraty części szczegółów.",
+    "guide_button_chord": "Wyzwalacz przycisku Guide",
+    "guide_button_chord_desc": "Przycisk lub kombinacja na kontrolerze przytrzymywana, aby nacisnąć Guide/Home (domyślnie: back). Połącz przyciski znakiem +, np. lb+rb+y."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

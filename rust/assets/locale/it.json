@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Se il pulsante Indietro/Select viene premuto per il numero specificato di millisecondi, viene emulato un pulsante Home/Tasto Guida. Se impostato a un valore < 0 (predefinito), tenendo premuto il pulsante Indietro/Select non verrà emulato il pulsante Home/Tasto Guida.",
     "background_mode": "Modalità di gioco in background",
     "nvenc_high_refresh": "Modalità ad alta frequenza di aggiornamento",
-    "nvenc_high_refresh_desc": "Codifica in un solo passaggio i flussi HEVC e AV1 da 120 fps in su, inclusi i 119,88 fps. Può ridurre il carico del codificatore a costo di una lieve perdita di dettagli."
+    "nvenc_high_refresh_desc": "Codifica in un solo passaggio i flussi HEVC e AV1 da 120 fps in su, inclusi i 119,88 fps. Può ridurre il carico del codificatore a costo di una lieve perdita di dettagli.",
+    "guide_button_chord": "Attivazione tasto Guida",
+    "guide_button_chord_desc": "Pulsante o combinazione del controller da tenere premuti per attivare Guida/Home (predefinito: back). Unisci più pulsanti con +, ad esempio lb+rb+y."
   },
   "index": {
     "description": "Rubylight è una piattaforma autonoma di game stream per Moonlight.",

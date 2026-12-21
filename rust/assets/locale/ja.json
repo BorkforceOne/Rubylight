@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Back/Selectボタンが指定されたミリ秒の間押し続けられると、Home/Guideボタン押下がエミュレートされる。値＜0（デフォルト）に設定すると、Back/Selectボタンを押し続けてもHome/Guideボタンはエミュレートされない。",
     "background_mode": "バックグラウンドゲームモード",
     "nvenc_high_refresh": "高リフレッシュレートモード",
-    "nvenc_high_refresh_desc": "120 fps 以上（119.88 fps を含む）の HEVC と AV1 の配信でシングルパスエンコードを使用します。エンコーダーの負荷を軽減できる一方で、細部が失われることがあります。"
+    "nvenc_high_refresh_desc": "120 fps 以上（119.88 fps を含む）の HEVC と AV1 の配信でシングルパスエンコードを使用します。エンコーダーの負荷を軽減できる一方で、細部が失われることがあります。",
+    "guide_button_chord": "ガイドボタンのトリガー",
+    "guide_button_chord_desc": "ガイド/ホームボタンを押すために長押しするコントローラーのボタンまたは同時押し (既定: back)。複数ボタンは + で連結します (例: lb+rb+y)。"
   },
   "index": {
     "description": "サンシャインはムーンライトのための自己ホストゲームストリームホストです。",

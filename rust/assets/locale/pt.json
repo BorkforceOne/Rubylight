@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Se o botão Voltar / Selecionar for mantido pressionado para o número especificado de milissegundos, um botão Home/Guia será pressionado. Se definido como um valor < 0 (padrão), segurar o botão Voltar/Selecionar não irá simular o botão Home/Guia.",
     "background_mode": "Modo de jogo em segundo plano",
     "nvenc_high_refresh": "Modo de alta taxa de atualização",
-    "nvenc_high_refresh_desc": "Codifica numa única passagem as transmissões HEVC e AV1 a partir de 120 fps, incluindo 119,88 fps. Pode reduzir a carga do codificador à custa de alguma perda de detalhe."
+    "nvenc_high_refresh_desc": "Codifica numa única passagem as transmissões HEVC e AV1 a partir de 120 fps, incluindo 119,88 fps. Pode reduzir a carga do codificador à custa de alguma perda de detalhe.",
+    "guide_button_chord": "Ativador do botão Guia",
+    "guide_button_chord_desc": "Botão ou combinação do comando mantidos premidos para acionar Guia/Início (predefinição: back). Junte vários botões com +, como lb+rb+y."
   },
   "index": {
     "description": "O sol é um anfitrião de jogos auto-hospedado para o Moonlight.",

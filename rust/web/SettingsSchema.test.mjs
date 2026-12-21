@@ -1067,7 +1067,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 240);
+  assert.equal(parts.length, 241);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
@@ -1127,6 +1127,14 @@ test('controller Guide emulation lives under Controllers and the keyboard Guide 
   assert.equal(backGuide.visibleWhen({ controller: false }), false);
   for (const ok of ['-1', '0', '500', '60000']) assert.equal(numberError(backGuide, ok), '', ok);
   for (const bad of ['-2', '60001', '12.5']) assert.notEqual(numberError(backGuide, bad), '', bad);
+
+  const guideChord = settings.get('guide_button_chord');
+  assert.ok(guideChord);
+  assert.deepEqual([guideChord.category, guideChord.group, guideChord.default], ['input', 'Controllers', 'back']);
+  assert.equal(guideChord.control.kind, 'text');
+  assert.ok(OVERRIDE_ALLOWED.includes('guide_button_chord'));
+  assert.equal(guideChord.visibleWhen({}), true);
+  assert.equal(guideChord.visibleWhen({ controller: false }), false);
 
   const keyGuide = settings.get('guide_button_hotkey');
   assert.ok(keyGuide);

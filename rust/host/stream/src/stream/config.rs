@@ -272,6 +272,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
         for (source, target) in [
             ("gamepad", "gamepad"),
             ("back-button-timeout", "back_button_timeout"),
+            ("guide-button-chord", "guide_button_chord"),
             ("guide-button-hotkey", "guide_button_hotkey"),
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
@@ -866,26 +867,30 @@ mod tests {
 
         client.extra.insert(
             "config_overrides".into(),
-            serde_json::json!({"back_button_timeout": 400}),
+            serde_json::json!({"back_button_timeout": 400, "guide_button_chord": "lb+rb+start+select"}),
         );
         let eff = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        let policy = butterpollo_input_policy::input_policy::Policy::resolve(&eff).unwrap();
         assert_eq!(
-            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
-                .unwrap()
-                .back_button_timeout,
+            policy.back_button_timeout,
             Some(std::time::Duration::from_millis(400))
+        );
+        assert_eq!(
+            policy.guide_button_chord,
+            butterpollo_input_policy::input_policy::GuideButtonChord::parse("lb+rb+start+select")
+                .unwrap()
         );
 
         f.host.apps.write().unwrap()[0].extra.insert(
             "config-overrides".into(),
-            serde_json::json!({"back_button_timeout": -1}),
+            serde_json::json!({"back_button_timeout": -1, "guide_button_chord": "l3+r3"}),
         );
         let eff = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
+        let policy = butterpollo_input_policy::input_policy::Policy::resolve(&eff).unwrap();
+        assert_eq!(policy.back_button_timeout, None);
         assert_eq!(
-            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
-                .unwrap()
-                .back_button_timeout,
-            None
+            policy.guide_button_chord,
+            butterpollo_input_policy::input_policy::GuideButtonChord::parse("l3+r3").unwrap()
         );
     }
 

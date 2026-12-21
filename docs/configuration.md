@@ -546,7 +546,7 @@ Some games read the controller's name rather than its reports. The VHF DualSense
 
 Earlier releases also offered Xbox 360 (`x360`) and DualShock 4 (`ds4`) through ViGEmBus. Rubylight changes those settings to `vhf_xbox_one` and `vhf_ds4` when it loads them, in the host configuration, app and device overrides, and configurations imported from Sunshine, Apollo or Vibepollo. ViGEmBus is used only for `vigem_x360` and `vigem_ds4`; otherwise an installed copy can be uninstalled.
 
-**Hold Back for Guide** (`back_button_timeout`, default `-1` / Off) emulates a Guide/Home button press when the controller's Back/Select button is held for the configured number of milliseconds (`0` to `60000`). This helps controllers or TV remotes without a dedicated Guide button, or devices whose OS reserves Home, and can be overridden per device or app.
+**Hold Back for Guide** (`back_button_timeout`, default `-1` / Off) and **Guide button trigger** (`guide_button_chord`, default `back`) emulate a Guide/Home button press when the configured single button or `+`-joined button chord (for example `back`, `lb+rb+y`, or `r4`) is held for the configured number of milliseconds (`0` to `60000`; `0` triggers immediately). Combinations reserved by your client (such as Nightjar's default `Start+Select+LB+RB` stream exit shortcut or `Start+Select` Control Center shortcut) only reach the host if you reassign or disable that shortcut on the client first. While a chord fires, its buttons stay suppressed until every button in the chord is released so staggered releases do not leak stray inputs. This helps controllers, handhelds, or TV remotes without a usable Guide button (including devices whose OS reserves the Guide/Steam button), and both settings can be overridden per device or app.
 
 ### Switch 2 Pro Controller
 
@@ -1312,7 +1312,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Controllers: Audio haptics strength | `audio_haptics_strength` | `100` % | Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits. |
 | Controllers: Use DualSense for motion | `motion_as_ds4` | `true` | When Virtual controller type is Automatic, emulate a DualSense if the controller has a gyro so games receive motion input. Turn off for Xbox-only games. |
 | Controllers: Back button clicks touchpad | `ds4_back_as_touchpad_click` | `true` | When using DualShock 4 (ViGEmBus), pressing Back also clicks the touchpad for controllers that lack a touchpad button. |
-| Controllers: Hold Back for Guide | `back_button_timeout` | Off (`-1`) | Hold the Back/Select button for this many milliseconds (0-60000) to emulate the Guide/Home button; -1 disables. |
+| Controllers: Hold Back for Guide | `back_button_timeout` | Off (`-1`) | Hold the configured Guide button or chord (`guide_button_chord`, Back/Select by default) for this many milliseconds (0-60000) to emulate Guide/Home; -1 disables. |
+| Controllers: Guide button trigger | `guide_button_chord` | `back` | Controller button or `+`-joined chord (default `back`, e.g. `lb+rb+y` or `r4`) held for `back_button_timeout` ms to emulate Guide/Home. |
 | Controllers: Use DualSense for touchpads | `touchpad_as_ds4` | `true` | With Automatic controller type, emulate a DualSense when a touchpad is present so games can read it. Turn off for Xbox-only games. |
 | Controllers: Motion server port | `dsu_server_port` | `26760` | UDP port for the DSU motion server (1024-65535). Requires a restart. |
 | Controllers: Allow LAN access to motion server | `dsu_server_lan` | `false` | Warning: unauthenticated. Allows emulators on other PCs on your local network to read controller input over DSU. |

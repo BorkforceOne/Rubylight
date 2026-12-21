@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Geri/Seçim düğmesi belirtilen milisaniye sayısı kadar basılı tutulursa, Ana Sayfa/Güdüm düğmesine basılması taklit edilir. <0 (varsayılan) değerine ayarlanırsa, Geri/Seç düğmesinin basılı tutulması Ana Sayfa/Güdüm düğmesini taklit etmeyecektir.",
     "background_mode": "Arka planda oyun modu",
     "nvenc_high_refresh": "Yüksek yenileme hızı modu",
-    "nvenc_high_refresh_desc": "120 fps ve üzerindeki HEVC ve AV1 yayınlarında (119,88 fps dahil) tek geçişli kodlama kullanır. Kodlayıcının yükü azalabilir ancak bazı ayrıntılar kaybolabilir."
+    "nvenc_high_refresh_desc": "120 fps ve üzerindeki HEVC ve AV1 yayınlarında (119,88 fps dahil) tek geçişli kodlama kullanır. Kodlayıcının yükü azalabilir ancak bazı ayrıntılar kaybolabilir.",
+    "guide_button_chord": "Guide düğmesi tetikleyicisi",
+    "guide_button_chord_desc": "Guide/Home düğmesine basmak için basılı tutulan oyun kolu düğmesi veya kombinasyonu (varsayılan: back). Birden fazla düğmeyi + ile birleştirin, örneğin lb+rb+y."
   },
   "index": {
     "description": "Rubylight, Moonlight için kendi kendine barındırılan bir oyun akışı sunucusudur.",

@@ -421,20 +421,31 @@ impl Gamepads {
                 if active & (1 << id) == 0 {
                     return Ok(());
                 }
-                if let Some(deck) = self.decks.get(id) {
+                if self.decks.contains_key(id) {
                     let state = self
                         .states
                         .entry(*id)
                         .or_insert_with(|| (event.clone(), Default::default()));
                     state.0 = event.clone();
+                    let mut emulated = state.1.update_with_chord(
+                        *buttons,
+                        self.started.elapsed(),
+                        self.policy.back_button_timeout,
+                        self.policy.guide_button_chord.buttons(),
+                    );
                     if self.guide_override == Some(*id) {
-                        let mut with_guide = event.clone();
-                        if let Event::Controller { buttons, .. } = &mut with_guide {
-                            *buttons |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
-                        }
-                        deck.apply(&with_guide);
-                    } else {
-                        deck.apply(event);
+                        emulated |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
+                    }
+                    let out = Event::Controller {
+                        id: *id,
+                        active: *active,
+                        buttons: emulated,
+                        left_trigger: *left_trigger,
+                        right_trigger: *right_trigger,
+                        sticks: *sticks,
+                    };
+                    if let Some(deck) = self.decks.get(id) {
+                        deck.apply(&out);
                     }
                     return Ok(());
                 }
@@ -445,51 +456,45 @@ impl Gamepads {
                         .entry(*id)
                         .or_insert_with(|| (event.clone(), Default::default()));
                     state.0 = event.clone();
+                    let mut emulated = state.1.update_with_chord(
+                        *buttons,
+                        self.started.elapsed(),
+                        self.policy.back_button_timeout,
+                        self.policy.guide_button_chord.buttons(),
+                    );
+                    if self.guide_override == Some(*id) {
+                        emulated |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
+                    }
+                    let out = Event::Controller {
+                        id: *id,
+                        active: *active,
+                        buttons: emulated,
+                        left_trigger: *left_trigger,
+                        right_trigger: *right_trigger,
+                        sticks: *sticks,
+                    };
                     if let Some(pad) = self.switch2s.get(id) {
-                        if self.guide_override == Some(*id) {
-                            let mut with_guide = event.clone();
-                            if let Event::Controller { buttons, .. } = &mut with_guide {
-                                *buttons |=
-                                    butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
-                            }
-                            pad.apply(&with_guide);
-                        } else {
-                            pad.apply(event);
-                        }
+                        pad.apply(&out);
                     }
                     return Ok(());
                 }
                 self.ensure(*id)?;
-                // Steam Controller has back grips and individual Joy-Cons carry SL/SR in paddle
-                // bits: keep their native paddle flags instead of remapping via Steam Deck
-                // back_grip_* settings.
-                let (buttons, left_trigger, right_trigger) = if matches!(
-                    self.profiles.get(id).copied(),
-                    Some(VHF_STEAM_CONTROLLER | VHF_SWITCH_JOYCON_LEFT | VHF_SWITCH_JOYCON_RIGHT)
-                ) {
-                    (*buttons, *left_trigger, *right_trigger)
-                } else {
-                    self.policy
-                        .map_back_grips(*buttons, *left_trigger, *right_trigger)
-                };
-                let mapped = Event::Controller {
-                    id: *id,
-                    active: *active,
-                    buttons,
-                    left_trigger,
-                    right_trigger,
-                    sticks: *sticks,
-                };
+                // Store physical buttons before back-grip remapping so `guide_button_chord`
+                // matches physical paddles even when `back_grip_*` remaps those paddles on short
+                // taps, and holding for Guide suppresses the paddle before grip remapping runs.
                 let state = self
                     .states
                     .entry(*id)
-                    .or_insert_with(|| (mapped.clone(), Default::default()));
-                state.0 = mapped;
-                let buttons = state.1.update(
-                    buttons,
+                    .or_insert_with(|| (event.clone(), Default::default()));
+                state.0 = event.clone();
+                let emulated = state.1.update_with_chord(
+                    *buttons,
                     self.started.elapsed(),
                     self.policy.back_button_timeout,
+                    self.policy.guide_button_chord.buttons(),
                 );
+                let (buttons, left_trigger, right_trigger) =
+                    self.apply_back_grips_for_profile(*id, emulated, *left_trigger, *right_trigger);
                 self.submit_state(*id, buttons, left_trigger, right_trigger, sticks)?;
             }
             Event::Arrival {
@@ -821,8 +826,7 @@ impl Gamepads {
     }
 
     fn submit_guide_target(&mut self, id: u16) -> Result<()> {
-        let is_direct_usb = self.decks.contains_key(&id) || self.switch2s.contains_key(&id);
-        let (buttons, lt, rt, sticks) =
+        let (emulated, lt, rt, sticks) =
             self.states
                 .get_mut(&id)
                 .map_or((0, 0, 0, [0; 4]), |(e, back)| match *e {
@@ -833,19 +837,17 @@ impl Gamepads {
                         sticks,
                         ..
                     } => {
-                        let buttons = if is_direct_usb {
-                            buttons
-                        } else {
-                            back.update(
-                                buttons,
-                                self.started.elapsed(),
-                                self.policy.back_button_timeout,
-                            )
-                        };
+                        let buttons = back.update_with_chord(
+                            buttons,
+                            self.started.elapsed(),
+                            self.policy.back_button_timeout,
+                            self.policy.guide_button_chord.buttons(),
+                        );
                         (buttons, left_trigger, right_trigger, sticks)
                     }
                     _ => (0, 0, 0, [0; 4]),
                 });
+        let (buttons, lt, rt) = self.apply_back_grips_for_profile(id, emulated, lt, rt);
         let effective_buttons = if self.guide_override == Some(id) {
             buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
         } else {

@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Se o botão Voltar/Selecionar for mantido pressionado pelo número especificado de milissegundos, um pressionamento do botão Início/Guia será emulado. Se definido com um valor < 0 (padrão), manter pressionado o botão Voltar/Selecionar não emulará o botão Início/Guia.",
     "background_mode": "Modo de jogo em segundo plano",
     "nvenc_high_refresh": "Modo de alta taxa de atualização",
-    "nvenc_high_refresh_desc": "Codifica em uma única passagem as transmissões HEVC e AV1 a partir de 120 fps, incluindo 119,88 fps. Isso pode reduzir a carga do codificador, com alguma perda de detalhes."
+    "nvenc_high_refresh_desc": "Codifica em uma única passagem as transmissões HEVC e AV1 a partir de 120 fps, incluindo 119,88 fps. Isso pode reduzir a carga do codificador, com alguma perda de detalhes.",
+    "guide_button_chord": "Ativador do botão Guia",
+    "guide_button_chord_desc": "Botão ou combinação do controle mantidos pressionados para acionar Guia/Início (padrão: back). Una vários botões com +, como lb+rb+y."
   },
   "index": {
     "description": "O Rubylight é um host de fluxo de jogos auto-hospedado para o Moonlight.",

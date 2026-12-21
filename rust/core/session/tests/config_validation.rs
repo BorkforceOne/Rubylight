@@ -151,6 +151,35 @@ fn a_device_couch_menu_override_beats_the_host_and_a_bad_one_is_refused() {
 }
 
 #[test]
+fn guide_button_chord_is_validated_on_save_and_overridable() {
+    assert!(override_allowed("guide_button_chord"));
+    let mut config = Config::default();
+    for valid in [
+        "back",
+        "select",
+        "lb+rb+start+select",
+        "start+select",
+        "r4",
+        "",
+    ] {
+        change(&mut config, "guide_button_chord", valid).unwrap();
+    }
+    for (bad, needle) in [
+        ("guide", "cannot trigger Guide"),
+        ("lb+guide", "cannot trigger Guide"),
+        ("lb+", "empty button name"),
+        ("lt+rt", "unknown button"),
+        ("nonsense", "unknown button"),
+    ] {
+        let error = change(&mut config, "guide_button_chord", bad)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("guide_button_chord"), "{bad}: {error}");
+        assert!(error.contains(needle), "{bad}: {error}");
+    }
+}
+
+#[test]
 fn display_policies_keep_resolution_and_refresh_independent() {
     let config =
         Config::parse("dd_resolution_option = disabled\ndd_refresh_rate_option = auto\n").unwrap();

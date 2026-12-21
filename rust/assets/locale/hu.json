@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Ha a Back/Select gombot a megadott ezredmásodpercig nyomva tartod, egy Home/Guide gomb lenyomás kerül emulálásra. Ha < 0 értékre állítod (alapértelmezett), a Back/Select gomb nyomva tartása nem emulálja a Home/Guide gombot.",
     "background_mode": "Háttérben futó játék módja",
     "nvenc_high_refresh": "Magas képfrissítésű mód",
-    "nvenc_high_refresh_desc": "120 képkocka/s felett, valamint 120 és 119,88 képkocka/s esetén egy menetben kódolja a HEVC- és AV1-adatfolyamokat. Ez némi részletvesztés árán csökkentheti a kódoló terhelését."
+    "nvenc_high_refresh_desc": "120 képkocka/s felett, valamint 120 és 119,88 képkocka/s esetén egy menetben kódolja a HEVC- és AV1-adatfolyamokat. Ez némi részletvesztés árán csökkentheti a kódoló terhelését.",
+    "guide_button_chord": "Guide gomb aktiváló",
+    "guide_button_chord_desc": "A Guide/Home gomb megnyomásához nyomva tartott vezérlőgomb vagy gombkombináció (alapértelmezett: back). Több gombot + jellel köss össze, például lb+rb+y."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",

@@ -86,30 +86,53 @@ impl OpenWith {
     /// (a hand-edited file) is logged and its default used.
     pub fn from_config(config: &Config) -> Self {
         let out = Self::read(config, &mut butterpollo_config::config::refused);
-        if let Some(warning) = out.select_conflict(crate::input_policy::back_button_timeout(config))
-        {
+        if let Some(warning) = out.guide_conflict(
+            crate::input_policy::back_button_timeout(config),
+            crate::input_policy::guide_button_chord(config),
+        ) {
             tracing::warn!("{warning}");
         }
         out
     }
-    /// Why the pad chord may press Guide before it opens the menu: with
-    /// `back_button_timeout` on, the host turns Select held that long into
-    /// Guide, which opens Xbox Game Bar. A chord with Select and a longer hold
-    /// gets there first.
+    /// Why the pad chord may press Guide before it opens the menu when the
+    /// default Back/Select trigger is active (`back_button_timeout`).
     pub fn select_conflict(&self, back_button_timeout: Option<Duration>) -> Option<String> {
+        self.guide_conflict(
+            back_button_timeout,
+            crate::input_policy::GuideButtonChord::default(),
+        )
+    }
+    /// Why the pad chord may press Guide before it opens the menu: with
+    /// `back_button_timeout` on, the host turns `guide_chord` held that long
+    /// into Guide, which opens Xbox Game Bar. A Couch Menu chord containing all
+    /// of `guide_chord`'s buttons with a longer hold gets hit by Guide first.
+    pub fn guide_conflict(
+        &self,
+        back_button_timeout: Option<Duration>,
+        guide_chord: crate::input_policy::GuideButtonChord,
+    ) -> Option<String> {
         let guide_after = back_button_timeout?;
-        (self.controller && self.pad_chord.0 & SELECT != 0 && guide_after < self.pad_hold).then(
-            || {
+        let mask = guide_chord.buttons();
+        (self.controller
+            && mask != 0
+            && self.pad_chord.0 & mask == mask
+            && guide_after < self.pad_hold)
+            .then(|| {
+                let trigger = if mask == SELECT {
+                    "Select".to_string()
+                } else {
+                    guide_chord.to_string()
+                };
                 format!(
-                    "couch_menu_controller_chord: {} holds Select for {} ms, but \
+                    "couch_menu_controller_chord: {} holds {} for {} ms, but \
                      back_button_timeout presses Guide (Xbox Game Bar) after {} ms, before the \
                      menu opens; set back_button_timeout to -1 or to at least couch_menu_hold_ms",
                     self.pad_chord,
+                    trigger,
                     self.pad_hold.as_millis(),
                     guide_after.as_millis()
                 )
-            },
-        )
+            })
     }
     /// [`OpenWith::from_config`], reporting each refused key and value to
     /// `refused`, with the reason.

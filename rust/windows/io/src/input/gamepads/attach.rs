@@ -152,17 +152,33 @@ impl Gamepads {
     }
 
     /// A client may only send changes. Seed a newly attached pad with the
-    /// current controls, optionally including Back-to-Home, without replaying old presses.
-    fn initial_pad_state(&mut self, id: u16, apply_back_button: bool) -> Option<Event> {
+    /// current controls (applying Guide chord emulation and optionally back-grip remapping),
+    /// without replaying old presses.
+    fn initial_pad_state(&mut self, id: u16, apply_grips: bool) -> Option<Event> {
         let guide = self.guide_override == Some(id);
         let mut state = if let Some((event, back)) = self.states.get_mut(&id) {
             let mut state = event.clone();
-            if apply_back_button && let Event::Controller { buttons, .. } = &mut state {
-                *buttons = back.update(
+            if let Event::Controller {
+                buttons,
+                left_trigger,
+                right_trigger,
+                ..
+            } = &mut state
+            {
+                *buttons = back.update_with_chord(
                     *buttons,
                     self.started.elapsed(),
                     self.policy.back_button_timeout,
+                    self.policy.guide_button_chord.buttons(),
                 );
+                if apply_grips {
+                    let (b, lt, rt) =
+                        self.policy
+                            .map_back_grips(*buttons, *left_trigger, *right_trigger);
+                    *buttons = b;
+                    *left_trigger = lt;
+                    *right_trigger = rt;
+                }
             }
             state
         } else if guide {
@@ -192,28 +208,8 @@ impl Gamepads {
     }
 
     pub(super) fn initial_vhf_state(&mut self, id: u16) -> Option<Event> {
-        let state = self.initial_pad_state(id, true)?;
-        let Event::Controller {
-            id,
-            active,
-            buttons,
-            left_trigger,
-            right_trigger,
-            sticks,
-        } = state
-        else {
-            return Some(state);
-        };
-        let (buttons, left_trigger, right_trigger) =
-            self.apply_back_grips_for_profile(id, buttons, left_trigger, right_trigger);
-        Some(Event::Controller {
-            id,
-            active,
-            buttons,
-            left_trigger,
-            right_trigger,
-            sticks,
-        })
+        let apply_grips = !self.preserves_native_paddles(id);
+        self.initial_pad_state(id, apply_grips)
     }
 
     /// Applies any USB/IP pads whose background attachment finished since the last tick.

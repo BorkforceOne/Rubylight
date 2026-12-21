@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "Nếu nút Back/Select được giữ nhấn trong số mili giây đã chỉ định, thao tác nhấn nút Home/Guide sẽ được mô phỏng. Nếu giá trị được đặt nhỏ hơn 0 (mặc định), việc giữ nút Back/Select sẽ không mô phỏng thao tác nhấn nút Home/Guide.",
     "background_mode": "Chế độ chơi trò chơi trong nền",
     "nvenc_high_refresh": "Chế độ tần số quét cao",
-    "nvenc_high_refresh_desc": "Mã hóa một lượt cho luồng HEVC và AV1 từ 120 fps trở lên, kể cả 119,88 fps. Cách này có thể giảm tải cho bộ mã hóa nhưng làm mất một số chi tiết."
+    "nvenc_high_refresh_desc": "Mã hóa một lượt cho luồng HEVC và AV1 từ 120 fps trở lên, kể cả 119,88 fps. Cách này có thể giảm tải cho bộ mã hóa nhưng làm mất một số chi tiết.",
+    "guide_button_chord": "Nút kích hoạt phím Guide",
+    "guide_button_chord_desc": "Nút hoặc tổ hợp nút tay cầm cần giữ để nhấn Guide/Home (mặc định: back). Nối nhiều nút bằng dấu +, ví dụ lb+rb+y."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",

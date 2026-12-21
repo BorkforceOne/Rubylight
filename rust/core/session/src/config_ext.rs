@@ -307,6 +307,12 @@ impl ConfigExt for Config {
                     tracing::warn!("{warning}");
                 }
             }
+            if changed(butterpollo_input_policy::input_policy::GUIDE_BUTTON_CHORD_KEY) {
+                butterpollo_input_policy::input_policy::GuideButtonChord::check(
+                    &next.values[butterpollo_input_policy::input_policy::GUIDE_BUTTON_CHORD_KEY],
+                )
+                .map_err(anyhow::Error::msg)?;
+            }
             Ok(())
         })
     }

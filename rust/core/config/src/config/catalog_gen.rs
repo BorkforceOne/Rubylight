@@ -34,6 +34,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "gamepad",
     "ds4_back_as_touchpad_click",
     "back_button_timeout",
+    "guide_button_chord",
     "motion_as_ds4",
     "touchpad_as_ds4",
     "back_grip_r4",

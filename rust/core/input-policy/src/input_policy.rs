@@ -225,6 +225,8 @@ pub struct Policy {
     /// right-click first (`absolute_left_release_delay`); zero sends it at once.
     pub left_release_delay: Duration,
     pub back_button_timeout: Option<Duration>,
+    /// Controller button or chord held for `back_button_timeout` to emulate Guide/Home (`guide_button_chord`).
+    pub guide_button_chord: GuideButtonChord,
     /// What each back grip presses, in [`PADDLES`] order.
     pub back_grips: [Option<GripTarget>; 4],
     pub steam_deck: DeckPad,
@@ -309,6 +311,7 @@ impl Policy {
             repeat_period,
             left_release_delay: Duration::from_millis(2),
             back_button_timeout: back_button_timeout(config),
+            guide_button_chord: guide_button_chord(config),
             back_grips: BACK_GRIP_KEYS.map(|key| grip_target(key, config.get(key, "none"))),
             steam_deck: deck_pad(config.get("steam_deck_controller", "auto")),
             session_pad: match config.get("gamepad", "auto") {
@@ -338,13 +341,20 @@ impl Policy {
         }
         (buttons, left, right)
     }
-    /// The back grips no setting maps, as Moonlight button flags.
+    /// The back grips no setting maps, as Moonlight button flags. Excludes paddles
+    /// intentionally bound to `guide_button_chord` while `back_button_timeout` is enabled.
     pub fn unmapped_back_grips(&self) -> u32 {
+        let used_for_guide = if self.back_button_timeout.is_some() {
+            self.guide_button_chord.buttons()
+        } else {
+            0
+        };
         PADDLES
             .into_iter()
             .zip(self.back_grips)
             .filter(|(_, target)| target.is_none())
             .fold(0, |mask, (flag, _)| mask | flag)
+            & !used_for_guide
     }
     pub fn allows(&self, event: &Input) -> bool {
         match event {
@@ -575,7 +585,147 @@ pub fn pad_back_grips(profile: u16, identity: Option<(u16, u16)>) -> u32 {
     }
 }
 
-/// `back_button_timeout`: how long Back/Select is held before the host presses
+/// Default controller button flag emulated into Guide/Home (`Back`/`Select`).
+pub const BACK_BUTTON_MASK: u32 = 0x0020;
+
+/// Config key choosing which controller button or `+`-joined chord triggers Guide emulation.
+pub const GUIDE_BUTTON_CHORD_KEY: &str = "guide_button_chord";
+
+/// Canonical display order for [`GuideButtonChord`] button flags.
+const GUIDE_CHORD_CANONICAL: [(&str, u32); 20] = [
+    ("lb", 0x0100),
+    ("rb", 0x0200),
+    ("start", 0x0010),
+    ("back", 0x0020),
+    ("l3", 0x0040),
+    ("r3", 0x0080),
+    ("a", 0x1000),
+    ("b", 0x2000),
+    ("x", 0x4000),
+    ("y", 0x8000),
+    ("up", 0x0001),
+    ("down", 0x0002),
+    ("left", 0x0004),
+    ("right", 0x0008),
+    ("paddle1", 0x01_0000),
+    ("paddle2", 0x02_0000),
+    ("paddle3", 0x04_0000),
+    ("paddle4", 0x08_0000),
+    ("touchpad", 0x10_0000),
+    ("misc", 0x20_0000),
+];
+
+/// `guide_button_chord`: the single button or multi-button chord held for
+/// `back_button_timeout` to press the virtual controller's Guide/Home button (`0x0400`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuideButtonChord(u32);
+
+impl Default for GuideButtonChord {
+    fn default() -> Self {
+        Self(BACK_BUTTON_MASK)
+    }
+}
+
+impl GuideButtonChord {
+    /// Parses a single button or `+`-joined chord (e.g. `"back"`, `"select"`, `"lb+rb+y"`,
+    /// `"r4"`). Empty or blank strings resolve to the default (`back`).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(Self::default());
+        }
+        let mut mask = 0u32;
+        for part in trimmed.split('+') {
+            let token = part.trim().to_ascii_lowercase();
+            if token.is_empty() {
+                return Err(format!(
+                    "{GUIDE_BUTTON_CHORD_KEY}: empty button name in {raw:?} \
+                     (join buttons with +, e.g. back or lb+rb+y)"
+                ));
+            }
+            if matches!(token.as_str(), "guide" | "home" | "ps" | "xbox" | "steam") {
+                return Err(format!(
+                    "{GUIDE_BUTTON_CHORD_KEY}: {token:?} cannot trigger Guide emulation \
+                     (it already presses Guide)"
+                ));
+            }
+            let Some(bit) = guide_chord_button(&token) else {
+                return Err(format!(
+                    "{GUIDE_BUTTON_CHORD_KEY}: unknown button {token:?} in {raw:?} \
+                     (use back/select, start, lb/l1, rb/r1, l3, r3, a, b, x, y, \
+                     up/down/left/right, paddle1 to paddle4 or r4/l4/r5/l5, touchpad, misc; \
+                     analog triggers cannot be used)"
+                ));
+            };
+            mask |= bit;
+        }
+        Ok(Self(mask))
+    }
+
+    /// Validates a saved `guide_button_chord` setting value.
+    pub fn check(raw: &str) -> Result<(), String> {
+        Self::parse(raw).map(|_| ())
+    }
+
+    /// Moonlight controller button bitmask required to arm Guide emulation.
+    pub const fn buttons(self) -> u32 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for GuideButtonChord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names = GUIDE_CHORD_CANONICAL
+            .iter()
+            .filter(|(_, bit)| self.0 & bit != 0)
+            .map(|(name, _)| *name);
+        if let Some(first) = names.next() {
+            f.write_str(first)?;
+        }
+        names.try_for_each(|name| write!(f, "+{name}"))
+    }
+}
+
+fn guide_chord_button(token: &str) -> Option<u32> {
+    Some(match token {
+        "back" | "select" | "view" | "minus" | "share" | "create" => 0x0020,
+        "start" | "menu" | "options" | "plus" => 0x0010,
+        "lb" | "l1" | "l" => 0x0100,
+        "rb" | "r1" | "r" => 0x0200,
+        "l3" | "ls" | "lstick" => 0x0040,
+        "r3" | "rs" | "rstick" => 0x0080,
+        "a" | "south" | "cross" => 0x1000,
+        "b" | "east" | "circle" => 0x2000,
+        "x" | "west" | "square" => 0x4000,
+        "y" | "north" | "triangle" => 0x8000,
+        "up" | "dpad_up" => 0x0001,
+        "down" | "dpad_down" => 0x0002,
+        "left" | "dpad_left" => 0x0004,
+        "right" | "dpad_right" => 0x0008,
+        "paddle1" | "r4" | "p1" => 0x01_0000,
+        "paddle2" | "l4" | "p3" => 0x02_0000,
+        "paddle3" | "r5" | "p2" => 0x04_0000,
+        "paddle4" | "l5" | "p4" => 0x08_0000,
+        "touchpad" | "clickpad" => 0x10_0000,
+        "misc" | "capture" => 0x20_0000,
+        _ => return None,
+    })
+}
+
+/// `guide_button_chord`: which controller button or chord `back_button_timeout` watches
+/// (defaults to Back/Select). Invalid values are logged and fall back to Back/Select.
+pub fn guide_button_chord(config: &Config) -> GuideButtonChord {
+    let raw = config.get(GUIDE_BUTTON_CHORD_KEY, "back");
+    match GuideButtonChord::parse(raw) {
+        Ok(chord) => chord,
+        Err(reason) => {
+            butterpollo_config::config::refused(GUIDE_BUTTON_CHORD_KEY, raw, &reason);
+            GuideButtonChord::default()
+        }
+    }
+}
+
+/// `back_button_timeout`: how long the Guide trigger button/chord is held before the host presses
 /// Guide/Home (see [`BackButton`]), `None` when off (any negative value).
 pub fn back_button_timeout(config: &Config) -> Option<Duration> {
     u64::try_from(config.integer("back_button_timeout", -1))
@@ -583,29 +733,81 @@ pub fn back_button_timeout(config: &Config) -> Option<Duration> {
         .map(|ms| Duration::from_millis(ms.min(60000)))
 }
 
-/// Back-to-Home emulation, advanced by the input worker without blocking it.
-#[derive(Default)]
+/// Button-or-chord-to-Guide emulation, advanced by the input worker without blocking it.
 pub struct BackButton {
     pressed: Option<Duration>,
     home_until: Option<Duration>,
     suppressed: bool,
+    enabled: bool,
+    trigger_mask: u32,
     physical: u32,
     output: u32,
 }
+
+impl Default for BackButton {
+    fn default() -> Self {
+        Self {
+            pressed: None,
+            home_until: None,
+            suppressed: false,
+            enabled: false,
+            trigger_mask: BACK_BUTTON_MASK,
+            physical: 0,
+            output: 0,
+        }
+    }
+}
+
 impl BackButton {
+    /// Updates using the legacy single-button Back/Select trigger (`0x0020`).
     pub fn update(&mut self, buttons: u32, now: Duration, timeout: Option<Duration>) -> u32 {
+        self.update_with_chord(buttons, now, timeout, BACK_BUTTON_MASK)
+    }
+
+    /// Updates using an arbitrary digital button or multi-button chord `trigger_mask`.
+    ///
+    /// Once fired, all buttons in `trigger_mask` stay suppressed until every button in the chord
+    /// is released so staggered finger releases never leak stray Start/Select/bumper presses.
+    pub fn update_with_chord(
+        &mut self,
+        buttons: u32,
+        now: Duration,
+        timeout: Option<Duration>,
+        trigger_mask: u32,
+    ) -> u32 {
         self.physical = buttons;
-        if buttons & 0x20 == 0 {
+        if self.trigger_mask != trigger_mask {
+            self.trigger_mask = trigger_mask;
             self.pressed = None;
             self.suppressed = false;
-        } else if !self.suppressed && self.pressed.is_none() {
-            self.pressed = Some(now);
+        }
+        self.enabled = timeout.is_some();
+        if trigger_mask == 0 || !self.enabled {
+            self.pressed = None;
+            self.suppressed = false;
+        } else if self.suppressed {
+            if buttons & trigger_mask == 0 {
+                self.suppressed = false;
+                self.pressed = None;
+            }
+        } else if buttons & trigger_mask == trigger_mask {
+            if self.pressed.is_none() {
+                self.pressed = Some(now);
+            }
+        } else {
+            self.pressed = None;
         }
         self.advance(now, timeout);
         self.output
     }
+
     fn advance(&mut self, now: Duration, timeout: Option<Duration>) {
+        if self.trigger_mask == 0 || timeout.is_none() {
+            self.pressed = None;
+            self.suppressed = false;
+        }
         if !self.suppressed
+            && self.trigger_mask != 0
             && self
                 .pressed
                 .zip(timeout)
@@ -618,13 +820,46 @@ impl BackButton {
         if self.home_until.is_some_and(|until| now >= until) {
             self.home_until = None;
         }
-        self.output = self.physical & if self.suppressed { !0x20 } else { u32::MAX };
+        self.output = self.physical
+            & if self.suppressed {
+                !self.trigger_mask
+            } else {
+                u32::MAX
+            };
         if self.home_until.is_some() {
             self.output |= 0x400;
         }
     }
+
+    /// Advances timers using the legacy Back/Select trigger (`0x0020`).
     pub fn poll(&mut self, now: Duration, timeout: Option<Duration>) -> Option<u32> {
+        self.poll_with_chord(now, timeout, BACK_BUTTON_MASK)
+    }
+
+    /// Advances timers using `trigger_mask`, returning the updated button word if output changed.
+    pub fn poll_with_chord(
+        &mut self,
+        now: Duration,
+        timeout: Option<Duration>,
+        trigger_mask: u32,
+    ) -> Option<u32> {
         let before = self.output;
+        let mask_changed = self.trigger_mask != trigger_mask;
+        let newly_enabled = !self.enabled && timeout.is_some();
+        self.enabled = timeout.is_some();
+        if mask_changed {
+            self.trigger_mask = trigger_mask;
+            self.pressed = None;
+            self.suppressed = false;
+        }
+        if (mask_changed || newly_enabled)
+            && !self.suppressed
+            && trigger_mask != 0
+            && timeout.is_some()
+            && self.physical & trigger_mask == trigger_mask
+        {
+            self.pressed = Some(now);
+        }
         self.advance(now, timeout);
         (before != self.output).then_some(self.output)
     }

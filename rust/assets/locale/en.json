@@ -757,7 +757,9 @@
     "back_button_timeout_desc": "If the Back/Select button is held down for the specified number of milliseconds, a Home/Guide button press is emulated. If set to a value < 0 (default), holding the Back/Select button will not emulate the Home/Guide button.",
     "background_mode": "Background game mode",
     "nvenc_high_refresh": "High refresh mode",
-    "nvenc_high_refresh_desc": "Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail."
+    "nvenc_high_refresh_desc": "Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail.",
+    "guide_button_chord": "Guide button trigger",
+    "guide_button_chord_desc": "Controller button or chord held to press Guide/Home (default: back). Join multiple buttons with +, such as lb+rb+y."
   },
   "index": {
     "description": "Rubylight is a self-hosted game stream host for Moonlight.",

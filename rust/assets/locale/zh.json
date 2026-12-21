@@ -710,7 +710,9 @@
     "back_button_timeout_desc": "如果按住“返回/选择”按钮达指定的毫秒数，将模拟按下“主页/导航”按钮。如果设置值小于 0（默认值），则按住“返回/选择”按钮不会模拟按下“主页/导航”按钮。",
     "background_mode": "后台游戏模式",
     "nvenc_high_refresh": "高刷新率模式",
-    "nvenc_high_refresh_desc": "对 120 fps 及以上（含 119.88 fps）的 HEVC 和 AV1 串流使用单遍编码。这样可以减轻编码器负载，但可能损失部分画面细节。"
+    "nvenc_high_refresh_desc": "对 120 fps 及以上（含 119.88 fps）的 HEVC 和 AV1 串流使用单遍编码。这样可以减轻编码器负载，但可能损失部分画面细节。",
+    "guide_button_chord": "Guide 键触发方式",
+    "guide_button_chord_desc": "按住以触发 Guide/主页键的手柄按键或组合键（默认：back）。使用 + 连接多个按键，例如 lb+rb+y。"
   },
   "index": {
     "description": "Rubylight 是供 Moonlight 使用的自建游戏串流服务。",
