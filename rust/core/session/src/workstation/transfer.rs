@@ -1878,41 +1878,154 @@ mod tests {
         }
     }
 
+    fn chunk_req(id: TransferId, token: TransferToken, offset: u64, size: usize) -> ChunkRequest {
+        ChunkRequest {
+            id,
+            token,
+            offset,
+            size,
+        }
+    }
+
+    fn commit_req(id: TransferId, token: TransferToken, spec: TransferSpec) -> CommitRequest {
+        CommitRequest { id, token, spec }
+    }
+
+    fn resume_req(
+        id: TransferId,
+        token: TransferToken,
+        spec: TransferSpec,
+        expected_offset: u64,
+    ) -> ResumeRequest {
+        ResumeRequest {
+            id,
+            token,
+            spec,
+            expected_offset,
+        }
+    }
+
+    fn attach_req(device: &str, role: Role, presentation: PresentationId) -> AttachRequest {
+        AttachRequest {
+            device: DeviceSession::new(device, true, true),
+            role,
+            path: AccessPath::Lan,
+            presentation,
+        }
+    }
+
+    struct StagedFixture {
+        pres: PresentationId,
+        coord: Coordinator<TestProvider>,
+        att: Attachment,
+        spec: TransferSpec,
+        sink: MemorySink,
+        engine: TransferEngine,
+    }
+
+    impl StagedFixture {
+        fn new(
+            device: &str,
+            direction: TransferDirection,
+            payload: &[u8],
+            grant: impl FnOnce(PresentationId) -> Permissions,
+            engine: TransferEngine,
+        ) -> Self {
+            let pres = presentation();
+            let (coord, att) = start_coordinator(device, pres, grant(pres));
+            let spec = spec_for(direction, payload);
+            let mut sink = MemorySink::new();
+            sink.register_destination(spec.share, spec.destination, spec.file_version);
+            Self {
+                pres,
+                coord,
+                att,
+                spec,
+                sink,
+                engine,
+            }
+        }
+
+        fn write(device: &str, payload: &[u8]) -> Self {
+            Self::new(
+                device,
+                TransferDirection::WriteToWorkspace,
+                payload,
+                full_file_grant,
+                TransferEngine::new(small_limits()).unwrap(),
+            )
+        }
+
+        fn write_with_engine(device: &str, payload: &[u8], engine: TransferEngine) -> Self {
+            Self::new(
+                device,
+                TransferDirection::WriteToWorkspace,
+                payload,
+                full_file_grant,
+                engine,
+            )
+        }
+
+        fn write_with_grant(
+            device: &str,
+            payload: &[u8],
+            grant: impl FnOnce(PresentationId) -> Permissions,
+        ) -> Self {
+            Self::new(
+                device,
+                TransferDirection::WriteToWorkspace,
+                payload,
+                grant,
+                TransferEngine::new(small_limits()).unwrap(),
+            )
+        }
+
+        fn read(device: &str, payload: &[u8]) -> (Self, MemorySource) {
+            let fx = Self::new(
+                device,
+                TransferDirection::ReadFromWorkspace,
+                payload,
+                full_file_grant,
+                TransferEngine::new(small_limits()).unwrap(),
+            );
+            let mut source = MemorySource::new();
+            source.insert(
+                fx.spec.share,
+                fx.spec.source,
+                fx.spec.file_version,
+                payload.to_vec(),
+            );
+            (fx, source)
+        }
+    }
+
     #[test]
     fn write_multi_chunk_and_commit_publishes_only_after_sha256_and_reauth() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"workstation-resumable-write-payload-42-bytes";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let spec = fx.spec;
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let handle = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let handle = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
         assert_eq!(handle.offset, 0);
-        assert_eq!(sink.staged_count(), 1);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 1);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
 
         let mut token = handle.token;
         let mut offset = 0usize;
         while offset < payload.len() {
             let chunk_len = (payload.len() - offset).min(16);
             let mut reader = Cursor::new(&payload[offset..offset + chunk_len]);
-            let receipt = engine
+            let receipt = fx
+                .engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: handle.id,
-                        token,
-                        offset: offset as u64,
-                        size: chunk_len,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(handle.id, token, offset as u64, chunk_len),
                     &mut reader,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap();
             offset += chunk_len;
@@ -1920,28 +2033,25 @@ mod tests {
             assert_eq!(receipt.offset, offset as u64);
             assert_eq!(receipt.remaining, (payload.len() - offset) as u64);
             // Final destination must remain unpublished even once all bytes are staged.
-            assert!(sink.published(spec.share, spec.destination).is_none());
+            assert!(fx.sink.published(spec.share, spec.destination).is_none());
         }
 
-        let committed = engine
+        let committed = fx
+            .engine
             .commit_write(
-                &mut coord,
-                &att,
-                CommitRequest {
-                    id: handle.id,
-                    token,
-                    spec,
-                },
-                &mut sink,
+                &mut fx.coord,
+                &fx.att,
+                commit_req(handle.id, token, spec),
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(committed.committed_version, FileVersion::new(2).unwrap());
         assert_eq!(committed.bytes_transferred, payload.len() as u64);
         assert_eq!(committed.sha256, spec.expected_sha256);
-        assert_eq!(engine.active_count(), 0);
-        assert_eq!(sink.staged_count(), 0);
+        assert_eq!(fx.engine.active_count(), 0);
+        assert_eq!(fx.sink.staged_count(), 0);
 
-        let published = sink.published(spec.share, spec.destination).unwrap();
+        let published = fx.sink.published(spec.share, spec.destination).unwrap();
         assert_eq!(published.bytes, payload);
         assert_eq!(published.version, FileVersion::new(2).unwrap());
         assert_eq!(published.sha256, spec.expected_sha256);
@@ -1949,237 +2059,180 @@ mod tests {
 
     #[test]
     fn read_multi_chunk_and_commit_streams_from_workspace_to_device_sink() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"workspace-source-bytes-streamed-to-device-safely";
-        let spec = spec_for(TransferDirection::ReadFromWorkspace, payload);
+        let (mut fx, mut source) = StagedFixture::read("dev-a", payload);
+        let spec = fx.spec;
 
-        let mut source = MemorySource::new();
-        source.insert(spec.share, spec.source, spec.file_version, payload.to_vec());
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let handle = engine
-            .begin_read(&mut coord, &att, spec, &source, &mut sink)
+        let handle = fx
+            .engine
+            .begin_read(&mut fx.coord, &fx.att, spec, &source, &mut fx.sink)
             .unwrap();
         let mut token = handle.token;
         let mut offset = 0usize;
         while offset < payload.len() {
             let chunk_len = (payload.len() - offset).min(16);
-            let receipt = engine
+            let receipt = fx
+                .engine
                 .read_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: handle.id,
-                        token,
-                        offset: offset as u64,
-                        size: chunk_len,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(handle.id, token, offset as u64, chunk_len),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap();
             offset += chunk_len;
             token = receipt.next_token;
-            assert!(sink.published(spec.share, spec.destination).is_none());
+            assert!(fx.sink.published(spec.share, spec.destination).is_none());
         }
 
-        let committed = engine
+        let committed = fx
+            .engine
             .commit_read(
-                &mut coord,
-                &att,
-                CommitRequest {
-                    id: handle.id,
-                    token,
-                    spec,
-                },
+                &mut fx.coord,
+                &fx.att,
+                commit_req(handle.id, token, spec),
                 &source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(committed.bytes_transferred, payload.len() as u64);
         assert_eq!(
-            sink.published(spec.share, spec.destination).unwrap().bytes,
+            fx.sink
+                .published(spec.share, spec.destination)
+                .unwrap()
+                .bytes,
             payload
         );
     }
 
     #[test]
     fn disconnect_and_same_device_resume_completes_write_and_read() {
-        let pres = presentation();
-        let (mut coord, att1) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"resume-across-clean-same-device-disconnect-ok";
-        let write_spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (pres, write_spec) = (fx.pres, fx.spec);
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(
-            write_spec.share,
-            write_spec.destination,
-            write_spec.file_version,
-        );
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h1 = engine
-            .begin_write(&mut coord, &att1, write_spec, &mut sink)
+        let h1 = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, write_spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att1,
-                ChunkRequest {
-                    id: h1.id,
-                    token: h1.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h1.id, h1.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Clean disconnect keeps staging paused while blocking stale attachment use.
-        coord.disconnect("dev-a").unwrap();
-        let stale_err = engine
+        fx.coord.disconnect("dev-a").unwrap();
+        let stale_err = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att1,
-                ChunkRequest {
-                    id: h1.id,
-                    token: r1.next_token,
-                    offset: 16,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h1.id, r1.next_token, 16, 16),
                 &mut Cursor::new(&payload[16..32]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap_err();
         assert_eq!(
             stale_err,
             TransferError::Coordinator(CoordinatorError::Policy(Refusal::NotActive))
         );
-        assert_eq!(sink.staged_count(), 1);
+        assert_eq!(fx.sink.staged_count(), 1);
 
         // Same device reconnects with a fresh attachment.
-        let att2 = coord
-            .resume(AttachRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        let att2 = fx
+            .coord
+            .resume(attach_req("dev-a", Role::Control, pres))
             .unwrap()
             .attachment;
 
         // Must explicitly resume before sending chunks on the fresh attachment.
-        let must_resume = engine
+        let must_resume = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: h1.id,
-                    token: r1.next_token,
-                    offset: 16,
-                    size: 16,
-                },
+                chunk_req(h1.id, r1.next_token, 16, 16),
                 &mut Cursor::new(&payload[16..32]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap_err();
         assert_eq!(must_resume, TransferError::ResumeRequired);
 
         // Reusing the old attachment for resume is rejected.
-        let stale_resume = engine
+        let stale_resume = fx
+            .engine
             .resume_write(
-                &mut coord,
-                &att1,
-                ResumeRequest {
-                    id: h1.id,
-                    token: r1.next_token,
-                    spec: write_spec,
-                    expected_offset: 16,
-                },
-                &mut sink,
+                &mut fx.coord,
+                &fx.att,
+                resume_req(h1.id, r1.next_token, write_spec, 16),
+                &mut fx.sink,
             )
             .unwrap_err();
         assert_eq!(stale_resume, TransferError::FreshAttachmentRequired);
 
-        let resumed = engine
+        let resumed = fx
+            .engine
             .resume_write(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ResumeRequest {
-                    id: h1.id,
-                    token: r1.next_token,
-                    spec: write_spec,
-                    expected_offset: 16,
-                },
-                &mut sink,
+                resume_req(h1.id, r1.next_token, write_spec, 16),
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(resumed.offset, 16);
 
         // Pre-disconnect token is now retired and rejected as stale.
-        let delayed = engine
+        let delayed = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: h1.id,
-                    token: r1.next_token,
-                    offset: 16,
-                    size: 16,
-                },
+                chunk_req(h1.id, r1.next_token, 16, 16),
                 &mut Cursor::new(&payload[16..32]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap_err();
         assert_eq!(delayed, TransferError::StaleToken);
 
-        let r2 = engine
+        let r2 = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: h1.id,
-                    token: resumed.token,
-                    offset: 16,
-                    size: 16,
-                },
+                chunk_req(h1.id, resumed.token, 16, 16),
                 &mut Cursor::new(&payload[16..32]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         let rem = payload.len() - 32;
-        let r3 = engine
+        let r3 = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: h1.id,
-                    token: r2.next_token,
-                    offset: 32,
-                    size: rem,
-                },
+                chunk_req(h1.id, r2.next_token, 32, rem),
                 &mut Cursor::new(&payload[32..]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        engine
+        fx.engine
             .commit_write(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                CommitRequest {
-                    id: h1.id,
-                    token: r3.next_token,
-                    spec: write_spec,
-                },
-                &mut sink,
+                commit_req(h1.id, r3.next_token, write_spec),
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            sink.published(write_spec.share, write_spec.destination)
+            fx.sink
+                .published(write_spec.share, write_spec.destination)
                 .unwrap()
                 .bytes,
             payload
@@ -2202,96 +2255,74 @@ mod tests {
             read_spec.file_version,
             payload.to_vec(),
         );
-        sink.register_destination(
+        fx.sink.register_destination(
             read_spec.share,
             read_spec.destination,
             read_spec.file_version,
         );
 
-        let rh1 = engine
-            .begin_read(&mut coord, &att2, read_spec, &source, &mut sink)
+        let rh1 = fx
+            .engine
+            .begin_read(&mut fx.coord, &att2, read_spec, &source, &mut fx.sink)
             .unwrap();
-        let rr1 = engine
+        let rr1 = fx
+            .engine
             .read_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: rh1.id,
-                    token: rh1.token,
-                    offset: 0,
-                    size: 16,
-                },
+                chunk_req(rh1.id, rh1.token, 0, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        coord.disconnect("dev-a").unwrap();
-        let att3 = coord
-            .resume(AttachRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        fx.coord.disconnect("dev-a").unwrap();
+        let att3 = fx
+            .coord
+            .resume(attach_req("dev-a", Role::Control, pres))
             .unwrap()
             .attachment;
-        let rh2 = engine
+        let rh2 = fx
+            .engine
             .resume_read(
-                &mut coord,
+                &mut fx.coord,
                 &att3,
-                ResumeRequest {
-                    id: rh1.id,
-                    token: rr1.next_token,
-                    spec: read_spec,
-                    expected_offset: 16,
-                },
+                resume_req(rh1.id, rr1.next_token, read_spec, 16),
                 &source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        let rr2 = engine
+        let rr2 = fx
+            .engine
             .read_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att3,
-                ChunkRequest {
-                    id: rh1.id,
-                    token: rh2.token,
-                    offset: 16,
-                    size: 16,
-                },
+                chunk_req(rh1.id, rh2.token, 16, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        let rr3 = engine
+        let rr3 = fx
+            .engine
             .read_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att3,
-                ChunkRequest {
-                    id: rh1.id,
-                    token: rr2.next_token,
-                    offset: 32,
-                    size: payload.len() - 32,
-                },
+                chunk_req(rh1.id, rr2.next_token, 32, payload.len() - 32),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        engine
+        fx.engine
             .commit_read(
-                &mut coord,
+                &mut fx.coord,
                 &att3,
-                CommitRequest {
-                    id: rh1.id,
-                    token: rr3.next_token,
-                    spec: read_spec,
-                },
+                commit_req(rh1.id, rr3.next_token, read_spec),
                 &source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            sink.published(read_spec.share, read_spec.destination)
+            fx.sink
+                .published(read_spec.share, read_spec.destination)
                 .unwrap()
                 .bytes,
             payload
@@ -2300,31 +2331,27 @@ mod tests {
 
     #[test]
     fn zero_byte_file_transfers_and_verifies_sha256_and_reauth() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
-        let spec = spec_for(TransferDirection::WriteToWorkspace, b"");
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::with_default_limits();
+        let mut fx =
+            StagedFixture::write_with_engine("dev-a", b"", TransferEngine::with_default_limits());
+        let spec = fx.spec;
 
-        let h = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let committed = engine
+        let committed = fx
+            .engine
             .commit_write(
-                &mut coord,
-                &att,
-                CommitRequest {
-                    id: h.id,
-                    token: h.token,
-                    spec,
-                },
-                &mut sink,
+                &mut fx.coord,
+                &fx.att,
+                commit_req(h.id, h.token, spec),
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(committed.bytes_transferred, 0);
         assert!(
-            sink.published(spec.share, spec.destination)
+            fx.sink
+                .published(spec.share, spec.destination)
                 .unwrap()
                 .bytes
                 .is_empty()
@@ -2333,180 +2360,135 @@ mod tests {
 
     #[test]
     fn dropping_unrelated_file_direction_grant_preserves_other_direction() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"read-only-survives-write-drop";
-        let spec = spec_for(TransferDirection::ReadFromWorkspace, payload);
+        let (mut fx, mut source) = StagedFixture::read("dev-a", payload);
+        let spec = fx.spec;
 
-        let mut source = MemorySource::new();
-        source.insert(spec.share, spec.source, spec.file_version, payload.to_vec());
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_read(&mut coord, &att, spec, &source, &mut sink)
+        let h = fx
+            .engine
+            .begin_read(&mut fx.coord, &fx.att, spec, &source, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .read_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Remove files_write while keeping files_read.
-        let mut read_only = full_file_grant(pres);
+        let mut read_only = full_file_grant(fx.pres);
         read_only.files_write = false;
-        coord.grant("dev-a", read_only).unwrap();
+        fx.coord.grant("dev-a", read_only).unwrap();
 
-        let r2 = engine
+        let r2 = fx
+            .engine
             .read_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: r1.next_token,
-                    offset: 16,
-                    size: payload.len() - 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, r1.next_token, 16, payload.len() - 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        engine
+        fx.engine
             .commit_read(
-                &mut coord,
-                &att,
-                CommitRequest {
-                    id: h.id,
-                    token: r2.next_token,
-                    spec,
-                },
+                &mut fx.coord,
+                &fx.att,
+                commit_req(h.id, r2.next_token, spec),
                 &source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            sink.published(spec.share, spec.destination).unwrap().bytes,
+            fx.sink
+                .published(spec.share, spec.destination)
+                .unwrap()
+                .bytes,
             payload
         );
     }
 
     #[test]
     fn forged_and_delayed_tokens_are_rejected_without_corrupting_transfer() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"0123456789abcdef0123456789abcdef";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let spec = fx.spec;
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
         let forged = TransferToken::from_bytes([0x5A; 32]);
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h.id,
-                        token: forged,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h.id, forged, 0, 16),
                     &mut Cursor::new(&payload[..16]),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InvalidToken
         );
 
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Delayed initial token is rejected as stale.
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h.id,
-                        token: h.token,
-                        offset: 16,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h.id, h.token, 16, 16),
                     &mut Cursor::new(&payload[16..]),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::StaleToken
         );
 
         // Legitimate transfer still completes cleanly after rejected forged/delayed attempts.
-        let r2 = engine
+        let r2 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: r1.next_token,
-                    offset: 16,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, r1.next_token, 16, 16),
                 &mut Cursor::new(&payload[16..]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        engine
+        fx.engine
             .commit_write(
-                &mut coord,
-                &att,
-                CommitRequest {
-                    id: h.id,
-                    token: r2.next_token,
-                    spec,
-                },
-                &mut sink,
+                &mut fx.coord,
+                &fx.att,
+                commit_req(h.id, r2.next_token, spec),
+                &mut fx.sink,
             )
             .unwrap();
 
         // Replaying commit after completion fails.
         assert_eq!(
-            engine
+            fx.engine
                 .commit_write(
-                    &mut coord,
-                    &att,
-                    CommitRequest {
-                        id: h.id,
-                        token: r2.next_token,
-                        spec,
-                    },
-                    &mut sink,
+                    &mut fx.coord,
+                    &fx.att,
+                    commit_req(h.id, r2.next_token, spec),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::UnknownTransfer
@@ -2515,517 +2497,374 @@ mod tests {
 
     #[test]
     fn handoff_and_intervening_owner_block_resume_even_if_original_device_returns() {
-        let pres = presentation();
-        let (mut coord, att_a1) = start_coordinator("dev-a", pres, full_file_grant(pres));
-        coord.grant("dev-b", full_file_grant(pres)).unwrap();
         let payload = b"never-resume-after-handoff-or-intervening-owner";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
-
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (pres, spec) = (fx.pres, fx.spec);
+        fx.coord.grant("dev-b", full_file_grant(pres)).unwrap();
 
         // Case 1: Handoff to dev-b; dev-b cannot hijack dev-a's transfer even with stolen token.
-        let h1 = engine
-            .begin_write(&mut coord, &att_a1, spec, &mut sink)
+        let h1 = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att_a1,
-                ChunkRequest {
-                    id: h1.id,
-                    token: h1.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h1.id, h1.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        let att_b = coord
-            .handoff_control(
-                &att_a1,
-                AttachRequest {
-                    device: DeviceSession::new("dev-b", true, true),
-                    role: Role::Control,
-                    path: AccessPath::Lan,
-                    presentation: pres,
-                },
-            )
+        let att_b = fx
+            .coord
+            .handoff_control(&fx.att, attach_req("dev-b", Role::Control, pres))
             .unwrap()
             .attachment;
         assert_eq!(
-            engine
+            fx.engine
                 .resume_write(
-                    &mut coord,
+                    &mut fx.coord,
                     &att_b,
-                    ResumeRequest {
-                        id: h1.id,
-                        token: r1.next_token,
-                        spec,
-                        expected_offset: 16,
-                    },
-                    &mut sink,
+                    resume_req(h1.id, r1.next_token, spec, 16),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::DeviceMismatch
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
 
         // Case 2: dev-b starts a transfer, hands off to dev-a, then dev-b regains control.
         // Because dev-a was an intervening owner, dev-b's continuity rotated and resume is denied.
-        let h2 = engine
-            .begin_write(&mut coord, &att_b, spec, &mut sink)
+        let h2 = fx
+            .engine
+            .begin_write(&mut fx.coord, &att_b, spec, &mut fx.sink)
             .unwrap();
-        let r2 = engine
+        let r2 = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att_b,
-                ChunkRequest {
-                    id: h2.id,
-                    token: h2.token,
-                    offset: 0,
-                    size: 16,
-                },
+                chunk_req(h2.id, h2.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        let att_a2 = coord
-            .handoff_control(
-                &att_b,
-                AttachRequest {
-                    device: DeviceSession::new("dev-a", true, true),
-                    role: Role::Control,
-                    path: AccessPath::Lan,
-                    presentation: pres,
-                },
-            )
+        let att_a2 = fx
+            .coord
+            .handoff_control(&att_b, attach_req("dev-a", Role::Control, pres))
             .unwrap()
             .attachment;
-        let att_b2 = coord
-            .handoff_control(
-                &att_a2,
-                AttachRequest {
-                    device: DeviceSession::new("dev-b", true, true),
-                    role: Role::Control,
-                    path: AccessPath::Lan,
-                    presentation: pres,
-                },
-            )
+        let att_b2 = fx
+            .coord
+            .handoff_control(&att_a2, attach_req("dev-b", Role::Control, pres))
             .unwrap()
             .attachment;
         assert_eq!(
-            engine
+            fx.engine
                 .resume_write(
-                    &mut coord,
+                    &mut fx.coord,
                     &att_b2,
-                    ResumeRequest {
-                        id: h2.id,
-                        token: r2.next_token,
-                        spec,
-                        expected_offset: 16,
-                    },
-                    &mut sink,
+                    resume_req(h2.id, r2.next_token, spec, 16),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ContinuityLost
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn revoke_and_regrant_blocks_resume_and_discards_staging() {
-        let pres = presentation();
-        let (mut coord, att1) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"revoked-transfer-must-not-resume";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (pres, spec) = (fx.pres, fx.spec);
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_write(&mut coord, &att1, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att1,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
-        coord.revoke("dev-a").unwrap();
-        coord.grant("dev-a", full_file_grant(pres)).unwrap();
-        let att2 = coord
-            .resume(AttachRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        fx.coord.revoke("dev-a").unwrap();
+        fx.coord.grant("dev-a", full_file_grant(pres)).unwrap();
+        let att2 = fx
+            .coord
+            .resume(attach_req("dev-a", Role::Control, pres))
             .unwrap()
             .attachment;
 
         assert_eq!(
-            engine
+            fx.engine
                 .resume_write(
-                    &mut coord,
+                    &mut fx.coord,
                     &att2,
-                    ResumeRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec,
-                        expected_offset: 16,
-                    },
-                    &mut sink,
+                    resume_req(h.id, r1.next_token, spec, 16),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ContinuityLost
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn file_grant_loss_before_final_commit_blocks_publication_even_if_regranted() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"sixteen-byte-msg";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (pres, spec) = (fx.pres, fx.spec);
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(payload),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Drop files_write and immediately restore it before commit.
         let mut no_write = full_file_grant(pres);
         no_write.files_write = false;
-        coord.grant("dev-a", no_write).unwrap();
-        coord.grant("dev-a", full_file_grant(pres)).unwrap();
+        fx.coord.grant("dev-a", no_write).unwrap();
+        fx.coord.grant("dev-a", full_file_grant(pres)).unwrap();
 
         assert_eq!(
-            engine
+            fx.engine
                 .commit_write(
-                    &mut coord,
-                    &att,
-                    CommitRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec,
-                    },
-                    &mut sink,
+                    &mut fx.coord,
+                    &fx.att,
+                    commit_req(h.id, r1.next_token, spec),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ContinuityLost
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn isolation_loss_recovery_and_workstation_restart_block_resume() {
-        let pres = presentation();
-        let (mut coord, att1) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"isolation-loss-and-restart-deny-resume";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (pres, spec) = (fx.pres, fx.spec);
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h1 = engine
-            .begin_write(&mut coord, &att1, spec, &mut sink)
+        let h1 = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att1,
-                ChunkRequest {
-                    id: h1.id,
-                    token: h1.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h1.id, h1.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
-        coord.provider_lost().unwrap();
-        let att2 = coord
-            .recover(AttachRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        fx.coord.provider_lost().unwrap();
+        let att2 = fx
+            .coord
+            .recover(attach_req("dev-a", Role::Control, pres))
             .unwrap()
             .attachment;
 
         assert_eq!(
-            engine
+            fx.engine
                 .resume_write(
-                    &mut coord,
+                    &mut fx.coord,
                     &att2,
-                    ResumeRequest {
-                        id: h1.id,
-                        token: r1.next_token,
-                        spec,
-                        expected_offset: 16,
-                    },
-                    &mut sink,
+                    resume_req(h1.id, r1.next_token, spec, 16),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ContinuityLost
         );
-        assert_eq!(sink.staged_count(), 0);
+        assert_eq!(fx.sink.staged_count(), 0);
 
         // Now test a brand-new workstation restart on a second coordinator with identical worker.
-        let h2 = engine
-            .begin_write(&mut coord, &att2, spec, &mut sink)
+        let h2 = fx
+            .engine
+            .begin_write(&mut fx.coord, &att2, spec, &mut fx.sink)
             .unwrap();
-        let r2 = engine
+        let r2 = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: h2.id,
-                    token: h2.token,
-                    offset: 0,
-                    size: 16,
-                },
+                chunk_req(h2.id, h2.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         let (mut restarted_coord, restarted_att) =
             start_coordinator("dev-a", pres, full_file_grant(pres));
         assert_eq!(
-            engine
+            fx.engine
                 .resume_write(
                     &mut restarted_coord,
                     &restarted_att,
-                    ResumeRequest {
-                        id: h2.id,
-                        token: r2.next_token,
-                        spec,
-                        expected_offset: 16,
-                    },
-                    &mut sink,
+                    resume_req(h2.id, r2.next_token, spec, 16),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ContinuityLost
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn cross_coordinator_commit_aborts_staging_with_continuity_lost() {
-        let pres = presentation();
-        let (mut coord1, att1) = start_coordinator("dev-a", pres, full_file_grant(pres));
-        let (mut coord2, att2) = start_coordinator("dev-a", pres, full_file_grant(pres));
-
         let payload = b"sixteen-byte-msg";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (mut coord2, att2) = start_coordinator("dev-a", fx.pres, full_file_grant(fx.pres));
+        let spec = fx.spec;
 
-        let h = engine
-            .begin_write(&mut coord1, &att1, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord1,
-                &att1,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(payload),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Presenting coord1's transfer to restarted coord2 fails immediately with ContinuityLost.
         assert_eq!(
-            engine
+            fx.engine
                 .commit_write(
                     &mut coord2,
                     &att2,
-                    CommitRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec,
-                    },
-                    &mut sink,
+                    commit_req(h.id, r1.next_token, spec),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ContinuityLost
         );
-        assert_eq!(engine.active_count(), 0);
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.engine.active_count(), 0);
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn disconnect_with_viewer_present_allows_same_device_readmit_and_resume() {
-        let pres = presentation();
-        let (mut coord, att1) = start_coordinator("dev-a", pres, full_file_grant(pres));
-        coord.grant("viewer-1", viewer_grant(pres)).unwrap();
-        let _viewer = coord
-            .admit(AttachRequest {
-                device: DeviceSession::new("viewer-1", true, true),
-                role: Role::Viewer,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
-            .unwrap();
-
         let payload = b"0123456789abcdef0123456789abcdef";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_write(&mut coord, &att1, spec, &mut sink)
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let (pres, spec) = (fx.pres, fx.spec);
+        fx.coord.grant("viewer-1", viewer_grant(pres)).unwrap();
+        let _viewer = fx
+            .coord
+            .admit(attach_req("viewer-1", Role::Viewer, pres))
             .unwrap();
-        let r1 = engine
+
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
+            .unwrap();
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att1,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(&payload[..16]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Controller disconnects while viewer stays attached (coordinator remains Active, owner None).
-        coord.disconnect("dev-a").unwrap();
-        assert_eq!(coord.phase(), CoordinatorPhase::Active);
+        fx.coord.disconnect("dev-a").unwrap();
+        assert_eq!(fx.coord.phase(), CoordinatorPhase::Active);
 
         // Same device re-admits as controller and explicitly resumes.
-        let att2 = coord
-            .admit(AttachRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        let att2 = fx
+            .coord
+            .admit(attach_req("dev-a", Role::Control, pres))
             .unwrap();
-        let resumed = engine
+        let resumed = fx
+            .engine
             .resume_write(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ResumeRequest {
-                    id: h.id,
-                    token: r1.next_token,
-                    spec,
-                    expected_offset: 16,
-                },
-                &mut sink,
+                resume_req(h.id, r1.next_token, spec, 16),
+                &mut fx.sink,
             )
             .unwrap();
-        let r2 = engine
+        let r2 = fx
+            .engine
             .write_chunk(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                ChunkRequest {
-                    id: h.id,
-                    token: resumed.token,
-                    offset: 16,
-                    size: 16,
-                },
+                chunk_req(h.id, resumed.token, 16, 16),
                 &mut Cursor::new(&payload[16..]),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        engine
+        fx.engine
             .commit_write(
-                &mut coord,
+                &mut fx.coord,
                 &att2,
-                CommitRequest {
-                    id: h.id,
-                    token: r2.next_token,
-                    spec,
-                },
-                &mut sink,
+                commit_req(h.id, r2.next_token, spec),
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            sink.published(spec.share, spec.destination).unwrap().bytes,
+            fx.sink
+                .published(spec.share, spec.destination)
+                .unwrap()
+                .bytes,
             payload
         );
     }
 
     #[test]
     fn read_source_mutation_or_tampering_blocks_chunk_and_final_commit() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"0123456789abcdef0123456789abcdef";
-        let spec = spec_for(TransferDirection::ReadFromWorkspace, payload);
-
-        let mut source = MemorySource::new();
-        source.insert(spec.share, spec.source, spec.file_version, payload.to_vec());
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
+        let (mut fx, mut source) = StagedFixture::read("dev-a", payload);
+        let spec = fx.spec;
 
         // 1) Source version changes between chunk 1 and chunk 2 -> read_chunk fails & aborts staging.
-        let h1 = engine
-            .begin_read(&mut coord, &att, spec, &source, &mut sink)
+        let h1 = fx
+            .engine
+            .begin_read(&mut fx.coord, &fx.att, spec, &source, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .read_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h1.id,
-                    token: h1.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h1.id, h1.token, 0, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         source.insert(
@@ -3035,101 +2874,83 @@ mod tests {
             payload.to_vec(),
         );
         assert_eq!(
-            engine
+            fx.engine
                 .read_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h1.id,
-                        token: r1.next_token,
-                        offset: 16,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h1.id, r1.next_token, 16, 16),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::VersionMismatch
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
 
         // 2) Source bytes silently altered without bumping version -> commit_read fails SHA-256 check.
         let mut tampered = payload.to_vec();
         tampered[20] ^= 0xFF;
         source.insert(spec.share, spec.source, spec.file_version, tampered);
-        let h2 = engine
-            .begin_read(&mut coord, &att, spec, &source, &mut sink)
+        let h2 = fx
+            .engine
+            .begin_read(&mut fx.coord, &fx.att, spec, &source, &mut fx.sink)
             .unwrap();
-        let c1 = engine
+        let c1 = fx
+            .engine
             .read_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h2.id,
-                    token: h2.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h2.id, h2.token, 0, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        let c2 = engine
+        let c2 = fx
+            .engine
             .read_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h2.id,
-                    token: c1.next_token,
-                    offset: 16,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h2.id, c1.next_token, 16, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            engine
+            fx.engine
                 .commit_read(
-                    &mut coord,
-                    &att,
-                    CommitRequest {
-                        id: h2.id,
-                        token: c2.next_token,
-                        spec,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    commit_req(h2.id, c2.next_token, spec),
                     &source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::IntegrityMismatch
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn cross_transfer_token_direction_mismatch_and_debug_redaction() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"sixteen-byte-msg";
-        let spec_a = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let spec_a = fx.spec;
         let spec_b = TransferSpec {
             destination: DestinationId::new(31).unwrap(),
             ..spec_a
         };
+        fx.sink
+            .register_destination(spec_b.share, spec_b.destination, spec_b.file_version);
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec_a.share, spec_a.destination, spec_a.file_version);
-        sink.register_destination(spec_b.share, spec_b.destination, spec_b.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let ha = engine
-            .begin_write(&mut coord, &att, spec_a, &mut sink)
+        let ha = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec_a, &mut fx.sink)
             .unwrap();
-        let hb = engine
-            .begin_write(&mut coord, &att, spec_b, &mut sink)
+        let hb = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec_b, &mut fx.sink)
             .unwrap();
 
         // Debug output never reveals raw token bytes.
@@ -3138,18 +2959,13 @@ mod tests {
 
         // Token from transfer B is rejected when presented for transfer A.
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: ha.id,
-                        token: hb.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(ha.id, hb.token, 0, 16),
                     &mut Cursor::new(payload),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InvalidToken
@@ -3158,18 +2974,13 @@ mod tests {
         // Direction mismatch is rejected cleanly.
         let mut source = MemorySource::new();
         assert_eq!(
-            engine
+            fx.engine
                 .read_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: ha.id,
-                        token: ha.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(ha.id, ha.token, 0, 16),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::DirectionMismatch
@@ -3210,12 +3021,7 @@ mod tests {
             .write_chunk(
                 &mut coord,
                 &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(payload),
                 &mut sink,
             )
@@ -3231,11 +3037,7 @@ mod tests {
             .commit_write(
                 &mut coord,
                 &att,
-                CommitRequest {
-                    id: h.id,
-                    token: r1.next_token,
-                    spec,
-                },
+                commit_req(h.id, r1.next_token, spec),
                 &mut sink,
             )
             .unwrap_err();
@@ -3250,23 +3052,20 @@ mod tests {
 
     #[test]
     fn viewer_and_ungranted_controller_are_denied_and_cannot_hijack() {
-        let pres = presentation();
-        let mut no_files = full_file_grant(pres);
-        no_files.files_read = false;
-        no_files.files_write = false;
-        let (mut coord, ctrl) = start_coordinator("dev-a", pres, no_files);
-        coord.grant("viewer-1", viewer_grant(pres)).unwrap();
-        let viewer = coord
-            .admit(AttachRequest {
-                device: DeviceSession::new("viewer-1", true, true),
-                role: Role::Viewer,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        let payload = b"protected-bytes!";
+        let mut fx = StagedFixture::write_with_grant("dev-a", payload, |pres| {
+            let mut no_files = full_file_grant(pres);
+            no_files.files_read = false;
+            no_files.files_write = false;
+            no_files
+        });
+        let (pres, write_spec) = (fx.pres, fx.spec);
+        fx.coord.grant("viewer-1", viewer_grant(pres)).unwrap();
+        let viewer = fx
+            .coord
+            .admit(attach_req("viewer-1", Role::Viewer, pres))
             .unwrap();
 
-        let payload = b"protected-bytes!";
-        let write_spec = spec_for(TransferDirection::WriteToWorkspace, payload);
         let read_spec = spec_for(TransferDirection::ReadFromWorkspace, payload);
         let mut source = MemorySource::new();
         source.insert(
@@ -3275,85 +3074,67 @@ mod tests {
             read_spec.file_version,
             payload.to_vec(),
         );
-        let mut sink = MemorySink::new();
-        sink.register_destination(
-            write_spec.share,
-            write_spec.destination,
-            write_spec.file_version,
-        );
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
 
         assert_eq!(
-            engine
-                .begin_write(&mut coord, &ctrl, write_spec, &mut sink)
+            fx.engine
+                .begin_write(&mut fx.coord, &fx.att, write_spec, &mut fx.sink)
                 .unwrap_err(),
             TransferError::Coordinator(CoordinatorError::Policy(Refusal::NotPermitted))
         );
         assert_eq!(
-            engine
-                .begin_read(&mut coord, &ctrl, read_spec, &source, &mut sink)
+            fx.engine
+                .begin_read(&mut fx.coord, &fx.att, read_spec, &source, &mut fx.sink)
                 .unwrap_err(),
             TransferError::Coordinator(CoordinatorError::Policy(Refusal::NotPermitted))
         );
         assert_eq!(
-            engine
-                .begin_write(&mut coord, &viewer, write_spec, &mut sink)
+            fx.engine
+                .begin_write(&mut fx.coord, &viewer, write_spec, &mut fx.sink)
                 .unwrap_err(),
             TransferError::Coordinator(CoordinatorError::Policy(Refusal::NotPermitted))
         );
 
         // Grant dev-a files_write and confirm viewer cannot hijack or abort dev-a's active transfer.
-        coord.grant("dev-a", full_file_grant(pres)).unwrap();
-        let h = engine
-            .begin_write(&mut coord, &ctrl, write_spec, &mut sink)
+        fx.coord.grant("dev-a", full_file_grant(pres)).unwrap();
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, write_spec, &mut fx.sink)
             .unwrap();
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
+                    &mut fx.coord,
                     &viewer,
-                    ChunkRequest {
-                        id: h.id,
-                        token: h.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    chunk_req(h.id, h.token, 0, 16),
                     &mut Cursor::new(payload),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::DeviceMismatch
         );
         // Active transfer for dev-a stays intact and can still complete.
-        assert_eq!(engine.active_count(), 1);
-        let r1 = engine
+        assert_eq!(fx.engine.active_count(), 1);
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &ctrl,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(payload),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        engine
+        fx.engine
             .commit_write(
-                &mut coord,
-                &ctrl,
-                CommitRequest {
-                    id: h.id,
-                    token: r1.next_token,
-                    spec: write_spec,
-                },
-                &mut sink,
+                &mut fx.coord,
+                &fx.att,
+                commit_req(h.id, r1.next_token, write_spec),
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            sink.published(write_spec.share, write_spec.destination)
+            fx.sink
+                .published(write_spec.share, write_spec.destination)
                 .unwrap()
                 .bytes,
             payload
@@ -3362,107 +3143,69 @@ mod tests {
 
     #[test]
     fn identity_version_size_and_offset_mismatches_are_denied() {
-        let pres = presentation();
-        let (mut coord, att1) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"0123456789abcdef0123456789abcdef";
-        let read_spec = spec_for(TransferDirection::ReadFromWorkspace, payload);
+        let (mut fx, mut source) = StagedFixture::read("dev-a", payload);
+        let (pres, read_spec) = (fx.pres, fx.spec);
 
-        let mut source = MemorySource::new();
-        source.insert(
-            read_spec.share,
-            read_spec.source,
-            read_spec.file_version,
-            payload.to_vec(),
-        );
-        let mut sink = MemorySink::new();
-        sink.register_destination(
-            read_spec.share,
-            read_spec.destination,
-            read_spec.file_version,
-        );
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_read(&mut coord, &att1, read_spec, &source, &mut sink)
+        let h = fx
+            .engine
+            .begin_read(&mut fx.coord, &fx.att, read_spec, &source, &mut fx.sink)
             .unwrap();
 
         // Bounds & offset checks.
         assert_eq!(
-            engine
+            fx.engine
                 .read_chunk(
-                    &mut coord,
-                    &att1,
-                    ChunkRequest {
-                        id: h.id,
-                        token: h.token,
-                        offset: 0,
-                        size: 0,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h.id, h.token, 0, 0),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InvalidChunkSize
         );
         assert_eq!(
-            engine
+            fx.engine
                 .read_chunk(
-                    &mut coord,
-                    &att1,
-                    ChunkRequest {
-                        id: h.id,
-                        token: h.token,
-                        offset: 0,
-                        size: 17,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h.id, h.token, 0, 17),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InvalidChunkSize
         );
         assert_eq!(
-            engine
+            fx.engine
                 .read_chunk(
-                    &mut coord,
-                    &att1,
-                    ChunkRequest {
-                        id: h.id,
-                        token: h.token,
-                        offset: 4,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h.id, h.token, 4, 16),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::OffsetMismatch
         );
 
-        let r1 = engine
+        let r1 = fx
+            .engine
             .read_chunk(
-                &mut coord,
-                &att1,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut source,
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Disconnect and reconnect cleanly, then test mismatched resume specs/offsets.
-        coord.disconnect("dev-a").unwrap();
-        let att2 = coord
-            .resume(AttachRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
+        fx.coord.disconnect("dev-a").unwrap();
+        let att2 = fx
+            .coord
+            .resume(attach_req("dev-a", Role::Control, pres))
             .unwrap()
             .attachment;
 
@@ -3471,18 +3214,13 @@ mod tests {
             ..read_spec
         };
         assert_eq!(
-            engine
+            fx.engine
                 .resume_read(
-                    &mut coord,
+                    &mut fx.coord,
                     &att2,
-                    ResumeRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec: wrong_share,
-                        expected_offset: 16,
-                    },
+                    resume_req(h.id, r1.next_token, wrong_share, 16),
                     &source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::ShareMismatch
@@ -3492,35 +3230,25 @@ mod tests {
             ..read_spec
         };
         assert_eq!(
-            engine
+            fx.engine
                 .resume_read(
-                    &mut coord,
+                    &mut fx.coord,
                     &att2,
-                    ResumeRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec: wrong_version,
-                        expected_offset: 16,
-                    },
+                    resume_req(h.id, r1.next_token, wrong_version, 16),
                     &source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::VersionMismatch
         );
         assert_eq!(
-            engine
+            fx.engine
                 .resume_read(
-                    &mut coord,
+                    &mut fx.coord,
                     &att2,
-                    ResumeRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec: read_spec,
-                        expected_offset: 8,
-                    },
+                    resume_req(h.id, r1.next_token, read_spec, 8),
                     &source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::OffsetMismatch
@@ -3534,271 +3262,211 @@ mod tests {
             payload.to_vec(),
         );
         assert_eq!(
-            engine
+            fx.engine
                 .resume_read(
-                    &mut coord,
+                    &mut fx.coord,
                     &att2,
-                    ResumeRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec: read_spec,
-                        expected_offset: 16,
-                    },
+                    resume_req(h.id, r1.next_token, read_spec, 16),
                     &source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::VersionMismatch
         );
-        assert_eq!(sink.staged_count(), 0);
+        assert_eq!(fx.sink.staged_count(), 0);
         assert!(
-            sink.published(read_spec.share, read_spec.destination)
+            fx.sink
+                .published(read_spec.share, read_spec.destination)
                 .is_none()
         );
     }
 
     #[test]
     fn destination_version_change_before_commit_blocks_write_publication() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"sixteen-byte-msg";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let spec = fx.spec;
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(payload),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
 
         // Destination file changed concurrently before commit.
-        sink.register_destination(spec.share, spec.destination, FileVersion::new(99).unwrap());
+        fx.sink
+            .register_destination(spec.share, spec.destination, FileVersion::new(99).unwrap());
         assert_eq!(
-            engine
+            fx.engine
                 .commit_write(
-                    &mut coord,
-                    &att,
-                    CommitRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec,
-                    },
-                    &mut sink,
+                    &mut fx.coord,
+                    &fx.att,
+                    commit_req(h.id, r1.next_token, spec),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::VersionMismatch
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn same_length_staging_corruption_never_reaches_a_destination() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("a", pres, full_file_grant(pres));
         let content = b"sealed bytes";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, content);
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-        let handle = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let mut fx = StagedFixture::write("a", content);
+        let spec = fx.spec;
+        let handle = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let sent = engine
+        let sent = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: handle.id,
-                    token: handle.token,
-                    offset: 0,
-                    size: content.len(),
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(handle.id, handle.token, 0, content.len()),
                 &mut Cursor::new(content),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
-        sink.staged.get_mut(&handle.id).unwrap()[0] ^= 1;
+        fx.sink.staged.get_mut(&handle.id).unwrap()[0] ^= 1;
         assert_eq!(
-            engine.commit_write(
-                &mut coord,
-                &att,
-                CommitRequest {
-                    id: handle.id,
-                    token: sent.next_token,
-                    spec
-                },
-                &mut sink
+            fx.engine.commit_write(
+                &mut fx.coord,
+                &fx.att,
+                commit_req(handle.id, sent.next_token, spec),
+                &mut fx.sink
             ),
             Err(TransferError::IntegrityMismatch)
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn sha256_mismatch_blocks_final_commit_and_discards_staging() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let expected = b"expected-content";
         let corrupted = b"corrupted-conten";
         assert_eq!(expected.len(), corrupted.len());
-        let spec = spec_for(TransferDirection::WriteToWorkspace, expected);
+        let mut fx = StagedFixture::write("dev-a", expected);
+        let spec = fx.spec;
 
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
-
-        let h = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        let r1 = engine
+        let r1 = fx
+            .engine
             .write_chunk(
-                &mut coord,
-                &att,
-                ChunkRequest {
-                    id: h.id,
-                    token: h.token,
-                    offset: 0,
-                    size: 16,
-                },
+                &mut fx.coord,
+                &fx.att,
+                chunk_req(h.id, h.token, 0, 16),
                 &mut Cursor::new(corrupted),
-                &mut sink,
+                &mut fx.sink,
             )
             .unwrap();
         assert_eq!(
-            engine
+            fx.engine
                 .commit_write(
-                    &mut coord,
-                    &att,
-                    CommitRequest {
-                        id: h.id,
-                        token: r1.next_token,
-                        spec,
-                    },
-                    &mut sink,
+                    &mut fx.coord,
+                    &fx.att,
+                    commit_req(h.id, r1.next_token, spec),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::IntegrityMismatch
         );
-        assert_eq!(sink.staged_count(), 0);
-        assert_eq!(engine.active_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert_eq!(fx.engine.active_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
     }
 
     #[test]
     fn interrupted_writes_and_incomplete_commits_never_publish_partial_destinations() {
-        let pres = presentation();
-        let (mut coord, att) = start_coordinator("dev-a", pres, full_file_grant(pres));
         let payload = b"0123456789abcdef0123456789abcdef";
-        let spec = spec_for(TransferDirection::WriteToWorkspace, payload);
-
-        let mut sink = MemorySink::new();
-        sink.register_destination(spec.share, spec.destination, spec.file_version);
-        let mut engine = TransferEngine::new(small_limits()).unwrap();
+        let mut fx = StagedFixture::write("dev-a", payload);
+        let spec = fx.spec;
 
         // 1) Short/interrupted caller reader does not advance offset and blocks premature commit.
-        let h1 = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h1 = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h1.id,
-                        token: h1.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h1.id, h1.token, 0, 16),
                     &mut Cursor::new(&payload[..7]),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InterruptedWrite
         );
-        assert_eq!(engine.snapshot(h1.id).unwrap().offset, 0);
+        assert_eq!(fx.engine.snapshot(h1.id).unwrap().offset, 0);
         assert_eq!(
-            engine
+            fx.engine
                 .commit_write(
-                    &mut coord,
-                    &att,
-                    CommitRequest {
-                        id: h1.id,
-                        token: h1.token,
-                        spec,
-                    },
-                    &mut sink,
+                    &mut fx.coord,
+                    &fx.att,
+                    commit_req(h1.id, h1.token, spec),
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::IncompleteTransfer
         );
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
 
         // 2) Partial/interrupted staging sink write immediately aborts staging and retires transfer.
-        sink.next_write_fault = Some(WriteFault::InterruptAfter(5));
+        fx.sink.next_write_fault = Some(WriteFault::InterruptAfter(5));
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h1.id,
-                        token: h1.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h1.id, h1.token, 0, 16),
                     &mut Cursor::new(&payload[..16]),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InterruptedWrite
         );
-        assert_eq!(engine.active_count(), 0);
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.engine.active_count(), 0);
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
 
         // 3) WriteZero fault also aborts staging and avoids partial final destination.
-        let h2 = engine
-            .begin_write(&mut coord, &att, spec, &mut sink)
+        let h2 = fx
+            .engine
+            .begin_write(&mut fx.coord, &fx.att, spec, &mut fx.sink)
             .unwrap();
-        sink.next_write_fault = Some(WriteFault::WriteZero);
+        fx.sink.next_write_fault = Some(WriteFault::WriteZero);
         assert_eq!(
-            engine
+            fx.engine
                 .write_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h2.id,
-                        token: h2.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h2.id, h2.token, 0, 16),
                     &mut Cursor::new(&payload[..16]),
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InterruptedWrite
         );
-        assert_eq!(engine.active_count(), 0);
-        assert_eq!(sink.staged_count(), 0);
-        assert!(sink.published(spec.share, spec.destination).is_none());
+        assert_eq!(fx.engine.active_count(), 0);
+        assert_eq!(fx.sink.staged_count(), 0);
+        assert!(fx.sink.published(spec.share, spec.destination).is_none());
 
         // 4) Interrupted workspace source read fails without advancing offset or publishing.
         let read_spec = spec_for(TransferDirection::ReadFromWorkspace, payload);
@@ -3810,29 +3478,26 @@ mod tests {
             payload.to_vec(),
         );
         source.interrupt_next_read_after = Some(6);
-        let h3 = engine
-            .begin_read(&mut coord, &att, read_spec, &source, &mut sink)
+        let h3 = fx
+            .engine
+            .begin_read(&mut fx.coord, &fx.att, read_spec, &source, &mut fx.sink)
             .unwrap();
         assert_eq!(
-            engine
+            fx.engine
                 .read_chunk(
-                    &mut coord,
-                    &att,
-                    ChunkRequest {
-                        id: h3.id,
-                        token: h3.token,
-                        offset: 0,
-                        size: 16,
-                    },
+                    &mut fx.coord,
+                    &fx.att,
+                    chunk_req(h3.id, h3.token, 0, 16),
                     &mut source,
-                    &mut sink,
+                    &mut fx.sink,
                 )
                 .unwrap_err(),
             TransferError::InterruptedRead
         );
-        assert_eq!(engine.snapshot(h3.id).unwrap().offset, 0);
+        assert_eq!(fx.engine.snapshot(h3.id).unwrap().offset, 0);
         assert!(
-            sink.published(read_spec.share, read_spec.destination)
+            fx.sink
+                .published(read_spec.share, read_spec.destination)
                 .is_none()
         );
     }
@@ -3950,6 +3615,26 @@ mod tests {
         grant.clipboard_write = true;
         let (mut coord, att) = start_coordinator("dev-a", pres, grant.clone());
 
+        let open_private_slot =
+            |name: &str, share: ShareId, dest: DestinationId, ver: FileVersion| {
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(dir.join(name))
+                    .unwrap();
+                storage::PrivateSlot::new(file, share, dest, ver).unwrap()
+            };
+        let open_pinned = |name: &str, share: ShareId, source: SourceId, ver: FileVersion| {
+            storage::PinnedSource::new(
+                std::fs::File::open(dir.join(name)).unwrap(),
+                share,
+                source,
+                ver,
+            )
+            .unwrap()
+        };
+
         let share = ShareId::new(10).unwrap();
         let ul_share = ShareId::new(11).unwrap();
         let ro_share = ShareId::new(12).unwrap();
@@ -3984,11 +3669,10 @@ mod tests {
         let dl_bytes: Vec<u8> = (0..(MAX_CHUNK + 137)).map(|i| (i % 251) as u8).collect();
         let dl_path = dir.join("shared-source.bin");
         std::fs::write(&dl_path, &dl_bytes).unwrap();
-        let dl_handle = std::fs::File::open(&dl_path).unwrap();
         let source_id = SourceId::new(20).unwrap();
         let version = FileVersion::new(30).unwrap();
         let dest_id = DestinationId::new(40).unwrap();
-        let pinned = storage::PinnedSource::new(dl_handle, share, source_id, version).unwrap();
+        let pinned = open_pinned("shared-source.bin", share, source_id, version);
         assert_eq!(pinned.share(), share);
         assert_eq!(pinned.source(), source_id);
         assert_eq!(pinned.version(), version);
@@ -4160,16 +3844,9 @@ mod tests {
         // 2. Direct shared-folder upload (client -> host) with private staging commit.
         let ul_bytes = b"workstation-8-direct-upload-payload";
         let ul_digest = Sha256Digest::of_slice(ul_bytes);
-        let stage_path = dir.join("private-stage.tmp");
-        let stage_file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&stage_path)
-            .unwrap();
         let ul_dest = DestinationId::new(41).unwrap();
         let ul_ver = FileVersion::new(51).unwrap();
-        let slot = storage::PrivateSlot::new(stage_file, ul_share, ul_dest, ul_ver).unwrap();
+        let slot = open_private_slot("private-stage.tmp", ul_share, ul_dest, ul_ver);
 
         let direct_ul = service::DirectFile {
             share: ul_share,
@@ -4196,14 +3873,7 @@ mod tests {
             offset: 0,
         };
         // Mismatched destination share or version across shares is refused with Conflict.
-        let mismatch_stage = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(dir.join("mismatch-stage.tmp"))
-            .unwrap();
-        let mismatch_slot =
-            storage::PrivateSlot::new(mismatch_stage, ul_share, ul_dest, ul_ver).unwrap();
+        let mismatch_slot = open_private_slot("mismatch-stage.tmp", ul_share, ul_dest, ul_ver);
         assert_eq!(
             coord
                 .begin_direct_file(
@@ -4224,14 +3894,8 @@ mod tests {
                 .err(),
             Some(service::Error::Conflict)
         );
-        let mismatch_ver_stage = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(dir.join("mismatch-ver-stage.tmp"))
-            .unwrap();
         let mismatch_ver_slot =
-            storage::PrivateSlot::new(mismatch_ver_stage, ul_share, ul_dest, ul_ver).unwrap();
+            open_private_slot("mismatch-ver-stage.tmp", ul_share, ul_dest, ul_ver);
         assert_eq!(
             coord
                 .begin_direct_file(
@@ -4307,13 +3971,7 @@ mod tests {
             coord.approve_share_transfer(ro_share, ul_dest, WireDirection::Upload),
             Err(service::Error::Denied)
         );
-        let ro_stage = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(dir.join("ro-stage.tmp"))
-            .unwrap();
-        let ro_slot = storage::PrivateSlot::new(ro_stage, ro_share, ul_dest, ul_ver).unwrap();
+        let ro_slot = open_private_slot("ro-stage.tmp", ro_share, ul_dest, ul_ver);
         let forged_ro_approval = service::ShareApproval {
             share: ro_share,
             destination: ul_dest,
@@ -4342,13 +4000,7 @@ mod tests {
         let mut f_rev = std::fs::File::create(dir.join("rev-check.bin")).unwrap();
         f_rev.write_all(&dl_bytes).unwrap();
         drop(f_rev);
-        let pinned_rev = storage::PinnedSource::new(
-            std::fs::File::open(dir.join("rev-check.bin")).unwrap(),
-            share,
-            source_id,
-            version,
-        )
-        .unwrap();
+        let pinned_rev = open_pinned("rev-check.bin", share, source_id, version);
         let direct_rev = service::DirectFile::from_pinned(&pinned_rev);
         let rev_approval = coord
             .approve_share_transfer(share, dest_id, WireDirection::Download)
@@ -4399,13 +4051,7 @@ mod tests {
         );
 
         // Stale policy_revision approval (1 != 2) is rejected at start.
-        let pinned_stale = storage::PinnedSource::new(
-            std::fs::File::open(dir.join("rev-check.bin")).unwrap(),
-            share,
-            source_id,
-            version,
-        )
-        .unwrap();
+        let pinned_stale = open_pinned("rev-check.bin", share, source_id, version);
         assert_eq!(
             coord
                 .begin_direct_file(
@@ -4438,13 +4084,7 @@ mod tests {
         let mut f2 = std::fs::File::create(dir.join("denied.bin")).unwrap();
         f2.write_all(b"denied").unwrap();
         drop(f2);
-        let pinned2 = storage::PinnedSource::new(
-            std::fs::File::open(dir.join("denied.bin")).unwrap(),
-            share,
-            source_id,
-            version,
-        )
-        .unwrap();
+        let pinned2 = open_pinned("denied.bin", share, source_id, version);
         let direct_denied = service::DirectFile::from_pinned(&pinned2);
         let denied_approval = coord
             .approve_share_transfer(share, dest_id, WireDirection::Download)

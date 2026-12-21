@@ -526,6 +526,28 @@ async fn status_json(s: &Setup, conn: &Connection) -> Value {
 async fn status_revision(s: &Setup, conn: &Connection) -> u64 {
     status_json(s, conn).await["revision"].as_u64().unwrap()
 }
+async fn disconnect_owner(
+    s: &Setup,
+    owner: &wire::AttachmentTicket,
+    request_id: u64,
+    expected_revision: u64,
+) -> Reply {
+    let reply = post_json(
+        s,
+        &s.connection,
+        wire::SESSION_PATH,
+        session_body(
+            &owner.attachment_token,
+            request_id,
+            owner.generation,
+            expected_revision,
+            json!({"action":"disconnect"}),
+        ),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    reply
+}
 async fn issue_browser_code(s: &Setup, ticket: &wire::AttachmentTicket, id: u64) -> Value {
     post_json(
         s,
@@ -1389,19 +1411,7 @@ async fn continue_here_with_a_viewer_handles_live_and_departed_controllers() {
         assert_eq!(joined.json()["ticket"]["role"], "viewer");
         if disconnect_first {
             let rev = status_revision(&s, &s.connection).await;
-            let release = post_json(
-                &s,
-                &s.connection,
-                wire::SESSION_PATH,
-                session_body(
-                    &owner.attachment_token,
-                    3,
-                    owner.generation,
-                    rev,
-                    json!({"action":"disconnect"}),
-                ),
-            )
-            .await;
+            let release = disconnect_owner(&s, &owner, 3, rev).await;
             assert_eq!(release.json()["ticket"]["scope"], "released");
         }
         let status = status_json(&s, &other).await;
@@ -2177,20 +2187,7 @@ async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_
         let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
             .await
             .json();
-        let disconnect = post_json(
-            &s,
-            &s.connection,
-            wire::SESSION_PATH,
-            session_body(
-                &owner.attachment_token,
-                4,
-                owner.generation,
-                status["revision"].as_u64().unwrap(),
-                json!({"action":"disconnect"}),
-            ),
-        )
-        .await;
-        assert_eq!(disconnect.status, StatusCode::OK);
+        disconnect_owner(&s, &owner, 4, status["revision"].as_u64().unwrap()).await;
         let clients = std::slice::from_ref(&s.client);
         let save = |grant| {
             let store = &s.host().work_access;
@@ -2256,25 +2253,7 @@ async fn browser_viewer_continues_after_paired_publisher_disconnects_without_con
     // must remain attached to the shared presentation within its own grant
     // lifetime, and must never become the controller.
     let rev = status_revision(&s, &s.connection).await;
-    let disconnected = post_json(
-        &s,
-        &s.connection,
-        wire::SESSION_PATH,
-        session_body(
-            &owner.attachment_token,
-            3,
-            owner.generation,
-            rev,
-            json!({"action":"disconnect"}),
-        ),
-    )
-    .await;
-    assert_eq!(
-        disconnected.status,
-        StatusCode::OK,
-        "{}",
-        disconnected.text()
-    );
+    let disconnected = disconnect_owner(&s, &owner, 3, rev).await;
     assert_eq!(disconnected.json()["result"], "ticket");
     assert_eq!(disconnected.json()["ticket"]["scope"], "released");
     assert!(
@@ -2648,25 +2627,7 @@ async fn browser_controller_readmits_after_paired_disconnect_and_releases_on_han
     let owner = start_ticket(&s).await;
     let code = issue_browser_code(&s, &owner, 2).await;
     let rev = status_revision(&s, &s.connection).await;
-    let disconnected = post_json(
-        &s,
-        &s.connection,
-        wire::SESSION_PATH,
-        session_body(
-            &owner.attachment_token,
-            3,
-            owner.generation,
-            rev,
-            json!({"action":"disconnect"}),
-        ),
-    )
-    .await;
-    assert_eq!(
-        disconnected.status,
-        StatusCode::OK,
-        "{}",
-        disconnected.text()
-    );
+    disconnect_owner(&s, &owner, 3, rev).await;
 
     // The invite has no live published surface to watch. A denied
     // viewer exchange cannot use up the locally approved takeover option.
@@ -2823,25 +2784,7 @@ async fn browser_controller_approval_survives_paired_disconnect_before_authentic
     assert_eq!(exchanged_json["generation"], owner.generation);
     let grant_token = exchanged_json["grant_token"].clone();
     let rev = status_revision(&s, &s.connection).await;
-    let disconnected = post_json(
-        &s,
-        &s.connection,
-        wire::SESSION_PATH,
-        session_body(
-            &owner.attachment_token,
-            3,
-            owner.generation,
-            rev,
-            json!({"action":"disconnect"}),
-        ),
-    )
-    .await;
-    assert_eq!(
-        disconnected.status,
-        StatusCode::OK,
-        "{}",
-        disconnected.text()
-    );
+    let disconnected = disconnect_owner(&s, &owner, 3, rev).await;
     assert_eq!(disconnected.json()["result"], "ticket");
 
     let (addr, server) = spawn_guest_ws_server(&s).await;

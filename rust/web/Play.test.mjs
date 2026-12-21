@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
+import { WebIdlGamepad } from './test-gamepad.mjs';
 
 // The play page (docs/webrtc.md, "Play in a TV browser"): its sign-in, saved device and navigation.
 globalThis.location = new URL('https://192.168.4.69:47991/play/');
@@ -494,52 +495,15 @@ test('Play suppresses both cursors while pointer-locked and exits pointer lock o
   assert.match(page, /pointerLockPref && !pointerLocked && source === 'mouse'[\s\S]*?Mouse lock is on/);
 });
 
-/** Mimics a browser WebIDL `Gamepad`: attributes live on the prototype, not as own enumerable properties. */
-class WebIdlGamepad {
-  #index;
-  #id;
-  #mapping;
-  #buttons;
-  #axes;
-  #vibrationActuator;
-  constructor({
-    index = 2,
-    id = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
-    mapping = 'standard',
-    pressed = [],
-    axes = [0, 0, 0, 0],
-    vibrationActuator = { playEffect() {}, reset() {} },
-  } = {}) {
-    this.#index = index;
-    this.#id = id;
-    this.#mapping = mapping;
-    this.#buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
-    this.#axes = axes;
-    this.#vibrationActuator = vibrationActuator;
-  }
-  get index() {
-    return this.#index;
-  }
-  get id() {
-    return this.#id;
-  }
-  get mapping() {
-    return this.#mapping;
-  }
-  get buttons() {
-    return this.#buttons;
-  }
-  get axes() {
-    return this.#axes;
-  }
-  get vibrationActuator() {
-    return this.#vibrationActuator;
-  }
-}
-
 test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on idle/menu/blur', () => {
   const actuator = { playEffect() {}, reset() {} };
-  const live = new WebIdlGamepad({ index: 2, pressed: [0, 8, 12], axes: [0.75, -0.5, 0.25, 1], vibrationActuator: actuator });
+  const live = new WebIdlGamepad({
+    index: 2,
+    id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
+    pressed: [0, 8, 12],
+    axes: [0.75, -0.5, 0.25, 1],
+    vibrationActuator: actuator,
+  });
   assert.deepEqual(Object.keys(live), [], 'WebIDL Gamepad exposes no own enumerable properties');
 
   // released() copies prototype getters explicitly instead of dropping them via `{ ...pad }`.

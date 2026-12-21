@@ -5,8 +5,6 @@
 //! - Cert-bound SPAKE2 pairing over real host HTTPS (success, wrong PIN, MITM fingerprint mismatch)
 //! - Full RTSP/launch capability negotiation with `fec_gf16`, `chacha20`, `audio_aead`, `rlLtrAck=1`
 
-mod common;
-
 use anyhow::Result;
 use butterpollo_crypto::aead_media::{MediaSuite, derive_chacha20_session_key};
 use butterpollo_media_policy::{

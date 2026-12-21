@@ -1,5 +1,4 @@
 //! SDP and RTSP handshake interop between Nightjar and butterpollo-core's RTSP/mic helpers.
-mod common;
 
 use butterpollo_crypto::crypto;
 use butterpollo_media_policy::rtsp as host_rtsp;

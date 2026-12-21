@@ -1,10 +1,9 @@
 //! Nightjar pairing, QR pairing, webhook emission, serverinfo reading, and capability matrix interop tests.
-mod common;
 
+use crate::common::{LOADED, device};
 use anyhow::Result;
 use butterpollo_session::power_action::SleepStates;
 use butterpollo_stream::stream::reconnect_harness::{HOST_VERSION, Harness};
-use common::{LOADED, device};
 use nightjar_core::http::{
     Availability, ClientIdentity, Family, Feature, HostClient, PairResult, Reason, ServerInfo,
 };

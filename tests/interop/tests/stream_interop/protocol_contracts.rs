@@ -3,8 +3,7 @@
 //! `captureTiming` (`0x5510`/`0x5511`), 24-bit Hi-Res PCM RTSP + AEAD, and extension control
 //! messages `0x5548`, `0x554A`, `0x554B`, and `0x554C` over live `Harness` <-> `Session` streams.
 
-mod common;
-
+use crate::common::{LOADED, device, stream, stream_asking, stream_configured};
 use anyhow::Result;
 use butterpollo_crypto::aead_media::MediaSuite;
 use butterpollo_input_policy::input::Input;
@@ -19,7 +18,6 @@ use butterpollo_session::direct_input::{
     DirectInputKeys, DirectInputTable, ReliableInput, seal_into,
 };
 use butterpollo_stream::stream::reconnect_harness::{Harness, until};
-use common::{LOADED, device, stream, stream_asking, stream_configured};
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::{ClientMessage, ControlEvent, FrameFecStatus},

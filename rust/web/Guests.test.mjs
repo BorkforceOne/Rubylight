@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
+import { WebIdlGamepad } from './test-gamepad.mjs';
 
 // Guests of the Stream page (docs/browser-guests.md): the owner's links and the guest page's client.
 globalThis.location = new URL('https://192.168.4.69:47990/guest/');
@@ -636,49 +637,6 @@ test('the guest page asks Xbox Edge for gamepad input like the play page does', 
   const play = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
   assert.match(play, /gamepadInputEmulation = 'gamepad'/);
 });
-
-/** Mimics a browser WebIDL `Gamepad`: attributes live on the prototype, not as own enumerable properties. */
-class WebIdlGamepad {
-  #index;
-  #id;
-  #mapping;
-  #buttons;
-  #axes;
-  #vibrationActuator;
-  constructor({
-    index = 0,
-    id = 'Xbox Wireless Controller (STANDARD GAMEPAD)',
-    mapping = 'standard',
-    pressed = [],
-    axes = [0, 0, 0, 0],
-    vibrationActuator = { playEffect() {}, reset() {} },
-  } = {}) {
-    this.#index = index;
-    this.#id = id;
-    this.#mapping = mapping;
-    this.#buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
-    this.#axes = axes;
-    this.#vibrationActuator = vibrationActuator;
-  }
-  get index() {
-    return this.#index;
-  }
-  get id() {
-    return this.#id;
-  }
-  get mapping() {
-    return this.#mapping;
-  }
-  get buttons() {
-    return this.#buttons;
-  }
-  get axes() {
-    return this.#axes;
-  }
-  get vibrationActuator() {
-    return this.#vibrationActuator;
-  }
-}
 
 test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on blur/hide', () => {
   const actuator = { playEffect() {}, reset() {} };

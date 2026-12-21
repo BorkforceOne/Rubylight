@@ -1,4 +1,4 @@
-import contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, textwrap, tomllib, unittest
+import base64, contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, textwrap, tomllib, unittest
 import urllib.error, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 from unittest import mock
@@ -1124,43 +1124,83 @@ class DriverPackageVersion(unittest.TestCase):
                            cwd=work, check=True, timeout=30)
 
 
+_DRIVER_POLICY_CASES = (
+    ('sac_on', 1, 0, 0),
+    ('sac_evaluating', 2, 0, 0),
+    ('s_mode', 0, 1, 0),
+    ('umci_enforced', 0, 0, 2),
+    ('hvci_only', 0, 0, 0),
+)
+
+
+def _driver_policy_script(driver):
+    installer = (ROOT / 'rust/drivers' / driver / 'install-local.ps1').read_text(encoding='utf-8')
+    start = installer.index('function Get-Refusal {')
+    function = installer[start:installer.index('\n}\n', start) + 3]
+    rows = ',\n            '.join(
+        f"@{{ name = '{name}'; sac = {sac}; sku = {sku}; umci = {umci} }}"
+        for name, sac, sku, umci in _DRIVER_POLICY_CASES
+    )
+    return textwrap.dedent("""\
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $script:mockPolicy = $null
+        $script:mockGuard = $null
+        function Get-ItemProperty { $script:mockPolicy }
+        function Get-CimInstance { $script:mockGuard }
+        """) + function + textwrap.dedent(f"""
+        $cases = @(
+            {rows}
+        )
+        $results = @{{}}
+        foreach ($case in $cases) {{
+            $script:mockPolicy = [pscustomobject]@{{ VerifiedAndReputablePolicyState = $case.sac; SkuPolicyRequired = $case.sku }}
+            $script:mockGuard = [pscustomobject]@{{ UsermodeCodeIntegrityPolicyEnforcementStatus = $case.umci; CodeIntegrityPolicyEnforcementStatus = 2 }}
+            $r = Get-Refusal
+            $results[$case.name] = if ($r) {{ [string]$r }} else {{ 'NONE' }}
+        }}
+        $results | ConvertTo-Json -Compress
+        """)
+
+
+def _run_driver_policy_cases(driver):
+    script = _driver_policy_script(driver)
+    encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise AssertionError(f'{driver} Get-Refusal policy check failed: {result.stderr or result.stdout}')
+    return json.loads(result.stdout.strip())
+
+
 @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
 class DisplayDriverPolicy(unittest.TestCase):
     """install-local.ps1's Get-Refusal against the policies that refuse a
     driver signed on the PC, with the registry and WMI answers mocked."""
 
-    def refusal(self, sac=0, sku=0, umci=0):
-        installer = (ROOT / 'rust/drivers/rubylight-vdisplay/install-local.ps1').read_text(encoding='utf-8')
-        start = installer.index('function Get-Refusal {')
-        function = installer[start:installer.index('\n}\n', start) + 3]
-        script = textwrap.dedent(f"""
-            function Get-ItemProperty {{ [pscustomobject]@{{ VerifiedAndReputablePolicyState = {sac}; SkuPolicyRequired = {sku} }} }}
-            function Get-CimInstance {{ [pscustomobject]@{{ UsermodeCodeIntegrityPolicyEnforcementStatus = {umci}; CodeIntegrityPolicyEnforcementStatus = 2 }} }}
-            """) + function + "\n$r = Get-Refusal\nif ($r) { $r } else { 'NONE' }\n"
-        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-'],
-                                input=script, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.strip()
+    @classmethod
+    def setUpClass(cls):
+        cls.results = _run_driver_policy_cases('rubylight-vdisplay')
 
     def test_smart_app_control_on_refuses_and_says_what_to_do(self):
-        text = self.refusal(sac=1)
+        text = self.results['sac_on']
         self.assertTrue(text.startswith('Smart App Control is on'), text)
         self.assertIn('signed Rubylight release', text)
         self.assertIn('physical display', text)
 
     def test_smart_app_control_evaluating_does_not_refuse(self):
-        self.assertEqual(self.refusal(sac=2), 'NONE')
+        self.assertEqual(self.results['sac_evaluating'], 'NONE')
 
     def test_s_mode_refuses(self):
-        self.assertTrue(self.refusal(sku=1).startswith('Windows runs in S mode'))
+        self.assertTrue(self.results['s_mode'].startswith('Windows runs in S mode'))
 
     def test_an_enforced_app_control_policy_refuses(self):
-        self.assertTrue(self.refusal(umci=2).startswith('An App Control policy'))
+        self.assertTrue(self.results['umci_enforced'].startswith('An App Control policy'))
 
     def test_memory_integrity_alone_does_not_refuse(self):
         # Kernel-mode code integrity (HVCI) is on in the mock; the driver
         # installs there, as on the development PC.
-        self.assertEqual(self.refusal(), 'NONE')
+        self.assertEqual(self.results['hvci_only'], 'NONE')
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
@@ -1168,36 +1208,27 @@ class GamepadDriverPolicy(unittest.TestCase):
     """install-local.ps1's Get-Refusal for the virtual gamepad driver against the
     policies that refuse a driver signed on the PC."""
 
-    def refusal(self, sac=0, sku=0, umci=0):
-        installer = (ROOT / 'rust/drivers/rubylight-vgamepad/install-local.ps1').read_text(encoding='utf-8')
-        start = installer.index('function Get-Refusal {')
-        function = installer[start:installer.index('\n}\n', start) + 3]
-        script = textwrap.dedent(f"""
-            function Get-ItemProperty {{ [pscustomobject]@{{ VerifiedAndReputablePolicyState = {sac}; SkuPolicyRequired = {sku} }} }}
-            function Get-CimInstance {{ [pscustomobject]@{{ UsermodeCodeIntegrityPolicyEnforcementStatus = {umci}; CodeIntegrityPolicyEnforcementStatus = 2 }} }}
-            """) + function + "\n$r = Get-Refusal\nif ($r) { $r } else { 'NONE' }\n"
-        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-'],
-                                input=script, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.strip()
+    @classmethod
+    def setUpClass(cls):
+        cls.results = _run_driver_policy_cases('rubylight-vgamepad')
 
     def test_smart_app_control_on_refuses_and_says_what_to_do(self):
-        text = self.refusal(sac=1)
+        text = self.results['sac_on']
         self.assertTrue(text.startswith('Smart App Control is on'), text)
         self.assertIn('signed Rubylight release', text)
         self.assertIn('controller input', text)
 
     def test_smart_app_control_evaluating_does_not_refuse(self):
-        self.assertEqual(self.refusal(sac=2), 'NONE')
+        self.assertEqual(self.results['sac_evaluating'], 'NONE')
 
     def test_s_mode_refuses(self):
-        self.assertTrue(self.refusal(sku=1).startswith('Windows runs in S mode'))
+        self.assertTrue(self.results['s_mode'].startswith('Windows runs in S mode'))
 
     def test_an_enforced_app_control_policy_refuses(self):
-        self.assertTrue(self.refusal(umci=2).startswith('An App Control policy'))
+        self.assertTrue(self.results['umci_enforced'].startswith('An App Control policy'))
 
     def test_memory_integrity_alone_does_not_refuse(self):
-        self.assertEqual(self.refusal(), 'NONE')
+        self.assertEqual(self.results['hvci_only'], 'NONE')
 
 
 class LinkCompare(unittest.TestCase):

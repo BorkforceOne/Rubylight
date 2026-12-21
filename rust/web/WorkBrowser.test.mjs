@@ -484,6 +484,37 @@ async function withMockWebRtc(fn) {
   }
 }
 
+async function connectAuthenticatedWorkStream({
+  grant = makeGrant(),
+  callbacks = {},
+  url = 'wss://workstation.local/work/signal',
+  options,
+  generation = grant.generation,
+  visit,
+  audience = [],
+  offerSdp = 'v=0\r\ns=host-offer\r\n',
+  includeOfferGeneration = false,
+  attachControl = true,
+  controlReady = true,
+} = {}) {
+  const connectPromise = work.WorkStream.connect(
+    grant,
+    { onMedia: () => {}, ...callbacks },
+    url,
+    options,
+  );
+  const ws = FakeWorkSocket.instances.at(-1);
+  ws.open();
+  await new Promise((r) => setTimeout(r, 0));
+  ws.receive({ type: 'work-authenticated', generation, visit, audience });
+  await new Promise((r) => setTimeout(r, 0));
+  ws.receive(includeOfferGeneration ? { type: 'offer', generation, sdp: offerSdp } : { type: 'offer', sdp: offerSdp });
+  const live = await connectPromise;
+  const pc = FakePeerConnection.instances.at(-1);
+  const control = attachControl ? attachHostControl(pc, controlReady) : null;
+  return { live, ws, pc, control };
+}
+
 function makeGrant(overrides = {}) {
   const now = Date.now();
   return work.normalizeWorkAuthGrant(
@@ -712,26 +743,16 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
     const transferUpdates = [];
     const grant = makeGrant();
 
-    const connectPromise = work.WorkStream.connect(
+    const { live, pc } = await connectAuthenticatedWorkStream({
       grant,
-      {
-        onMedia: () => {},
+      callbacks: {
         onClipboardText: (text) => clipboardReplies.push(text),
         onFileOffer: (offer) => fileOffers.push(offer),
         onFileTransferUpdate: (update) => transferUpdates.push(update),
       },
-      'wss://workstation.local/work/signal',
-    );
-
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 22, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-
-    const pc = FakePeerConnection.instances[0];
+      visit: 22,
+      attachControl: false,
+    });
     // H5: Client must NOT create a duplicate work-control channel; host opens it via pc.ondatachannel.
     assert.equal(
       pc.channels.some((c) => c.label === work.WORK_CONTROL_LABEL),
@@ -888,24 +909,11 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
         files_write: false,
       },
     });
-    const connectPromise = work.WorkStream.connect(
-      restrictedGrant,
-      {
-        onMedia: () => {},
-        onClipboardText: (text) => clipboardReplies.push(text),
-      },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 23, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-
-    const pc = FakePeerConnection.instances[0];
-    const control = attachHostControl(pc);
+    const { live, control } = await connectAuthenticatedWorkStream({
+      grant: restrictedGrant,
+      callbacks: { onClipboardText: (text) => clipboardReplies.push(text) },
+      visit: 23,
+    });
     control.deliver({ type: 'clipboard-text', text: 'must be ignored' });
     assert.deepEqual(clipboardReplies, []);
 
@@ -936,29 +944,17 @@ test('WorkStream wires work-audio track mute/enable, clipboard images, shared fo
     });
     assert.deepEqual(grant.sharedFolders, [{ id: 1, name: 'Projects', readOnly: false }]);
 
-    const connectPromise = work.WorkStream.connect(
+    const { live, pc, control } = await connectAuthenticatedWorkStream({
       grant,
-      {
-        onMedia: () => {},
+      callbacks: {
         onAudioStream: (_stream, track) => audioTracksSeen.push(track),
         onClipboardImage: (img) => clipboardImages.push(img),
         onSharedFoldersUpdated: (folders) => sharedFoldersUpdates.push(folders),
         onFolderListing: (listing) => folderListings.push(listing),
         onFileDownloaded: (file) => downloadedFiles.push(file),
       },
-      'wss://workstation.local/work/signal',
-    );
-
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 31, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-
-    const pc = FakePeerConnection.instances[0];
-    const control = attachHostControl(pc);
+      visit: 31,
+    });
 
     // B1: Only dedicated work-audio track is accepted; random audio track IDs are stopped & rejected.
     let wrongStopped = false;
@@ -1104,26 +1100,15 @@ test('WorkStream wires work-audio track mute/enable, clipboard images, shared fo
 
     // Tampered SHA-256 on file_download_end must be rejected visibly and never published.
     const badUpdates = [];
-    const badGrant = makeGrant();
-    const badConn = work.WorkStream.connect(
-      badGrant,
-      {
-        onMedia: () => {},
+    const { live: badLive, control: badControl } = await connectAuthenticatedWorkStream({
+      callbacks: {
         onFileDownloaded: () => {
           throw new Error('corrupt download must never publish');
         },
         onFileTransferUpdate: (u) => badUpdates.push(u),
       },
-      'wss://workstation.local/work/signal',
-    );
-    const badWs = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
-    badWs.open();
-    await new Promise((r) => setTimeout(r, 0));
-    badWs.receive({ type: 'work-authenticated', generation: 5, visit: 32, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    badWs.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const badLive = await badConn;
-    const badControl = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+      visit: 32,
+    });
     const badDlId = badLive.requestFileDownload(1, 'tampered.bin', 'tampered.bin');
     badControl.deliver({
       type: 'file_download_start',
@@ -1170,19 +1155,10 @@ test('WorkStream wires work-audio track mute/enable, clipboard images, shared fo
 
     // Reassemble incoming large clipboard text via work_fragment.
     const receivedBig = [];
-    const fragConn = work.WorkStream.connect(
-      makeGrant(),
-      { onMedia: () => {}, onClipboardText: (t) => receivedBig.push(t) },
-      'wss://workstation.local/work/signal',
-    );
-    const fragWs = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
-    fragWs.open();
-    await new Promise((r) => setTimeout(r, 0));
-    fragWs.receive({ type: 'work-authenticated', generation: 5, visit: 33, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    fragWs.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const fragLive = await fragConn;
-    const fragControl = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+    const { live: fragLive, ws: fragWs, control: fragControl } = await connectAuthenticatedWorkStream({
+      callbacks: { onClipboardText: (t) => receivedBig.push(t) },
+      visit: 33,
+    });
     const bigPayloadBytes = new TextEncoder().encode(JSON.stringify({ type: 'clipboard-text', text: bigText }));
     const chunkSize = 32 * 1024;
     const totalFrags = Math.ceil(bigPayloadBytes.byteLength / chunkSize);
@@ -1397,23 +1373,13 @@ test('Wave 19B-Fix B3: unsolicited, duplicate, out-of-bounds, and empty download
   await withMockWebRtc(async () => {
     const updates = [];
     const downloaded = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant(),
-      {
-        onMedia: () => {},
+    const { live, control } = await connectAuthenticatedWorkStream({
+      callbacks: {
         onFileTransferUpdate: (u) => updates.push(u),
         onFileDownloaded: (f) => downloaded.push(f),
       },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 41, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+      visit: 41,
+    });
 
     // 1) Unsolicited file_download_start is ignored completely.
     const bytes = new TextEncoder().encode('sneaky');
@@ -1515,26 +1481,16 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
     const clipSource = readFileSync(join(workDir, 'WorkClipboardPanel.svelte'), 'utf8');
     assert.equal(/fetch\s*\(\s*receivedImageUrl|fetch\s*\(\s*[`'"]data:/i.test(clipSource), false);
 
-    const connectPromise = work.WorkStream.connect(
+    const { live, pc, control } = await connectAuthenticatedWorkStream({
       grant,
-      {
-        onMedia: () => {},
+      callbacks: {
         onEnded: (e) => endedEvents.push(e),
         onTransportSuspended: (s) => suspendedEvents.push(s),
         onWorkError: (e) => workErrors.push(e),
       },
-      'wss://workstation.local/work/signal',
-      { now: () => fakeNow },
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 9, visit: 50, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const pc = FakePeerConnection.instances[0];
-    const control = attachHostControl(pc);
+      options: { now: () => fakeNow },
+      visit: 50,
+    });
     const input = pc.channels.find((c) => c.label === 'input');
 
     // H3: clipboard image denied when clipboard_image !== true.
@@ -1585,20 +1541,11 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
 
     // H9: Fragment >128B ID is rejected & 3-part message at 0s / 14s / 28s exceeds hard 15s createdAt TTL and is evicted!
     const receivedClipAfterFrag = [];
-    const fragCheckConn = work.WorkStream.connect(
-      makeGrant(),
-      { onMedia: () => {}, onClipboardText: (t) => receivedClipAfterFrag.push(t) },
-      'wss://workstation.local/work/signal',
-      { now: () => fakeNow },
-    );
-    const fragCheckWs = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
-    fragCheckWs.open();
-    await new Promise((r) => setTimeout(r, 0));
-    fragCheckWs.receive({ type: 'work-authenticated', generation: 5, visit: 55, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    fragCheckWs.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const fragCheckLive = await fragCheckConn;
-    const fragCheckControl = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+    const { live: fragCheckLive, control: fragCheckControl } = await connectAuthenticatedWorkStream({
+      callbacks: { onClipboardText: (t) => receivedClipAfterFrag.push(t) },
+      options: { now: () => fakeNow },
+      visit: 55,
+    });
 
     fragCheckControl.deliver({
       type: 'work_fragment',
@@ -1676,26 +1623,12 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
 
   // M6: Terminal lifecycle confirmation honesty (confirmed vs unconfirmed socket close).
   await withMockWebRtc(async () => {
-    const conn1 = work.WorkStream.connect(makeGrant(), { onMedia: () => {} }, 'wss://workstation.local/work/signal');
-    const ws1 = FakeWorkSocket.instances[0];
-    ws1.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws1.receive({ type: 'work-authenticated', generation: 5, visit: 61, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws1.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live1 = await conn1;
+    const { live: live1, ws: ws1 } = await connectAuthenticatedWorkStream({ visit: 61, attachControl: false });
     const endPromise = live1.endWorkstation(500);
     ws1.receive({ type: 'workstation-ended' });
     assert.equal((await endPromise).confirmed, true, 'explicit host ack resolves confirmed: true');
 
-    const conn2 = work.WorkStream.connect(makeGrant(), { onMedia: () => {} }, 'wss://workstation.local/work/signal');
-    const ws2 = FakeWorkSocket.instances[1];
-    ws2.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws2.receive({ type: 'work-authenticated', generation: 5, visit: 62, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws2.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live2 = await conn2;
+    const { live: live2, ws: ws2 } = await connectAuthenticatedWorkStream({ visit: 62, attachControl: false });
     const unackedPromise = live2.restartWorkstation(500);
     ws2.close('network drop');
     assert.equal((await unackedPromise).confirmed, false, 'socket close without ack must report confirmed: false');
@@ -1754,23 +1687,13 @@ test('Wave 19B-Fix2 B3: duplicate file_download_start during async SHA-256 verif
   await withMockWebRtc(async () => {
     const updates = [];
     const downloaded = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant(),
-      {
-        onMedia: () => {},
+    const { live, control } = await connectAuthenticatedWorkStream({
+      callbacks: {
         onFileTransferUpdate: (u) => updates.push(u),
         onFileDownloaded: (f) => downloaded.push(f),
       },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 71, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+      visit: 71,
+    });
 
     const bytes = new TextEncoder().encode('verify-slot-hold');
     const sha = createHash('sha256').update(bytes).digest('hex');
@@ -1813,22 +1736,10 @@ test('Wave 19B-Fix2 B3: duplicate file_download_start during async SHA-256 verif
 test('Wave 19B-Fix2 H1: late mismatched file_transfer_complete and generic updates after upload timeout keep upload failed', async () => {
   await withMockWebRtc(async () => {
     const updates = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant(),
-      {
-        onMedia: () => {},
-        onFileTransferUpdate: (u) => updates.push(u),
-      },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 72, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+    const { live, control } = await connectAuthenticatedWorkStream({
+      callbacks: { onFileTransferUpdate: (u) => updates.push(u) },
+      visit: 72,
+    });
 
     const payload = new TextEncoder().encode('timed-out upload payload');
     await assert.rejects(
@@ -1879,22 +1790,10 @@ test('Wave 19B-Fix2 H1: late mismatched file_transfer_complete and generic updat
 test('Wave 19B-Fix2 H2: uncorrelated RPC A timeout desyncs control pipe so late A reply can never complete RPC B', async () => {
   await withMockWebRtc(async () => {
     const controlReadyEvents = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant(),
-      {
-        onMedia: () => {},
-        onControlReady: (r) => controlReadyEvents.push(r),
-      },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 73, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+    const { live, control } = await connectAuthenticatedWorkStream({
+      callbacks: { onControlReady: (r) => controlReadyEvents.push(r) },
+      visit: 73,
+    });
 
     const reqA = live.sendClipboardText('request-A', { timeoutMs: 25 });
     const reqB = live.sendClipboardText('request-B');
@@ -2010,25 +1909,16 @@ test('Wave 19B-Fix2 H5 & H9 timer: input blocked before work-ready, input close 
     const endedEvents = [];
     const suspendedEvents = [];
     const controlReadyEvents = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant(),
-      {
-        onMedia: () => {},
+    const { live, pc } = await connectAuthenticatedWorkStream({
+      callbacks: {
         onEnded: (e) => endedEvents.push(e),
         onTransportSuspended: (s) => suspendedEvents.push(s),
         onControlReady: (r) => controlReadyEvents.push(r),
       },
-      'wss://workstation.local/work/signal',
-      { fragmentTtlMs: 30 },
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 74, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const pc = FakePeerConnection.instances[0];
+      options: { fragmentTtlMs: 30 },
+      visit: 74,
+      attachControl: false,
+    });
     const input = pc.channels.find((c) => c.label === 'input');
     const control = attachHostControl(pc, false);
 
@@ -2067,23 +1957,14 @@ test('Wave 19B-Fix2 H8: strict numeric generation rejects string "4", stale 3, a
   await withMockWebRtc(async () => {
     const grantUpdates = [];
     const clipboardTexts = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant({ generation: 5 }),
-      {
-        onMedia: () => {},
+    const { live, ws, control } = await connectAuthenticatedWorkStream({
+      grant: makeGrant({ generation: 5 }),
+      callbacks: {
         onGrantUpdated: (patch) => grantUpdates.push(patch),
         onClipboardText: (t) => clipboardTexts.push(t),
       },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 75, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+      visit: 75,
+    });
 
     // String generation "4", "5", stale numeric 3, and missing generation must all be rejected!
     ws.receive({ type: 'presentation-changed', generation: '4', presentation_id: 'desktop' });
@@ -2148,24 +2029,14 @@ test('Wave 19B-Fix2 M4, M5, M6: real host file_offer downloads end-to-end, unsol
     const offers = [];
     const downloaded = [];
     const listings = [];
-    const connectPromise = work.WorkStream.connect(
-      makeGrant(),
-      {
-        onMedia: () => {},
+    const { live, ws, control } = await connectAuthenticatedWorkStream({
+      callbacks: {
         onFileOffer: (o) => offers.push(o),
         onFileDownloaded: (f) => downloaded.push(f),
         onFolderListing: (l) => listings.push(l),
       },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 5, visit: 76, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', sdp: 'v=0\r\ns=host-offer\r\n' });
-    const live = await connectPromise;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+      visit: 76,
+    });
 
     // M4-A: Real host-format file_offer (`files/browser.rs:153`) -> acceptFileOffer -> file_download_start -> verified download!
     const offerPayload = new TextEncoder().encode('offered file data');
@@ -2339,19 +2210,13 @@ test('Wave 19B-Fix3 H2/H8/M4 sign-off: desync releases held keys, strict gen on 
         playback: true,
       },
     });
-    const connectNoClip = work.WorkStream.connect(
-      noClipGrant,
-      { onMedia: () => {}, onFileOffer: (o) => offersNoClip.push(o) },
-      'wss://workstation.local/work/signal',
-    );
-    const ws2 = FakeWorkSocket.instances[FakeWorkSocket.instances.length - 1];
-    ws2.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws2.receive({ type: 'work-authenticated', generation: 6, visit: 74, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws2.receive({ type: 'offer', generation: 6, sdp: 'v=0\r\ns=ok\r\n' });
-    const liveNoClip = await connectNoClip;
-    const ctrl2 = attachHostControl(FakePeerConnection.instances[FakePeerConnection.instances.length - 1]);
+    const { live: liveNoClip, control: ctrl2 } = await connectAuthenticatedWorkStream({
+      grant: noClipGrant,
+      callbacks: { onFileOffer: (o) => offersNoClip.push(o) },
+      visit: 74,
+      offerSdp: 'v=0\r\ns=ok\r\n',
+      includeOfferGeneration: true,
+    });
     ctrl2.deliver({
       type: 'file_offer',
       transfer_id: 'no-clip-offer',
@@ -2377,22 +2242,14 @@ test('viewer requestHandoff keeps video/audio live without suspend blackout whil
         playback: false,
       },
     });
-    const viewerConnect = work.WorkStream.connect(
-      viewerGrant,
-      {
-        onMedia: () => {},
-        onTransportSuspended: (s) => viewerSuspends.push(s),
-      },
-      'wss://workstation.local/work/signal',
-    );
-    const viewerWs = FakeWorkSocket.instances[0];
-    viewerWs.open();
-    await new Promise((r) => setTimeout(r, 0));
-    viewerWs.receive({ type: 'work-authenticated', generation: 11, visit: 90, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    viewerWs.receive({ type: 'offer', generation: 11, sdp: 'v=0\r\ns=viewer-offer\r\n' });
-    const viewerLive = await viewerConnect;
-    const viewerPc = FakePeerConnection.instances[0];
+    const { live: viewerLive, ws: viewerWs, pc: viewerPc } = await connectAuthenticatedWorkStream({
+      grant: viewerGrant,
+      callbacks: { onTransportSuspended: (s) => viewerSuspends.push(s) },
+      visit: 90,
+      offerSdp: 'v=0\r\ns=viewer-offer\r\n',
+      includeOfferGeneration: true,
+      attachControl: false,
+    });
     const videoTrack = { id: 'work-video', kind: 'video', enabled: true, stop() {} };
     viewerPc.ontrack({ track: videoTrack, streams: [] });
     assert.equal(videoTrack.enabled, true);
@@ -2429,22 +2286,14 @@ test('viewer requestHandoff keeps video/audio live without suspend blackout whil
       generation: 12,
       permissions: { control: true, handoff: true, playback: true },
     });
-    const ctrlConnect = work.WorkStream.connect(
-      ctrlGrant,
-      {
-        onMedia: () => {},
-        onTransportSuspended: (s) => ctrlSuspends.push(s),
-      },
-      'wss://workstation.local/work/signal',
-    );
-    const ctrlWs = FakeWorkSocket.instances[1];
-    ctrlWs.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ctrlWs.receive({ type: 'work-authenticated', generation: 12, visit: 91, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ctrlWs.receive({ type: 'offer', generation: 12, sdp: 'v=0\r\ns=ctrl-offer\r\n' });
-    const ctrlLive = await ctrlConnect;
-    const ctrlPc = FakePeerConnection.instances[1];
+    const { live: ctrlLive, ws: ctrlWs, pc: ctrlPc } = await connectAuthenticatedWorkStream({
+      grant: ctrlGrant,
+      callbacks: { onTransportSuspended: (s) => ctrlSuspends.push(s) },
+      visit: 91,
+      offerSdp: 'v=0\r\ns=ctrl-offer\r\n',
+      includeOfferGeneration: true,
+      attachControl: false,
+    });
     const ctrlVideoTrack = { id: 'work-video', kind: 'video', enabled: true, stop() {} };
     ctrlPc.ontrack({ track: ctrlVideoTrack, streams: [] });
     const ctrlHandoff = ctrlLive.requestHandoff(200);
@@ -2581,19 +2430,12 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
         clipboard_write: false,
       },
     });
-    const conn = work.WorkStream.connect(
-      grantNoClipWrite,
-      { onMedia: () => {} },
-      'wss://workstation.local/work/signal',
-    );
-    const ws = FakeWorkSocket.instances[0];
-    ws.open();
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'work-authenticated', generation: 13, visit: 95, audience: [] });
-    await new Promise((r) => setTimeout(r, 0));
-    ws.receive({ type: 'offer', generation: 13, sdp: 'v=0\r\ns=ok\r\n' });
-    const live = await conn;
-    const control = attachHostControl(FakePeerConnection.instances[0]);
+    const { live, control } = await connectAuthenticatedWorkStream({
+      grant: grantNoClipWrite,
+      visit: 95,
+      offerSdp: 'v=0\r\ns=ok\r\n',
+      includeOfferGeneration: true,
+    });
 
     const sampleBytes = new TextEncoder().encode('hello');
     await assert.rejects(

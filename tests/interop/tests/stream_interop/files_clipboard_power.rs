@@ -1,13 +1,12 @@
 //! Nightjar file transfer, shared folders, image clipboard, and Sleep PC interop tests.
-mod common;
 
+use crate::common::{LOADED, device, paired, stream};
 use anyhow::Result;
 use butterpollo_session::{
     native::{FILE_DOWNLOAD, FILE_UPLOAD},
     power_action::SleepStates,
 };
 use butterpollo_stream::stream::reconnect_harness::{Harness, until};
-use common::{LOADED, device, paired, stream};
 use nightjar_core::http::{
     Availability, EntryKind, Feature, FileError, FolderAccess, HostClient, PowerError, Reason,
     Refusal, TransferCancel, transfers::Problem,

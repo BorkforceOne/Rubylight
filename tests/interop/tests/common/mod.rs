@@ -34,9 +34,9 @@ const TEST_CLIENT_CERT_PEM: &str =
     include_str!("../../../../rust/core/crypto/testdata/test-client.pem");
 const TEST_CLIENT_KEY_PEM: &str =
     include_str!("../../../../rust/core/crypto/testdata/test-client.key");
-const TEST_OTHER_CERT_PEM: &str =
+pub const TEST_OTHER_CERT_PEM: &str =
     include_str!("../../../../rust/core/crypto/testdata/test-other.pem");
-const TEST_OTHER_KEY_PEM: &str =
+pub const TEST_OTHER_KEY_PEM: &str =
     include_str!("../../../../rust/core/crypto/testdata/test-other.key");
 
 pub fn client_identity() -> Arc<ClientIdentity> {
@@ -295,4 +295,54 @@ pub async fn stream_configured(
     .await;
     assert!(!session.stopping());
     Ok((launch, session, stream, recorder))
+}
+
+/// Test-only TLS client certificate verifier accepting any presented certificate.
+#[derive(Debug)]
+pub struct AnyClientCertificate(pub Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::server::danger::ClientCertVerifier for AnyClientCertificate {
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        &[]
+    }
+    fn verify_client_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::server::danger::ClientCertVerified, rustls::Error> {
+        Ok(rustls::server::danger::ClientCertVerified::assertion())
+    }
+    fn client_auth_mandatory(&self) -> bool {
+        false
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
 }

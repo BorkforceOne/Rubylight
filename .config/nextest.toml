@@ -45,7 +45,7 @@ not (
     | test(=fuzz::usbip::any_frames_leave_the_device_attachable)
     | test(=fuzz::usbip::well_formed_frames_keep_the_connection)
     | test(=driver::round_trip_jitter_keeps_the_reliable_window_open)
-    | test(=sequence_and_frame_wraparound)
+    | test(=video::sequence_and_frame_wraparound)
     | test(=packet::tests::cauchy::parity_is_byte_identical_to_the_scalar_reference_for_every_length)
 )
 '''
@@ -67,7 +67,7 @@ default-filter = '''
     | test(=fuzz::usbip::any_frames_leave_the_device_attachable)
     | test(=fuzz::usbip::well_formed_frames_keep_the_connection)
     | test(=driver::round_trip_jitter_keeps_the_reliable_window_open)
-    | test(=sequence_and_frame_wraparound)
+    | test(=video::sequence_and_frame_wraparound)
     | test(=packet::tests::cauchy::parity_is_byte_identical_to_the_scalar_reference_for_every_length)
 '''
 

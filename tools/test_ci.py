@@ -994,6 +994,57 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(ios_job['runs-on'], 'xcode-27')
         self.assertEqual(ios_job['env']['IPHONEOS_DEPLOYMENT_TARGET'], '16.0')
 
+    def test_ios_simulator_steps_use_shared_scripts_and_overlap_boot_with_build(self):
+        scripts_dir = ci.ROOT / 'client' / 'scripts'
+        boot_script = scripts_dir / 'ios-simulator-boot.sh'
+        verify_script = scripts_dir / 'ios-simulator-verify.sh'
+        bash = shutil.which('bash')
+        if os.name == 'nt':
+            git_bash = pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Git/bin/bash.exe'
+            bash = str(git_bash) if git_bash.is_file() else None
+        for script in (boot_script, verify_script):
+            self.assertTrue(script.is_file(), f'missing {script}')
+            if os.name != 'nt':
+                self.assertTrue(script.stat().st_mode & 0o111, f'{script} must be executable')
+            raw = script.read_bytes()
+            self.assertNotIn(b'\r', raw, f'{script} must use LF line endings')
+            text = raw.decode('utf-8')
+            self.assertTrue(text.startswith('#!/usr/bin/env bash\n'), script)
+            self.assertIn('\nset -euo pipefail\n', text, script)
+            self.assertNotIn('client/', text, f'{script} must stay mirror-independent')
+            if bash:
+                res = subprocess.run([bash, '-n', str(script)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(res.returncode, 0, f'{script}: {res.stderr}')
+
+        boot_text = boot_script.read_text(encoding='utf-8')
+        self.assertIn('echo "SIM_UDID=$udid" >> "$GITHUB_ENV"', boot_text)
+        self.assertIn('xcrun simctl boot "$udid" || true', boot_text)
+        verify_text = verify_script.read_text(encoding='utf-8')
+        self.assertIn('udid="$SIM_UDID"', verify_text)
+        self.assertIn('target/$SIM_TRIPLE/debug/Nightjar.app', verify_text)
+        self.assertIn('io.github.ramazankara.nightjar.ios', verify_text)
+        self.assertIn('$RUNNER_TEMP/ios-artifacts/ios-simulator-launch.png', verify_text)
+
+        for wf_path, workdir in (('.github/workflows/nightjar-ios.yml', 'client/protocol'),
+                                 ('client/.github/workflows/ios.yml', 'protocol')):
+            workflow = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
+            sim_job = workflow['jobs']['ios-simulator']
+            self.assertEqual(sim_job['defaults']['run']['working-directory'], workdir, wf_path)
+            steps = sim_job['steps']
+            boot_idx, boot_step = next((i, s) for i, s in enumerate(steps)
+                                       if s.get('name') == 'Select and start booting iOS Simulator')
+            build_idx = next(i for i, s in enumerate(steps)
+                             if s.get('name') == 'Build and verify simulator .app')
+            verify_idx, verify_step = next((i, s) for i, s in enumerate(steps)
+                                           if s.get('name') == 'Smoke-test Nightjar.app on a booted iOS Simulator')
+            self.assertLess(boot_idx, build_idx, wf_path)
+            self.assertLess(build_idx, verify_idx, wf_path)
+            self.assertEqual(boot_step['run'].strip(), 'bash ../scripts/ios-simulator-boot.sh', wf_path)
+            self.assertEqual(verify_step['run'].strip(), 'bash ../scripts/ios-simulator-verify.sh', wf_path)
+            resolved = ((ci.ROOT / wf_path).parents[2] if wf_path.startswith('client/') else ci.ROOT) / workdir
+            self.assertEqual((resolved / '../scripts/ios-simulator-boot.sh').resolve(), boot_script.resolve(), wf_path)
+            self.assertEqual((resolved / '../scripts/ios-simulator-verify.sh').resolve(), verify_script.resolve(), wf_path)
+
     def test_release_workflow_builds_verifies_and_publishes_ios_ipa(self):
         release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
         release = yaml.safe_load(release_text)

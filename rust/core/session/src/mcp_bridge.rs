@@ -4400,6 +4400,134 @@ mod tests {
         }
     }
 
+    fn agent_control_op(action: AgentControlAction, reason: Option<&str>) -> McpOp {
+        McpOp::AgentControl {
+            action,
+            reason: reason.map(str::to_owned),
+            limit: None,
+        }
+    }
+
+    fn agent_control_req(
+        id: u64,
+        action: AgentControlAction,
+        reason: Option<&str>,
+    ) -> McpIpcRequest {
+        req(
+            id,
+            McpProfile::ComputerUse,
+            agent_control_op(action, reason),
+        )
+    }
+
+    fn request_control_req(id: u64, reason: Option<&str>) -> McpIpcRequest {
+        agent_control_req(id, AgentControlAction::RequestControl, reason)
+    }
+
+    fn select_spectator_req(id: u64) -> McpIpcRequest {
+        agent_control_req(id, AgentControlAction::SelectSpectatorDisplay, None)
+    }
+
+    fn mouse_button_op(kind: MouseActionKind, x: f64, y: f64, button: MouseButton) -> McpOp {
+        McpOp::MouseAction(MouseActionReq {
+            kind,
+            x: Some(x),
+            y: Some(y),
+            to_x: None,
+            to_y: None,
+            button: Some(button),
+            scroll_x: 0,
+            scroll_y: 0,
+        })
+    }
+
+    fn mouse_button_req(
+        id: u64,
+        kind: MouseActionKind,
+        x: f64,
+        y: f64,
+        button: MouseButton,
+    ) -> McpIpcRequest {
+        req(
+            id,
+            McpProfile::ComputerUse,
+            mouse_button_op(kind, x, y, button),
+        )
+    }
+
+    fn mouse_move_req(id: u64, x: f64, y: f64) -> McpIpcRequest {
+        req(
+            id,
+            McpProfile::ComputerUse,
+            McpOp::MouseAction(MouseActionReq {
+                kind: MouseActionKind::Move,
+                x: Some(x),
+                y: Some(y),
+                to_x: None,
+                to_y: None,
+                button: None,
+                scroll_x: 0,
+                scroll_y: 0,
+            }),
+        )
+    }
+
+    fn mouse_scroll_req(id: u64, scroll_x: i32, scroll_y: i32) -> McpIpcRequest {
+        req(
+            id,
+            McpProfile::ComputerUse,
+            McpOp::MouseAction(MouseActionReq {
+                kind: MouseActionKind::Scroll,
+                x: None,
+                y: None,
+                to_x: None,
+                to_y: None,
+                button: None,
+                scroll_x,
+                scroll_y,
+            }),
+        )
+    }
+
+    fn raw_capture_op() -> McpOp {
+        McpOp::ScreenCapture {
+            crop: None,
+            max_width: None,
+            max_height: None,
+            format: None,
+            quality: None,
+            raw_rgba: true,
+        }
+    }
+
+    fn raw_capture_req(id: u64) -> McpIpcRequest {
+        req(id, McpProfile::ComputerUse, raw_capture_op())
+    }
+
+    fn type_req(id: u64, text: &str) -> McpIpcRequest {
+        req(
+            id,
+            McpProfile::ComputerUse,
+            McpOp::KeyboardType {
+                text: text.to_owned(),
+            },
+        )
+    }
+
+    fn hotkey_req(id: u64, keys: &[&str]) -> McpIpcRequest {
+        req(
+            id,
+            McpProfile::ComputerUse,
+            McpOp::KeyboardHotkey {
+                keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+            },
+        )
+    }
+
+    fn status_req(id: u64) -> McpIpcRequest {
+        req(id, McpProfile::ComputerUse, McpOp::SessionStatus)
+    }
+
     fn enabled_cfg(require_approval: bool, max_per_sec: u32) -> AgentGuardConfig {
         AgentGuardConfig {
             enabled: true,
@@ -4425,31 +4553,11 @@ mod tests {
         let backend = FakeBackend::new();
         let dispatcher = HostMcpDispatcher::disabled(backend);
 
-        let r1 = dispatcher.handle_request(
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("test".to_owned()),
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let r1 = dispatcher.handle_request(request_control_req(1, Some("test")), 10);
         assert!(!r1.ok);
         assert_eq!(r1.error.unwrap().code, McpErrorCode::Disabled);
 
-        let r2 = dispatcher.handle_request(
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardType {
-                    text: "hi".to_owned(),
-                },
-            ),
-            11,
-        );
+        let r2 = dispatcher.handle_request(type_req(2, "hi"), 11);
         assert!(!r2.ok);
         assert_eq!(r2.error.unwrap().code, McpErrorCode::Disabled);
 
@@ -4464,18 +4572,7 @@ mod tests {
         let backend = FakeBackend::new();
         let dispatcher = HostMcpDispatcher::new(enabled_cfg(true, 10), backend.clone(), false);
 
-        let req_ctrl = dispatcher.handle_request(
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("assist".to_owned()),
-                    limit: None,
-                },
-            ),
-            100,
-        );
+        let req_ctrl = dispatcher.handle_request(request_control_req(1, Some("assist")), 100);
         assert!(req_ctrl.ok);
         assert!(matches!(
             req_ctrl.result,
@@ -4485,34 +4582,12 @@ mod tests {
             })
         ));
 
-        let blocked = dispatcher.handle_request(
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardType {
-                    text: "early".to_owned(),
-                },
-            ),
-            101,
-        );
+        let blocked = dispatcher.handle_request(type_req(2, "early"), 101);
         assert_eq!(blocked.error.unwrap().code, McpErrorCode::AwaitingApproval);
 
         assert_eq!(dispatcher.approve_session(110).unwrap(), AgentState::Active);
         let down = dispatcher.handle_request(
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::MouseAction(MouseActionReq {
-                    kind: MouseActionKind::Down,
-                    x: Some(100.0),
-                    y: Some(200.0),
-                    to_x: None,
-                    to_y: None,
-                    button: Some(MouseButton::Left),
-                    scroll_x: 0,
-                    scroll_y: 0,
-                }),
-            ),
+            mouse_button_req(3, MouseActionKind::Down, 100.0, 200.0, MouseButton::Left),
             120,
         );
         assert!(down.ok);
@@ -4525,16 +4600,7 @@ mod tests {
         assert_eq!(backend.state().released.len(), 1);
         assert_eq!(dispatcher.hud_snapshot(150).state, AgentState::HumanPaused);
 
-        let preempted = dispatcher.handle_request(
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardType {
-                    text: "nope".to_owned(),
-                },
-            ),
-            200,
-        );
+        let preempted = dispatcher.handle_request(type_req(4, "nope"), 200);
         assert_eq!(preempted.error.unwrap().code, McpErrorCode::Preempted);
         assert!(backend.state().injected_text.is_empty());
 
@@ -4549,37 +4615,13 @@ mod tests {
 
         assert!(
             dispatcher
-                .handle_request(
-                    req(
-                        1,
-                        McpProfile::ComputerUse,
-                        McpOp::AgentControl {
-                            action: AgentControlAction::RequestControl,
-                            reason: None,
-                            limit: None,
-                        },
-                    ),
-                    0,
-                )
+                .handle_request(request_control_req(1, None), 0)
                 .ok
         );
         assert!(
             dispatcher
                 .handle_request(
-                    req(
-                        2,
-                        McpProfile::ComputerUse,
-                        McpOp::MouseAction(MouseActionReq {
-                            kind: MouseActionKind::Down,
-                            x: Some(10.0),
-                            y: Some(20.0),
-                            to_x: None,
-                            to_y: None,
-                            button: Some(MouseButton::Right),
-                            scroll_x: 0,
-                            scroll_y: 0,
-                        }),
-                    ),
+                    mouse_button_req(2, MouseActionKind::Down, 10.0, 20.0, MouseButton::Right),
                     10,
                 )
                 .ok
@@ -4591,16 +4633,7 @@ mod tests {
         assert_eq!(backend.state().released.len(), 1);
         assert_eq!(dispatcher.hud_snapshot(20).state, AgentState::Killed);
 
-        let after_kill = dispatcher.handle_request(
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardType {
-                    text: "blocked".to_owned(),
-                },
-            ),
-            25,
-        );
+        let after_kill = dispatcher.handle_request(type_req(3, "blocked"), 25);
         assert_eq!(after_kill.error.unwrap().code, McpErrorCode::KillSwitch);
 
         dispatcher.reset_kill_switch();
@@ -4614,18 +4647,7 @@ mod tests {
 
         assert!(
             dispatcher
-                .handle_request(
-                    req(
-                        1,
-                        McpProfile::ComputerUse,
-                        McpOp::AgentControl {
-                            action: AgentControlAction::RequestControl,
-                            reason: None,
-                            limit: None,
-                        },
-                    ),
-                    100,
-                )
+                .handle_request(request_control_req(1, None), 100)
                 .ok
         );
 
@@ -4647,35 +4669,13 @@ mod tests {
         assert!(
             dispatcher
                 .handle_request(
-                    req(
-                        3,
-                        McpProfile::ComputerUse,
-                        McpOp::MouseAction(MouseActionReq {
-                            kind: MouseActionKind::Down,
-                            x: Some(50.0),
-                            y: Some(50.0),
-                            to_x: None,
-                            to_y: None,
-                            button: Some(MouseButton::Middle),
-                            scroll_x: 0,
-                            scroll_y: 0,
-                        }),
-                    ),
+                    mouse_button_req(3, MouseActionKind::Down, 50.0, 50.0, MouseButton::Middle),
                     120,
                 )
                 .ok
         );
         // Third action inside 1s window hits rate limit (max 2/s).
-        let limited = dispatcher.handle_request(
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardType {
-                    text: "x".to_owned(),
-                },
-            ),
-            130,
-        );
+        let limited = dispatcher.handle_request(type_req(4, "x"), 130);
         assert_eq!(limited.error.unwrap().code, McpErrorCode::RateLimited);
 
         // Audit tail must never contain plaintext clipboard secret.
@@ -4735,18 +4735,7 @@ mod tests {
         let dispatcher = HostMcpDispatcher::new(enabled_cfg(false, 10), backend, false);
         assert!(
             dispatcher
-                .handle_request(
-                    req(
-                        1,
-                        McpProfile::ComputerUse,
-                        McpOp::AgentControl {
-                            action: AgentControlAction::RequestControl,
-                            reason: None,
-                            limit: None,
-                        },
-                    ),
-                    0,
-                )
+                .handle_request(request_control_req(1, None), 0)
                 .ok
         );
 
@@ -4857,36 +4846,12 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
 
-            let r1 = send_recv(
-                &mut client,
-                &req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("unix e2e".to_owned()),
-                        limit: None,
-                    },
-                ),
-            );
+            let r1 = send_recv(&mut client, &request_control_req(1, Some("unix e2e")));
             assert!(r1.ok);
 
             let r2 = send_recv(
                 &mut client,
-                &req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::MouseAction(MouseActionReq {
-                        kind: MouseActionKind::Down,
-                        x: Some(25.0),
-                        y: Some(25.0),
-                        to_x: None,
-                        to_y: None,
-                        button: Some(MouseButton::Left),
-                        scroll_x: 0,
-                        scroll_y: 0,
-                    }),
-                ),
+                &mouse_button_req(2, MouseActionKind::Down, 25.0, 25.0, MouseButton::Left),
             );
             assert!(r2.ok);
             assert_eq!(
@@ -4979,18 +4944,7 @@ mod tests {
 
         // Disabled config rejects selection before touching backend.
         let disabled = HostMcpDispatcher::disabled(backend.clone());
-        let resp = disabled.handle_request(
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            0,
-        );
+        let resp = disabled.handle_request(select_spectator_req(1), 0);
         assert_eq!(resp.error.unwrap().code, McpErrorCode::Disabled);
         assert!(backend.state().spectator_acquired.is_empty());
 
@@ -4998,51 +4952,18 @@ mod tests {
         let mut no_spec = enabled_cfg(false, 10);
         no_spec.prefer_spectator_virtual_display = false;
         let disp_no_spec = HostMcpDispatcher::new(no_spec, backend.clone(), false);
-        let resp = disp_no_spec.handle_request(
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let resp = disp_no_spec.handle_request(select_spectator_req(2), 10);
         assert_eq!(resp.error.unwrap().code, McpErrorCode::Disabled);
 
         // Backend without virtual display driver returns Unsupported (never fakes isolation).
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 10), backend.clone(), false);
-        let resp = disp.handle_request(
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            20,
-        );
+        let resp = disp.handle_request(select_spectator_req(3), 20);
         assert_eq!(resp.error.unwrap().code, McpErrorCode::Unsupported);
         assert!(disp.active_spectator_display_id().is_none());
 
         // When driver is available, lease is acquired, reflected in session_status, and released on kill/release/disconnect.
         backend.state().spectator_supported = true;
-        let acquired = disp.handle_request(
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            30,
-        );
+        let acquired = disp.handle_request(select_spectator_req(4), 30);
         assert!(acquired.ok);
         let Some(McpResult::AgentControl {
             spectator_display_id: Some(id),
@@ -5057,7 +4978,7 @@ mod tests {
             Some("mcp-spec-1")
         );
 
-        let status = disp.handle_request(req(5, McpProfile::ComputerUse, McpOp::SessionStatus), 31);
+        let status = disp.handle_request(status_req(5), 31);
         match status.result.unwrap() {
             McpResult::SessionStatus(s) => {
                 assert!(s.geometry.spectator_isolated);
@@ -5072,18 +4993,7 @@ mod tests {
 
         // Re-acquire after kill switch reset, then verify disconnect releases it.
         disp.reset_kill_switch();
-        let acquired2 = disp.handle_request(
-            req(
-                6,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            50,
-        );
+        let acquired2 = disp.handle_request(select_spectator_req(6), 50);
         assert!(acquired2.ok);
         assert_eq!(
             disp.active_spectator_display_id().as_deref(),
@@ -5111,8 +5021,7 @@ mod tests {
             endpoint: "/tmp/test.sock".to_owned(),
         });
         let disp = HostMcpDispatcher::new(enabled_cfg(true, 12), backend, false);
-        let line =
-            serde_json::to_string(&req(7, McpProfile::ComputerUse, McpOp::SessionStatus)).unwrap();
+        let line = serde_json::to_string(&status_req(7)).unwrap();
         let raw_out = disp.handle_json_line(&line, 100);
         let val: serde_json::Value = serde_json::from_str(&raw_out).unwrap();
         assert_eq!(val["ok"], serde_json::json!(true));
@@ -5132,32 +5041,13 @@ mod tests {
         let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), backend.clone(), false);
 
         // Request control -> AwaitingApproval.
-        let req_ctrl = disp.handle_request(
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("assist".to_owned()),
-                    limit: None,
-                },
-            ),
-            100,
-        );
+        let req_ctrl = disp.handle_request(request_control_req(1, Some("assist")), 100);
         assert!(req_ctrl.ok);
         assert_eq!(disp.hud_snapshot(100).state, AgentState::AwaitingApproval);
 
         // IPC ApproveSession MUST be refused and leave state untouched.
         let ipc_approve = disp.handle_request(
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::ApproveSession,
-                    reason: None,
-                    limit: None,
-                },
-            ),
+            agent_control_req(2, AgentControlAction::ApproveSession, None),
             105,
         );
         assert!(!ipc_approve.ok);
@@ -5167,16 +5057,9 @@ mod tests {
         assert_eq!(disp.hud_snapshot(105).state, AgentState::AwaitingApproval);
 
         // IPC DenySession MUST also be refused over raw JSON line dispatch.
-        let deny_line = serde_json::to_string(&req(
-            3,
-            McpProfile::ComputerUse,
-            McpOp::AgentControl {
-                action: AgentControlAction::DenySession,
-                reason: None,
-                limit: None,
-            },
-        ))
-        .unwrap();
+        let deny_line =
+            serde_json::to_string(&agent_control_req(3, AgentControlAction::DenySession, None))
+                .unwrap();
         let deny_val: serde_json::Value =
             serde_json::from_str(&disp.handle_json_line(&deny_line, 106)).unwrap();
         assert_eq!(deny_val["ok"], serde_json::json!(false));
@@ -5190,20 +5073,7 @@ mod tests {
         // Acquire a spectator lease and hold a button, then verify trusted local denial releases both.
         assert!(
             disp.handle_request(
-                req(
-                    4,
-                    McpProfile::ComputerUse,
-                    McpOp::MouseAction(MouseActionReq {
-                        kind: MouseActionKind::Down,
-                        x: Some(25.0),
-                        y: Some(25.0),
-                        to_x: None,
-                        to_y: None,
-                        button: Some(MouseButton::Left),
-                        scroll_x: 0,
-                        scroll_y: 0,
-                    }),
-                ),
+                mouse_button_req(4, MouseActionKind::Down, 25.0, 25.0, MouseButton::Left),
                 115,
             )
             .ok
@@ -5216,15 +5086,7 @@ mod tests {
         let _ = disp.trigger_panic_kill_switch(130);
         assert_eq!(disp.hud_snapshot(130).state, AgentState::Killed);
         let ipc_reset = disp.handle_request(
-            req(
-                5,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::ResetKillSwitch,
-                    reason: None,
-                    limit: None,
-                },
-            ),
+            agent_control_req(5, AgentControlAction::ResetKillSwitch, None),
             135,
         );
         assert!(!ipc_reset.ok);
@@ -5250,29 +5112,14 @@ mod tests {
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 10), backend.clone(), false);
 
         // Acquire verified spectator lease.
-        let acquired = disp.handle_request(
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let acquired = disp.handle_request(select_spectator_req(1), 10);
         assert!(acquired.ok);
         assert_eq!(
             disp.active_spectator_display_id().as_deref(),
             Some("mcp-spec-1")
         );
 
-        let check_status = |id, ts| match disp
-            .handle_request(req(id, McpProfile::ComputerUse, McpOp::SessionStatus), ts)
-            .result
-            .unwrap()
-        {
+        let check_status = |id, ts| match disp.handle_request(status_req(id), ts).result.unwrap() {
             McpResult::SessionStatus(s) => s.geometry,
             other => panic!("unexpected result: {other:?}"),
         };
@@ -5322,68 +5169,24 @@ mod tests {
 
         // Connection 1 acquires control lease + spectator display + holds a mouse button.
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("primary".to_owned()),
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("primary")), 10)
+                .ok
+        );
+        assert!(
+            disp.handle_request_for_conn(Some(1), select_spectator_req(2), 11)
+                .ok
         );
         assert!(
             disp.handle_request_for_conn(
                 Some(1),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                11,
-            )
-            .ok
-        );
-        assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    3,
-                    McpProfile::ComputerUse,
-                    McpOp::MouseAction(MouseActionReq {
-                        kind: MouseActionKind::Down,
-                        x: Some(10.0),
-                        y: Some(10.0),
-                        to_x: None,
-                        to_y: None,
-                        button: Some(MouseButton::Left),
-                        scroll_x: 0,
-                        scroll_y: 0,
-                    }),
-                ),
+                mouse_button_req(3, MouseActionKind::Down, 10.0, 10.0, MouseButton::Left),
                 12,
             )
             .ok
         );
 
         // Connection 2 (--doctor probe) queries status and disconnects: MUST NOT revoke conn 1.
-        assert!(
-            disp.handle_request_for_conn(
-                Some(2),
-                req(4, McpProfile::ComputerUse, McpOp::SessionStatus),
-                15,
-            )
-            .ok
-        );
+        assert!(disp.handle_request_for_conn(Some(2), status_req(4), 15).ok);
         let probe_released = disp.on_connection_disconnect(2, 16);
         assert!(probe_released.is_empty());
         assert_eq!(disp.hud_snapshot(16).state, AgentState::Active);
@@ -5410,21 +5213,7 @@ mod tests {
             ..enabled_cfg(false, 10)
         };
         let disp = HostMcpDispatcher::new(cfg, backend.clone(), false);
-        assert!(
-            disp.handle_request(
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
-        );
+        assert!(disp.handle_request(request_control_req(1, None), 10).ok);
 
         for blocked in [
             vec!["Ctrl".to_owned(), "Alt".to_owned(), "Esc".to_owned()],
@@ -5445,16 +5234,7 @@ mod tests {
         assert!(backend.state().injected_hotkeys.is_empty());
 
         // Ordinary hotkey still succeeds.
-        let allowed = disp.handle_request(
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardHotkey {
-                    keys: vec!["Ctrl".to_owned(), "C".to_owned()],
-                },
-            ),
-            12,
-        );
+        let allowed = disp.handle_request(hotkey_req(3, &["Ctrl", "C"]), 12);
         assert!(allowed.ok);
         assert_eq!(backend.state().injected_hotkeys.len(), 1);
     }
@@ -5475,36 +5255,12 @@ mod tests {
 
         // Conn 1 acquires control lease, spectator display `\\.\DISPLAY9` (token 1), and holds a button.
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("conn1".to_owned()),
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("conn1")), 10)
+                .ok
         );
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                11,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), select_spectator_req(2), 11)
+                .ok
         );
         assert_eq!(
             disp.active_spectator_display_id().as_deref(),
@@ -5514,20 +5270,7 @@ mod tests {
         assert!(
             disp.handle_request_for_conn(
                 Some(1),
-                req(
-                    3,
-                    McpProfile::ComputerUse,
-                    McpOp::MouseAction(MouseActionReq {
-                        kind: MouseActionKind::Down,
-                        x: Some(10.0),
-                        y: Some(10.0),
-                        to_x: None,
-                        to_y: None,
-                        button: Some(MouseButton::Left),
-                        scroll_x: 0,
-                        scroll_y: 0,
-                    }),
-                ),
+                mouse_button_req(3, MouseActionKind::Down, 10.0, 10.0, MouseButton::Left),
                 12,
             )
             .ok
@@ -5538,19 +5281,8 @@ mod tests {
         // executes backend.release_spectator_display_lease(..., token = 1).
         let disp_for_hook = Arc::clone(&disp);
         backend.state().on_release_held = Some(Box::new(move || {
-            let acquired = disp_for_hook.handle_request_for_conn(
-                Some(2),
-                req(
-                    4,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                20,
-            );
+            let acquired =
+                disp_for_hook.handle_request_for_conn(Some(2), select_spectator_req(4), 20);
             assert!(
                 acquired.ok,
                 "conn 2 should acquire a fresh spectator display after conn 1 detached"
@@ -5578,39 +5310,12 @@ mod tests {
 
         // Conn 2 activates control and captures successfully on its intact lease.
         assert!(
-            disp.handle_request_for_conn(
-                Some(2),
-                req(
-                    5,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("conn2".to_owned()),
-                        limit: None,
-                    },
-                ),
-                21,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(2), request_control_req(5, Some("conn2")), 21)
+                .ok
         );
         assert!(
-            disp.handle_request_for_conn(
-                Some(2),
-                req(
-                    6,
-                    McpProfile::ComputerUse,
-                    McpOp::ScreenCapture {
-                        crop: None,
-                        max_width: None,
-                        max_height: None,
-                        format: None,
-                        quality: None,
-                        raw_rgba: true,
-                    },
-                ),
-                22,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(2), raw_capture_req(6), 22)
+                .ok
         );
 
         // Conn 1 disconnecting again is a no-op; conn 2 disconnecting releases token 2 cleanly.
@@ -5638,57 +5343,17 @@ mod tests {
 
         // Conn 1 acquires control and spectator leases.
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("owner".to_owned()),
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("owner")), 10)
+                .ok
         );
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                11,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), select_spectator_req(2), 11)
+                .ok
         );
 
         let non_owner_ops = vec![
-            McpOp::ScreenCapture {
-                crop: None,
-                max_width: None,
-                max_height: None,
-                format: None,
-                quality: None,
-                raw_rgba: true,
-            },
-            McpOp::MouseAction(MouseActionReq {
-                kind: MouseActionKind::Click,
-                x: Some(10.0),
-                y: Some(10.0),
-                to_x: None,
-                to_y: None,
-                button: Some(MouseButton::Left),
-                scroll_x: 0,
-                scroll_y: 0,
-            }),
+            raw_capture_op(),
+            mouse_button_op(MouseActionKind::Click, 10.0, 10.0, MouseButton::Left),
             McpOp::KeyboardType {
                 text: "hijack".to_owned(),
             },
@@ -5699,21 +5364,9 @@ mod tests {
             McpOp::ClipboardSet {
                 text: "hijack".to_owned(),
             },
-            McpOp::AgentControl {
-                action: AgentControlAction::ReleaseControl,
-                reason: None,
-                limit: None,
-            },
-            McpOp::AgentControl {
-                action: AgentControlAction::PauseForHuman,
-                reason: None,
-                limit: None,
-            },
-            McpOp::AgentControl {
-                action: AgentControlAction::SelectSpectatorDisplay,
-                reason: None,
-                limit: None,
-            },
+            agent_control_op(AgentControlAction::ReleaseControl, None),
+            agent_control_op(AgentControlAction::PauseForHuman, None),
+            agent_control_op(AgentControlAction::SelectSpectatorDisplay, None),
         ];
 
         for (idx, op) in non_owner_ops.into_iter().enumerate() {
@@ -5744,31 +5397,13 @@ mod tests {
 
         // Owner conn 1 can still execute actions and cleanly release control.
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    50,
-                    McpProfile::ComputerUse,
-                    McpOp::KeyboardType {
-                        text: "ok".to_owned(),
-                    },
-                ),
-                50,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), type_req(50, "ok"), 50)
+                .ok
         );
         assert!(
             disp.handle_request_for_conn(
                 Some(1),
-                req(
-                    51,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::ReleaseControl,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
+                agent_control_req(51, AgentControlAction::ReleaseControl, None),
                 51,
             )
             .ok
@@ -5792,54 +5427,18 @@ mod tests {
 
         // RequestControl -> AwaitingApproval -> SelectSpectatorDisplay must fail with Busy.
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("pending".to_owned()),
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("pending")), 10)
+                .ok
         );
         assert_eq!(disp.hud_snapshot(10).state, AgentState::AwaitingApproval);
-        let awaiting_resp = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            11,
-        );
+        let awaiting_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(2), 11);
         assert!(!awaiting_resp.ok);
         assert_eq!(awaiting_resp.error.unwrap().code, McpErrorCode::Busy);
         assert!(backend.state().spectator_acquired.is_empty());
 
         // Trigger panic kill switch -> SelectSpectatorDisplay must fail with KillSwitch.
         let _ = disp.trigger_panic_kill_switch(15);
-        let killed_resp = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            16,
-        );
+        let killed_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(3), 16);
         assert!(!killed_resp.ok);
         assert_eq!(killed_resp.error.unwrap().code, McpErrorCode::KillSwitch);
         assert!(backend.state().spectator_acquired.is_empty());
@@ -5850,19 +5449,7 @@ mod tests {
         backend.state().on_request_spectator = Some(Box::new(move || {
             let _ = disp_kill.trigger_panic_kill_switch(25);
         }));
-        let mid_kill_resp = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            20,
-        );
+        let mid_kill_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(4), 20);
         assert!(!mid_kill_resp.ok);
         assert_eq!(mid_kill_resp.error.unwrap().code, McpErrorCode::KillSwitch);
         assert_eq!(disp.active_spectator_display_id(), None);
@@ -5875,19 +5462,7 @@ mod tests {
         backend.state().on_request_spectator = Some(Box::new(move || {
             let _ = disp_disc.on_connection_disconnect(1, 35);
         }));
-        let mid_disc_resp = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                5,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            30,
-        );
+        let mid_disc_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(5), 30);
         assert!(!mid_disc_resp.ok);
         assert_eq!(mid_disc_resp.error.unwrap().code, McpErrorCode::Busy);
         assert_eq!(disp.active_spectator_display_id(), None);
@@ -5908,19 +5483,7 @@ mod tests {
         backend.state().spectator_supported = true;
         let disp = Arc::new(HostMcpDispatcher::new(cfg, backend, false));
 
-        let req_ctrl = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let req_ctrl = disp.handle_request_for_conn(Some(1), request_control_req(1, None), 10);
         assert!(req_ctrl.ok);
 
         // Press Left, trigger human preemption (bumping preempt_epoch), then verify
@@ -5960,19 +5523,7 @@ mod tests {
 
         let disp1 = Arc::clone(&disp);
         let t1 = std::thread::spawn(move || {
-            disp1.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                10,
-            )
+            disp1.handle_request_for_conn(Some(1), select_spectator_req(1), 10)
         });
         entered_rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -5982,19 +5533,7 @@ mod tests {
         let _ = disp.on_connection_disconnect(1, 15);
 
         // Conn 2 must receive Busy until conn 1's in-flight backend call returns.
-        let concurrent = disp.handle_request_for_conn(
-            Some(2),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            20,
-        );
+        let concurrent = disp.handle_request_for_conn(Some(2), select_spectator_req(2), 20);
         assert!(!concurrent.ok);
         assert_eq!(concurrent.error.unwrap().code, McpErrorCode::Busy);
 
@@ -6007,19 +5546,7 @@ mod tests {
         assert_eq!(backend.state().spectator_released, vec!["mcp-spec-1"]);
 
         // Now conn 2 succeeds cleanly.
-        let resp2 = disp.handle_request_for_conn(
-            Some(2),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            30,
-        );
+        let resp2 = disp.handle_request_for_conn(Some(2), select_spectator_req(3), 30);
         assert!(resp2.ok);
         assert_eq!(
             disp.active_spectator_display_id().as_deref(),
@@ -6457,8 +5984,7 @@ mod tests {
 
         // Non-dev dispatcher MUST NOT expose dev_faults in session_status JSON.
         let prod = HostMcpDispatcher::new(enabled_cfg(false, 10), backend.clone(), false);
-        let status_line =
-            serde_json::to_string(&req(1, McpProfile::ComputerUse, McpOp::SessionStatus)).unwrap();
+        let status_line = serde_json::to_string(&status_req(1)).unwrap();
         let prod_json: serde_json::Value =
             serde_json::from_str(&prod.handle_json_line(&status_line, 10)).unwrap();
         assert!(prod_json["result"].get("dev_faults").is_none());
@@ -6507,19 +6033,7 @@ mod tests {
         let disp = Arc::new(HostMcpDispatcher::new(cfg, backend.clone(), false));
 
         // Conn 1 acquires a spectator display while Idle (without holding control yet).
-        let spec_resp = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let spec_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(1), 10);
         assert!(spec_resp.ok);
         assert_eq!(
             disp.active_spectator_display_id().as_deref(),
@@ -6528,48 +6042,18 @@ mod tests {
 
         // Conn 2 MUST NOT acquire control while Conn 1 owns the spectator display lease,
         // preventing split-brain control and ReleaseControl deadlock.
-        let hijack = disp.handle_request_for_conn(
-            Some(2),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("hijack".to_owned()),
-                    limit: None,
-                },
-            ),
-            15,
-        );
+        let hijack =
+            disp.handle_request_for_conn(Some(2), request_control_req(2, Some("hijack")), 15);
         assert!(!hijack.ok);
         assert_eq!(hijack.error.unwrap().code, McpErrorCode::Busy);
 
         // Conn 1 can still acquire and release control cleanly.
-        let own_req = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("legit".to_owned()),
-                    limit: None,
-                },
-            ),
-            20,
-        );
+        let own_req =
+            disp.handle_request_for_conn(Some(1), request_control_req(3, Some("legit")), 20);
         assert!(own_req.ok);
         let own_rel = disp.handle_request_for_conn(
             Some(1),
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::ReleaseControl,
-                    reason: None,
-                    limit: None,
-                },
-            ),
+            agent_control_req(4, AgentControlAction::ReleaseControl, None),
             25,
         );
         assert!(own_rel.ok);
@@ -6585,19 +6069,7 @@ mod tests {
 
         let disp1 = Arc::clone(&disp);
         let t1 = std::thread::spawn(move || {
-            disp1.handle_request_for_conn(
-                Some(1),
-                req(
-                    5,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                30,
-            )
+            disp1.handle_request_for_conn(Some(1), select_spectator_req(5), 30)
         });
         entered_rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -6605,15 +6077,7 @@ mod tests {
 
         let hijack_pending = disp.handle_request_for_conn(
             Some(2),
-            req(
-                6,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("hijack-pending".to_owned()),
-                    limit: None,
-                },
-            ),
+            request_control_req(6, Some("hijack-pending")),
             35,
         );
         assert!(!hijack_pending.ok);
@@ -6630,20 +6094,8 @@ mod tests {
         let disp = Arc::new(HostMcpDispatcher::new(cfg, backend.clone(), false));
 
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, None), 10)
+                .ok
         );
 
         // Preempt via panic kill switch AFTER guard recorded Down and released its lock,
@@ -6657,20 +6109,7 @@ mod tests {
 
         let resp = disp.handle_request_for_conn(
             Some(1),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::MouseAction(MouseActionReq {
-                    kind: MouseActionKind::Down,
-                    x: Some(100.0),
-                    y: Some(100.0),
-                    to_x: None,
-                    to_y: None,
-                    button: Some(MouseButton::Left),
-                    scroll_x: 0,
-                    scroll_y: 0,
-                }),
-            ),
+            mouse_button_req(2, MouseActionKind::Down, 100.0, 100.0, MouseButton::Left),
             12,
         );
         assert!(!resp.ok);
@@ -6690,40 +6129,15 @@ mod tests {
         let disp = Arc::new(HostMcpDispatcher::new(cfg, backend.clone(), false));
 
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, None), 10)
+                .ok
         );
 
         // Press Left down successfully.
         assert!(
             disp.handle_request_for_conn(
                 Some(1),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::MouseAction(MouseActionReq {
-                        kind: MouseActionKind::Down,
-                        x: Some(100.0),
-                        y: Some(100.0),
-                        to_x: None,
-                        to_y: None,
-                        button: Some(MouseButton::Left),
-                        scroll_x: 0,
-                        scroll_y: 0,
-                    }),
-                ),
+                mouse_button_req(2, MouseActionKind::Down, 100.0, 100.0, MouseButton::Left),
                 15,
             )
             .ok
@@ -6739,20 +6153,7 @@ mod tests {
         }));
         let failed_up = disp.handle_request_for_conn(
             Some(1),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::MouseAction(MouseActionReq {
-                    kind: MouseActionKind::Up,
-                    x: Some(100.0),
-                    y: Some(100.0),
-                    to_x: None,
-                    to_y: None,
-                    button: Some(MouseButton::Left),
-                    scroll_x: 0,
-                    scroll_y: 0,
-                }),
-            ),
+            mouse_button_req(3, MouseActionKind::Up, 100.0, 100.0, MouseButton::Left),
             20,
         );
         assert!(!failed_up.ok);
@@ -6771,40 +6172,15 @@ mod tests {
         let disp = Arc::new(HostMcpDispatcher::new(cfg, backend.clone(), false));
 
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
-        );
-
-        let down_req = || {
-            McpOp::MouseAction(MouseActionReq {
-                kind: MouseActionKind::Down,
-                x: Some(100.0),
-                y: Some(100.0),
-                to_x: None,
-                to_y: None,
-                button: Some(MouseButton::Left),
-                scroll_x: 0,
-                scroll_y: 0,
-            })
-        };
-
-        // Initial Down succeeds -> Left is held.
-        assert!(
-            disp.handle_request_for_conn(Some(1), req(2, McpProfile::ComputerUse, down_req()), 20)
+            disp.handle_request_for_conn(Some(1), request_control_req(1, None), 10)
                 .ok
         );
+
+        let down_req =
+            |id| mouse_button_req(id, MouseActionKind::Down, 100.0, 100.0, MouseButton::Left);
+
+        // Initial Down succeeds -> Left is held.
+        assert!(disp.handle_request_for_conn(Some(1), down_req(2), 20).ok);
         assert_eq!(disp.lock_guard().held_buttons_count(), 1);
 
         // Repeated Down fails in backend -> existing held Left button MUST be preserved.
@@ -6814,8 +6190,7 @@ mod tests {
                 "transient SendInput failure on repeated down",
             ))
         }));
-        let repeated =
-            disp.handle_request_for_conn(Some(1), req(3, McpProfile::ComputerUse, down_req()), 30);
+        let repeated = disp.handle_request_for_conn(Some(1), down_req(3), 30);
         assert!(!repeated.ok);
         assert_eq!(disp.lock_guard().held_buttons_count(), 1);
 
@@ -6881,15 +6256,7 @@ mod tests {
         // Without virtual display support, RequestControl MUST fail closed and NOT activate.
         let fail_unavail = disp_unavail.handle_request_for_conn(
             Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("auto-spectator".to_owned()),
-                    limit: None,
-                },
-            ),
+            request_control_req(1, Some("auto-spectator")),
             10,
         );
         assert!(!fail_unavail.ok);
@@ -6900,19 +6267,8 @@ mod tests {
         // With unverified spectator return, RequestControl MUST fail closed and release display.
         backend.state().spectator_supported = true;
         backend.state().spectator_return_unverified = true;
-        let fail_unverified = disp_unavail.handle_request_for_conn(
-            Some(1),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            20,
-        );
+        let fail_unverified =
+            disp_unavail.handle_request_for_conn(Some(1), request_control_req(2, None), 20);
         assert!(!fail_unverified.ok);
         assert_eq!(fail_unverified.error.unwrap().code, McpErrorCode::Internal);
         assert_eq!(disp_unavail.hud_snapshot(20).state, AgentState::Idle);
@@ -6922,15 +6278,7 @@ mod tests {
         backend.state().spectator_return_unverified = false;
         let ok_direct = disp_unavail.handle_request_for_conn(
             Some(1),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("direct".to_owned()),
-                    limit: None,
-                },
-            ),
+            request_control_req(3, Some("direct")),
             30,
         );
         assert!(ok_direct.ok);
@@ -6944,17 +6292,7 @@ mod tests {
         backend.state().spectator_isolation_verified = Some(false);
         assert_eq!(
             disp_unavail
-                .handle_request_for_conn(
-                    Some(1),
-                    req(
-                        4,
-                        McpProfile::ComputerUse,
-                        McpOp::KeyboardType {
-                            text: "blocked".to_owned(),
-                        },
-                    ),
-                    35,
-                )
+                .handle_request_for_conn(Some(1), type_req(4, "blocked"), 35)
                 .error
                 .unwrap()
                 .code,
@@ -6962,17 +6300,7 @@ mod tests {
         );
         assert_eq!(
             disp_unavail
-                .handle_request_for_conn(
-                    Some(1),
-                    req(
-                        5,
-                        McpProfile::ComputerUse,
-                        McpOp::KeyboardHotkey {
-                            keys: vec!["Ctrl".to_owned(), "C".to_owned()],
-                        },
-                    ),
-                    36,
-                )
+                .handle_request_for_conn(Some(1), hotkey_req(5, &["Ctrl", "C"]), 36)
                 .error
                 .unwrap()
                 .code,
@@ -6980,24 +6308,7 @@ mod tests {
         );
         assert_eq!(
             disp_unavail
-                .handle_request_for_conn(
-                    Some(1),
-                    req(
-                        6,
-                        McpProfile::ComputerUse,
-                        McpOp::MouseAction(MouseActionReq {
-                            kind: MouseActionKind::Scroll,
-                            x: None,
-                            y: None,
-                            to_x: None,
-                            to_y: None,
-                            button: None,
-                            scroll_x: 0,
-                            scroll_y: 1,
-                        }),
-                    ),
-                    37,
-                )
+                .handle_request_for_conn(Some(1), mouse_scroll_req(6, 0, 1), 37)
                 .error
                 .unwrap()
                 .code,
@@ -7014,15 +6325,7 @@ mod tests {
             HostMcpDispatcher::new(enabled_spectator_cfg(true, 20), backend2.clone(), false);
         let awaiting = disp_appr.handle_request_for_conn(
             Some(7),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("needs-approval".to_owned()),
-                    limit: None,
-                },
-            ),
+            request_control_req(1, Some("needs-approval")),
             100,
         );
         assert!(awaiting.ok);
@@ -7055,11 +6358,7 @@ mod tests {
             disp_appr.active_spectator_display_id().as_deref(),
             Some(r"\\.\DISPLAY11")
         );
-        let status = disp_appr.handle_request_for_conn(
-            Some(7),
-            req(2, McpProfile::ComputerUse, McpOp::SessionStatus),
-            125,
-        );
+        let status = disp_appr.handle_request_for_conn(Some(7), status_req(2), 125);
         match status.result.unwrap() {
             McpResult::SessionStatus(s) => {
                 assert!(s.geometry.spectator_isolated);
@@ -7109,19 +6408,8 @@ mod tests {
         let disp = HostMcpDispatcher::new(enabled_cfg(false, 20), backend.clone(), false);
 
         // 1. Direct RequestControl MUST fail closed when physical input monitor is unhealthy.
-        let blocked = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("no-monitor".to_owned()),
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let blocked =
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("no-monitor")), 10);
         assert!(!blocked.ok);
         assert_eq!(blocked.error.unwrap().code, McpErrorCode::Internal);
         assert_eq!(disp.hud_snapshot(10).state, AgentState::Idle);
@@ -7129,39 +6417,14 @@ mod tests {
         // 2. Once monitor recovers, activation succeeds and holds a mouse button.
         backend.state().physical_input_monitor_healthy = true;
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("recovered".to_owned()),
-                        limit: None,
-                    },
-                ),
-                20,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(2, Some("recovered")), 20)
+                .ok
         );
         assert_eq!(disp.hud_snapshot(20).state, AgentState::Active);
         assert!(
             disp.handle_request_for_conn(
                 Some(1),
-                req(
-                    3,
-                    McpProfile::ComputerUse,
-                    McpOp::MouseAction(MouseActionReq {
-                        kind: MouseActionKind::Down,
-                        x: Some(10.0),
-                        y: Some(10.0),
-                        to_x: None,
-                        to_y: None,
-                        button: Some(MouseButton::Left),
-                        scroll_x: 0,
-                        scroll_y: 0,
-                    }),
-                ),
+                mouse_button_req(3, MouseActionKind::Down, 10.0, 10.0, MouseButton::Left),
                 21,
             )
             .ok
@@ -7183,16 +6446,8 @@ mod tests {
             disp2
                 .handle_request_for_conn(
                     Some(2),
-                    req(
-                        1,
-                        McpProfile::ComputerUse,
-                        McpOp::AgentControl {
-                            action: AgentControlAction::RequestControl,
-                            reason: Some("wait-approval".to_owned()),
-                            limit: None,
-                        },
-                    ),
-                    100,
+                    request_control_req(1, Some("wait-approval")),
+                    100
                 )
                 .ok
         );
@@ -7221,20 +6476,8 @@ mod tests {
         ));
 
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("guard-test".to_owned()),
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("guard-test")), 10)
+                .ok
         );
         let initial_snap = backend.spectator_snapshot().unwrap();
         assert_eq!(initial_snap.lease_token, 1);
@@ -7251,22 +6494,7 @@ mod tests {
             assert_eq!(exp.generation, 1);
             backend_rev.state().active_spectator = None;
         }));
-        let cap_err = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::ScreenCapture {
-                    crop: None,
-                    max_width: None,
-                    max_height: None,
-                    format: None,
-                    quality: None,
-                    raw_rgba: true,
-                },
-            ),
-            11,
-        );
+        let cap_err = disp.handle_request_for_conn(Some(1), raw_capture_req(2), 11);
         assert!(!cap_err.ok);
         assert_eq!(cap_err.error.unwrap().code, McpErrorCode::Internal);
 
@@ -7282,24 +6510,7 @@ mod tests {
                 .unwrap()
                 .generation = 2;
         }));
-        let mouse_err = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::MouseAction(MouseActionReq {
-                    kind: MouseActionKind::Move,
-                    x: Some(10.0),
-                    y: Some(10.0),
-                    to_x: None,
-                    to_y: None,
-                    button: None,
-                    scroll_x: 0,
-                    scroll_y: 0,
-                }),
-            ),
-            12,
-        );
+        let mouse_err = disp.handle_request_for_conn(Some(1), mouse_move_req(3, 10.0, 10.0), 12);
         assert!(!mouse_err.ok);
         assert_eq!(mouse_err.error.unwrap().code, McpErrorCode::Internal);
         assert!(backend.state().injected_mouse.is_empty());
@@ -7315,17 +6526,7 @@ mod tests {
                 .unwrap()
                 .lease_token = 99;
         }));
-        let hk_err = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardHotkey {
-                    keys: vec!["Ctrl".to_owned(), "C".to_owned()],
-                },
-            ),
-            13,
-        );
+        let hk_err = disp.handle_request_for_conn(Some(1), hotkey_req(4, &["Ctrl", "C"]), 13);
         assert!(!hk_err.ok);
         assert_eq!(hk_err.error.unwrap().code, McpErrorCode::Internal);
         assert!(backend.state().injected_hotkeys.is_empty());
@@ -7337,17 +6538,7 @@ mod tests {
         backend.state().on_before_text = Some(Box::new(move |_guard| {
             let _ = disp_preempt.note_human_input(15);
         }));
-        let text_err = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                5,
-                McpProfile::ComputerUse,
-                McpOp::KeyboardType {
-                    text: "must-abort".to_owned(),
-                },
-            ),
-            14,
-        );
+        let text_err = disp.handle_request_for_conn(Some(1), type_req(5, "must-abort"), 14);
         assert!(!text_err.ok);
         assert_eq!(text_err.error.unwrap().code, McpErrorCode::Preempted);
         assert!(backend.state().injected_text.is_empty());
@@ -7360,19 +6551,7 @@ mod tests {
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 20), backend.clone(), false);
 
         // Acquire initial spectator display (`mcp-spec-1`).
-        let first = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let first = disp.handle_request_for_conn(Some(1), select_spectator_req(1), 10);
         assert!(first.ok);
         match first.result.unwrap() {
             McpResult::AgentControl {
@@ -7395,19 +6574,7 @@ mod tests {
         // Calling SelectSpectatorDisplay again takes the reuse path and MUST return
         // the live post-recovery `\\.\DISPLAY12` (never the stale cached `mcp-spec-1`)
         // without allocating a second backend display.
-        let reused = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            11,
-        );
+        let reused = disp.handle_request_for_conn(Some(1), select_spectator_req(2), 11);
         assert!(reused.ok);
         assert_eq!(backend.state().spectator_acquired.len(), 1);
         match reused.result.unwrap() {
@@ -7419,11 +6586,7 @@ mod tests {
         }
 
         // SessionStatus reports coherent `isolated_verified` + `\\.\DISPLAY12` from the same snapshot.
-        let status = disp.handle_request_for_conn(
-            Some(1),
-            req(3, McpProfile::ComputerUse, McpOp::SessionStatus),
-            12,
-        );
+        let status = disp.handle_request_for_conn(Some(1), status_req(3), 12);
         match status.result.unwrap() {
             McpResult::SessionStatus(s) => {
                 assert!(s.geometry.spectator_isolated);
@@ -7433,19 +6596,7 @@ mod tests {
         }
 
         // RequestControl reuse path also returns the live post-recovery `\\.\DISPLAY12`.
-        let ctrl = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                4,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("reuse".to_owned()),
-                    limit: None,
-                },
-            ),
-            13,
-        );
+        let ctrl = disp.handle_request_for_conn(Some(1), request_control_req(4, Some("reuse")), 13);
         assert!(ctrl.ok);
         assert_eq!(backend.state().spectator_acquired.len(), 1);
         match ctrl.result.unwrap() {
@@ -7465,19 +6616,7 @@ mod tests {
         backend.state().spectator_isolation_verified = Some(false);
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 20), backend.clone(), false);
 
-        let err1 = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let err1 = disp.handle_request_for_conn(Some(1), select_spectator_req(1), 10);
         assert!(!err1.ok);
         assert_eq!(err1.error.unwrap().code, McpErrorCode::Internal);
         assert!(disp.active_spectator_display_id().is_none());
@@ -7493,19 +6632,7 @@ mod tests {
             st.spectator_isolation_verified = None;
             st.spectator_return_unverified = true;
         }
-        let err2 = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            11,
-        );
+        let err2 = disp.handle_request_for_conn(Some(1), select_spectator_req(2), 11);
         assert!(!err2.ok);
         assert_eq!(err2.error.unwrap().code, McpErrorCode::Internal);
         assert!(disp.active_spectator_display_id().is_none());
@@ -7516,19 +6643,7 @@ mod tests {
 
         // Case 3: Pending attempt was cleaned up, so a subsequent verified acquisition succeeds.
         backend.state().spectator_return_unverified = false;
-        let ok = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            ),
-            12,
-        );
+        let ok = disp.handle_request_for_conn(Some(1), select_spectator_req(3), 12);
         assert!(ok.ok);
         assert_eq!(
             disp.active_spectator_display_id().as_deref(),
@@ -7548,19 +6663,8 @@ mod tests {
         ));
 
         // Predecessor session acquires control + spectator lease token 1.
-        let r1 = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("predecessor".to_owned()),
-                    limit: None,
-                },
-            ),
-            10,
-        );
+        let r1 =
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("predecessor")), 10);
         assert!(r1.ok);
         assert_eq!(backend.spectator_snapshot().unwrap().lease_token, 1);
 
@@ -7569,19 +6673,7 @@ mod tests {
         let disp_hook = Arc::clone(&disp);
         backend.state().on_release_spectator = Some(Box::new(move || {
             disp_hook.reset_kill_local();
-            let r2 = disp_hook.handle_request_for_conn(
-                Some(2),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::SelectSpectatorDisplay,
-                        reason: None,
-                        limit: None,
-                    },
-                ),
-                20,
-            );
+            let r2 = disp_hook.handle_request_for_conn(Some(2), select_spectator_req(2), 20);
             assert!(
                 r2.ok,
                 "successor acquisition after local reset must succeed"
@@ -7624,19 +6716,8 @@ mod tests {
         ));
 
         // Requester A requests control -> gets unique opaque monotonic ID.
-        let ra = disp.handle_request_for_conn(
-            Some(1),
-            req(
-                1,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("requester A".to_owned()),
-                    limit: None,
-                },
-            ),
-            20,
-        );
+        let ra =
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("requester A")), 20);
         assert!(ra.ok);
         let status_a = disp.effective_session_status(20);
         assert_eq!(status_a.hud.state, AgentState::AwaitingApproval);
@@ -7661,19 +6742,8 @@ mod tests {
         assert_eq!(disp.effective_session_status(25).pending_request_id, None);
 
         // Requester B requests control -> gets fresh monotonic ID (never reuses requester A's ID).
-        let rb = disp.handle_request_for_conn(
-            Some(2),
-            req(
-                2,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("requester B".to_owned()),
-                    limit: None,
-                },
-            ),
-            30,
-        );
+        let rb =
+            disp.handle_request_for_conn(Some(2), request_control_req(2, Some("requester B")), 30);
         assert!(rb.ok);
         let status_b = disp.effective_session_status(30);
         assert_eq!(status_b.hud.state, AgentState::AwaitingApproval);
@@ -7713,15 +6783,7 @@ mod tests {
         disp.on_connection_disconnect(2, 35);
         let rb2 = disp.handle_request_for_conn(
             Some(2),
-            req(
-                3,
-                McpProfile::ComputerUse,
-                McpOp::AgentControl {
-                    action: AgentControlAction::RequestControl,
-                    reason: Some("requester B retry".to_owned()),
-                    limit: None,
-                },
-            ),
+            request_control_req(3, Some("requester B retry")),
             40,
         );
         assert!(rb2.ok);
@@ -7743,15 +6805,7 @@ mod tests {
             disp_1
                 .handle_request_for_conn(
                     Some(1),
-                    req(
-                        1,
-                        McpProfile::ComputerUse,
-                        McpOp::AgentControl {
-                            action: AgentControlAction::RequestControl,
-                            reason: Some("before host restart".to_owned()),
-                            limit: None,
-                        },
-                    ),
+                    request_control_req(1, Some("before host restart")),
                     10,
                 )
                 .ok
@@ -7769,15 +6823,7 @@ mod tests {
             disp_2
                 .handle_request_for_conn(
                     Some(1),
-                    req(
-                        1,
-                        McpProfile::ComputerUse,
-                        McpOp::AgentControl {
-                            action: AgentControlAction::RequestControl,
-                            reason: Some("after host restart".to_owned()),
-                            limit: None,
-                        },
-                    ),
+                    request_control_req(1, Some("after host restart")),
                     20,
                 )
                 .ok
@@ -7824,20 +6870,8 @@ mod tests {
 
         // Requester A requests control (conn 1) -> gets opaque pending_request_id.
         assert!(
-            disp.handle_request_for_conn(
-                Some(1),
-                req(
-                    1,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("A".to_owned()),
-                        limit: None,
-                    },
-                ),
-                10,
-            )
-            .ok
+            disp.handle_request_for_conn(Some(1), request_control_req(1, Some("A")), 10)
+                .ok
         );
         let req_a = disp
             .pending_request_id(10)
@@ -7849,19 +6883,8 @@ mod tests {
         let disp_hook = Arc::clone(&disp);
         backend.state().on_request_spectator = Some(Box::new(move || {
             disp_hook.on_connection_disconnect(1, 15);
-            let rb = disp_hook.handle_request_for_conn(
-                Some(2),
-                req(
-                    2,
-                    McpProfile::ComputerUse,
-                    McpOp::AgentControl {
-                        action: AgentControlAction::RequestControl,
-                        reason: Some("B".to_owned()),
-                        limit: None,
-                    },
-                ),
-                16,
-            );
+            let rb =
+                disp_hook.handle_request_for_conn(Some(2), request_control_req(2, Some("B")), 16);
             assert!(rb.ok);
         }));
 

@@ -1,8 +1,9 @@
 //! Pairing and HTTPS interop between Nightjar's HostClient and butterpollo-core's pairing state machine.
-mod common;
 
+use crate::common::{
+    AnyClientCertificate, TEST_OTHER_CERT_PEM, TEST_OTHER_KEY_PEM, client_identity, host_identity,
+};
 use butterpollo_crypto::{crypto, pairing::Pairing};
-use common::{client_identity, host_identity};
 use nightjar_core::http::{
     AppControl, ClientIdentity, Error as HttpError, HostClient, InfoPath, LaunchRequest, PairResult,
 };
@@ -28,8 +29,6 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 const PIN: &str = "4321";
-const TEST_OTHER_CERT_PEM: &str = include_str!("../../../rust/core/crypto/testdata/test-other.pem");
-const TEST_OTHER_KEY_PEM: &str = include_str!("../../../rust/core/crypto/testdata/test-other.key");
 
 #[derive(Default)]
 struct HostState {
@@ -203,55 +202,6 @@ fn read_headers(stream: &mut impl Read) -> Option<String> {
         head.push(byte[0]);
     }
     Some(String::from_utf8(head).unwrap())
-}
-
-#[derive(Debug)]
-struct AnyClientCertificate(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::server::danger::ClientCertVerifier for AnyClientCertificate {
-    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
-        &[]
-    }
-    fn verify_client_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::server::danger::ClientCertVerified, rustls::Error> {
-        Ok(rustls::server::danger::ClientCertVerified::assertion())
-    }
-    fn client_auth_mandatory(&self) -> bool {
-        false
-    }
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
 }
 
 struct TestHost {

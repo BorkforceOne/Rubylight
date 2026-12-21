@@ -1,12 +1,11 @@
 //! USB forwarding between Nightjar and the Rubylight host over TLS and encrypted ENet control.
-mod common;
 
+use crate::common::{LOADED, Recorder, device, stream};
 use anyhow::{Context, Result};
 use butterpollo_stream::{
     stream::reconnect_harness::{Harness, until},
     usb_forward::test_support::FakeVhci,
 };
-use common::{LOADED, Recorder, device, stream};
 use nightjar_core::{
     control::{ClientMessage, ControlEvent, SendError, ptype},
     http::HostClient,

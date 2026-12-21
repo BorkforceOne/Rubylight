@@ -726,7 +726,7 @@ mod tests {
     use super::*;
     use crate::workstation::{
         AccessPath, LockPolicy, Permissions, PresentationId, SessionIdentity,
-        provider::{DeviceSession, StartRequest},
+        provider::{AttachRequest, DeviceSession, StartRequest},
         test_provider::FakeProvider,
     };
     use std::sync::{
@@ -750,6 +750,83 @@ mod tests {
             })
             .with_simple_leases()
             .with_observe_controls(observes, fail_observe)
+    }
+
+    struct TestHost {
+        observes: Arc<AtomicUsize>,
+        fail_observe: Arc<AtomicBool>,
+        pres: PresentationId,
+        host: Coordinator<FakeProvider>,
+        owner: Attachment,
+    }
+
+    impl TestHost {
+        fn start() -> Self {
+            let observes = Arc::new(AtomicUsize::new(0));
+            let fail_observe = Arc::new(AtomicBool::new(false));
+            let pres = PresentationId::new();
+            let mut host =
+                Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
+            let owner = host
+                .start(StartRequest {
+                    device: DeviceSession::new("dev-a", true, true),
+                    role: Role::Control,
+                    path: AccessPath::Lan,
+                    presentation: pres,
+                    grant: Permissions {
+                        viewer: Some(pres),
+                        control: true,
+                        ..Default::default()
+                    },
+                    lock_policy: LockPolicy::DisconnectOnLock,
+                })
+                .unwrap()
+                .attachment;
+            Self {
+                observes,
+                fail_observe,
+                pres,
+                host,
+                owner,
+            }
+        }
+
+        fn admit_viewer(&mut self, device: &str) -> Attachment {
+            self.host
+                .grant(
+                    device,
+                    Permissions {
+                        viewer: Some(self.pres),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            self.host
+                .admit(AttachRequest {
+                    device: DeviceSession::new(device, true, true),
+                    role: Role::Viewer,
+                    path: AccessPath::Lan,
+                    presentation: self.pres,
+                })
+                .unwrap()
+        }
+    }
+
+    fn test_video_format() -> StreamFormat {
+        use super::video::WindowFormat;
+        use butterpollo_media_policy::rtsp::Negotiated;
+
+        let negotiated = Negotiated {
+            whole_frames: true,
+            codec: 0,
+            ..Default::default()
+        };
+        StreamFormat::new(60_000, 6000, false)
+            .unwrap()
+            .with_window(
+                WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap(),
+            )
+            .unwrap()
     }
 
     struct QueuedSource(Arc<Mutex<Option<(Instant, u64)>>>, usize);
@@ -791,25 +868,13 @@ mod tests {
 
     #[test]
     fn idle_polls_avoid_isolation_recheck_storm_while_real_frames_and_interval_always_recheck() {
-        let observes = Arc::new(AtomicUsize::new(0));
-        let fail_observe = Arc::new(AtomicBool::new(false));
-        let pres = PresentationId::new();
-        let mut host = Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
-        let owner = host
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: Permissions {
-                    viewer: Some(pres),
-                    control: true,
-                    ..Default::default()
-                },
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
+        let TestHost {
+            observes,
+            fail_observe,
+            pres,
+            mut host,
+            owner,
+        } = TestHost::start();
         let queued = Arc::new(Mutex::new(None));
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
         let mut feed = Feed::new(surface, QueuedSource(queued.clone(), 0));
@@ -927,25 +992,12 @@ mod tests {
             }
         }
 
-        let observes = Arc::new(AtomicUsize::new(0));
-        let fail_observe = Arc::new(AtomicBool::new(false));
-        let pres = PresentationId::new();
-        let mut host = Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
-        let owner = host
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: Permissions {
-                    viewer: Some(pres),
-                    control: true,
-                    ..Default::default()
-                },
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = TestHost::start();
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
         let (entered_tx, entered_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
@@ -988,7 +1040,6 @@ mod tests {
     #[test]
     fn deliver_unlocked_releases_coordinator_lock_across_source_recheck_and_rejects_removed_viewer()
     {
-        use crate::workstation::provider::AttachRequest;
         use std::sync::mpsc;
 
         struct BlockingRecheckSource {
@@ -1033,41 +1084,14 @@ mod tests {
             }
         }
 
-        let observes = Arc::new(AtomicUsize::new(0));
-        let fail_observe = Arc::new(AtomicBool::new(false));
-        let pres = PresentationId::new();
-        let mut host = Coordinator::new(counting_provider(observes.clone(), fail_observe.clone()));
-        let owner = host
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: Permissions {
-                    viewer: Some(pres),
-                    control: true,
-                    ..Default::default()
-                },
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
-        host.grant(
-            "dev-b",
-            Permissions {
-                viewer: Some(pres),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let viewer = host
-            .admit(AttachRequest {
-                device: DeviceSession::new("dev-b", true, true),
-                role: Role::Viewer,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
-            .unwrap();
+        let mut env = TestHost::start();
+        let viewer = env.admit_viewer("dev-b");
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = env;
 
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
         let mut feed = Feed::new(
@@ -1133,9 +1157,7 @@ mod tests {
     #[test]
     fn allows_video_packet_rejects_independently_disconnected_viewer() {
         use super::super::bridge::AccessUnit;
-        use super::video::{self, WindowFormat};
-        use crate::workstation::provider::AttachRequest;
-        use butterpollo_media_policy::rtsp::Negotiated;
+        use super::video;
 
         struct VideoSource {
             format: StreamFormat,
@@ -1167,53 +1189,16 @@ mod tests {
             }
         }
 
-        let observes = Arc::new(AtomicUsize::new(0));
-        let fail_observe = Arc::new(AtomicBool::new(false));
-        let pres = PresentationId::new();
-        let mut host = Coordinator::new(counting_provider(observes, fail_observe));
-        let owner = host
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: Permissions {
-                    viewer: Some(pres),
-                    control: true,
-                    ..Default::default()
-                },
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
-        host.grant(
-            "dev-b",
-            Permissions {
-                viewer: Some(pres),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let viewer = host
-            .admit(AttachRequest {
-                device: DeviceSession::new("dev-b", true, true),
-                role: Role::Viewer,
-                path: AccessPath::Lan,
-                presentation: pres,
-            })
-            .unwrap();
+        let mut env = TestHost::start();
+        let viewer = env.admit_viewer("dev-b");
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = env;
 
-        let negotiated = Negotiated {
-            whole_frames: true,
-            codec: 0,
-            ..Default::default()
-        };
-        let format = StreamFormat::new(60_000, 6000, false)
-            .unwrap()
-            .with_window(
-                WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap(),
-            )
-            .unwrap();
+        let format = test_video_format();
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
         let mut feed = Feed::paced(surface, VideoSource { format }, format);
 
@@ -1407,25 +1392,12 @@ mod tests {
             }
         }
 
-        let observes = Arc::new(AtomicUsize::new(0));
-        let fail_observe = Arc::new(AtomicBool::new(false));
-        let pres = PresentationId::new();
-        let mut host = Coordinator::new(counting_provider(observes, fail_observe));
-        let owner = host
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: Permissions {
-                    viewer: Some(pres),
-                    control: true,
-                    ..Default::default()
-                },
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = TestHost::start();
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
         let rechecks = Arc::new(AtomicUsize::new(0));
         let acquires = Arc::new(AtomicUsize::new(0));
@@ -1475,8 +1447,7 @@ mod tests {
     #[test]
     fn subscribe_unlocked_releases_coordinator_lock_across_recheck_and_reply_send() {
         use super::super::bridge::AccessUnit;
-        use super::video::{self, WindowFormat};
-        use butterpollo_media_policy::rtsp::Negotiated;
+        use super::video;
         use std::sync::mpsc;
         use zeroize::Zeroizing;
 
@@ -1516,38 +1487,14 @@ mod tests {
             }
         }
 
-        let pres = PresentationId::new();
-        let mut host = Coordinator::new(counting_provider(
-            Arc::new(AtomicUsize::new(0)),
-            Arc::new(AtomicBool::new(false)),
-        ));
-        let owner = host
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: Permissions {
-                    viewer: Some(pres),
-                    control: true,
-                    ..Default::default()
-                },
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = TestHost::start();
 
-        let negotiated = Negotiated {
-            whole_frames: true,
-            codec: 0,
-            ..Default::default()
-        };
-        let format = StreamFormat::new(60_000, 6000, false)
-            .unwrap()
-            .with_window(
-                WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap(),
-            )
-            .unwrap();
+        let format = test_video_format();
         let surface = Surface::open(&mut host, &owner, pres).unwrap();
         let (recheck_tx, recheck_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();

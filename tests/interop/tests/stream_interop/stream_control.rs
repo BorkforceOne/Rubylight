@@ -1,15 +1,14 @@
 //! Nightjar stream, control extensions, cursor, Frame Warp, adaptive FEC, rate change, and roaming interop tests.
-mod common;
 
+use crate::common::{
+    LOADED, MOVED, Recorder, device, stream, stream_asking, stream_configured, stream_with,
+};
 use anyhow::Result;
 use butterpollo_media_policy::{
     extensions::FecChoice,
     statistical_fec::{FEC_REPORT_MESSAGE_TYPE, FecReport},
 };
 use butterpollo_stream::stream::reconnect_harness::{CLOSED, Harness, until};
-use common::{
-    LOADED, MOVED, Recorder, device, stream, stream_asking, stream_configured, stream_with,
-};
 use nightjar_core::{
     control::{ControlEvent, ptype},
     http::{Availability, Feature, LaunchRequest},

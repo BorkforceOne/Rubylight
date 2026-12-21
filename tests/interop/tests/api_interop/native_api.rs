@@ -1,11 +1,10 @@
 //! Rubylight native API v1 interop between `butterpollo_session::native` and `nightjar_core::http::HostClient`.
-mod common;
 
+use crate::common::{AnyClientCertificate, client_identity, device, host_identity};
 use butterpollo_crypto::crypto;
 use butterpollo_session::native::{self, SessionSnapshot};
 use butterpollo_session::state::{App, Client};
 use butterpollo_stream::stream::reconnect_harness::Harness;
-use common::{client_identity, device, host_identity};
 use nightjar_core::http::native_api::library::Library;
 use nightjar_core::http::native_api::radeon::SettingsWrite;
 use nightjar_core::http::native_api::session::{ActionId, Owner, State};
@@ -130,55 +129,6 @@ struct Seen {
 struct MockHost {
     port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
-}
-
-#[derive(Debug)]
-struct AnyClientCertificate(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::server::danger::ClientCertVerifier for AnyClientCertificate {
-    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
-        &[]
-    }
-    fn verify_client_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::server::danger::ClientCertVerified, rustls::Error> {
-        Ok(rustls::server::danger::ClientCertVerified::assertion())
-    }
-    fn client_auth_mandatory(&self) -> bool {
-        false
-    }
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
 }
 
 fn read_request(stream: &mut impl Read) -> Option<(String, String, Vec<u8>)> {

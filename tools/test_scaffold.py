@@ -342,7 +342,7 @@ class ScaffoldTests(unittest.TestCase):
             'reconnect': 'tests/host/tests/reconnect_tests/my_reconnect.rs',
             'native': 'tests/host/tests/nvhttp_parity/native_tests/my_native.rs',
             'config': 'rust/core/config/src/config/tests/my_config.rs',
-            'interop': 'tests/interop/tests/my_interop.rs',
+            'interop': 'tests/interop/tests/stream_interop/my_interop.rs',
         }
         for suite, rel in suites.items():
             name = pathlib.PurePosixPath(rel).stem
