@@ -367,6 +367,40 @@ fn verify_routes(
     Ok(())
 }
 
+/// Set each endpoint and its mode under the same refusal code. A disabled
+/// endpoint or failed verification implicates the redirection policy as a whole.
+fn set_audio_routes(
+    playback: Option<&str>,
+    microphone: bool,
+    mut device: impl FnMut(&str, &str) -> Result<()>,
+    mut mode: impl FnMut(&str, &Variant) -> Result<()>,
+    verify: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    use RefusalReason::*;
+    let (capture, reason) = if microphone {
+        (super::microphone::DEVICE_ID, OwnerMicrophone)
+    } else {
+        (NO_AUDIO_DEVICE, OwnerRedirection)
+    };
+    device("AudioCaptureDevice", capture).context(reason)?;
+    if let Some(output) = playback {
+        let reason = if output == NO_AUDIO_DEVICE {
+            OwnerRedirection
+        } else {
+            OwnerPlayback
+        };
+        device("AudioPlaybackDevice", output).context(reason)?;
+        mode("AudioRedirectionMode", &Variant::int(0)).context(reason)?;
+    }
+    let enabled = if microphone {
+        Variant::yes()
+    } else {
+        Variant::no()
+    };
+    mode("AudioCaptureRedirectionMode", &enabled).context(reason)?;
+    verify().context(OwnerRedirection)
+}
+
 /// The RDP client control and its settings interfaces.
 struct Rdp {
     control: IDispatch,
@@ -490,49 +524,22 @@ impl Rdp {
         Ok(())
     }
 
-    /// Ask for a remote render endpoint while explicitly disabling both
-    /// local audio devices. "none" is a documented pre-connect value:
+    /// The silent diagnostic sets both local audio devices to "none", a
+    /// documented pre-connect value:
     /// https://learn.microsoft.com/windows/win32/termserv/imsrdpextendedsettings-property
-    /// Never try a default device, a tone, or microphone redirection here.
-    fn configure_silent_audio(&self) -> Result<()> {
-        self.configure_playback(NO_AUDIO_DEVICE, false)
-    }
-
-    fn configure_playback(&self, playback: &str, microphone: bool) -> Result<()> {
+    /// Never fall back to a default device or a test tone.
+    fn configure_audio(&self, playback: Option<&str>, microphone: bool) -> Result<()> {
         ensure!(self.state()? == 0, "cannot change audio while connected");
         let advanced = get(&self.control, "AdvancedSettings9")?.into_dispatch()?;
-        self.extended(
-            "AudioCaptureDevice",
-            &Variant::text(if microphone {
-                super::microphone::DEVICE_ID
-            } else {
-                NO_AUDIO_DEVICE
-            }),
-        )?;
-        self.extended("AudioPlaybackDevice", &Variant::text(playback))?;
-        put(&advanced, "AudioRedirectionMode", &Variant::int(0))?;
-        put(
-            &advanced,
-            "AudioCaptureRedirectionMode",
-            &if microphone {
-                Variant::yes()
-            } else {
-                Variant::no()
-            },
-        )?;
-        self.check_audio(Some(playback), microphone)
+        set_audio_routes(
+            playback,
+            microphone,
+            |name, value| self.extended(name, &Variant::text(value)),
+            |name, value| put(&advanced, name, value),
+            || self.check_audio(playback, microphone),
+        )
     }
 
-    fn configure_microphone(&self) -> Result<()> {
-        ensure!(self.state()? == 0, "cannot change audio while connected");
-        let advanced = get(&self.control, "AdvancedSettings9")?.into_dispatch()?;
-        self.extended(
-            "AudioCaptureDevice",
-            &Variant::text(super::microphone::DEVICE_ID),
-        )?;
-        put(&advanced, "AudioCaptureRedirectionMode", &Variant::yes())?;
-        self.check_audio(None, true)
-    }
     /// The `Connected` property: 0 disconnected, 1 connected, else connecting.
     fn state(&self) -> Result<i32> {
         get(&self.control, "Connected")?.as_i32()
@@ -838,7 +845,7 @@ fn check_disconnected_audio(id: String) -> Result<()> {
             let window = ControlWindow::create(false, Duration::from_secs(10))?;
             let rdp = Rdp::create(window.hwnd)?;
             rdp.configure(false)?;
-            rdp.configure_playback(&id, false)?;
+            rdp.configure_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
             rdp.check_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
@@ -1309,17 +1316,16 @@ impl Owner {
             put(&advanced, "PluginDlls", &Variant::text(keys.path())).context(OwnerSecurityKey)?;
         }
         if let Some(binding) = self.speakers() {
-            rdp.configure_playback(
-                binding.checked_id().context(OwnerPlayback)?,
+            rdp.configure_audio(
+                Some(binding.checked_id().context(OwnerPlayback)?),
                 self.microphone(),
-            )
-            .context(OwnerPlayback)?;
+            )?;
         } else if self.silent() {
             // Only a diagnostic Observation can request this route. Whether
             // Windows can sign in automatically is independent of audio.
-            rdp.configure_silent_audio()?;
+            rdp.configure_audio(Some(NO_AUDIO_DEVICE), false)?;
         } else if self.microphone() {
-            rdp.configure_microphone().context(OwnerMicrophone)?;
+            rdp.configure_audio(None, true)?;
         }
         if preflight().context(OwnerConsole)? != parent {
             return Err(
@@ -1585,6 +1591,32 @@ mod tests {
             owner_refusal(&nested),
             RefusalReason::OwnerSignIn.into_error()
         );
+    }
+
+    #[test]
+    fn combined_audio_refusals_identify_the_failing_route() {
+        use RefusalReason::*;
+        for (failing, expected) in [
+            ("AudioCaptureDevice", OwnerMicrophone),
+            ("AudioCaptureRedirectionMode", OwnerMicrophone),
+            ("AudioPlaybackDevice", OwnerPlayback),
+            ("AudioRedirectionMode", OwnerPlayback),
+            ("verify", OwnerRedirection),
+        ] {
+            let check = |name: &str| -> Result<()> {
+                ensure!(name != failing, "private diagnostic");
+                Ok(())
+            };
+            let error = set_audio_routes(
+                Some("output"),
+                true,
+                |name, _| check(name),
+                |name, _| check(name),
+                || check("verify"),
+            )
+            .unwrap_err();
+            assert_eq!(owner_refusal(&error), expected.into_error(), "{failing}");
+        }
     }
 
     #[test]
