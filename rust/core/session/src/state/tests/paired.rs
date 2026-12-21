@@ -77,9 +77,8 @@ fn an_empty_certificate_never_matches_a_tls_peer() {
     let der = crypto::certificate_der(&cert).unwrap();
     assert!(s.client_by_certificate(&der).is_none());
     // A real certificate still matches next to them.
-    s.clients.push(
-        serde_json::from_value(json!({"name":"Phone","uuid":"phone","cert":cert})).unwrap(),
-    );
+    s.clients
+        .push(serde_json::from_value(json!({"name":"Phone","uuid":"phone","cert":cert})).unwrap());
     assert_eq!(s.client_by_certificate(&der).unwrap().uuid, "phone");
 }
 #[test]

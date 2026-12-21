@@ -2336,11 +2336,10 @@ class ValidationEvidence(unittest.TestCase):
             return
         driver = (
             "function Run([bool] $Fast, [string[]] $SkipStreams, [bool] $VirtualHdr = $false) {\n"
-            "  $warnings = @()\n"
+            "  $script:warnings = @()\n"
             "  function Write-Warning([string] $m) { $script:warnings += $m }\n"
             + block +
-            "  $script:warnings = $warnings\n"
-            "  @{ skipped = @($effectiveSkipStreams | Sort-Object); warnings = $warnings }\n"
+            "  @{ skipped = @($effectiveSkipStreams | Sort-Object); warnings = @($script:warnings) }\n"
             "}\n"
             "$full = Run $false @()\n"
             "$fast = Run $true @() $true\n"

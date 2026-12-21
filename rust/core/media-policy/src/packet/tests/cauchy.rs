@@ -164,7 +164,8 @@ fn parity_from_the_gfni_matrices_matches_the_shipped_parity() {
         for (row, out) in dest.iter_mut().enumerate() {
             out[offset..].fill(0);
             for (i, input) in source.iter().enumerate() {
-                let row_table = &table[INVERSES[((parity + i) as u8 ^ row as u8) as usize] as usize];
+                let row_table =
+                    &table[INVERSES[((parity + i) as u8 ^ row as u8) as usize] as usize];
                 for (out, &value) in out[offset..].iter_mut().zip(&input[offset..]) {
                     *out ^= row_table[value as usize];
                 }
@@ -254,7 +255,9 @@ fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
     // (255..=321), and boundary wire lengths up to 1500.
     let lengths: Vec<usize> = (1..=65)
         .chain(255..=321)
-        .chain([511, 512, 513, 1023, 1024, 1025, 1375, 1376, 1377, 1499, 1500])
+        .chain([
+            511, 512, 513, 1023, 1024, 1025, 1375, 1376, 1377, 1499, 1500,
+        ])
         .collect();
     let lengths32: Vec<usize> = (32..=97)
         .chain(287..=353)
