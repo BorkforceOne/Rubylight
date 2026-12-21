@@ -43,8 +43,9 @@ param(
     # is in SDR. Requires the Rubylight virtual display driver.
     [switch] $VirtualHdr,
     # Run the core 5-stream validation matrix (h264, hevc, av1, hevc-recovery,
-    # pyrowave) plus protocol checks and install; the 6 extended stream cases
-    # are recorded explicitly as skipped in VALIDATION.json.
+    # pyrowave) plus protocol checks and install; writes VALIDATION-FAST.json
+    # (never uploaded as canonical VALIDATION.json) with the 6 extended stream
+    # cases recorded explicitly as skipped.
     [switch] $Fast,
     # Stream cases to leave out, e.g. 'pyrowave','pyrowave-hdr-444' when a
     # shared machine cannot sustain them; recorded in VALIDATION.json.
@@ -170,11 +171,13 @@ if ($Fast -and $VirtualHdr) {
     Write-Warning '-VirtualHdr has no effect with -Fast (pyrowave-hdr-444 is skipped).'
 }
 
+$reportName = if ($Fast) { 'VALIDATION-FAST.json' } else { 'VALIDATION.json' }
+$reportPath = Join-Path $run $reportName
 $streamEvidence = @()
 foreach ($case in $fullMatrix) {
     if ($effectiveSkipStreams -contains $case) {
         $reason = if ($userSkipStreams -contains $case) { '-SkipStreams' } else { '-Fast' }
-        Write-Warning "stream $case skipped ($reason); recorded in VALIDATION.json"
+        Write-Warning "stream $case skipped ($reason); recorded in $reportName"
         continue
     }
     $codec = $case -replace '-(vrr|recovery|behind|120|144|warp)$'
@@ -285,7 +288,7 @@ if (-not $NoInstall) {
 Exit-CheckPriority $priority
 Step 'record results'
 $gpu = (Get-CimInstance Win32_VideoController | Where-Object Name -NotMatch 'Virtual|Basic|Idd' | Select-Object -First 1).Name
-$record = @('--version', $Version, '--package', $package, '--work', $run, '--out', "$run\VALIDATION.json",
+$record = @('--version', $Version, '--package', $package, '--work', $run, '--out', $reportPath,
             '--scope', "Release workstation: $gpu, Windows $([Environment]::OSVersion.Version.Build). Other hardware was not tested.")
 $record += @('--seconds', [int]((Get-Date) - $started).TotalSeconds)
 $record += @('--profile', $(if ($Fast) { 'fast' } else { 'full' }))
@@ -294,11 +297,15 @@ if (-not $NoInstall) { $record += '--installed' }
 $record += $streamEvidence
 foreach ($skip in $effectiveSkipStreams) { $record += @('--skipped', $skip) }
 & $python "$tools\validation.py" @record
-if ($NoUpload) {
-    Step "done, not uploaded: $run\VALIDATION.json"
+if ($Fast) {
+    Step "done (fast profile, never uploaded as canonical VALIDATION.json): $reportPath"
     return
 }
-gh release upload $tag -R $repo --clobber "$run\VALIDATION.json"
+if ($NoUpload) {
+    Step "done, not uploaded: $reportPath"
+    return
+}
+gh release upload $tag -R $repo --clobber $reportPath
 # gh writes UTF-8; read in the console's code page, every non-ASCII
 # character in the release text came back garbled (rc.23).
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)

@@ -247,6 +247,8 @@ class Filters(unittest.TestCase):
                 'rust/vulkan-layer/src/lib.rs',
                 'rust/mcp/src/main.rs',
                 'rust/tools/build_ffmpeg.sh',
+                'rust/tests/collect_environment.ps1',
+                'rust/windows/abi/include/nvEncodeAPI.h',
                 'rust/codec-patches/pyrowave/0001.patch',
                 'rust/compatibility/list.json',
                 'third-party/foo.h',
@@ -258,6 +260,10 @@ class Filters(unittest.TestCase):
                 'Cargo.lock',
                 'rust-toolchain.toml',
             ):
+                # Every packaging input must also pass the outer push/PR path filter.
+                for event in ('push', 'pull_request'):
+                    outer_paths = (rw.get('on') or rw[True])[event]['paths']
+                    self.assertTrue(ci.triggers(outer_paths, [rel]), f'{event} paths miss packaging input {rel}')
                 with self.subTest(path=rel):
                     _git(repo, 'checkout', '-q', '-B', 'wip/pkg', code_sha)
                     p = repo / rel
@@ -293,6 +299,32 @@ class Filters(unittest.TestCase):
                        if str(s.get('uses', '')).startswith('actions/setup-python@'))
         self.assertEqual(py_step['with']['cache'], 'pip')
         self.assertEqual(py_step['with']['cache-dependency-path'], 'tools/requirements-test.txt')
+
+    def test_nightjar_macos_outer_triggers_and_large_diff_kosmickrisp_filter(self):
+        mac = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
+        on = mac.get('on') or mac[True]
+        for event in ('push', 'pull_request'):
+            self.assertIn('rust/codec-patches/pyrowave/**', on[event]['paths'], event)
+        filter_step = next(s for s in mac['jobs']['changes']['steps'] if s.get('id') == 'filter')
+        run_script = filter_step['run']
+        # Must never pipe `echo "$changed" | grep -Eq` under `set -euo pipefail` (SIGPIPE 141 on >64KB diffs).
+        self.assertNotIn('echo "$changed" | grep', run_script)
+        self.assertIn('<<< "$changed"', run_script)
+        m = re.search(r"if (grep -Eq '[^']+' <<< \"\$changed\"); then", run_script)
+        self.assertIsNotNone(m, 'missing here-string grep check in nightjar-macos.yml')
+        if shutil.which('bash'):
+            # Reproduce Astra's >160 KB changed-file list with a matching path on line 1.
+            big_changed = '\n'.join(
+                ['rust/codec-patches/pyrowave/0001-metal.patch']
+                + [f'client/app/src/main/java/com/limelight/pkg{i:04d}/SomeLongFileName{i:04d}.java' for i in range(2500)]
+            )
+            self.assertGreater(len(big_changed.encode('utf-8')), 160_000)
+            res = subprocess.run(
+                ['bash', '-c', f'set -euo pipefail; changed="$(cat)"; if {m.group(1)}; then echo true; else echo false; fi'],
+                input=big_changed, capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), 'true')
 
 
 class Watch(unittest.TestCase):

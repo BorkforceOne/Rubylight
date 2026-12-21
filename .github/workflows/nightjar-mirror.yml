@@ -87,7 +87,8 @@ jobs:
             client/app/src/main/res/values/launch_curtain.xml \
             client/app/src/main/res/xml/preferences.xml \
             client/app/src/debug/assets/demo/art client/app/src/debug/java/com/limelight/demo/DemoConsole.java \
-            client/app/src/test/resources/protocol .config/nextest.toml .github/workflows/nightjar-macos.yml || \
+            client/app/src/test/resources/protocol rust/codec-patches/pyrowave .config/nextest.toml \
+            .github/workflows/nightjar-macos.yml || \
              ! check nightjar-ios.yml client/protocol client/scripts client/app/build.gradle \
             client/app/src/main/assets/pyrowave_notices.txt client/app/src/main/assets/NOTICE-FSR1.txt \
             client/app/src/main/assets/NOTICE-SGSR1.txt client/app/src/main/assets/bench \

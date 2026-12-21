@@ -236,8 +236,10 @@ fn assert_parity_matches_the_scalar_reference<const OFFSET: usize>(
 }
 
 /// Every row group size (4, and 1 to 3 for the rest), every tail (256-, 64-, and 32-byte
-/// chunks, then 16, 8 and single bytes), at both offsets, covering all mod-64 remainders,
-/// the 256-byte AVX-512 tile transition, and boundary wire lengths up to 1500.
+/// chunks, then 16, 8 and single bytes), at both offsets, for every offset-32 shard length
+/// from 32 to 1500 plus offset-0 remainder/tile/wire boundary lengths.
+/// Skipped in `[profile.local]` (which runs the sampled variant below) and always run in
+/// `[profile.default]`, `[profile.ci]`, and `[profile.slow]`.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
@@ -251,8 +253,57 @@ fn parity_is_byte_identical_to_the_scalar_reference_for_every_length() {
     let products: Vec<[u8; 256]> = (0..=255u8)
         .map(|coefficient| std::array::from_fn(|value| gf_mul(coefficient, value as u8)))
         .collect();
-    // Cover all mod-64 remainders (1..=65), the 256-byte AVX-512 tile loop + 0..=64 leftovers
-    // (255..=321), and boundary wire lengths up to 1500.
+    // Every length through 4+ AVX2 lanes, the 256-byte AVX-512 tile transition (255..=321),
+    // and boundary wire lengths up to 1500.
+    let lengths: Vec<usize> = (1..=130)
+        .chain(255..=321)
+        .chain([
+            511, 512, 513, 1023, 1024, 1025, 1375, 1376, 1377, 1499, 1500,
+        ])
+        .collect();
+    for (data, parity) in [
+        (1, 1),
+        (3, 2),
+        (5, 1),
+        (5, 2),
+        (5, 3),
+        (5, 4),
+        (5, 5),
+        (4, 7),
+    ] {
+        assert_parity_matches_the_scalar_reference::<0>(
+            lengths.iter().copied(),
+            data,
+            parity,
+            &products,
+            &mut random,
+        );
+        assert_parity_matches_the_scalar_reference::<32>(
+            32..=1500,
+            data,
+            parity,
+            &products,
+            &mut random,
+        );
+    }
+}
+
+/// Fast inner-loop coverage of every mod-64 remainder, the 256-byte AVX-512 tile transition,
+/// and boundary wire lengths at both offsets so `[profile.local]` keeps tail/alignment safety
+/// while `[profile.default]` / `[profile.ci]` run the exhaustive `32..=1500` sweep above.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn parity_is_byte_identical_to_the_scalar_reference_sampled_lengths() {
+    let mut state = 0x6a09_e667_f3bc_c908u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as u8
+    };
+    let products: Vec<[u8; 256]> = (0..=255u8)
+        .map(|coefficient| std::array::from_fn(|value| gf_mul(coefficient, value as u8)))
+        .collect();
     let lengths: Vec<usize> = (1..=65)
         .chain(255..=321)
         .chain([

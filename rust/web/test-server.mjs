@@ -99,6 +99,7 @@ function attachSsrCache(server, configFile) {
     if (typeof graph.invalidateAll === 'function') {
       const origInvalidateAll = graph.invalidateAll.bind(graph);
       graph.invalidateAll = () => {
+        fileHashes.clear();
         invalidationEpoch++;
         return origInvalidateAll();
       };
@@ -106,6 +107,7 @@ function attachSsrCache(server, configFile) {
     if (typeof graph.invalidateModule === 'function') {
       const origInvalidateModule = graph.invalidateModule.bind(graph);
       graph.invalidateModule = (mod, ...rest) => {
+        fileHashes.clear();
         if (mod?.id) deliveredEpoch.set(mod.id, -1);
         if (mod?.url) deliveredEpoch.set(mod.url, -1);
         return origInvalidateModule(mod, ...rest);
@@ -138,10 +140,12 @@ function attachSsrCache(server, configFile) {
     const fileHash = getFileHash(filePath);
     if (!fileHash) return result;
     const canonicalId = result.id || key;
+    const seenEpoch = deliveredEpoch.get(canonicalId);
+    const invalidate = Boolean(result.invalidate) || (seenEpoch !== undefined && seenEpoch !== invalidationEpoch);
     deliveredEpoch.set(canonicalId, invalidationEpoch);
     // Keep cache metadata minimal: source content hash plus backing file path for validation.
     writeEntry(target, { filePath, fileHash, result: { code: result.code, file: result.file, id: result.id, url: result.url } });
-    return result;
+    return invalidate ? { ...result, invalidate: true } : result;
   };
 }
 

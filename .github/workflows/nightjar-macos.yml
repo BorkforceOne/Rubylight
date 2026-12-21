@@ -31,6 +31,7 @@ on:
       - 'client/app/src/debug/assets/demo/art/**'
       - 'client/app/src/debug/java/com/limelight/demo/DemoConsole.java'
       - 'client/app/src/test/resources/protocol/**'
+      - 'rust/codec-patches/pyrowave/**'
       - '.config/nextest.toml'
       - '.github/workflows/nightjar-macos.yml'
   # Same paths as push, so a pull request is gated before it lands.
@@ -59,6 +60,7 @@ on:
       - 'client/app/src/debug/assets/demo/art/**'
       - 'client/app/src/debug/java/com/limelight/demo/DemoConsole.java'
       - 'client/app/src/test/resources/protocol/**'
+      - 'rust/codec-patches/pyrowave/**'
       - '.config/nextest.toml'
       - '.github/workflows/nightjar-macos.yml'
   workflow_dispatch:
@@ -123,7 +125,7 @@ jobs:
           fi
           echo "Changed files:"
           echo "$changed"
-          if echo "$changed" | grep -Eq '^(client/protocol/desktop-media/(macos-vulkan|macos-deps\.sh|pyrowave-sdk\.pin|build\.rs|Cargo\.toml|pyrowave|ffmpeg-patches/macos/|src/(metal/|pyrowave|stream/(vulkan|pyrowave|macos_|metalfx|metal)|native_decode/vk_))|client/protocol/Cargo\.lock$|client/protocol/vendor/sdl3-src/|client/protocol/desktop/(package-macos|tests/(macos_vulkan_probe\.py|pyrowave_mac_smoke\.sh|verify_macos_bundle\.py))|client/scripts/(build-pyrowave-sdk\.sh|pyrowave-macos/)|client/app/src/main/jni/pyrowave-renderer/patches/|rust/codec-patches/pyrowave/|\.github/workflows/nightjar-macos\.yml$)'; then
+          if grep -Eq '^(client/protocol/desktop-media/(macos-vulkan|macos-deps\.sh|pyrowave-sdk\.pin|build\.rs|Cargo\.toml|pyrowave|ffmpeg-patches/macos/|src/(metal/|pyrowave|stream/(vulkan|pyrowave|macos_|metalfx|metal)|native_decode/vk_))|client/protocol/Cargo\.lock$|client/protocol/vendor/sdl3-src/|client/protocol/desktop/(package-macos|tests/(macos_vulkan_probe\.py|pyrowave_mac_smoke\.sh|verify_macos_bundle\.py))|client/scripts/(build-pyrowave-sdk\.sh|pyrowave-macos/)|client/app/src/main/jni/pyrowave-renderer/patches/|rust/codec-patches/pyrowave/|\.github/workflows/nightjar-macos\.yml$)' <<< "$changed"; then
             echo "kosmickrisp=true" >> "$GITHUB_OUTPUT"
           else
             echo "kosmickrisp=false" >> "$GITHUB_OUTPUT"
