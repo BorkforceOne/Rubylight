@@ -21,6 +21,8 @@ param(
     [string]$MsvcSdk = $env:BUTTERPOLLO_MSVC_ROOT,
     [switch]$FetchDependencies,
     [switch]$DebugBuild,
+    # Parallel host codegen for disposable CI packages only.
+    [switch]$ValidationBuild,
     [switch]$SkipTests,
     [switch]$Package,
     # CI runs the stages in parallel jobs: Test (tests), Lint (clippy) and
@@ -166,12 +168,18 @@ if ($Nvidia) {
     return
 }
 if ($FetchDependencies) {
+    # CI stores only the installed prefixes. Keep downloads and work trees in runner temp.
+    $sdkWork = $Dependencies
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_TEMP) {
+        $sdkWork = Join-Path $env:RUNNER_TEMP 'butterpollo-sdk-work'
+        New-Item -ItemType Directory -Path $sdkWork -Force | Out-Null
+    }
     if (!$PyrowaveRoot) {
         $PyrowaveRoot = Join-Path $Dependencies 'pyrowave-a32b05e0'
         $cygpath = "$MsysRoot\usr\bin\cygpath.exe"
         $prefix = & $cygpath -u $PyrowaveRoot
         $buildScript = & $cygpath -u (Join-Path $repo 'rust\tools\build_pyrowave.sh')
-        $env:PYROWAVE_WORKDIR = & $cygpath -u (Join-Path $Dependencies 'pyrowave-work')
+        $env:PYROWAVE_WORKDIR = & $cygpath -u (Join-Path $sdkWork 'pyrowave-work')
         $env:MSYSTEM = 'UCRT64'
         & "$MsysRoot\usr\bin\bash.exe" $buildScript 'a32b05e03d70826b19d4d11ff74fe166ed74371b' $prefix
         Assert-NativeExit 'PyroWave SDK build'
@@ -179,16 +187,27 @@ if ($FetchDependencies) {
     if (!$FfmpegRoot) {
         # The official source release, built with only the AC3 and E-AC3 codecs (LGPL).
         $FfmpegRoot = Join-Path $Dependencies 'ffmpeg-8.1.3'
-        $tarball = Join-Path $Dependencies 'ffmpeg-8.1.3.tar.xz'
+        $tarball = Join-Path $sdkWork 'ffmpeg-8.1.3.tar.xz'
         $ffmpegSha256 = '7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3'
-        Get-PinnedArchive 'https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz' $tarball $ffmpegSha256
         $cygpath = "$MsysRoot\usr\bin\cygpath.exe"
-        $env:FFMPEG_WORKDIR = & $cygpath -u (Join-Path $Dependencies 'ffmpeg-work')
-        # Checked above; MSYS sha256sum fails in a scheduled task without a console.
+        $ffmpegScript = & $cygpath -u (Join-Path $repo 'rust\tools\build_ffmpeg.sh')
+        $ffmpegPrefix = & $cygpath -u $FfmpegRoot
+        $env:FFMPEG_WORKDIR = & $cygpath -u (Join-Path $sdkWork 'ffmpeg-work')
+        # Check the restored prefix against the pin and configure flags before downloading.
+        # MSYS sha256sum fails in a scheduled task without a console.
         $env:FFMPEG_SOURCE_SHA256 = $ffmpegSha256
         $env:MSYSTEM = 'UCRT64'
-        & "$MsysRoot\usr\bin\bash.exe" (& $cygpath -u (Join-Path $repo 'rust\tools\build_ffmpeg.sh')) (& $cygpath -u $tarball) (& $cygpath -u $FfmpegRoot)
-        Assert-NativeExit 'FFmpeg AC3 build'
+        $ffmpegReady = $false
+        if ($env:GITHUB_ACTIONS -eq 'true' -and (Test-Path -LiteralPath $FfmpegRoot)) {
+            & "$MsysRoot\usr\bin\bash.exe" $ffmpegScript --check $ffmpegPrefix
+            if ($LASTEXITCODE -ne 2) { Assert-NativeExit 'FFmpeg SDK check' }
+            $ffmpegReady = $LASTEXITCODE -eq 0
+        }
+        if (!$ffmpegReady) {
+            Get-PinnedArchive 'https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz' $tarball $ffmpegSha256
+            & "$MsysRoot\usr\bin\bash.exe" $ffmpegScript (& $cygpath -u $tarball) $ffmpegPrefix
+            Assert-NativeExit 'FFmpeg AC3 build'
+        }
     }
 }
 $runTests = !$SkipTests -and $Stage -in 'All', 'Test'
@@ -197,7 +216,7 @@ $runBuild = $Stage -in 'All', 'Build'
 if ($Package -and !$runBuild) { throw "-Package needs the Build stage, not $Stage" }
 # Only the package carries the drivers.
 function Expand-VibepolloDrivers([string]$Version, [string]$Hash) {
-    $expanded = Join-Path $Dependencies "vibepollo-$Version-msi"
+    $expanded = Join-Path $sdkWork "vibepollo-$Version-msi"
     $drivers = Join-Path $expanded 'Apollo\drivers'
     $stamp = Join-Path $expanded '.source-sha256'
     if ((Test-Path -LiteralPath $stamp) -and
@@ -205,9 +224,9 @@ function Expand-VibepolloDrivers([string]$Version, [string]$Hash) {
         ((Get-Content -LiteralPath $stamp -Raw).Trim() -eq $Hash)) {
         return $drivers
     }
-    $setup = Join-Path $Dependencies "VibepolloSetup-v$Version.exe"
+    $setup = Join-Path $sdkWork "VibepolloSetup-v$Version.exe"
     Get-PinnedArchive "https://github.com/Nonary/Vibepollo/releases/download/$Version/VibepolloSetup-v$Version.exe" $setup $Hash
-    $msi = Join-Path $Dependencies "vibepollo-$Version-payload.msi"
+    $msi = Join-Path $sdkWork "vibepollo-$Version-payload.msi"
     $resource = [Reflection.Assembly]::LoadFile($setup).GetManifestResourceStream('Payload.msi')
     $file = [IO.File]::Create($msi)
     try { $resource.CopyTo($file) } finally { $file.Dispose(); $resource.Dispose() }
@@ -316,6 +335,12 @@ try {
         '--locked')
     $profile = 'debug'
     if (!$DebugBuild) { $buildArgs += '--release'; $profile = 'release' }
+    if ($ValidationBuild) {
+        # Keep main's cached dependencies reusable. Scope overrides to the host Cargo
+        # invocation so the service, drivers and shipping profile stay unchanged.
+        $buildArgs += @('--config', 'profile.release.codegen-units=16',
+                        '--config', 'profile.release.package."*".codegen-units=1')
+    }
     & cargo $toolchain @buildArgs
     Assert-NativeExit 'Rust host build'
     $output = Join-Path $TargetDirectory $profile

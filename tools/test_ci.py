@@ -100,19 +100,6 @@ class Filters(unittest.TestCase):
             (tmp / 'Cargo.toml').write_text(cargo_text, encoding='utf-8')
             (tmp / 'rust-toolchain.toml').write_text(toolchain_text.replace('1.98.1', '1.99.0', 1), encoding='utf-8')
             self.assertNotEqual(run_key(), base)
-        for wf_path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml',
-                        'client/.github/workflows/release.yml'):
-            workflow = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
-            for job in workflow['jobs'].values():
-                steps = job.get('steps', [])
-                metal = any('--pyrowave-metal' in step.get('run', '') for step in steps)
-                for step in steps:
-                    key = step.get('with', {}).get('key', '')
-                    if key.startswith('macos-media-'):
-                        self.assertIn('metal-command-queue.patch', key, wf_path)
-                        if metal:
-                            self.assertIn('metal-gpu-textures.patch', key, wf_path)
-                            self.assertIn('pyrowave-sdk.pin', key, wf_path)
         for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml'):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
             for line in text.splitlines():
@@ -434,6 +421,8 @@ class Filters(unittest.TestCase):
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
             pq_line = next(l for l in pq['run'].splitlines() if 'cargo nextest run' in l)
+            for line in (first_line, pq_line):
+                self.assertIn('--config profile.dev.package.nightjar-desktop-ui.opt-level=1', line, wf_path)
             first_pkgs = pkg_list(first_line)
             pq_pkgs = pkg_list(pq_line)
             self.assertIn('nightjar-webos', first_pkgs, wf_path)
@@ -1008,7 +997,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(ios_job['runs-on'], 'xcode-27')
         self.assertEqual(ios_job['env']['IPHONEOS_DEPLOYMENT_TARGET'], '16.0')
 
-    def test_ios_simulator_steps_use_shared_scripts_and_overlap_boot_with_build(self):
+    def test_ios_simulator_steps_use_shared_scripts_and_boot_after_build(self):
         scripts_dir = ci.ROOT / 'client' / 'scripts'
         boot_script = scripts_dir / 'ios-simulator-boot.sh'
         verify_script = scripts_dir / 'ios-simulator-verify.sh'
@@ -1051,13 +1040,84 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                              if s.get('name') == 'Build and verify simulator .app')
             verify_idx, verify_step = next((i, s) for i, s in enumerate(steps)
                                            if s.get('name') == 'Smoke-test Nightjar.app on a booted iOS Simulator')
-            self.assertLess(boot_idx, build_idx, wf_path)
-            self.assertLess(build_idx, verify_idx, wf_path)
+            # Boot after compiling so iOS 27 Simulator does not starve rustc on 3-core/7 GB runners.
+            self.assertLess(build_idx, boot_idx, wf_path)
+            self.assertLess(boot_idx, verify_idx, wf_path)
             self.assertEqual(boot_step['run'].strip(), 'bash ../scripts/ios-simulator-boot.sh', wf_path)
             self.assertEqual(verify_step['run'].strip(), 'bash ../scripts/ios-simulator-verify.sh', wf_path)
             resolved = ((ci.ROOT / wf_path).parents[2] if wf_path.startswith('client/') else ci.ROOT) / workdir
             self.assertEqual((resolved / '../scripts/ios-simulator-boot.sh').resolve(), boot_script.resolve(), wf_path)
             self.assertEqual((resolved / '../scripts/ios-simulator-verify.sh').resolve(), verify_script.resolve(), wf_path)
+
+    def test_windows_dependency_caches_and_validation_only_codegen(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('test', 'lint', 'windows'):
+            steps = jobs[name]['steps']
+            for cache in (('sdk-cache', 'iddcx-cache') if name == 'windows' else ('sdk-cache',)):
+                restore = next(s for s in steps if s.get('id') == cache)
+                save = next(s for s in steps if f'steps.{cache}.outputs.cache-primary-key' in s.get('with', {}).get('key', ''))
+                self.assertEqual(save['with']['path'], restore['with']['path'], name)
+                self.assertIn("github.ref == 'refs/heads/main'", save['if'])
+                if name == 'windows':
+                    for step in (restore, save):
+                        self.assertIn("SIGNPATH_ENABLED != 'true'", step['if'])
+                if cache == 'sdk-cache':
+                    self.assertEqual(restore['with']['path'].splitlines(), [
+                        f'~/AppData/Local/ButterpolloRust/sdk/{prefix}' for prefix in ('pyrowave-a32b05e0', 'ffmpeg-8.1.3')
+                    ])
+        steps = jobs['windows']['steps']
+        rust = next(s['with'] for s in steps if s.get('uses', '').startswith('Swatinem/rust-cache@'))
+        for driver in ('vdisplay', 'vgamepad'):
+            self.assertIn(f'rust/drivers/rubylight-{driver} -> target', rust['workspaces'])
+        self.assertIn('fetch-iddcx.ps1', rust['key'])
+        self.assertNotIn('rust/service', rust['workspaces'])
+        package = next(s for s in steps if s.get('name') == 'Build and package Rust')
+        self.assertIn("-ValidationBuild:($env:VALIDATION_ONLY -eq 'true')", package['run'])
+        self.assertEqual(package['env']['VALIDATION_ONLY'],
+                         "${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || "
+                         "(github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag') }}")
+        self.assertNotIn('CARGO_PROFILE_RELEASE_CODEGEN_UNITS', jobs['windows']['env'])
+
+    def test_macos_universal_runs_in_parallel_and_uses_distinct_media_caches(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        release_caches = [s['with'] for s in release['jobs']['desktop-macos']['steps']
+                          if s.get('with', {}).get('key', '').startswith('macos-media-')]
+        for path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml'):
+            jobs = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))['jobs']
+            universal = jobs['universal']
+            self.assertNotIn('needs', universal)
+            self.assertEqual(universal['env']['MEDIA_ARCH'], 'x86_64')
+            desktop = '\n'.join(s.get('run', '') for s in jobs['desktop']['steps'])
+            self.assertIn('package-macos.py --debug\n', desktop)
+            self.assertNotIn('--pyrowave-metal', desktop)
+            runs = '\n'.join(s.get('run', '') for s in universal['steps'])
+            for check in ('--debug --pyrowave-metal', 'pyrowave_mode::tests', '--arch x86_64 --zip',
+                          'package-macos-universal.py', '--arch universal --pyrowave-metal'):
+                self.assertIn(check, runs, path)
+            for cache_id, variant in (('metal-cache', 'arm64-metal'), ('media-cache', 'x86_64-regular')):
+                restore = next(s['with'] for s in universal['steps'] if s.get('id') == cache_id)
+                cache = {k: v.replace('${{ env.MEDIA_ARCH }}', universal['env']['MEDIA_ARCH']).replace('client/', '')
+                         for k, v in restore.items()}
+                self.assertIn(variant, cache['key'])
+                self.assertIn('metal-command-queue.patch', cache['key'])
+                for metal_input in ('metal-gpu-textures.patch', 'pyrowave-sdk.pin'):
+                    self.assertEqual(metal_input in cache['key'], cache_id == 'metal-cache')
+                self.assertIn(cache, release_caches)
+
+    def test_nightjar_validation_profiles_leave_shipping_codegen_alone(self):
+        mac = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
+        self.assertEqual(mac['jobs']['kosmickrisp']['env']['CARGO_PROFILE_RELEASE_CODEGEN_UNITS'], '16')
+        for path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml'):
+            jobs = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))['jobs']
+            for name in ('ios-device', 'tvos'):
+                self.assertEqual(jobs[name]['env']['CARGO_PROFILE_RELEASE_CODEGEN_UNITS'], '16', path)
+        release = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertNotIn('CARGO_PROFILE_RELEASE_CODEGEN_UNITS', release)
+        self.assertNotIn('android-ci', release)
+        profiles = tomllib.loads((ci.ROOT / 'client/protocol/Cargo.toml').read_text(encoding='utf-8'))['profile']
+        self.assertEqual(profiles['dev']['package']['rav1d']['opt-level'], 3)
+        self.assertEqual(profiles['android-ci']['codegen-units'], 16)
+        self.assertEqual(profiles['release']['codegen-units'], 1)
 
     def test_release_workflow_builds_verifies_and_publishes_ios_ipa(self):
         release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
