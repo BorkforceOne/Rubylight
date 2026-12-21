@@ -205,8 +205,18 @@ impl ControlPeer {
         // `(output_revision, display_name)` so keystroke/focus bursts never re-enumerate DXGI.
         // Runs in `prepare` (outside the watcher's control lock) and only when the client asked
         // for `field_rect`.
-        let cached_monitor: Mutex<(u64, String, Option<[i32; 4]>, Option<Instant>)> =
-            Mutex::new((u64::MAX, String::new(), None, None));
+        struct CachedMonitor {
+            rev: u64,
+            display: String,
+            rect: Option<[i32; 4]>,
+            checked_at: Option<Instant>,
+        }
+        let cached_monitor = Mutex::new(CachedMonitor {
+            rev: u64::MAX,
+            display: String::new(),
+            rect: None,
+            checked_at: None,
+        });
         let started = butterpollo_win_io::text_focus::FocusWatch::start_with_prepare(
             max_text,
             move |focused| {
@@ -233,18 +243,18 @@ impl ControlPeer {
                     None
                 } else {
                     let mut guard = cached_monitor.lock().unwrap();
-                    let stale_miss = guard.2.is_none()
+                    let stale_miss = guard.rect.is_none()
                         && guard
-                            .3
+                            .checked_at
                             .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
-                    if guard.0 != rev || guard.1 != display || stale_miss {
-                        guard.0 = rev;
-                        guard.1.clear();
-                        guard.1.push_str(display);
-                        guard.2 = butterpollo_win_graphics::foreground::display_rect(display);
-                        guard.3 = Some(Instant::now());
+                    if guard.rev != rev || guard.display != display || stale_miss {
+                        guard.rev = rev;
+                        guard.display.clear();
+                        guard.display.push_str(display);
+                        guard.rect = butterpollo_win_graphics::foreground::display_rect(display);
+                        guard.checked_at = Some(Instant::now());
                     }
-                    guard.2
+                    guard.rect
                 };
                 item.rect = monitor.and_then(|mon| {
                     butterpollo_input_policy::text_input::normalize_field_rect(bounds, mon)

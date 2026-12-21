@@ -540,16 +540,15 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
         Unavailable
     };
     let link = &services.worker;
-    let pair = d.connect(1).map_err(|err| {
+    let pair = d.connect(1).inspect_err(|err| {
         tracing::warn!(
             stage = "connect_err",
-            reason = RefusalReason::from_error(&err)
+            reason = RefusalReason::from_error(err)
                 .map(RefusalReason::code)
                 .unwrap_or("unspecified"),
             elapsed_ms = started.elapsed().as_millis() as u64,
             "Work startup measurement step failed"
         );
-        err
     })?;
     let pin = d
         .pinned_worker(1)
