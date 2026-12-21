@@ -1140,6 +1140,25 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertIn('cp nightjar-source.json out/', publish_run)
         self.assertIn('sha256sum nightjar-*', publish_run)
 
+    def test_optional_webos44_package_survives_promotion_without_replacing_the_tv_feed(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        jobs = release['jobs']
+        self.assertTrue(jobs['webos44']['continue-on-error'])
+        self.assertIn('webos44', jobs['release']['needs'])
+        self.assertNotIn('needs.webos44.result', jobs['release']['if'])
+        steps = jobs['release']['steps']
+        fetch = next(s for s in steps if s.get('with', {}).get('name') == 'webos44-release')
+        self.assertIn("needs.webos44.outputs.package_id != ''", fetch['if'])
+        self.assertEqual(fetch['with']['path'], 'webos44')
+        preflight = '\n'.join(s.get('run', '') for s in jobs['preflight']['steps'])
+        self.assertIn('"webos44-release"', preflight.split('optional_files = {', 1)[1].split('all_known_files =', 1)[0])
+        runs = '\n'.join(s.get('run', '') for s in steps)
+        self.assertIn('"webos44-release": ["webos44"]', runs)
+        self.assertIn('("webos44-release", "webos44", [', runs)
+        self.assertIn('cp webos44-meta/manifest.json out/com.butterpollo.nightjar.manifest.json', runs)
+        self.assertIn('nightjar.flatpakref com.butterpollo.nightjar*', runs)
+        self.assertNotIn('webos44', str(jobs['pages-repos']))
+
     def test_rc_workflow_deletes_draft_and_tag_on_dispatch_failure_and_keeps_scripts_synced(self):
         rc_wf = yaml.safe_load((ci.ROOT / 'client/.github/workflows/rc.yml').read_text(encoding='utf-8'))
         last_step = rc_wf['jobs']['rc']['steps'][-1]['run']
