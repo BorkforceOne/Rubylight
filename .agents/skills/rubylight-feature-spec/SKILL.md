@@ -9,6 +9,14 @@ description: >-
 
 Follow `docs/encoder-focus-design.md` as the engineering depth bar and pair with narrow workflow skills in `.agents/skills/` when applicable (`add-control-message`, `add-native-endpoint`, `add-setting`, `check-nvenc`, `isolated-e2e`, `release-prep`).
 
+## Wave 0: Upfront Structural Lock & Review
+
+Before writing feature code for any multi-file or multi-wave change:
+
+1. **Work in a clean worktree** branched from `origin/main` (never dirty the root `main` checkout).
+2. **Lock boundaries first:** Verify crate ownership, module paths, and seams against live `docs/architecture.md`, `docs/code-map.md`, and `client/docs/code-map.md`, and skip already-landed items.
+3. **Adversarial review gate:** Have an independent read-only reviewer audit the spec against architecture, protocol compatibility, and rollback invariants before coding — and run a final read-only review plus consolidation/bloat check before merging large waves.
+
 ## Required Spec Sections
 
 Every spec under `docs/designs/<NN>-<slug>.md` should cover:
@@ -31,4 +39,4 @@ Every spec under `docs/designs/<NN>-<slug>.md` should cover:
    - Prefer safe measured defaults over extra settings; plain-English errors; dynamic input glyphs; zero stream-time blur; zero latency added to the default path.
 6. **Disjoint Slices & Verification Plan**:
    - Partition parallel work into non-overlapping file lists, and name the narrowest unit, interop, visual, and hardware checks that prove the change.
-   - Before coding, verify target paths against live `docs/code-map.md` and `client/docs/code-map.md`, skip already-landed items, and update the code maps when modules are added or moved.
+   - Update `docs/code-map.md` and `client/docs/code-map.md` when modules are added or moved (`python3 tools/code_map.py check`).

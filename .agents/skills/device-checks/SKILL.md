@@ -18,19 +18,21 @@ Use this skill when a check needs real hardware; prove what you can with unit, f
 
 ## This PC
 
-- Published release: `pwsh rust/release/check.ps1 [v<version>]` downloads, streams, self-tests, uploads results and **installs over the running host** (`-NoInstall -NoUpload` skip those). Run it only with the installed host idle.
+- Published release: `pwsh rust/release/check.ps1 [v<version>]` downloads, streams, self-tests, uploads results, and **installs over the running host** (`-NoInstall -NoUpload` skip those; `-Fast -NoInstall -NoUpload` runs the 5-stream fast matrix into `VALIDATION-FAST.json` for quick iteration, never uploaded as canonical `VALIDATION.json`). Run it only with the installed host idle.
 - A build under test: an isolated test host (`rust/release/e2e.py`), never the installed one.
 
 ## Laptop (`tools/remote-check.ps1` or ssh)
 
 - Full check of a pushed branch: `tools\remote-check.ps1 -Host laptop -Branch <branch> [-Wait]`. Exit 4 = busy, 5 = nobody or another user at the console.
+- Narrow path checks over SSH: prefer `python tools/dev.py check --local --paths <p1> <p2>` over `dev.ps1 -Paths` (PowerShell `-Paths` expects comma-separated arrays).
 - Laptop as host, this PC as client: `pwsh tools\hw\laptop-host.ps1 -Out <dir>` (exit 4 = busy or not idle).
 - The ssh shell is German Windows PowerShell 5.1 in session 0, elevated. Inline `$_` gets mangled: `scp` a script and run it with `powershell -NoProfile -ExecutionPolicy Bypass -File <script>`. Keep scripts ASCII.
 - GUI, capture or program-starting tests need an Interactive scheduled task in the console user's session; copy the pattern in `tools/remote-check/start.ps1`.
 
 ## NUC (`ssh nuc`, Linux)
 
-- Catalog cases: `-Batch nuc`. Nightjar under gamescope: `tools\hw\nuc-gamescope.ps1 -Out <dir>`.
+- Catalog cases: `-Batch nuc` (non-build checks only; never clone or build on an appliances-only NUC).
+- Do **not** run `tools/hw/nuc-gamescope.ps1` against an appliances-only NUC: it unconditionally syncs source and runs a Docker/Cargo build (`container.sh build`) even without `-BuildBundle`. Run Linux gamescope checks on a designated Linux build/test host instead.
 
 ## Android handheld, TV, phone (adb)
 

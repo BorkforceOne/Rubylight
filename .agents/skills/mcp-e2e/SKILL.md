@@ -7,13 +7,18 @@ description: Stage `rubylight-mcp`, check live MCP bridges, create isolated E2E 
 
 Use this skill when testing Rubylight Host or Nightjar Desktop through the standalone `rubylight-mcp` server (`tools/mcp.py`, `tools/mcp_e2e.py`). See [docs/mcp-computer-use.md](../../../docs/mcp-computer-use.md) for the full wire protocol and security reference.
 
+## Live usability inspection vs isolated E2E
+
+- **Read-only UX/usability dogfooding (configured live bridges):** When MCP servers are already wired for the project, prefer read-only checks (`session_status`, `screen_capture`; plus `dev_logs`/`dev_telemetry` only when `--dev` is explicitly enabled on a read-only diagnostic bridge) to diagnose real UX/readiness issues without modifying host state, restarting services, or injecting faults.
+- **Isolated E2E & mutation testing (`RunManifest`):** Any launch, stop, restart, config edit, fault injection, or GPU/stream test (`dev_process`, `dev_config`, `dev_fault_inject`, etc.) MUST use an isolated `RunManifest` (`tools/mcp_e2e.py`) on a temp profile directory and isolated ports in `48518..=48599` (default base `48523`).
+
 ## Critical safety rules
 
-1. **Always isolate from the installed host.** Build and test with an isolated `RunManifest` (`tools/mcp_e2e.py`) pointing to a temp profile directory and named isolated ports within `48518..=48599` matching `Ports::from_base` (default base `48523`: `48518..=48544`, never `47984..=47991`, `47998..=48000`, `48002`, or `48010`). Never edit, stop, or restart the installed Rubylight service.
+1. **Always isolate mutations from the installed host.** Build and test with an isolated `RunManifest` (`tools/mcp_e2e.py`) pointing to a temp profile directory and named isolated ports within `48518..=48599` matching `Ports::from_base` (default base `48523`: `48518..=48544`, never `47984..=47991`, `47998..=48000`, `48002`, or `48010`). Never edit, stop, or restart the installed Rubylight service.
 2. **Installed host must be idle** on Windows before GPU/stream tests: run `python3 tools/mcp_e2e.py check-idle` (delegates to `rust/release/e2e_host.installed_idle()`).
 3. **Exit code 3 = AMD video-engine hang — STOP, DO NOT RETRY.** `tools/mcp_e2e.py smoke` preserves exit code `3` verbatim and stops immediately without retrying. Inspect logs and check Device Manager for Code 31 before running anything else.
-4. **Never leave private `target/` caches.** Build exclusively via `python3 tools/mcp.py build` (which delegates to `python3 tools/dev.py cargo --incremental -- build ... -p rubylight-mcp`).
-5. **Opt in to `--dev` explicitly.** Default `.mcp.json` runs Profile A (`computer-use`, 9 tools) only. Enable Profile B (`dev_*` diagnostics) only for isolated test sessions.
+4. **Never leave private `target/` caches.** Build exclusively via `python3 tools/mcp.py build` (delegates to `tools/dev.py cargo`, using the shared `sccache` target pool by default).
+5. **Opt in to `--dev` explicitly.** Default `.mcp.json` runs Profile A (`computer-use`, 9 tools) only. Enable Profile B (`dev_*` diagnostics) only with explicit `--dev` opt-in, and require an isolated `RunManifest` for any mutating/process/fault-injection action.
 
 ## Workflow
 

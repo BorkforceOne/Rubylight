@@ -57,7 +57,7 @@ Meaningful bugs and broadly useful features come first. Decline cleanly (or refr
 - **Single-report vendor/chipset overrides or silent fallbacks**: never switch a renderer, decoder, encoder, or transport for an entire vendor/chipset/device class or override a user setting from one report (requires multi-device evidence and a visible user notice). Fail visibly instead of silently switching encoders.
 - **Settings bloat**: prefer a safe, measured automatic default over adding a new toggle or power-user knob; merge related switches and hide what does not apply.
 - **Placebo tweaks or copycat asks**: reject unmeasured performance tweaks or *"fork X has it"* requests without clear, real user value.
-- **Invariant violations**: breaking stock Moonlight `PROTOCOL_VERSION` compatibility, host-brand gating instead of `HostCapabilities`, adding latency to the default stream path, adding stream-time blur/compositor work, breaking Android+Desktop parity (touch controls are Android-only), breaking AMD AMF / NVIDIA NVENC / Windows 10 / physical displays / WGC / Desktop Duplication / D3D11, or introducing forbidden copy (`"Experimental"`, mod names, port credits in UI/notes, `"Close game"` instead of `"Quit game"`).
+- **Invariant violations (`AGENTS.md`, `client/AGENTS.md`):** breaking stock Moonlight `PROTOCOL_VERSION`, host-brand gating instead of `HostCapabilities`, adding default-path latency or stream-time blur, breaking Android+Desktop parity, breaking supported encoders/capture paths, or forbidden copy (`"Experimental"`, mod names, port credits in UI/notes, `"Close game"` instead of `"Quit game"`).
 - **Niche, low-adoption, or high-maintenance hacks**: edge cases whose ongoing complexity or platform fragility outweighs their benefit.
 
 Pass `-R <repo>` to every `gh issue` command.
@@ -67,6 +67,6 @@ Pass `-R <repo>` to every `gh issue` command.
 - Update the reporter on status: fixing, coming in the next build, deferred or declined.
 - Once a fix has landed, reply without asking: what changed, that it comes in the next build, and please test and report back.
 - Never tell users that we cannot test locally or lack hardware. Keep that in the maintainer report, and never claim an unrun test passed.
-- Merged contributor pull request: close it with a thank-you naming the commit, and add a fragment ending `Thanks to **Name** (@login, #N).` (`rust/release/notes.d/README.md`, `client/notes.d/README.md`).
+- Merged contributor pull request: follow [merge-pr](../merge-pr/SKILL.md) — preserve Git `Author:` or standalone `Co-authored-by:` trailer, add a fragment ending `Thanks to **Name** (@login, #N).` above the fold (`rust/release/notes.d/README.md`, `client/notes.d/README.md`), and close the PR with a thank-you naming the commit.
 - Keep replies short and plain. No port credits or mod names.
 - Never tag or publish without the maintainer's OK.

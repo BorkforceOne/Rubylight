@@ -1862,9 +1862,18 @@ class LinuxTier0(unittest.TestCase):
         planned_win, _ = checks('rust/windows/io/src/net_adapter.rs', platform='win32')
         self.assertIn('butterpollo-setup', planned_win['host'].items)
 
-        # Code maps run code_map.py check even in non-fast / --local mode.
+        # Code maps and agent instructions run code_map.py check even in non-fast / --local mode.
         cm, unchecked = checks('docs/code-map.md', platform='linux')
         self.assertIn('code-map', cm)
+        self.assertEqual(unchecked, [])
+        ag, unchecked = checks('AGENTS.md', 'client/AGENTS.md', platform='linux')
+        self.assertIn('code-map', ag)
+        self.assertEqual(unchecked, [])
+        planned_sk, unchecked = dev.plan(['.agents/skills/merge-pr/SKILL.md'], ROOT, platform='linux', local=True)
+        sk = {c.name: c for c in planned_sk}
+        self.assertIn('code-map', sk)
+        self.assertIn('tools-py', sk)
+        self.assertEqual(sk['tools-py'].items, ['test_scaffold.py'])
         self.assertEqual(unchecked, [])
 
         # client/scripts and client/decky have their own test lanes.

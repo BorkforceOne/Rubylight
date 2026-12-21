@@ -46,7 +46,7 @@ Use this skill when adding a client<->host control-stream message on ENet (or We
 ### Tier 0 (Linux / local fast loop — cross-platform protocol & Nightjar crates)
 
 ```bash
-python3 tools/dev.py cargo --client --incremental -- nextest run -p rubylight-protocol -p nightjar-core --locked
+python3 tools/dev.py cargo --client -- nextest run -p rubylight-protocol -p nightjar-core --locked
 python3 tools/dev.py check --local
 python3 tools/arch_check.py --check-stale
 python3 tools/code_map.py check
@@ -57,7 +57,7 @@ python3 tools/code_map.py check
 ```powershell
 $env:TEMP="D:\t"; $env:TMP="D:\t"
 tools\dev.ps1 check -Local
-python tools/dev.py cargo --incremental -- nextest run -p butterpollo-host-tests --test reconnect_tests --locked
-python tools/dev.py cargo --incremental -- nextest run -p rubylight-interop --locked
+python tools/dev.py cargo -- nextest run -p butterpollo-host-tests --test reconnect_tests --locked
+python tools/dev.py cargo -- nextest run -p rubylight-interop --locked
 tools\dev.ps1 check
 ```

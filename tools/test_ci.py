@@ -30,6 +30,9 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'ios', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
+        self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools'])
+        self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
 
     def test_main_keeps_its_triggers(self):
@@ -1269,6 +1272,23 @@ class NightjarAutomationScripts(unittest.TestCase):
             self.assertEqual(len(comments), 1)
             self.assertIn('<!-- device-results-bot -->', comments[0]['body'])
             self.assertIn('/actions/runs/777', comments[0]['body'])
+
+    def test_release_extracts_full_release_notes_with_play_fallback(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = release['jobs']['release']['steps']
+        checkout = next(s for s in steps if s.get('name') == 'Check out release scripts and changelog')
+        self.assertFalse(checkout['with'].get('sparse-checkout-cone-mode', True))
+        sparse = checkout['with']['sparse-checkout']
+        self.assertIn('RELEASE_NOTES.md', sparse)
+        self.assertIn('scripts/extract_release_notes.py', sparse)
+        self.assertIn('fastlane/metadata/android/en-US/changelogs', sparse)
+        publish = next(s['run'] for s in steps if s.get('id') == 'publish')
+        self.assertIn('python3 scripts/extract_release_notes.py', publish)
+        self.assertIn('--version "$VERSION"', publish)
+        self.assertIn('--version-code "$VERSION_CODE"', publish)
+        self.assertIn('--signing-note "$SIGNING_NOTE"', publish)
+        self.assertIn('--out release-notes.md', publish)
+        self.assertTrue((ci.ROOT / 'client/scripts/extract_release_notes.py').is_file())
 
 
 if __name__ == '__main__':

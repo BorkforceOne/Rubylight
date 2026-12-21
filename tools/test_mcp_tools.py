@@ -51,6 +51,31 @@ class TestMcpTool(unittest.TestCase):
         self.assertEqual(mcp.extract_target_dir(sample), pathlib.Path('/tmp/pool/incr-abc'))
         self.assertIsNone(mcp.extract_target_dir('no target line here'))
 
+    def test_build_and_stage_defaults_to_sccache_and_accepts_incremental(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / 'pool-target'
+            built = target / 'release' / mcp.binary_name()
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b'bin')
+            install_dir = pathlib.Path(tmp) / 'bin'
+
+            seen_cmds = []
+
+            def fake_popen(cmd, **kwargs):
+                seen_cmds.append(cmd)
+                proc = mock.Mock()
+                proc.stderr = iter([f'dev cargo: target {target}\n'])
+                proc.wait.return_value = 0
+                return proc
+
+            with mock.patch.object(mcp.subprocess, 'Popen', side_effect=fake_popen):
+                rc1, _ = mcp.build_and_stage(release=True, install_dir=install_dir)
+                rc2, _ = mcp.build_and_stage(release=True, incremental=True, install_dir=install_dir)
+            self.assertEqual(rc1, 0)
+            self.assertEqual(rc2, 0)
+            self.assertNotIn('--incremental', seen_cmds[0])
+            self.assertIn('--incremental', seen_cmds[1])
+
     def test_stage_binary_copies_and_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / 'built' / 'rubylight-mcp'

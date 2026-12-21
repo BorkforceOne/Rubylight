@@ -44,6 +44,10 @@ Machine settings (`$BUTTERPOLLO_TEST_PYTHON`, fixtures in `C:\src\butterpollo-re
       --codec av1 --mode 2560x1440x60 --bitrate 40000 --rate-kbps 100000 --queue-kib 64 --rfi
   ```
   `<target>` is the pool folder `dev.py cargo` prints (`dev cargo: target ...`). Copy the shaper right away: the slot's lease ends with the build, and another session may rebuild or prune it.
+- **Fast vs full release check (`check.ps1`):**
+  - Iteration: `pwsh rust/release/check.ps1 <tag> -Fast -NoInstall -NoUpload` runs the 5-stream matrix (`h264`, `hevc`, `av1`, `hevc-recovery`, `pyrowave`) and writes `VALIDATION-FAST.json` (never uploaded as canonical `VALIDATION.json`).
+  - Isolated pre-release sign-off: `pwsh rust/release/check.ps1 <tag> -NoInstall -NoUpload -VirtualHdr` runs all 11 streams + protocol checks without touching the installed host or uploading assets. Minimize dark full-screen windows on the virtual display before `-VirtualHdr` so `pyrowave-hdr-444` does not hit a false `frames_with_luma_contrast=0` failure. (Omitting `-NoInstall -NoUpload` overwrites the installed host and uploads `VALIDATION.json` with `--clobber`; reserve that strictly for explicitly approved post-publish verification in `release-prep`.)
+- **Gated dev probes:** Build zero-test hardware dev probes in `butterpollo-probes` with `--features dev-probes` (e.g. `python tools/dev.py cargo -- build --profile fixture -p butterpollo-probes --features dev-probes --bin <name>`).
 - **Bounded soak & fault injection:** `pwsh rust/release/soak.ps1` (or `rust/release/soak.py`).
 - **Stage timing report:** `python rust/release/timing_report.py <frames.csv> --host-record <host-record>`.
 - **Hardware batch / laptop host:** `tools\hw\run.ps1 -Batch <device>` (`tools/hw/catalog.yaml`), `pwsh tools\hw\laptop-host.ps1 -Out <dir>`.

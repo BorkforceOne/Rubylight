@@ -62,7 +62,7 @@ rubylight-mcp --target auto --dev
 
 | Flag | Description |
 | --- | --- |
-| `build [--release\|--debug] [--install-dir DIR] [--json]` | Build via `tools/dev.py cargo --incremental` and stage the binary outside the target pool. |
+| `build [--release\|--debug] [--incremental] [--install-dir DIR] [--json]` | Build via `tools/dev.py cargo` (warm `sccache` target pool by default; pass `--incremental` for a checkout-pinned slot) and stage the binary outside the target pool. |
 | `doctor [--manifest PATH] [--json] [--build]` | Run `rubylight-mcp --doctor` (with optional `--manifest`) against live bridges and any manifest endpoints. |
 | `run [--dev] [--target auto\|desktop\|nightjar\|host] [--manifest PATH]` | Launch the staged binary by absolute path with inherited stdio. |
 | `print-config [--dev] [--target ...] [--manifest PATH] [--staged-path PATH]` | Emit ready-to-paste MCP client JSON using the exact staged absolute path. |

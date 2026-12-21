@@ -2,7 +2,7 @@
 name: visual-ux-review
 description: >-
   Use whenever changing or reviewing user-facing Rubylight or Nightjar UI
-  (Console, /play, /guest, Couch Menu, Installer, Tray, Nightjar Phone/Handheld/TV/Desktop,
+  (Console, /play, /guest, /work, Couch Menu, Installer, Tray, Nightjar Phone/Handheld/TV/Desktop,
   Websites, READMEs) to render and visually inspect screenshots across themes,
   viewports, and German/CJK stress using Read.
 ---
@@ -16,9 +16,9 @@ Never approve a visual, UI, demo, site, or README change from code inspection al
 ### A. Rubylight Host Surfaces (4 Surfaces)
 1. **Rubylight Web Console (`rust/web/`)**:
    - `node --test Tokens.test.mjs Components.test.mjs` (enforcing >= 4.5:1 text / >= 3.0:1 focus contrast on the token system).
-   - `node scripts/screenshots.cjs <out-dir> <label>` + `Design.browser.cjs` across Light + Dark, Desktop (`1440 px`) + Phone (`390 px`), covering Live-Stream Command Stage, Display Topology Visualizer, Cover-Lit Per-Game Studio, QR Onboarding, `Ctrl+K` Command Palette, Settings, and `/design.html`.
-2. **Browser `/play` & `/guest` Web Apps**:
-   - Playwright fixture captures of `/play` (active stream dock + stats HUD) and `/guest` (join card + active guest controls) at `1440 px` and `390 px` in Dark + Light.
+   - `node scripts/screenshots.cjs <out-dir> <label>` + `Design.browser.cjs` across Light + Dark, Desktop (`1440 px`) + Phone (`390 px`), covering Live-Stream Command Stage, Workstations readiness/setup, Display Topology Visualizer, Cover-Lit Per-Game Studio, QR Onboarding, `Ctrl+K` Command Palette, Settings, and `/design.html`.
+2. **Browser `/play`, `/guest` & `/work` Web Apps**:
+   - Playwright fixture captures of `/play` (active stream dock + stats HUD), `/guest` (join card + active guest controls), and `/work` (Workstation session view, multi-window surfaces, and AI Agent Active HUD / takeover banner) at `1440 px` and `390 px` in Dark + Light.
 3. **Host-Drawn Couch Menu (L3+R3 overlay for stock Moonlight clients)**:
    - Deterministic software/CPU rasterized frame captures (`rust/core/session/src/couch_menu_model/` + `rust/host/stream/src/couch_menu/`) at `1280×720` and `1920×1080` showing crisp console cards, typography, active focus ring, and readable sliders.
 4. **Windows Installer (`rust/setup/`) & System Tray (`rust/windows/io/src/tray/`)**:
@@ -51,4 +51,4 @@ Open each rendered PNG/JPG/WebP with `Read` and fail the review if ANY of the fo
 4. **German, CJK & Large-Font Stress**: truncated values or single-word broken buttons under `?lang=de&stress=1`, CJK (`ja`/`zh`), or 2.0× font scale.
 5. **Hit Targets, Focus & Input Glyphs**: clickable controls < 44×44 px (console) or < 48×48 dp (Nightjar; 1.5× TV); missing focus ring; stale/wrong Xbox/PS/Nintendo/Keyboard/TV-Remote glyphs; any hint shown for Touch/Mouse.
 6. **Motion & Stream Safety**: nested blur layers; compositor flicker (#61); ANY blur/shadow/extra layer active over video when the Console Control Center is closed; non-reduced-motion pulses.
-7. **Copy & Honest Assets**: any `"Experimental"` text, any mod name (Nucleus Co-op / ANR), any uncredited/third-party game art (original covers only), or synthetic demo stats presented without a DEMO caption.
+7. **Copy & Honest Assets**: any `"Experimental"` text, any mod name (GPL-3.0 §7(e)), any uncredited/third-party game art (original covers only), or synthetic demo stats presented without a DEMO caption.

@@ -42,7 +42,7 @@ Use this skill when adding, changing, renaming, or retiring a setting in Rubylig
 1. **Shared policy:** Put any decision shared by both apps in `client/protocol/policy/src/`.
 2. **Catalog:** Add `[[desktop_setting]]` and `[[android_setting]]` entries (linked by `android_key` / `desktop_key`) in `client/protocol/policy/settings.toml`.
 3. **Desktop:** Add the field to `Settings` in `client/protocol/desktop-config/src/config.rs` (enums in `client/protocol/desktop-config/src/config/enums.rs`; default and override list come from the catalog), a row under `client/protocol/desktop-ui/src/ui/settings/` with its key in `SECTION_KEYS` in `client/protocol/desktop-ui/src/ui/settings.rs`, tests in `client/protocol/desktop-ui/src/ui/settings_tests.rs` or `client/protocol/desktop-ui/src/ui/settings_tests/`, and all 14 tables in `client/protocol/desktop-config/src/strings/*.jsonl` via `tools/i18n.py apply`.
-4. **Android:** Add the preference in `client/app/src/main/res/xml/preferences.xml` (main rows also in `client/app/src/main/res/values/settings_tiers.xml`), reading in `client/app/src/main/java/com/limelight/preferences/PreferenceReader.java`, and strings across `client/app/src/main/res/values*/` via `tools/i18n.py apply` (cross-fills shared Desktop<->Android strings automatically).
+4. **Android:** Add the preference in `client/app/src/main/res/xml/preferences.xml` (main rows also in `client/app/src/main/res/values/settings_tiers.xml`), reading in `client/app/src/main/java/com/limelight/preferences/PreferenceReader.java`, update `ROWS_AT_DEFAULTS` in `client/app/src/test/java/com/limelight/preferences/SettingsRowCountTest.java` when the visible default row count changes, and add strings across `client/app/src/main/res/values*/` via `tools/i18n.py apply` (cross-fills shared Desktop<->Android strings automatically).
 5. **Regenerate:** `python client/scripts/generate-settings.py` writes `client/protocol/policy/src/settings_catalog_gen.rs`, `client/protocol/desktop-config/src/config/defaults_gen.rs`, `client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java` and `client/docs/settings.md`. Parity tests: `client/protocol/policy/tests/settings_catalog.rs`, `client/protocol/desktop-config/tests/settings_catalog_parity.rs`, `client/scripts/test_generate_settings.py`.
 
 ## Verification
@@ -50,11 +50,12 @@ Use this skill when adding, changing, renaming, or retiring a setting in Rubylig
 ### Tier 0 (Linux / local fast loop — runs all config, schema, locale, and Nightjar setting checks)
 
 ```bash
-python3 tools/dev.py cargo --incremental -- nextest run -p butterpollo-config --locked
+python3 tools/dev.py cargo -- nextest run -p butterpollo-config --locked
 (cd rust/web && node --test SettingsSchema.test.mjs SettingsHome.test.mjs SettingsTiers.test.mjs)
-python3 tools/dev.py cargo --client --incremental -- nextest run -p nightjar-policy --test settings_catalog --locked
-python3 tools/dev.py cargo --client --incremental -- nextest run -p nightjar-desktop-config --test settings_catalog_parity --locked
-python3 tools/dev.py cargo --client --incremental -- nextest run -p nightjar-desktop-ui -E 'test(settings)' --locked
+python3 tools/dev.py cargo --client -- nextest run -p nightjar-policy --test settings_catalog --locked
+python3 tools/dev.py cargo --client -- nextest run -p nightjar-desktop-config --test settings_catalog_parity --locked
+python3 tools/dev.py cargo --client -- nextest run -p nightjar-desktop-ui -E 'test(settings)' --locked
+python3 tools/build_lock.py --lane gradle --label settings-test -- ./client/gradlew -p client :app:testNonRootDebugUnitTest --tests 'com.limelight.preferences.SettingsRowCountTest' --tests 'com.limelight.preferences.SettingsKeysTest'
 python3 client/scripts/test_generate_settings.py
 python3 tools/generated_docs.py --check
 python3 tools/i18n.py check

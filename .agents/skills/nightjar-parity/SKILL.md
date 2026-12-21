@@ -3,12 +3,12 @@ name: nightjar-parity
 description: >-
   Use whenever changing Nightjar Android, Nightjar Desktop, shared protocol/policy
   crates, design tokens, Console Control Center, settings, virtual controller studio,
-  or translations to enforce 7.0 console-quality parity and product rules.
+  or translations to enforce console-quality parity and product rules.
 ---
 
 # Nightjar Parity & Console-Quality Craft Rules
 
-Nightjar (`client/`) is a host-neutral Moonlight-protocol client for Android (Phone, Handheld, Android TV / Fire TV), Desktop (Windows, Linux / Steam Deck, macOS), iOS/iPadOS, and LG webOS TVs, mirrored to `RamazanKara/nightjar`.
+Nightjar (`client/`) is a host-neutral Moonlight-protocol client for Android (Phone, Handheld, Android TV / Fire TV), Desktop (Windows, Linux / Steam Deck, macOS), iOS/iPadOS, and LG webOS TVs, mirrored to `RamazanKara/nightjar`. Global workspace rules live in `AGENTS.md` and `client/AGENTS.md`.
 
 ## 1. Design Tokens (Single Source of Truth)
 
@@ -37,7 +37,7 @@ Nightjar (`client/`) is a host-neutral Moonlight-protocol client for Android (Ph
 - Gate host extras strictly on `HostCapabilities` / `Feature` (`client/protocol/policy/src/http/capabilities.rs` + Java `HostCapabilities.java`) — never on host brand or `Family::Rubylight` / `Family.RUBYLIGHT` / `isRubylight()` (enforced by `tools/arch_check.py`).
 - Desktop builds on Windows, Linux, and macOS: gate Linux-only code with `target_os = "linux"` (never unannotated `cfg(unix)`, which includes macOS).
 - If any desktop `.spv` shader changes, regenerate its Metal translation with `python3 client/protocol/desktop-media/src/metal/generate.py`.
-- Run fast Tier-0 checks from the Rubylight root via `python3 tools/dev.py check --local` or `python3 tools/dev.py cargo --client --incremental -- nextest run --profile local -p <crate> --locked`.
+- Run fast Tier-0 checks from the Rubylight root via `python3 tools/dev.py check --local` or `python3 tools/dev.py cargo --client -- nextest run --profile local -p <crate> --locked` (warm `sccache` default; add `--incremental` only for tight single-crate iteration).
 
 ## 3. Hard Performance, Compositor & Contrast Invariants
 
@@ -50,9 +50,9 @@ Nightjar (`client/`) is a host-neutral Moonlight-protocol client for Android (Ph
 
 - Prefer a safe, measured default over adding a setting; visual preview-card Settings UX merges related switches and hides what does not apply to the current device/host.
 - Declare client settings in `client/protocol/policy/settings.toml` and regenerate via `python client/scripts/generate-settings.py` (see `.agents/skills/add-setting/SKILL.md`).
-- Every removed, merged, or renamed key MUST migrate or clear its stored values, and a retired key name is never reused (`SettingsKeysTest` + `PreferenceMigrations` on Android; serde alias + `migrate` in `client/protocol/desktop-config/src/config/migrate.rs`).
+- Every removed, merged, or renamed key MUST migrate or clear its stored values, and a retired key name is never reused (`SettingsKeysTest`, `SettingsRowCountTest`, `PreferenceMigrations` on Android; serde alias + `migrate` in `client/protocol/desktop-config/src/config/migrate.rs`).
 - Every setting's help says **what the player gets, what it costs, and when to change it** in **two short sentences**, across Android, Desktop, `client/protocol/policy/settings.toml`, and all 15 languages.
 - **Dynamic input glyphs**: derive button hints from the last `InputEvent` / SDL event via canonical `client/protocol/policy/src/input_glyphs.rs` (refactored from `client/protocol/desktop-ui/src/glyphs.rs`, preserving Moonlight V+ port credits in code comments/`NOTICE`/`THIRD_PARTY.md`/README): Xbox, PlayStation, Nintendo, Keyboard, and TV Remote (`OK` / `Hold OK`), and **no button hints for Touch or Mouse**. Every action must be reachable via controller, TV remote, keyboard, touch, and TalkBack/screen reader.
 - **All 15 locales** in the same change (use `python3 tools/i18n.py` + `tools/i18n_glossary.json`): `en` plus `de, es, fr, it, ja, ko, pl, pt-BR, ru, tr, uk, vi, zh-Hans, zh-Hant` in the topic XML files under `client/app/src/main/res/values*/` (and `-television` where overridden) and **`client/protocol/desktop-config/src/strings/<code>.jsonl`** for Desktop translations (embedded via `include_str!` in `client/protocol/desktop-config/src/strings.rs` and verified by `strings/tests.rs`). Use system face fallback for non-Latin-1 scripts (`pl, tr, vi, ru, uk, ja, ko, zh-*`) so no word mixes two fonts.
-- **Forbidden strings & identity**: NEVER put `"Experimental"` anywhere in UI; NEVER name any mod (Nucleus Co-op, ANR) in UI or Nightjar; use `"Quit game"` (never `"Close game"`). NEVER change `applicationId` `com.butterpollo.client` or the signing key; NEVER touch `keystore.properties`.
+- **Forbidden strings & identity**: NEVER put `"Experimental"` anywhere in UI; NEVER name any mod (GPL-3.0 §7(e)) in UI or Nightjar; use `"Quit game"` (never `"Close game"`). NEVER change `applicationId` `com.butterpollo.client` or the signing key; NEVER touch `keystore.properties`.
 - **Release notes**: write fragments in `client/notes.d/<topic>.md` (`## en` and/or `## desktop`), keeping Google Play store changelog <= 500 characters (`tools/nightjar_notes.py`).

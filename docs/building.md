@@ -144,8 +144,8 @@ Local Android checks keep generated classes, test results and lint reports in a 
 To measure library changes, run the two release benchmarks separately on an idle machine. Each reports the median of 11 runs and checks the result. The host imports 1,500 ROMs using one emulator. Nightjar merges 5,000 games and hides 500 of them. Both use synthetic, in-memory libraries, so the timings exclude disk scans, network requests and rendering.
 
 ```sh
-python3 tools/dev.py cargo --incremental -- test --locked --release -p butterpollo-session --lib library_import_benchmark -- --ignored --nocapture
-python3 tools/dev.py cargo --client --incremental -- test --locked --release -p nightjar-policy --lib library_merge_benchmark -- --ignored --nocapture
+python3 tools/dev.py cargo -- test --locked --release -p butterpollo-session --lib library_import_benchmark -- --ignored --nocapture
+python3 tools/dev.py cargo --client -- test --locked --release -p nightjar-policy --lib library_merge_benchmark -- --ignored --nocapture
 ```
 
 Use `tools\dev.ps1 check -DryRun` to preview the checks selected for this

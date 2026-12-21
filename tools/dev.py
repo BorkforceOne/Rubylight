@@ -494,9 +494,12 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     client_all = service = gradle_all = web = tools = client_scripts = decky = interop_hit = arch_hit = i18n = code_map_hit = False
     for path in paths:
         hit = False
-        if path in code_map.MAPS:
+        if code_map.is_checked_doc(path):
             code_map_hit = True
             hit = True
+            if path.startswith(code_map.SKILLS_DIR + '/'):
+                tools = True
+                tools_paths.append('tools/test_scaffold.py')
         if path.endswith('.md'):
             if not hit and not generated_docs.affected([path]):
                 notes.append(path)
@@ -647,7 +650,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(Check('decky', 'decky', ['client/decky/tests']))
         if i18n:
             checks.append(Check('i18n', 'i18n', ['tools/i18n.py check']))
-        checks.append(Check('code-map', 'code_map', ['docs/code-map.md', 'client/docs/code-map.md']))
+        checks.append(Check('code-map', 'code_map',
+                            [*code_map.MAPS, *code_map.AGENT_DOCS, f'{code_map.SKILLS_DIR}/*/SKILL.md']))
         checks.append(Check('arch-check', 'arch', ['tools/arch_check.py']))
         checks.append(Check('generated-docs', 'generated', [d.path for d in generated_docs.DOCS]))
         return checks, notes
@@ -689,7 +693,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     if generated:
         checks.append(Check('generated-docs', 'generated', [d.path for d in generated]))
     if code_map_hit:
-        checks.append(Check('code-map', 'code_map', list(code_map.MAPS)))
+        checks.append(Check('code-map', 'code_map',
+                            [*code_map.MAPS, *code_map.AGENT_DOCS, f'{code_map.SKILLS_DIR}/*/SKILL.md']))
     if checks or arch_hit:
         checks.append(Check('arch-check', 'arch', ['tools/arch_check.py']))
     return checks, notes

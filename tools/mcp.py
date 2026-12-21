@@ -5,9 +5,11 @@ usage: python3 tools/mcp.py build [--release|--debug] [--install-dir DIR] [--jso
        python3 tools/mcp.py run [--dev] [--target auto|desktop|nightjar|host] [--manifest PATH] [--install-dir DIR] [--staged-path PATH] [-- <extra args>]
        python3 tools/mcp.py print-config [--dev] [--target auto|desktop|nightjar|host] [--manifest PATH] [--staged-path PATH] [--install-dir DIR]
 
-All builds run through `tools/dev.py cargo --incremental` so no private target/
-cache is left inside the worktree. The resulting binary is staged outside the
-leased Cargo target pool to a stable absolute path for MCP clients.
+All builds run through `tools/dev.py cargo` (warm `sccache` target pool by
+default; pass `--incremental` to opt into a checkout-pinned incremental slot)
+so no private target/ cache is left inside the worktree. The resulting binary
+is staged outside the leased Cargo target pool to a stable absolute path for
+MCP clients.
 """
 from __future__ import annotations
 
@@ -122,19 +124,20 @@ def stage_binary(source: pathlib.Path, destination: pathlib.Path) -> tuple[pathl
 
 def build_and_stage(
     release: bool = True,
+    incremental: bool = False,
     install_dir: str | pathlib.Path | None = None,
     root: pathlib.Path = ROOT,
     emit_json: bool = False,
 ) -> tuple[int, dict[str, object] | None]:
-    """Build `rubylight-mcp` via `tools/dev.py cargo --incremental` and stage it."""
+    """Build `rubylight-mcp` via `tools/dev.py cargo` and stage it."""
     cargo_cmd = [
         sys.executable,
         str(root / 'tools' / 'dev.py'),
         'cargo',
-        '--incremental',
-        '--',
-        'build',
     ]
+    if incremental:
+        cargo_cmd.append('--incremental')
+    cargo_cmd += ['--', 'build']
     if release:
         cargo_cmd.append('--release')
     cargo_cmd.extend(['-p', 'rubylight-mcp'])
@@ -258,7 +261,12 @@ def build_client_config(
 
 def _cmd_build(args: argparse.Namespace) -> int:
     release = not args.debug
-    rc, _ = build_and_stage(release=release, install_dir=args.install_dir, emit_json=args.json)
+    rc, _ = build_and_stage(
+        release=release,
+        incremental=args.incremental,
+        install_dir=args.install_dir,
+        emit_json=args.json,
+    )
     return rc
 
 
@@ -324,10 +332,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p_build = sub.add_parser('build', help='Build rubylight-mcp via tools/dev.py cargo --incremental and stage it.')
+    p_build = sub.add_parser('build', help='Build rubylight-mcp via tools/dev.py cargo and stage it.')
     mode = p_build.add_mutually_exclusive_group()
     mode.add_argument('--release', action='store_true', default=True, help='Build in release mode (default).')
     mode.add_argument('--debug', action='store_true', help='Build in debug mode.')
+    p_build.add_argument('--incremental', action='store_true', help='Opt into a checkout-pinned CARGO_INCREMENTAL=1 slot.')
     p_build.add_argument('--install-dir', type=pathlib.Path, help='Override staging directory.')
     p_build.add_argument('--json', action='store_true', help='Print staged path and SHA-256 as JSON.')
     p_build.set_defaults(func=_cmd_build)
