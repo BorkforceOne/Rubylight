@@ -788,9 +788,14 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                         row.detail = readiness_msg.to_owned();
                     }
                 }
-                Some(StartupBlocker::Audio) => {
-                    let policy = services::provisioning(&h).unwrap_or_default();
-                    let target = if policy.playback { "playback" } else { "audio" };
+                Some(blocker @ (StartupBlocker::Audio | StartupBlocker::Microphone)) => {
+                    let target = if blocker == StartupBlocker::Audio
+                        && services::provisioning(&h).unwrap_or_default().playback
+                    {
+                        "playback"
+                    } else {
+                        "audio"
+                    };
                     if let Some(row) = checks.iter_mut().find(|c| c.id == target) {
                         row.state = State::Blocked;
                         row.detail = readiness_msg.to_owned();

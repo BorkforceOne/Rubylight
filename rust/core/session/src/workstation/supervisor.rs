@@ -131,6 +131,14 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalReason {
+    OwnerConsole,
+    OwnerControl,
+    OwnerSignIn,
+    OwnerIdentity,
+    OwnerRedirection,
+    OwnerPlayback,
+    OwnerMicrophone,
+    OwnerSecurityKey,
     ChildDesktop,
     ClipboardHistory,
     ClipboardRoaming,
@@ -139,9 +147,23 @@ pub enum RefusalReason {
     WorkerCheck,
 }
 
+impl std::fmt::Display for RefusalReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
 impl RefusalReason {
     pub const fn code(self) -> &'static str {
         match self {
+            Self::OwnerConsole => "owner_console",
+            Self::OwnerControl => "owner_control",
+            Self::OwnerSignIn => "owner_sign_in",
+            Self::OwnerIdentity => "owner_identity",
+            Self::OwnerRedirection => "owner_redirection",
+            Self::OwnerPlayback => "owner_playback",
+            Self::OwnerMicrophone => "owner_microphone",
+            Self::OwnerSecurityKey => "owner_security_key",
             Self::ChildDesktop => "child_desktop",
             Self::ClipboardHistory => "clipboard_history",
             Self::ClipboardRoaming => "clipboard_roaming",
@@ -153,6 +175,14 @@ impl RefusalReason {
 
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
+            "owner_console" => Some(Self::OwnerConsole),
+            "owner_control" => Some(Self::OwnerControl),
+            "owner_sign_in" => Some(Self::OwnerSignIn),
+            "owner_identity" => Some(Self::OwnerIdentity),
+            "owner_redirection" => Some(Self::OwnerRedirection),
+            "owner_playback" => Some(Self::OwnerPlayback),
+            "owner_microphone" => Some(Self::OwnerMicrophone),
+            "owner_security_key" => Some(Self::OwnerSecurityKey),
             "child_desktop" => Some(Self::ChildDesktop),
             "clipboard_history" => Some(Self::ClipboardHistory),
             "clipboard_roaming" => Some(Self::ClipboardRoaming),

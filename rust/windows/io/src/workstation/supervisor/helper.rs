@@ -5,7 +5,7 @@ mod playback;
 mod services;
 use super::service::{Answer, Operation, Process, Setup};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
-use crate::audio_route::workstation::ChildPlaybackPin;
+use crate::audio_route::workstation::{ChildPlaybackPin, PlaybackCandidate};
 use crate::workstation::{
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
     desktop::{SignIn, child_desktop},
@@ -280,12 +280,12 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
     let mut services = pipes
         .map(|ids| services::Server::new(ids, args.host, playback, playback_gate.clone()))
         .transpose()?;
-    let speakers =
-        if playback && args.role == butterpollo_session::workstation::supervisor::Role::Owner {
-            Some(crate::audio_route::workstation::PlaybackCandidate::for_feed()?)
-        } else {
-            None
-        };
+    // Keep a failed pin as a refusal for Open. Exiting before reading the
+    // request would turn this into an unexplained broken pipe at the host.
+    let speakers = (owner && playback)
+        .then(PlaybackCandidate::for_feed)
+        .transpose()
+        .map_err(|_| RefusalReason::OwnerPlayback);
     let mut endpoint = Endpoint::new(
         args.role,
         Windows {
@@ -441,9 +441,18 @@ struct Windows {
     control_id: String,
     playback: bool,
     microphone: bool,
-    speakers: Option<crate::audio_route::workstation::PlaybackCandidate>,
+    speakers: Result<Option<PlaybackCandidate>, RefusalReason>,
     peer_checked: Cell<Option<Instant>>,
     playback_invalidator: PlaybackInvalidator,
+}
+
+impl Windows {
+    fn speakers(&self) -> ProviderResult<Option<&PlaybackCandidate>> {
+        self.speakers
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(|reason| reason.into_error())
+    }
 }
 
 impl HelperPlatform for Windows {
@@ -451,23 +460,25 @@ impl HelperPlatform for Windows {
     type Peer = WorkerPeer;
 
     fn owner(&self, parent: u32, prompt: bool) -> ProviderResult<RetainedDesktop> {
-        if private(process::current_session())? != parent || process::console_session() != parent {
-            return Err(ProviderError::Unavailable);
+        if process::current_session().ok() != Some(parent) || process::console_session() != parent {
+            return Err(RefusalReason::OwnerConsole.into_error());
         }
+        let speakers = self.speakers()?;
         if let Some(display) = &self.display {
             let sign_in = if prompt {
                 SignIn::LocalWindowsPrompt
             } else {
                 SignIn::Automatic
             };
-            return private(crate::workstation::desktop::provisioned(
+            return crate::workstation::desktop::provisioned(
                 sign_in,
-                self.speakers.as_ref(),
+                speakers,
                 self.microphone,
                 display.clone(),
-            ));
+            )
+            .map_err(|_| RefusalReason::OwnerPlayback.into_error());
         }
-        if self.speakers.is_some() || self.microphone {
+        if speakers.is_some() || self.microphone {
             return Err(ProviderError::Unavailable);
         }
         Ok(child_desktop(if prompt {
@@ -539,7 +550,7 @@ impl HelperPlatform for Windows {
 
     fn check_peer(&self, peer: &WorkerPeer) -> ProviderResult<()> {
         let last = self.peer_checked.take();
-        if let Some(pin) = &self.speakers {
+        if let Some(pin) = self.speakers()? {
             private(pin.check_feed())?;
         }
         let started = Instant::now();

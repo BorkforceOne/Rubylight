@@ -292,6 +292,7 @@ struct State {
     apps: RefCell<Vec<u64>>,
     events: RefCell<Vec<&'static str>>,
     fail: Cell<&'static str>,
+    open_error: Cell<Option<ProviderError>>,
     verifies: Cell<usize>,
     account: Cell<Option<&'static str>>,
 }
@@ -347,6 +348,11 @@ impl Channel for Handle {
                 _ => panic!("unexpected operation"),
             };
             state.event(step)?;
+            if step == "open"
+                && let Some(error) = state.open_error.take()
+            {
+                return Err(error);
+            }
             Ok(status)
         })?;
         match (state.fail.get(), original) {
@@ -906,4 +912,36 @@ fn refusal_reason_propagates_fixed_codes_and_strips_arbitrary_diagnostics() {
     let stripped_wire = serde_json::to_string(&stripped).unwrap();
     assert!(!stripped_wire.contains("secret"));
     assert!(!stripped_wire.contains("reason"));
+}
+
+#[test]
+fn owner_open_refusal_round_trips_only_fixed_reasons_and_still_allows_cleanup() {
+    for reason in [
+        RefusalReason::OwnerConsole,
+        RefusalReason::OwnerControl,
+        RefusalReason::OwnerSignIn,
+        RefusalReason::OwnerIdentity,
+        RefusalReason::OwnerRedirection,
+        RefusalReason::OwnerPlayback,
+        RefusalReason::OwnerMicrophone,
+        RefusalReason::OwnerSecurityKey,
+    ] {
+        let (mut desktop, state) = fixture();
+        state.open_error.set(Some(reason.into_error()));
+        assert_eq!(serde_json::to_value(reason).unwrap(), reason.code());
+        assert_eq!(desktop.connect(4), Err(reason.into_error()));
+        desktop.end(4).unwrap();
+        assert_eq!(
+            *state.events.borrow(),
+            ["owner", "open", "end", "reap_owner", "closed"]
+        );
+    }
+    // A non-allowlisted error must produce the same reasonless refusal
+    // as an older helper, even if its text begins with a valid code.
+    let (mut desktop, state) = fixture();
+    state.open_error.set(Some(ProviderError::failed(
+        r"owner_sign_in C:\Users\private",
+    )));
+    assert_eq!(desktop.connect(4), Err(ProviderError::Unavailable));
+    desktop.end(4).unwrap();
 }

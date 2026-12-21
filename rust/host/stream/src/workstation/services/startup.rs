@@ -37,6 +37,14 @@ const MEASURE: &str = "Windows could not verify the private child display, encod
 const CLIPBOARD_HISTORY: &str = "Windows Clipboard history is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again.";
 const CLIPBOARD_ROAMING: &str = "Windows Clipboard sync across devices is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again.";
 const CLIPBOARD_PRIVACY: &str = "Windows could not verify that Clipboard history and cloud sync are turned off. Open Windows Settings → System → Clipboard (or use Repair), then try again.";
+const OWNER_CONSOLE: &str = "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running.";
+const OWNER_CONTROL: &str = "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC.";
+const OWNER_SIGN_IN: &str = "Windows could not connect or sign in to the child session. If child sessions were enabled after sign-in, save your work, sign out of Windows and sign back in.";
+const OWNER_IDENTITY: &str = "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying.";
+const OWNER_REDIRECTION: &str = "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection.";
+const OWNER_PLAYBACK: &str = "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry.";
+const OWNER_MICROPHONE: &str = "Work could not set up the private Remote Desktop microphone. Turn off isolated microphone in Setup and retry to check the other routes.";
+const OWNER_SECURITY_KEY: &str = "The private Remote Desktop security key channel could not start. Check the Rubylight installation and Windows policies for Remote Desktop plug-ins.";
 const CHILD_AUDIO: &str = "Windows could not verify the isolated audio route inside the child session. Check your virtual audio devices or turn off isolated audio/microphone in Setup, then try again.";
 const CHILD_DESKTOP: &str = "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying.";
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
@@ -47,6 +55,7 @@ pub enum StartupBlocker {
     Provider,
     Clipboard,
     Audio,
+    Microphone,
     Isolation,
 }
 
@@ -56,8 +65,11 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
         CLIPBOARD_HISTORY | CLIPBOARD_ROAMING | CLIPBOARD_PRIVACY => {
             Some(StartupBlocker::Clipboard)
         }
-        CHILD_AUDIO => Some(StartupBlocker::Audio),
-        CHILD_DESKTOP | MEASURE => Some(StartupBlocker::Isolation),
+        CHILD_AUDIO | OWNER_PLAYBACK => Some(StartupBlocker::Audio),
+        OWNER_MICROPHONE => Some(StartupBlocker::Microphone),
+        OWNER_IDENTITY | OWNER_REDIRECTION | OWNER_SECURITY_KEY | CHILD_DESKTOP | MEASURE => {
+            Some(StartupBlocker::Isolation)
+        }
         _ => Some(StartupBlocker::Provider),
     }
 }
@@ -66,6 +78,14 @@ fn measurement_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
 ) -> &'static str {
     match RefusalReason::from_error(error) {
+        Some(RefusalReason::OwnerConsole) => OWNER_CONSOLE,
+        Some(RefusalReason::OwnerControl) => OWNER_CONTROL,
+        Some(RefusalReason::OwnerSignIn) => OWNER_SIGN_IN,
+        Some(RefusalReason::OwnerIdentity) => OWNER_IDENTITY,
+        Some(RefusalReason::OwnerRedirection) => OWNER_REDIRECTION,
+        Some(RefusalReason::OwnerPlayback) => OWNER_PLAYBACK,
+        Some(RefusalReason::OwnerMicrophone) => OWNER_MICROPHONE,
+        Some(RefusalReason::OwnerSecurityKey) => OWNER_SECURITY_KEY,
         Some(RefusalReason::ClipboardHistory) => CLIPBOARD_HISTORY,
         Some(RefusalReason::ClipboardRoaming) => CLIPBOARD_ROAMING,
         Some(RefusalReason::ClipboardPrivacy) => CLIPBOARD_PRIVACY,
@@ -647,6 +667,30 @@ mod tests {
         assert_eq!(measurement_result(Ok(()), false, true), Err(RECOVER));
         assert_eq!(measurement_result(Ok(()), true, true), Ok(()));
     }
+    #[test]
+    fn owner_refusals_select_the_failed_check_without_masking_uncertain_cleanup() {
+        use RefusalReason::*;
+        use StartupBlocker::*;
+        let path = Path::new("workstation-owner-blocker-test");
+        for (reason, message, row) in [
+            (OwnerConsole, OWNER_CONSOLE, Provider),
+            (OwnerControl, OWNER_CONTROL, Provider),
+            (OwnerSignIn, OWNER_SIGN_IN, Provider),
+            (OwnerIdentity, OWNER_IDENTITY, Isolation),
+            (OwnerRedirection, OWNER_REDIRECTION, Isolation),
+            (OwnerPlayback, OWNER_PLAYBACK, Audio),
+            (OwnerMicrophone, OWNER_MICROPHONE, Microphone),
+            (OwnerSecurityKey, OWNER_SECURITY_KEY, Isolation),
+        ] {
+            let proof = Err::<(), _>(reason.into_error());
+            assert_eq!(measurement_result(proof.clone(), false, true), Err(message));
+            assert_eq!(measurement_result(proof, true, false), Err(RECOVER));
+            report(path, message);
+            assert_eq!(blocker(path), Some(row));
+        }
+        report(path, DISABLED);
+    }
+
     #[test]
     fn measurement_result_maps_typed_refusal_reasons_to_actionable_messages() {
         assert_eq!(

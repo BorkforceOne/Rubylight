@@ -18,6 +18,7 @@
 //! The private speaker test checks a live local device binding on this STA.
 //! The 2026-12-17 update scopes display requests to this retained RDP control.
 //! The 2026-12-18 update checks both WTS sign-ins during supervised bursts.
+//! The 2026-12-21 update reports fixed refusal codes for supervised startup.
 //! The child-session API is documented by Microsoft at
 //! <https://learn.microsoft.com/windows/win32/termserv/child-sessions>.
 
@@ -32,6 +33,7 @@ use butterpollo_session::workstation::{
     child::ChildSessions,
     provider::ProviderError,
     retained::{DesktopOwner, RetainedDesktop},
+    supervisor::RefusalReason,
 };
 use resize::DisplayPipe;
 use std::{
@@ -563,6 +565,7 @@ impl Rdp {
         // certificate and authentication policy intact.
         self.extended("ConnectToChildSession", &Variant::yes())?;
         self.check_routes(false, false)
+            .context(RefusalReason::OwnerRedirection)
     }
     fn connect(&self) -> Result<()> {
         call(&self.control, "Connect").context("calling the RDP client's Connect")
@@ -1277,10 +1280,11 @@ impl Owner {
     }
 
     fn start(&mut self, deadline: Instant) -> Result<ChildSessions> {
+        use RefusalReason::*;
         self.child_identity_uncertain = false;
-        let reservation = Reservation::acquire()?;
+        let reservation = Reservation::acquire().context(OwnerConsole)?;
         TIMED_OUT.set(false);
-        let parent = preflight()?;
+        let parent = preflight().context(OwnerConsole)?;
         let timeout = self.sign_in.timeout();
         let prompt = matches!(self.sign_in, SignIn::LocalWindowsPrompt);
         let ole = OleGuard::init()?;
@@ -1290,7 +1294,7 @@ impl Owner {
             window.check_background()?;
         }
         if self.microphone() {
-            super::microphone::install()?;
+            super::microphone::install().context(OwnerMicrophone)?;
             super::microphone::reset();
         }
         rdp.configure(prompt)?;
@@ -1298,30 +1302,41 @@ impl Owner {
             .display
             .as_ref()
             .map(|_| super::webauthn::Companion::load())
-            .transpose()?;
+            .transpose()
+            .context(OwnerSecurityKey)?;
         if let Some(keys) = &keys {
             let advanced = get(&rdp.control, "AdvancedSettings9")?.into_dispatch()?;
-            put(&advanced, "PluginDlls", &Variant::text(keys.path()))?;
+            put(&advanced, "PluginDlls", &Variant::text(keys.path())).context(OwnerSecurityKey)?;
         }
         if let Some(binding) = self.speakers() {
-            rdp.configure_playback(binding.checked_id()?, self.microphone())?;
+            rdp.configure_playback(
+                binding.checked_id().context(OwnerPlayback)?,
+                self.microphone(),
+            )
+            .context(OwnerPlayback)?;
         } else if self.silent() {
             // Only a diagnostic Observation can request this route. Whether
             // Windows can sign in automatically is independent of audio.
             rdp.configure_silent_audio()?;
         } else if self.microphone() {
-            rdp.configure_microphone()?;
+            rdp.configure_microphone().context(OwnerMicrophone)?;
         }
-        ensure!(
-            preflight()? == parent,
-            "console changed while configuring the control"
-        );
+        if preflight().context(OwnerConsole)? != parent {
+            return Err(
+                anyhow::anyhow!("console changed while configuring the control")
+                    .context(OwnerConsole),
+            );
+        }
         // Even a failed Connect may have changed Windows state. Keep the
         // control for rollback, never infer ownership from a later inventory.
         if let Some(binding) = self.speakers() {
-            rdp.check_audio(Some(binding.checked_id()?), self.microphone())?;
+            rdp.check_audio(
+                Some(binding.checked_id().context(OwnerPlayback)?),
+                self.microphone(),
+            )
+            .context(OwnerRedirection)?;
         } else if self.microphone() {
-            rdp.check_audio(None, true)?;
+            rdp.check_audio(None, true).context(OwnerRedirection)?;
         }
         let connection = self.connection.insert(Connection {
             rdp,
@@ -1339,7 +1354,8 @@ impl Owner {
         let attempt = connection
             .rdp
             .connect()
-            .and_then(|_| wait_for_connected(&connection.rdp, timeout, prompt));
+            .and_then(|_| wait_for_connected(&connection.rdp, timeout, prompt))
+            .context(OwnerSignIn);
         connection.window.stop_timer();
         connection.window.background()?;
         if prompt {
@@ -1349,7 +1365,7 @@ impl Owner {
                 "Automatic child connection failed. Check that Windows child sessions were enabled before the current PC sign-in. Smart card sign-ins require a local Windows prompt.",
             )?;
         }
-        let child = connected_child(&connection.rdp, parent, before)?;
+        let child = connected_child(&connection.rdp, parent, before).context(OwnerIdentity)?;
         connection.child = Some(child);
         self.check()
     }
@@ -1374,24 +1390,31 @@ impl Owner {
         if self.display.is_none() || super::readback_due(self.last_inventory, started) {
             if let Err(error) = check_live_child(connection.parent, child) {
                 self.child_identity_uncertain = true;
-                return Err(error);
+                return Err(error.context(RefusalReason::OwnerIdentity));
             }
             self.last_inventory = Some(started);
         } else {
-            let still_live = process::current_session()? == connection.parent.session()
+            let still_live = process::current_session().context(RefusalReason::OwnerIdentity)?
+                == connection.parent.session()
                 && process::console_session() == connection.parent.session()
                 && connection.parent.active()
                 && child.active();
             if !still_live {
                 self.child_identity_uncertain = true;
-                anyhow::bail!("workstation sign-in changed");
+                return Err(anyhow::anyhow!("workstation sign-in changed")
+                    .context(RefusalReason::OwnerIdentity));
             }
         }
         if let Some(binding) = self.speakers() {
-            let checked = binding
-                .checked_id()
-                .and_then(|id| connection.rdp.check_audio(Some(id), self.microphone()))
-                .and_then(|_| binding.checked_id().map(|_| ()));
+            let checked_id = || binding.checked_id().context(RefusalReason::OwnerPlayback);
+            let checked = checked_id()
+                .and_then(|id| {
+                    connection
+                        .rdp
+                        .check_audio(Some(id), self.microphone())
+                        .context(RefusalReason::OwnerRedirection)
+                })
+                .and_then(|_| checked_id());
             if let Err(error) = checked {
                 self.abort_speaker_test();
                 return Err(error);
@@ -1399,7 +1422,8 @@ impl Owner {
         } else {
             connection
                 .rdp
-                .check_routes(self.silent(), self.microphone())?;
+                .check_routes(self.silent(), self.microphone())
+                .context(RefusalReason::OwnerRedirection)?;
         }
         Ok(ChildSessions {
             parent: connection.parent.session(),
@@ -1432,6 +1456,16 @@ impl Owner {
     }
 }
 
+// Only typed context crosses the supervised boundary. Never derive a code
+// from Windows messages, identities, file names or COM diagnostics.
+fn owner_refusal(error: &anyhow::Error) -> ProviderError {
+    error
+        .downcast_ref::<RefusalReason>()
+        .copied()
+        .unwrap_or(RefusalReason::OwnerControl)
+        .into_error()
+}
+
 impl DesktopOwner for Owner {
     fn open(&mut self, deadline: Instant) -> Result<ChildSessions, ProviderError> {
         let pair = self.start(deadline).map_err(|error| {
@@ -1444,12 +1478,18 @@ impl DesktopOwner for Owner {
             {
                 connection.child = None;
             }
-            ProviderError::failed(format!("{error:#}"))
+            if self.display.is_some() {
+                owner_refusal(&error)
+            } else {
+                // Preserve local diagnostic detail for the standalone probe.
+                ProviderError::failed(format!("{error:#}"))
+            }
         })?;
         // A missing DVC listener invalidates the opening, but does not erase
         // the independently verified child required for rollback.
         if let Some(keys) = self.connection.as_ref().and_then(|c| c.keys.as_ref()) {
-            keys.ready().map_err(|_| ProviderError::Unavailable)?;
+            keys.ready()
+                .map_err(|_| RefusalReason::OwnerSecurityKey.into_error())?;
         }
         Ok(pair)
     }
@@ -1480,7 +1520,7 @@ impl DesktopOwner for Owner {
     }
 
     fn verify(&mut self) -> Result<ChildSessions, ProviderError> {
-        self.check().map_err(|_| ProviderError::Unavailable)
+        self.check().map_err(|error| owner_refusal(&error))
     }
 
     fn finish(&mut self) -> Result<(), ProviderError> {
@@ -1530,6 +1570,22 @@ impl DesktopOwner for Owner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_refusal_uses_typed_context_only() {
+        let detail = anyhow::anyhow!("owner_playback");
+        assert_eq!(
+            owner_refusal(&detail),
+            RefusalReason::OwnerControl.into_error()
+        );
+        let nested = detail
+            .context(RefusalReason::OwnerSignIn)
+            .context("private Windows diagnostic");
+        assert_eq!(
+            owner_refusal(&nested),
+            RefusalReason::OwnerSignIn.into_error()
+        );
+    }
 
     #[test]
     fn disabled_means_explicit_false_or_integer_zero() {
