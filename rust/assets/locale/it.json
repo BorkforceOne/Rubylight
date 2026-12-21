@@ -778,7 +778,10 @@
     "nvenc_twopass_desc": "Esegue una passata di analisi per fotogramma per distribuire meglio i bit. 'quarter_res' è predefinito e consigliato; Disattivato può causare picchi e perdita di pacchetti.",
     "nvenc_weighted_prediction_desc": "Migliora la qualità nelle dissolvenze e nei cambi di luminosità, ma disattiva la codifica split-frame per HEVC. Richiede Direct3D 11; su Direct3D 12 ripiega con un avviso.",
     "nvidia_virtual_display_vsync": "Forza VSync sul display virtuale",
-    "nvidia_virtual_display_vsync_desc": "Opzionale (disattivato per impostazione predefinita). Attiva temporaneamente il VSync globale NVIDIA per la durata degli streaming su display virtuale per correggere i fotogrammi saltati (es. DLSS Frame Generation). Ripristina l'impostazione originale a fine streaming; i profili per gioco restano intatti. Riavvia i giochi in esecuzione."
+    "nvidia_virtual_display_vsync_desc": "Opzionale (disattivato per impostazione predefinita). Attiva temporaneamente il VSync globale NVIDIA per la durata degli streaming su display virtuale per correggere i fotogrammi saltati (es. DLSS Frame Generation). Ripristina l'impostazione originale a fine streaming; i profili per gioco restano intatti. Riavvia i giochi in esecuzione.",
+    "sdl_gamepad_compatibility": "Compatibilità Xbox nei giochi SDL",
+    "sdl_gamepad_compatibility_desc": "Ripristina il funzionamento dei pulsanti e delle levette nei giochi SDL meno recenti che rilevano solo LT e RT. Chiudi e riavvia il gioco per applicare le modifiche.",
+    "sdl_gamepad_compatibility_details": "In modalità automatica, Rubylight disattiva SDL Raw Input quando avvia un gioco con 1–4 controller virtuali Xbox One o Xbox Series. Attiva l’opzione per includere anche i controller collegati in seguito o disattivala per conservare le impostazioni predefinite del gioco. Le impostazioni di input SDL esplicite hanno la precedenza. XInput supporta quattro controller e può modificare la mappatura dei pulsanti."
   },
   "index": {
     "description": "Rubylight è una piattaforma autonoma di game stream per Moonlight.",

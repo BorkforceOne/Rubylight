@@ -778,7 +778,10 @@
     "nvenc_twopass_desc": "Chạy bước phân tích trên mỗi khung để phân bổ bit tốt hơn và giữ đúng tốc độ bit. 'quarter_res' là mặc định và được khuyên dùng; Tắt có thể gây đột biến và mất gói.",
     "nvenc_weighted_prediction_desc": "Cải thiện chất lượng khi chuyển cảnh mờ và đổi độ sáng, nhưng tắt chia khung cho HEVC. Yêu cầu Direct3D 11; trên Direct3D 12 sẽ quay lui kèm cảnh báo.",
     "nvidia_virtual_display_vsync": "Buộc VSync trên màn hình ảo",
-    "nvidia_virtual_display_vsync_desc": "Tùy chọn (mặc định tắt). Tạm bật VSync toàn cục của NVIDIA trong suốt phiên màn hình ảo để khắc phục bỏ khung hình (như với DLSS Frame Generation). Khôi phục cài đặt ban đầu khi kết thúc; hồ sơ từng trò chơi và giá trị tùy chỉnh được giữ nguyên. Khởi động lại trò chơi đang chạy."
+    "nvidia_virtual_display_vsync_desc": "Tùy chọn (mặc định tắt). Tạm bật VSync toàn cục của NVIDIA trong suốt phiên màn hình ảo để khắc phục bỏ khung hình (như với DLSS Frame Generation). Khôi phục cài đặt ban đầu khi kết thúc; hồ sơ từng trò chơi và giá trị tùy chỉnh được giữ nguyên. Khởi động lại trò chơi đang chạy.",
+    "sdl_gamepad_compatibility": "Khả năng tương thích với Xbox trong trò chơi SDL",
+    "sdl_gamepad_compatibility_desc": "Giúp các nút và cần analog hoạt động trở lại trong các trò chơi SDL cũ chỉ nhận LT và RT. Thoát rồi mở lại trò chơi để áp dụng thay đổi.",
+    "sdl_gamepad_compatibility_details": "Ở chế độ tự động, Rubylight tắt SDL Raw Input khi khởi chạy trò chơi với 1–4 tay cầm Xbox One hoặc Xbox Series ảo. Bật tùy chọn này để áp dụng cho cả tay cầm kết nối sau đó hoặc tắt để giữ thiết lập mặc định của trò chơi. Các thiết lập đầu vào SDL được chỉ định rõ sẽ được ưu tiên. XInput hỗ trợ bốn tay cầm và có thể thay đổi cách gán nút."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",

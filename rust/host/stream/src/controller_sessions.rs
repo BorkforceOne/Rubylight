@@ -472,25 +472,31 @@ fn arrivals(value: &str) -> Result<Vec<Input>> {
         })
         .collect()
 }
-/// RAII guard for controllers newly created by [`prepare`]. If the launch fails or is cancelled
-/// before it hands off to the client, dropping this guard unplugs the newly created session so it
-/// does not linger parked in the pool. Call [`Self::keep`] once the launch is committed.
+/// The profiles prepared for this launch, including a reused session. Only a
+/// newly created session needs unplugging if the launch fails before [`Self::keep`].
 pub struct PreparedControllers {
-    host: Shared,
-    key: Option<String>,
+    rollback: Option<(Shared, String)>,
+    pub(crate) vhf_xbox: u32,
 }
 
 impl PreparedControllers {
+    fn new(h: &Shared, launch: &Launch, created: bool) -> Self {
+        Self {
+            rollback: created.then(|| (h.clone(), key(launch))),
+            vhf_xbox: 0,
+        }
+    }
+
     /// Commits the prepared controllers to the pending launch so dropping the guard keeps them.
     pub fn keep(mut self) {
-        self.key = None;
+        self.rollback = None;
     }
 }
 
 impl Drop for PreparedControllers {
     fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
-            self.host.controller_sessions.unplug(&key);
+        if let Some((host, key)) = self.rollback.take() {
+            host.controller_sessions.unplug(&key);
         }
     }
 }
@@ -573,10 +579,7 @@ fn prepare_with_timeout(
         bail!("controllers are disabled on the host");
     }
     let (pads, created) = acquire_for_checked(h, launch, &config)?;
-    let guard = created.then(|| PreparedControllers {
-        host: h.clone(),
-        key: Some(key(launch)),
-    });
+    let mut prepared = PreparedControllers::new(h, launch, created);
     pads.activate();
     let mut mask = 0;
     for event in events {
@@ -586,14 +589,17 @@ fn prepare_with_timeout(
         pads.send(event);
     }
     let ready = pads.wait_ready(mask, timeout);
+    if ready {
+        prepared.vhf_xbox = pads.prepared_vhf_xbox(mask);
+    }
     pads.park();
-    // Release our strong reference before returning an error so dropping `guard` removes and stops
+    // Release our strong reference before returning an error so dropping `prepared` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
     drop(pads);
     if !ready {
         bail!("{}", not_ready(&launch.warnings.snapshot()));
     }
-    Ok(guard)
+    Ok(Some(prepared))
 }
 /// What a launch says when its controllers did not appear in time. A missing
 /// driver or USB/IP client has raised its own warning by then, and that
@@ -914,10 +920,7 @@ mod tests {
         // A freshly created controller session is removed if its PreparedControllers guard drops.
         let (pads, created) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
         assert!(created);
-        let guard = PreparedControllers {
-            host: f.host.clone(),
-            key: Some(key(&phone_stream)),
-        };
+        let guard = PreparedControllers::new(&f.host, &phone_stream, created);
         drop(pads);
         drop(guard);
         assert!(
@@ -933,13 +936,19 @@ mod tests {
         // device without touching another device's parked session.
         let (pads, created) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
         assert!(created);
-        let guard = PreparedControllers {
-            host: f.host.clone(),
-            key: Some(key(&phone_stream)),
-        };
+        let guard = PreparedControllers::new(&f.host, &phone_stream, created);
         guard.keep();
         drop(pads);
         // Re-acquiring the same key reports `created = false`.
+        let (reused, created_again) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
+        assert!(!created_again);
+        drop(reused);
+        drop(PreparedControllers::new(
+            &f.host,
+            &phone_stream,
+            created_again,
+        ));
+        // A failed launch must leave the previous owner's parked session intact.
         let (reused, created_again) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
         assert!(!created_again);
         let input_pads = acquire_for(&f.host, &phone_input, &config).unwrap();

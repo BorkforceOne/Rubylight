@@ -144,6 +144,7 @@ pub(super) fn forget_lost<P: Pads>(
     // wedges the devnode teardown/restart (#138, #310).
     *pads = None;
     super::super::vhf_input::drop_dead_handles();
+    shared.prepared_vhf_xbox.store(0, Ordering::Release);
     shared.audio_ready.store(0, Ordering::Release);
     if !present {
         losses.recovering = P::recover_driver();

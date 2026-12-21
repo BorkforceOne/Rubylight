@@ -59,6 +59,7 @@ fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings()
         "stream_audio",
         "keyboard",
         "gamepad",
+        "sdl_gamepad_compatibility",
         "dd_hdr_option",
         "encoder",
         "amd_quality",
@@ -83,6 +84,18 @@ fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings()
     ] {
         assert!(!super::override_allowed(key), "{key}");
     }
+}
+
+#[test]
+fn sdl_gamepad_compatibility_preserves_the_last_valid_choice() {
+    let key = "sdl_gamepad_compatibility";
+    let mut config = Config::default();
+    for mode in ["auto", "on", "off"] {
+        change(&mut config, key, mode).unwrap();
+        assert_eq!(config.get(key, ""), mode);
+    }
+    assert!(change(&mut config, key, "invalid").is_err());
+    assert_eq!(config.get(key, ""), "off");
 }
 
 #[test]

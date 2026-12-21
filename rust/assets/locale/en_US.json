@@ -772,7 +772,10 @@
     "nvenc_twopass_desc": "Runs an analysis pass over each frame to spread bits better and stay within bitrate. 'quarter_res' is the default and recommended; Off can cause bitrate spikes and packet loss.",
     "nvenc_weighted_prediction_desc": "Improves quality during fades and brightness changes, but disables HEVC split-frame encoding. Requires Direct3D 11; on Direct3D 12 it falls back with a warning.",
     "nvidia_virtual_display_vsync": "Force VSync on Virtual Display",
-    "nvidia_virtual_display_vsync_desc": "Opt-in (off by default). Temporarily enables NVIDIA global VSync for the duration of virtual display streams to fix skipped frames (such as with DLSS frame generation). Restores the original setting when the stream ends; per-game profiles and custom values are left untouched. Restart running games."
+    "nvidia_virtual_display_vsync_desc": "Opt-in (off by default). Temporarily enables NVIDIA global VSync for the duration of virtual display streams to fix skipped frames (such as with DLSS frame generation). Restores the original setting when the stream ends; per-game profiles and custom values are left untouched. Restart running games.",
+    "sdl_gamepad_compatibility": "Xbox compatibility in SDL games",
+    "sdl_gamepad_compatibility_desc": "Restores buttons and sticks when older SDL games detect only LT and RT. Quit and relaunch the game to apply changes.",
+    "sdl_gamepad_compatibility_details": "Automatic disables SDL Raw Input when Rubylight launches a game with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game’s defaults. Explicit SDL input settings take priority. XInput supports four controllers and may change button mappings."
   },
   "index": {
     "description": "Rubylight is a self-hosted game stream host for Moonlight.",

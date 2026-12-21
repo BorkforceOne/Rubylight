@@ -263,6 +263,26 @@ fn apply_launch_gamepad(launch: &Launch, config: &mut Config) {
     }
 }
 
+/// A game started in the console has no client or prepared controllers.
+/// An explicit On in the host or app settings still covers a later connection.
+pub(crate) fn console_sdl_gamepad(
+    config: &Config,
+    app: &butterpollo_session::state::App,
+) -> Result<bool> {
+    let mut config = std::borrow::Cow::Borrowed(config);
+    if let Some(overrides) = app
+        .extra
+        .get("config-overrides")
+        .and_then(serde_json::Value::as_object)
+        .filter(|values| {
+            values.contains_key("controller") || values.contains_key("sdl_gamepad_compatibility")
+        })
+    {
+        apply_overrides(config.to_mut(), overrides)?;
+    }
+    Ok(butterpollo_input_policy::input_policy::sdl_gamepad_compatibility(&config, 0))
+}
+
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let mut config = h.config.read().unwrap().clone();

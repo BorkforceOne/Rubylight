@@ -781,7 +781,10 @@
     "nvenc_twopass_desc": "Führt einen Analysedurchlauf pro Bild aus, um Bits besser zu verteilen und die Bitrate einzuhalten. 'quarter_res' ist Standard und empfohlen; Aus kann Bitratenspitzen und Paketverlust verursachen.",
     "nvenc_weighted_prediction_desc": "Verbessert die Qualität bei Überblendungen und Helligkeitswechseln, deaktiviert aber Split-Frame-Encoding für HEVC. Erfordert Direct3D 11; unter Direct3D 12 wird mit Warnung zurückgefallen.",
     "nvidia_virtual_display_vsync": "VSync auf virtuellem Display erzwingen",
-    "nvidia_virtual_display_vsync_desc": "Optional (standardmäßig aus). Aktiviert während virtueller Display-Streams vorübergehend das globale NVIDIA-VSync, um übersprungene Frames zu beheben (etwa bei DLSS Frame Generation). Stellt den ursprünglichen Wert nach Stream-Ende wieder her; spielspezifische Profile und eigene Werte bleiben unberührt. Laufende Spiele neu starten."
+    "nvidia_virtual_display_vsync_desc": "Optional (standardmäßig aus). Aktiviert während virtueller Display-Streams vorübergehend das globale NVIDIA-VSync, um übersprungene Frames zu beheben (etwa bei DLSS Frame Generation). Stellt den ursprünglichen Wert nach Stream-Ende wieder her; spielspezifische Profile und eigene Werte bleiben unberührt. Laufende Spiele neu starten.",
+    "sdl_gamepad_compatibility": "Xbox-Kompatibilität in SDL-Spielen",
+    "sdl_gamepad_compatibility_desc": "Sorgt dafür, dass Tasten und Sticks auch in älteren SDL-Spielen funktionieren, die nur LT und RT erkennen. Beende das Spiel und starte es erneut, damit die Änderungen wirksam werden.",
+    "sdl_gamepad_compatibility_details": "In der Einstellung „Automatisch“ deaktiviert Rubylight SDL Raw Input beim Spielstart mit 1–4 virtuellen Xbox One- oder Xbox Series-Controllern. „Ein“ berücksichtigt auch später verbundene Controller. „Aus“ behält die Voreinstellungen des Spiels bei. Eigene SDL-Eingabeeinstellungen haben Vorrang. XInput unterstützt vier Controller und kann die Tastenbelegung ändern."
   },
   "index": {
     "description": "Rubylight ist ein selbst gehosteter Game-Stream-Host für Moonlight.",

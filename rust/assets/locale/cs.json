@@ -778,7 +778,10 @@
     "nvenc_twopass_desc": "Provede analytický průchod každým snímkem pro lepší rozložení bitů. 'quarter_res' je výchozí a doporučené; Vypnuto může způsobit špičky a ztrátu paketů.",
     "nvenc_weighted_prediction_desc": "Zlepšuje kvalitu při prolínačkách a změnách jasu, ale vypíná dělené kódování pro HEVC. Vyžaduje Direct3D 11; u Direct3D 12 se s varováním vypne.",
     "nvidia_virtual_display_vsync": "Vynutit VSync na virtuálním displeji",
-    "nvidia_virtual_display_vsync_desc": "Volitelné (výchozí vypnuto). Po dobu streamů s virtuálním displejem dočasně zapne globální VSync NVIDIA kvůli vynechaným snímkům (např. při DLSS frame generation). Po skončení streamu obnoví původní nastavení; profily jednotlivých her zůstávají beze změny. Restartujte běžící hry."
+    "nvidia_virtual_display_vsync_desc": "Volitelné (výchozí vypnuto). Po dobu streamů s virtuálním displejem dočasně zapne globální VSync NVIDIA kvůli vynechaným snímkům (např. při DLSS frame generation). Po skončení streamu obnoví původní nastavení; profily jednotlivých her zůstávají beze změny. Restartujte běžící hry.",
+    "sdl_gamepad_compatibility": "Kompatibilita s Xboxem ve hrách s SDL",
+    "sdl_gamepad_compatibility_desc": "Zprovozní tlačítka a páčky ve starších hrách s SDL, které rozpoznávají jen LT a RT. Změny se projeví po ukončení a opětovném spuštění hry.",
+    "sdl_gamepad_compatibility_details": "V automatickém režimu Rubylight vypne SDL Raw Input, když spustí hru s 1–4 virtuálními ovladači Xbox One nebo Xbox Series. Zapnutím zahrnete i ovladače připojené později. Vypnutím zachováte výchozí nastavení hry. Výslovně zadaná nastavení vstupu SDL mají přednost. XInput podporuje čtyři ovladače a může změnit přiřazení tlačítek."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

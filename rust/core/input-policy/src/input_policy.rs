@@ -161,6 +161,28 @@ pub fn gamepad_profile(value: &str) -> u16 {
     }
 }
 
+/// Older SDL games can receive only the triggers through Windows Raw Input
+/// (libsdl-org/SDL#13047). XInput has four slots. Count the Xbox pads actually
+/// attached for this launch, since Automatic can choose a different profile
+/// for each controller. Explicit On also works for pads connected after launch.
+pub fn sdl_gamepad_compatibility(config: &Config, prepared_vhf_xbox: u32) -> bool {
+    if !config.boolean("controller", true) {
+        return false;
+    }
+    let key = "sdl_gamepad_compatibility";
+    let mode = butterpollo_config::config::unquote(config.get(key, "auto").trim()).trim();
+    if mode.eq_ignore_ascii_case("on") {
+        return true;
+    }
+    if mode.eq_ignore_ascii_case("off") {
+        return false;
+    }
+    if !mode.eq_ignore_ascii_case("auto") {
+        butterpollo_config::config::invalid(key, mode);
+    }
+    (1..=4).contains(&prepared_vhf_xbox)
+}
+
 /// `mouse_mode`: how the host moves the PC's mouse and presses its buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseMode {

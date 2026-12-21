@@ -778,7 +778,10 @@
     "nvenc_twopass_desc": "Effectue une passe d'analyse par image pour mieux répartir les bits et tenir le débit. 'quarter_res' est le réglage par défaut recommandé ; Désactivé peut causer des pics et des pertes de paquets.",
     "nvenc_weighted_prediction_desc": "Améliore la qualité lors des fondus et changements de luminosité, mais désactive l'encodage fractionné pour HEVC. Nécessite Direct3D 11 ; sous Direct3D 12, il se replie avec un avertissement.",
     "nvidia_virtual_display_vsync": "Forcer la VSync sur l'écran virtuel",
-    "nvidia_virtual_display_vsync_desc": "Optionnel (désactivé par défaut). Active temporairement la VSync globale NVIDIA pendant les flux sur écran virtuel pour corriger les images sautées (par ex. avec DLSS Frame Generation). Rétablit le réglage initial à la fin du flux ; les profils par jeu et valeurs personnalisées ne sont pas modifiés. Redémarrez les jeux en cours."
+    "nvidia_virtual_display_vsync_desc": "Optionnel (désactivé par défaut). Active temporairement la VSync globale NVIDIA pendant les flux sur écran virtuel pour corriger les images sautées (par ex. avec DLSS Frame Generation). Rétablit le réglage initial à la fin du flux ; les profils par jeu et valeurs personnalisées ne sont pas modifiés. Redémarrez les jeux en cours.",
+    "sdl_gamepad_compatibility": "Compatibilité Xbox dans les jeux SDL",
+    "sdl_gamepad_compatibility_desc": "Rétablit le fonctionnement des boutons et des sticks dans les anciens jeux SDL qui ne détectent que LT et RT. Quittez et relancez le jeu pour appliquer les changements.",
+    "sdl_gamepad_compatibility_details": "En mode automatique, Rubylight désactive SDL Raw Input au lancement d’un jeu avec 1 à 4 manettes virtuelles Xbox One ou Xbox Series. Activez cette option pour inclure les manettes connectées plus tard ou désactivez-la pour conserver les réglages par défaut du jeu. Les réglages d’entrée SDL explicites sont prioritaires. XInput prend en charge quatre manettes et peut modifier l’affectation des boutons."
   },
   "index": {
     "description": "Rubylight est un serveur de streaming auto-hébergé pour Moonlight.",

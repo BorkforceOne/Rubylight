@@ -1,4 +1,23 @@
 use super::*;
+
+#[test]
+fn sdl_gamepad_compatibility_follows_attached_xbox_pads_and_explicit_choices() {
+    let config = Config::default();
+    for (count, automatic) in [(0, false), (1, true), (4, true), (5, false), (16, false)] {
+        assert_eq!(sdl_gamepad_compatibility(&config, count), automatic);
+        for (mode, expected) in [("auto", automatic), ("on", true), ("off", false)] {
+            let mut config = Config::parse(&format!("sdl_gamepad_compatibility={mode}\n")).unwrap();
+            assert_eq!(
+                sdl_gamepad_compatibility(&config, count),
+                expected,
+                "{mode} {count}"
+            );
+            config.values.insert("controller".into(), "false".into());
+            assert!(!sdl_gamepad_compatibility(&config, count));
+        }
+    }
+}
+
 /// #74: the chosen ViGEmBus pad is the only one its driver is asked for,
 /// whatever the client is, and the retired names stay VHF pads.
 #[test]

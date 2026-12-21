@@ -32,6 +32,7 @@ pub const HARDWARE_METRICS: &[&str] = &[
 pub const OVERRIDE_ALLOWED: &[&str] = &[
     "controller",
     "gamepad",
+    "sdl_gamepad_compatibility",
     "ds4_back_as_touchpad_click",
     "back_button_timeout",
     "guide_button_chord",
@@ -340,6 +341,7 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("audio_headphone_surround must be true or false");
     }
+    check_choice("sdl_gamepad_compatibility", &["auto", "on", "off"])?;
     if changed("back_button_timeout")
         && !parse_integer(&next.values["back_button_timeout"])
             .is_some_and(|n| (-1..=60000).contains(&n))

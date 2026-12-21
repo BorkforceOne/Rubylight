@@ -468,6 +468,9 @@ pub(super) fn run<P: Pads>(
                                 audio.arrived(u16::from(*id));
                                 shared.audio_input_pending.store(true, Ordering::Release);
                             }
+                            shared
+                                .prepared_vhf_xbox
+                                .store(pads_now.vhf_xbox_pads(), Ordering::Release);
                             shared.ready.fetch_or(1 << *id, Ordering::Release);
                             drop(shared.queue.lock());
                             shared.wake.notify_all();

@@ -262,6 +262,10 @@ Check the stream card in the console first.
 - **"Virtual gamepad driver unavailable"**: the virtual gamepad driver could not be opened. Run the installer again with the gamepad driver selected.
 - **"Xbox 360 (ViGEmBus) controller unavailable"** or **"DualShock 4 (ViGEmBus) controller unavailable"**: that controller type is chosen and ViGEmBus could not be opened. The installer doesn't bring it: install [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), or choose another controller type.
 
+## Only LT and RT work in a game or menu
+
+If the virtual Xbox controller works elsewhere but only its triggers work in a menu such as RetroBat, fully quit the menu and start it from Rubylight with the controller connected. [Xbox compatibility in SDL games](configuration.md#controllers) applies automatically for one to four virtual Xbox One or Xbox Series pads. If you connect after launch, choose **On** for that game and relaunch it. The game may recognize the pad as a new controller and ask you to map it again.
+
 ## reWASD or another tool doesn't see the virtual controller
 
 Windows lists the standard pads as HID devices of a virtual driver, not as USB devices, and some tools only look for USB controllers. Choose **Xbox 360 (ViGEmBus)** or **DualShock 4 (ViGEmBus)** as the [controller type](configuration.md#controllers), with ViGEmBus installed: those pads are emulated USB devices. The DualShock 4 keeps the touchpad, motion and lightbar, so a tool's lightbar colour reaches the controller in your hand. If the tool still doesn't list it, open an issue naming the tool and its version.

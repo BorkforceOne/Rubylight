@@ -778,7 +778,10 @@
     "nvenc_twopass_desc": "Kör ett analyspass över varje bild för bättre bitfördelning. 'quarter_res' är standard och rekommenderas; Av kan ge bithastighetstoppar och paketförlust.",
     "nvenc_weighted_prediction_desc": "Förbättrar kvaliteten vid toningar och ljusstyrkeändringar, men stänger av delad bildkodning för HEVC. Kräver Direct3D 11; på Direct3D 12 faller det tillbaka med en varning.",
     "nvidia_virtual_display_vsync": "Tvinga VSync på virtuell bildskärm",
-    "nvidia_virtual_display_vsync_desc": "Valfritt (av som standard). Aktiverar tillfälligt NVIDIA global VSync under strömmar med virtuell bildskärm för att åtgärda överhoppade bilder (t.ex. med DLSS Frame Generation). Återställer ursprunglig inställning när strömmen slutar; spelprofiler och egna värden lämnas orörda. Starta om körande spel."
+    "nvidia_virtual_display_vsync_desc": "Valfritt (av som standard). Aktiverar tillfälligt NVIDIA global VSync under strömmar med virtuell bildskärm för att åtgärda överhoppade bilder (t.ex. med DLSS Frame Generation). Återställer ursprunglig inställning när strömmen slutar; spelprofiler och egna värden lämnas orörda. Starta om körande spel.",
+    "sdl_gamepad_compatibility": "Xbox-kompatibilitet i SDL-spel",
+    "sdl_gamepad_compatibility_desc": "Får knappar och styrspakar att fungera i äldre SDL-spel som bara känner av LT och RT. Avsluta och starta om spelet för att tillämpa ändringarna.",
+    "sdl_gamepad_compatibility_details": "I automatiskt läge stänger Rubylight av SDL Raw Input när ett spel startas med 1–4 virtuella Xbox One- eller Xbox Series-kontroller. Välj På för att även ta med kontroller som ansluts senare. Av behåller spelets standardinställningar. Uttryckliga inmatningsinställningar för SDL har företräde. XInput stöder fyra kontroller och kan ändra knapparnas funktioner."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

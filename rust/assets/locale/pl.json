@@ -778,7 +778,10 @@
     "nvenc_twopass_desc": "Wykonuje przebieg analizy na każdej klatce, aby lepiej rozdzielać bity. 'quarter_res' jest domyślne i zalecane; Wyłączone może powodować skoki i utratę pakietów.",
     "nvenc_weighted_prediction_desc": "Poprawia jakość przy zanikaniach i zmianach jasności, ale wyłącza kodowanie dzielonych klatek dla HEVC. Wymaga Direct3D 11; w Direct3D 12 cofa się z ostrzeżeniem.",
     "nvidia_virtual_display_vsync": "Wymuś VSync na wirtualnym ekranie",
-    "nvidia_virtual_display_vsync_desc": "Opcjonalne (domyślnie wyłączone). Tymczasowo włącza globalny VSync NVIDIA na czas strumieni z wirtualnym ekranem, aby naprawić pomijane klatki (np. z DLSS Frame Generation). Przywraca pierwotne ustawienie po zakończeniu strumienia; profile gier i własne wartości pozostają nietknięte. Uruchom ponownie działające gry."
+    "nvidia_virtual_display_vsync_desc": "Opcjonalne (domyślnie wyłączone). Tymczasowo włącza globalny VSync NVIDIA na czas strumieni z wirtualnym ekranem, aby naprawić pomijane klatki (np. z DLSS Frame Generation). Przywraca pierwotne ustawienie po zakończeniu strumienia; profile gier i własne wartości pozostają nietknięte. Uruchom ponownie działające gry.",
+    "sdl_gamepad_compatibility": "Zgodność z kontrolerami Xbox w grach SDL",
+    "sdl_gamepad_compatibility_desc": "Przywraca działanie przycisków i drążków w starszych grach SDL, które wykrywają tylko LT i RT. Aby zastosować zmiany, zamknij grę i uruchom ją ponownie.",
+    "sdl_gamepad_compatibility_details": "W trybie automatycznym Rubylight wyłącza SDL Raw Input, gdy uruchamia grę z 1–4 wirtualnymi kontrolerami Xbox One lub Xbox Series. Włącz tę opcję, aby uwzględnić też kontrolery podłączone później, lub wyłącz ją, aby zachować domyślne ustawienia gry. Ustawienia wejścia SDL podane wprost mają pierwszeństwo. XInput obsługuje cztery kontrolery i może zmienić przypisanie przycisków."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

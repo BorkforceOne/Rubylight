@@ -659,6 +659,9 @@ fn launch_back_half(
                 &launch,
                 resume,
                 pre_display_audio.as_ref(),
+                prepared_controllers
+                    .as_ref()
+                    .map_or(0, |pads| pads.vhf_xbox),
             )
         })
     };

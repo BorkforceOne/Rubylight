@@ -1154,7 +1154,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 274);
+  assert.equal(parts.length, 275);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
@@ -1200,6 +1200,15 @@ test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and
   assert.equal(ALWAYS_ON.includes('phase_lock'), false);
   assert.equal(differsFromDefault(setting, {}, {}), false);
   assert.equal(differsFromDefault(setting, {}, { phase_lock: false }), true);
+});
+
+test('SDL Xbox compatibility defaults to Automatic when controller input is enabled', () => {
+  const setting = shipped.get('sdl_gamepad_compatibility');
+  assert.deepEqual([setting.category, setting.group, setting.default], ['input', 'Controllers', 'auto']);
+  assert.equal(setting.control.kind, 'select');
+  assert.deepEqual(setting.control.options.map(option => option.value), ['auto', 'on', 'off']);
+  assert.equal(setting.visibleWhen({}), true);
+  assert.equal(setting.visibleWhen({ controller: false }), false);
 });
 
 test('controller Guide emulation lives under Controllers and the keyboard Guide shortcut lives under Keyboard', async () => {

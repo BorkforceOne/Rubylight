@@ -601,6 +601,16 @@ impl Gamepads {
             .filter(|id| *id < 16)
             .fold(0, |mask, id| mask | (1 << id))
     }
+    /// Controller slots with an attached Xbox One or Series pad, including under Automatic.
+    pub(in crate::input) fn vhf_xbox_pads(&self) -> u16 {
+        use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VHF_XBOX_SERIES};
+        self.profiles
+            .iter()
+            .filter(|(id, profile)| {
+                **id < 16 && matches!(**profile, VHF_XBOX_ONE | VHF_XBOX_SERIES)
+            })
+            .fold(0, |mask, (&id, _)| mask | (1 << id))
+    }
     pub(super) fn ensure(&mut self, id: u16) -> Result<()> {
         self.ensure_inner(id, false)
     }

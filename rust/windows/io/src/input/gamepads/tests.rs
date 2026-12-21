@@ -595,6 +595,61 @@ fn state(id: u16, active: u16) -> Event {
 }
 
 #[test]
+fn prepared_vhf_xbox_counts_the_actual_profiles_for_this_launch() {
+    use butterpollo_input_policy::input_policy::VHF_DUALSENSE;
+    let _stranded = stranded_slots();
+    let pads = GamepadThread::spawn_reported(
+        || {
+            let mut pads = scripted_pads();
+            pads.profile = 0;
+            pads.policy.motion_as_ds4 = true;
+            pads.available |= 1 << (VHF_DUALSENSE - 1);
+            Ok(pads)
+        },
+        Default::default(),
+    )
+    .unwrap();
+    let arrival = |id, capabilities| Event::Arrival {
+        id,
+        kind: 1,
+        capabilities,
+        buttons: 0,
+    };
+    // Same client type, but Automatic gives the controller with motion a DualSense.
+    pads.send(arrival(0, 0));
+    pads.send(arrival(4, 0x10));
+    pads.send(arrival(15, 0));
+    assert!(pads.wait_ready(0x8011, Duration::from_secs(2)));
+    assert_eq!(pads.prepared_vhf_xbox(0x8011), 2);
+    assert_eq!(pads.prepared_vhf_xbox(0x8010), 1);
+    assert_eq!(pads.prepared_vhf_xbox(0x0010), 0);
+
+    // On reuse a new arrival can replace an Xbox pad at the same slot.
+    pads.park();
+    pads.activate();
+    pads.send(arrival(15, 0x10));
+    assert!(pads.wait_ready(0x8000, Duration::from_secs(2)));
+    assert_eq!(pads.prepared_vhf_xbox(0x8000), 0);
+    assert_eq!(pads.prepared_vhf_xbox(0x8011), 1);
+
+    pads.send(state(0, 0));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while pads.plugged_pads() != 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(pads.prepared_vhf_xbox(0x8011), 0);
+}
+
+#[test]
+fn prepared_vhf_xbox_includes_xbox_one_and_excludes_vigem() {
+    use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VIGEM_X360};
+    let mut pads = broken_pads();
+    pads.profiles.insert(0, VHF_XBOX_ONE);
+    pads.profiles.insert(1, VIGEM_X360);
+    assert_eq!(pads.vhf_xbox_pads(), 1);
+}
+
+#[test]
 fn forced_dualsense_remembers_only_the_latest_state_while_attaching() {
     let mut pads = scripted_pads();
     pads.profile = butterpollo_input_policy::input_policy::USBIP_DUALSENSE;

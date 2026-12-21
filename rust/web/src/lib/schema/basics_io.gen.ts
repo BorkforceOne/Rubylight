@@ -352,6 +352,18 @@ export const settings: Setting[] = [
     visibleWhen: controllerOn,
   },
   {
+    key: 'sdl_gamepad_compatibility',
+    label: 'Xbox compatibility in SDL games',
+    description: 'Restores buttons and sticks when older SDL games detect only LT and RT. Quit and relaunch the game to apply changes.',
+    details: 'Automatic disables SDL Raw Input when Rubylight launches a game with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game’s defaults. Explicit SDL input settings take priority. XInput supports four controllers and may change button mappings.',
+    category: 'input',
+    group: 'Controllers',
+    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] },
+    default: 'auto',
+    inactiveHint: 'Enable Controller input to use this setting. Paired devices also need Controllers permission.',
+    visibleWhen: controllerOn,
+  },
+  {
     key: 'motion_as_ds4',
     label: 'Use DualSense for motion',
     description: 'When Virtual controller type is Automatic, emulate a DualSense if the controller has a gyro so games receive motion input. Turn off for Xbox-only games.',
