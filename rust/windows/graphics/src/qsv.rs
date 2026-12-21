@@ -1,7 +1,7 @@
 //! Native Intel Quick Sync encoder for H.264, HEVC and AV1.
 //!
 //! Uses Intel oneVPL's C ABI, loaded directly from trusted Windows driver
-//! locations (`libmfx64-gen.dll` or Media SDK 1.35 `libmfxhw64.dll`).
+//! locations (`libmfx64-gen.dll` or Media SDK 1.13+ `libmfxhw64.dll`).
 //! The session binds to the capture D3D11 device. Captured GPU textures are
 //! converted with [`crate::gpu_color::Converter`] to NV12/P010, copied through
 //! a single D3D11 staging texture into bounded system-memory oneVPL surfaces,
@@ -331,6 +331,7 @@ impl Encoder {
             self.session.frame_info(),
             self.shape,
             self.session.uses_vpl(),
+            self.session.supports_mem_type(),
         )?;
         self.surfaces.push(slot);
         Ok(self.surfaces.len() - 1)

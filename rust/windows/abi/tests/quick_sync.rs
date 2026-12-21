@@ -1,8 +1,8 @@
 //! Windows x64 layout checks for the system-memory encoder ABI.
 //!
-//! Compared with Intel Media SDK 1.35 (api/include/mfxvideo.h) and Intel VPL
+//! Compared with Intel Media SDK 1.13–1.35 (api/include/mfxvideo.h) and Intel VPL
 //! 2.17 (include/vpl/mfxvideo.h) using Clang's x86_64-pc-windows-msvc target.
-//! Keep fields that were reserved in 1.35 zero for that runtime.
+//! Keep fields that were reserved in 1.13–1.35 zero for that runtime.
 #![cfg(all(windows, target_arch = "x86_64"))]
 
 use butterpollo_win_abi::qsv::*;

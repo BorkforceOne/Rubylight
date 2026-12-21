@@ -5,7 +5,7 @@ use super::{
         self, ERR_DEVICE_LOST, ERR_GPU_HANG, ERR_MORE_DATA, ERR_NOT_ENOUGH_BUFFER, ExtBuffers, OK,
         WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION, mfx_error, status_name,
     },
-    runtime::{Runtime, candidate_paths},
+    runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
     surface::AlignedBuffer,
 };
 use crate::capture::Device;
@@ -56,6 +56,8 @@ pub(super) struct Session {
     initialized: bool,
     coded: Negotiated,
     stream_preset: &'static str,
+    coding1_enabled: bool,
+    coding2_enabled: bool,
     coding3_enabled: bool,
     reset_supported: Option<bool>,
     bitstream: AlignedBuffer,
@@ -148,6 +150,8 @@ impl Session {
             initialized: false,
             coded: coded.clone(),
             stream_preset: "balanced",
+            coding1_enabled: true,
+            coding2_enabled: true,
             coding3_enabled: api_version.0 == 2,
             reset_supported: None,
             bitstream,
@@ -205,31 +209,52 @@ impl Session {
         self.api_version.0 == 2
     }
 
+    /// Whether this runtime supports `mfxFrameData::MemType` (introduced in Media SDK 1.19;
+    /// reserved and must remain zero on Media SDK 1.13–1.18). Also used as the conservative
+    /// minimum API gate for 10-bit P010 encoding.
+    pub(super) fn supports_mem_type(&self) -> bool {
+        self.api_version.0 == 2
+            || (self.api_version.0 == 1 && self.api_version.1 >= LEGACY_MEMTYPE_API_MINOR)
+    }
+
+    pub(super) fn supports_p010(&self) -> bool {
+        self.supports_mem_type()
+    }
+
     fn configure(&mut self, coded: &Negotiated, bitrate_kbps: u32) -> Result<()> {
         ensure!(
             coded.codec != 2 || self.uses_vpl(),
             "AV1 encoding requires Intel VPL 2.x"
         );
+        ensure!(
+            !coded.ten_bit() || self.supports_p010(),
+            "10-bit Quick Sync encoding requires Intel Media SDK 1.{LEGACY_MEMTYPE_API_MINOR} or VPL 2.x (this driver provides {}.{})",
+            self.api_version.0,
+            self.api_version.1
+        );
         let mut ext = Box::new(ExtBuffers::new(coded));
         let mut requested = Box::new(ExtBuffers::new(coded));
         let mut param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+        let mut coding1 = self.coding1_enabled;
+        let mut coding2 = self.coding2_enabled;
         let mut coding3 = self.coding3_enabled;
         let (mut ptrs, ext_count, mut query_out) = loop {
-            let (mut ptrs, ext_count) = ext.pointers(coded.codec, coding3, false);
+            let (mut ptrs, ext_count) = ext.pointers(coded.codec, coding1, coding2, coding3, false);
             param.ExtParam = ptrs.as_mut_ptr();
             param.NumExtParam = ext_count;
 
             let mut query_in = param;
             // Query may both read and update codec-specific options. Keep distinct
             // buffer lists so a write cannot change a subsequent input read.
-            let (mut input_ptrs, _) = requested.pointers(coded.codec, coding3, false);
+            let (mut input_ptrs, _) =
+                requested.pointers(coded.codec, coding1, coding2, coding3, false);
             query_in.ExtParam = input_ptrs.as_mut_ptr();
             let mut query_out = param;
             // SAFETY: `query_in` and `query_out` are live, initialized mfxVideoParam structures
             // whose extended buffers and pointer arrays live for the entire call.
             let status =
                 unsafe { (self.api.encode_query)(self.raw, &mut query_in, &mut query_out) };
-            if coded.codec == 2 && coding3 && coding3_refused(status) {
+            if coded.codec == 2 && coding3 && ext_buffer_refused(status) {
                 tracing::debug!(
                     status = %status_name(status),
                     "Intel Quick Sync AV1 rejected mfxExtCodingOption3; retrying without it"
@@ -240,6 +265,32 @@ impl Session {
                 *requested = ExtBuffers::new(coded);
                 param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
                 continue;
+            }
+            if !self.uses_vpl() && coded.codec != 2 && ext_buffer_refused(status) {
+                if coding2 {
+                    tracing::debug!(
+                        status = %status_name(status),
+                        "legacy Intel Media SDK rejected mfxExtCodingOption2; retrying without it"
+                    );
+                    coding2 = false;
+                    self.coding2_enabled = false;
+                    *ext = ExtBuffers::new(coded);
+                    *requested = ExtBuffers::new(coded);
+                    param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+                    continue;
+                }
+                if coding1 {
+                    tracing::debug!(
+                        status = %status_name(status),
+                        "legacy Intel Media SDK rejected mfxExtCodingOption; retrying without it"
+                    );
+                    coding1 = false;
+                    self.coding1_enabled = false;
+                    *ext = ExtBuffers::new(coded);
+                    *requested = ExtBuffers::new(coded);
+                    param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+                    continue;
+                }
             }
             self.check_status(status, "MFXVideoENCODE_Query")?;
             break (ptrs, ext_count, query_out);
@@ -603,7 +654,13 @@ impl Session {
             bitrate_kbps,
             self.stream_preset,
         )?;
-        let (mut ptrs, count) = ext.pointers(self.coded.codec, self.coding3_enabled, true);
+        let (mut ptrs, count) = ext.pointers(
+            self.coded.codec,
+            self.coding1_enabled,
+            self.coding2_enabled,
+            self.coding3_enabled,
+            true,
+        );
         param.ExtParam = ptrs.as_mut_ptr();
         param.NumExtParam = count;
         // SAFETY: the initialized component has no in-flight work and all
@@ -669,7 +726,7 @@ impl Session {
     }
 }
 
-fn coding3_refused(status: mfxStatus) -> bool {
+fn ext_buffer_refused(status: mfxStatus) -> bool {
     [
         mfxStatus_MFX_ERR_UNSUPPORTED,
         mfxStatus_MFX_ERR_NOT_IMPLEMENTED,

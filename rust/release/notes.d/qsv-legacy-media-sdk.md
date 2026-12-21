@@ -1,0 +1,2 @@
+# Intel Quick Sync on older Intel Media SDK 1.x GPUs
+- **Intel Quick Sync now initializes on older Intel Media SDK 1.x drivers (such as Intel UHD Graphics 620).** Legacy `libmfxhw64.dll` initialization now requests minimum API 1.13 instead of requiring 1.35, gates 10-bit P010 encoding on Media SDK 1.19+ or VPL 2.x, and retries without optional `mfxExtCodingOption2` / `mfxExtCodingOption` buffers if an older Media SDK driver rejects them during encoder query. (#257)

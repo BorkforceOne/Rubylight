@@ -126,8 +126,17 @@ fn legacy_impl(index: u32) -> Result<mfxIMPL> {
     Ok((hardware | MFX_IMPL_VIA_D3D11) as mfxIMPL)
 }
 
+/// Oldest Intel Media SDK 1.x API whose x64 encoding and extension layouts match
+/// the oneVPL headers compiled into `butterpollo_win_abi::qsv`
+/// (`mfxExtCodingOption2` reached its final 68-byte layout in API 1.13).
+pub(super) const LEGACY_MIN_API_MINOR: u16 = 13;
+/// Intel Media SDK 1.19 introduced `mfxFrameData::MemType` (reserved and zero-initialized in
+/// 1.13–1.18) and serves as the conservative minimum for 10-bit P010 encoding (`MFX_FOURCC_P010`
+/// and `mfxFrameInfo::Shift` were defined earlier in API 1.9).
+pub(super) const LEGACY_MEMTYPE_API_MINOR: u16 = 19;
+
 fn supported_api(major: u16, minor: u16) -> bool {
-    major == 2 || (major == 1 && minor >= 35)
+    major == 2 || (major == 1 && minor >= LEGACY_MIN_API_MINOR)
 }
 
 fn symbol<T: Copy + 'static>(library: &libloading::Library, name: &[u8]) -> Option<T> {
@@ -203,7 +212,7 @@ impl Runtime {
     }
 
     /// The common encode structures have the same x64 layout in Media SDK
-    /// 1.35 and VPL 2.x. Only VPL receives the new initialization structure.
+    /// 1.13–1.35 and VPL 2.x. Only VPL receives the new initialization structure.
     pub(super) fn create_session(&self, index: u32) -> Result<(mfxSession, (u16, u16))> {
         let mut session: mfxSession = ptr::null_mut();
         let from_modern;
@@ -230,8 +239,11 @@ impl Runtime {
                 .init_legacy
                 .ok_or_else(|| anyhow::anyhow!("oneVPL runtime has no session initializer"))?;
             let implementation = legacy_impl(index)?;
+            // Request the minimum compatible Media SDK 1.x version so older
+            // `libmfxhw64.dll` drivers (such as Intel UHD 620 / Media SDK 1.19–1.34)
+            // do not immediately refuse MFXInit with MFX_ERR_UNSUPPORTED.
             let mut version = mfxVersion {
-                Version: (1 << 16) | 35,
+                Version: (1 << 16) | u32::from(LEGACY_MIN_API_MINOR),
             };
             // SAFETY: `version` and `session` are live locals; the implementation requests
             // hardware only through D3D11.
@@ -271,7 +283,7 @@ impl Runtime {
         if !supported_api(major, minor) {
             self.close_failed_session(session);
             bail!(
-                "Intel runtime API {major}.{minor} is unsupported. Install an Intel driver providing Media SDK 1.35 or VPL 2.x"
+                "Intel runtime API {major}.{minor} is unsupported. Install an Intel driver providing Media SDK 1.{LEGACY_MIN_API_MINOR}+ or VPL 2.x"
             );
         }
         Ok((session, (major, minor)))
@@ -311,7 +323,10 @@ mod tests {
     use super::*;
     #[test]
     fn only_compatible_hardware_session_versions_and_indices_are_used() {
-        assert!(!supported_api(1, 34));
+        assert!(!supported_api(1, 12));
+        assert!(supported_api(1, 13));
+        assert!(supported_api(1, 19));
+        assert!(supported_api(1, 34));
         assert!(supported_api(1, 35));
         assert!(supported_api(2, 0));
         assert!(!supported_api(3, 0));

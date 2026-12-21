@@ -113,7 +113,12 @@ pub(super) struct SurfaceSlot {
 }
 
 impl SurfaceSlot {
-    pub(super) fn new(info: mfxFrameInfo, shape: Shape, vpl: bool) -> Result<Self> {
+    pub(super) fn new(
+        info: mfxFrameInfo,
+        shape: Shape,
+        vpl: bool,
+        set_mem_type: bool,
+    ) -> Result<Self> {
         let mut data = AlignedBuffer::new_zeroed(shape.total)?;
         let mut surface: Box<mfxFrameSurface1> = Box::new(unsafe {
             // SAFETY: mfxFrameSurface1 is a plain C struct; zeroing initializes all reserved and
@@ -121,12 +126,16 @@ impl SurfaceSlot {
             zeroed()
         });
         // MFX_FRAMESURFACE1_VERSION = MFX_STRUCT_VERSION(1, 1).
-        // Media SDK 1.35 reserves this prefix and requires all zeros.
+        // Media SDK 1.x reserves this prefix and requires all zeros.
         if vpl {
             surface.Version.Version = 257;
         }
         surface.Info = info;
-        surface.Data.MemType = MFX_MEMTYPE_SYSTEM_MEMORY as u16;
+        // `mfxFrameData::MemType` was introduced in Media SDK 1.19; API 1.13–1.18 reserve that
+        // word and require zero initialization.
+        if set_mem_type {
+            surface.Data.MemType = MFX_MEMTYPE_SYSTEM_MEMORY as u16;
+        }
         surface.Data.__bindgen_anon_2.Pitch = shape.pitch as u16;
         let base = data.as_mut_ptr();
         surface.Data.__bindgen_anon_3.Y = base;
@@ -402,12 +411,23 @@ mod tests {
             (36, 64, 64 * 32)
         );
         let info = super::super::config::frame_info(&config);
-        let mut slot = SurfaceSlot::new(info, shape, false).unwrap();
-        let modern = SurfaceSlot::new(info, shape, true).unwrap();
-        // SAFETY: both headers are fully initialized, including the version union.
+        let mut slot = SurfaceSlot::new(info, shape, false, false).unwrap();
+        let legacy_19 = SurfaceSlot::new(info, shape, false, true).unwrap();
+        let modern = SurfaceSlot::new(info, shape, true, true).unwrap();
+        // SAFETY: all headers are fully initialized, including the version union.
         unsafe {
             assert_eq!(slot.surface.Version.Version, 0);
+            assert_eq!(slot.surface.Data.MemType, 0);
+            assert_eq!(legacy_19.surface.Version.Version, 0);
+            assert_eq!(
+                legacy_19.surface.Data.MemType,
+                MFX_MEMTYPE_SYSTEM_MEMORY as u16
+            );
             assert_eq!(modern.surface.Version.Version, 257);
+            assert_eq!(
+                modern.surface.Data.MemType,
+                MFX_MEMTYPE_SYSTEM_MEMORY as u16
+            );
         }
         let mut pixels = vec![0xA5u8; 48 * 27];
         for (row, line) in pixels.as_chunks_mut::<48>().0.iter_mut().enumerate() {
@@ -450,7 +470,7 @@ mod tests {
             (32, 32, 32 * 32)
         );
         let info = super::super::config::frame_info(&config);
-        let mut slot = SurfaceSlot::new(info, shape, true).unwrap();
+        let mut slot = SurfaceSlot::new(info, shape, true, true).unwrap();
         let mut pixels = vec![0xA5u8; 32 * 27];
         for (row, line) in pixels.as_chunks_mut::<32>().0.iter_mut().enumerate() {
             line.fill((row + 1) as u8);

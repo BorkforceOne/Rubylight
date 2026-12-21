@@ -2,6 +2,7 @@
 //! with a deterministic oneVPL implementation, without opening a graphics driver.
 
 use super::*;
+use crate::qsv::runtime::{LEGACY_MEMTYPE_API_MINOR, LEGACY_MIN_API_MINOR};
 use crate::qsv::surface::{Shape, SurfaceSlot};
 use std::path::Path;
 
@@ -29,6 +30,7 @@ enum Mode {
     ResetIgnoredRate,
     ResetLost,
     ReopenChangedRate,
+    RejectCodingOptionBuffers,
 }
 
 struct Driver {
@@ -41,6 +43,7 @@ struct Driver {
     submissions: usize,
     syncs: usize,
     force_idr: bool,
+    last_mem_type: u16,
 }
 
 unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mfxStatus {
@@ -57,6 +60,7 @@ unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mf
             submissions: 0,
             syncs: 0,
             force_idr: false,
+            last_mem_type: u16::MAX,
         }))
         .cast();
     }
@@ -83,7 +87,7 @@ unsafe extern "C" fn legacy_init(
     if implementation != (MFX_IMPL_HARDWARE2 | MFX_IMPL_VIA_D3D11) as mfxIMPL
         || version.is_null()
         // SAFETY: the legacy entry point receives a live input/output version.
-        || unsafe { (*version).Version } != ((1 << 16) | 35)
+        || unsafe { (*version).Version } != ((1 << 16) | u32::from(LEGACY_MIN_API_MINOR))
     {
         return mfxStatus_MFX_ERR_UNSUPPORTED;
     }
@@ -92,9 +96,34 @@ unsafe extern "C" fn legacy_init(
 }
 
 unsafe extern "C" fn legacy_version(_: mfxSession, out: *mut mfxVersion) -> mfxStatus {
-    // SAFETY: create_session supplies a writable version union.
-    unsafe { (*out).Version = (1 << 16) | 35 };
+    // SAFETY: create_session supplies a writable version union (typical UHD 620 Media SDK 1.28).
+    unsafe { (*out).Version = (1 << 16) | 28 };
     OK
+}
+
+unsafe extern "C" fn legacy_version_1_13(_: mfxSession, out: *mut mfxVersion) -> mfxStatus {
+    // SAFETY: create_session supplies a writable version union.
+    unsafe { (*out).Version = (1 << 16) | u32::from(LEGACY_MIN_API_MINOR) };
+    OK
+}
+
+unsafe extern "C" fn legacy_version_1_19(_: mfxSession, out: *mut mfxVersion) -> mfxStatus {
+    // SAFETY: create_session supplies a writable version union.
+    unsafe { (*out).Version = (1 << 16) | u32::from(LEGACY_MEMTYPE_API_MINOR) };
+    OK
+}
+
+unsafe fn has_ext_buffer(param: *const mfxVideoParam, id: impl Into<i64>) -> bool {
+    let expected = (id.into() as u32).to_le_bytes();
+    // SAFETY: caller ensures `param` and its `ExtParam` slice are live.
+    unsafe {
+        if param.is_null() || (*param).ExtParam.is_null() {
+            return false;
+        }
+        let ptrs = std::slice::from_raw_parts((*param).ExtParam, usize::from((*param).NumExtParam));
+        ptrs.iter()
+            .any(|&ptr| !ptr.is_null() && (*ptr).BufferId.to_le_bytes() == expected)
+    }
 }
 
 unsafe extern "C" fn query(
@@ -127,6 +156,12 @@ unsafe extern "C" fn query(
         if (*input).ExtParam == (*output).ExtParam {
             return mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM;
         }
+        if driver.mode == Mode::RejectCodingOptionBuffers
+            && (has_ext_buffer(input, MFX_EXTBUFF_CODING_OPTION2)
+                || has_ext_buffer(input, MFX_EXTBUFF_CODING_OPTION))
+        {
+            return mfxStatus_MFX_ERR_UNSUPPORTED;
+        }
         if driver.mode == Mode::ChangedFormat {
             (*output).__bindgen_anon_1.mfx.FrameInfo.Shift = 1;
         }
@@ -157,6 +192,16 @@ unsafe extern "C" fn reset(session: mfxSession, param: *mut mfxVideoParam) -> mf
     // holds no persistent references after detaching its extensions.
     let driver = unsafe { &mut *session.cast::<Driver>() };
     driver.resets += 1;
+    if driver.mode == Mode::RejectCodingOptionBuffers {
+        // SAFETY: `param` and its `ExtParam` slice stay live for the duration of Reset.
+        let rejected = unsafe {
+            has_ext_buffer(param, MFX_EXTBUFF_CODING_OPTION2)
+                || has_ext_buffer(param, MFX_EXTBUFF_CODING_OPTION)
+        };
+        if rejected {
+            return mfxStatus_MFX_ERR_UNSUPPORTED;
+        }
+    }
     match driver.mode {
         Mode::ResetLost => return ERR_DEVICE_LOST,
         Mode::ResetNeedsAllocation | Mode::ReopenChangedRate => {
@@ -197,14 +242,18 @@ unsafe extern "C" fn applied(session: mfxSession, param: *mut mfxVideoParam) -> 
 unsafe extern "C" fn encode(
     session: mfxSession,
     ctrl: *mut mfxEncodeCtrl,
-    _: *mut mfxFrameSurface1,
+    surface: *mut mfxFrameSurface1,
     output: *mut mfxBitstream,
     sync: *mut mfxSyncPoint,
 ) -> mfxStatus {
-    // SAFETY: submit passes the mock driver handle and any non-null control
-    // pointer refers to a live submission descriptor.
+    // SAFETY: submit passes the mock driver handle, a live input surface, and any
+    // non-null control pointer refers to a live submission descriptor.
     let driver = unsafe { &mut *session.cast::<Driver>() };
     driver.submissions += 1;
+    if !surface.is_null() {
+        // SAFETY: `surface` is the live mfxFrameSurface1 submitted by Session::submit.
+        driver.last_mem_type = unsafe { (*surface).Data.MemType };
+    }
     if driver.mode == Mode::Buffering {
         return ERR_MORE_DATA;
     }
@@ -318,7 +367,12 @@ fn start(mode: Mode) -> Result<(SurfaceSlot, Session)> {
     // SAFETY: init constructed this session from a live Driver.
     unsafe { (*session.raw.cast::<Driver>()).mode = mode };
     session.configure(&coded, 10_000)?;
-    let slot = SurfaceSlot::new(session.frame_info(), Shape::new(&coded)?, true)?;
+    let slot = SurfaceSlot::new(
+        session.frame_info(),
+        Shape::new(&coded)?,
+        session.uses_vpl(),
+        session.supports_mem_type(),
+    )?;
     Ok((slot, session))
 }
 
@@ -349,9 +403,90 @@ fn legacy_runtime_uses_selected_adapter_and_declines_av1() -> Result<()> {
     av1.codec = 2;
     assert!(session.configure(&av1, 10_000).is_err());
     session.configure(&coded, 10_000)?;
-    let mut slot = SurfaceSlot::new(session.frame_info(), Shape::new(&coded)?, false)?;
+    let mut slot = SurfaceSlot::new(
+        session.frame_info(),
+        Shape::new(&coded)?,
+        session.uses_vpl(),
+        session.supports_mem_type(),
+    )?;
     let now = Instant::now();
     assert!(session.submit(&mut slot, true, now, now, 0)?.idr);
+    assert_eq!(
+        driver(&session).last_mem_type,
+        MFX_MEMTYPE_SYSTEM_MEMORY as u16
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_media_sdk_gates_p010_and_retries_without_unsupported_coding_buffers() -> Result<()> {
+    let sdr = Negotiated {
+        width: 320,
+        height: 192,
+        fps: 60,
+        codec: 0,
+        ..Default::default()
+    };
+    let hdr = Negotiated {
+        codec: 1,
+        hdr: true,
+        ..sdr.clone()
+    };
+
+    // Media SDK 1.13 supports 8-bit encoding, leaves reserved `mfxFrameData::MemType` zero,
+    // and retries when older drivers refuse mfxExtCodingOption2 / mfxExtCodingOption, while
+    // declining 10-bit P010.
+    let legacy_13 = Runtime {
+        initialize: None,
+        init_legacy: Some(legacy_init),
+        query_version: legacy_version_1_13,
+        ..runtime()?
+    };
+    let mut session = Session::start(legacy_13, Path::new("mock"), 1, &sdr)?;
+    assert!(!session.supports_mem_type());
+    assert!(!session.supports_p010());
+    assert!(session.configure(&hdr, 10_000).is_err());
+    // SAFETY: init constructed this session from a live Driver.
+    unsafe { (*session.raw.cast::<Driver>()).mode = Mode::RejectCodingOptionBuffers };
+    session.configure(&sdr, 10_000)?;
+    assert!(!session.coding2_enabled && !session.coding1_enabled);
+    let mut slot = SurfaceSlot::new(
+        session.frame_info(),
+        Shape::new(&sdr)?,
+        session.uses_vpl(),
+        session.supports_mem_type(),
+    )?;
+    let now = Instant::now();
+    assert!(session.submit(&mut slot, true, now, now, 0)?.idr);
+    assert_eq!(driver(&session).last_mem_type, 0);
+    // Bitrate Reset must keep the narrowed extension list rather than reattaching rejected buffers.
+    session.change_bitrate(15_000)?;
+    assert_eq!(session.applied_bitrate(), 15_000);
+    assert_eq!(driver(&session).inits, 1);
+    assert_eq!(driver(&session).resets, 1);
+
+    // Media SDK 1.19+ sets `MemType` and accepts 10-bit P010 HEVC.
+    let legacy_19 = Runtime {
+        initialize: None,
+        init_legacy: Some(legacy_init),
+        query_version: legacy_version_1_19,
+        ..runtime()?
+    };
+    let mut hdr_session = Session::start(legacy_19, Path::new("mock"), 1, &hdr)?;
+    assert!(hdr_session.supports_mem_type());
+    assert!(hdr_session.supports_p010());
+    hdr_session.configure(&hdr, 10_000)?;
+    let mut hdr_slot = SurfaceSlot::new(
+        hdr_session.frame_info(),
+        Shape::new(&hdr)?,
+        hdr_session.uses_vpl(),
+        hdr_session.supports_mem_type(),
+    )?;
+    assert!(hdr_session.submit(&mut hdr_slot, true, now, now, 0)?.idr);
+    assert_eq!(
+        driver(&hdr_session).last_mem_type,
+        MFX_MEMTYPE_SYSTEM_MEMORY as u16
+    );
     Ok(())
 }
 

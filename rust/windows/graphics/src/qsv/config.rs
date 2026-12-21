@@ -319,6 +319,8 @@ impl ExtBuffers {
     pub(super) fn pointers(
         &mut self,
         codec: u8,
+        coding1: bool,
+        coding2: bool,
         coding3: bool,
         reset: bool,
     ) -> ([*mut mfxExtBuffer; 5], u16) {
@@ -326,9 +328,14 @@ impl ExtBuffers {
         let mut count = 0;
         // AV1 has neither NAL units nor PPS headers.
         if codec != 2 {
-            ptrs[0] = &raw mut self.coding.Header;
-            ptrs[1] = &raw mut self.coding2.Header;
-            count = 2;
+            if coding1 {
+                ptrs[count] = &raw mut self.coding.Header;
+                count += 1;
+            }
+            if coding2 {
+                ptrs[count] = &raw mut self.coding2.Header;
+                count += 1;
+            }
         }
         if coding3 {
             ptrs[count] = &raw mut self.coding3.Header;
@@ -685,19 +692,21 @@ mod tests {
     fn extended_buffers_carry_color_and_low_latency_hints() {
         let coded = coded_config(&stream(2, true, false, 0)).unwrap();
         let mut ext = ExtBuffers::new(&coded);
-        let (ptrs, count) = ext.pointers(coded.codec, true, false);
+        let (ptrs, count) = ext.pointers(coded.codec, true, true, true, false);
         assert_eq!(count, 2);
         assert!(ptrs[..count as usize].iter().all(|p| !p.is_null()));
-        assert_eq!(ext.pointers(coded.codec, false, false).1, 1);
+        assert_eq!(ext.pointers(coded.codec, true, true, false, false).1, 1);
         assert_eq!(ext.signal.ColourDescriptionPresent, 1);
         assert_eq!(ext.signal.ColourPrimaries, 9);
         assert_eq!(ext.signal.TransferCharacteristics, 16);
         assert_eq!(ext.signal.MatrixCoefficients, 9);
         assert_eq!(frame_info(&coded).Shift, 1);
         let mut avc = ExtBuffers::new(&stream(0, false, false, 0));
-        let (_, reset_count) = avc.pointers(0, true, true);
+        let (_, reset_count) = avc.pointers(0, true, true, true, true);
         assert_eq!(reset_count, 5);
         assert_eq!(avc.coding2.RepeatPPS, MFX_CODINGOPTION_ON as u16);
-        assert_eq!(avc.pointers(0, false, false).1, 3);
+        assert_eq!(avc.pointers(0, true, true, false, false).1, 3);
+        assert_eq!(avc.pointers(0, true, false, false, false).1, 2);
+        assert_eq!(avc.pointers(0, false, false, false, false).1, 1);
     }
 }
