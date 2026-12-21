@@ -5,6 +5,7 @@ use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
 use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
+use butterpollo_session::workstation::supervisor::RefusalReason;
 use butterpollo_win_io::workstation::supervisor::setup as windows;
 use butterpollo_win_io::workstation::{
     Edition,
@@ -33,7 +34,46 @@ const SIGN_OUT: &str =
 const BUSY: &str =
     "End the current workstation after saving your work, then apply these settings again.";
 const MEASURE: &str = "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying.";
+const CLIPBOARD_HISTORY: &str = "Windows Clipboard history is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again.";
+const CLIPBOARD_ROAMING: &str = "Windows Clipboard sync across devices is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again.";
+const CLIPBOARD_PRIVACY: &str = "Windows could not verify that Clipboard history and cloud sync are turned off. Open Windows Settings → System → Clipboard (or use Repair), then try again.";
+const CHILD_AUDIO: &str = "Windows could not verify the isolated audio route inside the child session. Check your virtual audio devices or turn off isolated audio/microphone in Setup, then try again.";
+const CHILD_DESKTOP: &str = "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying.";
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
+
+/// Which readiness check row best explains the last startup refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupBlocker {
+    Provider,
+    Clipboard,
+    Audio,
+    Isolation,
+}
+
+pub fn blocker(path: &Path) -> Option<StartupBlocker> {
+    match readiness(path) {
+        DISABLED | CHECKING | READY | APPS_READY => None,
+        CLIPBOARD_HISTORY | CLIPBOARD_ROAMING | CLIPBOARD_PRIVACY => {
+            Some(StartupBlocker::Clipboard)
+        }
+        CHILD_AUDIO => Some(StartupBlocker::Audio),
+        CHILD_DESKTOP | MEASURE => Some(StartupBlocker::Isolation),
+        _ => Some(StartupBlocker::Provider),
+    }
+}
+
+fn measurement_reason(
+    error: &butterpollo_session::workstation::provider::ProviderError,
+) -> &'static str {
+    match RefusalReason::from_error(error) {
+        Some(RefusalReason::ClipboardHistory) => CLIPBOARD_HISTORY,
+        Some(RefusalReason::ClipboardRoaming) => CLIPBOARD_ROAMING,
+        Some(RefusalReason::ClipboardPrivacy) => CLIPBOARD_PRIVACY,
+        Some(RefusalReason::ChildAudio) => CHILD_AUDIO,
+        Some(RefusalReason::ChildDesktop) => CHILD_DESKTOP,
+        Some(RefusalReason::WorkerCheck) | None => MEASURE,
+    }
+}
 static STATUS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> = LazyLock::new(Default::default);
 fn report(path: &Path, message: &'static str) {
     STATUS
@@ -469,13 +509,14 @@ fn measurement_result<T>(
         tracing::warn!(stage, reason = RECOVER, "Work startup recovery incomplete");
         return Err(RECOVER);
     }
-    let proof = proof.map_err(|_| {
+    let proof = proof.map_err(|err| {
+        let reason = measurement_reason(&err);
         tracing::warn!(
             stage = "measurement_err",
-            reason = MEASURE,
+            reason,
             "Work startup measurement failed"
         );
-        MEASURE
+        reason
     })?;
     if !closed {
         tracing::warn!(
@@ -499,7 +540,17 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
         Unavailable
     };
     let link = &services.worker;
-    let pair = d.connect(1).map_err(|_| step("connect_err"))?;
+    let pair = d.connect(1).map_err(|err| {
+        tracing::warn!(
+            stage = "connect_err",
+            reason = RefusalReason::from_error(&err)
+                .map(RefusalReason::code)
+                .unwrap_or("unspecified"),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "Work startup measurement step failed"
+        );
+        err
+    })?;
     let pin = d
         .pinned_worker(1)
         .map_err(|_| step("pin_err"))?
@@ -596,6 +647,53 @@ mod tests {
         }
         assert_eq!(measurement_result(Ok(()), false, true), Err(RECOVER));
         assert_eq!(measurement_result(Ok(()), true, true), Ok(()));
+    }
+    #[test]
+    fn measurement_result_maps_typed_refusal_reasons_to_actionable_messages() {
+        assert_eq!(
+            measurement_result::<()>(
+                Err(RefusalReason::ClipboardHistory.into_error()),
+                true,
+                true
+            ),
+            Err(CLIPBOARD_HISTORY)
+        );
+        assert_eq!(
+            measurement_result::<()>(
+                Err(RefusalReason::ClipboardRoaming.into_error()),
+                true,
+                true
+            ),
+            Err(CLIPBOARD_ROAMING)
+        );
+        assert_eq!(
+            measurement_result::<()>(
+                Err(RefusalReason::ClipboardPrivacy.into_error()),
+                true,
+                true
+            ),
+            Err(CLIPBOARD_PRIVACY)
+        );
+        assert_eq!(
+            measurement_result::<()>(Err(RefusalReason::ChildAudio.into_error()), true, true),
+            Err(CHILD_AUDIO)
+        );
+        assert_eq!(
+            measurement_result::<()>(Err(RefusalReason::ChildDesktop.into_error()), true, true),
+            Err(CHILD_DESKTOP)
+        );
+        let dir = std::path::Path::new("workstation-blocker-test");
+        report(dir, DISABLED);
+        assert_eq!(blocker(dir), None);
+        report(dir, CLIPBOARD_HISTORY);
+        assert_eq!(blocker(dir), Some(StartupBlocker::Clipboard));
+        report(dir, CHILD_AUDIO);
+        assert_eq!(blocker(dir), Some(StartupBlocker::Audio));
+        report(dir, CHILD_DESKTOP);
+        assert_eq!(blocker(dir), Some(StartupBlocker::Isolation));
+        report(dir, SIGN_OUT);
+        assert_eq!(blocker(dir), Some(StartupBlocker::Provider));
+        report(dir, DISABLED);
     }
 
     #[derive(Default)]

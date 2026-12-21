@@ -2273,3 +2273,85 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
     svelte.unmount(inst);
   }
 });
+
+test('SetupPanel enables Retry verification and surfaces footer repair CTA when enabled setup is blocked', () => {
+  const saved = {
+    ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    enabled: true,
+    applications: [{ id: 1, name: 'Code', path: 'C:\\Program Files\\VS Code\\Code.exe' }],
+  };
+  const repair = {
+    id: 'disable_clipboard_sync',
+    label: 'Turn off clipboard history and sync',
+    summary: 'Turn off clipboard history and cloud sync for the signed-in Windows account.',
+    automated: true,
+  };
+  const checks = [
+    { id: 'windows', state: 'pass', title: 'Windows build', detail: 'Windows 11 Pro, build 26300.' },
+    { id: 'provider', state: 'pass', title: 'Independent desktop', detail: 'The child session slot is free.' },
+    {
+      id: 'clipboard',
+      state: 'blocked',
+      title: 'Clipboard privacy',
+      detail: 'Windows Clipboard history is turned on for this account.',
+      repair,
+    },
+  ];
+
+  // Blocked with no unsaved edits: primary button switches to enabled "Retry verification"
+  // and footer banner offers direct repair CTA.
+  const blockedHtml = render(SetupPanel, {
+    props: {
+      saved,
+      draft: workstations.cloneProvisioning(saved),
+      checks,
+      setupState: 'blocked',
+      setupMessage: 'Windows Clipboard history is turned on for the signed-in account.',
+      repair,
+      open: true,
+      onsave: () => {},
+      onreset: () => {},
+      onrepair: () => {},
+    },
+  }).body;
+  assert.match(blockedHtml, /Retry verification/);
+  assert.doesNotMatch(
+    blockedHtml,
+    /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Retry verification/,
+  );
+  assert.match(blockedHtml, /Turn off clipboard history and sync/);
+
+  // ReadinessPanel puts blocked Clipboard privacy at the top finding with Review repair.
+  const readinessHtml = render(ReadinessPanel, {
+    props: {
+      checks,
+      enabled: false,
+      setupState: 'blocked',
+      setupMessage: 'Windows Clipboard history is turned on for the signed-in account.',
+      repair,
+      onrepair: () => {},
+    },
+  }).body;
+  assert.match(readinessHtml, /<div class="finding[^"]*">[\s\S]*?Clipboard privacy/);
+  assert.match(readinessHtml, /Turn off clipboard history and sync/);
+  assert.match(readinessHtml, /Review repair/);
+
+  // Ready with no unsaved edits: Save changes stays disabled.
+  const readyHtml = render(SetupPanel, {
+    props: {
+      saved,
+      draft: workstations.cloneProvisioning(saved),
+      checks: checks.map((c) => ({ ...c, state: 'pass', repair: undefined })),
+      setupState: 'ready',
+      setupMessage: 'Work is ready.',
+      open: true,
+      onsave: () => {},
+      onreset: () => {},
+    },
+  }).body;
+  assert.match(
+    readyHtml,
+    /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Save changes/,
+  );
+  assert.doesNotMatch(readyHtml, /Retry verification/);
+});

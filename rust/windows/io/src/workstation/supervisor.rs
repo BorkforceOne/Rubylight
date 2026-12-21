@@ -17,8 +17,8 @@ use butterpollo_session::workstation::{
     presentation::bridge::Port,
     provider::ProviderError,
     supervisor::{
-        AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision, Reply,
-        Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
+        AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision,
+        RefusalReason, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
     },
 };
 use std::time::{Duration, Instant};
@@ -579,6 +579,10 @@ impl Channel for Helper {
                 } else {
                     "owner"
                 },
+                reason = reply
+                    .refusal_reason()
+                    .map(RefusalReason::code)
+                    .unwrap_or("unspecified"),
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "Workstation helper refused command"
             );

@@ -10,7 +10,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HLOCAL, LocalFree},
+        Foundation::{ERROR_FILE_NOT_FOUND, HANDLE, HLOCAL, LocalFree},
         Security::{
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
             *,
@@ -18,7 +18,7 @@ use windows::{
         Storage::FileSystem::*,
         System::{Registry::*, RemoteDesktop::WTSEnableChildSessions},
     },
-    core::{Owned, w},
+    core::{Owned, PCWSTR, w},
 };
 
 struct Descriptor(PSECURITY_DESCRIPTOR);
@@ -185,4 +185,148 @@ pub fn disable_clipboard_sync() -> Result<()> {
     })??;
     // The child WinRT privacy watch must independently confirm both values.
     Ok(())
+}
+
+/// Read-only registry preflight of the signed-in console user's Windows
+/// Clipboard settings. `Clear` is never proof of clipboard isolation — the
+/// child worker's WinRT privacy watch still independently confirms both flags
+/// before Workstation Mode can start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardPreflight {
+    Clear,
+    HistoryEnabled,
+    RoamingEnabled,
+    BothEnabled,
+    Unknown,
+}
+
+fn classify_clipboard_preflight(
+    history_reg: Option<u32>,
+    roaming_reg: Option<u32>,
+    policy_history: Option<u32>,
+    policy_roaming: Option<u32>,
+) -> ClipboardPreflight {
+    let history = policy_history != Some(0) && history_reg.unwrap_or(0) != 0;
+    let roaming = policy_roaming != Some(0) && roaming_reg.unwrap_or(0) != 0;
+    match (history, roaming) {
+        (true, true) => ClipboardPreflight::BothEnabled,
+        (true, false) => ClipboardPreflight::HistoryEnabled,
+        (false, true) => ClipboardPreflight::RoamingEnabled,
+        (false, false) => ClipboardPreflight::Clear,
+    }
+}
+
+unsafe fn read_optional_dword(root: HKEY, subkey: PCWSTR, name: PCWSTR) -> Result<Option<u32>> {
+    let mut value = 0u32;
+    let mut len = size_of::<u32>() as u32;
+    // SAFETY: caller passes a valid root handle and NUL-terminated UTF-16 names.
+    let err = unsafe {
+        RegGetValueW(
+            root,
+            subkey,
+            name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut len),
+        )
+    };
+    if err == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    err.ok()?;
+    ensure!(len == size_of::<u32>() as u32);
+    Ok(Some(value))
+}
+
+/// Read-only inspection of the signed-in console user's Clipboard History and
+/// Cloud Sync registry flags. Never writes or creates any key and never
+/// authorizes Workstation Mode on its own.
+pub fn clipboard_privacy_preflight() -> ClipboardPreflight {
+    let Ok(current) = crate::process::current_session() else {
+        return ClipboardPreflight::Unknown;
+    };
+    if current != crate::process::console_session() {
+        return ClipboardPreflight::Unknown;
+    }
+    let result = crate::user_folder::as_user(|| -> Result<ClipboardPreflight> {
+        // SAFETY: open the impersonated user's hive read-only. Never use cached
+        // HKCU or mutate settings during discovery.
+        unsafe {
+            let mut hive = HKEY::default();
+            RegOpenCurrentUser(KEY_READ.0, &mut hive).ok()?;
+            let hive = Owned::new(hive);
+            let history = read_optional_dword(
+                *hive,
+                w!(r"Software\Microsoft\Clipboard"),
+                w!("EnableClipboardHistory"),
+            )?;
+            let roaming = read_optional_dword(
+                *hive,
+                w!(r"Software\Microsoft\Clipboard"),
+                w!("EnableCloudClipboard"),
+            )?;
+            let policy_history = read_optional_dword(
+                HKEY_LOCAL_MACHINE,
+                w!(r"SOFTWARE\Policies\Microsoft\Windows\System"),
+                w!("AllowClipboardHistory"),
+            )
+            .ok()
+            .flatten();
+            let policy_roaming = read_optional_dword(
+                HKEY_LOCAL_MACHINE,
+                w!(r"SOFTWARE\Policies\Microsoft\Windows\System"),
+                w!("AllowCrossDeviceClipboard"),
+            )
+            .ok()
+            .flatten();
+            Ok(classify_clipboard_preflight(
+                history,
+                roaming,
+                policy_history,
+                policy_roaming,
+            ))
+        }
+    });
+    match result {
+        Ok(Ok(preflight)) => preflight,
+        _ => ClipboardPreflight::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_preflight_flags_enabled_history_or_roaming_unless_policy_disabled() {
+        assert_eq!(
+            classify_clipboard_preflight(None, None, None, None),
+            ClipboardPreflight::Clear
+        );
+        assert_eq!(
+            classify_clipboard_preflight(Some(0), Some(0), None, None),
+            ClipboardPreflight::Clear
+        );
+        assert_eq!(
+            classify_clipboard_preflight(Some(1), None, None, None),
+            ClipboardPreflight::HistoryEnabled
+        );
+        assert_eq!(
+            classify_clipboard_preflight(Some(0), Some(1), None, None),
+            ClipboardPreflight::RoamingEnabled
+        );
+        assert_eq!(
+            classify_clipboard_preflight(Some(1), Some(1), None, None),
+            ClipboardPreflight::BothEnabled
+        );
+        assert_eq!(
+            classify_clipboard_preflight(Some(1), Some(1), Some(0), None),
+            ClipboardPreflight::RoamingEnabled
+        );
+        assert_eq!(
+            classify_clipboard_preflight(Some(1), Some(1), Some(0), Some(0)),
+            ClipboardPreflight::Clear
+        );
+    }
 }

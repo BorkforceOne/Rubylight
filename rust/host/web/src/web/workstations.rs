@@ -11,13 +11,14 @@ use butterpollo_session::workstation::access::{AccessChange, AccessError, Update
 use butterpollo_session::workstation::setup::{
     MAX_POLICY_BYTES, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
 };
-use butterpollo_stream::workstation::services;
+use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 use butterpollo_win_io::{
     audio_route::workstation::{PinRefusal, RouteChecks},
     workstation::{
         self, ConnectionStatus, SessionProtocol,
         controllers::{self, Exposure},
+        supervisor::setup::ClipboardPreflight,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,7 @@ struct Discovery {
     routes: RouteChecks,
     controllers: Exposure,
     encoder: Option<&'static str>,
+    clipboard: ClipboardPreflight,
 }
 
 impl Discovery {
@@ -114,6 +116,11 @@ impl Discovery {
                 Exposure::Unknown
             },
             encoder,
+            clipboard: if console == Some(true) {
+                workstation::supervisor::setup::clipboard_privacy_preflight()
+            } else {
+                ClipboardPreflight::Unknown
+            },
         }
     }
 
@@ -292,6 +299,24 @@ impl Discovery {
                 "A finished hardware encoder probe is unavailable. Check again after startup.",
             ),
         };
+        let (clipboard_state, clipboard_detail) = match self.clipboard {
+            ClipboardPreflight::HistoryEnabled => (
+                Blocked,
+                "Windows Clipboard history is turned on for this account. Turn off Clipboard history and sync across devices before starting Work.",
+            ),
+            ClipboardPreflight::RoamingEnabled => (
+                Blocked,
+                "Windows Clipboard sync across devices is turned on for this account. Turn off Clipboard history and sync before starting Work.",
+            ),
+            ClipboardPreflight::BothEnabled => (
+                Blocked,
+                "Windows Clipboard history and sync across devices are turned on for this account. Turn both off before starting Work.",
+            ),
+            ClipboardPreflight::Clear | ClipboardPreflight::Unknown => (
+                Pending,
+                "The worker checks that clipboard history and sync across devices are off in the remote session. The check reads settings only.",
+            ),
+        };
         vec![
             Check::new("windows", os, "Windows build", build),
             Check::new("console", console, "Local sign-in", sign_in),
@@ -313,9 +338,9 @@ impl Discovery {
             ),
             Check::new(
                 "clipboard",
-                Pending,
+                clipboard_state,
                 "Clipboard privacy",
-                "The worker checks that clipboard history and sync across devices are off in the remote session. The check reads settings only.",
+                clipboard_detail,
             ),
         ]
     }
@@ -511,6 +536,7 @@ fn enrich(
         value["session"]["phase"].as_str(),
         Some("active" | "detached")
     );
+    let mut clipboard_blocked = false;
     if let Some(checks) = value["checks"].as_array_mut() {
         for row in checks.iter_mut() {
             let kind = match row["id"].as_str() {
@@ -530,7 +556,10 @@ fn enrich(
                     row["detail"] = json!("The supervised child session is running.");
                     continue;
                 }
-                Some("provider") if runtime.is_none() => ConfigureApplications,
+                Some("provider") if runtime.is_none() && row["state"] != json!("pass") => {
+                    ConfigureApplications
+                }
+                Some("provider") => continue,
                 Some("playback") if !policy.playback => {
                     row["state"] = json!("pass");
                     row["detail"] = json!("Playback is off.");
@@ -548,7 +577,7 @@ fn enrich(
                     } else if state == "ready" {
                         row["state"] = json!("pass");
                         row["detail"] = json!("Work verified its isolated microphone route.");
-                    } else {
+                    } else if row["state"] != json!("blocked") {
                         row["state"] = json!("pending");
                         row["detail"] = json!(
                             "Microphone forwarding is enabled and will be verified when Work starts."
@@ -568,6 +597,16 @@ fn enrich(
                 _ => continue,
             };
             row["repair"] = repair(kind);
+        }
+        clipboard_blocked = checks
+            .iter()
+            .any(|row| row["id"] == json!("clipboard") && row["state"] == json!("blocked"));
+    }
+    if value.get("repair").is_none() && state != "ready" {
+        if discovery.children == Some(false) {
+            value["repair"] = repair(EnableChildSessions);
+        } else if clipboard_blocked {
+            value["repair"] = repair(DisableClipboardSync);
         }
     }
     Ok(())
@@ -737,13 +776,38 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         let Some(request) = update else {
             let discovery = Discovery::read(&h);
             let mut checks = discovery.checks();
-            if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
-                provider.state = State::Blocked;
-                provider.detail = format!(
-                    "{} {}",
-                    butterpollo_stream::workstation::services::readiness(&h.directory),
-                    provider.detail
-                );
+            let readiness_msg = services::readiness(&h.directory);
+            let clipboard_already_blocked = checks
+                .iter()
+                .any(|c| c.id == "clipboard" && c.state == State::Blocked);
+            match services::blocker(&h.directory) {
+                Some(StartupBlocker::Clipboard) => {
+                    if let Some(row) = checks.iter_mut().find(|c| c.id == "clipboard") {
+                        row.state = State::Blocked;
+                        row.detail = readiness_msg.to_owned();
+                    }
+                }
+                Some(StartupBlocker::Audio) => {
+                    let policy = services::provisioning(&h).unwrap_or_default();
+                    let target = if policy.playback { "playback" } else { "audio" };
+                    if let Some(row) = checks.iter_mut().find(|c| c.id == target) {
+                        row.state = State::Blocked;
+                        row.detail = readiness_msg.to_owned();
+                    }
+                }
+                Some(StartupBlocker::Isolation) if !clipboard_already_blocked => {
+                    if let Some(row) = checks.iter_mut().find(|c| c.id == "isolation") {
+                        row.state = State::Blocked;
+                        row.detail = readiness_msg.to_owned();
+                    }
+                }
+                Some(StartupBlocker::Provider) => {
+                    if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
+                        provider.state = State::Blocked;
+                        provider.detail = format!("{} {}", readiness_msg, provider.detail);
+                    }
+                }
+                _ => {}
             }
             let background_mode = {
                 let config = h.config.read().map_err(|_| AccessError::Unavailable)?;
@@ -809,6 +873,41 @@ mod tests {
             },
             controllers: Exposure::Unknown,
             encoder: None,
+            clipboard: ClipboardPreflight::Unknown,
+        }
+    }
+
+    #[test]
+    fn clipboard_preflight_blocks_when_history_or_roaming_is_enabled_and_stays_pending_when_clear()
+    {
+        for (preflight, expected_state, needle) in [
+            (
+                ClipboardPreflight::HistoryEnabled,
+                State::Blocked,
+                "Clipboard history is turned on",
+            ),
+            (
+                ClipboardPreflight::RoamingEnabled,
+                State::Blocked,
+                "sync across devices is turned on",
+            ),
+            (
+                ClipboardPreflight::BothEnabled,
+                State::Blocked,
+                "history and sync across devices are turned on",
+            ),
+            (ClipboardPreflight::Clear, State::Pending, "settings only"),
+            (ClipboardPreflight::Unknown, State::Pending, "settings only"),
+        ] {
+            let mut d = unavailable();
+            d.clipboard = preflight;
+            let row = d
+                .checks()
+                .into_iter()
+                .find(|c| c.id == "clipboard")
+                .unwrap();
+            assert_eq!(row.state, expected_state);
+            assert!(row.detail.contains(needle));
         }
     }
 
@@ -949,6 +1048,7 @@ mod tests {
                 },
                 controllers: Exposure::NoneVisible,
                 encoder: Some(encoder),
+                clipboard: ClipboardPreflight::Clear,
             };
             let checks = d.checks();
             assert!(checks[..4].iter().all(|c| c.state == State::Pass));

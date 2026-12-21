@@ -154,7 +154,7 @@
   {#if check.id === 'encoder' && check.state === 'blocked' && !stale}
     <a href={settingLink('encoder')} use:link>Encoder settings <Icon name="chevron" size={14} /></a>
   {/if}
-  {#if check.repair && !stale && onrepair}
+  {#if check.repair && !stale && onrepair && !(repair && check === first && check.repair.id === repair.id)}
     {@const impacts = repairImpactTags(check.repair)}
     <div class="repair-inline">
       <Button

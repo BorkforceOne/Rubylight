@@ -197,12 +197,13 @@
           : 'unconfigured'),
   );
 
+  const effectivePortText = $derived(syncedPortValue === null ? String(draft.port) : portText);
   const enableValidation = $derived(
     validateProvisioning(draft, {
       desktopPresentationVerified: capabilities.desktop_presentation,
       microphoneSupported: capabilities.microphone,
       portReservations,
-      portText,
+      portText: effectivePortText,
       targetEnabled: true,
     }),
   );
@@ -211,7 +212,7 @@
       desktopPresentationVerified: capabilities.desktop_presentation,
       microphoneSupported: capabilities.microphone,
       portReservations,
-      portText,
+      portText: effectivePortText,
       targetEnabled: false,
     }),
   );
@@ -235,10 +236,13 @@
     enableValidation.sharedFoldersBanner ?? serverFieldErrors.sharedFoldersBanner ?? '',
   );
 
+  const canRetryBlockedVerification = $derived(
+    saved.enabled && !dirty && setupState === 'blocked',
+  );
   const canEnableOrSave = $derived(
     !locked &&
       enableValidation.valid &&
-      (saved.enabled ? dirty : true),
+      (saved.enabled ? dirty || setupState === 'blocked' : true),
   );
   const canSaveDraft = $derived(!locked && !saved.enabled && dirty && draftValidation.valid);
 
@@ -614,7 +618,7 @@
           </div>
         </div>
 
-        {#if repair && !stale && onrepair}
+        {#if repair && !stale && onrepair && !orderedChecks.some((c) => c.state === 'blocked' && c.repair?.id === repair.id)}
           {@const impacts = repairImpactTags(repair)}
           <div class="repair-callout">
             <div class="repair-callout-copy">
@@ -1139,10 +1143,10 @@
                 disabled={locked}
                 aria-invalid={Boolean(portError)}
                 aria-describedby="{uid}-port-hint"
-                value={portText}
+                value={effectivePortText}
                 oninput={(e) => handlePortInput(e.currentTarget.value)}
               />
-              {#if draft.port !== DEFAULT_WORK_PORT || portText.trim() !== String(DEFAULT_WORK_PORT)}
+              {#if draft.port !== DEFAULT_WORK_PORT || effectivePortText.trim() !== String(DEFAULT_WORK_PORT)}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1288,6 +1292,20 @@
         {#if setupStatusBanner}
           <Banner tone={setupStatusBanner.tone} live title={setupStatusBanner.title}>
             {setupStatusBanner.body}
+            {#snippet actions()}
+              {#if setupState === 'blocked' && repair && !stale && onrepair}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="maintenance"
+                  disabled={locked || repairing}
+                  busy={repairing}
+                  onclick={() => onrepair(repair)}
+                >
+                  {repair.label || 'Review repair'}
+                </Button>
+              {/if}
+            {/snippet}
           </Banner>
         {/if}
 
@@ -1296,12 +1314,12 @@
             {#if saved.enabled}
               <Button
                 variant="primary"
-                icon="check"
+                icon={canRetryBlockedVerification ? 'refresh' : 'check'}
                 disabled={!canEnableOrSave}
                 busy={saving}
                 onclick={handleEnableOrSave}
               >
-                Save changes
+                {canRetryBlockedVerification ? 'Retry verification' : 'Save changes'}
               </Button>
             {:else}
               <Button

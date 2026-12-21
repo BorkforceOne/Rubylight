@@ -858,3 +858,52 @@ fn local_withdrawal_is_generation_bound_and_lost_ack_retires_the_worker() {
         host.end(4).unwrap();
     }
 }
+
+#[test]
+fn refusal_reason_propagates_fixed_codes_and_strips_arbitrary_diagnostics() {
+    let mut worker = Responder::new(Role::Worker);
+    let reply = worker
+        .answer(
+            req(
+                1,
+                Command::Enter {
+                    parent: 1,
+                    child: 7,
+                },
+            ),
+            |_, _| Err(RefusalReason::ClipboardHistory.into_error()),
+        )
+        .unwrap();
+    assert!(reply.is_refused());
+    assert_eq!(
+        reply.refusal_reason(),
+        Some(RefusalReason::ClipboardHistory)
+    );
+    let wire = serde_json::to_string(&reply).unwrap();
+    assert!(wire.contains("\"clipboard_history\""));
+    let decoded: Reply = serde_json::from_str(&wire).unwrap();
+    assert_eq!(
+        decoded.refusal_reason(),
+        Some(RefusalReason::ClipboardHistory)
+    );
+
+    // Arbitrary OS/identity strings must never cross the helper pipe.
+    let mut secret_worker = Responder::new(Role::Worker);
+    let stripped = secret_worker
+        .answer(
+            req(
+                1,
+                Command::Enter {
+                    parent: 1,
+                    child: 7,
+                },
+            ),
+            |_, _| Err(ProviderError::failed("S-1-5-21-secret-user-sid")),
+        )
+        .unwrap();
+    assert!(stripped.is_refused());
+    assert_eq!(stripped.refusal_reason(), None);
+    let stripped_wire = serde_json::to_string(&stripped).unwrap();
+    assert!(!stripped_wire.contains("secret"));
+    assert!(!stripped_wire.contains("reason"));
+}

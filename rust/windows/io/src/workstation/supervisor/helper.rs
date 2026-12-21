@@ -7,7 +7,7 @@ use super::service::{Answer, Operation, Process, Setup};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
 use crate::audio_route::workstation::ChildPlaybackPin;
 use crate::workstation::{
-    clipboard::ClipboardPrivacyWatch,
+    clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
     desktop::{SignIn, child_desktop},
     identity::{ApprovedExecutable, WorkerIdentity, WorkerPeer},
     readback_due,
@@ -24,7 +24,7 @@ use butterpollo_session::workstation::{
     retained::RetainedDesktop,
     supervisor::{
         Application, Command, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue,
-        LaunchReply, LaunchRequest, Provision, Request, WorkerHandler,
+        LaunchReply, LaunchRequest, Provision, RefusalReason, Request, WorkerHandler,
     },
 };
 pub use playback::PlaybackSource;
@@ -478,16 +478,19 @@ impl HelperPlatform for Windows {
     }
 
     fn enter(&self, pair: ChildSessions) -> ProviderResult<Self::Worker> {
-        let identity = private(WorkerIdentity::capture_supervised(
-            pair,
-            &self.control_id,
-            self.host,
-        ))?;
-        let clipboard = private(ClipboardPrivacyWatch::acquire_watched(
-            &identity,
-            self.playback_invalidator.clone(),
-        ))?;
-        let audio = private(match (self.playback, self.microphone) {
+        let identity = WorkerIdentity::capture_supervised(pair, &self.control_id, self.host)
+            .map_err(|_| RefusalReason::ChildDesktop.into_error())?;
+        let clipboard =
+            ClipboardPrivacyWatch::acquire_watched(&identity, self.playback_invalidator.clone())
+                .map_err(|err| {
+                    match ClipboardRefusal::classify(&err) {
+                        ClipboardRefusal::HistoryEnabled => RefusalReason::ClipboardHistory,
+                        ClipboardRefusal::RoamingEnabled => RefusalReason::ClipboardRoaming,
+                        _ => RefusalReason::ClipboardPrivacy,
+                    }
+                    .into_error()
+                })?;
+        let audio = match (self.playback, self.microphone) {
             (true, mic) => {
                 ChildPlaybackPin::acquire_watched(&identity, mic, self.playback_invalidator.clone())
             }
@@ -499,7 +502,8 @@ impl HelperPlatform for Windows {
                 &identity,
                 self.playback_invalidator.clone(),
             ),
-        })?;
+        }
+        .map_err(|_| RefusalReason::ChildAudio.into_error())?;
         let worker = Rc::new(PrivateWorker {
             identity,
             clipboard,
@@ -508,7 +512,9 @@ impl HelperPlatform for Windows {
             readback: Cell::new(None),
             audio_checked: Cell::new(None),
         });
-        private(worker.recheck())?;
+        worker
+            .recheck()
+            .map_err(|_| RefusalReason::WorkerCheck.into_error())?;
         Ok(worker)
     }
 
