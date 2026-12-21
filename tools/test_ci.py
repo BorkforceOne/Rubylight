@@ -944,6 +944,24 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertIn(f"$unsigned = '{unsigned_marker}'", sign_ps1)
         self.assertIn(unsigned_marker, release_text)
 
+    def test_nightjar_windows_payload_signing(self):
+        client = ci.ROOT / 'client'
+        workflow = (client / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        signer = (client / 'scripts/sign-windows-release.ps1').read_text(encoding='utf-8')
+        steps = yaml.safe_load(workflow)['jobs']['sign-windows']['steps']
+        commands = [step.get('run', '') for step in steps]
+        policy = next(i for i, cmd in enumerate(commands) if 'test-windows-release-payload.ps1 -From unsigned' in cmd)
+        login = next(i for i, cmd in enumerate(commands) if 'certum-login.ps1' in cmd)
+        sign = next(i for i, cmd in enumerate(commands) if 'sign-windows-release.ps1' in cmd)
+        self.assertLess(policy, login)
+        self.assertLess(login, sign)
+        self.assertIn('-From unsigned', commands[sign])
+        self.assertIn('-Smoke', commands[sign])
+        self.assertLess(signer.index('Expand-ReleasePayload $zip $verify'), signer.index('Assert-Signed $path'))
+        self.assertLess(signer.index('Assert-Signed $path'), signer.rindex("build-installer.ps1'"))
+        for text in (workflow, signer):
+            self.assertIn('the bundled Windows DLLs are also signed', text)
+
     def test_desktop_media_paths_and_dry_run_signing_environment(self):
         release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
         agents_text = (ci.ROOT / 'client/AGENTS.md').read_text(encoding='utf-8')
