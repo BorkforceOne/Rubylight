@@ -1876,6 +1876,18 @@ class LinuxTier0(unittest.TestCase):
         self.assertEqual(sk['tools-py'].items, ['test_scaffold.py'])
         self.assertEqual(unchecked, [])
 
+        # Workflow YAML and client GitHub script edits narrow tools-py to test_ci.py in --local mode.
+        for wf_path in (
+            '.github/workflows/developer-tools.yml',
+            'client/.github/workflows/release.yml',
+            'client/.github/scripts/rc.mjs',
+        ):
+            planned_wf, unchecked = dev.plan([wf_path], ROOT, platform='linux', local=True)
+            wf = {c.name: c for c in planned_wf}
+            self.assertIn('tools-py', wf, wf_path)
+            self.assertEqual(wf['tools-py'].items, ['test_ci.py'], wf_path)
+            self.assertEqual(unchecked, [], wf_path)
+
         # client/scripts and client/decky have their own test lanes.
         cs, _ = checks('client/scripts/play_upload.py', platform='linux')
         self.assertIn('client-scripts', cs)

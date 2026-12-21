@@ -565,6 +565,13 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             if path == 'tools/code_map.py':
                 code_map_hit = True
             hit = True
+        if (
+            (path.startswith(('.github/workflows/', 'client/.github/workflows/')) and path.endswith(('.yml', '.yaml')))
+            or path.startswith('client/.github/scripts/')
+        ):
+            tools = True
+            tools_paths.append('tools/test_ci.py')
+            hit = True
         if path.startswith('client/scripts/'):
             client_scripts = True
             hit = True
