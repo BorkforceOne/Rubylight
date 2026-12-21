@@ -204,13 +204,13 @@ export const settings: Setting[] = [
   {
     key: 'minimum_fps_target',
     label: 'Static screen refresh rate',
-    description: "How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate (20 fps floor on VRR); lower values save idle bandwidth.",
-    details: "Leave empty or set 0 to match the client's stream frame rate on fixed-refresh streams, with a 20 fps keepalive floor on VRR streams so games running below the stream rate are not interleaved with duplicate repeats. An explicit lower rate re-sends an unchanged screen at that rate; values close to the stream rate can delay incoming frames in games capped below the stream rate.",
+    description: "An unchanged screen normally repeats at the client's stream rate. With VRR, idle Desktop sessions repeat at up to 48 fps and idle games at up to 20 fps.",
+    details: 'Leave empty or set 0 for automatic refresh. On VRR, Desktop waits a quarter second before increasing the repeat rate from 20 to 48 fps. The stream rate always sets the upper limit. Lower rates save bandwidth. High repeat rates can delay new frames.',
     category: 'video',
     group: 'Frame pacing',
     control: { kind: 'number', min: 0, max: 1000, step: 0.1, unit: 'fps' },
     default: '',
-    defaultText: 'Match stream rate (20 fps on VRR)',
+    defaultText: 'Automatic',
   },
   {
     key: 'limit_framerate',

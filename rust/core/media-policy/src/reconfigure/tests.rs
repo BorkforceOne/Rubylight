@@ -311,22 +311,21 @@ fn rates_follow_the_stream_rate() {
     assert_eq!(unset.static_period, Duration::from_nanos(16_666_666));
     assert!(!unset.limit_static_rate);
     assert_eq!(
-        unset.static_period_for(Duration::from_secs(10)),
+        unset.static_period_for(Some(Duration::from_secs(10))),
         Duration::from_nanos(16_666_666)
     );
     let explicit = Rates::new(&at(60_000, 1), "20");
     assert_eq!(explicit.static_period, Duration::from_millis(50));
     assert!(explicit.limit_static_rate);
     assert_eq!(
-        explicit.static_period_for(Duration::from_secs(10)),
+        explicit.static_period_for(Some(Duration::from_secs(10))),
         Duration::from_millis(50)
     );
     let pyrowave = Rates::new(&at(120_000, 3), "");
     assert_eq!(pyrowave.static_period, Duration::from_nanos(8_333_333));
     assert!(!pyrowave.limit_static_rate);
-    // VRR streams keep a 20 fps keepalive floor when unset or 0 so games below
-    // the stream rate are not interleaved with duplicate repeats; explicit
-    // positive values still apply verbatim.
+    // Keep the 50 ms grace period for game frames. Only a genuinely still
+    // picture gets more frequent refreshes, capped at the negotiated rate.
     let vrr_at = |fps_millihz: u32, codec: u8| Negotiated {
         vrr_low_latency: true,
         ..at(fps_millihz, codec)
@@ -335,9 +334,31 @@ fn rates_follow_the_stream_rate() {
         let vrr = Rates::new(&vrr_at(120_000, 1), value);
         assert_eq!(vrr.static_period, Duration::from_millis(50));
         assert!(vrr.limit_static_rate);
+        assert_eq!(vrr.static_period_for(None), vrr.static_period);
+        assert_eq!(
+            vrr.static_period_for(Some(Duration::from_millis(249))),
+            vrr.static_period
+        );
+        assert_eq!(
+            vrr.static_period_for(Some(Duration::from_millis(250))),
+            Duration::from_secs(1) / 48
+        );
+    }
+    let idle = Some(Duration::from_secs(10));
+    for fps in [15_000, 30_000, 47_952, 48_000] {
+        let rates = Rates::new(&vrr_at(fps, 1), "");
+        assert_eq!(rates.static_period_for(idle), rates.period);
+    }
+    for value in ["12.5", "20", "30", "120", "200"] {
+        let rates = Rates::new(&vrr_at(120_000, 1), value);
+        assert_eq!(rates.static_period_for(idle), rates.static_period);
     }
     let vrr_pyrowave = Rates::new(&vrr_at(120_000, 3), "");
     assert_eq!(vrr_pyrowave.static_period, Duration::from_millis(50));
+    assert_eq!(
+        vrr_pyrowave.static_period_for(idle),
+        Duration::from_secs(1) / 48
+    );
     assert!(vrr_pyrowave.limit_static_rate);
     let vrr_explicit = Rates::new(&vrr_at(120_000, 1), "120");
     assert_eq!(vrr_explicit.static_period, Duration::from_nanos(8_333_333));

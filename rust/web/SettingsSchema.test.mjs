@@ -460,7 +460,8 @@ test('the still-picture resend rate is not named like a floor on game frame rate
   const setting = settings.get('minimum_fps_target');
   assert.equal(setting.label, 'Static screen refresh rate');
   assert.equal(setting.default, '');
-  assert.equal(setting.defaultText, 'Match stream rate (20 fps on VRR)');
+  assert.equal(setting.defaultText, 'Automatic');
+  assert.match(setting.description, /Desktop.*48 fps.*games.*20 fps/);
   assert.match(setting.description, /unchanged screen/);
   assert.match(setting.description, /client's stream rate/);
 });

@@ -65,40 +65,81 @@ fn a_vrr_stream_claims_on_arrival_but_never_faster_than_the_stream_rate() {
             .all(|(claim, presented)| (claim - presented - 0.2).abs() < 1e-6)
     );
 }
-/// The host's VRR loop: a new frame is claimed through the pacer; an
-/// unchanged picture is sent again `repeat` ms after the last encode. Every
+/// The host's VRR loop with the configured static refresh rate. Every
 /// encode counts toward the stream rate. Returns the encodes, the game frames
 /// claimed and the longest wait of a claimed game frame, in milliseconds.
-fn vrr_with_repeats(period: f64, frames: &[f64], repeat: f64) -> (usize, usize, f64) {
+fn vrr_with_repeats(fps: u32, frames: &[f64], minimum: &str) -> (usize, usize, f64) {
+    let stream = Negotiated {
+        fps,
+        vrr_low_latency: true,
+        ..Default::default()
+    };
+    let rates = crate::reconfigure::Rates::new(&stream, minimum);
+    let period = 1000. / f64::from(fps);
     let start = Instant::now();
     let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.);
-    let mut pacer = Pacer::new(start, Duration::from_secs_f64(period / 1000.))
+    let mut pacer = Pacer::new(start, rates.period)
         .with_prediction(false)
         .with_source_phase(false)
         .with_spacing(0.5);
     let (mut encodes, mut claimed, mut longest) = (0, 0, 0f64);
-    let (mut next, mut newest, mut encoded_at) = (0, None, 0.);
+    let (mut next, mut newest, mut encoded_at, mut picture) = (0, None, start, start);
     for step in 0..=((frames.last().unwrap() + period) * 20.) as usize {
         let now = step as f64 / 20.;
         while next < frames.len() && frames[next] <= now {
             newest = Some(frames[next]);
             next += 1;
         }
+        let repeat = rates.static_period_for(Some(at(now) - picture));
         let encode = match newest {
             Some(presented) => pacer.decide(at(now), at(presented), None) == Pace::Claim,
-            None => now >= encoded_at + repeat,
+            None => at(now) >= pacer.resend_at(encoded_at + repeat, at(now)),
         };
         if encode {
+            encoded_at = resend_anchor(encoded_at, at(now), repeat, newest.is_some(), false);
             if let Some(presented) = newest.take() {
+                picture = at(presented);
                 claimed += 1;
                 longest = longest.max(now - presented);
             }
             pacer.claimed(at(now));
             encodes += 1;
-            encoded_at = now;
         }
     }
     (encodes, claimed, longest)
+}
+#[test]
+fn vrr_idle_refresh_leaves_room_for_real_frames() {
+    for fps in [24., 30., 60., 120.] {
+        let frames: Vec<_> = (0..120).map(|i| f64::from(i) * 1000. / fps).collect();
+        let (encodes, claimed, longest) = vrr_with_repeats(120, &frames, "");
+        assert_eq!((encodes, claimed), (frames.len(), frames.len()));
+        assert!(longest < 0.1, "{fps} fps: {longest} ms");
+    }
+    // Five repeats through 250 ms, then 48 over the next second. A moving
+    // window resumes 10 ms after the last repeat, before the next one is due.
+    let frames = [0., 1260., 1293., 1326.];
+    let (encodes, claimed, longest) = vrr_with_repeats(120, &frames, "");
+    assert_eq!((encodes - claimed, claimed), (53, frames.len()));
+    assert!(longest < 0.1, "{longest} ms");
+    let (encodes, claimed, _) = vrr_with_repeats(120, &frames, "20");
+    assert_eq!(encodes - claimed, 25);
+
+    // Resume at different offsets across a 48 Hz repeat. A just-sent repeat
+    // can consume the usual half-frame spacing, never a full repeat interval.
+    for fps in [60, 120] {
+        let frame = 1000. / f64::from(fps);
+        for offset in 0..=21 {
+            let resume = 271. + f64::from(offset);
+            let frames = [0., resume, resume + frame, resume + 2. * frame];
+            let (_, claimed, wait) = vrr_with_repeats(fps, &frames, "");
+            assert_eq!(claimed, frames.len());
+            assert!(
+                wait <= frame / 2. + 0.1,
+                "{fps} fps at {resume} ms: {wait} ms"
+            );
+        }
+    }
 }
 #[test]
 fn repeats_count_toward_the_stream_rate() {
@@ -112,9 +153,9 @@ fn repeats_count_toward_the_stream_rate() {
         })
         .collect();
     let seconds = frames.last().unwrap() / 1000.;
-    // The default minimum of 20 fps: no repeat while the game runs, every
+    // Automatic refresh: no repeat while the game runs, every
     // frame claimed the moment it arrives.
-    let (encodes, claimed, longest) = vrr_with_repeats(10., &frames, 50.);
+    let (encodes, claimed, longest) = vrr_with_repeats(100, &frames, "");
     assert_eq!((encodes, claimed), (frames.len(), frames.len()));
     assert!(longest < 0.1, "{longest} ms");
     // A minimum at the stream rate, PyroWave's old default, resends after
@@ -122,7 +163,7 @@ fn repeats_count_toward_the_stream_rate() {
     // 158 fps. Counted, it stays at the stream rate; the game frames that
     // follow a repeat wait for room instead, up to a period, and a few are
     // replaced by the next before they go out.
-    let (encodes, claimed, longest) = vrr_with_repeats(10., &frames, 10.);
+    let (encodes, claimed, longest) = vrr_with_repeats(100, &frames, "100");
     let fps = encodes as f64 / seconds;
     assert!(fps <= 102., "{fps} fps");
     assert!(claimed * 100 >= frames.len() * 95, "{claimed} claimed");

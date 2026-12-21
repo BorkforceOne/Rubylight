@@ -151,7 +151,8 @@ pub(super) fn check_admission(
     desktop_updated: bool,
     last_image: &Option<std::sync::Weak<GpuImage>>,
     stream: &butterpollo_media_policy::rtsp::Negotiated,
-    rates: &butterpollo_media_policy::reconfigure::Rates,
+    limit_static_rate: bool,
+    static_period: Duration,
     pacing: &capture::PacingSnapshot,
     arrival_pacing: bool,
     rebuild_encoder: bool,
@@ -239,21 +240,19 @@ pub(super) fn check_admission(
         )?;
         return Ok(Admission::Wait);
     }
-    let static_period = rates.static_period_for(raw_image.captured.elapsed());
-    let grid_repeat_due =
-        (!arrival_pacing && !s.config.vrr_low_latency && !rates.limit_static_rate)
-            .then(|| {
-                let presented = pacing
-                    .picture_start
-                    .filter(|&start| {
-                        start <= raw_image.captured
-                            && raw_image.captured.duration_since(start) < period / 2
-                    })
-                    .unwrap_or(raw_image.captured);
-                let interval = pacing.picture_interval.or(pacing.source_interval);
-                pacer.grid_repeat_deadline(presented, interval)
-            })
-            .flatten();
+    let grid_repeat_due = (!arrival_pacing && !s.config.vrr_low_latency && !limit_static_rate)
+        .then(|| {
+            let presented = pacing
+                .picture_start
+                .filter(|&start| {
+                    start <= raw_image.captured
+                        && raw_image.captured.duration_since(start) < period / 2
+                })
+                .unwrap_or(raw_image.captured);
+            let interval = pacing.picture_interval.or(pacing.source_interval);
+            pacer.grid_repeat_deadline(presented, interval)
+        })
+        .flatten();
     let repeat_due = if arrival_pacing {
         pacer.repeat_deadline(
             encoded_at + static_period,
@@ -388,7 +387,7 @@ pub(super) fn check_admission(
             || s.invalidation_pending.load(Ordering::Acquire);
     }
     let timed_repeat = !fresh
-        && (s.config.vrr_low_latency || rates.limit_static_rate || arrival_pacing)
+        && (s.config.vrr_low_latency || limit_static_rate || arrival_pacing)
         && Instant::now() < reencode_at;
     let busy_repeat = !fresh
         && !timed_repeat

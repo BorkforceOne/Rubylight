@@ -205,18 +205,19 @@ impl Reconfiguration {
 pub struct Rates {
     /// Time between two frames at the stream rate.
     pub period: Duration,
-    /// Time after which an unchanged picture is encoded again.
+    /// Delay before repeating a recent picture, including between game frames.
     pub static_period: Duration,
+    /// Resend interval once a picture has stayed still for a quarter second.
+    idle_period: Duration,
     /// An unchanged picture is resent below the stream rate.
     pub limit_static_rate: bool,
 }
 impl Rates {
     /// `minimum_fps_target` as configured. On fixed-refresh streams, an unset,
     /// zero or unreadable value matches the client's stream rate so a still
-    /// screen stays in step with the display. On VRR streams, an unset, zero or
-    /// unreadable value keeps the 20 fps keepalive floor so games below the
-    /// stream rate are not interleaved with duplicate repeats. A positive lower
-    /// value caps static resends at that rate without limiting new game frames.
+    /// screen stays in step with the display. Automatic VRR waits 50 ms between
+    /// game frames to avoid inserting repeats into 24 or 30 fps content. Once
+    /// still, a Desktop session refreshes at up to 48 fps. Explicit rates apply throughout.
     pub fn new(stream: &Negotiated, minimum_fps_target: &str) -> Self {
         let fps = f64::from(stream.fps_millihz()) / 1000.;
         let period = crate::framegen::Rate(stream.fps_millihz()).period();
@@ -235,16 +236,26 @@ impl Rates {
             Some(_) if fps < 1. => (Duration::from_secs(1), false),
             _ => (period, false),
         };
+        let idle_period = if stream.vrr_low_latency && explicit.is_none() {
+            period.max(Duration::from_secs(1) / 48)
+        } else {
+            static_period
+        };
         Self {
             period,
             static_period,
+            idle_period,
             limit_static_rate,
         }
     }
 
-    /// Static resend period given how long the current picture has gone unchanged.
-    pub fn static_period_for(&self, _idle: Duration) -> Duration {
-        self.static_period
+    /// Time since Desktop's last picture change. A game has no Desktop idle timer.
+    pub fn static_period_for(&self, desktop_idle: Option<Duration>) -> Duration {
+        if desktop_idle.is_some_and(|idle| idle >= Duration::from_millis(250)) {
+            self.idle_period
+        } else {
+            self.static_period
+        }
     }
 }
 
