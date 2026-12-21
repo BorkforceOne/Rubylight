@@ -551,6 +551,31 @@ mod tests {
     use butterpollo_crypto::spake2::ClientPairing;
     use std::net::SocketAddr;
 
+    fn static_identity(cert_pem: &str, key_pem: &str) -> crypto::Identity {
+        crypto::Identity::from_pem(cert_pem.into(), key_pem.into()).unwrap()
+    }
+
+    fn test_client_identity() -> crypto::Identity {
+        static_identity(
+            include_str!("../../../../core/crypto/testdata/test-client.pem"),
+            include_str!("../../../../core/crypto/testdata/test-client.key"),
+        )
+    }
+
+    fn test_other_identity() -> crypto::Identity {
+        static_identity(
+            include_str!("../../../../core/crypto/testdata/test-other.pem"),
+            include_str!("../../../../core/crypto/testdata/test-other.key"),
+        )
+    }
+
+    fn test_fresh_identity() -> crypto::Identity {
+        static_identity(
+            include_str!("../../../../core/crypto/testdata/moonlight-tv-client.pem"),
+            include_str!("../../../../core/crypto/testdata/moonlight-tv-client.key"),
+        )
+    }
+
     fn test_connection(peer: SocketAddr, client_der: Vec<u8>) -> Connection {
         Connection {
             peer,
@@ -581,7 +606,7 @@ mod tests {
     #[tokio::test]
     async fn fifth_valid_pake_attempt_succeeds_after_four_failures() {
         let f = crate::state::test_support::Fixture::new();
-        let client_id = crypto::Identity::generate().unwrap();
+        let client_id = test_client_identity();
         let client_fp = cert_fingerprint_der(&client_id.der);
         let host_fp = identity_fingerprint(&f.host.identity);
         let peer: SocketAddr = "192.168.1.50:54321".parse().unwrap();
@@ -708,7 +733,7 @@ mod tests {
     #[tokio::test]
     async fn pake_start_enforces_per_peer_pending_pin_cap() {
         let f = crate::state::test_support::Fixture::new();
-        let client_id = crypto::Identity::generate().unwrap();
+        let client_id = test_client_identity();
         let client_fp = cert_fingerprint_der(&client_id.der);
         let host_fp = identity_fingerprint(&f.host.identity);
         let peer: SocketAddr = "192.168.1.60:55555".parse().unwrap();
@@ -750,8 +775,8 @@ mod tests {
     async fn pake_start_session_cap_does_not_lock_out_peer_and_mismatched_finish_preserves_session()
     {
         let f = crate::state::test_support::Fixture::new();
-        let owner_id = crypto::Identity::generate().unwrap();
-        let other_id = crypto::Identity::generate().unwrap();
+        let owner_id = test_client_identity();
+        let other_id = test_other_identity();
         let owner_fp = cert_fingerprint_der(&owner_id.der);
         let host_fp = identity_fingerprint(&f.host.identity);
         let peer: SocketAddr = "192.168.1.70:55555".parse().unwrap();
@@ -835,7 +860,7 @@ mod tests {
         }
 
         // A fresh peer rejected for global MAX_SESSIONS saturation must not burn its attempt budget.
-        let fresh_id = crypto::Identity::generate().unwrap();
+        let fresh_id = test_fresh_identity();
         let fresh_fp = cert_fingerprint_der(&fresh_id.der);
         let fresh_peer: SocketAddr = "192.168.1.99:55555".parse().unwrap();
         let fresh_conn = test_connection(fresh_peer, fresh_id.der.clone());

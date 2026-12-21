@@ -56,11 +56,15 @@ class Filters(unittest.TestCase):
             m = re.search(r'python -c "([^"]+)"', key_step['run'])
             self.assertIsNotNone(m, f'{job_name}: missing python -c snippet in rust-cache-key')
             key_exprs.append(m.group(1))
-            sh_restore = next(s for s in steps if s.get('id') == 'shader-cache')
+            sh_key_idx, sh_key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
+            sh_idx, sh_restore = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
+            self.assertLess(sh_key_idx, sh_idx, job_name)
             self.assertIn('shader-cache', sh_restore['with']['path'], job_name)
+            self.assertEqual(sh_restore['with']['key'], 'rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}', job_name)
             if job_name == 'windows':
                 self.assertIn("SIGNPATH_ENABLED != 'true'", key_step['if'])
                 self.assertIn("SIGNPATH_ENABLED != 'true'", rc_step['if'])
+                self.assertIn("SIGNPATH_ENABLED != 'true'", sh_key_step['if'])
                 self.assertIn("SIGNPATH_ENABLED != 'true'", sh_restore['if'])
         # All three jobs compute the exact same normalized digest.
         self.assertEqual(len(set(key_exprs)), 1)
@@ -325,6 +329,133 @@ class Filters(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), 'true')
+
+    def test_rust_windows_shader_cache_key_tracks_d3dcompiler_metadata(self):
+        rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        exprs = []
+        for job_name in ('test', 'lint', 'windows'):
+            steps = rw['jobs'][job_name]['steps']
+            key_idx, key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
+            restore_idx, restore_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
+            self.assertLess(key_idx, restore_idx, job_name)
+            self.assertEqual(restore_step['with']['key'], 'rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}', job_name)
+            m = re.search(r'python -c "([^"]+)"', key_step['run'])
+            self.assertIsNotNone(m, f'{job_name}: missing python -c snippet in shader-cache-key')
+            exprs.append(m.group(1))
+            if job_name == 'windows':
+                self.assertEqual(key_step['if'], "env.SIGNPATH_ENABLED != 'true'")
+                self.assertEqual(restore_step['if'], "env.SIGNPATH_ENABLED != 'true'")
+        self.assertEqual(len(set(exprs)), 1)
+        expr = exprs[0]
+        self.assertIn(r'C:\Windows', expr)
+        self.assertIn('d3dcompiler_47.dll', expr)
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            files = (
+                'rust/windows/abi/src/shaders/color.hlsl',
+                'rust/windows/abi/src/shaders/rtx_video.hlsl',
+                'rust/windows/abi/build_shaders.rs',
+            )
+            for rel in files:
+                p = tmp / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f'// {rel}\n', encoding='utf-8')
+            sysroot = tmp / 'Windows'
+            dll = sysroot / 'System32' / 'd3dcompiler_47.dll'
+            dll.parent.mkdir(parents=True)
+            dll.write_bytes(b'dll-v1')
+            os.utime(dll, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+
+            def run_key(system_root):
+                env = dict(os.environ)
+                if system_root is None:
+                    env.pop('SystemRoot', None)
+                else:
+                    env['SystemRoot'] = str(system_root)
+                out = subprocess.run([sys.executable, '-c', expr], cwd=tmp, env=env,
+                                     capture_output=True, text=True, check=True)
+                digest = out.stdout.strip()
+                self.assertRegex(digest, r'^[0-9a-f]{16}$')
+                return digest
+
+            base = run_key(sysroot)
+            for rel in files:
+                p = tmp / rel
+                orig = p.read_text(encoding='utf-8')
+                p.write_text(orig + '// edit\n', encoding='utf-8')
+                self.assertNotEqual(run_key(sysroot), base, rel)
+                p.write_text(orig, encoding='utf-8')
+            # Same contents/size, different mtime -> cache key must rotate.
+            os.utime(dll, ns=(1_700_000_000_000_000_000, 1_700_000_001_000_000_000))
+            self.assertNotEqual(run_key(sysroot), base)
+            # Same mtime, different size -> cache key must rotate.
+            dll.write_bytes(b'dll-v1-longer')
+            os.utime(dll, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+            self.assertNotEqual(run_key(sysroot), base)
+            # Missing DLL falls back to unavailable marker without error.
+            dll.unlink()
+            missing = run_key(sysroot)
+            self.assertNotEqual(missing, base)
+            # Empty SystemRoot falls back to C:\Windows (unavailable on Linux).
+            self.assertEqual(run_key(''), missing)
+
+    def test_android_and_macos_workflows_avoid_redundant_rust_builds(self):
+        build_android = (ci.ROOT / 'client/protocol/build-android.sh').read_text(encoding='utf-8')
+        cargo_lines = [
+            line.strip() for line in build_android.splitlines()
+            if line.strip().startswith(('cargo nextest run', 'cargo test --doc', 'cargo test '))
+        ]
+        self.assertEqual(len(cargo_lines), 3, cargo_lines)
+        for line in cargo_lines:
+            self.assertIn('--exclude nightjar-webos', line)
+            self.assertIn('--exclude nightjar-desktop-usb', line)
+
+        def pkg_list(cmd):
+            tokens = shlex.split(cmd)
+            return [tokens[i + 1] for i, tok in enumerate(tokens[:-1]) if tok == '-p']
+
+        for wf_path in ('.github/workflows/nightjar-android.yml', 'client/.github/workflows/android.yml'):
+            wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
+            desktop_steps = wf['jobs']['desktop']['steps']
+            first = next(s for s in desktop_steps if s.get('name') == 'Test and lint the desktop client')
+            pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
+            self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
+            first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
+            pq_line = next(l for l in pq['run'].splitlines() if 'cargo nextest run' in l)
+            first_pkgs = pkg_list(first_line)
+            pq_pkgs = pkg_list(pq_line)
+            self.assertIn('nightjar-webos', first_pkgs, wf_path)
+            self.assertIn('nightjar-desktop-usb', first_pkgs, wf_path)
+            self.assertEqual(pq_pkgs, first_pkgs, wf_path)
+            self.assertIn('--run-ignored ignored-only', pq_line, wf_path)
+            self.assertIn("package(nightjar-desktop-media) & test(pq_present)", pq_line, wf_path)
+
+        for wf_path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml'):
+            wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
+            step = next(s for s in wf['jobs']['desktop']['steps']
+                        if s.get('name') == 'Test and lint against the bundled media libraries')
+            darwin_line = next(l for l in step['run'].splitlines()
+                               if 'cargo nextest run' in l and '-p nightjar-core' in l and '-p rubylight-traverse' in l)
+            self.assertIn('--lib', shlex.split(darwin_line), wf_path)
+
+    def test_ci_checkouts_skip_unused_submodules_and_use_blobless_change_detection(self):
+        for wf_path in ('.github/workflows/nightjar-android.yml', 'client/.github/workflows/android.yml'):
+            wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
+            for job_name in ('build', 'lint', 'unit-tests', 'native'):
+                checkout = next(s for s in wf['jobs'][job_name]['steps']
+                                if str(s.get('uses', '')).startswith('actions/checkout@'))
+                self.assertNotIn('submodules', checkout.get('with', {}), f'{wf_path}:{job_name}')
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        android_checkout = next(s for s in release['jobs']['android']['steps']
+                                if str(s.get('uses', '')).startswith('actions/checkout@'))
+        self.assertNotIn('submodules', android_checkout.get('with', {}))
+
+        for wf_path in ('.github/workflows/rust-windows.yml', '.github/workflows/nightjar-macos.yml'):
+            wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
+            checkout = next(s for s in wf['jobs']['changes']['steps']
+                            if str(s.get('uses', '')).startswith('actions/checkout@'))
+            self.assertEqual(checkout['with']['fetch-depth'], 0, wf_path)
+            self.assertEqual(checkout['with']['filter'], 'blob:none', wf_path)
 
 
 class Watch(unittest.TestCase):

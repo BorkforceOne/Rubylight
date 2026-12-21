@@ -470,7 +470,7 @@ async fn start_video_controller(s: &Setup) -> wire::AttachmentTicket {
 }
 
 fn add_paired_viewer(s: &Setup, name: &str, uuid: &str) -> (Connection, Identity) {
-    let identity = Identity::generate().unwrap();
+    let identity = super::unused_test_identity(s.host());
     let client = Client {
         name: name.into(),
         cert: identity.certificate.clone(),

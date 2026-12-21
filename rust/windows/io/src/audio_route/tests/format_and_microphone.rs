@@ -2,6 +2,178 @@
 
 use super::*;
 
+struct SpeakerRestoreBackend {
+    playback: Mutex<[Option<String>; 3]>,
+    current_format: Mutex<Vec<u8>>,
+    layout: Mutex<SpeakerLayout>,
+    fail_read_layout: Mutex<bool>,
+    fail_restore_layout: Mutex<bool>,
+    set_format_calls: Mutex<Vec<Vec<u8>>>,
+    restore_layout_calls: Mutex<Vec<SpeakerLayout>>,
+}
+
+impl SpeakerRestoreBackend {
+    fn new(applied_id: &str, current_format: Vec<u8>, layout: SpeakerLayout) -> Self {
+        Self {
+            playback: Mutex::new(std::array::from_fn(|_| Some(applied_id.into()))),
+            current_format: Mutex::new(current_format),
+            layout: Mutex::new(layout),
+            fail_read_layout: Mutex::new(false),
+            fail_restore_layout: Mutex::new(false),
+            set_format_calls: Mutex::new(Vec::new()),
+            restore_layout_calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn current_format(&self) -> Vec<u8> {
+        self.current_format.lock().unwrap().clone()
+    }
+
+    fn layout(&self) -> SpeakerLayout {
+        *self.layout.lock().unwrap()
+    }
+}
+
+impl RestoreBackend for SpeakerRestoreBackend {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        Ok(if flow == eRender {
+            self.playback.lock().unwrap().clone()
+        } else {
+            Default::default()
+        })
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        let index = ROLES.iter().position(|r| *r == role).unwrap();
+        self.playback.lock().unwrap()[index] = Some(id.to_owned());
+        Ok(())
+    }
+    fn format(&self, _id: &str) -> Result<Vec<u8>> {
+        Ok(self.current_format())
+    }
+    fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
+        self.set_format_calls.lock().unwrap().push(format.to_vec());
+        *self.current_format.lock().unwrap() = format.to_vec();
+        Ok(())
+    }
+    fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
+        if *self.fail_read_layout.lock().unwrap() {
+            bail!("speaker property read failed");
+        }
+        Ok(self.layout())
+    }
+    fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
+        self.restore_layout_calls.lock().unwrap().push(layout);
+        if *self.fail_restore_layout.lock().unwrap() {
+            bail!("speaker property write rejected");
+        }
+        *self.layout.lock().unwrap() = layout;
+        Ok(())
+    }
+}
+
+struct SpyFormatPolicy {
+    inner: FakeFormatPolicy,
+    dir: Option<PathBuf>,
+    reads: std::cell::Cell<usize>,
+    fail_first_read: std::cell::Cell<bool>,
+    fail_read_layout: std::cell::Cell<bool>,
+    fail_set_speakers: std::cell::Cell<bool>,
+    fail_speaker_mask: Option<u32>,
+    journal_at_set_speakers: std::cell::RefCell<Option<Journal>>,
+    marked_at_set_speakers: std::cell::Cell<usize>,
+    mark_count: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl SpyFormatPolicy {
+    fn new(inner: FakeFormatPolicy) -> Self {
+        Self {
+            inner,
+            dir: None,
+            reads: std::cell::Cell::new(0),
+            fail_first_read: std::cell::Cell::new(false),
+            fail_read_layout: std::cell::Cell::new(false),
+            fail_set_speakers: std::cell::Cell::new(false),
+            fail_speaker_mask: None,
+            journal_at_set_speakers: std::cell::RefCell::new(None),
+            marked_at_set_speakers: std::cell::Cell::new(0),
+            mark_count: std::rc::Rc::new(std::cell::Cell::new(0)),
+        }
+    }
+
+    fn recording_journal(mut self, dir: &std::path::Path) -> Self {
+        self.dir = Some(dir.to_path_buf());
+        self
+    }
+}
+
+impl FormatPolicy for SpyFormatPolicy {
+    fn format(&self, id: &str) -> Result<Vec<u8>> {
+        self.inner.format(id)
+    }
+    fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        self.inner.set_format(id, bytes)
+    }
+    fn speaker_layout(&self, id: &str) -> Result<SpeakerLayout> {
+        let n = self.reads.get();
+        self.reads.set(n + 1);
+        if (self.fail_first_read.get() && n == 0) || self.fail_read_layout.get() {
+            bail!("transient speaker property read failure");
+        }
+        self.inner.speaker_layout(id)
+    }
+    fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
+        if let Some(dir) = &self.dir {
+            *self.journal_at_set_speakers.borrow_mut() = pending(dir);
+        }
+        self.marked_at_set_speakers.set(self.mark_count.get());
+        if self.fail_set_speakers.get() || self.fail_speaker_mask == Some(mask) {
+            bail!("speaker property write {mask:#x} rejected");
+        }
+        self.inner.set_speakers(id, mask)
+    }
+    fn restore_speaker_layout(&self, id: &str, layout: SpeakerLayout) -> Result<()> {
+        self.inner.restore_speaker_layout(id, layout)
+    }
+}
+
+fn physical_endpoint(id: &str, name: &str, adapter: &str) -> Endpoint {
+    Endpoint {
+        id: id.into(),
+        name: name.into(),
+        description: name.into(),
+        adapter: adapter.into(),
+        default: false,
+        virtual_sink: false,
+    }
+}
+
+fn speakers_endpoint() -> Endpoint {
+    physical_endpoint("{speakers}", "Speakers", "Realtek")
+}
+
+fn hdmi_tv_endpoint() -> Endpoint {
+    physical_endpoint("{hdmi-tv}", "LG TV", "AMD HDMI")
+}
+
+fn journal_for(before: &str, applied: &str) -> Journal {
+    Journal {
+        before: std::array::from_fn(|_| Some(before.into())),
+        applied: applied.into(),
+        ..Journal::default()
+    }
+}
+
+fn policy_with_layout(
+    initial: Vec<u8>,
+    max_channels: usize,
+    layout: SpeakerLayout,
+) -> FakeFormatPolicy {
+    let policy = FakeFormatPolicy::new(initial, max_channels);
+    policy.speakers.replace(layout.physical);
+    policy.full_range_speakers.replace(layout.full_range);
+    policy
+}
+
 #[test]
 fn microphone_journal_keeps_playback_restoration_out_of_recording_roles() -> Result<()> {
     let _active = ACTIVE.lock().unwrap();
@@ -1465,51 +1637,7 @@ fn rejected_surround_restores_exact_original_speaker_layout_verbatim_and_journal
 
     // 5. Non-virtual recovery restores exact `speakers_before` verbatim on both normal
     // format recovery (`current == applied`) and crash recovery (`current == before`).
-    struct SpeakerRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-    }
-    impl RestoreBackend for SpeakerRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
     let surround_71 = virtual_format(8, Sample::Float32, false);
     for original_layout in [
         SpeakerLayout {
@@ -1524,8 +1652,6 @@ fn rejected_surround_restores_exact_original_speaker_layout_verbatim_and_journal
         // 5a. Normal teardown (`current == applied`) restores format + speaker layout verbatim.
         let rec_dir = tempfile::tempdir()?;
         let rec_journal = Journal {
-            before: std::array::from_fn(|_| Some("{speakers}".into())),
-            applied: "{vb-cable}".into(),
             format: Some(FormatChange {
                 id: "{vb-cable}".into(),
                 before: stereo_orig.clone(),
@@ -1533,20 +1659,20 @@ fn rejected_surround_restores_exact_original_speaker_layout_verbatim_and_journal
                 speakers_before: Some(original_layout),
                 speaker_rollback_pending: false,
             }),
-            ..Journal::default()
+            ..journal_for("{speakers}", "{vb-cable}")
         };
         save(rec_dir.path(), &rec_journal)?;
-        let backend = SpeakerRestoreBackend {
-            playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-            current_format: Mutex::new(surround_71.clone()),
-            layout: Mutex::new(SpeakerLayout {
+        let backend = SpeakerRestoreBackend::new(
+            "{vb-cable}",
+            surround_71.clone(),
+            SpeakerLayout {
                 physical: Some(0x63f),
                 full_range: Some(0x637),
-            }),
-        };
+            },
+        );
         restore_with(rec_dir.path(), &all, false, &backend)?;
-        assert_eq!(*backend.current_format.lock().unwrap(), stereo_orig);
-        assert_eq!(*backend.layout.lock().unwrap(), original_layout);
+        assert_eq!(backend.current_format(), stereo_orig);
+        assert_eq!(backend.layout(), original_layout);
 
         // 5b. Crash after mutating speakers before `set_format` succeeded (`current == before`):
         // speaker layout is still restored verbatim.
@@ -1557,7 +1683,7 @@ fn rejected_surround_restores_exact_original_speaker_layout_verbatim_and_journal
             full_range: Some(0x637),
         };
         restore_with(rec_dir.path(), &all, false, &backend)?;
-        assert_eq!(*backend.layout.lock().unwrap(), original_layout);
+        assert_eq!(backend.layout(), original_layout);
     }
     Ok(())
 }
@@ -1565,85 +1691,15 @@ fn rejected_surround_restores_exact_original_speaker_layout_verbatim_and_journal
 #[test]
 fn matching_format_speaker_change_is_journaled_before_mutation_and_restored_on_teardown()
 -> Result<()> {
-    struct JournalCheckingFormatPolicy {
-        inner: FakeFormatPolicy,
-        dir: PathBuf,
-        journal_at_set_speakers: std::cell::RefCell<Option<Journal>>,
-    }
-    impl FormatPolicy for JournalCheckingFormatPolicy {
-        fn format(&self, id: &str) -> Result<Vec<u8>> {
-            self.inner.format(id)
-        }
-        fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
-            self.inner.set_format(id, bytes)
-        }
-        fn speaker_layout(&self, id: &str) -> Result<SpeakerLayout> {
-            self.inner.speaker_layout(id)
-        }
-        fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
-            *self.journal_at_set_speakers.borrow_mut() = pending(&self.dir);
-            self.inner.set_speakers(id, mask)
-        }
-        fn restore_speaker_layout(&self, id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.inner.restore_speaker_layout(id, layout)
-        }
-    }
-
-    struct MatchingFormatRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-        set_format_calls: Mutex<Vec<Vec<u8>>>,
-    }
-    impl RestoreBackend for MatchingFormatRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            self.set_format_calls.lock().unwrap().push(format.to_vec());
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
     let dir = tempfile::tempdir()?;
     let surround_71 = virtual_format(8, Sample::Float32, false);
     let orig_layout = SpeakerLayout {
         physical: Some(3),
         full_range: Some(0),
     };
-    let inner = FakeFormatPolicy::new(surround_71.clone(), 8);
-    inner.speakers.replace(orig_layout.physical);
-    inner.full_range_speakers.replace(orig_layout.full_range);
-    let policy = JournalCheckingFormatPolicy {
-        inner,
-        dir: dir.path().to_path_buf(),
-        journal_at_set_speakers: std::cell::RefCell::new(None),
-    };
-    let mut journal = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
-        ..Journal::default()
-    };
+    let policy = SpyFormatPolicy::new(policy_with_layout(surround_71.clone(), 8, orig_layout))
+        .recording_journal(dir.path());
+    let mut journal = journal_for("{speakers}", "{vb-cable}");
     let marked = std::sync::atomic::AtomicUsize::new(0);
     assert_eq!(
         apply_virtual_format_with(
@@ -1684,28 +1740,17 @@ fn matching_format_speaker_change_is_journaled_before_mutation_and_restored_on_t
 
     // Teardown on non-virtual endpoint MUST restore `speakers_before` even though
     // `before == applied`, without calling `set_format`.
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
-    let backend = MatchingFormatRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(surround_71),
-        layout: Mutex::new(SpeakerLayout {
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
+    let backend = SpeakerRestoreBackend::new(
+        "{vb-cable}",
+        surround_71,
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-        set_format_calls: Mutex::new(Vec::new()),
-    };
+        },
+    );
     restore_with(dir.path(), &all, false, &backend)?;
-    assert_eq!(*backend.layout.lock().unwrap(), orig_layout);
+    assert_eq!(backend.layout(), orig_layout);
     assert!(backend.set_format_calls.lock().unwrap().is_empty());
     assert!(!has_pending_playback(dir.path()));
     Ok(())
@@ -1716,33 +1761,6 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
 -> Result<()> {
     // 1. If reading the original speaker layout fails once at start, speakers MUST NOT be
     // mutated even if a later read would have succeeded (both matching-format and switch paths).
-    struct FirstReadFailsPolicy {
-        inner: FakeFormatPolicy,
-        reads: std::cell::Cell<usize>,
-    }
-    impl FormatPolicy for FirstReadFailsPolicy {
-        fn format(&self, id: &str) -> Result<Vec<u8>> {
-            self.inner.format(id)
-        }
-        fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
-            self.inner.set_format(id, bytes)
-        }
-        fn speaker_layout(&self, id: &str) -> Result<SpeakerLayout> {
-            let n = self.reads.get();
-            self.reads.set(n + 1);
-            if n == 0 {
-                bail!("transient speaker property read failure");
-            }
-            self.inner.speaker_layout(id)
-        }
-        fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
-            self.inner.set_speakers(id, mask)
-        }
-        fn restore_speaker_layout(&self, id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.inner.restore_speaker_layout(id, layout)
-        }
-    }
-
     let stereo_orig = virtual_format(2, Sample::Pcm16, false);
     let surround_71 = virtual_format(8, Sample::Float32, false);
     let orig_layout = SpeakerLayout {
@@ -1752,15 +1770,9 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
 
     // 1a. Format switch path (2ch -> 8ch): switches format cleanly, zero set_speakers calls.
     let dir_switch = tempfile::tempdir()?;
-    let inner_switch = FakeFormatPolicy::new(stereo_orig.clone(), 8);
-    inner_switch.speakers.replace(orig_layout.physical);
-    inner_switch
-        .full_range_speakers
-        .replace(orig_layout.full_range);
-    let policy_switch = FirstReadFailsPolicy {
-        inner: inner_switch,
-        reads: std::cell::Cell::new(0),
-    };
+    let policy_switch =
+        SpyFormatPolicy::new(policy_with_layout(stereo_orig.clone(), 8, orig_layout));
+    policy_switch.fail_first_read.set(true);
     let mut journal_switch = Journal::default();
     assert_eq!(
         apply_virtual_format_with(
@@ -1781,15 +1793,9 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
 
     // 1b. Matching-format drifted path (8ch -> 8ch with stereo speakers): zero set_speakers calls.
     let dir_match = tempfile::tempdir()?;
-    let inner_match = FakeFormatPolicy::new(surround_71.clone(), 8);
-    inner_match.speakers.replace(orig_layout.physical);
-    inner_match
-        .full_range_speakers
-        .replace(orig_layout.full_range);
-    let policy_match = FirstReadFailsPolicy {
-        inner: inner_match,
-        reads: std::cell::Cell::new(0),
-    };
+    let policy_match =
+        SpyFormatPolicy::new(policy_with_layout(surround_71.clone(), 8, orig_layout));
+    policy_match.fail_first_read.set(true);
     let mut journal_match = Journal::default();
     assert_eq!(
         apply_virtual_format_with(
@@ -1810,66 +1816,10 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
 
     // 2. Failed speaker rollback during rejection preserves pending FormatChange in journal
     // and on disk, and recovery succeeds on retry.
-    struct RetryableSpeakerRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-        fail_read_layout: Mutex<bool>,
-        fail_restore_layout: Mutex<bool>,
-    }
-    impl RestoreBackend for RetryableSpeakerRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            if *self.fail_read_layout.lock().unwrap() {
-                bail!("speaker property read failed");
-            }
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            if *self.fail_restore_layout.lock().unwrap() {
-                bail!("speaker property write failed");
-            }
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
 
     let dir_reject = tempfile::tempdir()?;
-    let reject_policy = FakeFormatPolicy::new(stereo_orig.clone(), 2);
-    reject_policy.speakers.replace(orig_layout.physical);
-    reject_policy
-        .full_range_speakers
-        .replace(orig_layout.full_range);
+    let reject_policy = policy_with_layout(stereo_orig.clone(), 2, orig_layout);
     reject_policy.fail_restore_speaker_layout.set(true);
     let mut reject_journal = Journal::default();
     assert!(
@@ -1900,26 +1850,22 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
             .and_then(|f| f.speakers_before),
         Some(orig_layout)
     );
-    let reject_backend = RetryableSpeakerRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{speakers}".into()))),
-        current_format: Mutex::new(stereo_orig.clone()),
-        layout: Mutex::new(SpeakerLayout {
+    let reject_backend = SpeakerRestoreBackend::new(
+        "{speakers}",
+        stereo_orig.clone(),
+        SpeakerLayout {
             physical: Some(0x3f),
             full_range: Some(0x37),
-        }),
-        fail_read_layout: Mutex::new(false),
-        fail_restore_layout: Mutex::new(false),
-    };
+        },
+    );
     restore_with(dir_reject.path(), &all, false, &reject_backend)?;
-    assert_eq!(*reject_backend.layout.lock().unwrap(), orig_layout);
+    assert_eq!(reject_backend.layout(), orig_layout);
     assert!(!has_pending_playback(dir_reject.path()));
 
     // 3. Journal recovery (`current == applied`): failed `restore_speaker_layout` keeps journal
     // pending even after `set_format` restores `before`, and succeeds on retry.
     let dir_rec = tempfile::tempdir()?;
     let rec_journal = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
             id: "{vb-cable}".into(),
             before: stereo_orig.clone(),
@@ -1927,23 +1873,22 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
             speakers_before: Some(orig_layout),
             speaker_rollback_pending: false,
         }),
-        ..Journal::default()
+        ..journal_for("{speakers}", "{vb-cable}")
     };
     save(dir_rec.path(), &rec_journal)?;
-    let rec_backend = RetryableSpeakerRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(surround_71),
-        layout: Mutex::new(SpeakerLayout {
+    let rec_backend = SpeakerRestoreBackend::new(
+        "{vb-cable}",
+        surround_71,
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-        fail_read_layout: Mutex::new(false),
-        fail_restore_layout: Mutex::new(true),
-    };
+        },
+    );
+    *rec_backend.fail_restore_layout.lock().unwrap() = true;
     assert!(restore_with(dir_rec.path(), &all, false, &rec_backend).is_err());
-    assert_eq!(*rec_backend.current_format.lock().unwrap(), stereo_orig);
+    assert_eq!(rec_backend.current_format(), stereo_orig);
     assert_eq!(
-        *rec_backend.layout.lock().unwrap(),
+        rec_backend.layout(),
         SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
@@ -1972,7 +1917,7 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
     // Retry once property store succeeds: restores original layout and clears journal.
     *rec_backend.fail_restore_layout.lock().unwrap() = false;
     restore_with(dir_rec.path(), &all, false, &rec_backend)?;
-    assert_eq!(*rec_backend.layout.lock().unwrap(), orig_layout);
+    assert_eq!(rec_backend.layout(), orig_layout);
     assert!(!has_pending_playback(dir_rec.path()));
     Ok(())
 }
@@ -1980,114 +1925,22 @@ fn speaker_layout_read_failure_skips_mutation_and_failed_rollback_preserves_jour
 #[test]
 fn set_channels_matching_channel_journals_speakers_before_mutation_and_skips_on_failures()
 -> Result<()> {
-    struct MatchingChannelPolicy {
-        inner: FakeFormatPolicy,
-        dir: PathBuf,
-        fail_read_layout: std::cell::Cell<bool>,
-        fail_set_speakers: std::cell::Cell<bool>,
-        journal_at_set_speakers: std::cell::RefCell<Option<Journal>>,
-        marked_at_set_speakers: std::cell::Cell<usize>,
-        mark_count: std::rc::Rc<std::cell::Cell<usize>>,
-    }
-    impl FormatPolicy for MatchingChannelPolicy {
-        fn format(&self, id: &str) -> Result<Vec<u8>> {
-            self.inner.format(id)
-        }
-        fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
-            self.inner.set_format(id, bytes)
-        }
-        fn speaker_layout(&self, id: &str) -> Result<SpeakerLayout> {
-            if self.fail_read_layout.get() {
-                bail!("transient speaker property read failure");
-            }
-            self.inner.speaker_layout(id)
-        }
-        fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
-            *self.journal_at_set_speakers.borrow_mut() = pending(&self.dir);
-            self.marked_at_set_speakers.set(self.mark_count.get());
-            if self.fail_set_speakers.get() {
-                bail!("speaker property write rejected");
-            }
-            self.inner.set_speakers(id, mask)
-        }
-        fn restore_speaker_layout(&self, id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.inner.restore_speaker_layout(id, layout)
-        }
-    }
-
-    struct SimpleSpeakerRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-    }
-    impl RestoreBackend for SimpleSpeakerRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
     let surround_71 = virtual_format(8, Sample::Float32, false);
     let orig_layout = SpeakerLayout {
         physical: Some(3),
         full_range: Some(0),
     };
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
 
     // 1. After a transient initial layout-read failure during acquire leaves `speakers_before`
     // as `None`, matching-channel `set_channels_with` reads the layout, journals `speakers_before`
     // + arms `mark_audio(true)` BEFORE calling `set_speakers`, then reloads `set_format`.
     let dir = tempfile::tempdir()?;
-    let mark_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let inner = FakeFormatPolicy::new(surround_71.clone(), 8);
-    inner.speakers.replace(orig_layout.physical);
-    inner.full_range_speakers.replace(orig_layout.full_range);
-    let policy = MatchingChannelPolicy {
-        inner,
-        dir: dir.path().to_path_buf(),
-        fail_read_layout: std::cell::Cell::new(true),
-        fail_set_speakers: std::cell::Cell::new(false),
-        journal_at_set_speakers: std::cell::RefCell::new(None),
-        marked_at_set_speakers: std::cell::Cell::new(0),
-        mark_count: mark_count.clone(),
-    };
-    let mut journal = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
-        ..Journal::default()
-    };
+    let policy = SpyFormatPolicy::new(policy_with_layout(surround_71.clone(), 8, orig_layout))
+        .recording_journal(dir.path());
+    policy.fail_read_layout.set(true);
+    let mark_count = policy.mark_count.clone();
+    let mut journal = journal_for("{speakers}", "{vb-cable}");
     assert_eq!(
         apply_virtual_format_with(
             &policy,
@@ -2176,44 +2029,28 @@ fn set_channels_matching_channel_journals_speakers_before_mutation_and_skips_on_
         *policy.inner.events.borrow(),
         vec!["set_speakers:0x63f".to_owned(), "set_format:8".to_owned()]
     );
-    let restore_backend = SimpleSpeakerRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(surround_71.clone()),
-        layout: Mutex::new(SpeakerLayout {
+    let restore_backend = SpeakerRestoreBackend::new(
+        "{vb-cable}",
+        surround_71.clone(),
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-    };
+        },
+    );
     restore_with(dir.path(), &all, false, &restore_backend)?;
-    assert_eq!(*restore_backend.layout.lock().unwrap(), orig_layout);
+    assert_eq!(restore_backend.layout(), orig_layout);
     assert!(!has_pending_playback(dir.path()));
 
     // 2a. If `set_format` reload fails after journaling, `speakers_before` stays persisted in
     // `audio-recovery.json` so recovery rolls back cleanly.
     let dir_reload_fail = tempfile::tempdir()?;
-    let inner_reload = FakeFormatPolicy::new(surround_71.clone(), 8);
-    inner_reload.speakers.replace(orig_layout.physical);
-    inner_reload
-        .full_range_speakers
-        .replace(orig_layout.full_range);
+    let inner_reload = policy_with_layout(surround_71.clone(), 8, orig_layout);
     inner_reload.fail_set_format.set(true);
-    let policy_reload = MatchingChannelPolicy {
-        inner: inner_reload,
-        dir: dir_reload_fail.path().to_path_buf(),
-        fail_read_layout: std::cell::Cell::new(false),
-        fail_set_speakers: std::cell::Cell::new(false),
-        journal_at_set_speakers: std::cell::RefCell::new(None),
-        marked_at_set_speakers: std::cell::Cell::new(0),
-        mark_count: std::rc::Rc::new(std::cell::Cell::new(0)),
-    };
+    let policy_reload =
+        SpyFormatPolicy::new(inner_reload).recording_journal(dir_reload_fail.path());
     save(
         dir_reload_fail.path(),
-        &Journal {
-            before: std::array::from_fn(|_| Some("{speakers}".into())),
-            applied: "{vb-cable}".into(),
-            format: None,
-            ..Journal::default()
-        },
+        &journal_for("{speakers}", "{vb-cable}"),
     )?;
     assert_eq!(
         set_channels_with(
@@ -2240,28 +2077,13 @@ fn set_channels_matching_channel_journals_speakers_before_mutation_and_skips_on_
     // 2b. If `set_speakers` write itself fails after journaling, `speakers_before` stays
     // persisted in `audio-recovery.json` so recovery checks/restores cleanly.
     let dir_write_fail = tempfile::tempdir()?;
-    let inner_write_fail = FakeFormatPolicy::new(surround_71.clone(), 8);
-    inner_write_fail.speakers.replace(orig_layout.physical);
-    inner_write_fail
-        .full_range_speakers
-        .replace(orig_layout.full_range);
-    let policy_write_fail = MatchingChannelPolicy {
-        inner: inner_write_fail,
-        dir: dir_write_fail.path().to_path_buf(),
-        fail_read_layout: std::cell::Cell::new(false),
-        fail_set_speakers: std::cell::Cell::new(true),
-        journal_at_set_speakers: std::cell::RefCell::new(None),
-        marked_at_set_speakers: std::cell::Cell::new(0),
-        mark_count: std::rc::Rc::new(std::cell::Cell::new(0)),
-    };
+    let policy_write_fail =
+        SpyFormatPolicy::new(policy_with_layout(surround_71.clone(), 8, orig_layout))
+            .recording_journal(dir_write_fail.path());
+    policy_write_fail.fail_set_speakers.set(true);
     save(
         dir_write_fail.path(),
-        &Journal {
-            before: std::array::from_fn(|_| Some("{speakers}".into())),
-            applied: "{vb-cable}".into(),
-            format: None,
-            ..Journal::default()
-        },
+        &journal_for("{speakers}", "{vb-cable}"),
     )?;
     assert_eq!(
         set_channels_with(
@@ -2451,138 +2273,37 @@ fn reacquisition_inherits_pending_speaker_recovery_when_format_already_returned_
     );
 
     // Final teardown restores BOTH `stereo` and original `(Some(3), Some(0))` verbatim.
-    struct FullRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-    }
-    impl RestoreBackend for FullRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
-    let backend = FullRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(surround_71),
-        layout: Mutex::new(SpeakerLayout {
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
+    let backend = SpeakerRestoreBackend::new(
+        "{vb-cable}",
+        surround_71,
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-    };
+        },
+    );
     restore_with(dir.path(), &all, false, &backend)?;
-    assert_eq!(*backend.current_format.lock().unwrap(), stereo);
-    assert_eq!(*backend.layout.lock().unwrap(), orig_layout);
+    assert_eq!(backend.current_format(), stereo);
+    assert_eq!(backend.layout(), orig_layout);
     assert!(!has_pending_playback(dir.path()));
     Ok(())
 }
 
 #[test]
 fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollback() -> Result<()> {
-    struct HostOwnedSpeakerRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-        fail_restore_layout: Mutex<bool>,
-        set_format_calls: Mutex<Vec<Vec<u8>>>,
-        restore_layout_calls: Mutex<Vec<SpeakerLayout>>,
-    }
-    impl RestoreBackend for HostOwnedSpeakerRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            self.set_format_calls.lock().unwrap().push(format.to_vec());
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.restore_layout_calls.lock().unwrap().push(layout);
-            if *self.fail_restore_layout.lock().unwrap() {
-                bail!("speaker property write rejected");
-            }
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
     let dir = tempfile::tempdir()?;
     let stereo = virtual_format(2, Sample::Pcm16, false);
     let orig_layout = SpeakerLayout {
         physical: Some(3),
         full_range: Some(0),
     };
-    let all = vec![
-        Endpoint {
-            id: "{hdmi-tv}".into(),
-            name: "LG TV".into(),
-            description: "LG TV".into(),
-            adapter: "AMD HDMI".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        steam_endpoint("{steam}"),
-    ];
+    let all = vec![hdmi_tv_endpoint(), steam_endpoint("{steam}")];
 
     // 1. Stereo-only host-owned virtual sink rejects 7.1/5.1 AND fails speaker rollback:
     // `format.rs` must persist `speaker_rollback_pending = true` with `speakers_before`.
-    let policy = FakeFormatPolicy::new(stereo.clone(), 2);
-    policy.speakers.replace(orig_layout.physical);
-    policy.full_range_speakers.replace(orig_layout.full_range);
+    let policy = policy_with_layout(stereo.clone(), 2, orig_layout);
     policy.fail_restore_speaker_layout.set(true);
-    let mut journal = Journal {
-        before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
-        applied: "{steam}".into(),
-        ..Journal::default()
-    };
+    let mut journal = journal_for("{hdmi-tv}", "{steam}");
     assert!(
         apply_virtual_format_with(&policy, "{steam}", 8, 16, dir.path(), &mut journal, |_| {
             Ok(())
@@ -2606,17 +2327,15 @@ fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollba
     // 2. Teardown on host-owned `{steam}` MUST NOT discard the pending speaker rollback while
     // `restore_speaker_layout` fails; once it succeeds, restores `orig_layout` with zero
     // `set_format` calls and clears the journal.
-    let backend = HostOwnedSpeakerRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
-        current_format: Mutex::new(stereo.clone()),
-        layout: Mutex::new(SpeakerLayout {
+    let backend = SpeakerRestoreBackend::new(
+        "{steam}",
+        stereo.clone(),
+        SpeakerLayout {
             physical: Some(0x3f),
             full_range: Some(0x37),
-        }),
-        fail_restore_layout: Mutex::new(true),
-        set_format_calls: Mutex::new(Vec::new()),
-        restore_layout_calls: Mutex::new(Vec::new()),
-    };
+        },
+    );
+    *backend.fail_restore_layout.lock().unwrap() = true;
     assert!(restore_with(dir.path(), &all, false, &backend).is_err());
     assert!(backend.set_format_calls.lock().unwrap().is_empty());
     assert_eq!(
@@ -2634,7 +2353,7 @@ fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollba
     *backend.fail_restore_layout.lock().unwrap() = false;
     restore_with(dir.path(), &all, false, &backend)?;
     assert!(backend.set_format_calls.lock().unwrap().is_empty());
-    assert_eq!(*backend.layout.lock().unwrap(), orig_layout);
+    assert_eq!(backend.layout(), orig_layout);
     assert!(!has_pending_playback(dir.path()));
 
     // 3. Normal host-owned teardown (`speaker_rollback_pending == false`) still retains the
@@ -2643,8 +2362,6 @@ fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollba
     save(
         dir.path(),
         &Journal {
-            before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
-            applied: "{steam}".into(),
             format: Some(FormatChange {
                 id: "{steam}".into(),
                 before: stereo,
@@ -2652,7 +2369,7 @@ fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollba
                 speakers_before: Some(orig_layout),
                 speaker_rollback_pending: false,
             }),
-            ..Journal::default()
+            ..journal_for("{hdmi-tv}", "{steam}")
         },
     )?;
     *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{steam}".into()));
@@ -2666,7 +2383,7 @@ fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollba
     assert!(backend.restore_layout_calls.lock().unwrap().is_empty());
     assert!(backend.set_format_calls.lock().unwrap().is_empty());
     assert_eq!(
-        *backend.layout.lock().unwrap(),
+        backend.layout(),
         SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
@@ -2679,64 +2396,14 @@ fn host_owned_virtual_sink_preserves_and_retries_failed_rejection_speaker_rollba
 #[test]
 fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_teardown()
 -> Result<()> {
-    struct UserSpeakerChangeRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-        restore_layout_calls: Mutex<Vec<SpeakerLayout>>,
-    }
-    impl RestoreBackend for UserSpeakerChangeRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.restore_layout_calls.lock().unwrap().push(layout);
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
 
     // 1. Matching-format fast path where speakers already match: `speakers_before` stays `None`,
     // so a speaker layout change made by the user during streaming is NOT overwritten on teardown.
     let dir_match = tempfile::tempdir()?;
     let surround_71 = virtual_format(8, Sample::Float32, false);
     let policy_match = FakeFormatPolicy::new(surround_71.clone(), 8);
-    let mut journal_match = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
-        ..Journal::default()
-    };
+    let mut journal_match = journal_for("{speakers}", "{vb-cable}");
     assert_eq!(
         apply_virtual_format_with(
             &policy_match,
@@ -2763,12 +2430,7 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
         physical: Some(0x3f),
         full_range: Some(0),
     };
-    let backend_match = UserSpeakerChangeRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(surround_71.clone()),
-        layout: Mutex::new(user_choice),
-        restore_layout_calls: Mutex::new(Vec::new()),
-    };
+    let backend_match = SpeakerRestoreBackend::new("{vb-cable}", surround_71.clone(), user_choice);
     restore_with(dir_match.path(), &all, false, &backend_match)?;
     assert!(
         backend_match
@@ -2777,7 +2439,7 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
             .unwrap()
             .is_empty()
     );
-    assert_eq!(*backend_match.layout.lock().unwrap(), user_choice);
+    assert_eq!(backend_match.layout(), user_choice);
     assert!(!has_pending_playback(dir_match.path()));
 
     // 2. Format switch (44.1 kHz stereo -> 48 kHz stereo) where stereo speakers already matched:
@@ -2786,11 +2448,7 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
     let dir_switch = tempfile::tempdir()?;
     let stereo_44k = device_format(2, 44_100, Sample::Pcm16, 3);
     let policy_switch = FakeFormatPolicy::new(stereo_44k.clone(), 8);
-    let mut journal_switch = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
-        ..Journal::default()
-    };
+    let mut journal_switch = journal_for("{speakers}", "{vb-cable}");
     assert_eq!(
         apply_virtual_format_with(
             &policy_switch,
@@ -2823,12 +2481,7 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
         physical: Some(3),
         full_range: Some(0),
     };
-    let backend_switch = UserSpeakerChangeRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(applied_48k),
-        layout: Mutex::new(user_stereo_choice),
-        restore_layout_calls: Mutex::new(Vec::new()),
-    };
+    let backend_switch = SpeakerRestoreBackend::new("{vb-cable}", applied_48k, user_stereo_choice);
     restore_with(dir_switch.path(), &all, false, &backend_switch)?;
     assert!(
         backend_switch
@@ -2837,8 +2490,8 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
             .unwrap()
             .is_empty()
     );
-    assert_eq!(*backend_switch.current_format.lock().unwrap(), stereo_44k);
-    assert_eq!(*backend_switch.layout.lock().unwrap(), user_stereo_choice);
+    assert_eq!(backend_switch.current_format(), stereo_44k);
+    assert_eq!(backend_switch.layout(), user_stereo_choice);
     assert!(!has_pending_playback(dir_switch.path()));
 
     // 3. Reconnect with an inherited `speakers_before` from a prior pending journal still
@@ -2848,8 +2501,6 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
         full_range: Some(0),
     };
     let mut inherited_journal = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
             id: "{vb-cable}".into(),
             before: stereo_44k,
@@ -2857,7 +2508,7 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
             speakers_before: Some(prior_orig),
             speaker_rollback_pending: false,
         }),
-        ..Journal::default()
+        ..journal_for("{speakers}", "{vb-cable}")
     };
     assert_eq!(
         apply_virtual_format_with(
@@ -2884,40 +2535,6 @@ fn unmutated_speakers_leave_speakers_before_none_and_preserve_user_changes_on_te
 
 #[test]
 fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_false() -> Result<()> {
-    struct NonVirtualReconnectRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-    }
-    impl RestoreBackend for NonVirtualReconnectRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
     let stereo = virtual_format(2, Sample::Pcm16, false);
     let surround_71 = virtual_format(8, Sample::Float32, false);
     let orig_layout = SpeakerLayout {
@@ -2925,14 +2542,7 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
         full_range: Some(0),
     };
     let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
+        speakers_endpoint(),
         user_sink_endpoint("{vb-cable}"),
         steam_endpoint("{steam}"),
     ];
@@ -2944,8 +2554,6 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
     // journal, and final teardown restores `orig_layout` verbatim.
     let dir_same = tempfile::tempdir()?;
     let pending_same = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
             id: "{vb-cable}".into(),
             before: stereo.clone(),
@@ -2953,7 +2561,7 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
             speakers_before: Some(orig_layout),
             speaker_rollback_pending: false,
         }),
-        ..Journal::default()
+        ..journal_for("{speakers}", "{vb-cable}")
     };
     save(dir_same.path(), &pending_same)?;
     let pending_before = pending(dir_same.path());
@@ -2966,10 +2574,8 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
     assert_eq!(seeded_same.speakers_before, Some(orig_layout));
 
     let journal_same = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
         format: Some(seeded_same),
-        ..Journal::default()
+        ..journal_for("{speakers}", "{vb-cable}")
     };
     let defaults_same = std::array::from_fn(|_| Some("{vb-cable}".into()));
     apply_acquire_defaults(
@@ -2989,16 +2595,16 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
             .and_then(|f| f.speakers_before),
         Some(orig_layout)
     );
-    let backend_same = NonVirtualReconnectRestoreBackend {
-        playback: Mutex::new(defaults_same),
-        current_format: Mutex::new(stereo.clone()),
-        layout: Mutex::new(SpeakerLayout {
+    let backend_same = SpeakerRestoreBackend::new(
+        "{vb-cable}",
+        stereo.clone(),
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-    };
+        },
+    );
     restore_with(dir_same.path(), &all, false, &backend_same)?;
-    assert_eq!(*backend_same.layout.lock().unwrap(), orig_layout);
+    assert_eq!(backend_same.layout(), orig_layout);
     assert!(!has_pending_playback(dir_same.path()));
 
     // 1b. If reading `policy.format` fails on the target endpoint, pending recovery is still
@@ -3013,8 +2619,6 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
     // `{speakers}`'s format, and teardown restores `{steam}`'s speakers verbatim.
     let dir_other = tempfile::tempdir()?;
     let pending_steam = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{steam}".into(),
         format: Some(FormatChange {
             id: "{steam}".into(),
             before: stereo.clone(),
@@ -3022,7 +2626,7 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
             speakers_before: Some(orig_layout),
             speaker_rollback_pending: true,
         }),
-        ..Journal::default()
+        ..journal_for("{speakers}", "{steam}")
     };
     save(dir_other.path(), &pending_steam)?;
     let pending_other = pending(dir_other.path());
@@ -3041,22 +2645,20 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
     assert!(seeded_other.speaker_rollback_pending);
 
     let journal_other = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{speakers}".into(),
         format: Some(seeded_other),
-        ..Journal::default()
+        ..journal_for("{speakers}", "{speakers}")
     };
     save(dir_other.path(), &journal_other)?;
-    let backend_other = NonVirtualReconnectRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{speakers}".into()))),
-        current_format: Mutex::new(stereo.clone()),
-        layout: Mutex::new(SpeakerLayout {
+    let backend_other = SpeakerRestoreBackend::new(
+        "{speakers}",
+        stereo.clone(),
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-    };
+        },
+    );
     restore_with(dir_other.path(), &all, false, &backend_other)?;
-    assert_eq!(*backend_other.layout.lock().unwrap(), orig_layout);
+    assert_eq!(backend_other.layout(), orig_layout);
     assert!(!has_pending_playback(dir_other.path()));
 
     // 3. A no-op `FormatChange` on another endpoint (`before == applied`, no `speakers_before`,
@@ -3078,71 +2680,6 @@ fn reacquisition_preserves_pending_speaker_recovery_when_managed_virtual_is_fals
 #[test]
 fn drifted_fallback_arms_speaker_rollback_pending_when_fallback_speaker_write_fails() -> Result<()>
 {
-    struct FailFallbackSpeakerPolicy {
-        inner: FakeFormatPolicy,
-        fail_mask: u32,
-    }
-    impl FormatPolicy for FailFallbackSpeakerPolicy {
-        fn format(&self, id: &str) -> Result<Vec<u8>> {
-            self.inner.format(id)
-        }
-        fn set_format(&self, id: &str, bytes: &[u8]) -> Result<()> {
-            self.inner.set_format(id, bytes)
-        }
-        fn speaker_layout(&self, id: &str) -> Result<SpeakerLayout> {
-            self.inner.speaker_layout(id)
-        }
-        fn set_speakers(&self, id: &str, mask: u32) -> Result<()> {
-            if mask == self.fail_mask {
-                bail!("fallback speaker write {mask:#x} rejected");
-            }
-            self.inner.set_speakers(id, mask)
-        }
-        fn restore_speaker_layout(&self, id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.inner.restore_speaker_layout(id, layout)
-        }
-    }
-
-    struct HostOwnedFallbackRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-        fail_restore_layout: Mutex<bool>,
-        set_format_calls: Mutex<Vec<Vec<u8>>>,
-    }
-    impl RestoreBackend for HostOwnedFallbackRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            self.set_format_calls.lock().unwrap().push(format.to_vec());
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            if *self.fail_restore_layout.lock().unwrap() {
-                bail!("speaker property write rejected");
-            }
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
     // 1. Start on host-owned `{steam}` with 5.1 mix format + stereo speaker properties
     // (`drifted == true`). Requesting 7.1 mutates speakers to 7.1 (`0x63f`), 7.1 `set_format`
     // is rejected (max 6ch), and writing the fallback 5.1 speaker mask (`0x3f`) fails.
@@ -3154,18 +2691,10 @@ fn drifted_fallback_arms_speaker_rollback_pending_when_fallback_speaker_write_fa
         physical: Some(3),
         full_range: Some(0),
     };
-    let inner = FakeFormatPolicy::new(surround_51.clone(), 6);
-    inner.speakers.replace(initial_stereo.physical);
-    inner.full_range_speakers.replace(initial_stereo.full_range);
-    let policy = FailFallbackSpeakerPolicy {
-        inner,
-        fail_mask: 0x3f,
-    };
-    let mut journal = Journal {
-        before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
-        applied: "{steam}".into(),
-        ..Journal::default()
-    };
+    let mut policy =
+        SpyFormatPolicy::new(policy_with_layout(surround_51.clone(), 6, initial_stereo));
+    policy.fail_speaker_mask = Some(0x3f);
+    let mut journal = journal_for("{hdmi-tv}", "{steam}");
     let applied =
         apply_virtual_format_with(&policy, "{steam}", 8, 24, dir.path(), &mut journal, |_| {
             Ok(())
@@ -3194,32 +2723,21 @@ fn drifted_fallback_arms_speaker_rollback_pending_when_fallback_speaker_write_fa
 
     // Host-owned `{steam}` teardown retries until `restore_speaker_layout` succeeds and
     // restores `initial_stereo` verbatim without touching `set_format`.
-    let all = vec![
-        Endpoint {
-            id: "{hdmi-tv}".into(),
-            name: "LG TV".into(),
-            description: "LG TV".into(),
-            adapter: "AMD HDMI".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        steam_endpoint("{steam}"),
-    ];
-    let backend = HostOwnedFallbackRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
-        current_format: Mutex::new(surround_51.clone()),
-        layout: Mutex::new(SpeakerLayout {
+    let all = vec![hdmi_tv_endpoint(), steam_endpoint("{steam}")];
+    let backend = SpeakerRestoreBackend::new(
+        "{steam}",
+        surround_51.clone(),
+        SpeakerLayout {
             physical: Some(0x63f),
             full_range: Some(0x637),
-        }),
-        fail_restore_layout: Mutex::new(true),
-        set_format_calls: Mutex::new(Vec::new()),
-    };
+        },
+    );
+    *backend.fail_restore_layout.lock().unwrap() = true;
     assert!(restore_with(dir.path(), &all, false, &backend).is_err());
     assert!(has_pending_playback(dir.path()));
     *backend.fail_restore_layout.lock().unwrap() = false;
     restore_with(dir.path(), &all, false, &backend)?;
-    assert_eq!(*backend.layout.lock().unwrap(), initial_stereo);
+    assert_eq!(backend.layout(), initial_stereo);
     assert!(backend.set_format_calls.lock().unwrap().is_empty());
     assert!(!has_pending_playback(dir.path()));
 
@@ -3230,18 +2748,10 @@ fn drifted_fallback_arms_speaker_rollback_pending_when_fallback_speaker_write_fa
         physical: None,
         full_range: None,
     };
-    let inner_inherited = FakeFormatPolicy::new(surround_51.clone(), 6);
-    inner_inherited.speakers.replace(initial_stereo.physical);
-    inner_inherited
-        .full_range_speakers
-        .replace(initial_stereo.full_range);
-    let policy_inherited = FailFallbackSpeakerPolicy {
-        inner: inner_inherited,
-        fail_mask: 0x3f,
-    };
+    let mut policy_inherited =
+        SpyFormatPolicy::new(policy_with_layout(surround_51.clone(), 6, initial_stereo));
+    policy_inherited.fail_speaker_mask = Some(0x3f);
     let mut journal_inherited = Journal {
-        before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
-        applied: "{steam}".into(),
         format: Some(FormatChange {
             id: "{steam}".into(),
             before: surround_51.clone(),
@@ -3249,7 +2759,7 @@ fn drifted_fallback_arms_speaker_rollback_pending_when_fallback_speaker_write_fa
             speakers_before: Some(inherited_orig),
             speaker_rollback_pending: false,
         }),
-        ..Journal::default()
+        ..journal_for("{hdmi-tv}", "{steam}")
     };
     assert_eq!(
         apply_virtual_format_with(
@@ -3479,53 +2989,7 @@ fn mark_audio_hook_failure_restores_previous_journal_on_both_negotiation_paths()
 #[test]
 fn lower_format_fallback_returning_to_initial_speakers_clears_temporary_speakers_before()
 -> Result<()> {
-    struct FallbackTeardownBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        current_format: Mutex<Vec<u8>>,
-        layout: Mutex<SpeakerLayout>,
-        restore_layout_calls: Mutex<Vec<SpeakerLayout>>,
-    }
-    impl RestoreBackend for FallbackTeardownBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(self.current_format.lock().unwrap().clone())
-        }
-        fn set_format(&self, _id: &str, format: &[u8]) -> Result<()> {
-            *self.current_format.lock().unwrap() = format.to_vec();
-            Ok(())
-        }
-        fn speaker_layout(&self, _id: &str) -> Result<SpeakerLayout> {
-            Ok(*self.layout.lock().unwrap())
-        }
-        fn restore_speaker_layout(&self, _id: &str, layout: SpeakerLayout) -> Result<()> {
-            self.restore_layout_calls.lock().unwrap().push(layout);
-            *self.layout.lock().unwrap() = layout;
-            Ok(())
-        }
-    }
-
-    let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
-        user_sink_endpoint("{vb-cable}"),
-    ];
+    let all = vec![speakers_endpoint(), user_sink_endpoint("{vb-cable}")];
     let surround_51_44k = device_format(6, 44_100, Sample::Float32, 0x3f);
     let initial_51_speakers = SpeakerLayout {
         physical: Some(0x3f),
@@ -3538,11 +3002,7 @@ fn lower_format_fallback_returning_to_initial_speakers_clears_temporary_speakers
     // only the 44.1 kHz mix format without overwriting subsequent user speaker changes.
     let dir = tempfile::tempdir()?;
     let policy = FakeFormatPolicy::new(surround_51_44k.clone(), 6);
-    let mut journal = Journal {
-        before: std::array::from_fn(|_| Some("{speakers}".into())),
-        applied: "{vb-cable}".into(),
-        ..Journal::default()
-    };
+    let mut journal = journal_for("{speakers}", "{vb-cable}");
     let applied = apply_virtual_format_with(
         &policy,
         "{vb-cable}",
@@ -3573,19 +3033,18 @@ fn lower_format_fallback_returning_to_initial_speakers_clears_temporary_speakers
         physical: Some(3),
         full_range: Some(0),
     };
-    let backend = FallbackTeardownBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
-        current_format: Mutex::new(policy.format("{vb-cable}")?),
-        layout: Mutex::new(user_midstream_layout),
-        restore_layout_calls: Mutex::new(Vec::new()),
-    };
+    let backend = SpeakerRestoreBackend::new(
+        "{vb-cable}",
+        policy.format("{vb-cable}")?,
+        user_midstream_layout,
+    );
     restore_with(dir.path(), &all, false, &backend)?;
-    assert_eq!(*backend.current_format.lock().unwrap(), surround_51_44k);
+    assert_eq!(backend.current_format(), surround_51_44k);
     assert!(
         backend.restore_layout_calls.lock().unwrap().is_empty(),
         "teardown must not overwrite subsequent user speaker changes"
     );
-    assert_eq!(*backend.layout.lock().unwrap(), user_midstream_layout);
+    assert_eq!(backend.layout(), user_midstream_layout);
     assert!(!has_pending_playback(dir.path()));
 
     // 2. When an inherited `prev_speakers` existed, the same fallback MUST preserve it.
@@ -3761,14 +3220,7 @@ fn managed_reacquisition_on_different_endpoint_preserves_and_restores_retired_fo
         full_range: Some(3),
     };
     let all = vec![
-        Endpoint {
-            id: "{speakers}".into(),
-            name: "Speakers".into(),
-            description: "Speakers".into(),
-            adapter: "Realtek".into(),
-            default: false,
-            virtual_sink: false,
-        },
+        speakers_endpoint(),
         user_sink_endpoint("{vb-cable-a}"),
         user_sink_endpoint("{vb-cable-b}"),
         steam_endpoint("{steam}"),

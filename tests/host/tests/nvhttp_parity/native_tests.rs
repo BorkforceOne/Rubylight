@@ -135,9 +135,64 @@ async fn api(f: &Fixture, connection: &Connection, method: &str, path: &str) -> 
     .await
 }
 
+const TEST_CLIENT_CERT_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-client.pem");
+const TEST_CLIENT_KEY_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-client.key");
+const TEST_OTHER_CERT_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-other.pem");
+const TEST_OTHER_KEY_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-other.key");
+const TEST_EXTRA_CERT_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/moonlight-tv-client.pem");
+const TEST_EXTRA_KEY_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/moonlight-tv-client.key");
+
+pub(super) fn test_client_identity() -> Identity {
+    Identity::from_pem(TEST_CLIENT_CERT_PEM.into(), TEST_CLIENT_KEY_PEM.into()).unwrap()
+}
+pub(super) fn test_other_identity() -> Identity {
+    Identity::from_pem(TEST_OTHER_CERT_PEM.into(), TEST_OTHER_KEY_PEM.into()).unwrap()
+}
+pub(super) fn test_extra_identity() -> Identity {
+    Identity::from_pem(TEST_EXTRA_CERT_PEM.into(), TEST_EXTRA_KEY_PEM.into()).unwrap()
+}
+/// Returns a static test identity whose certificate is not already paired or pending on `host`,
+/// falling back to `Identity::generate()` once the static fixtures are all in use.
+/// Checks `test-other` and `moonlight-tv-client` before `test-client` so `other_device` stays
+/// distinct from `asking("TV")` even when called before `TV` enters `pins`.
+pub(super) fn unused_test_identity(host: &Shared) -> Identity {
+    let paired_certs: Vec<String> = host
+        .paired
+        .read()
+        .unwrap()
+        .clients
+        .iter()
+        .map(|c| c.cert.clone())
+        .collect();
+    let pending_certs: Vec<String> = host
+        .pins
+        .lock()
+        .unwrap()
+        .values()
+        .map(|p| p.certificate.clone())
+        .collect();
+    for make in [
+        test_other_identity,
+        test_extra_identity,
+        test_client_identity,
+    ] {
+        let id = make();
+        if !paired_certs.contains(&id.certificate) && !pending_certs.contains(&id.certificate) {
+            return id;
+        }
+    }
+    Identity::generate().unwrap()
+}
+
 /// Another paired device, with its own certificate.
 fn other_device(f: &Fixture, perm: u32, host_control: bool) -> Connection {
-    let identity = Identity::generate().unwrap();
+    let identity = unused_test_identity(&f.host);
     let mut client = Client {
         name: "Other device".into(),
         cert: identity.certificate.clone(),

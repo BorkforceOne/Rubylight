@@ -46,6 +46,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - id: detect
         env:
@@ -267,11 +268,19 @@ jobs:
           key: rust-sdk-v7-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch') }}-ffmpeg-8.1.3
       # Precompiled DXBC blobs (rust/windows/abi/build_shaders.rs): content-addressed by
       # HLSL sources, flags and d3dcompiler_47.dll metadata; saves ~25 min per job.
+      - name: Compute shader cache key
+        id: shader-cache-key
+        run: |
+          $key = python -c "import hashlib, os, pathlib; h = hashlib.sha256(); [h.update(f.encode() + b'\0' + str(len(b := pathlib.Path(f).read_bytes())).encode() + b':' + b) for f in ('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs')]; dll = pathlib.Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'd3dcompiler_47.dll'; st = dll.stat() if dll.is_file() else None; h.update(f'{st.st_size}:{st.st_mtime_ns}'.encode() if st else b'unavailable'); print(h.hexdigest()[:16])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = "$key".Trim()
+          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected shader cache key: $key" }
+          "key=$key" >> $env:GITHUB_OUTPUT
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
+          key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
       # id); hash normalized [profile.*], [patch.*] and rust-toolchain.toml
       # (excluding workspace.package.version) so caches survive version bumps.
@@ -342,11 +351,19 @@ jobs:
         with:
           path: ~/AppData/Local/ButterpolloRust/sdk
           key: rust-sdk-v7-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch') }}-ffmpeg-8.1.3
+      - name: Compute shader cache key
+        id: shader-cache-key
+        run: |
+          $key = python -c "import hashlib, os, pathlib; h = hashlib.sha256(); [h.update(f.encode() + b'\0' + str(len(b := pathlib.Path(f).read_bytes())).encode() + b':' + b) for f in ('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs')]; dll = pathlib.Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'd3dcompiler_47.dll'; st = dll.stat() if dll.is_file() else None; h.update(f'{st.st_size}:{st.st_mtime_ns}'.encode() if st else b'unavailable'); print(h.hexdigest()[:16])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = "$key".Trim()
+          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected shader cache key: $key" }
+          "key=$key" >> $env:GITHUB_OUTPUT
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
+          key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
       # id); hash normalized [profile.*], [patch.*] and rust-toolchain.toml
       # (excluding workspace.package.version) so caches survive version bumps.
@@ -456,12 +473,21 @@ jobs:
         with:
           path: ~/AppData/Local/ButterpolloRust/sdk
           key: rust-sdk-v7-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch') }}-ffmpeg-8.1.3
+      - name: Compute shader cache key
+        id: shader-cache-key
+        if: env.SIGNPATH_ENABLED != 'true'
+        run: |
+          $key = python -c "import hashlib, os, pathlib; h = hashlib.sha256(); [h.update(f.encode() + b'\0' + str(len(b := pathlib.Path(f).read_bytes())).encode() + b':' + b) for f in ('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs')]; dll = pathlib.Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'd3dcompiler_47.dll'; st = dll.stat() if dll.is_file() else None; h.update(f'{st.st_size}:{st.st_mtime_ns}'.encode() if st else b'unavailable'); print(h.hexdigest()[:16])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = "$key".Trim()
+          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected shader cache key: $key" }
+          "key=$key" >> $env:GITHUB_OUTPUT
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         if: env.SIGNPATH_ENABLED != 'true'
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
+          key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies (not the workspace crates), keyed on Cargo.lock,
       # normalized Cargo.toml ([profile.*]/[patch.*]) and rust-toolchain.toml
       # (excluding workspace.package.version); only main saves. The target is $RUNNER_TEMP's.
@@ -739,6 +765,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       # A newer push to main has its own run, which publishes the RC instead.
       - id: newest

@@ -27,15 +27,34 @@ use std::{
     time::Duration,
 };
 
+const TEST_HOST_CERT_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-host.pem");
+const TEST_HOST_KEY_PEM: &str = include_str!("../../../../rust/core/crypto/testdata/test-host.key");
+const TEST_CLIENT_CERT_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-client.pem");
+const TEST_CLIENT_KEY_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-client.key");
+const TEST_OTHER_CERT_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-other.pem");
+const TEST_OTHER_KEY_PEM: &str =
+    include_str!("../../../../rust/core/crypto/testdata/test-other.key");
+
 pub fn client_identity() -> Arc<ClientIdentity> {
     static ID: OnceLock<Arc<ClientIdentity>> = OnceLock::new();
-    ID.get_or_init(|| Arc::new(ClientIdentity::generate().unwrap()))
-        .clone()
+    ID.get_or_init(|| {
+        Arc::new(
+            ClientIdentity::from_pem("interop-client", TEST_CLIENT_CERT_PEM, TEST_CLIENT_KEY_PEM)
+                .unwrap(),
+        )
+    })
+    .clone()
 }
 
 pub fn host_identity() -> &'static crypto::Identity {
     static ID: OnceLock<crypto::Identity> = OnceLock::new();
-    ID.get_or_init(|| crypto::Identity::generate().unwrap())
+    ID.get_or_init(|| {
+        crypto::Identity::from_pem(TEST_HOST_CERT_PEM.into(), TEST_HOST_KEY_PEM.into()).unwrap()
+    })
 }
 
 /// How long a step may take on a loaded machine.
@@ -48,7 +67,11 @@ pub const MOVED: [u8; 4] = [127, 0, 0, 2];
 
 /// Nightjar as a device this host paired, with `perm` and the console's `extra` settings.
 pub fn device(h: &Harness, perm: u32, extra: &[(&str, bool)]) -> Result<HostClient> {
-    let identity = Arc::new(ClientIdentity::generate()?);
+    let identity = Arc::new(ClientIdentity::from_pem(
+        "interop-device",
+        TEST_OTHER_CERT_PEM,
+        TEST_OTHER_KEY_PEM,
+    )?);
     h.h.paired.write().unwrap().clients.push(PairedClient {
         name: "Nightjar".into(),
         uuid: "nightjar".into(),

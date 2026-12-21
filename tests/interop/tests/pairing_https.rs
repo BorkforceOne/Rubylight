@@ -28,6 +28,8 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 const PIN: &str = "4321";
+const TEST_OTHER_CERT_PEM: &str = include_str!("../../../rust/core/crypto/testdata/test-other.pem");
+const TEST_OTHER_KEY_PEM: &str = include_str!("../../../rust/core/crypto/testdata/test-other.key");
 
 #[derive(Default)]
 struct HostState {
@@ -521,10 +523,9 @@ fn pairing_https_launch_and_cancel_against_the_hosts_pairing() {
     assert!(info_again.paired && path == InfoPath::Pinned);
 
     // Another host certificate is refused over HTTPS; serverinfo falls back to HTTP.
-    let other = crypto::Identity::generate().unwrap();
     let mismatched = HostClient::new("127.0.0.1", host.http_port, client_identity())
         .unwrap()
-        .with_server_certificate_pem(&other.certificate)
+        .with_server_certificate_pem(TEST_OTHER_CERT_PEM)
         .unwrap();
     assert!(matches!(
         mismatched.server_info_https(),
@@ -541,7 +542,10 @@ fn pairing_https_launch_and_cancel_against_the_hosts_pairing() {
     let stranger = HostClient::new(
         "127.0.0.1",
         host.http_port,
-        Arc::new(ClientIdentity::generate().unwrap()),
+        Arc::new(
+            ClientIdentity::from_pem("stranger-interop", TEST_OTHER_CERT_PEM, TEST_OTHER_KEY_PEM)
+                .unwrap(),
+        ),
     )
     .unwrap()
     .with_server_certificate_pem(&server_certificate_pem)
@@ -678,11 +682,10 @@ fn paired_probes_authenticate_udp_packets_and_transfer_the_advertised_bytes() {
         unpaired.probe_bandwidth(&info),
         Err(HttpError::NotPaired)
     ));
-    let other = crypto::Identity::generate().unwrap();
     let wrong_pin = HostClient::new("127.0.0.1", host.http_port, identity)
         .unwrap()
         .with_https_port(host.https_port)
-        .with_server_certificate_pem(&other.certificate)
+        .with_server_certificate_pem(TEST_OTHER_CERT_PEM)
         .unwrap();
     assert!(matches!(
         wrong_pin.probe_bandwidth(&info),
