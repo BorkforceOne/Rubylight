@@ -135,10 +135,11 @@ impl Discovery {
                     ),
                 ),
                 Some(edition) => {
-                    let name = if edition == workstation::Edition::Pro {
-                        "Pro"
-                    } else {
-                        "Enterprise"
+                    let name = match edition {
+                        workstation::Edition::Pro => "Pro",
+                        workstation::Edition::Education => "Education",
+                        workstation::Edition::Enterprise => "Enterprise",
+                        workstation::Edition::Home => unreachable!(),
                     };
                     (
                         Pass,
@@ -919,6 +920,9 @@ mod tests {
         d.edition = Some(workstation::Edition::Home);
         assert_eq!(d.checks()[0].state, State::Blocked);
         assert!(d.checks()[0].detail.contains("Windows Home"));
+        d.edition = Some(workstation::Edition::Education);
+        assert_eq!(d.checks()[0].state, State::Pass);
+        assert!(d.checks()[0].detail.contains("Windows Education"));
         d.edition = Some(workstation::Edition::Enterprise);
         assert_eq!(d.checks()[0].state, State::Pass);
         d.build = Some(9600);

@@ -10,7 +10,7 @@ Workstation Mode runs approved apps in a separate Windows child session while so
 
 Rubylight checks every requirement locally before opening the Workstation listener:
 
-- **Windows edition:** verified **Windows Pro** or **Windows Enterprise**. Home editions are not supported.
+- **Windows edition:** verified **Windows Pro**, **Windows Education**, or **Windows Enterprise**. Home editions are not supported.
 - **Installed service and local sign-in:** Rubylight must run as the installed Windows service (`SYSTEM`) while a user is signed in to the local console session. The unelevated portable host does not start Workstation Mode.
 - **Windows child sessions:** child sessions must be enabled before local sign-in, with no leftover child session active.
 - **Loopback RDP listener:** Windows Remote Desktop must own the loopback RDP listener.
@@ -107,7 +107,7 @@ No. It streams approved applications (or, when explicitly enabled and confirmed,
 No. Configure Workstation Mode directly under **Workstations → Setup** in the Rubylight web console. Saving applies atomically and starts the Workstation listener without restarting the service.
 
 **Why do isolation checks fail?**
-Confirm you are on Windows Pro or Enterprise, running the installed Rubylight service (not portable), signed in locally with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the guided **Repair** actions in **Workstations** where offered, then **Refresh**.
+Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the guided **Repair** actions in **Workstations** where offered, then **Refresh**.
 
 **Does background gaming use Workstation Mode?**
 Workstation is the default background game mode. If Windows isolation checks fail (or isolated game audio and controllers remain unverified), the game stays closed rather than sharing the console desktop. For supported controller-only games, you can explicitly choose the **Co-op helper** in the game's settings ([background streams](nucleus-coop.md#background-streams)).

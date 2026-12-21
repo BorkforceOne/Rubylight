@@ -14,7 +14,13 @@ fn edition_families_do_not_guess_support_from_the_build() {
         assert!(edition_for(product) == Some(Edition::Home));
     }
     assert!(edition_for(PRODUCT_PRO_WORKSTATION) == Some(Edition::Pro));
+    assert!(edition_for(PRODUCT_PRO_FOR_EDUCATION) == Some(Edition::Pro));
+    assert!(edition_for(PRODUCT_PRO_FOR_EDUCATION_N) == Some(Edition::Pro));
+    assert!(edition_for(PRODUCT_EDUCATION) == Some(Edition::Education));
+    assert!(edition_for(PRODUCT_EDUCATION_N) == Some(Edition::Education));
     assert!(edition_for(PRODUCT_ENTERPRISE_N) == Some(Edition::Enterprise));
+    assert!(edition_for(PRODUCT_IOTENTERPRISE) == Some(Edition::Enterprise));
+    assert!(edition_for(PRODUCT_IOTENTERPRISE_S) == Some(Edition::Enterprise));
     assert!(edition_for(PRODUCT_ENTERPRISE_SERVER).is_none());
     assert!(edition_for(OS_PRODUCT_TYPE(0)).is_none());
 }

@@ -39,8 +39,19 @@ pub fn windows_build() -> Option<u32> {
 pub enum Edition {
     Home,
     Pro,
+    Education,
     Enterprise,
 }
+
+// Win32 `GetProductInfo` SKU constants from `winnt.h` not yet exposed in the pinned `windows` crate.
+const PRODUCT_PRO_FOR_EDUCATION: windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE =
+    windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE(0x0000_00A4);
+const PRODUCT_PRO_FOR_EDUCATION_N: windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE =
+    windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE(0x0000_00A5);
+const PRODUCT_IOTENTERPRISE: windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE =
+    windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE(0x0000_00BC);
+const PRODUCT_IOTENTERPRISE_S: windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE =
+    windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE(0x0000_00BF);
 
 fn edition_for(
     product: windows::Win32::System::SystemInformation::OS_PRODUCT_TYPE,
@@ -54,11 +65,16 @@ fn edition_for(
         PRODUCT_PROFESSIONAL
         | PRODUCT_PROFESSIONAL_N
         | PRODUCT_PRO_WORKSTATION
-        | PRODUCT_PRO_WORKSTATION_N => Some(Edition::Pro),
+        | PRODUCT_PRO_WORKSTATION_N
+        | PRODUCT_PRO_FOR_EDUCATION
+        | PRODUCT_PRO_FOR_EDUCATION_N => Some(Edition::Pro),
+        PRODUCT_EDUCATION | PRODUCT_EDUCATION_N => Some(Edition::Education),
         PRODUCT_ENTERPRISE
         | PRODUCT_ENTERPRISE_N
         | PRODUCT_ENTERPRISE_S
-        | PRODUCT_ENTERPRISE_S_N => Some(Edition::Enterprise),
+        | PRODUCT_ENTERPRISE_S_N
+        | PRODUCT_IOTENTERPRISE
+        | PRODUCT_IOTENTERPRISE_S => Some(Edition::Enterprise),
         _ => None,
     }
 }

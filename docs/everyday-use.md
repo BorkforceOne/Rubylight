@@ -77,7 +77,7 @@ Each device can also have its own stream preset, display layout, controller type
 
 ## Workstations
 
-On Windows Pro and Enterprise, **Workstation Mode** streams approved desktop apps inside an isolated background Windows child session over dedicated mutual TLS 1.3 while someone else uses or plays at the PC. See the [Workstation Mode guide](workstation-mode.md) for prerequisites and full details. Until enabled in **Workstations → Setup** and verified, Work streaming stays off and the ordinary **Desktop** stream shares the current Windows session.
+On Windows Pro, Education, and Enterprise, **Workstation Mode** streams approved desktop apps inside an isolated background Windows child session over dedicated mutual TLS 1.3 while someone else uses or plays at the PC. See the [Workstation Mode guide](workstation-mode.md) for prerequisites and full details. Until enabled in **Workstations → Setup** and verified, Work streaming stays off and the ordinary **Desktop** stream shares the current Windows session.
 
 Open **Workstations** in the main navigation to set up the PC, check readiness, and manage device access. Pairing a device gives it no Work permissions. This also applies to the first device, **Everything**, and **Host control**.
 

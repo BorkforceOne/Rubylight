@@ -419,9 +419,9 @@ fn install(
     }
     if !matches!(
         workstation::windows_edition(),
-        Some(Edition::Pro | Edition::Enterprise)
+        Some(Edition::Pro | Edition::Education | Edition::Enterprise)
     ) {
-        return Err("Work requires a verified Windows Pro or Enterprise edition.");
+        return Err("Work requires a verified Windows Pro, Education, or Enterprise edition.");
     }
     if !butterpollo_win_io::process::is_system() {
         return Err("Start the installed host service in the signed-in console session.");

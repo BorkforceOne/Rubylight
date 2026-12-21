@@ -47,7 +47,7 @@
   </picture>
 </p>
 
-1. **Guided isolation setup.** Install the Windows service on **Windows Pro or Enterprise**, sign in locally, and follow **Workstations**. Rubylight verifies Windows edition, isolated child sessions, separate virtual speakers, and pinned input before accepting any connection.
+1. **Guided isolation setup.** Install the Windows service on **Windows Pro, Education, or Enterprise**, sign in locally, and follow **Workstations**. Rubylight verifies Windows edition, isolated child sessions, separate virtual speakers, and pinned input before accepting any connection.
 2. **Granular per-device grants.** Pairing a device for games grants zero Work access. Click **Edit access** to enable viewing, control, terminal, bidirectional clipboard, scoped shared folders, audio playback, or local approval — independently per device.
 3. **Multi-window or full desktop, native or browser.** Attach from Nightjar Desktop, Nightjar Android, or the isolated **`/work/`** browser client with its own live **Diagnostics** drawer and PI-drift timed audio. Detach while apps keep running, resume later, or hit **Emergency disconnect** at the PC to cut off every session instantly.
 
@@ -333,7 +333,7 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 | | Requirement |
 | --- | --- |
-| **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro or Enterprise. |
+| **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
 | **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
