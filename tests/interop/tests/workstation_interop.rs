@@ -783,11 +783,13 @@ async fn controller_reads_child_inventory_and_must_confirm_end_after_handoff() -
     );
     let idle = client.workstation_status()?;
     assert_eq!(idle.phase, WorkPhase::Ended);
+    assert!(idle.ready);
     assert!(idle.caller.control && !idle.caller.terminal);
 
     let ticket = work.attach(1, SessionAction::Start {});
     let status = client.workstation_status()?;
     assert_eq!(status.phase, WorkPhase::Active);
+    assert!(status.ready);
     assert_eq!(status.controller.unwrap().device, "Nightjar");
     assert_eq!(status.generation, ticket.generation);
     assert!(
@@ -846,6 +848,7 @@ async fn controller_reads_child_inventory_and_must_confirm_end_after_handoff() -
     work.release(6, SessionAction::Handoff {}, &ticket);
     let detached = client.workstation_status()?;
     assert_eq!(detached.phase, WorkPhase::Detached);
+    assert!(detached.ready);
     assert!(detached.controller.is_none());
 
     work.grant(true);
@@ -875,7 +878,18 @@ async fn controller_reads_child_inventory_and_must_confirm_end_after_handoff() -
     assert!(work.child.stopped.load(Ordering::SeqCst));
     let ended = client.workstation_status()?;
     assert_eq!(ended.phase, WorkPhase::Ended);
-    assert!(ended.controller.is_none() && !ended.ready);
+    assert!(ended.controller.is_none() && ended.ready);
+
+    // Cleanly ended sessions advertise ready: true and must accept a fresh Start
+    // at a strictly newer generation.
+    let restarted = work.attach(12, SessionAction::Start {});
+    assert!(restarted.generation > ended.generation);
+    assert!(restarted.attachment_token != resumed.attachment_token);
+    let active_again = client.workstation_status()?;
+    assert_eq!(active_again.phase, WorkPhase::Active);
+    assert!(active_again.ready);
+    assert_eq!(active_again.generation, restarted.generation);
+    assert_eq!(active_again.controller.unwrap().device, "Nightjar");
     Ok(())
 }
 

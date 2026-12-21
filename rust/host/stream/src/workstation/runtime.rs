@@ -952,6 +952,8 @@ impl Book {
         c: &Client,
         path: AccessPath,
         i: &Inventory,
+        blocked: bool,
+        provider_ready: bool,
     ) -> Facts {
         let visit = self.visits.iter().find(|v| {
             !v.fenced
@@ -959,10 +961,16 @@ impl Book {
                 && v.member.path == path
                 && v.client.cert == c.cert
         });
+        let phase = if blocked {
+            Phase::Blocked
+        } else {
+            live.workstation().map_or(Phase::Ended, |s| s.phase())
+        };
         Facts {
-            phase: live.workstation().map_or(Phase::Ended, |s| s.phase()),
+            phase,
             generation: live.workstation().map_or(0, |s| s.generation()),
             revision: self.revision,
+            provider_ready,
             attached: visit.is_some(),
             caller_is_controller: visit.is_some_and(|v| v.member.role == Role::Control),
             has_controller: live.workstation().is_some_and(|s| s.owner().is_some()),
@@ -1110,6 +1118,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         cancel: &AtomicBool,
     ) -> Reply {
         let mut live = self.live.lock().map_err(|_| Unavailable)?;
+        live.expire_start();
         let mut grant = grant(h, c, path).ok_or(Denied)?;
         if matches!(
             live.phase(),
@@ -1120,7 +1129,8 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
         book.prune(h, &mut live);
         let inventory = self.inventory(&live)?;
-        let facts = book.facts(&live, c, path, &inventory);
+        let (blocked, provider_ready) = status_readiness(&live, &self.resources.journal);
+        let facts = book.facts(&live, c, path, &inventory, blocked, provider_ready);
         if facts.attached && !facts.caller_is_controller {
             grant = CallerGrant::viewer(&viewer(h, c, path).ok_or(Denied)?);
         }
@@ -2177,4 +2187,292 @@ fn verify_process<D: ChildDesktop>(
         return Err(Stale);
     }
     Ok(())
+}
+
+/// Computes `(blocked, provider_ready)` for `GET /workstation/status` and `Facts`.
+///
+/// Temporary admission contention (`admission_pending` / `CoordinatorPhase::Starting`)
+/// clears `provider_ready` so competing admissions do not see `ready: true`, without
+/// marking the underlying phase `Blocked` or disturbing an active attachment.
+fn status_readiness<P: butterpollo_session::workstation::provider::WorkstationProvider>(
+    live: &Coordinator<P>,
+    journal: &Mutex<RecoveryJournalV2>,
+) -> (bool, bool) {
+    let journal_dirty = matches!(
+        live.phase(),
+        CoordinatorPhase::Idle | CoordinatorPhase::Ended
+    ) && journal
+        .lock()
+        .map_or(true, |journal| journal.checkpoint() != 0);
+    let blocked =
+        live.phase() == CoordinatorPhase::Blocked || live.has_pending_cleanup() || journal_dirty;
+    let admission_busy = live.admission_pending() || live.phase() == CoordinatorPhase::Starting;
+    (blocked, !blocked && !admission_busy)
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use crate::workstation::recovery::{Mutation, Step};
+    use butterpollo_session::workstation::{
+        ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, MediaBoundary, SessionEvidence,
+        SessionIdentity,
+        access::Grant,
+        provider::{ProviderFrame, ProviderStart, WorkstationProvider},
+    };
+    use std::sync::atomic::AtomicU64;
+
+    struct StubProvider {
+        next: AtomicU64,
+    }
+
+    impl StubProvider {
+        fn new() -> Self {
+            Self {
+                next: AtomicU64::new(1),
+            }
+        }
+        fn identity() -> SessionIdentity {
+            SessionIdentity {
+                provider: "stub".into(),
+                session_id: 2,
+                account: "S-1-5-21-1000".into(),
+                logon_id: 77,
+                desktop: "WinSta0\\Default".into(),
+                worker_pid: 4242,
+                worker_created: 99,
+            }
+        }
+        fn evidence(&self, identity: SessionIdentity) -> IsolationEvidence {
+            IsolationEvidence {
+                sample: self.next.fetch_add(1, Ordering::Relaxed),
+                session: SessionEvidence {
+                    target: identity,
+                    target_active: true,
+                    console_session_id: 1,
+                    console_account: "S-1-5-21-1000".into(),
+                    console_active: true,
+                },
+                media: MediaBoundary {
+                    display_lease: 13,
+                    audio_lease: 11,
+                    display_bound: true,
+                    audio_bound: true,
+                },
+                input: InputBoundary {
+                    desktop_lease: 12,
+                    targets_worker: true,
+                    console_isolated: true,
+                    supported: true,
+                },
+                clipboard: ClipboardBoundary {
+                    clipboard_lease: 14,
+                    isolated: true,
+                },
+                device: DeviceBoundary {
+                    device_lease: 15,
+                    isolated: true,
+                },
+            }
+        }
+    }
+
+    impl WorkstationProvider for StubProvider {
+        fn initialize(
+            &mut self,
+            request: &ProviderStart,
+        ) -> Result<ProviderSession, ProviderError> {
+            Ok(ProviderSession {
+                generation: request.generation,
+                identity: Self::identity(),
+            })
+        }
+        fn observe(
+            &mut self,
+            session: &ProviderSession,
+        ) -> Result<IsolationEvidence, ProviderError> {
+            Ok(self.evidence(session.identity.clone()))
+        }
+        fn first_frame(
+            &mut self,
+            session: &ProviderSession,
+            presentation: PresentationId,
+        ) -> Result<ProviderFrame, ProviderError> {
+            Ok(ProviderFrame {
+                identity: session.identity.clone(),
+                presentation,
+                sequence: self.next.fetch_add(1, Ordering::Relaxed),
+            })
+        }
+        fn apply_effects(&mut self, _: u64, _: Effects) -> Result<(), ProviderError> {
+            Ok(())
+        }
+        fn shutdown(&mut self, _: u64) -> Result<(), ProviderError> {
+            Ok(())
+        }
+    }
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("rubylight-work-readiness-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn paired_client(uuid: &str, name: &str) -> Client {
+        Client {
+            uuid: uuid.into(),
+            name: name.into(),
+            cert: butterpollo_crypto::crypto::Identity::generate()
+                .unwrap()
+                .certificate,
+            perm: butterpollo_session::native::VIEW,
+            enabled: true,
+            extra: Default::default(),
+        }
+    }
+
+    fn grant_control(
+        store: &butterpollo_session::workstation::access::AccessStore,
+        clients: &[Client],
+        target: &Client,
+        require_approval: bool,
+    ) -> ControllerAccess {
+        let snap = store.snapshot(clients).unwrap();
+        let id = snap
+            .devices
+            .iter()
+            .find(|d| d.name == target.name)
+            .expect("paired device in snapshot")
+            .id
+            .clone();
+        let _ = store
+            .update(
+                clients,
+                butterpollo_session::workstation::access::Update::Grant {
+                    expected_revision: snap.revision,
+                    id,
+                    grant: Grant {
+                        view: true,
+                        control: true,
+                        require_approval,
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+        store
+            .control_evidence(clients, target, AccessPath::Lan)
+            .expect("control evidence")
+    }
+
+    #[test]
+    fn pending_admission_and_dirty_journal_gate_readiness_without_blocking_live_sessions() {
+        let dir = TempDir::new();
+        let journal = Mutex::new(RecoveryJournalV2::open(dir.path()).unwrap());
+        let mut live = Coordinator::new(StubProvider::new());
+        let store = butterpollo_session::workstation::access::AccessStore::new(dir.path());
+        let client_a = paired_client("dev-a", "Laptop");
+        let client_b = paired_client("dev-b", "Mac Studio");
+        let clients = vec![client_a.clone(), client_b.clone()];
+        let access_a = grant_control(&store, &clients, &client_a, false);
+        let access_b = grant_control(&store, &clients, &client_b, true);
+
+        // 1. Clean verified Idle -> not blocked, ready=true.
+        assert_eq!(status_readiness(&live, &journal), (false, true));
+
+        // 2. Dirty idle recovery journal -> blocked=true, ready=false.
+        journal
+            .lock()
+            .unwrap()
+            .prepare(
+                1,
+                vec![Mutation {
+                    owner: "workstation".into(),
+                    generation: 1,
+                    step: Step::Desktop,
+                    resource: "child".into(),
+                    previous: Value::Null,
+                    desired: Value::Bool(true),
+                }],
+            )
+            .unwrap();
+        assert_eq!(status_readiness(&live, &journal), (true, false));
+
+        // Clean journal again before starting.
+        struct NoopRecovery;
+        impl crate::workstation::recovery::Recovery for NoopRecovery {
+            fn restore_if_owned(
+                &self,
+                _: &Mutation,
+            ) -> anyhow::Result<crate::workstation::recovery::Outcome> {
+                Ok(crate::workstation::recovery::Outcome::AlreadyReleased)
+            }
+        }
+        journal.lock().unwrap().unwind(0, &NoopRecovery).unwrap();
+        assert_eq!(status_readiness(&live, &journal), (false, true));
+
+        // 3. Pending Start reservation (awaiting local approval): NOT blocked, ready=false.
+        let pres = PresentationId::new();
+        let attempt = live
+            .begin_paired_start(
+                DeviceSession::new("dev-a", true, true),
+                access_a.clone(),
+                pres,
+                LockPolicy::DisconnectOnLock,
+            )
+            .unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Starting);
+        assert!(live.admission_pending());
+        assert_eq!(status_readiness(&live, &journal), (false, false));
+
+        // 4. Complete Start -> Active, not blocked, ready=true.
+        let session = live
+            .complete_paired_start(attempt, None, || {
+                Some((DeviceSession::new("dev-a", true, true), access_a.clone()))
+            })
+            .unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Active);
+        assert_eq!(status_readiness(&live, &journal), (false, true));
+
+        // 5. Pending Handoff admission on Active session: NOT blocked (preserves active session!),
+        //    ready=false until the approval resolves.
+        let handoff = live
+            .begin_paired_handoff(
+                &session.attachment,
+                DeviceSession::new("dev-b", true, true),
+                access_b,
+                pres,
+            )
+            .unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Active);
+        assert!(live.admission_pending());
+        assert_eq!(status_readiness(&live, &journal), (false, false));
+        live.cancel_start(handoff).unwrap();
+        assert_eq!(status_readiness(&live, &journal), (false, true));
+
+        // 6. Detached -> ready=true; pending Resume -> NOT blocked, ready=false.
+        let _ = live.detach().unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Detached);
+        assert_eq!(status_readiness(&live, &journal), (false, true));
+        let resume = live
+            .begin_paired_resume(DeviceSession::new("dev-a", true, true), access_a, pres)
+            .unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Detached);
+        assert!(live.admission_pending());
+        assert_eq!(status_readiness(&live, &journal), (false, false));
+        live.cancel_start(resume).unwrap();
+        assert_eq!(status_readiness(&live, &journal), (false, true));
+    }
 }

@@ -808,6 +808,11 @@ mod hsc16_tests {
         let initial_status = runtime
             .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
             .unwrap();
+        assert_eq!(initial_status["phase"], "ended", "{initial_status}");
+        assert_eq!(
+            initial_status["ready"], true,
+            "verified idle host must report ready=true so clients can Start: {initial_status}"
+        );
         let expected_generation = initial_status["generation"].as_u64().unwrap_or(0);
         let expected_revision = initial_status["revision"].as_u64().unwrap_or(0);
         let started = runtime
@@ -829,6 +834,11 @@ mod hsc16_tests {
         assert_eq!(started["result"], "ticket", "{started}");
         let generation = started["ticket"]["generation"].as_u64().unwrap();
         assert!(generation > 0);
+        let active_status = runtime
+            .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
+            .unwrap();
+        assert_eq!(active_status["phase"], "active", "{active_status}");
+        assert_eq!(active_status["ready"], true, "{active_status}");
         assert_blocked(h, "active Work session");
 
         // 5. Detached Work session (controller disconnected; child apps still running).
@@ -847,6 +857,11 @@ mod hsc16_tests {
         let detached_status = runtime
             .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
             .unwrap();
+        assert_eq!(detached_status["phase"], "detached", "{detached_status}");
+        assert_eq!(
+            detached_status["ready"], true,
+            "verified detached session must report ready=true so clients can Resume: {detached_status}"
+        );
         let detached_generation = detached_status["generation"].as_u64().unwrap();
         assert!(detached_generation > generation);
         let rev = h
@@ -869,11 +884,30 @@ mod hsc16_tests {
             rubylight_native_api::error::ErrorCode::RevisionConflict,
             "EndSession must reach cleanup failure, not fail with revision/generation conflict"
         );
+        let blocked_status = runtime
+            .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
+            .unwrap();
+        assert_eq!(
+            blocked_status["phase"], "blocked",
+            "pending cleanup must report phase=blocked: {blocked_status}"
+        );
+        assert_eq!(
+            blocked_status["ready"], false,
+            "pending cleanup must report ready=false: {blocked_status}"
+        );
         assert_blocked(h, "runtime pending cleanup");
 
         // Once cleanup succeeds, the ended session finishes shutting down and host returns to idle.
         services_stub.fail_effects.store(false, Ordering::Release);
         runtime.retry_cleanup().unwrap();
+        let ended_status = runtime
+            .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
+            .unwrap();
+        assert_eq!(ended_status["phase"], "ended", "{ended_status}");
+        assert_eq!(
+            ended_status["ready"], true,
+            "cleanly ended session on a verified host must report ready=true: {ended_status}"
+        );
         assert!(
             !h.workstation_busy(),
             "ended clean Work session must be idle"

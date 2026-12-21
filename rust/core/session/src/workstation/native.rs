@@ -156,6 +156,9 @@ pub struct Facts {
     pub generation: u64,
     /// The current status revision.
     pub revision: u64,
+    /// A verified workstation provider is registered, unblocked, and free to admit
+    /// (no pending cleanup, dirty idle recovery journal, or in-flight admission).
+    pub provider_ready: bool,
     /// The caller holds a live attachment on this access path.
     pub attached: bool,
     /// The caller's attachment is the controller's.
@@ -176,6 +179,7 @@ impl Facts {
             phase: Phase::Ended,
             generation: 0,
             revision: 0,
+            provider_ready: false,
             attached: false,
             caller_is_controller: false,
             has_controller: false,
@@ -653,7 +657,7 @@ pub fn status_with_capabilities(
             Phase::Blocked => wire::WorkPhase::Blocked,
             Phase::Ended => wire::WorkPhase::Ended,
         },
-        ready: facts.phase == Phase::Active,
+        ready: facts.provider_ready && facts.phase != Phase::Blocked,
         controller,
         viewers,
         caller: caller.as_status(),
@@ -778,6 +782,7 @@ mod tests {
             phase: Phase::Active,
             generation: 2,
             revision: 7,
+            provider_ready: true,
             attached: true,
             caller_is_controller: true,
             has_controller: true,
@@ -837,6 +842,53 @@ mod tests {
         assert_eq!(status.displays, 0);
         assert_eq!(status.caller.role, wire::WorkRole::Control);
         assert!(status.caller.control && status.caller.terminal);
+    }
+
+    #[test]
+    fn status_projection_reports_verified_idle_ended_detached_and_blocked_readiness() {
+        // Verified idle host (never started): ready to admit Start even with 0 active displays.
+        let idle = Facts {
+            provider_ready: true,
+            ..Facts::absent()
+        };
+        let idle_status = status(&control_caller(), &idle, &[]);
+        assert_eq!(idle_status.phase, wire::WorkPhase::Ended);
+        assert_eq!(idle_status.generation, 0);
+        assert!(idle_status.ready);
+        assert_eq!(idle_status.displays, 0);
+        assert!(idle_status.telemetry.is_none());
+
+        // Verified host after a previous generation ended cleanly: ready to Start again.
+        let ended = Facts {
+            generation: 2,
+            revision: 9,
+            ..idle
+        };
+        let ended_status = status(&control_caller(), &ended, &[]);
+        assert_eq!(ended_status.phase, wire::WorkPhase::Ended);
+        assert_eq!(ended_status.generation, 2);
+        assert!(ended_status.ready);
+
+        // Verified detached workstation: ready to admit Resume/Watch.
+        let detached = Facts {
+            phase: Phase::Detached,
+            attached: false,
+            caller_is_controller: false,
+            has_controller: false,
+            ..active()
+        };
+        let detached_status = status(&control_caller(), &detached, &[]);
+        assert_eq!(detached_status.phase, wire::WorkPhase::Detached);
+        assert!(detached_status.ready);
+
+        // Blocked workstation: never ready, even if provider_ready is true.
+        let blocked = Facts {
+            phase: Phase::Blocked,
+            ..active()
+        };
+        let blocked_status = status(&control_caller(), &blocked, &[]);
+        assert_eq!(blocked_status.phase, wire::WorkPhase::Blocked);
+        assert!(!blocked_status.ready);
     }
 
     #[test]

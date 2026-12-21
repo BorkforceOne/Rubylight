@@ -147,7 +147,7 @@ async fn workstation_control_follows_the_live_work_grant() {
     assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
     let status: Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(status["phase"], "ended");
-    assert_eq!(status["ready"], false);
+    assert_eq!(status["ready"], true);
     assert_eq!(status["controller"], Value::Null);
     assert_eq!(status["caller"]["role"], "control");
     assert_eq!(status["caller"]["control"], true);

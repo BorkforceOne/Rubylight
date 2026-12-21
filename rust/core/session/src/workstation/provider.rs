@@ -1138,7 +1138,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             });
         }
         if self.phase == CoordinatorPhase::Starting {
-            self.phase = CoordinatorPhase::Idle;
+            self.phase = match self.policy.as_ref().map(Workstation::phase) {
+                Some(Phase::Ended) => CoordinatorPhase::Ended,
+                _ => CoordinatorPhase::Idle,
+            };
         }
     }
 
@@ -1155,15 +1158,21 @@ impl<P: WorkstationProvider> Coordinator<P> {
         {
             return false;
         }
+        if matches!(pending.admission, Admission::Start) {
+            return self.phase == CoordinatorPhase::Starting
+                && self.policy.as_ref().is_none_or(|policy| {
+                    policy.phase() == Phase::Ended
+                        && pending.attempt.generation > policy.generation()
+                });
+        }
         let Some(policy) = &self.policy else {
-            return matches!(pending.admission, Admission::Start)
-                && self.phase == CoordinatorPhase::Starting;
+            return false;
         };
         if pending.attempt.generation != policy.generation() {
             return false;
         }
         match &pending.admission {
-            Admission::Start => false,
+            Admission::Start => unreachable!(),
             Admission::Resume { from, .. } => policy.phase() == *from && policy.owner().is_none(),
             Admission::Handoff { owner, .. } | Admission::Viewer { owner } => {
                 let expected = match &pending.admission {
@@ -1417,7 +1426,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Err(CoordinatorError::StaleAttempt);
         }
         if !current() {
-            self.phase = CoordinatorPhase::Idle;
+            self.phase = match self.policy.as_ref().map(Workstation::phase) {
+                Some(Phase::Ended) => CoordinatorPhase::Ended,
+                _ => CoordinatorPhase::Idle,
+            };
             return Err(CoordinatorError::NotAuthenticated);
         }
         let generation = starting.attempt.generation;

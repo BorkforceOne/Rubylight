@@ -294,3 +294,71 @@ fn activity_reports_final_decisions_once_without_provider_details() {
     assert!(host.complete_paired_start(failed, None, current).is_err());
     assert_eq!(entries, rows());
 }
+
+#[test]
+fn paired_start_after_clean_end_accepts_consent_and_unattended_restart() {
+    let device = Paired::new(true);
+    let mut host = Host::new(FakeProvider::new());
+    let current = || Some((signed_in("laptop"), device.access()));
+
+    // First session: start with consent, then cleanly end while keeping the ended policy.
+    let first_attempt = device.reserve(&mut host);
+    let first_approval = allow(&mut host, first_attempt);
+    let first = host
+        .complete_paired_start(first_attempt, Some(first_approval), current)
+        .unwrap()
+        .attachment;
+    host.end(
+        &signed_in("laptop"),
+        first.generation,
+        EndConfirmation::EndConfirmed,
+    )
+    .unwrap();
+    assert_eq!(host.phase(), CoordinatorPhase::Ended);
+    assert_eq!(host.workstation().unwrap().phase(), Phase::Ended);
+
+    // Cancelling a post-End reservation restores Ended rather than Idle and does not expire early.
+    let cancelled = device.reserve(&mut host);
+    assert!(cancelled.generation() > first.generation);
+    assert!(!host.expire_start());
+    assert!(host.local_prompt(cancelled).is_some());
+    host.cancel_start(cancelled).unwrap();
+    assert_eq!(host.phase(), CoordinatorPhase::Ended);
+
+    // A consented paired Start after clean End succeeds at a strictly newer generation.
+    let second_attempt = device.reserve(&mut host);
+    assert!(second_attempt.generation() > cancelled.generation());
+    let second_approval = allow(&mut host, second_attempt);
+    let second = host
+        .complete_paired_start(second_attempt, Some(second_approval), current)
+        .unwrap()
+        .attachment;
+    assert_eq!(host.phase(), CoordinatorPhase::Active);
+    assert_eq!(second.generation, second_attempt.generation());
+
+    // End again and verify an unattended paired Start also passes prepare_local_approval.
+    host.end(
+        &signed_in("laptop"),
+        second.generation,
+        EndConfirmation::EndConfirmed,
+    )
+    .unwrap();
+    assert_eq!(host.phase(), CoordinatorPhase::Ended);
+    let unattended = Paired::new(false);
+    let third_attempt = unattended.reserve(&mut host);
+    assert!(third_attempt.generation() > second.generation);
+    assert!(!host.expire_start());
+    assert!(
+        host.prepare_local_approval(third_attempt, || panic!())
+            .unwrap()
+            .is_none()
+    );
+    let third = host
+        .complete_paired_start(third_attempt, None, || {
+            Some((signed_in("laptop"), unattended.access()))
+        })
+        .unwrap()
+        .attachment;
+    assert_eq!(host.phase(), CoordinatorPhase::Active);
+    assert_eq!(third.generation, third_attempt.generation());
+}
