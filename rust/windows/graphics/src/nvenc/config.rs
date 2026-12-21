@@ -1,7 +1,7 @@
 //! NVENC session configuration: codec profiles, native 4:4:4 capability checks,
 //! rate control and VBV sizing, split-frame encoding, subframe readback, and CUDA IO streams.
 //!
-//! Frame budget guard, fixed split-encode strips, codec check and spatial AQ
+//! Frame budget guard, VBR rate control, fixed split-encode strips, codec check and spatial AQ
 //! follow Foundation Sunshine (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/).
 //! Native YUV 4:4:4 capability checks follow LizardByte Sunshine (LizardByte/Sunshine, GPL-3.0,
 //! commit ec2676b60bb8220a1807fc761bc2157e5e6dba63, src/nvenc/nvenc_base.cpp).
@@ -113,7 +113,7 @@ impl Session {
                 split = budget.split,
                 split_reason,
                 over_at_floor = budget.over_at_floor,
-                "NVENC frame budget guard lowered the preset so encoding keeps up with the frame rate. Turn off nvenc_frame_budget_guard to keep the configured preset"
+                "NVENC frame budget guard lowered the preset so encoding keeps up with the frame rate. Lower the resolution or frame rate to allow a slower preset"
             );
         }
         self.budget = Some(budget);
@@ -161,6 +161,9 @@ impl Session {
         *self.config = preset.presetCfg;
         self.config.version = self.api.config();
         let applied_rc = rate_control::configure_rate_control(self, tuning, budget);
+        // Filler is a CBR option (nvEncodeAPI.h, enableFillerDataInsertion).
+        // Padding VBR would defeat its bandwidth savings on simple frames.
+        let filler = u32::from(tuning.filler && applied_rc.rate_control == RateControl::Cbr);
         let intra_refresh = recovery_tuning::resolve_intra_refresh(self);
         let ten = self.stream.ten_bit();
         let depth = if ten { 10 } else { 8 };
@@ -202,7 +205,7 @@ impl Session {
                     codec.sliceModeData = slices;
                 }
                 codec.chromaFormatIDC = chroma;
-                codec.set_enableFillerDataInsertion(u32::from(tuning.filler));
+                codec.set_enableFillerDataInsertion(filler);
                 codec.entropyCodingMode = if cabac {
                     _NV_ENC_H264_ENTROPY_CODING_MODE_NV_ENC_H264_ENTROPY_CODING_MODE_CABAC
                 } else {
@@ -235,7 +238,7 @@ impl Session {
                     codec.sliceModeData = slices;
                 }
                 codec.set_chromaFormatIDC(chroma);
-                codec.set_enableFillerDataInsertion(u32::from(tuning.filler));
+                codec.set_enableFillerDataInsertion(filler);
                 codec.maxNumRefFramesInDPB = self.retained;
                 codec.numRefL0 = 1;
                 if self.api.modern_depth() {
@@ -259,7 +262,7 @@ impl Session {
                 codec.set_repeatSeqHdr(1);
                 codec.idrPeriod = u32::MAX;
                 codec.set_chromaFormatIDC(chroma);
-                codec.set_enableBitstreamPadding(u32::from(tuning.filler));
+                codec.set_enableBitstreamPadding(filler);
                 codec.maxNumRefFramesInDPB = self.retained;
                 codec.numFwdRefs = 1;
                 if self.api.modern_depth() {
@@ -372,7 +375,7 @@ impl Session {
             api_major = self.api.0,
             api_minor = self.api.1,
             preset = budget.effective,
-            rate_control = "Cbr",
+            rate_control = ?applied_rc.rate_control,
             multipass = applied_rc.multipass,
             temporal_aq = applied_rc.temporal_aq,
             vbv_ceiling = applied_rc.vbv_ceiling,

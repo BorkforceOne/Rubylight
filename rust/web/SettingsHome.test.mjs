@@ -213,6 +213,7 @@ test('a default says what it does, never just "Default"', () => {
     assert.doesNotMatch(describeDefault(setting).text, /^Default/, setting.key);
   }
   assert.equal(describeDefault(settings.get('amd_quality')).text, 'Speed');
+  assert.equal(describeDefault(settings.get('amd_vbaq')).text, 'Off for H.264, on for HEVC and AV1');
 });
 
 test('the wake status never spins silently: a slow first check says why, and the request has a deadline', async () => {

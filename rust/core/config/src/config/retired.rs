@@ -22,6 +22,7 @@ pub use fold::{
     folded_updates, holds_retired_settings, is_pre_7_0_retired_key, predates_7_0_migrations,
     pyrowave_fec_is_default,
 };
+pub(super) use fold::{fold_min_qp, fold_min_qp_values};
 
 /// Settings whose values select features Rubylight removed. A value of
 /// `key` that `retired` matches is replaced by `current` wherever the host
@@ -207,6 +208,7 @@ pub fn migrate_overrides(overrides: &mut serde_json::Map<String, serde_json::Val
     changed |= fold_pyrowave_fec(overrides);
     changed |= fold_remove_remote_monitor_decided(overrides);
     changed |= fold_disconnect_behavior(overrides);
+    changed |= fold_min_qp(overrides, |_| false, false);
     let before = overrides.len();
     overrides.retain(|key, _| !removed(key));
     changed |= overrides.len() != before;

@@ -2,8 +2,8 @@
 //!
 //! Supports NVENC API 11 to 13 and reference frame invalidation. GPU
 //! resources stay owned until their output completes; 10-bit 4:4:4 input goes
-//! through CUDA interop (`cuda`). The frame budget guard, fixed split-encode
-//! strips, the codec check and spatial AQ by default follow
+//! through CUDA interop (`cuda`). The frame budget guard, VBR rate control,
+//! fixed split-encode strips, the codec check and spatial AQ by default follow
 //! Foundation Sunshine (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/).
 //! HDR10+, HDR Vivid and Dolby Vision come from the conversion's statistics
 //! pass and are spliced in as with AMF (`amf::dynamic`). With the D3D12
@@ -54,7 +54,7 @@ use butterpollo_media_policy::{
     WarningSink as Warnings,
     encoder_focus::{self, Reason},
     encoder_policy::KeyframeCapScale,
-    nvenc::{ApiVersion, Budget, Recovery, References, SPLIT_DISABLED, Tuning},
+    nvenc::{ApiVersion, Budget, RateControl, Recovery, References, SPLIT_DISABLED, Tuning},
     recorded_warnings,
     rtsp::Negotiated,
 };
@@ -304,6 +304,8 @@ struct Session {
     retained: u32,
     invalidation: bool,
     dynamic_bitrate: bool,
+    /// The rate control the driver accepted, for bitrate changes.
+    rate_control: RateControl,
     /// The frame budget guard's verdict on the configured preset.
     budget: Option<Budget>,
     /// The one-frame VBV, in bits, that the settings give at the current

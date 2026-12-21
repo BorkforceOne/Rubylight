@@ -23,6 +23,7 @@
     COUCH_KEYBOARD_CHORDS,
     COUCH_OPEN_WITH_OPTIONS,
     GAMEPAD_OPTIONS,
+    LTR_FRAME_OPTIONS,
     validCouchHold,
     savingEndsStream,
     toDraft,
@@ -249,8 +250,13 @@
   $effect(() => {
     if (couchInvalid) couchOpen = true;
   });
+  const ltrUnknown = $derived(draft.ltr_frames !== '' && !LTR_FRAME_OPTIONS.some((option) => option.value === draft.ltr_frames));
+  let encoderOpen = $state(untrack(() => ltrUnknown));
   $effect(() => {
     if (modeInvalid) displayOpen = true;
+  });
+  $effect(() => {
+    if (ltrUnknown) encoderOpen = true;
   });
   $effect(() => {
     if (presetUnknown) presetOpen = true;
@@ -470,6 +476,29 @@
             <option value={draft.gamepad}>{draft.gamepad} (not a choice)</option>
           {/if}
           {#each GAMEPAD_OPTIONS as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </Field>
+    </div>
+  </section>
+  </details>
+
+  <details class="override" bind:open={encoderOpen}><summary>Encoder overrides {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
+  <section>
+    <div class="form-grid">
+      <Field
+        label="Long-term reference frames"
+        id="{uid}-ltr"
+        hint="AMD AMF reference frames kept for fast packet-loss recovery instead of a full keyframe. Choose Off only if this device's decoder freezes."
+        error={ltrUnknown ? `“${draft.ltr_frames}” is not a choice. Choose one.` : undefined}
+      >
+        <select id="{uid}-ltr" class="select" bind:value={draft.ltr_frames}>
+          <option value="">Use the host setting</option>
+          {#if ltrUnknown}
+            <option value={draft.ltr_frames}>{draft.ltr_frames} (not a choice)</option>
+          {/if}
+          {#each LTR_FRAME_OPTIONS as option (option.value)}
             <option value={option.value}>{option.label}</option>
           {/each}
         </select>

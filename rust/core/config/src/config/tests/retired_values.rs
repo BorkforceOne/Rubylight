@@ -398,7 +398,7 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     // What the host used before through its fallbacks, now under the
     // names the console shows.
     assert_eq!(c.get("rtss_install_path", ""), "D:\\Tools\\RTSS");
-    assert!(!c.values.contains_key("nvenc_split_encode"));
+    assert_eq!(c.get("nvenc_split_encode", ""), "driver_decides");
     assert!(!c.values.contains_key("nvenc_force_split_encode"));
     assert_eq!(c.integer("hdr_peak_brightness", 0), 1400);
     assert_eq!(c.get("virtual_display_refresh", ""), "vrr");
@@ -411,12 +411,13 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     assert_eq!(c.port().unwrap(), 48123);
     // With both names set the host read the current one; it stays.
     let both = Config::parse(
-            "rtss_install_path = C:\\RTSS\nrtss_path = D:\\RTSS\nhdr_peak_brightness = 1000\nrtx_hdr_peak_brightness = 1400\n",
+            "rtss_install_path = C:\\RTSS\nrtss_path = D:\\RTSS\nhdr_peak_brightness = 1000\nrtx_hdr_peak_brightness = 1400\nnvenc_force_split_encode = true\nnvenc_split_encode = disabled\n",
         )
         .unwrap();
     assert_eq!(both.get("rtss_install_path", ""), "C:\\RTSS");
     assert_eq!(both.integer("hdr_peak_brightness", 0), 1000);
-    assert_eq!(both.values.len(), 2);
+    assert_eq!(both.get("nvenc_split_encode", ""), "disabled");
+    assert_eq!(both.values.len(), 3);
     assert_eq!(current_name("rtss_path"), "rtss_install_path");
     assert_eq!(current_name("rtss_install_path"), "rtss_install_path");
     assert_eq!(current_name("port"), "port");

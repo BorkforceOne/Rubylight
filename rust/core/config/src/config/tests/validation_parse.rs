@@ -249,7 +249,7 @@ fn nvenc_settings_are_kept_and_overridable() {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         })
         .collect();
-    assert!(keys.contains("nvenc_preset"), "{keys:?}");
+    assert!(keys.len() >= 15, "{keys:?}");
     for key in keys {
         assert!(super::override_allowed(key), "{key}");
         assert!(!super::removed(key), "{key}");

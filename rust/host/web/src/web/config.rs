@@ -260,6 +260,8 @@ const RESTART_KEYS: &[&str] = &[
     "adapter_name",
     "adapter_pnp_id",
     "output_name",
+    // NVIDIA reads the host profile when the GPU device opens.
+    "nvenc_latency_over_power",
     // The profile's files, opened once.
     "file_state",
     "credentials_file",

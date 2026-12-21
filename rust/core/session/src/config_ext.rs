@@ -11,7 +11,7 @@
 use anyhow::{Result, bail};
 use butterpollo_config::config::{Config, parse_boolean, parse_integer, unquote};
 use butterpollo_input_policy::{audio_haptics, couch_menu};
-use butterpollo_media_policy::{framegen, stream_preset};
+use butterpollo_media_policy::{encoder_policy, framegen, stream_preset};
 use rubylight_native_api::mcp_ipc::AgentGuardConfig;
 use serde_json::{Map, Value};
 
@@ -294,6 +294,7 @@ impl ConfigExt for Config {
                     .map_err(anyhow::Error::msg)?;
             }
             check_display_and_mode_values(next, changed)?;
+            encoder_policy::check_amf_rate_limits(next, changed)?;
             for key in audio_haptics::SETTINGS {
                 if changed(key) {
                     audio_haptics::check(key, &next.values[key])?;

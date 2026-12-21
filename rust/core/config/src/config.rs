@@ -315,9 +315,9 @@ impl Config {
             return;
         }
         // Whether a pre-7.0 release wrote this file, before its old names go.
-        // Only keys retired before v7.0.0 trigger pre-7.0 migrations (`fold_library_sync`),
+        // Only keys retired before v7.0.0 trigger pre-7.0 library sync and minimum QP migrations,
         // so v7.0.x files holding 7.1+-retired keys keep their settings. Include removed keys
-        // already moved to `retired` during parsing (e.g. `nvenc_enable_min_qp`).
+        // already moved to `retired` during parsing (e.g. `experimental_packed_444`).
         let pre_7_0_file = predates_7_0_migrations(&self.values)
             || retired
                 .iter()
@@ -332,6 +332,7 @@ impl Config {
         // Each launcher's sync options fold into the shared Library sync
         // settings; a launcher that differs keeps its key as an override.
         fold_library_sync(&mut self.values, pre_7_0_file);
+        retired::fold_min_qp_values(&mut self.values, pre_7_0_file);
         if let Some(request) = self.values.remove(HDR_REQUEST)
             && let Some(folded) = folded_in_layer(
                 self.values.get(HDR_OPTION).map_or("auto", String::as_str),

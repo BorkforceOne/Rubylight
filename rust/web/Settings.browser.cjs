@@ -371,12 +371,47 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'settings-encoders-nvenc-desktop.png'), fullPage: true });
   }
+  assert.equal(await setting(page, 'nvenc_target_quality').count(), 0);
+  await setting(page, 'nvenc_rate_control').getByRole('combobox').selectOption('vbr');
+  await setting(page, 'nvenc_target_quality').waitFor();
+  await setting(page, 'nvenc_peak_bitrate_ratio').waitFor();
+  assert.equal(await setting(page, 'nvenc_insert_filler_data').count(), 0);
+  await setting(page, 'nvenc_rate_control').getByRole('combobox').selectOption('cbr');
   // Choosing AMF swaps the groups.
   await setting(page, 'encoder').getByRole('combobox').selectOption('amf');
   await fold(page, 'AMD AMF').locator(':scope > summary').click();
   await setting(page, 'amd_quality').waitFor();
+  await setting(page, 'amd_usage').waitFor();
+  assert.equal(await setting(page, 'amd_qvbr_quality_level').count(), 0);
+  await setting(page, 'amd_rc').getByRole('combobox').selectOption('qvbr');
+  await setting(page, 'amd_qvbr_quality_level').waitFor();
   assert.equal(await setting(page, 'nvenc_preset').count(), 0);
 });
+
+for (const [encoder, group, edits] of [
+  ['amf', 'AMD AMF', { amd_rc: 'qvbr', amd_qvbr_quality_level: 27, amd_ltr_frames: 0 }],
+  ['nvenc', 'NVIDIA NVENC', { nvenc_rate_control: 'vbr', nvenc_peak_bitrate_ratio: '1.25', nvenc_target_quality: 37 }],
+]) {
+  test(group + ' controls save and reload with the selected rate control', async t => {
+    const { page, writes } = await fixture(t, { encoder });
+    const input = (key, value) => setting(page, key).getByRole(typeof value === 'string' ? 'combobox' : 'spinbutton');
+    await page.goto(base + '/settings/picture');
+    await showAdvanced(page);
+    await openGroup(page, group);
+    for (const [key, value] of Object.entries(edits)) {
+      if (typeof value === 'string') await input(key, value).selectOption(value);
+      else await input(key, value).fill(String(value));
+    }
+    await save(page);
+    assert.deepEqual(writes, [edits]);
+    await page.reload();
+    await showAdvanced(page);
+    await openGroup(page, group);
+    for (const [key, value] of Object.entries(edits)) {
+      assert.equal(await input(key, value).inputValue(), String(value), key);
+    }
+  });
+}
 
 test('undoing a change in a folded group keeps the group open', async t => {
   const { page } = await fixture(t);
@@ -485,7 +520,7 @@ test('number and text settings offer named presets, with Custom for any other va
   // A stored value that is none of the presets shows as Custom, with its field.
   assert.equal(await menu.locator('option:checked').innerText(), 'Custom');
   assert.equal(await row.getByRole('spinbutton').inputValue(), '7200');
-  assert.deepEqual(await menu.locator('option').allInnerTexts(), ['Every 6 hours', 'Daily', 'Daily at a set time', 'Weekly', 'Custom']);
+  assert.deepEqual(await menu.locator('option').allInnerTexts(), ['Hourly', 'Every 6 hours', 'Daily', 'Daily at a set time', 'Weekly', 'Custom']);
   await menu.selectOption({ label: 'Weekly' });
   assert.equal(await row.getByRole('spinbutton').count(), 0);
   await save(page);

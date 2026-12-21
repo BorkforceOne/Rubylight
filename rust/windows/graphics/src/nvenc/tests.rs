@@ -69,6 +69,8 @@ struct Driver {
     destroy_status: Option<NVENCSTATUS>,
     /// NV_ENC_CAPS_NUM_ENCODER_ENGINES; 0 reads as 1.
     engines: i32,
+    /// NV_ENC_CAPS_SUPPORTED_RATECONTROL_MODES, when not every mode.
+    rate_modes: Option<i32>,
     /// The codecs nvEncGetEncodeGUIDs lists, when not all three.
     codecs: Option<Vec<u8>>,
     /// NV_ENC_CAPS_MB_PER_SEC_MAX.

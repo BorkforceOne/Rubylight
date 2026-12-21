@@ -253,6 +253,22 @@ def render_rust_catalog(cat, _existing):
         '',
         '/// Validate changed settings before saving (`Config::update_with`).',
         'pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {',
+        '    let check_choice = |key: &str, choices: &[&str]| -> Result<()> {',
+        '        if changed(key) && !choices.contains(&unquote(next.values[key].trim())) {',
+        '            let choices = choices.join(", ");',
+        '            bail!("{key} must be one of {choices}");',
+        '        }',
+        '        Ok(())',
+        '    };',
+        '    let check_tristate = |key: &str| -> Result<()> {',
+        '        if changed(key) {',
+        '            let value = unquote(next.values[key].trim());',
+        '            if value != "auto" && parse_boolean(value).is_none() {',
+        '                bail!("{key} must be auto, enabled or disabled");',
+        '            }',
+        '        }',
+        '        Ok(())',
+        '    };',
     ])
     for entry in cat['setting']:
         v = entry.get('validate')
@@ -274,6 +290,25 @@ def render_rust_catalog(cat, _existing):
                 f'        bail!({rs_str(v["error"])});',
                 '    }',
             ])
+        elif kind == 'select':
+            # Accept exactly the choices and legacy spellings the console can display.
+            choices = [o['value'] for o in entry['control']['options']]
+            aliases = (cat['web']['shared_aliases'][entry['aliases_ref']]
+                       if 'aliases_ref' in entry else entry.get('aliases', {}))
+            choices.extend(aliases.get('spellings', {}))
+            literals = ', '.join(map(rs_str, choices))
+            line = f'    check_choice({rs_str(key)}, &[{literals}])?;'
+            if len(line) <= 100 and len(rs_str(key)) + len(literals) + 5 <= 60:
+                lines.append(line)
+            elif len(literals) <= 60:
+                lines.extend(['    check_choice(', f'        {rs_str(key)},',
+                              f'        &[{literals}],', '    )?;'])
+            else:
+                lines.extend(['    check_choice(', f'        {rs_str(key)},', '        &['])
+                lines.extend(f'            {rs_str(choice)},' for choice in choices)
+                lines.extend(['        ],', '    )?;'])
+        elif kind == 'tristate':
+            lines.append(f'    check_tristate({rs_str(key)})?;')
         elif kind == 'max_stream_resolution':
             lines.extend([
                 '    if changed(MAX_STREAM_RESOLUTION) {',
@@ -513,6 +548,14 @@ def render_rust_retired(cat, _existing):
     lines.extend([
         '];',
         '',
+        '/// Minimum QP keys and their old defaults when the retired switch was on.',
+        'pub const MIN_QP: &[(&str, i64)] = &[',
+    ])
+    for item in ret['min_qp']:
+        lines.append(f'    ({rs_str(item["key"])}, {item["default"]}),')
+    lines.extend([
+        '];',
+        '',
         '/// App record keys Rubylight no longer reads.',
         'pub const REMOVED_APP_KEYS: &[&str] = &['
         + ', '.join(rs_str(k) for k in ret['removed_app_keys']) + '];',
@@ -608,6 +651,19 @@ def render_web_rules(cat, _existing):
         '',
         'export function pyrowaveCustomFec(values: Values): boolean {',
         '  return values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);',
+        '}',
+        '',
+        'export function amfUsageCaution(values: Values): string | undefined {',
+        "  switch (read(values, 'amd_usage', 'ultralowlatency')) {",
+        "    case 'lowlatency_high_quality':",
+        "      return 'Compared with Ultra low latency, adds about 0.4 ms more per HEVC frame and 0.9 ms per AV1 frame at 1440p120 (RX 7900 XT).';",
+        "    case 'auto':",
+        '      return "The driver\'s default is its transcoding profile, which leaves the low-latency modes off and queues frames at 4K.";',
+        "    case 'transcoding': case 'lowlatency': case 'high_quality':",
+        "      return 'This profile queues frames at 4K. Ultra low latency is the fastest.';",
+        '    default:',
+        '      return undefined;',
+        '  }',
         '}',
         '',
         'export function rtssReflexCaution(values: Values): string | undefined {',

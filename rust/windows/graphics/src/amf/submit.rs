@@ -253,7 +253,7 @@ impl Encoder {
         })();
         let ltr_rejected = ltr.is_err();
         if let Err(error) = ltr {
-            tracing::warn!(%error,"AMF LTR surface rejected; requesting a larger IDR recovery frame");
+            tracing::warn!(%error,"AMF LTR surface rejected; requesting a larger IDR recovery frame. Disable amd_ltr_frames if this repeats");
             idr = true;
             plan = butterpollo_media_policy::ltr::References::disabled_keyframe_plan();
         }

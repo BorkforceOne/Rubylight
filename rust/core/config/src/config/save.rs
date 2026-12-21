@@ -11,6 +11,12 @@ use anyhow::{Result, bail};
 use std::path::Path;
 
 impl Config {
+    /// Apply every catalog validator for which a value is present. Callers
+    /// handling a restricted set of keys must check their own allowlist first.
+    pub fn validate_catalog_values(&self) -> Result<()> {
+        catalog_gen::validate_changed(self, &|key| self.values.contains_key(key))
+    }
+
     pub fn text(&self) -> String {
         self.values
             .iter()
@@ -83,6 +89,7 @@ impl Config {
         self.fold_layer(&mut object);
         // Likewise the two disconnect settings fold into the disconnect behavior.
         fold_disconnect_behavior(&mut object);
+        retired::fold_min_qp(&mut object, |key| self.values.contains_key(key), true);
         fold_updates(&mut object, self.get(UPDATES, "tell_me"));
         object.retain(|key, _| !removed(key));
         let object = &object;

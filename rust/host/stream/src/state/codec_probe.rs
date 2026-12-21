@@ -236,7 +236,10 @@ impl Host {
                 }
                 h.codec_probe_requested.store(false, Ordering::Release);
                 h.probing_codecs.store(true, Ordering::Release);
-                let config = h.config.read().unwrap().clone();
+                let mut config = h.config.read().unwrap().clone();
+                // Probe the driver's ability independently of the stream's
+                // opt-in: the default asks for long-term references in AV1.
+                config.values.remove("amd_ltr_frames");
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
                     h.probe_codecs_once(&config, retrying)
                 });

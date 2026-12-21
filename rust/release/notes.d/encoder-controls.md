@@ -1,0 +1,2 @@
+# AMD AMF and NVIDIA NVENC controls
+- **Advanced encoder settings are back under All settings → Picture.** Adjust rate control, frame limits, adaptive quantization and split encoding, or keep the current preset defaults. You can also turn off AMD long-term reference frames for a single device. Settings still in your configuration apply again. Re-enter any values an earlier version already removed.

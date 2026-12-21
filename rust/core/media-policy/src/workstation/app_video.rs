@@ -12,12 +12,50 @@ use anyhow::{Result, anyhow, bail, ensure};
 use butterpollo_config::config::{Config, parse_boolean, parse_integer, unquote};
 use rubylight_protocol::hdr;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Keep serialized `AppVideo` well under the 4096-byte control-channel cap.
 const MAX_SERIALIZED_BYTES: usize = 3000;
 const MAX_ADAPTER_NAME_CHARS: usize = 127;
 const MAX_ADAPTER_NAME_BYTES: usize = 256;
 const MAX_ADAPTER_PNP_ID_BYTES: usize = 200;
+
+// Only tuning consumed by the worker's encoder belongs here. The host owns
+// NVIDIA application profiles and virtual display VSync. Preserve absence so
+// the selected preset can supply defaults without erasing explicit overrides.
+const ENCODER_TUNING: &[&str] = &[
+    "amd_usage",
+    "amd_rc",
+    "amd_peak_bitrate_ratio",
+    "amd_vbv_buffer_frames",
+    "amd_max_frame_size",
+    "amd_qvbr_quality_level",
+    "amd_preanalysis",
+    "amd_vbaq",
+    "amd_enforce_hrd",
+    "amd_coder",
+    "amd_ltr_frames",
+    "amd_high_motion_quality_boost",
+    "amd_smart_access_video",
+    "amd_split_frame",
+    "amd_av1_latency_mode",
+    "amd_av1_screen_content",
+    "amd_av1_tiles",
+    "nvenc_rate_control",
+    "nvenc_target_quality",
+    "nvenc_peak_bitrate_ratio",
+    "nvenc_twopass",
+    "nvenc_spatial_aq",
+    "nvenc_temporal_aq",
+    "nvenc_split_encode",
+    "nvenc_vbv_increase",
+    "nvenc_weighted_prediction",
+    "nvenc_h264_cavlc",
+    "nvenc_insert_filler_data",
+    "nvenc_min_qp_h264",
+    "nvenc_min_qp_hevc",
+    "nvenc_min_qp_av1",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +384,8 @@ pub struct AppVideo {
     adapter_pnp_id: Option<String>,
     #[serde(default, skip_serializing_if = "StreamPreset::is_default")]
     stream_preset: StreamPreset,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    encoder_tuning: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "AmdQuality::is_default")]
     amd_quality: AmdQuality,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -408,6 +448,12 @@ impl AppVideo {
             Some(raw) => StreamPreset::parse(raw)?,
             None => StreamPreset::Balanced,
         };
+        let mut encoder_tuning = BTreeMap::new();
+        for &key in ENCODER_TUNING {
+            if let Some(raw) = raw_setting(config, key)? {
+                encoder_tuning.insert(key.to_owned(), raw.to_owned());
+            }
+        }
         let amd_quality = match raw_setting(config, "amd_quality")? {
             Some(raw) => AmdQuality::parse(raw)?,
             None => AmdQuality::Speed,
@@ -443,6 +489,7 @@ impl AppVideo {
             adapter_name,
             adapter_pnp_id,
             stream_preset,
+            encoder_tuning,
             amd_quality,
             amd_realtime_gpu_priority,
             nvenc_preset,
@@ -457,6 +504,10 @@ impl AppVideo {
     /// Validate all dimensions, codec/HDR/4:4:4/encoder combinations, adapter
     /// selectors, tuning bounds and serialized size against the worker cap.
     pub fn validate(&self) -> Result<()> {
+        self.validated_tuning().map(drop)
+    }
+
+    fn validated_tuning(&self) -> Result<Config> {
         let negotiated = self.to_negotiated();
         negotiated.validate()?;
         ensure!(
@@ -540,15 +591,31 @@ impl AppVideo {
             encoded.len() < MAX_SERIALIZED_BYTES,
             "workstation video settings exceed the serialized size limit"
         );
-        Ok(())
+        // Validate the worker's input independently of the host projection.
+        // Never allow arbitrary Config keys through the worker channel.
+        let tuning = Config {
+            values: self.encoder_tuning.clone(),
+        };
+        for key in tuning.values.keys() {
+            ensure!(
+                ENCODER_TUNING.contains(&key.as_str()),
+                "unknown encoder tuning setting"
+            );
+            ensure!(
+                raw_setting(&tuning, key)?.is_some(),
+                "empty video setting {key}"
+            );
+        }
+        tuning.validate_catalog_values()?;
+        encoder_policy::check_amf_rate_limits(&tuning, &|key| tuning.values.contains_key(key))?;
+        Ok(tuning)
     }
 
     /// Expand validated video settings into default-backed `Negotiated` and
     /// allowlist-only `Config` values for the isolated worker.
     pub fn expand(&self) -> Result<(Negotiated, Config)> {
-        self.validate()?;
+        let mut config = self.validated_tuning()?;
         let negotiated = self.to_negotiated();
-        let mut config = Config::default();
         if let Some(encoder) = self.encoder.as_config() {
             config.values.insert("encoder".into(), encoder.into());
         }
@@ -607,6 +674,98 @@ mod tests {
         Negotiated {
             whole_frames: true,
             ..Negotiated::default()
+        }
+    }
+
+    #[test]
+    fn worker_preserves_explicit_tuning_and_keeps_host_driver_settings_private() {
+        let stream = base_negotiated();
+        let mut config = Config::parse("stream_preset=lowest_latency\nnvenc_latency_over_power=false\nnvidia_virtual_display_vsync=true").unwrap();
+        let empty = AppVideo::project(&stream, &config).unwrap();
+        let original = serde_json::to_string(&empty).unwrap();
+        assert!(!original.contains("encoder_tuning"));
+        assert!(serde_json::from_str::<AppVideo>(&original).unwrap() == empty);
+
+        let settings = [
+            ("amd_usage", "lowlatency_high_quality"),
+            ("amd_rc", "qvbr"),
+            ("amd_peak_bitrate_ratio", "1.25"),
+            ("amd_vbv_buffer_frames", "0.5"),
+            ("amd_max_frame_size", "3"),
+            ("amd_qvbr_quality_level", "32"),
+            ("amd_preanalysis", "true"),
+            ("amd_vbaq", "enabled"),
+            ("amd_enforce_hrd", "true"),
+            ("amd_coder", "cavlc"),
+            ("amd_ltr_frames", "0"),
+            ("amd_high_motion_quality_boost", "disabled"),
+            ("amd_smart_access_video", "enabled"),
+            ("amd_split_frame", "disabled"),
+            ("amd_av1_latency_mode", "lowest"),
+            ("amd_av1_screen_content", "enabled"),
+            ("amd_av1_tiles", "4"),
+            ("nvenc_rate_control", "vbr"),
+            ("nvenc_target_quality", "41"),
+            ("nvenc_peak_bitrate_ratio", "1.25"),
+            ("nvenc_twopass", "full_res"),
+            ("nvenc_spatial_aq", "true"),
+            ("nvenc_temporal_aq", "true"),
+            ("nvenc_split_encode", "four_strips"),
+            ("nvenc_vbv_increase", "350"),
+            ("nvenc_weighted_prediction", "true"),
+            ("nvenc_h264_cavlc", "true"),
+            ("nvenc_insert_filler_data", "false"),
+            ("nvenc_min_qp_h264", "10"),
+            ("nvenc_min_qp_hevc", "15"),
+            ("nvenc_min_qp_av1", "62"),
+        ];
+        for (key, value) in settings {
+            config.values.insert(key.to_owned(), value.to_owned());
+        }
+        let video = AppVideo::project(&stream, &config).unwrap();
+        let bytes = serde_json::to_vec(&video).unwrap();
+        assert!(bytes.len() < MAX_SERIALIZED_BYTES);
+        let decoded: AppVideo = serde_json::from_slice(&bytes).unwrap();
+        let (stream, mut worker) = decoded.expand().unwrap();
+        stream_preset::fill(&mut worker);
+        for (key, value) in settings {
+            assert_eq!(worker.get(key, ""), value, "{key}");
+        }
+        assert!(!worker.values.contains_key("nvenc_latency_over_power"));
+        assert!(!worker.values.contains_key("nvidia_virtual_display_vsync"));
+        assert!(!encoder_policy::amf_offers_invalidation(&worker));
+        assert_eq!(encoder_policy::amf_ltr_frames(&worker, &stream), 0);
+        let tuning = nvenc::Tuning::new(&worker, &stream).unwrap();
+        assert_eq!(tuning.vbv_increase, 350);
+        assert!(tuning.spatial_aq);
+        assert_eq!(tuning.split, 4);
+    }
+
+    #[test]
+    fn worker_rejects_unlisted_or_malformed_encoder_tuning_before_expansion() {
+        let stream = base_negotiated();
+        let mut video =
+            serde_json::to_value(AppVideo::project(&stream, &Config::default()).unwrap()).unwrap();
+        for (key, value) in [
+            ("prep_cmd", "something"),
+            ("nvenc_latency_over_power", "false"),
+            ("nvidia_virtual_display_vsync", "true"),
+            ("amd_ltr_frames", "5"),
+            ("amd_max_frame_size", "0.5"),
+            ("amd_preanalysis", "true\n"),
+            ("amd_av1_tiles", "3"),
+            ("nvenc_twopass", "unknown"),
+            ("nvenc_spatial_aq", ""),
+        ] {
+            video["encoder_tuning"] = serde_json::json!({ (key): value });
+            let decoded: AppVideo = serde_json::from_value(video.clone()).unwrap();
+            assert!(decoded.validate().is_err(), "{key}");
+            assert!(decoded.expand().is_err(), "{key}");
+            if ENCODER_TUNING.contains(&key) && !value.is_empty() {
+                let mut config = Config::default();
+                config.values.insert(key.into(), value.into());
+                assert!(AppVideo::project(&stream, &config).is_err(), "{key}");
+            }
         }
     }
 

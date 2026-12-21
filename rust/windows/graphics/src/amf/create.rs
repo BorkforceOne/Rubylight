@@ -41,12 +41,13 @@ pub(super) struct PreanalysisGuard {
     was_on: bool,
 }
 impl PreanalysisGuard {
-    pub(super) fn disable(
+    pub(super) fn disable_if_unrequested(
+        requested: bool,
         name: &str,
         actual: Option<i64>,
         mut write: impl FnMut(&str, AMFVariantStruct) -> Result<()>,
     ) -> Self {
-        let was_on = actual.is_some_and(|value| value != 0);
+        let was_on = !requested && actual.is_some_and(|value| value != 0);
         if was_on {
             for (property, value) in [
                 ("PALookAheadBufferDepth", int(0)),
@@ -657,10 +658,14 @@ impl Encoder {
             let range = OutputRange::configure(config.codec, config.full_range(), |name, full| {
                 e.property_raw(name, gpu::boolean(full))
             });
-            let requested_ltr = butterpollo_media_policy::encoder_policy::amf_ltr_requested(config);
+            let requested_ltr =
+                butterpollo_media_policy::encoder_policy::amf_ltr_requested(options, config);
             let av1_forced_ir = intra_refresh::av1_forced(config);
-            let ltr_count =
-                butterpollo_media_policy::encoder_policy::amf_ltr_frames_for(config, av1_forced_ir);
+            let ltr_count = butterpollo_media_policy::encoder_policy::amf_ltr_frames_for(
+                options,
+                config,
+                av1_forced_ir,
+            );
             if ltr_count < requested_ltr {
                 tracing::info!(
                     requested_ltr,
@@ -672,7 +677,7 @@ impl Encoder {
                 );
             }
             e.configure_ltr(ltr_count);
-            e.request_split_frame();
+            e.request_split_frame(options);
             e.apply_probe_properties(options)?;
             let hevc_request = if allow_hevc_intra_refresh {
                 butterpollo_media_policy::encoder_policy::amf_hevc_intra_refresh(config)
@@ -735,11 +740,23 @@ impl Encoder {
                 1 => "HevcEnablePreAnalysis",
                 _ => "Av1EnablePreAnalysis",
             };
-            let guard =
-                PreanalysisGuard::disable(preanalysis, e.read(preanalysis), |property, value| {
-                    e.property_raw(property, value)
-                });
+            let requested = butterpollo_media_policy::encoder_policy::amf_preanalysis(
+                options,
+                config.ten_bit(),
+            );
+            let guard = PreanalysisGuard::disable_if_unrequested(
+                requested,
+                preanalysis,
+                e.read(preanalysis),
+                |property, value| e.property_raw(property, value),
+            );
             let actual = e.read(preanalysis);
+            if requested && actual == Some(0) {
+                tracing::warn!(
+                    setting = preanalysis,
+                    "AMF disabled the requested pre-analysis during Init"
+                );
+            }
             if guard.still_on(actual) {
                 tracing::warn!(
                     setting = preanalysis,

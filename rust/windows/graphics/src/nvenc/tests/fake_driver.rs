@@ -108,6 +108,7 @@ unsafe extern "C" fn caps(
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_REF_PIC_INVALIDATION => i32::from(!d.no_rfi),
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES => i32::from(!d.no_multiple_refs),
             _NV_ENC_CAPS_NV_ENC_CAPS_NUM_ENCODER_ENGINES => d.engines.max(1),
+            _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORTED_RATECONTROL_MODES => d.rate_modes.unwrap_or(0x3f),
             _NV_ENC_CAPS_NV_ENC_CAPS_MB_PER_SEC_MAX => d.macroblocks,
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_SUBFRAME_READBACK => i32::from(!d.no_subframe),
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE => i32::from(!d.no_dynamic_bitrate),
@@ -161,6 +162,8 @@ unsafe extern "C" fn preset(
     p.presetCfg.frameIntervalP = 4;
     p.presetCfg.rcParams.set_enableLookahead(1);
     p.presetCfg.rcParams.lookaheadDepth = 16;
+    p.presetCfg.rcParams.targetQuality = 25;
+    p.presetCfg.rcParams.targetQualityLSB = 128;
     if api >= ApiVersion(13, 0) && state(|d| d.preset_hdr_metadata) {
         // SAFETY: The requested codec selects the corresponding plain-data union member.
         unsafe {

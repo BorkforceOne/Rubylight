@@ -3,15 +3,11 @@
 //! `stream_presets.json`, which the web console reads too, so the console and
 //! the host cannot disagree.
 //!
-//! A preset only fills in the settings it covers (`amd_quality` and
-//! `nvenc_preset`) that nobody set. A value set in `sunshine.conf`, in a
-//! device's overrides or in an app's overrides always wins, so the preset is a
-//! set of defaults, not a lock. A device or an app can name its own preset
-//! (`stream_preset` in its overrides); the most specific name (app, then
-//! device, then host) is the one that fills the covered settings left unset by
-//! all three layers.
+//! A preset fills only settings left unset by the host, device and app.
+//! A device or app can choose its own preset. The most specific name wins
+//! (app, then device, then host), and explicit settings always take priority.
 //!
-//! Encoder policy also reads the selected preset id directly:
+//! The selected preset supplies these defaults and pipeline limits:
 //! - `lowest_latency` caps every frame (recovery keyframes included) to one
 //!   frame's bitrate budget, disables NVENC multipass and spatial AQ, enables
 //!   NVENC split-frame encoding, and caps D3D12/PyroWave pipeline depth to 1.
@@ -21,12 +17,10 @@
 //!   NVENC's VBV budget to five frames while keeping rate control and quality
 //!   presets at defaults.
 //! - `workstation` keeps encoder quality presets at defaults and disables the
-//!   automatic gaming pace-based frame cap for steady desktop text and UI
-//!   pacing.
+//!   automatic gaming pace-based frame cap, keeping a two-frame AMF budget.
 //!
 //! Every covered value in `stream_presets.json` is one an existing setting
-//! already takes, backed by measurements in `rust/PERFORMANCE.md` or
-//! `rust/PERFORMANCE_WORK.md` (named in the table's `evidence` field).
+//! already takes. The evidence field cites AMF measurements or the NVENC guide.
 //! Pre-analysis, quality presets, quality rate-control modes and the
 //! high-motion boost stay out of Reference quality and Workstation because the
 //! measurements show no consistent picture gain for their encode time. Packed

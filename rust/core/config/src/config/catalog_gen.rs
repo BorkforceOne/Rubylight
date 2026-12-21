@@ -111,9 +111,39 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "frame_limiter_fps_limit",
     "virtual_display_refresh",
     "rtss_frame_limit_type",
+    "amd_usage",
+    "amd_rc",
+    "amd_peak_bitrate_ratio",
+    "amd_vbv_buffer_frames",
+    "amd_max_frame_size",
+    "amd_qvbr_quality_level",
+    "amd_enforce_hrd",
     "amd_quality",
+    "amd_preanalysis",
+    "amd_vbaq",
+    "amd_coder",
+    "amd_ltr_frames",
+    "amd_smart_access_video",
+    "amd_split_frame",
+    "amd_high_motion_quality_boost",
+    "amd_av1_screen_content",
+    "amd_av1_latency_mode",
     "amd_realtime_gpu_priority",
     "nvenc_preset",
+    "nvenc_twopass",
+    "nvenc_rate_control",
+    "nvenc_target_quality",
+    "nvenc_peak_bitrate_ratio",
+    "nvenc_spatial_aq",
+    "nvenc_temporal_aq",
+    "nvenc_vbv_increase",
+    "nvenc_split_encode",
+    "nvenc_weighted_prediction",
+    "nvenc_min_qp_h264",
+    "nvenc_min_qp_hevc",
+    "nvenc_min_qp_av1",
+    "nvenc_h264_cavlc",
+    "nvenc_insert_filler_data",
     "nvenc_high_refresh",
     "nvenc_realtime_hags",
     "encoder_focus",
@@ -168,6 +198,7 @@ pub const RESTART_KEYS: &[&str] = &[
     "adapter_name",
     "adapter_pnp_id",
     "output_name",
+    "nvenc_latency_over_power",
     "file_state",
     "credentials_file",
     "file_apps",
@@ -192,6 +223,22 @@ pub const SETTINGS_30: &[(&str, &str)] = &[
 
 /// Validate changed settings before saving (`Config::update_with`).
 pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {
+    let check_choice = |key: &str, choices: &[&str]| -> Result<()> {
+        if changed(key) && !choices.contains(&unquote(next.values[key].trim())) {
+            let choices = choices.join(", ");
+            bail!("{key} must be one of {choices}");
+        }
+        Ok(())
+    };
+    let check_tristate = |key: &str| -> Result<()> {
+        if changed(key) {
+            let value = unquote(next.values[key].trim());
+            if value != "auto" && parse_boolean(value).is_none() {
+                bail!("{key} must be auto, enabled or disabled");
+            }
+        }
+        Ok(())
+    };
     if changed("sleep_after_idle_minutes")
         && !parse_integer(&next.values["sleep_after_idle_minutes"])
             .is_some_and(|n| n == 0 || (5..=1440).contains(&n))
@@ -339,6 +386,133 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && !parse_integer(&next.values["dvr_max_ram_mb"]).is_some_and(|n| (128..=2048).contains(&n))
     {
         bail!("dvr_max_ram_mb must be between 128 and 2048");
+    }
+    check_choice(
+        "amd_usage",
+        &[
+            "ultralowlatency",
+            "lowlatency",
+            "lowlatency_high_quality",
+            "high_quality",
+            "webcam",
+            "transcoding",
+            "auto",
+        ],
+    )?;
+    check_choice(
+        "amd_rc",
+        &[
+            "vbr_latency",
+            "vbr_peak",
+            "cbr",
+            "qvbr",
+            "hqvbr",
+            "hqcbr",
+            "cqp",
+            "auto",
+        ],
+    )?;
+    if changed("amd_qvbr_quality_level")
+        && !parse_integer(&next.values["amd_qvbr_quality_level"])
+            .is_some_and(|n| (0..=51).contains(&n))
+    {
+        bail!("amd_qvbr_quality_level must be between 0 and 51");
+    }
+    if changed("amd_preanalysis") && parse_boolean(&next.values["amd_preanalysis"]).is_none() {
+        bail!("amd_preanalysis must be true or false");
+    }
+    check_tristate("amd_vbaq")?;
+    if changed("amd_enforce_hrd") && parse_boolean(&next.values["amd_enforce_hrd"]).is_none() {
+        bail!("amd_enforce_hrd must be true or false");
+    }
+    check_choice("amd_coder", &["auto", "cabac", "cavlc", "ac", "vlc"])?;
+    if changed("amd_ltr_frames")
+        && !parse_integer(&next.values["amd_ltr_frames"]).is_some_and(|n| (0..=4).contains(&n))
+    {
+        bail!("amd_ltr_frames must be between 0 and 4");
+    }
+    check_tristate("amd_high_motion_quality_boost")?;
+    check_tristate("amd_smart_access_video")?;
+    check_tristate("amd_split_frame")?;
+    check_choice(
+        "amd_av1_latency_mode",
+        &["auto", "none", "power_saving", "realtime", "lowest"],
+    )?;
+    check_tristate("amd_av1_screen_content")?;
+    check_choice("amd_av1_tiles", &["0", "1", "2", "4"])?;
+    check_choice("nvenc_rate_control", &["cbr", "vbr"])?;
+    if changed("nvenc_target_quality")
+        && !parse_integer(&next.values["nvenc_target_quality"])
+            .is_some_and(|n| (0..=63).contains(&n))
+    {
+        bail!("nvenc_target_quality must be between 0 and 63");
+    }
+    check_choice("nvenc_peak_bitrate_ratio", &["1", "1.25", "1.5", "2", "3"])?;
+    check_choice("nvenc_twopass", &["disabled", "quarter_res", "full_res"])?;
+    if changed("nvenc_spatial_aq") && parse_boolean(&next.values["nvenc_spatial_aq"]).is_none() {
+        bail!("nvenc_spatial_aq must be true or false");
+    }
+    if changed("nvenc_temporal_aq") && parse_boolean(&next.values["nvenc_temporal_aq"]).is_none() {
+        bail!("nvenc_temporal_aq must be true or false");
+    }
+    check_choice(
+        "nvenc_split_encode",
+        &[
+            "auto",
+            "driver_decides",
+            "enabled",
+            "disabled",
+            "two_strips",
+            "three_strips",
+            "four_strips",
+            "true",
+            "forced",
+            "false",
+        ],
+    )?;
+    if changed("nvenc_latency_over_power")
+        && parse_boolean(&next.values["nvenc_latency_over_power"]).is_none()
+    {
+        bail!("nvenc_latency_over_power must be true or false");
+    }
+    if changed("nvidia_virtual_display_vsync")
+        && parse_boolean(&next.values["nvidia_virtual_display_vsync"]).is_none()
+    {
+        bail!("nvidia_virtual_display_vsync must be true or false");
+    }
+    if changed("nvenc_vbv_increase")
+        && !parse_integer(&next.values["nvenc_vbv_increase"])
+            .is_some_and(|n| (0..=400).contains(&n))
+    {
+        bail!("nvenc_vbv_increase must be between 0 and 400");
+    }
+    if changed("nvenc_weighted_prediction")
+        && parse_boolean(&next.values["nvenc_weighted_prediction"]).is_none()
+    {
+        bail!("nvenc_weighted_prediction must be true or false");
+    }
+    if changed("nvenc_h264_cavlc") && parse_boolean(&next.values["nvenc_h264_cavlc"]).is_none() {
+        bail!("nvenc_h264_cavlc must be true or false");
+    }
+    if changed("nvenc_insert_filler_data")
+        && parse_boolean(&next.values["nvenc_insert_filler_data"]).is_none()
+    {
+        bail!("nvenc_insert_filler_data must be true or false");
+    }
+    if changed("nvenc_min_qp_h264")
+        && !parse_integer(&next.values["nvenc_min_qp_h264"]).is_some_and(|n| (0..=51).contains(&n))
+    {
+        bail!("nvenc_min_qp_h264 must be between 0 and 51");
+    }
+    if changed("nvenc_min_qp_hevc")
+        && !parse_integer(&next.values["nvenc_min_qp_hevc"]).is_some_and(|n| (0..=51).contains(&n))
+    {
+        bail!("nvenc_min_qp_hevc must be between 0 and 51");
+    }
+    if changed("nvenc_min_qp_av1")
+        && !parse_integer(&next.values["nvenc_min_qp_av1"]).is_some_and(|n| (0..=255).contains(&n))
+    {
+        bail!("nvenc_min_qp_av1 must be between 0 and 255");
     }
     if changed("hdr_peak_brightness")
         && !parse_integer(&next.values["hdr_peak_brightness"])

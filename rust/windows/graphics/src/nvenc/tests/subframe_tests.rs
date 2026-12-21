@@ -505,13 +505,21 @@ fn without_subframe_readback_slice_delivery_stays_off_and_events_stay() -> Resul
     assert!(encoder.subframe);
     assert_eq!(initialized().0.splitEncodeMode(), SPLIT_DISABLED);
     drop(encoder);
-    // API 12.1 has no `splitEncodeMode` written by the session, so the
-    // driver's default applies: slices stay off on multi-engine GPUs.
     reset();
     state(|d| d.engines = 2);
-    let encoder = session_with(&hevc, ApiVersion(12, 1), "")?;
-    assert!(!encoder.subframe, "API 12.1 multi-engine");
+    let encoder = session_with(&hevc, ApiVersion(13, 0), "nvenc_split_encode = disabled\n")?;
+    assert!(encoder.subframe);
     drop(encoder);
+    // API 12.1 has no `splitEncodeMode` written by the session, so the
+    // driver's default applies: slices stay off for `auto` as before, and
+    // only disabled split encoding sends them.
+    for (setting, subframe) in [("", false), ("nvenc_split_encode = disabled\n", true)] {
+        reset();
+        state(|d| d.engines = 2);
+        let encoder = session_with(&hevc, ApiVersion(12, 1), setting)?;
+        assert_eq!(encoder.subframe, subframe, "API 12.1 {setting:?}");
+        drop(encoder);
+    }
     reset();
     state(|d| d.engines = 2);
     let uhd_h264 = Negotiated {

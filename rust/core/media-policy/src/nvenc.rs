@@ -1,9 +1,7 @@
 //! Reviewed NVENC driver versions and bounded reference recovery.
-//! The retired VBR policy followed Foundation Sunshine
-//! (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/nvenc_base.cpp).
 use crate::rtsp::Negotiated;
 use anyhow::Result;
-use butterpollo_config::config::Config;
+use butterpollo_config::config::{Config, unquote};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -240,6 +238,41 @@ pub fn focus_deltas(
     Ok(())
 }
 
+/// How NVENC spends bits: a constant bitrate, or a variable one up to
+/// `peak_percent` of the stream's rate (150 unless `nvenc_peak_bitrate_ratio`
+/// says otherwise) that aims at `target_quality` (0: the driver picks). The VBR
+/// choice and its 1.5 times default follow Foundation Sunshine
+/// (AlkaidLab/foundation-sunshine, GPL-3.0, src/nvenc/nvenc_base.cpp).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RateControl {
+    Cbr,
+    Vbr {
+        target_quality: u8,
+        peak_percent: u16,
+    },
+}
+/// The VBR peak over the stream's bitrate when `nvenc_peak_bitrate_ratio` is unset.
+pub const VBR_PEAK_PERCENT: u16 = 150;
+/// The peaks `nvenc_peak_bitrate_ratio` offers, as multiples of the stream's bitrate.
+pub const VBR_PEAKS: [(&str, u16); 5] = [
+    ("1", 100),
+    ("1.25", 125),
+    ("1.5", 150),
+    ("2", 200),
+    ("3", 300),
+];
+impl RateControl {
+    /// The peak a VBR stream may reach over its average, in bits per second.
+    pub fn max_bitrate(self, average: u32) -> u32 {
+        match self {
+            Self::Cbr => average,
+            Self::Vbr { peak_percent, .. } => {
+                (u64::from(average) * u64::from(peak_percent) / 100).min(u64::from(u32::MAX)) as u32
+            }
+        }
+    }
+}
+
 /// Whether NVENC AV1 can accept 8-bit `NV12` input and perform hardware 8->10-bit
 /// upconversion internally (`nvEncodeAPI.h:2116-2119`: "HW will do the bitdepth
 /// conversion internally from inputBitDepth -> outputBitDepth if bit depths differ.
@@ -355,6 +388,7 @@ pub struct Tuning {
     /// `nvenc_split_encode = driver_decides`: pure implicit split, without the
     /// budget forcing `auto` applies.
     pub split_driver_decides: bool,
+    pub rate_control: RateControl,
     /// Lower `preset` when its estimated encode time misses the frame budget
     /// ([`frame_budget`]).
     pub frame_budget_guard: bool,
@@ -374,31 +408,106 @@ impl Tuning {
     pub fn new(config: &Config, stream: &Negotiated) -> Result<Self> {
         let preset = crate::stream_preset::selected(config);
         let lowest_latency = preset.id == "lowest_latency";
+        // Probes can pass raw host settings. Streams have already filled the
+        // preset after applying overrides, so reuse their config unchanged.
+        let mut config = std::borrow::Cow::Borrowed(config);
+        if preset
+            .settings
+            .keys()
+            .any(|key| config.get(key, "").is_empty())
+        {
+            crate::stream_preset::fill(config.to_mut());
+        }
         // Foundation Sunshine's resolve_two_pass (src/nvenc/frame_budget.cpp).
         // Use the negotiated rate so 120000/1001 Hz also qualifies.
         let high_refresh = matches!(stream.codec, 1 | 2)
             && stream.fps_millihz() >= 119_880
             && config.boolean("nvenc_high_refresh", false);
-        let vbv_increase = if preset.id == "reference" { 400 } else { 0 };
-        let split = if lowest_latency { 1 } else { 0 };
+        // An explicit pass count wins over the high-refresh default.
+        let (default_pass, default_mode) = if high_refresh || lowest_latency {
+            ("disabled", MULTI_PASS_DISABLED)
+        } else {
+            ("quarter_res", MULTI_PASS_QUARTER_RES)
+        };
+        let multipass = match unquote(config.get("nvenc_twopass", default_pass)) {
+            "disabled" => MULTI_PASS_DISABLED,
+            "quarter_res" => MULTI_PASS_QUARTER_RES,
+            "full_res" => MULTI_PASS_FULL_RES,
+            other => {
+                butterpollo_config::config::fallback("nvenc_twopass", other, default_pass);
+                default_mode
+            }
+        };
+        let (split, split_driver_decides) = match unquote(config.get("nvenc_split_encode", "auto"))
+        {
+            "disabled" | "false" => (SPLIT_DISABLED, false),
+            "auto" => (0, false),
+            // Vibepollo's name for implicit split: the driver decides alone,
+            // without the budget-forced split `auto` may apply.
+            "driver_decides" => (0, true),
+            "forced" | "enabled" | "true" => (1, false),
+            // Foundation Sunshine's fixed strip counts; the driver encodes
+            // fewer strips on a GPU with fewer NVENC engines.
+            "two_strips" => (2, false),
+            "three_strips" => (3, false),
+            "four_strips" => (4, false),
+            other => {
+                butterpollo_config::config::fallback("nvenc_split_encode", other, "auto");
+                (0, false)
+            }
+        };
+        let rate_control = match unquote(config.get("nvenc_rate_control", "cbr")) {
+            "cbr" => RateControl::Cbr,
+            "vbr" => RateControl::Vbr {
+                target_quality: config
+                    .integer("nvenc_target_quality", 0)
+                    .clamp(0, if stream.codec == 2 { 63 } else { 51 })
+                    as u8,
+                peak_percent: {
+                    let value = unquote(config.get("nvenc_peak_bitrate_ratio", "1.5").trim());
+                    match VBR_PEAKS.iter().find(|(name, _)| *name == value) {
+                        Some((_, percent)) => *percent,
+                        None => {
+                            butterpollo_config::config::fallback(
+                                "nvenc_peak_bitrate_ratio",
+                                value,
+                                "1.5",
+                            );
+                            VBR_PEAK_PERCENT
+                        }
+                    }
+                },
+            },
+            other => {
+                butterpollo_config::config::fallback("nvenc_rate_control", other, "cbr");
+                RateControl::Cbr
+            }
+        };
+        // Each codec's own value; 0 (the default) leaves the encoder's minimum alone.
+        let min_qp = {
+            let key = match stream.codec {
+                0 => "nvenc_min_qp_h264",
+                1 => "nvenc_min_qp_hevc",
+                _ => "nvenc_min_qp_av1",
+            };
+            let qp = config
+                .integer(key, 0)
+                .clamp(0, if stream.codec == 2 { 255 } else { 51 }) as u32;
+            (qp > 0).then_some(qp)
+        };
         Ok(Self {
             preset: config.integer("nvenc_preset", 1).clamp(1, 7) as usize,
-            // High refresh mode removes only the extra pass. Lowest latency
-            // also disables spatial AQ to avoid SM contention with games.
-            multipass: if lowest_latency || high_refresh {
-                MULTI_PASS_DISABLED
-            } else {
-                MULTI_PASS_QUARTER_RES
-            },
-            vbv_increase,
-            weighted_prediction: false,
-            spatial_aq: !lowest_latency,
-            temporal_aq: false,
-            min_qp: None,
-            cavlc: false,
-            filler: false,
+            multipass,
+            vbv_increase: config.integer("nvenc_vbv_increase", 0).clamp(0, 400) as u32,
+            weighted_prediction: config.boolean("nvenc_weighted_prediction", false),
+            spatial_aq: config.boolean("nvenc_spatial_aq", true),
+            temporal_aq: config.boolean("nvenc_temporal_aq", false),
+            min_qp,
+            cavlc: config.boolean("nvenc_h264_cavlc", false),
+            filler: config.boolean("nvenc_insert_filler_data", false),
             split,
-            split_driver_decides: false,
+            split_driver_decides,
+            rate_control,
             frame_budget_guard: true,
             slice_blocks: crate::encoder_policy::slice_delivery(stream),
             qp_map: false,
