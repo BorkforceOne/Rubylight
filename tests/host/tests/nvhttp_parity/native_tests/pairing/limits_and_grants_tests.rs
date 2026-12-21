@@ -8,8 +8,13 @@ async fn after_a_wrong_pin_the_address_waits_and_another_one_does_not() {
     run(&f, &approver, "TV", "1111", "2222")
         .await
         .assert_error(422, "wrong_pin");
-    // The look-alike asks again at once: the same PIN must not reach it.
-    let (_, id) = asking(&f, "TV").await;
+    // The look-alike asks again at once with a distinct certificate: the same PIN must not reach it.
+    let lookalike_identity = test_extra_identity();
+    assert_ne!(
+        lookalike_identity.certificate,
+        test_client_identity().certificate
+    );
+    let (_, id) = asking_with(&f, "TV", lookalike_identity).await;
     assert_eq!(listed(&f, &approver).await, ["TV"]);
     approve(&f, &approver, &id, "2222")
         .await
@@ -17,7 +22,7 @@ async fn after_a_wrong_pin_the_address_waits_and_another_one_does_not() {
     assert!(f.host.pins.lock().unwrap().contains_key(&id));
     assert!(f.host.approvals.lock().unwrap().is_idle());
     // Another address is not held up by it.
-    let client = test_extra_identity();
+    let client = unused_test_identity(&f.host);
     let request = device_request(&client, "Console", None);
     let host = f.host.clone();
     let elsewhere: std::net::IpAddr = "192.168.4.9".parse().unwrap();

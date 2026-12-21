@@ -372,10 +372,9 @@ class Filters(unittest.TestCase):
             os.utime(dll, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
 
             def run_key(system_root):
-                env = dict(os.environ)
-                if system_root is None:
-                    env.pop('SystemRoot', None)
-                else:
+                # Strip case-insensitive SystemRoot/SYSTEMROOT before applying override on Windows.
+                env = {k: v for k, v in os.environ.items() if k.lower() != 'systemroot'}
+                if system_root is not None:
                     env['SystemRoot'] = str(system_root)
                 out = subprocess.run([sys.executable, '-c', expr], cwd=tmp, env=env,
                                      capture_output=True, text=True, check=True)

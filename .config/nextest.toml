@@ -33,7 +33,6 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 default-filter = '''
 not (
     test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do)
-    | test(=stream::pyrowave::race_tests::a_band_decodes_exactly_from_the_blocks_a_row_order_sends_before_its_cut)
     | test(=stream::playout::tests::steady_state_fast_devices_and_jitter_bursts_are_never_trimmed)
     | test(=stream::playout::tests::a_slow_device_clock_is_trimmed_a_packet_at_a_time_before_the_queue_limit)
     | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)
@@ -56,7 +55,6 @@ not (
 slow-timeout = { period = "30s", terminate-after = 8 }
 default-filter = '''
     test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do)
-    | test(=stream::pyrowave::race_tests::a_band_decodes_exactly_from_the_blocks_a_row_order_sends_before_its_cut)
     | test(=stream::playout::tests::steady_state_fast_devices_and_jitter_bursts_are_never_trimmed)
     | test(=stream::playout::tests::a_slow_device_clock_is_trimmed_a_packet_at_a_time_before_the_queue_limit)
     | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)
@@ -121,11 +119,11 @@ filter = '''
     | test(=tunnel::tests::a_device_reaches_the_hosts_tcp_and_media_ports_through_the_tunnel)
     | test(=tunnel::tests::burst_of_mixed_size_media_datagrams_through_tunnel_all_arrive_intact)
     | test(=tunnel::tests::closing_a_device_tunnel_releases_media_ports_promptly_and_reconnect_retries)
-    | test(=native_tests::workstation_live::native_viewer::paired_native_viewer_receives_synthetic_frames_and_survives_controller_loss)
-    | test(=native_tests::workstation_live::switch_presentation_enforces_capability_viewer_consent_and_atomic_disconnect)
-    | test(=native_tests::workstation_live::browser_viewer_incomplete_join_times_out_without_affecting_owner_or_attached_join)
-    | test(=native_tests::workstation_live::browser_controller_requires_approval_fences_holder_and_hands_off_truthfully)
-    | test(=native_tests::workstation_live::browser_controller_readmits_after_paired_disconnect_and_releases_on_handoff)
+    | test(=native_tests::workstation::live::native_viewer::paired_native_viewer_receives_synthetic_frames_and_survives_controller_loss)
+    | test(=native_tests::workstation::live::switch_presentation_enforces_capability_viewer_consent_and_atomic_disconnect)
+    | test(=native_tests::workstation::live::browser_viewer_incomplete_join_times_out_without_affecting_owner_or_attached_join)
+    | test(=native_tests::workstation::live::browser_controller_requires_approval_fences_holder_and_hands_off_truthfully)
+    | test(=native_tests::workstation::live::browser_controller_readmits_after_paired_disconnect_and_releases_on_handoff)
     | test(=webrtc_tests::only_a_console_sign_in_opens_the_stream_socket)
     | test(=webrtc_tests::a_console_stream_socket_outlives_a_token_refresh_but_not_a_sign_out)
     | test(=webrtc_tests::a_console_stream_socket_ends_when_the_webrtc_server_is_turned_off)
