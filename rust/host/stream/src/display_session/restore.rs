@@ -174,7 +174,17 @@ impl Prepared {
                 display::virtual_scale,
             )?;
             if self._arrangement.is_some() {
+                // Recovery can switch physical monitors back off before keep_layout
+                // sees them (#334). Only a new live recovery counts, never resume
+                // or a retry of the same layout.
+                let now = std::time::Instant::now();
+                let returns = if keep_layout && recreated {
+                    self.recovery_returns(now)
+                } else {
+                    Vec::new()
+                };
                 self.lay_out_again()?;
+                self.machine.layout_watch.reapplied(&returns, now);
             }
             if self.machine.recovery.take_mode() {
                 if let Some(display) = &self.display {
@@ -242,6 +252,48 @@ impl Prepared {
                 }
             }
         });
+    }
+
+    fn recovery_returns(&mut self, now: std::time::Instant) -> Vec<String> {
+        let Some(arrangement) = self._arrangement.as_ref().filter(|a| a.exclusive()) else {
+            return Vec::new();
+        };
+        if self
+            .machine
+            .departure_unsettled(display_arrangement::departures())
+            || butterpollo_win_io::input::secure_desktop_shown()
+            || self
+                .machine
+                .console_session
+                .is_some_and(|session| session != butterpollo_win_io::process::console_session())
+        {
+            return Vec::new();
+        }
+        // A transient CCD read failure must not block restoring the stream.
+        let Ok((switched_on, _)) = arrangement.switched_back_on() else {
+            return Vec::new();
+        };
+        match self
+            .machine
+            .layout_watch
+            .observe_recovery(&switched_on, now)
+        {
+            LayoutAction::Wait => Vec::new(),
+            LayoutAction::Reapply { displays, kept_now } => {
+                self.report_kept(&kept_now);
+                displays
+            }
+        }
+    }
+
+    fn report_kept(&self, kept_now: &[String]) {
+        if !kept_now.is_empty() {
+            tracing::warn!(
+                displays = ?kept_now,
+                "a display the stream layout switched off keeps coming back on; leaving it on for the rest of the stream"
+            );
+            self.mode_report.keep_on();
+        }
     }
 
     pub(super) fn lay_out_again(&mut self) -> Result<()> {
@@ -343,13 +395,7 @@ impl Prepared {
             LayoutAction::Wait => return Ok(()),
             LayoutAction::Reapply { displays, kept_now } => (displays, kept_now),
         };
-        if !kept_now.is_empty() {
-            tracing::warn!(
-                displays = ?kept_now,
-                "a display the stream layout switched off keeps coming back on; leaving it on for the rest of the stream"
-            );
-            self.mode_report.keep_on();
-        }
+        self.report_kept(&kept_now);
         if displays.is_empty() {
             return Ok(());
         }

@@ -480,6 +480,62 @@ fn a_monitor_that_keeps_coming_back_is_left_on() {
 }
 
 #[test]
+fn repeated_virtual_display_recoveries_share_the_monitor_return_limit() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let at = |s: u64| start + Duration::from_secs(s);
+    let monitor = vec!["monitor".to_string()];
+    let mut watch = LayoutWatch::default();
+    let retry = LayoutAction::Reapply {
+        displays: monitor.clone(),
+        kept_now: vec![],
+    };
+    // The target drops before the periodic watch can see a settled return.
+    // An unsuccessful layout must not consume one of the attempts.
+    assert_eq!(watch.observe_recovery(&monitor, at(0)), retry);
+    assert_eq!(watch.observe_recovery(&monitor, at(2)), retry);
+    watch.reapplied(&monitor, at(2));
+    assert_eq!(watch.observe(&monitor, at(3)), LayoutAction::Wait);
+    assert_eq!(watch.observe(&monitor, at(4)), retry);
+    watch.reapplied(&monitor, at(4));
+
+    // Recovery must retain the first monitor before composing the new layout,
+    // but a different monitor can still be switched off.
+    let both = vec!["monitor".to_string(), "tv".to_string()];
+    assert_eq!(
+        watch.observe_recovery(&both, at(6)),
+        LayoutAction::Reapply {
+            displays: vec!["tv".to_string()],
+            kept_now: monitor.clone(),
+        }
+    );
+    assert_eq!(watch.kept(), monitor);
+    assert_eq!(watch.observe_recovery(&monitor, at(8)), LayoutAction::Wait);
+    assert_eq!(watch.observe(&monitor, at(9)), LayoutAction::Wait);
+}
+
+#[test]
+fn recovery_respects_session_changes_and_expires_old_monitor_returns() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let monitor = vec!["monitor".to_string()];
+    let mut watch = LayoutWatch::default();
+    watch.excuse(start);
+    for secs in [1, 3, 5, 40, 42, 350] {
+        let now = start + Duration::from_secs(secs);
+        assert_eq!(
+            watch.observe_recovery(&monitor, now),
+            LayoutAction::Reapply {
+                displays: monitor.clone(),
+                kept_now: vec![],
+            }
+        );
+        watch.reapplied(&monitor, now);
+    }
+    assert!(watch.kept().is_empty());
+}
+
+#[test]
 fn a_monitor_kept_on_does_not_stop_switching_another_off() {
     use std::time::{Duration, Instant};
     let start = Instant::now();
