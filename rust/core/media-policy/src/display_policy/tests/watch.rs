@@ -492,8 +492,8 @@ fn repeated_virtual_display_recoveries_share_the_monitor_return_limit() {
     };
     // The target drops before the periodic watch can see a settled return.
     // An unsuccessful layout must not consume one of the attempts.
-    assert_eq!(watch.observe_recovery(&monitor, at(0)), retry);
-    assert_eq!(watch.observe_recovery(&monitor, at(2)), retry);
+    assert_eq!(watch.observe_recovery(&monitor, at(0), false), retry);
+    assert_eq!(watch.observe_recovery(&monitor, at(2), false), retry);
     watch.reapplied(&monitor, at(2));
     assert_eq!(watch.observe(&monitor, at(3)), LayoutAction::Wait);
     assert_eq!(watch.observe(&monitor, at(4)), retry);
@@ -503,15 +503,38 @@ fn repeated_virtual_display_recoveries_share_the_monitor_return_limit() {
     // but a different monitor can still be switched off.
     let both = vec!["monitor".to_string(), "tv".to_string()];
     assert_eq!(
-        watch.observe_recovery(&both, at(6)),
+        watch.observe_recovery(&both, at(6), false),
         LayoutAction::Reapply {
             displays: vec!["tv".to_string()],
             kept_now: monitor.clone(),
         }
     );
     assert_eq!(watch.kept(), monitor);
-    assert_eq!(watch.observe_recovery(&monitor, at(8)), LayoutAction::Wait);
+    assert_eq!(
+        watch.observe_recovery(&monitor, at(8), false),
+        LayoutAction::Wait
+    );
     assert_eq!(watch.observe(&monitor, at(9)), LayoutAction::Wait);
+}
+
+#[test]
+fn recovery_counts_each_refused_device_attempt_once() {
+    let start = std::time::Instant::now();
+    let monitor = vec!["monitor".to_string()];
+    let mut watch = LayoutWatch::default();
+    for i in 0..2 {
+        let now = start + std::time::Duration::from_secs(i);
+        assert_eq!(
+            watch.observe_recovery(&monitor, now, true),
+            LayoutAction::Reapply {
+                displays: monitor.clone(),
+                kept_now: vec![]
+            }
+        );
+        watch.failed(now);
+    }
+    watch.observe_recovery(&monitor, start + LayoutWatch::RETRY, true);
+    assert_eq!(watch.kept(), monitor);
 }
 
 #[test]
@@ -524,7 +547,7 @@ fn recovery_respects_session_changes_and_expires_old_monitor_returns() {
     for secs in [1, 3, 5, 40, 42, 350] {
         let now = start + Duration::from_secs(secs);
         assert_eq!(
-            watch.observe_recovery(&monitor, now),
+            watch.observe_recovery(&monitor, now, false),
             LayoutAction::Reapply {
                 displays: monitor.clone(),
                 kept_now: vec![],

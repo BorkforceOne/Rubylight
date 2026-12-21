@@ -157,6 +157,7 @@ impl Prepared {
             self.output = display.output.clone();
             self.revision = self.revision.wrapping_add(1);
             self.machine.begin_recovery(std::time::Instant::now());
+            self.machine.recovery.live_layout = keep_layout;
         }
         if let Some(retained) = &self._retained {
             let (output, generation) = retained.capture_target();
@@ -167,6 +168,11 @@ impl Prepared {
             }
         }
         if self.machine.recovery.due(std::time::Instant::now()) {
+            // Record lock and session changes even if scaling fails before
+            // the normal layout watch can see them.
+            let watch = keep_layout
+                && self._arrangement.as_ref().is_some_and(|a| a.exclusive())
+                && self.watch_recovery_desktop();
             scale_display(
                 &self.output,
                 self.recovery_scale,
@@ -175,10 +181,10 @@ impl Prepared {
             )?;
             if self._arrangement.is_some() {
                 // Recovery can switch physical monitors back off before keep_layout
-                // sees them (#334). Only a new live recovery counts, never resume
-                // or a retry of the same layout.
+                // sees them (#334). A failed layout will be retried, but an
+                // HDR-only retry or a resume must never count another return.
                 let now = std::time::Instant::now();
-                let returns = if keep_layout && recreated {
+                let returns = if watch && self.machine.recovery.live_layout {
                     self.recovery_returns(now)
                 } else {
                     Vec::new()
@@ -254,34 +260,47 @@ impl Prepared {
         });
     }
 
+    fn watch_recovery_desktop(&mut self) -> bool {
+        let secure = butterpollo_win_io::input::secure_desktop_shown();
+        let session = butterpollo_win_io::process::console_session();
+        let change = self.machine.observe_desktop_change(
+            secure,
+            session,
+            false,
+            false,
+            std::time::Instant::now(),
+        );
+        !secure && change.is_none()
+    }
+
     fn recovery_returns(&mut self, now: std::time::Instant) -> Vec<String> {
-        let Some(arrangement) = self._arrangement.as_ref().filter(|a| a.exclusive()) else {
+        let Some(arrangement) = &self._arrangement else {
             return Vec::new();
         };
         if self
             .machine
             .departure_unsettled(display_arrangement::departures())
-            || butterpollo_win_io::input::secure_desktop_shown()
-            || self
-                .machine
-                .console_session
-                .is_some_and(|session| session != butterpollo_win_io::process::console_session())
         {
             return Vec::new();
         }
         // A transient CCD read failure must not block restoring the stream.
-        let Ok((switched_on, _)) = arrangement.switched_back_on() else {
+        let Ok((switched_on, save_device_failed)) = arrangement.switched_back_on() else {
             return Vec::new();
         };
         match self
             .machine
             .layout_watch
-            .observe_recovery(&switched_on, now)
+            .observe_recovery(&switched_on, now, save_device_failed)
         {
             LayoutAction::Wait => Vec::new(),
             LayoutAction::Reapply { displays, kept_now } => {
                 self.report_kept(&kept_now);
-                displays
+                // #263 counts the attempt up front, even on failure.
+                if save_device_failed {
+                    Vec::new()
+                } else {
+                    displays
+                }
             }
         }
     }

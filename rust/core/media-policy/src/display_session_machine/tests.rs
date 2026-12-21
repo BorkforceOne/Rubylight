@@ -356,6 +356,38 @@ fn recovery_retries_layout_every_second_but_sets_mode_once() {
 }
 
 #[test]
+fn recovery_tracks_the_first_live_layout_through_retries_and_unlock() {
+    let start = Instant::now();
+    let mut machine = DisplaySessionMachine::launch(start, 0, 0, false, false);
+    let monitor = vec!["monitor".to_string()];
+    machine.begin_recovery(start);
+    machine.recovery.live_layout = true;
+    assert!(machine.recovery.due(start));
+    machine.observe_desktop_change(true, 1, false, false, start);
+    // Scale/layout has been refused for longer than the ordinary grace period.
+    let unlock = start + LayoutWatch::EXCUSE * 2;
+    assert!(machine.recovery.due(unlock));
+    assert!(machine.recovery.live_layout);
+    assert_eq!(
+        machine.observe_desktop_change(false, 1, false, false, unlock),
+        Some(PrimaryChange::Secure)
+    );
+    for i in 1..=4 {
+        let now = unlock + Duration::from_secs(i);
+        machine.layout_watch.observe_recovery(&monitor, now, false);
+        machine.layout_watch.reapplied(&monitor, now);
+    }
+    assert!(machine.layout_watch.kept().is_empty());
+    assert!(machine.recovery.take_mode());
+    assert!(machine.recovery.due(unlock + Duration::from_secs(5)));
+    assert!(!machine.recovery.live_layout, "HDR retry");
+    machine.finish_recovery();
+    machine.detach_stream();
+    machine.begin_recovery(unlock + Duration::from_secs(6));
+    assert!(!machine.recovery.live_layout, "resume");
+}
+
+#[test]
 fn recovery_preserves_stream_count_across_multistream_attach_and_detach() {
     let start = Instant::now();
     let mut machine = DisplaySessionMachine::launch(start, 0, 0, false, false);

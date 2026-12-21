@@ -412,6 +412,9 @@ pub fn retained_display_matches(
 #[derive(Clone, Debug)]
 pub struct RecoveryState {
     pub pending: bool,
+    /// Only a live virtual display's first successful layout can hide monitor
+    /// returns. Remember it across scale/layout retries, never across resume.
+    pub live_layout: bool,
     due: Instant,
     mode: bool,
 }
@@ -424,6 +427,7 @@ impl RecoveryState {
     pub fn at(now: Instant) -> Self {
         Self {
             pending: false,
+            live_layout: false,
             due: now,
             mode: false,
         }
@@ -431,6 +435,7 @@ impl RecoveryState {
 
     pub fn start(&mut self, now: Instant) {
         self.pending = true;
+        self.live_layout = false;
         self.due = now;
         self.mode = true;
     }
@@ -445,11 +450,13 @@ impl RecoveryState {
     }
 
     pub fn take_mode(&mut self) -> bool {
+        self.live_layout = false;
         std::mem::take(&mut self.mode)
     }
 
     pub fn finish(&mut self) {
         self.pending = false;
+        self.live_layout = false;
     }
 }
 
@@ -728,10 +735,10 @@ impl DisplaySessionMachine {
             .console_session
             .replace(console_session)
             .is_some_and(|last| last != console_session);
-        if secure || session_changed {
+        let returned_from_secure = std::mem::replace(&mut self.secure_desktop, secure) && !secure;
+        if secure || returned_from_secure || session_changed {
             self.layout_watch.excuse(now);
         }
-        let returned_from_secure = std::mem::replace(&mut self.secure_desktop, secure) && !secure;
         if departed || woke {
             Some(PrimaryChange::Display)
         } else if returned_from_secure {

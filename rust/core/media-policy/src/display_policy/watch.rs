@@ -83,15 +83,17 @@ impl LayoutWatch {
     /// A recovered virtual display needs its layout immediately. Count the
     /// monitors that layout would switch off against the same limit as the
     /// periodic watch, even if they returned too briefly to pass SETTLE.
-    /// Call `reapplied` only after a successful layout.
+    /// As for normal polling, a failed device save counts the attempt here.
+    /// Otherwise call `reapplied` only after a successful layout.
     pub fn observe_recovery(
         &mut self,
         switched_on: &[String],
         now: std::time::Instant,
+        save_device_failed: bool,
     ) -> LayoutAction {
         self.since = None;
         let displays = self.returning(switched_on);
-        self.classify_returns(displays, now, false)
+        self.classify_returns(displays, now, save_device_failed)
     }
     /// Once the display device fails a save, count attempts even if a reapply
     /// fails too (#263). Otherwise every refusal excuses the next attempt and
