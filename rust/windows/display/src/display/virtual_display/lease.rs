@@ -45,6 +45,7 @@ impl<D: SharedDisplay> LeaseRegistry<D> {
             displays.get(id).and_then(std::sync::Weak::upgrade)
         };
         if let Some(display) = existing {
+            resize::until_settled(&display);
             if joins {
                 return Ok((display, None, true));
             }
@@ -63,8 +64,33 @@ impl<D: SharedDisplay> LeaseRegistry<D> {
             let displays = crate::lock_unpoisoned(&self.displays);
             displays.get(id)?.upgrade()?
         };
+        resize::until_settled(&display);
         let (_, current) = crate::lock_unpoisoned(&display).modes();
         Some(current)
+    }
+    /// Keeps `display` for a change of its size, when it has one stream and none is joining.
+    /// `claim` puts the reservation on the display, or refuses.
+    fn reserve<T>(
+        &self,
+        display: &std::sync::Arc<std::sync::Mutex<D>>,
+        claim: impl FnOnce(&mut D) -> Option<T>,
+    ) -> Option<T> {
+        let id = crate::lock_unpoisoned(&self.displays)
+            .iter()
+            .find(|(_, lease)| lease.as_ptr() == std::sync::Arc::as_ptr(display))?
+            .0
+            .clone();
+        let slot = self.creating_slot(&id);
+        // A stream that joins right now comes first.
+        let _creating = match slot.try_lock() {
+            Ok(creating) => creating,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        if std::sync::Arc::strong_count(display) > 1 {
+            return None;
+        }
+        claim(&mut *crate::lock_unpoisoned(display))
     }
 }
 static REGISTRY: LeaseRegistry<VirtualDisplay> = LeaseRegistry::new();
@@ -85,6 +111,18 @@ pub(in crate::display) fn display_lease(
         REGISTRY.lease_or_join(id, options.joins, (width, height, fps), || {
             VirtualDisplay::create_options(id, width, height, fps, options.clone())
         })
+    })
+}
+/// Reserves `display` for a change of its size: None while another stream has it, joins it or
+/// changes it, or when Windows does not show the stream's own size on it.
+pub(in crate::display) fn reserve_lease(
+    display: &DisplayLease,
+) -> Option<std::sync::Arc<resize::Reservation>> {
+    REGISTRY.reserve(display, |display| {
+        display.applied_size()?;
+        let claim = std::sync::Arc::new(resize::Reservation::default());
+        display.changing = Some(claim.clone());
+        Some(claim)
     })
 }
 /// A stream's lease: one that `joins` takes the live display as it is, any other
@@ -145,6 +183,10 @@ pub(in crate::display) trait SharedDisplay {
     fn applied_size(&self) -> Option<(u32, u32)>;
     /// Its monitor, switched back on when Windows left it off.
     fn switch_on(&mut self) -> Result<Monitor>;
+    /// The change of its size that is under way.
+    fn changing(&self) -> Option<std::sync::Arc<resize::Reservation>> {
+        None
+    }
 }
 impl SharedDisplay for VirtualDisplay {
     fn modes(&self) -> (Timing, Timing) {
@@ -181,6 +223,9 @@ impl SharedDisplay for VirtualDisplay {
         let monitor = self.current_monitor()?;
         take_name(&mut self.name, &mut self.generation, &monitor.display_name);
         Ok(monitor)
+    }
+    fn changing(&self) -> Option<std::sync::Arc<resize::Reservation>> {
+        self.changing.clone()
     }
 }
 /// Take the name Windows gave a display it switched back on. A new name is a
@@ -259,7 +304,12 @@ pub(in crate::display) fn raise_lease(
     display: &std::sync::Mutex<impl SharedDisplay>,
     rate: u32,
 ) -> Option<u32> {
-    raise(&mut *crate::lock_unpoisoned(display), rate)
+    let mut locked = crate::lock_unpoisoned(display);
+    // Its refresh belongs to a change of size that is under way.
+    if locked.changing().is_some() {
+        return None;
+    }
+    raise(&mut *locked, rate)
 }
 /// Retime a leased virtual display in place to `rate` (millihertz), allowing
 /// downward fractional refinements (`120.00 -> 119.88`, `60.00 -> 59.94`) only
@@ -472,6 +522,89 @@ mod tests {
         fn switch_on(&mut self) -> Result<Monitor> {
             unreachable!("not used in lease registry tests")
         }
+    }
+
+    /// A display whose size a change holds.
+    struct Changing(Option<std::sync::Arc<resize::Reservation>>);
+    impl SharedDisplay for Changing {
+        fn modes(&self) -> (Timing, Timing) {
+            let mode = (1920, 1080, 60_000);
+            (mode, mode)
+        }
+        fn set_mode(&mut self, _: Timing) {}
+        fn offer_mode(&self) -> bool {
+            true
+        }
+        fn offered(&mut self) -> &mut Vec<Timing> {
+            unreachable!("not used in lease registry tests")
+        }
+        fn listed_rates(&self) -> Vec<u32> {
+            Vec::new()
+        }
+        fn apply(&self, _: &str) -> bool {
+            true
+        }
+        fn applied_size(&self) -> Option<(u32, u32)> {
+            None
+        }
+        fn switch_on(&mut self) -> Result<Monitor> {
+            unreachable!("not used in lease registry tests")
+        }
+        fn changing(&self) -> Option<std::sync::Arc<resize::Reservation>> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_change_of_size_and_a_joining_stream_exclude_each_other() {
+        let registry = std::sync::Arc::new(LeaseRegistry::<Changing>::new());
+        let mode = (1920, 1080, 60_000);
+        let join = |registry: &LeaseRegistry<Changing>| {
+            registry
+                .lease_or_join("fold", false, mode, || Ok(Changing(None)))
+                .unwrap()
+                .0
+        };
+        let claim = |display: &mut Changing| {
+            let claim = std::sync::Arc::new(resize::Reservation::default());
+            display.0 = Some(claim.clone());
+            Some(claim)
+        };
+        let owner = join(&registry);
+        // A second stream has it: no change.
+        let second = join(&registry);
+        assert!(registry.reserve(&owner, claim).is_none());
+        drop(second);
+        // One is joining at this moment: no change either.
+        {
+            let slot = registry.creating_slot("fold");
+            let _joining = slot.lock().unwrap();
+            assert!(registry.reserve(&owner, claim).is_none());
+        }
+        let change = registry.reserve(&owner, claim).unwrap();
+        // The next one to join asks the change to end and gets the display after it.
+        let joining = {
+            let registry = registry.clone();
+            std::thread::spawn(move || {
+                registry
+                    .lease_or_join("fold", false, mode, || Ok(Changing(None)))
+                    .unwrap()
+                    .2
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !change.asked_to_end() {
+            assert!(Instant::now() < deadline, "nobody asked");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!joining.is_finished());
+        // Another display is not held up by the wait.
+        registry
+            .lease_or_join("other", false, mode, || Ok(Changing(None)))
+            .unwrap();
+        crate::lock_unpoisoned(&owner).0 = None;
+        change.end();
+        assert!(joining.join().unwrap(), "it joined the same display");
     }
 
     #[test]

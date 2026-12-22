@@ -41,6 +41,8 @@ mod party_audio_tests;
 mod rate_change_tests;
 #[path = "reconnect_tests/roaming_tests.rs"]
 mod roaming_tests;
+#[path = "reconnect_tests/screen_change_tests.rs"]
+mod screen_change_tests;
 #[path = "reconnect_tests/session_end_tests.rs"]
 mod session_end_tests;
 #[path = "reconnect_tests/webrtc_tests.rs"]

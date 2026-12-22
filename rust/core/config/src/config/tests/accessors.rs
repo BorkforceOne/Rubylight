@@ -338,9 +338,9 @@ fn the_dsu_server_is_off_by_default_and_takes_foundations_port() {
 /// spelled another way, must not count as a change.
 #[test]
 fn a_host_starts_alike_with_a_default_saved_or_not() {
-    let unset = Config::default();
+    let unset = super::Config::default();
     let same = |text: &str, key: &str| {
-        let config = Config::parse(text).unwrap();
+        let config = super::Config::parse(text).unwrap();
         assert!(config.values.contains_key(key), "{text}");
         let alike = config.starts_like(&unset, key);
         assert_eq!(alike, unset.starts_like(&config, key), "{text}");

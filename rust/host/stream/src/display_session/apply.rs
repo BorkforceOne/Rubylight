@@ -7,9 +7,10 @@ use super::policy::{
     profile_choice, stream_mode,
 };
 use super::scale::{
-    holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, scale_setup,
-    set_up_scale, stream_profile, virtual_display_size,
+    holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, render_scales,
+    scale_setup, set_up_scale, stream_profile, virtual_display_size,
 };
+use super::screen_change::admitted;
 use super::turn::{Follow, PhysicalTurn, adjust_physical, plan_physical_turn};
 use super::virtual_dd::{
     VirtualSelection, acquire_and_verify_layout, display_output_override, remembered_resolution,
@@ -230,7 +231,7 @@ impl Prepared {
         )?;
         let virtual_mode = selection.virtual_mode;
         if virtual_mode {
-            h.refresh_vdisplay_hardware_cursor();
+            h.refresh_vdisplay_capabilities();
         }
         let (mut framegen, device_mode) =
             frame_policy(app.as_ref(), launch, stream, config, virtual_mode)?;
@@ -303,16 +304,7 @@ impl Prepared {
         let joined_mode = vid.joined_mode;
         let shares = vid.shares;
         let shared_id = vid.shared_id;
-        let app_scale = app
-            .as_ref()
-            .and_then(|a| a.extra.get("scale-factor"))
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(100);
-        let client_scale = launch
-            .options
-            .get("scaleFactor")
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(100);
+        let (client_scale, app_scale) = render_scales(launch, app.as_ref());
         let (display_width, display_height) = stream.display_size();
         let (render_width, render_height) =
             butterpollo_media_policy::display_policy::render_dimensions(
@@ -380,6 +372,11 @@ impl Prepared {
             },
             stop,
         )?;
+        // Both screens of a foldable, on a display that is this stream's alone.
+        let own_display = virtual_mode && !selection.headless_fallback && !joined_any && !shares;
+        let screens = own_display
+            .then(|| admitted(launch, app.as_ref(), config, (width, height)))
+            .flatten();
         let remote_before = if launch.role == Role::RemoteMonitor {
             display::Snapshot::capture()
                 .inspect_err(|error| {
@@ -465,6 +462,7 @@ impl Prepared {
                 client_display,
             ),
             d3d12_swap_chain: config.boolean("virtual_display_d3d12", false),
+            screens,
         };
         let original = if virtual_mode && retained.is_none() && launch.role == Role::Stream {
             display::Snapshot::capture()
@@ -492,6 +490,9 @@ impl Prepared {
             None
         };
         let attached_existing = display.as_ref().is_some_and(Guard::attached_existing);
+        // An older driver made it with one size.
+        let screens =
+            screens.filter(|&sizes| display.as_ref().is_some_and(|d| d.lists_both(sizes)));
         let leaves_display = joined_any || attached_existing;
         let changes = display_changes(
             leaves_display,
@@ -675,6 +676,7 @@ impl Prepared {
             resolution_owner: (remember && owns_display).then(|| launch.client.uuid.clone()),
             scale_baseline,
             follow,
+            screens,
             identity: (virtual_mode && owns_display).then(|| shared_id.clone()),
             joined: joined_any,
             #[cfg(any(test, feature = "test-support"))]
