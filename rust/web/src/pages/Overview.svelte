@@ -1010,7 +1010,8 @@
     .state { column-gap: var(--space-4); }
   }
   @media (max-width: 520px) {
-    .machine { font-size: var(--text-xl); }
+    /* A name on two lines still stands clear of the button under it. */
+    .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
     .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
     .state > * { gap: var(--space-1-5); }
     .which { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

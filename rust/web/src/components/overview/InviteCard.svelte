@@ -280,4 +280,7 @@
   .num {
     font-variant-numeric: tabular-nums;
   }
+  @media (max-width: 520px) {
+    .invite-action { gap: var(--space-3); }
+  }
 </style>

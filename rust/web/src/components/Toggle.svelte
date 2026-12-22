@@ -37,6 +37,13 @@
     min-height: var(--control-height);
     cursor: pointer;
   }
+  /* Beside an explanation the switch belongs to the first line, so switches in a row stay level. */
+  .toggle:has(.hint) {
+    align-items: start;
+  }
+  .toggle:has(.hint) .track {
+    inset-block-start: calc((1lh - 26px) / 2);
+  }
   .disabled {
     cursor: default;
   }

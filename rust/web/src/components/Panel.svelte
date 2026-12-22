@@ -78,6 +78,9 @@
   header:has(> .actions > :global(.button.ghost:only-child)) {
     flex-wrap: nowrap;
   }
+  header > .actions:has(> :global(.button.ghost:only-child)) {
+    flex: none;
+  }
   .title {
     font-size: var(--text-lg);
     letter-spacing: var(--tracking-tight);
