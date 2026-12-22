@@ -59,6 +59,10 @@ impl DualSensePad {
         }
         Ok(pad)
     }
+    /// See [`UsbPad::linked`].
+    pub(super) fn linked(&self) -> bool {
+        self.usb.linked()
+    }
     pub(super) fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
         if let Some(export) = &self.usb.export {
             export.with(|device| device.set_audio_wake(wake));

@@ -190,6 +190,7 @@ impl Gamepads {
     }
     pub(in crate::input) fn refresh(&mut self) -> Result<()> {
         let attached = self.finish_attaches();
+        let attached = attached.and(self.replace_unlinked_usb_pads(Instant::now()));
         let keepalive = self.backend.refresh();
         let mut updates = Vec::new();
         for (id, (event, back)) in &mut self.states {

@@ -1,5 +1,6 @@
 //! Virtual gamepad lifecycle, controller reports, and feedback.
 //! Updated 2026-12-21 to skip repeated removal work for a settled controller mask.
+//! Updated 2026-12-22 to replace USB/IP pads whose connection broke.
 
 use super::*;
 use butterpollo_input_policy::{
@@ -95,6 +96,15 @@ pub struct Gamepads {
     /// Controllers a Switch 2 Pro Controller could not be attached for; they
     /// keep their VHF pad until they arrive again.
     switch2_failed: BTreeSet<u16>,
+    /// Controllers whose USB/IP pad had no connection to usbip-win2 at the last look, and when
+    /// that was ([`Gamepads::replace_unlinked_usb_pads`]).
+    usb_unlinked: BTreeSet<u16>,
+    usb_checked_at: Option<Instant>,
+    /// Controllers whose USB/IP pad was attached again after its connection broke. The next
+    /// break counts as a failed attach until they arrive again.
+    usb_replugged: BTreeSet<u16>,
+    /// Controllers that lost their pad so, whose client is still to be told to stop rumbling.
+    usb_stopped: Vec<u16>,
     /// USB vendor and product of each controller whose client said which it
     /// is (0x55000080), sent before its arrival.
     identities: BTreeMap<u16, (u16, u16)>,
@@ -315,6 +325,10 @@ impl Gamepads {
             dualsense_failed: BTreeSet::new(),
             switch2s: BTreeMap::new(),
             switch2_failed: BTreeSet::new(),
+            usb_unlinked: BTreeSet::new(),
+            usb_checked_at: None,
+            usb_replugged: BTreeSet::new(),
+            usb_stopped: Vec::new(),
             identities: BTreeMap::new(),
             warnings,
             steam_attributes: BTreeMap::new(),
@@ -361,6 +375,8 @@ impl Gamepads {
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
         self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
         self.switch2_failed.retain(|i| active & (1 << *i) != 0);
+        self.usb_replugged.retain(|i| active & (1 << *i) != 0);
+        self.usb_stopped.retain(|i| active & (1 << *i) != 0);
         self.retain_attaching_active(active);
         self.pending_motion_requests
             .retain(|(i, _)| active & (1 << *i) != 0);
@@ -609,6 +625,7 @@ impl Gamepads {
                 // Switch 2 Pro Controller again, and asks again whether Steam runs.
                 self.deck_failed.remove(&id);
                 self.switch2_failed.remove(&id);
+                self.usb_replugged.remove(&id);
                 // An arrival replayed on pads opened after the driver refused
                 // the last ones' handle keeps their answer: Steam starting
                 // meanwhile must not make the pad a Steam Controller (#138).
