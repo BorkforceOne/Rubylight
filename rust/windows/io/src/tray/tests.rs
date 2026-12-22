@@ -286,6 +286,18 @@ fn a_problem_takes_the_place_of_ready_and_leads_to_its_page() {
 }
 
 #[test]
+fn quit_says_how_to_start_rubylight_again() {
+    let installed = quit_question(true);
+    assert!(
+        installed.contains("Running streams will end"),
+        "{installed}"
+    );
+    assert!(installed.ends_with("open Rubylight from the Start menu."));
+    // A portable copy has no Start menu entry.
+    assert!(quit_question(false).ends_with("open Start Rubylight.exe."));
+}
+
+#[test]
 fn tray_small_icon_scales_cleanly_at_100_150_and_200_percent_dpi() {
     assert_eq!(icon::small_icon_size_for_dpi(96), (16, 16));
     assert_eq!(icon::small_icon_size_for_dpi(144), (24, 24));

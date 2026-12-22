@@ -539,6 +539,17 @@ fn with_mnemonic(label: &str, action: Action) -> String {
     escaped.into_iter().collect()
 }
 
+/// What Quit asks. `installed`: the service runs the host, and its Start menu entry starts it;
+/// a portable copy has only its own program.
+fn quit_question(installed: bool) -> String {
+    let start = if installed {
+        "open Rubylight from the Start menu"
+    } else {
+        "open Start Rubylight.exe"
+    };
+    format!("Quit Rubylight? Running streams will end.\n\nTo start it again, {start}.")
+}
+
 /// Ask before a destructive tray action runs. The default button is No
 /// (and focused), so an accidental Enter says no. True for non-destructive actions.
 #[cfg(test)]
@@ -557,7 +568,7 @@ fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
             }
         }
         Action::Restart => "Restart Rubylight? Running streams will end.".to_owned(),
-        Action::Quit => "Quit Rubylight? Running streams will end.".to_owned(),
+        Action::Quit => quit_question(crate::process::is_system()),
         _ => return true,
     };
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
