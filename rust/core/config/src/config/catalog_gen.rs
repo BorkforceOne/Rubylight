@@ -222,15 +222,72 @@ pub const SETTINGS_30: &[(&str, &str)] = &[
     ("nucleus_coop_players", "4"),
 ];
 
+/// The values of every `validate = "select"` setting, legacy spellings included, and whether the host
+/// reads them by their letters and digits alone.
+#[rustfmt::skip]
+pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
+    ("locale", false, &["en", "en_GB", "en_US", "bg", "cs", "de", "es", "fr", "hu", "it", "ja", "ko", "pl", "pt", "pt_BR", "ru", "sv", "tr", "uk", "vi", "zh", "zh_TW"]),
+    ("updates", false, &["off", "tell_me", "install"]),
+    ("privacy_curtain_mode", false, &["off", "blank", "poster"]),
+    ("min_log_level", false, &["verbose", "debug", "info", "warning", "error", "none", "0", "1", "2", "3", "4", "5", "6", "trace", "warn", "fatal", "off"]),
+    ("address_family", false, &["ipv4", "both", "ipv6"]),
+    ("origin_web_ui_allowed", false, &["pc", "lan", "wan"]),
+    ("audio_capture_mode", false, &["system", "game", "display"]),
+    ("mouse_mode", false, &["auto", "virtual_mouse", "injection", "vmouse", "sendinput"]),
+    ("gamepad", false, &["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "vigem_x360", "vigem_ds4", "x360", "ds4", "ds5", "vhf"]),
+    ("sdl_gamepad_compatibility", false, &["auto", "on", "off"]),
+    ("couch_menu_text_scale", false, &["auto", "small", "normal", "large"]),
+    ("steam_deck_controller", false, &["auto", "steam_deck", "virtual_pad"]),
+    ("back_grip_l4", false, &["none", "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "back", "start", "guide", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "touchpad", "misc"]),
+    ("back_grip_r4", false, &["none", "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "back", "start", "guide", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "touchpad", "misc"]),
+    ("back_grip_l5", false, &["none", "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "back", "start", "guide", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "touchpad", "misc"]),
+    ("back_grip_r5", false, &["none", "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "back", "start", "guide", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "touchpad", "misc"]),
+    ("capture", false, &["auto", "idd-push", "ddx", "wgc", "amd", "dxgi", "dda"]),
+    ("capture_window", false, &["display", "window", "window_focus", "1", "app", "true", "on", "yes", "enabled", "focus", "0", "false", "off", "no", "disabled"]),
+    ("capture_window_closed", false, &["display", "end", "stop", "quit"]),
+    ("capture_window_frame", false, &["full", "client", "content", "cropped"]),
+    ("frame_pacing", false, &["arrival", "grid", "fixed"]),
+    ("bitrate_adaptation", false, &["off", "on", "delay"]),
+    ("dvr_ring_seconds", false, &["30", "60", "90", "120"]),
+    ("encoder", false, &["auto", "amf", "nvenc", "qsv", "pyrowave", "amdvce", "amdvce_experimental", "amdvce_ffmpeg", "amdvce_legacy", "nvenc_experimental", "nvenc_legacy", "quicksync"]),
+    ("encoder_focus", false, &["off", "static", "centre", "center"]),
+    ("amd_usage", false, &["ultralowlatency", "lowlatency", "lowlatency_high_quality", "high_quality", "webcam", "transcoding", "auto"]),
+    ("amd_quality", false, &["speed", "balanced", "quality", "auto"]),
+    ("amd_rc", false, &["vbr_latency", "vbr_peak", "cbr", "qvbr", "hqvbr", "hqcbr", "cqp", "auto"]),
+    ("amd_coder", false, &["auto", "cabac", "cavlc", "ac", "vlc"]),
+    ("amd_av1_latency_mode", false, &["auto", "none", "power_saving", "realtime", "lowest"]),
+    ("amd_av1_tiles", false, &["0", "1", "2", "4"]),
+    ("nvenc_rate_control", false, &["cbr", "vbr"]),
+    ("nvenc_peak_bitrate_ratio", false, &["1", "1.25", "1.5", "2", "3"]),
+    ("nvenc_twopass", false, &["disabled", "quarter_res", "full_res"]),
+    ("nvenc_split_encode", false, &["auto", "driver_decides", "enabled", "disabled", "two_strips", "three_strips", "four_strips", "true", "forced", "false"]),
+    ("virtual_display_mode", false, &["disabled", "per_client", "shared"]),
+    ("virtual_display_layout", false, &["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated", "ensure_active", "ensure_primary", "ensure_only_display"]),
+    ("dd_virtual_display_scale", false, &["0", "-1", "100", "125", "150", "175", "200", "225", "250", "300", "350", "400", "450", "500"]),
+    ("dd_configuration_option", false, &["verify_only", "ensure_active", "ensure_primary", "ensure_only_display", "disabled"]),
+    ("dd_resolution_option", false, &["auto", "disabled", "manual"]),
+    ("dd_refresh_rate_option", false, &["auto", "prefer_highest", "disabled", "manual"]),
+    ("dd_disconnect_behavior", false, &["restore", "keep_while_paused"]),
+    ("remove_remote_monitor", false, &["never", "stream_end", "disconnect"]),
+    ("frame_limiter_enable", true, &["auto", "always", "off", "true", "1", "yes", "on", "enabled", "enable", "false", "0", "no", "disabled", "disable", "none", "automatic"]),
+    ("virtual_display_refresh", true, &["legacy", "enabled", "480hz", "vrr", "disabled", "0", "1", "480", "1000", "2x", "fixed-2x", "8x", "fixed-480hz", "enable", "true", "yes", "on", "smooth", "smoother", "fixed-1000hz", "1000hz", "disable", "false", "no", "off"]),
+    ("rtss_frame_limit_type", true, &["auto", "async", "front edge sync", "back edge sync", "nvidia reflex", "reflex"]),
+    ("dd_hdr_option", false, &["auto", "force_on", "force_off", "disabled"]),
+    ("quick_suspend", false, &["off", "manual"]),
+    ("guest_join", false, &["off", "ask", "allow"]),
+    ("guest_permission", false, &["view", "controller", "controller-keyboard-mouse"]),
+    ("touch_mode", false, &["client", "mouse", "trackpad"]),
+    ("dd_rotation_option", false, &["disabled", "auto", "manual"]),
+];
+
 /// Validate changed settings before saving (`Config::update_with`).
 pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {
-    let check_choice = |key: &str, choices: &[&str]| -> Result<()> {
-        if changed(key) && !choices.contains(&unquote(next.values[key].trim())) {
+    for (key, _, choices) in CHOICES {
+        if changed(key) && !choices.contains(&unquote(next.values[*key].trim())) {
             let choices = choices.join(", ");
             bail!("{key} must be one of {choices}");
         }
-        Ok(())
-    };
+    }
     let check_tristate = |key: &str| -> Result<()> {
         if changed(key) {
             let value = unquote(next.values[key].trim());
@@ -303,6 +360,16 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("clipboard_image_max_mb must be between 1 and 64");
     }
+    if changed("lan_encryption_mode")
+        && !parse_integer(&next.values["lan_encryption_mode"]).is_some_and(|n| (0..=2).contains(&n))
+    {
+        bail!("lan_encryption_mode must be between 0 and 2");
+    }
+    if changed("wan_encryption_mode")
+        && !parse_integer(&next.values["wan_encryption_mode"]).is_some_and(|n| (0..=2).contains(&n))
+    {
+        bail!("wan_encryption_mode must be between 0 and 2");
+    }
     if changed("mcp_computer_use_enabled")
         && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
     {
@@ -341,7 +408,12 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("audio_headphone_surround must be true or false");
     }
-    check_choice("sdl_gamepad_compatibility", &["auto", "on", "off"])?;
+    if changed("key_repeat_delay")
+        && !parse_integer(&next.values["key_repeat_delay"])
+            .is_some_and(|n| (0..=60000).contains(&n))
+    {
+        bail!("key_repeat_delay must be between 0 and 60000");
+    }
     if changed("back_button_timeout")
         && !parse_integer(&next.values["back_button_timeout"])
             .is_some_and(|n| (-1..=60000).contains(&n))
@@ -363,6 +435,17 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && !parse_integer(&next.values["av1_mode"]).is_some_and(|n| (0..=3).contains(&n))
     {
         bail!("av1_mode must be between 0 and 3");
+    }
+    if changed("rtx_video_intensity")
+        && !parse_integer(&next.values["rtx_video_intensity"])
+            .is_some_and(|n| (0..=100).contains(&n))
+    {
+        bail!("rtx_video_intensity must be between 0 and 100");
+    }
+    if changed("rtx_video_scale")
+        && !parse_integer(&next.values["rtx_video_scale"]).is_some_and(|n| (50..=100).contains(&n))
+    {
+        bail!("rtx_video_scale must be between 50 and 100");
     }
     if changed("phase_lock") && parse_boolean(&next.values["phase_lock"]).is_none() {
         bail!("phase_lock must be true or false");
@@ -389,31 +472,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("dvr_max_ram_mb must be between 128 and 2048");
     }
-    check_choice(
-        "amd_usage",
-        &[
-            "ultralowlatency",
-            "lowlatency",
-            "lowlatency_high_quality",
-            "high_quality",
-            "webcam",
-            "transcoding",
-            "auto",
-        ],
-    )?;
-    check_choice(
-        "amd_rc",
-        &[
-            "vbr_latency",
-            "vbr_peak",
-            "cbr",
-            "qvbr",
-            "hqvbr",
-            "hqcbr",
-            "cqp",
-            "auto",
-        ],
-    )?;
+    if changed("dvr_quota_gb")
+        && !parse_integer(&next.values["dvr_quota_gb"]).is_some_and(|n| (5..=500).contains(&n))
+    {
+        bail!("dvr_quota_gb must be between 5 and 500");
+    }
     if changed("amd_qvbr_quality_level")
         && !parse_integer(&next.values["amd_qvbr_quality_level"])
             .is_some_and(|n| (0..=51).contains(&n))
@@ -427,7 +490,6 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed("amd_enforce_hrd") && parse_boolean(&next.values["amd_enforce_hrd"]).is_none() {
         bail!("amd_enforce_hrd must be true or false");
     }
-    check_choice("amd_coder", &["auto", "cabac", "cavlc", "ac", "vlc"])?;
     if changed("amd_ltr_frames")
         && !parse_integer(&next.values["amd_ltr_frames"]).is_some_and(|n| (0..=4).contains(&n))
     {
@@ -436,42 +498,24 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     check_tristate("amd_high_motion_quality_boost")?;
     check_tristate("amd_smart_access_video")?;
     check_tristate("amd_split_frame")?;
-    check_choice(
-        "amd_av1_latency_mode",
-        &["auto", "none", "power_saving", "realtime", "lowest"],
-    )?;
     check_tristate("amd_av1_screen_content")?;
-    check_choice("amd_av1_tiles", &["0", "1", "2", "4"])?;
-    check_choice("nvenc_rate_control", &["cbr", "vbr"])?;
+    if changed("nvenc_preset")
+        && !parse_integer(&next.values["nvenc_preset"]).is_some_and(|n| (1..=7).contains(&n))
+    {
+        bail!("nvenc_preset must be between 1 and 7");
+    }
     if changed("nvenc_target_quality")
         && !parse_integer(&next.values["nvenc_target_quality"])
             .is_some_and(|n| (0..=63).contains(&n))
     {
         bail!("nvenc_target_quality must be between 0 and 63");
     }
-    check_choice("nvenc_peak_bitrate_ratio", &["1", "1.25", "1.5", "2", "3"])?;
-    check_choice("nvenc_twopass", &["disabled", "quarter_res", "full_res"])?;
     if changed("nvenc_spatial_aq") && parse_boolean(&next.values["nvenc_spatial_aq"]).is_none() {
         bail!("nvenc_spatial_aq must be true or false");
     }
     if changed("nvenc_temporal_aq") && parse_boolean(&next.values["nvenc_temporal_aq"]).is_none() {
         bail!("nvenc_temporal_aq must be true or false");
     }
-    check_choice(
-        "nvenc_split_encode",
-        &[
-            "auto",
-            "driver_decides",
-            "enabled",
-            "disabled",
-            "two_strips",
-            "three_strips",
-            "four_strips",
-            "true",
-            "forced",
-            "false",
-        ],
-    )?;
     if changed("nvenc_latency_over_power")
         && parse_boolean(&next.values["nvenc_latency_over_power"]).is_none()
     {
@@ -515,6 +559,12 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && !parse_integer(&next.values["nvenc_min_qp_av1"]).is_some_and(|n| (0..=255).contains(&n))
     {
         bail!("nvenc_min_qp_av1 must be between 0 and 255");
+    }
+    if changed("dd_paused_virtual_display_timeout_secs")
+        && !parse_integer(&next.values["dd_paused_virtual_display_timeout_secs"])
+            .is_some_and(|n| (0..=9223372036854775807).contains(&n))
+    {
+        bail!("dd_paused_virtual_display_timeout_secs must be 0 or more");
     }
     if changed("hdr_peak_brightness")
         && !parse_integer(&next.values["hdr_peak_brightness"])
@@ -568,6 +618,18 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             .is_some_and(|n| (0..=200).contains(&n))
     {
         bail!("library_recent_games must be between 0 and 200");
+    }
+    if changed("library_recent_max_age_days")
+        && !parse_integer(&next.values["library_recent_max_age_days"])
+            .is_some_and(|n| (0..=3650).contains(&n))
+    {
+        bail!("library_recent_max_age_days must be between 0 and 3650");
+    }
+    if changed("playnite_autosync_delete_after_days")
+        && !parse_integer(&next.values["playnite_autosync_delete_after_days"])
+            .is_some_and(|n| (0..=3650).contains(&n))
+    {
+        bail!("playnite_autosync_delete_after_days must be between 0 and 3650");
     }
     if changed("touch_sensitivity")
         && !parse_integer(&next.values["touch_sensitivity"])

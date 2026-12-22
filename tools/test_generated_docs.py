@@ -1,5 +1,5 @@
 """Tests for the TOML host settings catalog and tools/generated_docs.py codegen."""
-import pathlib, shutil, subprocess, sys, tempfile, tomllib, unittest
+import pathlib, re, shutil, subprocess, sys, tempfile, tomllib, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -107,6 +107,73 @@ class HostSettingsCodegen(unittest.TestCase):
             self.assertEqual(generated_docs.run_all(check=True, docs=HOST_DOCS, root=root), [])
             self.assertEqual(tampered_rs.read_bytes(), (ROOT / 'rust/core/config/src/config/retired_gen.rs').read_bytes())
             self.assertEqual(tampered_md.read_bytes(), (ROOT / 'docs/configuration.md').read_bytes())
+
+    def test_every_setting_is_read_by_the_host(self):
+        """A key only the console, a list or a test knows is a switch that does nothing."""
+        files = subprocess.run(
+            ['git', 'ls-files', 'rust'], cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.split()
+        sources = []
+        for name in files:
+            if (not name.endswith('.rs') or '/tests/' in name or name.endswith('tests.rs')
+                    or name.startswith('rust/probes/') or name.endswith(('_gen.rs', 'retired/fold.rs'))):
+                continue
+            text = (ROOT / name).read_text(encoding='utf-8')
+            text = re.split(r'#\[cfg\(test\)\]\s*(?:pub(?:\(\w+\))? )?mod \w+ \{', text)[0]
+            # The lists of keys name settings without reading them.
+            text = re.sub(r'const (?:RESTART_KEYS|CLAMPED|AFTER_STREAM)\b.*?\];', '', text, flags=re.S)
+            sources.append(re.sub(r'^\s*//.*$', '', text, flags=re.M))
+        host = '\n'.join(sources)
+        literals = set(re.findall(r'"([a-z][a-z0-9_]*)"', host))
+        calls = set(re.findall(r'\.(\w+)\(\)', host))
+        accessors = (ROOT / 'rust/core/config/src/config/catalog_gen.rs').read_text(encoding='utf-8')
+        accessors = accessors[accessors.index('impl Config {'):]
+        read = set(literals)
+        for body in accessors.split('    pub fn ')[1:]:
+            if body.split('(')[0] in calls:
+                read.update(re.findall(r'"([a-z][a-z0-9_]*)"', body))
+        # The folded settings are read by the name of their constant.
+        folds = (ROOT / 'rust/core/config/src/config/retired/fold.rs').read_text(encoding='utf-8')
+        for constant, key in re.findall(r'const (\w+): &str = "(\w+)";', folds):
+            if re.search(rf'(?:get|integer|boolean|contains_key)\((?:\w+::)*{constant}\b', host):
+                read.add(key)
+        # rust/core/session/src/library.rs builds a launcher's two keys from its prefix.
+        self.assertIn('format!("library_{prefix}_enabled")', host)
+        self.assertIn('name("exclude_games")', host)
+        for launcher in ('epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog'):
+            self.assertIn(launcher, literals)
+            read |= {f'library_{launcher}_enabled', f'{launcher}_exclude_games'}
+        keys = {s['key'] for s in generated_docs.load_catalog(ROOT)['setting']}
+        self.assertEqual(sorted(keys - read), [], 'settings no host code reads')
+
+    def test_every_choice_and_bounded_number_is_checked_on_save(self):
+        """Unchecked, a value out of range is stored and the host silently uses another one."""
+        cat = generated_docs.load_catalog(ROOT)
+        checks = (ROOT / 'rust/core/session/src/config_ext.rs').read_text(encoding='utf-8')
+        checks += (ROOT / 'rust/core/input-policy/src/couch_menu/chord.rs').read_text(encoding='utf-8')
+        checks += (ROOT / 'rust/core/input-policy/src/audio_haptics.rs').read_text(encoding='utf-8')
+        checks += (ROOT / 'rust/core/media-policy/src/encoder_policy.rs').read_text(encoding='utf-8')
+        # Named by a constant there.
+        named = {'stream_preset', 'background_mode'}
+        for setting in cat['setting']:
+            key, control = setting['key'], setting.get('control', {})
+            if control.get('kind') not in ('select', 'number', 'flags'):
+                continue
+            with self.subTest(key=key):
+                self.assertIn('validate', setting, 'add validate to the catalog entry')
+                validate = setting['validate']
+                if validate['kind'] == 'host':
+                    self.assertTrue(key in named or f'"{key}"' in checks, 'nothing checks it')
+                elif validate['kind'] in ('int_range', 'zero_or_range') and control['kind'] == 'number':
+                    # The control offers what a save accepts; an open end has no maximum.
+                    self.assertGreaterEqual(control['min'], 0 if validate['kind'] == 'zero_or_range' else validate['min'])
+                    if 'max' in control:
+                        self.assertEqual(control['max'], validate['max'])
+                elif validate['kind'] == 'select':
+                    self.assertEqual(control['kind'], 'select')
+                    default = str(setting['default'])
+                    choices, _ = generated_docs.select_choices(cat, setting)
+                    self.assertTrue(default == '' or default in choices, 'the default is no choice')
 
     def test_catalog_parses_with_stdlib_tomllib_directly(self):
         raw = (ROOT / generated_docs.SETTINGS_TOML).read_text(encoding='utf-8')

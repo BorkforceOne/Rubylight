@@ -23,7 +23,7 @@ export const settings: Setting[] = [
     category: 'video',
     group: 'Capture',
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'idd-push', label: 'Direct driver push' }, { value: 'ddx', label: 'Desktop Duplication' }, { value: 'wgc', label: 'Windows Graphics Capture' }, { value: 'amd', label: 'AMD Direct Capture' }] },
-    aliases: { match: 'case', spellings: { dxgi: 'ddx' } },
+    aliases: { match: 'case', spellings: { dxgi: 'ddx', dda: 'ddx' } },
     default: 'auto',
   },
   {
@@ -34,7 +34,7 @@ export const settings: Setting[] = [
     category: 'video',
     group: 'Capture',
     control: { kind: 'select', options: [{ value: 'display', label: 'Entire display' }, { value: 'window', label: 'App window only' }, { value: 'window_focus', label: 'App window (display when unfocused)' }] },
-    aliases: { match: 'case', spellings: { '1': 'window', app: 'window', true: 'window', on: 'window', yes: 'window', enabled: 'window', focus: 'window_focus' } },
+    aliases: { match: 'case', spellings: { '1': 'window', app: 'window', true: 'window', on: 'window', yes: 'window', enabled: 'window', focus: 'window_focus', '0': 'display', false: 'display', off: 'display', no: 'display', disabled: 'display' } },
     default: 'display',
   },
   {

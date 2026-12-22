@@ -378,7 +378,7 @@ test('frame rates the host parses reject a fourth decimal place', () => {
 test('a fixed resolution must be WIDTHxHEIGHT within the host limits', () => {
   assert.equal(typeof values.textError, 'function');
   const setting = settings.get('dd_manual_resolution');
-  for (const ok of ['', '2560x1440', ' 1920 x 1080 ', '320x200', '7680x4320']) assert.equal(values.textError(setting, ok), '', ok);
+  for (const ok of ['', '2560x1440', '2560X1440', ' 1920 x 1080 ', '320x200', '7680x4320']) assert.equal(values.textError(setting, ok), '', ok);
   for (const bad of ['2560*1440', '2560x', 'x1440', '2560x1440x60']) {
     assert.equal(values.textError(setting, bad), 'Enter WIDTHxHEIGHT, for example 2560x1440.', bad);
   }

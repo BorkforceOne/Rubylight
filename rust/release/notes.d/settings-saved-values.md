@@ -1,1 +1,2 @@
 - **A fixed resolution written with a capital X works.** `2560X1440` could be saved, and then every stream failed to start.
+- **Settings refuse a value the PC cannot use.** Choices and numbers saved through the API or for one game or device were stored even when the PC did not know them, and it then used another value without saying so. They are refused with the allowed values, and `Game` or `Extended-Primary` is saved as the word the PC reads.

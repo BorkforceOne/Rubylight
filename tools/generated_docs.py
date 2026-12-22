@@ -200,6 +200,17 @@ def collect_refs(rule, used):
 
 # ---------- Rust generators ----------
 
+def select_choices(cat, entry):
+    """The values a select accepts on save, and whether they are compared by letters and digits."""
+    control = entry['control']
+    options = control['options'] if 'options' in control else cat['web']['shared_options'][control['options_ref']]
+    aliases = (cat['web']['shared_aliases'][entry['aliases_ref']]
+               if 'aliases_ref' in entry else entry.get('aliases', {}))
+    choices = [o['value'] for o in options if o['value'] != '']
+    choices.extend(s for s in aliases.get('spellings', {}) if s not in choices)
+    return choices, aliases.get('match') == 'letters'
+
+
 def render_rust_catalog(cat, _existing):
     by_key = cat['_by_key']
     rust = cat['rust']
@@ -251,15 +262,28 @@ def render_rust_catalog(cat, _existing):
     lines.extend([
         '];',
         '',
+        '/// The values of every `validate = "select"` setting, legacy spellings included, and whether the host',
+        '/// reads them by their letters and digits alone.',
+        '#[rustfmt::skip]',
+        'pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[',
+    ])
+    for entry in cat['setting']:
+        if entry.get('validate', {}).get('kind') != 'select':
+            continue
+        choices, letters = select_choices(cat, entry)
+        literals = ', '.join(map(rs_str, choices))
+        lines.append(f'    ({rs_str(entry["key"])}, {str(letters).lower()}, &[{literals}]),')
+    lines.extend([
+        '];',
+        '',
         '/// Validate changed settings before saving (`Config::update_with`).',
         'pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {',
-        '    let check_choice = |key: &str, choices: &[&str]| -> Result<()> {',
-        '        if changed(key) && !choices.contains(&unquote(next.values[key].trim())) {',
+        '    for (key, _, choices) in CHOICES {',
+        '        if changed(key) && !choices.contains(&unquote(next.values[*key].trim())) {',
         '            let choices = choices.join(", ");',
         '            bail!("{key} must be one of {choices}");',
         '        }',
-        '        Ok(())',
-        '    };',
+        '    }',
         '    let check_tristate = |key: &str| -> Result<()> {',
         '        if changed(key) {',
         '            let value = unquote(next.values[key].trim());',
@@ -290,23 +314,10 @@ def render_rust_catalog(cat, _existing):
                 f'        bail!({rs_str(v["error"])});',
                 '    }',
             ])
-        elif kind == 'select':
-            # Accept exactly the choices and legacy spellings the console can display.
-            choices = [o['value'] for o in entry['control']['options']]
-            aliases = (cat['web']['shared_aliases'][entry['aliases_ref']]
-                       if 'aliases_ref' in entry else entry.get('aliases', {}))
-            choices.extend(aliases.get('spellings', {}))
-            literals = ', '.join(map(rs_str, choices))
-            line = f'    check_choice({rs_str(key)}, &[{literals}])?;'
-            if len(line) <= 100 and len(rs_str(key)) + len(literals) + 5 <= 60:
-                lines.append(line)
-            elif len(literals) <= 60:
-                lines.extend(['    check_choice(', f'        {rs_str(key)},',
-                              f'        &[{literals}],', '    )?;'])
-            else:
-                lines.extend(['    check_choice(', f'        {rs_str(key)},', '        &['])
-                lines.extend(f'            {rs_str(choice)},' for choice in choices)
-                lines.extend(['        ],', '    )?;'])
+        elif kind in ('select', 'host'):
+            # A select is checked against CHOICES above; `host` marks a value that
+            # rust/core/session/src/config_ext.rs checks or clamps.
+            continue
         elif kind == 'tristate':
             lines.append(f'    check_tristate({rs_str(key)})?;')
         elif kind == 'max_stream_resolution':
