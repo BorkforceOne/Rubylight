@@ -110,6 +110,21 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
         f.host.last_failure("late").as_deref(),
         Some(policy::EXPIRED)
     );
+
+    // A stream it runs as no guest goes on, and reconnects when its connection is lost.
+    let mut client = f.client(0);
+    client.uuid = "kicked".into();
+    let _remote_input = f.session(client, Role::InputOnly);
+    f.host.clear_failure("kicked");
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(f.host.last_failure("kicked"), None);
+    let over = Expired {
+        devices: vec!["kicked".into()],
+        launches: Vec::new(),
+    };
+    over.end(&f.host);
+    assert_eq!(f.host.last_failure("kicked"), None);
 }
 
 #[test]
