@@ -86,7 +86,7 @@ The PC's own mouse is watched only while a guest with keyboard and mouse is stre
 - **How long a guest may stay** is chosen when letting it in: until the game ends (default), or 1 hour or 24 hours in the console. The host accepts 5 minutes to 7 days through the API. When the time is up the stream ends with "Your time as a guest in this game ended".
 - When the game ends, or another game starts, every guest's stream ends with "The game you joined ended".
 
-A guest that loses its connection keeps its place and can come back. If the place ends meanwhile, the PC keeps the reason for the device's next `/serverinfo`: Nightjar says it instead of reconnecting by itself. Pressing the game again asks to join as usual.
+A guest that loses its connection keeps its place and can come back. If the player kicks or blocks it meanwhile, or its time runs out, the PC keeps that reason for the device's next `/serverinfo`: Nightjar says it instead of reconnecting by itself. Pressing the game again asks to join as usual.
 
 ## Where to manage guests
 
