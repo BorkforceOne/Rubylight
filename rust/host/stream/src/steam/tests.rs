@@ -300,7 +300,8 @@ fn covers_of_a_big_library_follow_each_other_until_none_waits() {
     let mut passes = 0;
     loop {
         let budget = CoverBudget::new(COVER_DOWNLOADS_PER_PASS, COVER_PASS_BUDGET);
-        for _ in 0..missing {
+        let waiting = missing;
+        for _ in 0..waiting {
             if budget.allow_download() {
                 budget.note_made();
                 missing -= 1;
