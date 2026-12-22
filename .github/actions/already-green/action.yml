@@ -1,0 +1,30 @@
+name: Already green
+description: >-
+  Whether this workflow already passed on this very commit, on a working branch or by hand. main then
+  takes that result over instead of building the same code again. The weekly run always builds, which
+  keeps main's caches fresh.
+outputs:
+  green:
+    description: "'true' when an earlier run of this workflow passed on this commit"
+    value: ${{ steps.look.outputs.green }}
+runs:
+  using: composite
+  steps:
+    - id: look
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: |
+        green=false
+        if [ "$GITHUB_EVENT_NAME" = push ]; then
+          workflow=${WORKFLOW_REF%@*}
+          # Only this repository's own branches: a fork's pull request can carry a changed workflow.
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs?head_sha=$GITHUB_SHA&status=success&per_page=30" \
+            --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.event == \"push\" or .event == \"workflow_dispatch\") and .head_repository.full_name == \"$GITHUB_REPOSITORY\")][0].html_url // empty") || run=""
+          if [ -n "$run" ]; then
+            green=true
+            echo "::notice::$GITHUB_SHA already passed in $run"
+          fi
+        fi
+        echo "green=$green" >> "$GITHUB_OUTPUT"

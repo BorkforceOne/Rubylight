@@ -12,6 +12,9 @@ on:
   # publishes: pre-releases are workflow_dispatch-only in the client original.
   pull_request:
     paths: ['client/**', '!client/**/*.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', '!client/.github/**', '.config/nextest.toml', '.github/workflows/nightjar-android.yml']
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
+  schedule:
+    - cron: '7 2 * * 1'
   workflow_dispatch:
 
 # A newer push to the same branch (including main and wip/**) supersedes any in-flight run.
@@ -39,7 +42,26 @@ defaults:
     working-directory: client
 
 jobs:
+  # Seconds: whether this commit already passed here (.github/actions/already-green).
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+
   docs:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -59,6 +81,8 @@ jobs:
           node scripts/check-doc-links.mjs
           node scripts/device-docs.mjs --check
   desktop:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     # The Windows/Linux client: Linux build and unit tests (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
@@ -128,6 +152,8 @@ jobs:
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
   # Clippy over the whole workspace beside the tests, so its result doesn't wait for them.
   desktop-lint:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -153,6 +179,8 @@ jobs:
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
   build:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -310,6 +338,8 @@ jobs:
               | .[] | select(.createdAt and .createdAt < $newest.createdAt and .key != env.SAVED_KEY) | .id | numbers' |
             while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
   lint:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -358,6 +388,8 @@ jobs:
         if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         with: *save-gradle-dependencies
   unit-tests:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: unit-tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -406,6 +438,8 @@ jobs:
           path: *robolectric-path
           key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
   native:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

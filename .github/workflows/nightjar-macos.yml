@@ -1,12 +1,13 @@
 name: Nightjar macOS
 
-# Nightjar's macos.yml for client/ in this repo: main's CI gates the Mac build before the
-# nightjar mirror publishes to RamazanKara/nightjar. No Mac is available on the development
-# machine, so this job is the Mac check.
+# Nightjar's macos.yml for client/ in this repo. No Mac is available on the development machine, so
+# this is the Mac check. The mirror and the other packages don't wait for it; the Mac packages do
+# (client/.github/workflows/release-apple.yml).
 on:
   push:
-    # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
-    branches: [main, 'wip/**']
+    # Macs are scarce, so a push to a working branch starts none: start this once per finished batch
+    # with `python3 tools/ci.py <branch> --dispatch macos,ios`. main then takes the result over.
+    branches: [main]
     paths:
       - 'client/protocol/**'
       - 'client/scripts/**'
@@ -63,6 +64,9 @@ on:
       - 'rust/codec-patches/pyrowave/**'
       - '.config/nextest.toml'
       - '.github/workflows/nightjar-macos.yml'
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
+  schedule:
+    - cron: '37 2 * * 1'
   workflow_dispatch:
     inputs:
       include_intel:
@@ -70,7 +74,7 @@ on:
         type: boolean
         default: false
 
-# Coalesce superseded runs on main and wip/ branches so rapid pushes do not queue-starve Apple runners.
+# A newer run on the same branch supersedes one in flight, so that rapid pushes do not starve the Mac runners.
 concurrency:
   group: nightjar-macos-${{ github.ref }}
   cancel-in-progress: true
@@ -86,13 +90,34 @@ env:
   DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
 
 jobs:
-  # On pull requests and wip/** pushes, run the 11m+ KosmicKrisp job only when Metal, Vulkan,
-  # PyroWave, macOS packaging, or related dependency files change. Main and manual runs always run it.
-  changes:
-    name: Detect KosmicKrisp changes
-    if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+  # Seconds: whether this commit already passed here (.github/actions/already-green).
+  gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+
+  # Run the 11m+ KosmicKrisp job, which no release ships, only when Metal, Vulkan, PyroWave, macOS
+  # packaging, or related dependency files change. The weekly run always runs it.
+  changes:
+    name: Detect KosmicKrisp changes
+    needs: gate
+    if: needs.gate.outputs.green != 'true' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       kosmickrisp: ${{ steps.filter.outputs.kosmickrisp }}
     steps:
@@ -107,16 +132,21 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            # Everything since the last run on main that passed: a newer push cancels a running one.
+            BEFORE_SHA="$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightjar-macos.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
+          fi
           diff_ok=0
           changed=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             changed="$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")"
             diff_ok=1
-          elif git rev-parse --verify origin/main >/dev/null 2>&1; then
-            # On wip/** pushes, diff the whole branch against origin/main so cancel-in-progress
-            # on rapid pushes can never skip KosmicKrisp for an earlier change on the branch.
+          elif [ "$GITHUB_REF" != refs/heads/main ] && git rev-parse --verify origin/main >/dev/null 2>&1; then
+            # On a working branch, diff the whole branch against origin/main so cancel-in-progress
+            # can never skip KosmicKrisp for an earlier change on the branch.
             mb="$(git merge-base origin/main "$HEAD_SHA" || true)"
             if [ -n "$mb" ]; then
               changed="$(git diff --no-renames --name-only "$mb" "$HEAD_SHA")"
@@ -140,6 +170,8 @@ jobs:
           fi
 
   desktop:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Desktop on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -229,6 +261,8 @@ jobs:
   # Build both slices on one machine while the desktop tests run. ditto keeps
   # executable permissions, symlinks and signatures intact for Universal assembly.
   universal:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Universal DMG on macos-26
     runs-on: macos-26
     timeout-minutes: 90
@@ -289,11 +323,10 @@ jobs:
   # KosmicKrisp is printed, not required.
   kosmickrisp:
     name: KosmicKrisp on macos-26
-    needs: changes
+    needs: [gate, changes]
     if: >-
-      !cancelled() && (
-        github.ref == 'refs/heads/main' ||
-        github.event_name == 'workflow_dispatch' ||
+      !cancelled() && needs.gate.outputs.green != 'true' && (
+        github.event_name == 'schedule' ||
         needs.changes.result != 'success' ||
         needs.changes.outputs.kosmickrisp == 'true'
       )

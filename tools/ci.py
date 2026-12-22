@@ -6,8 +6,10 @@ Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
 --dispatch is refused on `main`, while status and --json digests work for `main` as well as `wip/**`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
-nightjar-macos.yml, nightjar-ios.yml, nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workflows whose path filter
-matches what the push changed, as on main: docs-only pushes run nothing. GitHub
+nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workflows whose path filter
+matches what the push changed, as on main: docs-only pushes run nothing. Macs are scarce, so
+nightjar-macos.yml and nightjar-ios.yml run by themselves on main only: start them once per finished
+batch with `--dispatch macos,ios`. Main takes over what passed on the same commit. GitHub
 compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch
 starts the named workflows on the branch anyway (workflow_dispatch ignores path

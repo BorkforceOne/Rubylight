@@ -6,7 +6,9 @@ name: Nightjar mirror
 # the version Rubylight's RC of the same commit gets (rc.mjs plan). A push that changes only
 # files CI skips (docs, notes, client/.github) is mirrored too; rc.yml builds no RC for it.
 # Each run mirrors main as it is when the run starts, once the CI runs of its newest client
-# changes passed, so an older run that waited adds nothing.
+# changes passed, so an older run that waited adds nothing. Nothing here waits for a Mac: when the Mac
+# tests pass, the apple job tells nightjar's release-apple.yml, which adds the Mac, iPhone and Apple TV
+# packages to a release that still lacks them.
 # The push and the dispatch use the rubylight-pretriage-bot app, which needs Contents and
 # Workflows write on nightjar and bypasses nightjar main's owner-only ruleset.
 # tools/mirror-nightjar.ps1 stays the manual way.
@@ -29,7 +31,10 @@ concurrency:
 
 jobs:
   mirror:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.name != 'Nightjar macOS' && github.event.workflow_run.name != 'Nightjar iOS')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -74,25 +79,6 @@ jobs:
           }
           if ! check nightjar-android.yml client ':!client/*.md' ':!client/docs' ':!client/fastlane' ':!client/store-assets' \
             ':!client/LICENSE.txt' ':!client/.github' .config/nextest.toml .github/workflows/nightjar-android.yml || \
-             ! check nightjar-macos.yml client/protocol client/scripts client/packaging/homebrew client/app/build.gradle \
-            client/app/src/main/assets/pyrowave_notices.txt client/app/src/main/assets/NOTICE-FSR1.txt \
-            client/app/src/main/assets/NOTICE-SGSR1.txt client/app/src/main/assets/bench \
-            client/app/src/main/assets/packed444 client/app/src/main/jni/pyrowave-renderer/patches \
-            client/app/src/main/java/com/limelight/binding/video/FrameLatencyStats.java \
-            ':(glob)client/app/src/main/res/values*/strings.xml' \
-            ':(glob)client/app/src/main/res/values*/strings_stream_menu.xml' \
-            ':(glob)client/app/src/main/res/values*/strings_stream_hotkeys.xml' \
-            client/app/src/main/res/values/settings_tiers.xml client/app/src/main/res/values/arrays.xml \
-            client/app/src/main/res/values/quick_suspend.xml client/app/src/main/res/values/stream_menu_buttons.xml \
-            client/app/src/main/res/values/launch_curtain.xml \
-            client/app/src/main/res/xml/preferences.xml \
-            client/app/src/debug/assets/demo/art client/app/src/debug/java/com/limelight/demo/DemoConsole.java \
-            client/app/src/test/resources/protocol rust/codec-patches/pyrowave .config/nextest.toml \
-            .github/workflows/nightjar-macos.yml || \
-             ! check nightjar-ios.yml client/protocol client/scripts client/app/build.gradle \
-            client/app/src/main/assets/pyrowave_notices.txt client/app/src/main/assets/NOTICE-FSR1.txt \
-            client/app/src/main/assets/NOTICE-SGSR1.txt client/app/src/main/assets/bench \
-            .github/workflows/nightjar-ios.yml || \
              ! check nightjar-webos.yml client/protocol/webos client/protocol/client client/protocol/core \
             client/protocol/desktop-config client/protocol/desktop-ui client/protocol/desktop/assets \
             client/protocol/native-api client/protocol/policy client/protocol/traverse client/protocol/wire \
@@ -147,13 +133,39 @@ jobs:
           RC_REPO: RamazanKara/nightjar
           HEAD: ${{ steps.head.outputs.sha }}
         run: node .github/scripts/rc.mjs plan "$(sed -n 's/^ *versionName "\(.*\)"$/\1/p' client/app/build.gradle | head -n 1)" "$HEAD"
+      # The commit that bumps the version gets the release's own build instead of a candidate: a dry run
+      # whose signed files the tag then publishes as they are (client/.github/workflows/release.yml).
       - if: steps.gate.outputs.skip != 'true' && steps.plan.outputs.exists != 'true'
-        name: Start the Nightjar release candidate
+        name: Start the Nightjar release candidate or the release's build
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD: ${{ steps.head.outputs.sha }}
           VERSION: ${{ steps.plan.outputs.version }}
           NIGHTJAR: ${{ steps.push.outputs.nightjar }}
         run: |
-          gh api repos/RamazanKara/nightjar/dispatches -f event_type=rc \
+          release=false
+          if [[ "$(git log -1 --format=%s "$HEAD")" =~ ^release\([0-9]+\.[0-9]+\.[0-9]+\): ]]; then release=true; fi
+          gh api repos/RamazanKara/nightjar/dispatches -f event_type=rc -F "client_payload[release]=$release" \
             -f "client_payload[version]=$VERSION" -f "client_payload[sha]=$NIGHTJAR" > /dev/null
-          echo "::notice::nightjar rc.yml builds v$VERSION from $NIGHTJAR"
+          echo "::notice::nightjar rc.yml builds $NIGHTJAR (v$VERSION, release build: $release)"
+
+  apple:
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.name == 'Nightjar macOS' || github.event.workflow_run.name == 'Nightjar iOS')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          client-id: ${{ vars.PRETRIAGE_CLIENT_ID }}
+          private-key: ${{ secrets.PRETRIAGE_APP_KEY }}
+          owner: RamazanKara
+          repositories: nightjar
+          permission-contents: write
+      - name: Let the latest release get its Apple packages
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api repos/RamazanKara/nightjar/dispatches -f event_type=apple

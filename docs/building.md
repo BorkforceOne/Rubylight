@@ -262,7 +262,9 @@ changes and verify the combined commit before pushing main.
 
 Pushes to `wip/**` branches run the host, Nightjar and tools workflows with
 main's path filters (docs-only pushes run nothing; only main saves the
-compiled-dependency caches). `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
+compiled-dependency caches), except the Mac ones: start those once per finished
+batch with `-Dispatch macos,ios`. Nightjar's workflows run once per commit: when
+main gets a commit that passed on a branch, it takes over the result. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
 watches the runs of the branch's head on origin and prints the result;
 `-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
 push touched only docs, since GitHub filters each push by its own changes.
