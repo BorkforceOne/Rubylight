@@ -157,7 +157,7 @@ mod tests {
         // A display that is on already does not arrive.
         assert_eq!(waited(false, false), (true, String::new()));
         let (went_on, steps) = waited(true, false);
-        assert!(went_on && steps.contains("older gpu devices"), "{steps}");
+        assert!(went_on && steps.contains("older_gpu_devices="), "{steps}");
         // The same driver call holds up no second launch.
         assert_eq!(waited(true, false), (true, String::new()));
     }
