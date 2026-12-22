@@ -1585,6 +1585,16 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
   assert.equal(rdpGuidance.opensSetup, false);
   assert.equal(rdpGuidance.actionLabel, 'Re-check PC');
   assert.match(rdpGuidance.note, /Remote Desktop/i);
+
+  // Rubylight ships no playback device of its own, so the guidance names the one Work accepts.
+  const audioGuidance = workstations.manualRepairGuidance({
+    id: 'configure_virtual_audio',
+    label: 'Configure isolated virtual audio',
+    summary: 'Choose a device.',
+    automated: false,
+  });
+  assert.match(audioGuidance.note, /Steam Streaming Speakers/);
+  assert.doesNotMatch(audioGuidance.note, /Rubylight’s virtual audio/);
 });
 
 test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom host_base_port + reserved_ports collisions, bounded poll backoff, and composer previews', async (t) => {

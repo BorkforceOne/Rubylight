@@ -813,7 +813,7 @@
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-playback">Isolated audio playback</label>
-                <p id="{uid}-playback-hint">Workstation sound goes to the controlling device through its own virtual output. The PC’s speakers never change.</p>
+                <p id="{uid}-playback-hint">Workstation sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.</p>
               </div>
               <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
             </div>
