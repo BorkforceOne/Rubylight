@@ -4,9 +4,9 @@
 //! class per process: a second registration steals `WM_INPUT` from the first and
 //! `RIDEV_REMOVE` kills it for the whole process. This module therefore hosts a
 //! single reference-counted hidden `HWND_MESSAGE` hub registering mouse (`1:2`),
-//! keyboard (`1:6`), and where Windows allows it pen (`D:2`) and touch screen (`D:4`) with `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` on the first
-//! subscriber and calling `RIDEV_REMOVE` + `DestroyWindow` only when the last
-//! subscriber drops.
+//! keyboard (`1:6`), and where Windows allows it pen (`D:2`) and touch screen (`D:4`)
+//! with `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` on the first subscriber and calling
+//! `RIDEV_REMOVE` + `DestroyWindow` only when the last subscriber drops.
 //!
 //! Raw input from a physical device names that device; input from `SendInput`,
 //! which the host injects for clients or MCP agents, names none (`hDevice == NULL`).
