@@ -503,6 +503,43 @@ fn unreadable_display_recovery_journal_is_quarantined_cleanly() -> Result<()> {
 }
 
 #[test]
+fn a_display_recovery_journal_another_program_holds_is_kept_and_read_later() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_DELETE: u32 = 4;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let crashed = Journal {
+        entries: BTreeMap::from([(
+            "tv".into(),
+            Entry {
+                hdr: Some((false, true)),
+                ..Default::default()
+            },
+        )]),
+        ..Default::default()
+    };
+    butterpollo_session::state::write_json(&path, &crashed)?;
+    let bytes = std::fs::read(&path)?;
+    // The file can be moved while it is held, but not read.
+    let held = std::fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_DELETE)
+        .open(&path)?;
+
+    let pending = AtomicBool::new(false);
+    let unread = |_: &Path| -> Result<()> { unreachable!("nothing was read to recover") };
+    assert!(initialize_in_with(&path, &pending, unread)?.is_some());
+    assert!(pending.load(Ordering::Acquire));
+    assert!(recover_pending_at_with(&path, &pending, unread).is_err());
+    assert!(pending.load(Ordering::Acquire));
+    assert!(update_journal_at(&path, 1, 1, |_| {}).is_err());
+    drop(held);
+
+    assert_eq!(std::fs::read(&path)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn pending_leftover_entries_remain_recoverable_when_journal_marked_stale() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("display-recovery.json");
