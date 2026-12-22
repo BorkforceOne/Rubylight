@@ -591,7 +591,7 @@ class Watch(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn('failure', out)
 
-    def dispatch_macs(self, lint, *argv, others=()):
+    def dispatch_macs(self, lint, *argv, others=(), heads=('abc',), workflows='macos,ios'):
         """--dispatch macos,ios where Nightjar Android's desktop-lint ended as `lint` (a list: one answer per look)."""
         answers = list(lint) if isinstance(lint, list) else [lint]
         android = [] if lint is None else [('Nightjar Android', 'in_progress', '', 'push')]
@@ -601,16 +601,17 @@ class Watch(unittest.TestCase):
         def gh(*args, check=True):
             calls.append(args)
             if args[:2] == ('run', 'list'):
-                started = any(call[0] == 'workflow' and 'macos' in call[2] for call in calls)
-                return self.runs(*android, *(macs if started else ()))
+                started = [call[2] for call in calls if call[0] == 'workflow']
+                again = [('Nightjar Android', 'completed', 'success', 'workflow_dispatch')] if 'nightjar-android.yml' in started else []
+                return self.runs(*android, *again, *(macs if 'nightjar-macos.yml' in started else ()))
             if args[:2] == ('run', 'view'):
                 answer = answers.pop(0) if len(answers) > 1 else answers[0]
                 return json.dumps(dict(jobs=[dict(name='desktop', conclusion='failure'), dict(name='desktop-lint', conclusion=answer)]))
             return ''
-        out = io.StringIO()
-        with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
-                mock.patch.object(ci.time, 'sleep'), contextlib.redirect_stdout(out):
-            code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--dispatch', 'macos,ios', *argv])
+        out, heads = io.StringIO(), list(heads)
+        with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci.time, 'sleep'), contextlib.redirect_stdout(out), \
+                mock.patch.object(ci, 'remote_head', side_effect=lambda _: heads.pop(0) if len(heads) > 1 else heads[0]):
+            code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--dispatch', workflows, *argv])
         return code, out.getvalue(), [call[2] for call in calls if call[0] == 'workflow']
 
     def test_the_macs_start_only_once_linux_has_compiled_the_commit(self):
@@ -624,6 +625,20 @@ class Watch(unittest.TestCase):
                 self.assertIn(said, out)
         self.assertEqual(self.dispatch_macs('failure', '--anyway')[2], both)
         self.assertEqual(json.loads(self.dispatch_macs('failure', '--json')[1])['status'], 'not_compiled')
+        # The Macs would start on whatever the branch has by then.
+        got, out, started = self.dispatch_macs('success', heads=('abc', 'def'))
+        self.assertEqual((got, started), (2, []), out)
+        self.assertIn('moved from abc to def', out)
+
+    def test_an_android_run_started_with_the_macs_replaces_the_failed_one(self):
+        # Only the new run is asked; it is the first to be looked at.
+        code, out, started = self.dispatch_macs(['success', 'failure'], workflows='android,macos')
+        self.assertEqual(started, ['nightjar-android.yml', 'nightjar-macos.yml'], out)
+        self.assertEqual(ci.compiled.__defaults__, ((),))
+        with mock.patch.object(ci, 'runs_for', return_value=json.loads(self.runs(('Nightjar Android', 'completed', 'failure', 'push')))), \
+                mock.patch.object(ci, 'gh', return_value=json.dumps(dict(jobs=[dict(name='desktop-lint', conclusion='failure')]))):
+            self.assertEqual(ci.compiled('wip/x', 'abc'), 'failure')
+            self.assertIsNone(ci.compiled('wip/x', 'abc', {0}))
 
     def test_the_job_the_macs_wait_for_exists(self):
         workflow, job = ci.COMPILES
@@ -1649,6 +1664,9 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         source = next(s for s in jobs['publish']['steps'] if 'gen_ios_source.py' in s.get('run', ''))
         self.assertIn("!contains(env.VERSION, '-')", source['if'])
         self.assertNotIn('tvos', source['run'])
+        # A run for other code cannot push out the one a release waits for, and only one publishes at a time.
+        self.assertIn('inputs.tag || github.event.client_payload.sha', apple['concurrency']['group'])
+        self.assertIn('needs.plan.outputs.tag', jobs['publish']['concurrency']['group'])
         # Homebrew offers a version only once its disk image is published.
         self.assertEqual(jobs['homebrew']['needs'], ['plan', 'publish'])
         self.assertIn('gh release download "$TAG" -p "$dmg"', runs['homebrew'])
@@ -1673,6 +1691,10 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                     continue
                 self.assertIn('gate', job['needs'], f'{name}/{job_name}')
                 self.assertIn("needs.gate.outputs.green != 'true'", job['if'], f'{name}/{job_name}')
+                # Then a branch must build all that main would; only filling main's caches may differ.
+                for step in job['steps']:
+                    if 'refs/heads/main' in str(step.get('if', '')) + str(step.get('env', '')):
+                        self.assertRegex(f"{step.get('uses', '')} {step.get('run', '')}", 'cache', f'{name}/{job_name}')
         # The release's commit is built once, by the dry run that its tag publishes.
         mirror = (ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8')
         self.assertIn('client_payload[release]=$release', mirror)

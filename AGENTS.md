@@ -14,7 +14,7 @@ Windows Moonlight host by [RamazanKara](https://github.com/RamazanKara/Rubylight
 
 ## Batches
 
-- Main stays releasable. Finished pieces merge in small batches with one build round each: the same checks pass on the laptop first, then push `wip/<batch>` once, start the Macs once with `python3 tools/ci.py <branch> --dispatch macos,ios`, then give main that same commit. Nightjar's green results are taken over, not repeated.
+- Main stays releasable. Finished pieces merge in small batches with one build round each: the same checks pass on the laptop first, then push `wip/<batch>` once, start the Macs once with `python3 tools/ci.py <branch> --dispatch macos,ios`. That watches only the Macs: when `python3 tools/ci.py <branch>` exits 0 as well, give main that same commit. Nightjar's green results are taken over, not repeated.
 - A change that touches streaming needs a device run. Nothing merges that makes time to first picture, uneven or lost pictures, input delay, reconnecting or stability worse without a stated reason.
 - Never lower a check, a test or an architecture baseline to get something in.
 

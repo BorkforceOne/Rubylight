@@ -148,10 +148,11 @@ def runs_for(branch, sha):
     return [r for r in data if r['headSha'] == sha]
 
 
-def compiled(branch, sha):
-    """What the COMPILES job says of this commit: its conclusion, 'pending', or None where no run has it."""
+def compiled(branch, sha, earlier=()):
+    """What the COMPILES job says of this commit: its conclusion, 'pending', or None where no run has it. Runs in
+    `earlier` don't count."""
     workflow, wanted = WORKFLOW_NAMES[COMPILES[0]], COMPILES[1]
-    runs = [r for r in runs_for(branch, sha) if r['workflowName'] == workflow]
+    runs = [r for r in runs_for(branch, sha) if r['workflowName'] == workflow and r['databaseId'] not in earlier]
     for run_info in sorted(runs, key=lambda r: r['createdAt'], reverse=True):
         jobs = json.loads(gh('run', 'view', str(run_info['databaseId']), '--json', 'jobs', check=False) or '{}').get('jobs', [])
         job = next((j for j in jobs if j.get('name') == wanted), None)
@@ -162,13 +163,17 @@ def compiled(branch, sha):
     return None
 
 
-def wait_until_compiled(branch, sha, args):
+def wait_until_compiled(branch, sha, args, earlier=()):
     """None once the commit compiles, else why the Macs stay off and the exit code for it."""
     started = time.monotonic()
     while True:
-        state = compiled(branch, sha)
+        state = compiled(branch, sha, earlier)
         waited = time.monotonic() - started
         if state == 'success':
+            # The Macs start on the branch, not on a commit.
+            head = remote_head(branch)
+            if head != sha:
+                return f'No Mac started: {branch} moved from {sha[:9]} to {(head or "nothing")[:9]}. Run this again.', 2
             return None
         if state not in ('pending', None):
             return f'No Mac started: {COMPILES[1]} did not pass on {sha[:9]} ({state}). Fix that first.', 1
@@ -349,7 +354,8 @@ def main(argv=None):
         before = {r['databaseId'] for r in runs_for(branch, sha)}
         for key in sorted(wanted, key=lambda k: k in SCARCE):
             if key in SCARCE and not args.anyway:
-                refused = wait_until_compiled(branch, sha, args)
+                # A new run was started above: an earlier one's result is no answer.
+                refused = wait_until_compiled(branch, sha, args, before if COMPILES[0] in wanted else ())
                 if refused:
                     msg, code = refused
                     if as_json:

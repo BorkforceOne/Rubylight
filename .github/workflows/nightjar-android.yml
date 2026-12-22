@@ -256,7 +256,8 @@ jobs:
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       - name: Test and rebuild the shipped Rust protocol
         env:
-          FULL_ANDROID_BUILD: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+          # A branch builds everything too: main takes its result over (already-green).
+          FULL_ANDROID_BUILD: ${{ github.event_name != 'pull_request' }}
         run: |
           if [ "$FULL_ANDROID_BUILD" = "true" ]; then
             rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
@@ -274,7 +275,7 @@ jobs:
           fi
           bash protocol/build-android.sh
       - name: Configure a disposable signing key for minified build validation
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
             -alias validation -keyalg RSA -keysize 3072 -validity 2 \
@@ -284,13 +285,13 @@ jobs:
           echo 'BP_KEY_ALIAS=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       - name: Build debug and release APKs
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PrustProfile=android-ci :app:assembleDebug :app:assembleRelease
           -x lintVitalRelease -x lintVitalAnalyzeRelease
       - name: Build single-ABI debug APK
-        if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PabiFilters=arm64-v8a -PrustProfile=android-dev
@@ -364,7 +365,7 @@ jobs:
             gradle-build-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
       - *restore-gradle-buildcache
       - name: Configure a disposable signing key for the release variants
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
             -alias validation -keyalg RSA -keysize 3072 -validity 2 \
@@ -375,12 +376,12 @@ jobs:
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       # The release variant lints as the release scripts build it; debug is the dev build.
       - name: Lint debug and release
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:lintDebug :app:lintRelease
       - name: Lint debug
-        if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:lintDebug
