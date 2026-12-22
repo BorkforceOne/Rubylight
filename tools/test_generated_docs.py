@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HOST_DOCS = [d for d in generated_docs.DOCS if d.render is not None]
 NIGHTJAR_DOCS = [
     d for d in generated_docs.DOCS
-    if generated_docs.NIGHTJAR_SETTINGS_TOML in d.inputs
+    if d.render is None and generated_docs.NIGHTJAR_SETTINGS_TOML in d.inputs
 ]
 
 
@@ -74,11 +74,10 @@ class HostSettingsCodegen(unittest.TestCase):
     def test_check_detects_staleness_without_mutating_and_regen_fixes_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            # Copy settings.toml and all generated targets into temp worktree.
-            toml_src = ROOT / generated_docs.SETTINGS_TOML
-            toml_dst = root / generated_docs.SETTINGS_TOML
-            toml_dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(toml_src, toml_dst)
+            # Copy both settings.toml files and all generated targets into temp worktree.
+            for toml in (generated_docs.SETTINGS_TOML, generated_docs.NIGHTJAR_SETTINGS_TOML):
+                (root / toml).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / toml, root / toml)
             for doc in HOST_DOCS:
                 dst = root / doc.path
                 dst.parent.mkdir(parents=True, exist_ok=True)
