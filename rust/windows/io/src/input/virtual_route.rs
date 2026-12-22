@@ -2,6 +2,15 @@
 
 use super::*;
 
+fn keyboard_routes(
+    inputs: &[INPUT],
+) -> Option<std::sync::MutexGuard<'static, BTreeMap<HidKey, bool>>> {
+    inputs
+        .iter()
+        .any(|input| input.r#type == INPUT_KEYBOARD)
+        .then(|| HELD_KEY_ROUTES.lock().unwrap())
+}
+
 impl Injector {
     /// Whether this stream currently routes mouse events to a ready virtual mouse
     /// (first-party VHF or usbip-win2 fallback).
@@ -155,7 +164,11 @@ impl Injector {
                 MouseRoute::Auto
             }
         };
-        let mut key_routes = HELD_KEY_ROUTES.lock().unwrap();
+        // Pure mouse traffic cannot change the route of a held key. Keep
+        // mixed batches under the shared lock for the entire ordered send.
+        let mut shared_routes = keyboard_routes(inputs);
+        let mut empty_routes = BTreeMap::new();
+        let key_routes = shared_routes.as_deref_mut().unwrap_or(&mut empty_routes);
         // A key pressed via VHF by any client must release through `deliver_virtual`
         // (either releasing on VHF or dropping without an unmatched SendInput up),
         // even if this releasing injector does not have `vhf_keyboard` enabled.
@@ -180,9 +193,9 @@ impl Injector {
         if !any_virtual {
             let sent = (self.inject)(inputs);
             if sent > 0 {
-                record_sendinput_keys(&inputs[..sent], &mut key_routes);
+                record_sendinput_keys(&inputs[..sent], key_routes);
             }
-            drop(key_routes);
+            drop(shared_routes);
             if self.cursor_wake && sent > 0 {
                 let (next_vanish, has_abs, has_rel) = virtual_hid::scan_delivered_cursor_wake(
                     self.vanish_wake_pending.get(),
@@ -228,14 +241,14 @@ impl Injector {
             inputs,
             routed,
             kb_routed,
-            &mut key_routes,
+            key_routes,
             route_of,
             &mut inject_with_wake,
             virtual_hid::single_display,
             apply_mouse,
             apply_key,
         );
-        drop(key_routes);
+        drop(shared_routes);
         if self.cursor_wake && sent > 0 {
             let (next_vanish, has_abs, has_rel) = virtual_hid::scan_delivered_cursor_wake(
                 self.vanish_wake_pending.get(),
@@ -764,6 +777,13 @@ mod tests {
                 },
             },
         }
+    }
+
+    #[test]
+    fn only_batches_with_keyboard_events_take_the_key_route_lock() {
+        let motion = mouse_input(MOUSEEVENTF_MOVE, 4, 5);
+        assert!(keyboard_routes(&[motion, mouse_input(MOUSEEVENTF_LEFTUP, 0, 0)]).is_none());
+        assert!(keyboard_routes(&[motion, key_input(0x41)]).is_some());
     }
 
     #[test]

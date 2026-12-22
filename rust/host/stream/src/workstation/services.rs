@@ -1349,14 +1349,34 @@ impl Services for WindowsServices {
         let Some(host) = self.host.upgrade() else {
             return false;
         };
-        let attachment_valid = || {
+        let attached = || {
             self.epoch.load(Ordering::Acquire) == epoch
-                && current(&host, m)
-                && (m.role != Role::Control || self.controller_session(m).is_ok())
+                && live(&host)
+                && (m.role != Role::Control
+                    || self.observed.lock().is_ok_and(|observed| {
+                        observed
+                            .as_ref()
+                            .is_some_and(|o| o.controller == Some(m.id))
+                    }))
         };
-        if packets.is_empty() || !attachment_valid() {
+        if packets.is_empty() || !live(&host) {
             return false;
         }
+        let Some(mut recheck) = host.paired.read().ok().and_then(|paired| {
+            host.work_access
+                .video_recheck(&paired.clients, &m.device, m.path, m.role)
+        }) else {
+            return false;
+        };
+        if !attached() {
+            return false;
+        }
+        let mut attachment_valid = || {
+            host.paired
+                .read()
+                .is_ok_and(|paired| recheck(&paired.clients))
+                && attached()
+        };
         let mut bytes = 0;
         let mut record = Vec::with_capacity(32 + packets[0].len());
         for packet in packets {

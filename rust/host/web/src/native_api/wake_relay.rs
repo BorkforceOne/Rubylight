@@ -19,7 +19,7 @@ fn failure(refused: Refused) -> Failure {
     match refused {
         Refused::Permission => Failure::new(
             ErrorCode::PermissionRequired,
-            "Turn on Launch applications or Host control for this device in the Rubylight console.",
+            "Turn on Launch apps or Host control for this device in the Rubylight console.",
         ),
         Refused::Off => Failure::new(
             ErrorCode::Forbidden,
@@ -43,7 +43,7 @@ fn failure(refused: Refused) -> Failure {
     }
 }
 
-/// `GET /wake/relay` (Launch applications or Host control).
+/// `GET /wake/relay` (Launch apps or Host control).
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
     let info = tokio::task::spawn_blocking(move || wake_relay::info(&h, &client))

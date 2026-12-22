@@ -57,7 +57,7 @@ pub(super) struct Streams {
     open: Option<Open>,
     /// The unit buffers, kept from frame to frame.
     spare: Vec<Vec<u8>>,
-    shards: PacketBlock,
+    shards: PacketSlab,
 }
 
 impl Streams {
@@ -66,7 +66,7 @@ impl Streams {
             slices,
             open: None,
             spare: Vec::new(),
-            shards: PacketBlock::new(),
+            shards: PacketSlab::new(),
         }
     }
 
@@ -256,12 +256,12 @@ impl Streams {
             let early_blocks = open.frame.blocks_built();
             let mut stopped = false;
             let mut fatal = None;
-            let pushed = open.frame.push_blocks(
+            let pushed = open.frame.push_slab(
                 packetizer,
                 bytes,
                 last,
                 &mut self.shards,
-                |shards, filled, block| {
+                |shards, block| {
                     if shared.stop.load(Ordering::Acquire) {
                         stopped = true;
                         anyhow::bail!("video sender stopped");
@@ -269,12 +269,11 @@ impl Streams {
                     if fatal.is_some() {
                         anyhow::bail!("video sender enqueue aborted");
                     }
-                    // Swap the whole PacketBlock with a recycled one in O(1)
-                    // instead of swapping every shard individually.
-                    let recycled = shared.state.lock().unwrap().take_block();
-                    let out = std::mem::replace(shards, recycled);
+                    // The paced sender returns each slab after its last batch.
+                    let out = std::mem::replace(shards, shared.take_slab());
+                    let filled = out.len();
                     let prepared = Prepared {
-                        blocks: PreparedBlocks::Blocks(InlineBlocks::one(out)),
+                        blocks: InlineBlocks::one(out),
                         counts: InlineBlocks::one(filled),
                         layout: InlineBlocks::one((block.data, block.parity)),
                         packetizer: wire.clone(),

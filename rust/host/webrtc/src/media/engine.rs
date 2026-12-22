@@ -78,46 +78,30 @@ fn parse_av1_obu(data: &[u8], at: usize) -> Result<(usize, bool)> {
 /// Drop the temporal-delimiter OBUs: RFC 9628 says not to send them, and the receiver adds its
 /// own. Other OBUs pass byte for byte, moved down in the frame's own buffer.
 pub fn strip_av1_temporal_delimiters(mut data: Vec<u8>) -> Result<Vec<u8>> {
-    // Where the next kept OBU goes.
-    let mut kept = 0;
-    let mut at = 0;
+    let range = compact_av1(&mut data, false)?;
+    data.truncate(range.end);
+    Ok(data)
+}
+
+/// Keep non-delimiter OBUs in one contiguous range. When a consumer can
+/// borrow a sub-slice, leave leading delimiters in front of that range.
+/// Move only bytes after an interior gap and parse every OBU exactly once.
+pub(super) fn compact_av1(data: &mut [u8], skip_prefix: bool) -> Result<std::ops::Range<usize>> {
+    let (mut start, mut kept, mut at) = (0, 0, 0);
     while at < data.len() {
-        let (end, keep) = parse_av1_obu(&data, at)?;
+        let (end, keep) = parse_av1_obu(data, at)?;
         if keep {
             if kept != at {
                 data.copy_within(at..end, kept);
             }
             kept += end - at;
+        } else if skip_prefix && start == kept {
+            start = end;
+            kept = end;
         }
         at = end;
     }
-    data.truncate(kept);
-    Ok(data)
-}
-
-/// Share an AV1 access unit as `Arc<[u8]>` with temporal-delimiter OBUs removed.
-///
-/// When temporal delimiters appear only as a leading prefix (the normal hardware-encoder layout),
-/// slices `&data[start..]` directly into `Arc<[u8]>` in a single copy instead of shifting the
-/// `Vec` in place first and copying again into `Arc`.
-pub(crate) fn share_av1_without_temporal_delimiters(data: Vec<u8>) -> Result<Arc<[u8]>> {
-    let mut at = 0;
-    let mut kept_start: Option<usize> = None;
-    let mut middle_td = false;
-    while at < data.len() {
-        let (end, keep) = parse_av1_obu(&data, at)?;
-        if keep {
-            kept_start.get_or_insert(at);
-        } else if kept_start.is_some() {
-            middle_td = true;
-        }
-        at = end;
-    }
-    if !middle_td {
-        let start = kept_start.unwrap_or(data.len());
-        return Ok(Arc::from(&data[start..]));
-    }
-    Ok(strip_av1_temporal_delimiters(data)?.into())
+    Ok(start..kept)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 //! never redirects a release to the new foreground window.
 
 use super::*;
-use butterpollo_input_policy::hid_keymap::{HidKey, from_scancode};
+use butterpollo_input_policy::hid_keymap::keyboard_scancode;
 use butterpollo_session::workstation::{
     presentation::feed::input::{
         Endpoint, Event, PEN_BUTTON_BARREL, PEN_BUTTON_ERASER, PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE,
@@ -419,15 +419,7 @@ impl BoundWindow {
 }
 
 fn key(code: u16, down: bool, repeat: bool) -> Result<Message> {
-    let usage = HidKey::Keyboard(u8::try_from(code)?);
-    let (scan, extended) = [false, true]
-        .into_iter()
-        .find_map(|ext| {
-            (1..=0x7f)
-                .find(|&n| from_scancode(n, ext) == Some(usage))
-                .map(|n| (n, ext))
-        })
-        .context("unsupported key")?;
+    let (scan, extended) = keyboard_scancode(u8::try_from(code)?).context("unsupported key")?;
     // SAFETY: a numeric translation only, on the child worker.
     let vk = unsafe {
         MapVirtualKeyW(

@@ -21,7 +21,6 @@ mod handle;
 mod pacing;
 mod worker;
 
-use engine::share_av1_without_temporal_delimiters;
 pub use engine::{Engine, strip_av1_temporal_delimiters};
 pub use handle::{AudioSender, CandidateSender, ControlSender, Feed, Followers, MediaHandle};
 pub use pacing::{Batch, SendQueue};
@@ -202,15 +201,33 @@ pub struct VideoFrame {
 pub enum FrameData {
     /// Only this transport sends it: moved here, and copied into str0m once, by the media thread.
     Owned(Vec<u8>),
+    /// Asynchronous handoff from the encoder. Returning the Vec is independent
+    /// of queue admission, connection state and successful packetization.
+    Pooled(EncoderBytes),
     /// Every transport of a session with guests sends it ([`Followers`]): copied once, before any
     /// of them. AV1's temporal delimiters are out already.
     Shared(Arc<[u8]>),
 }
 
+/// An encoder buffer on loan until str0m's immutable payload is created or the
+/// access unit is dropped. It follows the same pool policy as Encoded::drop.
+pub struct EncoderBytes(Vec<u8>);
+
+impl Drop for EncoderBytes {
+    fn drop(&mut self) {
+        butterpollo_win_graphics::frame_pool::give(std::mem::take(&mut self.0));
+    }
+}
+
 impl FrameData {
+    pub(super) fn take_encoder_buffer(data: &mut Vec<u8>) -> Self {
+        Self::Pooled(EncoderBytes(std::mem::take(data)))
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Owned(data) => data.len(),
+            Self::Pooled(data) => data.0.len(),
             Self::Shared(data) => data.len(),
         }
     }
@@ -220,12 +237,19 @@ impl FrameData {
     }
 
     /// The buffer every transport sends from, ready for `codec`.
-    pub(crate) fn share(self, codec: VideoCodec) -> Result<Arc<[u8]>> {
-        Ok(match (self, codec) {
-            (Self::Owned(data), VideoCodec::Av1) => share_av1_without_temporal_delimiters(data)?,
-            (Self::Owned(data), _) => data.into(),
-            (Self::Shared(data), _) => data,
-        })
+    pub(crate) fn share(mut self, codec: VideoCodec) -> Result<Arc<[u8]>> {
+        let data = match self {
+            Self::Shared(data) => return Ok(data),
+            Self::Owned(ref mut data) => data,
+            Self::Pooled(ref mut bytes) => &mut bytes.0,
+        };
+        // str0m owns one Arc slice, shared across every guest. Skip a leading
+        // AV1 delimiter in the slice instead of shifting the whole buffer.
+        let range = match codec {
+            VideoCodec::Av1 => engine::compact_av1(data, true)?,
+            _ => 0..data.len(),
+        };
+        Ok(Arc::from(&data[range]))
     }
 }
 

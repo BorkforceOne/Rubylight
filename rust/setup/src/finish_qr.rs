@@ -22,6 +22,8 @@ const CONNECT: Duration = Duration::from_millis(200);
 
 pub const HEADING: &str = "Rubylight is installed";
 pub const OPEN_CONSOLE: &str = "Open Rubylight Console";
+/// The heading when setup could not start the host: no console to open yet.
+pub const NOT_READY: &str = "Rubylight is installed but not ready";
 const STARTING: &str =
     "Rubylight is still starting. If the console does not load yet, try again in a minute.";
 
@@ -97,8 +99,20 @@ pub fn text(summary: &str, host: Host) -> String {
     }
 }
 
-/// Show the finish screen unless setup is quiet; open the console if asked.
-pub fn show_if_interactive(quiet: bool, started: bool, web_port: u16, summary: &str) {
+/// Show the finish screen unless setup is quiet; open the console if asked. `not_ready`: why the
+/// host does not answer, which comes first and with the log instead of the console.
+pub fn show_if_interactive(
+    quiet: bool,
+    started: bool,
+    not_ready: Option<&str>,
+    web_port: u16,
+    summary: &str,
+) {
+    if let Some(why) = not_ready.filter(|_| !quiet) {
+        crate::log::line("finish screen: host not ready");
+        crate::show_problem(NOT_READY, &format!("{why}\n\n{summary}"));
+        return;
+    }
     // The last look (two connects) still ends within HOST_WAIT.
     let limit = HOST_WAIT - 2 * CONNECT;
     let finish = plan(quiet, started, || {

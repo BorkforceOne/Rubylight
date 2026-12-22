@@ -372,7 +372,18 @@ fn stale_pframes_ahead_of_recovery_keyframe_are_dropped_after_drop() {
         ..TransportOptions::default()
     });
     let shared = &handle.shared;
-    let video = |keyframe| frame_of(h264_frame(keyframe, 800), keyframe);
+    // Exercise the same encoder loans across queue overflow, stale epochs
+    // and successful recovery without growing the test's actual RTP frames.
+    let video = |keyframe| {
+        use butterpollo_win_graphics::frame_pool;
+        let mut bytes =
+            frame_pool::copy_with_headroom(&h264_frame(keyframe, 800), frame_pool::POOLED);
+        VideoFrame {
+            data: FrameData::take_encoder_buffer(&mut bytes),
+            capture: Instant::now(),
+            keyframe,
+        }
+    };
 
     // Stream starts cleanly with K0 processed by the worker.
     assert_eq!(handle.submit_video(video(true)), Submit::Queued);

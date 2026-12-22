@@ -170,7 +170,7 @@ pub(super) fn validate_streaming_session(
         return Ok(());
     }
     bail!(
-        "The host Windows session is disconnected or changing. Retry in a moment. After using RDP, use Maintenance > Windows session > Return to console, or sign in at the PC."
+        "The host Windows session is disconnected or changing. Retry in a moment. After using Remote Desktop, open Troubleshoot in the Rubylight console and choose Return to console, or sign in at the PC."
     )
 }
 

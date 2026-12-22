@@ -557,3 +557,37 @@ fn full_range_codes_give_the_rgb_the_limited_codes_give() {
         }
     }
 }
+
+#[test]
+fn cached_units_follow_every_frame_field_and_scene_refresh() {
+    for profile in [Profile::P81, Profile::P84, Profile::P101] {
+        let mut writer = Writer::new(700).with_profile(profile);
+        for i in 0..36 {
+            match i {
+                4 => writer.set_metadata(hdr10()),
+                6 => writer.set_target_nits(1800),
+                8 | 12 => writer.sample(&Smoothed {
+                    stats: stats(0.01, 0.35, 0.85),
+                    scene_cut: i == 12,
+                }),
+                16 => writer.forget_measurements(),
+                18 => writer = writer.with_full_range(true),
+                20 => writer.set_metadata(Metadata::default()),
+                24 => writer = writer.with_profile(Profile::P84),
+                28 => writer = writer.with_profile(Profile::P101),
+                32 => writer = writer.with_profile(Profile::P81),
+                22.. => writer.sample(&Smoothed {
+                    stats: stats(0.01, 0.3 + i as f32 * 0.01, 0.9),
+                    scene_cut: false,
+                }),
+                _ => {}
+            }
+            // Use both prefixes again after each change of static fields.
+            let key = i == 10 || i % 4 == 1;
+            let mut reference = writer.clone();
+            let expected = reference.frame(key).unit();
+            assert_eq!(writer.unit(key), expected, "{profile:?} frame {i}");
+            assert_eq!(writer.refresh, reference.refresh);
+        }
+    }
+}

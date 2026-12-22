@@ -236,14 +236,22 @@ pub struct RunHeader<'a> {
 /// `trun` `data_offset` patched to point into the streamed `mdat` payload that follows; runs
 /// without samples are left out.
 pub fn fragment_header(sequence: u32, runs: &[RunHeader<'_>]) -> Vec<u8> {
-    let runs: Vec<&RunHeader<'_>> = runs.iter().filter(|run| !run.samples.is_empty()).collect();
     let mut b = Bmff::new();
+    // Allow moof + mfhd and the largest mdat header, then the traf boxes
+    // and up to three u32 fields per sample. Offsets still use actual lengths.
+    b.buf.reserve(
+        40 + runs
+            .iter()
+            .map(|run| 64 + 12 * run.samples.len())
+            .sum::<usize>(),
+    );
     b.begin(b"moof");
     b.begin_full(b"mfhd", 0, 0);
     b.u32(sequence);
     b.end();
     let mut offsets = Vec::with_capacity(runs.len());
-    for run in &runs {
+    let mut payload = 0u64;
+    for run in runs.iter().filter(|run| !run.samples.is_empty()) {
         b.begin(b"traf");
         b.begin_full(b"tfhd", 0, 0x0002_0000);
         b.u32(run.track_id);
@@ -254,7 +262,8 @@ pub fn fragment_header(sequence: u32, runs: &[RunHeader<'_>]) -> Vec<u8> {
         let flags = 0x001 | 0x100 | 0x200 | if run.sample_flags { 0x400 } else { 0 };
         b.begin_full(b"trun", 0, flags);
         b.u32(u32::try_from(run.samples.len()).unwrap_or(u32::MAX));
-        offsets.push(b.len());
+        offsets.push((b.len(), payload));
+        payload += run.payload_len;
         b.u32(0);
         for sample in run.samples {
             b.u32(sample.duration);
@@ -271,16 +280,13 @@ pub fn fragment_header(sequence: u32, runs: &[RunHeader<'_>]) -> Vec<u8> {
         b.end();
     }
     b.end();
-    let payload: u64 = runs.iter().map(|run| run.payload_len).sum();
-    let large = payload + 8 > u64::from(u32::MAX);
+    let large = payload > u64::from(u32::MAX) - 8;
     let header: u64 = if large { 16 } else { 8 };
-    let mut at = b.len() as u64 + header;
-    for (slot, run) in offsets.into_iter().zip(&runs) {
-        b.patch_u32(slot, u32::try_from(at).unwrap_or(u32::MAX));
-        at += run.payload_len;
+    let first = b.len() as u64 + header;
+    for (slot, offset) in offsets {
+        b.patch_u32(slot, u32::try_from(first + offset).unwrap_or(u32::MAX));
     }
     let mut out = b.buf;
-    out.reserve(header as usize);
     if large {
         out.extend_from_slice(&1u32.to_be_bytes());
         out.extend_from_slice(b"mdat");

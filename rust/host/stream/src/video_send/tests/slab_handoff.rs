@@ -3,12 +3,11 @@
 
 use super::super::*;
 use super::*;
+use butterpollo_media_policy::packet::PacketBlock;
 
 /// Flattens a prepared chunk of blocks into its per-packet datagrams.
 fn packets(prepared: &Prepared) -> Vec<Vec<u8>> {
-    let PreparedBlocks::Slabs(slabs) = &prepared.blocks else {
-        panic!("whole-frame preparation must use PreparedBlocks::Slabs");
-    };
+    let slabs = &prepared.blocks;
     assert_eq!(slabs.len(), prepared.counts.len());
     let mut packets = Vec::new();
     for (slab, &count) in slabs.iter().zip(prepared.counts.iter()) {
@@ -190,46 +189,13 @@ fn skip_pending_returns_whole_frame_slabs_to_the_slot_pool() {
         let state = wait_prepared(&sender);
         let ready = state.ready.as_ref().unwrap();
         assert!(!ready.idr);
-        assert!(matches!(&ready.blocks, PreparedBlocks::Slabs(_)));
+        assert_eq!(ready.blocks.len(), ready.counts.len());
     }
     assert!(sender.skip_pending().unwrap() <= 1);
     assert!(
         sender.slot.take_slab().capacity_bytes() > 0,
         "the skipped frame's slab returned to the slot pool"
     );
-    assert!(sender.slot.state.lock().unwrap().recycled.is_empty());
-}
-
-/// Slabs and packet blocks recycle into their own pools without mixing.
-#[test]
-fn prepared_blocks_recycle_slabs_and_blocks_into_separate_pools() {
-    let mut state = empty_state();
-    let pool = SlabPool::default();
-    let mut slab = PacketSlab::new();
-    slab.prepare(3, 128);
-    let mut blocks: InlineBlocks<PacketBlock> = InlineBlocks::new();
-    blocks.push(vec![vec![7; 128]; 2]);
-    let mut spill = Vec::new();
-    let detached = PreparedBlocks::Slabs(InlineBlocks::one(slab)).recycle(&mut state, &mut spill);
-    assert!(spill.is_empty());
-    assert!(state.recycled.is_empty());
-    for slab in detached.unwrap() {
-        pool.give(slab);
-    }
-    let returned = pool.take();
-    assert_eq!(returned.len(), 3);
-    assert_eq!(returned.stride(), 128);
-    assert!(returned.capacity_bytes() >= 3 * 128);
-    assert_eq!(pool.take().capacity_bytes(), 0);
-    assert!(
-        PreparedBlocks::Blocks(blocks)
-            .recycle(&mut state, &mut spill)
-            .is_none()
-    );
-    assert!(spill.is_empty());
-    assert_eq!(state.recycled.len(), 1);
-    assert_eq!(state.recycled[0].len(), 2);
-    assert_eq!(pool.take().capacity_bytes(), 0);
 }
 
 /// A whole frame sent from hunks of slab data records the exact packets that
@@ -259,7 +225,7 @@ fn slab_frame_interior_drops_record_exact_sent_packets_and_recycle_slabs() {
     let (total_packets, start_sequence, layout) = {
         let state = wait_prepared(&sender);
         let ready = state.ready.as_ref().unwrap();
-        assert!(matches!(&ready.blocks, PreparedBlocks::Slabs(_)));
+        assert_eq!(ready.blocks.len(), ready.counts.len());
         (
             ready.counts.iter().sum::<usize>(),
             ready.packetizer.sequence,
@@ -364,10 +330,6 @@ fn slab_frame_interior_drops_record_exact_sent_packets_and_recycle_slabs() {
             assert_eq!(bytes, (1040 + wire_overhead) as u32);
         }
     }
-    assert!(
-        sender.slot.state.lock().unwrap().recycled.is_empty(),
-        "slab frame used no block pool"
-    );
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut taken = Vec::new();
     loop {
@@ -420,7 +382,7 @@ fn slab_frame_refused_completely_accounts_drops_and_recycles_slabs() {
     let (layout_len, planned) = {
         let state = wait_prepared(&sender);
         let ready = state.ready.as_ref().unwrap();
-        assert!(matches!(&ready.blocks, PreparedBlocks::Slabs(_)));
+        assert_eq!(ready.blocks.len(), ready.counts.len());
         (ready.layout.len(), ready.planned_frame.unwrap())
     };
     let shared = sender.slot.clone();
@@ -463,7 +425,6 @@ fn slab_frame_refused_completely_accounts_drops_and_recycles_slabs() {
     assert_eq!(recorded.len(), 2, "{recorded:?}");
     assert_eq!(recorded[0], (1, planned.0 as u32, planned.1 as u32));
     assert_eq!(recorded[1], (1, 0, 0));
-    assert!(sender.slot.state.lock().unwrap().recycled.is_empty());
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut taken = Vec::new();
     while taken.len() < layout_len {

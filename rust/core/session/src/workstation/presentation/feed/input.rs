@@ -517,7 +517,7 @@ impl<S: WindowSource> Feed<S> {
                     Ok(sent)
                 })
                 .and_then(|sent| {
-                    source.recheck()?;
+                    source.recheck_after_input()?;
                     Ok(sent)
                 });
             let Ok(delivered) = delivered else {

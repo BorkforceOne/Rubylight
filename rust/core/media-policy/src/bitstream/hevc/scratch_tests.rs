@@ -170,3 +170,37 @@ fn multi_slice_frames_rewrite_bit_identically_whole_or_slice_by_slice_and_reuse_
     );
     assert!(frame_buf.is_empty());
 }
+
+#[test]
+fn slice_reference_scratch_resets_after_errors_and_handles_maximal_prediction_flags() {
+    let mut explicit = Writer::default();
+    explicit.ue(16);
+    explicit.ue(16);
+    for _ in 0..32 {
+        explicit.ue(0);
+        explicit.flag(true);
+    }
+    let raw = explicit.finish();
+    let sets = [short_term_set(&mut Reader::new(&raw), 0, 1, &[]).unwrap()];
+    assert_eq!(sets[0].len(), 32);
+
+    let mut predicted = Writer::default();
+    predicted.flag(true);
+    predicted.ue(0);
+    predicted.flag(false);
+    predicted.ue(0);
+    for _ in 0..=32 {
+        predicted.flag(false);
+        predicted.flag(false);
+    }
+    let bits = predicted.finish();
+    let mut scratch = Rps::default();
+    short_term_set_into(&mut Reader::new(&raw), 0, 0, &[], &mut scratch).unwrap();
+    let allocation = scratch.negative.as_ptr();
+    assert!(short_term_set_into(&mut Reader::new(&raw[..2]), 0, 0, &[], &mut scratch).is_err());
+    short_term_set_into(&mut Reader::new(&bits), 1, 1, &sets, &mut scratch).unwrap();
+    assert_eq!(scratch.len(), 0);
+    short_term_set_into(&mut Reader::new(&raw), 0, 0, &[], &mut scratch).unwrap();
+    assert_eq!(scratch.len(), 32);
+    assert_eq!(scratch.negative.as_ptr(), allocation);
+}

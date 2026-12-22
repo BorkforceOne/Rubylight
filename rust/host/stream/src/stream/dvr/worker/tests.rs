@@ -259,7 +259,7 @@ fn buffered_recording_audio_counts_toward_live_quota_and_enforces_limit_when_vid
     worker.recording.as_mut().unwrap().audio(AudioPacket {
         pts_us: 10_000,
         samples: 240,
-        data: Arc::new(vec![0x11; 512]),
+        data: Arc::from(vec![0x11; 512]),
     });
     worker.update_live();
     assert!(shared.live().quota_used_bytes >= written + 512);
@@ -269,7 +269,7 @@ fn buffered_recording_audio_counts_toward_live_quota_and_enforces_limit_when_vid
         worker.recording.as_mut().unwrap().audio(AudioPacket {
             pts_us: i * 20_000,
             samples: 240,
-            data: Arc::new(vec![0x22; 512]),
+            data: Arc::from(vec![0x22; 512]),
         });
     }
     assert!(worker.tick(Instant::now()));

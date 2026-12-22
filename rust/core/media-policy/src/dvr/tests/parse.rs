@@ -465,3 +465,29 @@ proptest! {
         let _ = av1::sequence_header(&seq);
     }
 }
+
+#[test]
+fn unchanged_keyframes_borrow_the_epoch_but_new_sets_after_slices_split_it() {
+    use std::borrow::Cow;
+    for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
+        let idr = frame(codec, 0, true);
+        let epoch = ParamSets::from_frame(codec, &idr.data);
+        for input in [&idr.data[..], &frame(codec, 1, false).data[..]] {
+            let sets = ParamSets::for_keyframe(codec, input, Some(&epoch));
+            assert!(matches!(sets, Some(Cow::Borrowed(s)) if std::ptr::eq(s, &epoch)));
+        }
+        let mut changed = idr.data.to_vec();
+        match codec {
+            VideoCodec::H264 => changed.extend(annexb(&[&[0x68, 0x37]])),
+            VideoCodec::Hevc => changed.extend(annexb(&[&[0x44, 1, 0x37]])),
+            VideoCodec::Av1 => changed = vec![0x0a, 1, 0x37],
+        }
+        let updated = ParamSets::for_keyframe(codec, &changed, Some(&epoch)).unwrap();
+        assert_ne!(*updated, epoch);
+        assert_eq!(*updated, ParamSets::from_frame(codec, &changed));
+        assert_eq!(
+            *ParamSets::for_keyframe(codec, &idr.data, Some(&updated)).unwrap(),
+            epoch
+        );
+    }
+}

@@ -20,7 +20,8 @@ use rubylight_native_api::mcp_ipc::{
     DisplayGeometry, FrameCaptureResult, HeldRelease, IPC_PROTOCOL_VERSION, MAX_AUDIT_ENTRIES,
     MAX_IPC_REQUEST_BYTES, MAX_IPC_RESPONSE_BYTES, McpErrorCode, McpIpcError, McpIpcRequest,
     McpIpcResponse, McpOp, McpProfile, McpResult, McpTarget, MouseActionKind, MouseActionReq,
-    MouseButton, SessionStatusResult, TelemetrySnapshot, WatchdogReport, redact_clipboard_summary,
+    MouseButton, SessionStatusResult, TelemetrySnapshot, WatchdogReport, encode_capture_base64,
+    redact_clipboard_summary,
 };
 use rubylight_native_api::workstation_agent::WorkstationAgentAction;
 
@@ -2429,12 +2430,12 @@ impl HostMcpDispatcher {
 
         let frame_hash = fnv1a_64(&rgba);
         let (rgba_base64, encoded_base64, out_format) = if raw_rgba {
-            (Some(base64_encode(&rgba)), None, None)
+            (Some(encode_capture_base64(&rgba)), None, None)
         } else {
             let png_bytes = encode_png(width, height, &rgba)?;
             (
                 None,
-                Some(base64_encode(&png_bytes)),
+                Some(encode_capture_base64(&png_bytes)),
                 Some(CaptureFormat::Png),
             )
         };
@@ -2799,38 +2800,6 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 {
-            u32::from(chunk[1])
-        } else {
-            0
-        };
-        let b2 = if chunk.len() > 2 {
-            u32::from(chunk[2])
-        } else {
-            0
-        };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 /// Axis-aligned pixel rectangle on the virtual desktop (origins may be negative

@@ -223,6 +223,7 @@ impl Gamepads {
         {
             return Ok(());
         }
+        self.reconciled = None;
         let completed: Vec<_> = {
             let mut queue = self.attaches.lock().unwrap();
             self.attach_pending

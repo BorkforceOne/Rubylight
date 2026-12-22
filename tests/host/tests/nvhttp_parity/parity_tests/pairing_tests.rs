@@ -155,13 +155,11 @@ async fn otp_expiry_wrong_auth_and_pairing_disable_do_not_create_devices() {
         .unwrap()
         .values
         .insert("enable_pairing".into(), "false".into());
-    assert_eq!(
-        do_pair(f.host.clone(), &args, peer)
-            .await
-            .unwrap_err()
-            .to_string(),
-        "pairing is disabled"
-    );
+    let refused = do_pair(f.host.clone(), &args, peer)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("choose Allow pairing"), "{refused}");
     assert!(f.host.otp.lock().unwrap().typed.is_some());
 }
 

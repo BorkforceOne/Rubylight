@@ -8,9 +8,9 @@ use butterpollo_stream::{state::Shared, tls::Connection, wake};
 
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LIST, "List applications")
+    require(&client, LIST, "List apps")
         .or_else(|_| require(&client, VIEW, "View streams"))
-        .or_else(|_| require(&client, LAUNCH, "Launch applications"))?;
+        .or_else(|_| require(&client, LAUNCH, "Launch apps"))?;
     let local = c.local.ip();
     let wake = tokio::task::spawn_blocking(move || wake::readiness(&h, false, Some(local)))
         .await

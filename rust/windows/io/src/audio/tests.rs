@@ -53,7 +53,7 @@ fn capture_samples_with_output_rate(
         .unwrap(),
         output_rate,
         identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
-        matrix,
+        matrix: matrix.into_iter().flatten().collect(),
         input: vec![0.; 2],
         output: vec![0.; channels],
         trimmed: 0,
@@ -117,7 +117,12 @@ fn an_identity_capture_queues_what_a_mixing_one_queues() {
     ];
     let identity = butterpollo_media_policy::audio::mix_matrix(2, 3, 2).unwrap();
     let mixing = butterpollo_media_policy::audio::mix_matrix(2, 3, 6).unwrap();
-    for (name, matrix) in [("identity", identity), ("mixing", mixing)] {
+    let weighted = vec![vec![0.25, 0.75], vec![-0.5, 0.125]];
+    for (name, matrix) in [
+        ("identity", identity),
+        ("mixing", mixing),
+        ("weighted", weighted),
+    ] {
         let mut samples = capture_samples_with(48_000, matrix.clone());
         // SAFETY: raw contains complete float stereo frames and outlives the call.
         unsafe { samples.push_packet(raw.as_ptr().cast(), raw.len() / 2, 0) };

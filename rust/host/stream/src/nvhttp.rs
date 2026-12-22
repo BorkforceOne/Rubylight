@@ -108,6 +108,14 @@ impl std::fmt::Display for LaunchFailure {
     }
 }
 impl std::error::Error for LaunchFailure {}
+/// This device has no pairing record (or presents another device's certificate).
+pub(crate) const CLIENT_NOT_PAIRED: &str =
+    "This PC does not know this device. Pair it again, then start the stream.";
+/// This device's pairing record exists but the PC has it switched off.
+pub(crate) const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.";
+/// This device is paired and enabled but lacks the permission this launch needs.
+pub(crate) const CLIENT_NOT_PERMITTED: &str =
+    "Turn on Launch apps for this device in the Rubylight console, under Devices.";
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
 pub(crate) fn wait_for_teardown(
     sessions: &Mutex<Sessions>,
@@ -246,17 +254,21 @@ pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Re
         .as_deref()
         .context("client certificate required")?;
     let state = h.paired.read().unwrap();
-    let c = state
-        .client_by_certificate(der)
-        .context("client is not paired or is disabled")?;
+    let Some(c) = state.client_by_certificate(der) else {
+        bail!(match state.refused_by_certificate(der) {
+            Some(known) if !known.enabled => CLIENT_DISABLED,
+            Some(_) => CLIENT_NOT_PERMITTED,
+            None => CLIENT_NOT_PAIRED,
+        });
+    };
     if !c.allows(permission) {
         let permission = match permission {
-            0x0100_0000 => "List applications",
+            0x0100_0000 => "List apps",
             0x0200_0000 => "View streams",
-            0x0400_0000 => "Launch applications",
-            _ => "the requested operation",
+            0x0400_0000 => "Launch apps",
+            _ => "this permission",
         };
-        bail!("client permission denied: enable {permission} for this device in the host console");
+        bail!("Turn on {permission} for this device in the Rubylight console, under Devices.");
     }
     crate::wake::note_client_request(h);
     Ok(as_requested(c.clone(), connection))
@@ -343,7 +355,7 @@ pub fn authenticated_viewer(h: &Shared, connection: &Connection) -> Result<Clien
     let client = authenticated(h, connection, 0)?;
     if client.perm & VIEW == 0 {
         bail!(
-            "client permission denied: enable View streams or Launch applications for this device in the host console"
+            "Turn on View streams or Launch apps for this device in the Rubylight console, under Devices."
         );
     }
     Ok(client)
@@ -448,7 +460,7 @@ async fn applist(
     };
     if !client.allows(1 << 24) {
         // As in Vibepollo: one entry that tells the user what to change.
-        return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Permission denied - enable &quot;List applications&quot; for this device in the host's Web UI</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
+        return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Turn on &quot;List apps&quot; for this device in the Rubylight console</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
     }
     h.request_codec_probe();
     h.wait_for_startup_codecs(STARTUP_CODEC_WAIT).await;

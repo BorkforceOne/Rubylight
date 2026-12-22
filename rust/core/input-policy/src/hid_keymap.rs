@@ -259,9 +259,44 @@ pub const fn resolve(vk: u16, scancode: u16, extended: bool) -> Option<HidKey> {
     None
 }
 
+/// Invert the Set 1 table at compile time. Prefer the first non-extended
+/// scancode for an alias, matching the Windows input worker's search order.
+pub const fn keyboard_scancode(usage: u8) -> Option<(u16, bool)> {
+    const SCANS: [u8; 256] = {
+        let mut table = [0; 256];
+        let mut code = 1u16;
+        while code < 256 {
+            if code != 0x80
+                && let Some(HidKey::Keyboard(key)) = from_scancode(code & 0x7f, code >= 0x80)
+                && table[key as usize] == 0
+            {
+                table[key as usize] = code as u8;
+            }
+            code += 1;
+        }
+        table
+    };
+    match SCANS[usage as usize] {
+        0 => None,
+        code => Some(((code & 0x7f) as u16, code >= 0x80)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_scancode_matches_ordered_search_for_every_usage() {
+        for usage in 0..=u8::MAX {
+            let expected = [false, true].into_iter().find_map(|ext| {
+                (1..=0x7f)
+                    .find(|&n| from_scancode(n, ext) == Some(HidKey::Keyboard(usage)))
+                    .map(|n| (n, ext))
+            });
+            assert_eq!(keyboard_scancode(usage), expected, "usage {usage}");
+        }
+    }
 
     #[test]
     fn maps_alphanumerics_modifiers_navigation_and_media_keys() {

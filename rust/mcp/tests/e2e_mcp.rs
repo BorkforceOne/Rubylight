@@ -2477,6 +2477,31 @@ mod unix_e2e {
             "nearest-neighbor baseline alignment must yield 0.0% diff: {static_wait_meta}"
         );
 
+        // Re-selecting a display starts a new baseline even if the bridge
+        // reports the very same display ID, dimensions and isolation flag.
+        let previous = client
+            .call_tool("screen_capture", json!({ "format": "png" }))
+            .await;
+        let old_hash = text_json(&previous)["frame_hash"].as_u64().unwrap();
+        let selection = client
+            .call_tool(
+                "agent_control",
+                json!({ "action": "select_spectator_display" }),
+            )
+            .await;
+        assert_ne!(selection["isError"], Value::Bool(true));
+        bridge.state.lock().await.blank_frame = true;
+        let changed = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({ "since_hash": old_hash, "format": "png", "timeout_ms": 100 }),
+            )
+            .await;
+        let result = text_json(&changed);
+        assert_eq!(result["frame_hash"], 99);
+        assert_eq!(result["baseline_available"], false);
+        assert!(result["diff_pct"].is_null());
+
         client.close().await;
     }
 }

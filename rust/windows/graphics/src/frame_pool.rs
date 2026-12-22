@@ -102,6 +102,24 @@ pub fn give(buffer: Vec<u8>) {
         .give(buffer);
 }
 
+/// Return a DVR eviction batch. Keep the lock for at most a pool's worth of
+/// decisions, and drop rejected or displaced allocations after releasing it.
+pub fn give_batch(buffers: &mut Vec<Vec<u8>>) {
+    for chunk in buffers.chunks_mut(KEPT) {
+        let eligible = |b: &Vec<u8>| (POOLED..=LARGEST).contains(&b.capacity());
+        if !chunk.iter().any(eligible) {
+            continue;
+        }
+        let mut pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
+        for buffer in chunk {
+            if eligible(buffer) {
+                *buffer = pool.give(std::mem::take(buffer)).unwrap_or_default();
+            }
+        }
+    }
+    buffers.clear();
+}
+
 /// Free every kept buffer, as a stream ends: an idle host holds none.
 pub fn clear() {
     let freed = std::mem::take(&mut POOL.lock().unwrap_or_else(PoisonError::into_inner).0);

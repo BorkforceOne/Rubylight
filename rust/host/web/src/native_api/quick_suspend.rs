@@ -59,7 +59,7 @@ pub async fn resume(
 
 fn require_acting(h: &Shared, c: &Connection) -> Result<Client, Failure> {
     let client = caller(h, c)?;
-    require(&client, LAUNCH, "Launch applications").or_else(|_| require_host_control(&client))?;
+    require(&client, LAUNCH, "Launch apps").or_else(|_| require_host_control(&client))?;
     Ok(client)
 }
 

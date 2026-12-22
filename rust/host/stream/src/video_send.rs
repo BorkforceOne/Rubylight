@@ -10,7 +10,7 @@ use crate::state::{Session, Shared};
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
-    packet::{ConventionalPlan, InlineBlocks, PacketBlock, PacketSlab, SlabPool, VideoPacketizer},
+    packet::{ConventionalPlan, InlineBlocks, PacketSlab, SlabPool, VideoPacketizer},
     performance::{Claim, Claims},
 };
 use butterpollo_win_graphics::{
@@ -24,9 +24,7 @@ pub(crate) use mtu::{
 };
 #[cfg(test)]
 use mtu::{mtu_carries, mtu_warning, tunnel_capped_packet_size_with_outer};
-#[cfg(test)]
-use slot::RECYCLED_BLOCKS;
-use slot::{Frame, Part, Prepared, PreparedBlocks, Slot, State};
+use slot::{Frame, Part, Prepared, Slot, State};
 use std::{
     net::SocketAddr,
     sync::{
@@ -289,7 +287,7 @@ impl Sender {
                          stream: Option<Part>,
                          frame_wire_bytes: Option<usize>,
                          planned_frame: Option<(usize, usize)>| Prepared {
-                            blocks: PreparedBlocks::Slabs(blocks), counts, layout,
+                            blocks, counts, layout,
                             packetizer: wire.clone(), wire_frame, idr,
                             after_invalidation, frame_cap_bytes,
                             cap_target_bytes, reencoded,
@@ -379,7 +377,7 @@ impl Sender {
                      stream: Option<Part>,
                      frame_wire_bytes: Option<usize>,
                      planned_frame: Option<(usize, usize)>| Prepared {
-                        blocks: PreparedBlocks::Slabs(blocks), counts, layout,
+                        blocks, counts, layout,
                         packetizer: wire.clone(), wire_frame, idr,
                         after_invalidation, frame_cap_bytes,
                         cap_target_bytes, reencoded, fec_limited,
@@ -497,7 +495,7 @@ impl Sender {
                 transmitting_keyframe: false,
                 transmitting_remaining: None,
                 recovery_lead: None,
-                recycled: Vec::new(),
+                timed_wait: false,
                 streaming: false,
                 whole_open: false,
                 whole_open_frame: None,
@@ -572,7 +570,6 @@ impl Sender {
     ) -> Result<()> {
         let polled = Instant::now();
         // Declared before the guard, so they drop after the lock is released.
-        let mut spill = Vec::new();
         let mut slab_spills: Vec<InlineBlocks<PacketSlab>> = Vec::new();
         let result = (|| -> Result<()> {
             let mut state = self.slot.state.lock().unwrap();
@@ -589,7 +586,7 @@ impl Sender {
                 // Stamp every output from this poll before any capacity wait.
                 let claimed = polled.checked_sub(latency).unwrap_or(polled);
                 // A keyframe goes out next, not after the frame waiting before it.
-                if encoded.idr && state.skip_pending(&mut spill, &mut slab_spills) {
+                if encoded.idr && state.skip_pending(&mut slab_spills) {
                     tracing::debug!(stream_id=%self.slot.stream_id, "video frame queued before a keyframe skipped");
                     self.slot.skipped();
                 }
@@ -620,7 +617,6 @@ impl Sender {
             }
             Ok(())
         })();
-        drop(spill);
         self.slot.recycle_slabs(slab_spills.into_iter().flatten());
         result
     }
@@ -658,18 +654,16 @@ impl Sender {
     /// it. Returns the backlog left.
     pub fn skip_pending(&self) -> Result<usize> {
         // Declared before the guard, so they drop after the lock is released.
-        let mut spill = Vec::new();
         let mut slab_spills: Vec<InlineBlocks<PacketSlab>> = Vec::new();
         let result = (|| -> Result<usize> {
             let mut state = self.slot.state.lock().unwrap();
             state.backlog()?;
-            if state.skip_pending(&mut spill, &mut slab_spills) {
+            if state.skip_pending(&mut slab_spills) {
                 tracing::debug!(stream_id=%self.slot.stream_id, "video frame queued before a keyframe request skipped");
                 self.slot.skipped();
             }
             state.backlog()
         })();
-        drop(spill);
         self.slot.recycle_slabs(slab_spills.into_iter().flatten());
         result
     }

@@ -469,7 +469,7 @@ where
     let (mut from_driver, mut to_driver) = driver.split();
     let (mut from_client, mut to_client) = tokio::io::split(tunnel);
     let flight = Mutex::new(InFlight::default());
-    let activity = Arc::new(Mutex::new(Instant::now()));
+    let activity = Mutex::new(Instant::now());
     let mut client_pacer = Pacer::new(Some(RELAY_RATE), RELAY_BURST, Instant::now());
     let mut driver_pacer = Pacer::new(Some(RELAY_RATE), RELAY_BURST, Instant::now());
     tokio::select! {
@@ -481,7 +481,7 @@ where
 }
 
 /// Resolves once neither direction has moved for [`IDLE_TIMEOUT`].
-async fn idle_for(activity: &Arc<Mutex<Instant>>) {
+async fn idle_for(activity: &Mutex<Instant>) {
     loop {
         tokio::time::sleep(IDLE_CHECK).await;
         let idle = activity
@@ -495,7 +495,7 @@ async fn idle_for(activity: &Arc<Mutex<Instant>>) {
 }
 
 /// Notes relay traffic in either direction for [`idle_for`].
-fn touch_activity(activity: &Arc<Mutex<Instant>>) {
+fn touch_activity(activity: &Mutex<Instant>) {
     *activity
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
@@ -528,7 +528,7 @@ async fn commands<R, W>(
     to: &mut W,
     flight: &Mutex<InFlight>,
     pacer: &mut Pacer,
-    activity: &Arc<Mutex<Instant>>,
+    activity: &Mutex<Instant>,
 ) -> Result<()>
 where
     R: AsyncRead + Unpin,
@@ -612,7 +612,7 @@ async fn replies<R, W>(
     to: &mut W,
     flight: &Mutex<InFlight>,
     pacer: &mut Pacer,
-    activity: &Arc<Mutex<Instant>>,
+    activity: &Mutex<Instant>,
 ) -> Result<()>
 where
     R: AsyncRead + Unpin,
