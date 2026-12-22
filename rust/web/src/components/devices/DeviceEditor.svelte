@@ -614,23 +614,34 @@
 </form>
 
 <style>
-  .override > summary { padding: var(--space-4) var(--space-5); font-weight: var(--weight-semibold); border-bottom: 1px solid var(--line); }
-  .override[open] > summary { border-bottom: 0; }
   .editor {
     animation: console-fade var(--duration-base) var(--ease-enter);
     display: grid;
     border-top: 1px solid var(--line);
-    background: var(--sunken);
   }
+  /* Folded parts are rows: the name at the start, the chevron at the end. */
+  .override { border-bottom: 1px solid var(--line); }
+  .override > summary {
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    padding-inline: var(--inset) calc(var(--inset) + var(--space-1));
+    font-weight: var(--weight-semibold);
+    border-radius: 0;
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+  .override > summary::after { margin-inline-start: auto; }
+  .override > summary:hover { background: var(--sunken); }
   section {
     display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4) var(--space-5);
-    border-bottom: 1px solid var(--line);
+    gap: var(--space-4);
+    padding: var(--space-5) var(--inset);
     min-width: 0;
   }
+  .editor > section { border-bottom: 1px solid var(--line); }
+  .override > section { padding-block-start: var(--space-2); }
   h3 {
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
   }
   .note {
     font-size: var(--text-xs);
@@ -650,12 +661,12 @@
   }
   footer {
     position: sticky;
-    bottom: 0;
+    bottom: var(--dock-space, 0px);
     display: flex;
     align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     background: var(--panel);
     /* Sits on the last section's rule; stays visible when the footer sticks. */
     box-shadow: var(--rule-above);
@@ -685,13 +696,6 @@
   @media (max-width: 900px) {
     .command-lists {
       grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @media (max-width: 520px) {
-    section,
-    footer {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
     }
   }
 </style>

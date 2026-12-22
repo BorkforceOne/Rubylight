@@ -17,17 +17,27 @@
   import { api, type Client, type UsbAttachment } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
-  import { guardNavigation, link, query } from '../lib/router.svelte';
+  import { guardNavigation, link, navigate, query } from '../lib/router.svelte';
 
-  // Recovery links open the paired list, so reviewing permissions doesn't
-  // generate a new QR code. Keep the panel through a real PIN handshake.
-  const reviewing = $derived(query('view') === 'paired' && !query('pair'));
+  // The list comes first, and no QR code is made until someone wants to pair: by the
+  // button, by a link, by a device that asks, or because nothing is paired yet. The
+  // panel then stays through the handshake, until it is closed.
+  let clients = $state<Client[] | null>(null);
+  let heading = $state<HTMLElement>();
   let pairing = $state(false);
-  const reviewOnly = $derived(reviewing && !pairing && !session.pending.length);
+  const wanted = $derived(
+    Boolean(query('pair')) || session.pending.length > 0 || (query('view') !== 'paired' && clients?.length === 0),
+  );
+  const pairingOpen = $derived(pairing || wanted);
   $effect(() => {
-    if (!reviewing) pairing = false;
-    else if (session.pending.length) pairing = true;
+    if (wanted) pairing = true;
   });
+
+  function closePairing() {
+    pairing = false;
+    if (query('pair')) navigate('/devices');
+    void tick().then(() => heading?.querySelector('button')?.focus());
+  }
 
   async function showPairing() {
     pairing = true;
@@ -36,7 +46,6 @@
     document.getElementById(pin ? 'pair-pin' : 'pair-qr')?.focus();
   }
 
-  let clients = $state<Client[] | null>(null);
   let loadError = $state('');
   /** Why this PC offers no Sleep PC; null when it does. */
   let sleepUnavailable = $state<string | null>(null);
@@ -266,21 +275,17 @@
 <details class="more" use:menu><summary>Manage<Icon name="chevron" size={14} /></summary><div class="menu-list"><Button variant="danger" size="sm" disabled={acting} busy={busy === 'unpair-all'} onclick={unpairAll}>Unpair all</Button></div></details>
 {/snippet}
 
-{#snippet addDevice()}
-  {#if reviewOnly}
-    <Button variant="primary" icon="link" onclick={showPairing}>Pair a device</Button>
-  {:else if clients?.length}
-    <a class="jump" href="#paired-devices">{clients.length} paired {clients.length === 1 ? 'device' : 'devices'} <Icon name="chevron" size={16} /></a>
-  {/if}
-{/snippet}
-
-<header class="page-header devices-heading">
+<header class="page-header devices-heading" bind:this={heading}>
   <h1>Devices</h1>
-  {@render addDevice()}
+  {#if !pairingOpen}
+    <Button variant="primary" icon="plus" onclick={showPairing}>Pair a device</Button>
+  {:else if clients?.length && !session.pending.length}
+    <Button icon="x" onclick={closePairing}>Close pairing</Button>
+  {/if}
 </header>
 
 <!-- The list polled below tells the pairing panel when a device pairs. -->
-{#if !reviewOnly}
+{#if pairingOpen}
   <PairPanel {clients} onrefresh={load} />
 {/if}
 
@@ -398,17 +403,6 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
-  .jump {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    color: var(--accent-text);
-    font-weight: var(--weight-semibold);
-    text-decoration: none;
-  }
-  .jump:hover { text-decoration: underline; }
-  .jump :global(svg) { transform: rotate(90deg); }
   :global(#paired-devices) { --sticky-offset: calc(var(--bar-height) + var(--space-3)); }
   .permission { color: var(--ink-2); font-size: var(--text-sm); }
   /* Row menus: a quiet button that opens a small list over the page. */
@@ -457,8 +451,7 @@
     width: 42px;
     height: 42px;
     border-radius: var(--radius);
-    background: var(--sunken);
-    border: 1px solid var(--line);
+    background: var(--control);
     color: var(--ink-2);
     font-family: var(--font-display);
     font-size: var(--text-md);
@@ -470,10 +463,8 @@
   }
   .avatar.connected {
     background: var(--ok-soft);
-    border-color: var(--ok-line);
     color: var(--ok);
   }
-  .open .avatar { background: var(--panel); }
   .network-memory {
     margin: var(--space-1) 0 0;
     font-size: var(--text-sm);
@@ -494,12 +485,12 @@
     align-items: baseline;
     gap: var(--space-2);
     color: var(--ink-2);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
     border-top: 1px solid var(--line);
     font-size: var(--text-sm);
   }
   .work-link :global(svg) { align-self: flex-start; margin-block-start: 2px; color: var(--muted); }
-  .work-link a { color: var(--accent-text); font-weight: var(--weight-medium); }
+  .work-link a { color: var(--ink); font-weight: var(--weight-medium); }
   .devices {
     margin: 0;
     padding: 0;
@@ -516,13 +507,7 @@
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
     flex-wrap: wrap;
-    padding: var(--space-4) var(--space-5);
-    transition: background-color var(--duration-fast) var(--ease-standard);
-  }
-  .device:hover,
-  .device:focus-within,
-  .open .device {
-    background: var(--sunken);
+    padding: var(--space-4) var(--inset);
   }
   .identity {
     display: grid;
@@ -552,10 +537,11 @@
     min-height: var(--control-height);
     padding-block: 0;
     cursor: pointer;
-    color: var(--accent-text);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
   }
+  .access-details summary:hover { color: var(--ink); }
   .access-details span {
     display: block;
     color: var(--ink-2);
@@ -571,7 +557,6 @@
     align-self: center;
   }
   @media (max-width: 520px) {
-    .work-link { padding-inline: var(--space-4); }
     .device {
       padding: var(--space-4);
       align-items: flex-start;

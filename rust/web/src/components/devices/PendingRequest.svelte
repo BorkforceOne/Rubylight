@@ -36,7 +36,6 @@
     gap: var(--space-2) var(--space-3);
     flex-wrap: wrap;
     padding: var(--space-4);
-    border: 1px solid var(--accent-line);
     border-radius: var(--radius-lg);
     background: var(--accent-soft);
     animation: arrive var(--duration-slow) var(--ease-enter);

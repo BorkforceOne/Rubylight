@@ -192,7 +192,6 @@
     font-family: var(--font);
     font-size: var(--text-md);
     font-weight: var(--weight-regular);
-    letter-spacing: var(--tracking-label);
   }
   .compact .pin {
     width: 8rem;

@@ -87,7 +87,7 @@
     align-content: start;
     margin: 0;
     padding: var(--space-2) var(--space-3) var(--space-3);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius);
     background: var(--panel);
     min-width: 0;
