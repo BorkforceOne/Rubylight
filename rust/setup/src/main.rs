@@ -532,37 +532,7 @@ fn run_install(args: &Arguments) -> i32 {
     // adapters as they are, as an update from the console does.
     let mut apply_wake = true;
     if !args.quiet {
-        // A side-by-side installation is never converted without saying so.
-        if found.installed_side_by_side() {
-            let hosts = found.other_hosts();
-            let names = detect::in_words(&hosts);
-            let (heading, other) = if hosts.is_empty() {
-                ("Rubylight runs side by side".to_owned(), None)
-            } else {
-                (
-                    format!("Rubylight runs alongside {names}"),
-                    Some(format!("Replace {names}…")),
-                )
-            };
-            loop {
-                let choice = ui::ask(
-                    TITLE,
-                    &heading,
-                    "Setup updates Rubylight and keeps it side by side: other hosts and their drivers are not changed.",
-                    "Update Rubylight",
-                    other.as_deref(),
-                    None,
-                );
-                if choice.other {
-                    ui::message_box(TITLE, &detect::conversion_refusal(&hosts));
-                    continue;
-                }
-                if !choice.accepted {
-                    return 1223;
-                }
-                break;
-            }
-        } else if !args.side_by_side
+        if !args.side_by_side
             && found.current().is_none()
             && let Some(hosts) = detect::host_choice(&found)
         {

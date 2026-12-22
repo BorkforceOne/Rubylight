@@ -200,11 +200,31 @@ fn side_by_side_promises_no_change_and_no_replacement() {
     assert!(updating.contains("does not change Sunshine"), "{updating}");
 }
 #[test]
-fn a_conversion_is_refused_with_the_way_to_do_it() {
-    let text = conversion_refusal(&["Vibepollo".to_owned()]);
-    assert!(text.contains("To replace Vibepollo"), "{text}");
-    assert!(text.contains("uninstall Rubylight"), "{text}");
-    assert!(text.contains("Nothing has been changed"), "{text}");
+fn a_side_by_side_update_says_on_its_one_page_how_to_replace_the_other_host() {
+    let folder = default_folder();
+    let mut found = Found {
+        service: host_service::SIDE_BY_SIDE,
+        other_services: vec!["SunshineService".into()],
+        ..Default::default()
+    };
+    // A new installation chose side by side a moment ago.
+    let installing = summary(&found, &folder, true, false);
+    assert!(!installing.contains("To replace"), "{installing}");
+    found.service_install = Some(folder.clone());
+    assert!(found.installed_side_by_side());
+    let updating = summary(&found, &folder, true, true);
+    assert!(updating.contains("runs side by side"), "{updating}");
+    assert!(updating.contains("SunshineService"), "{updating}");
+    assert!(updating.contains("are not changed"), "{updating}");
+    assert!(
+        updating.contains("To replace the host behind"),
+        "{updating}"
+    );
+    assert!(updating.contains("uninstall Rubylight"), "{updating}");
+    // Alone on this PC there is nothing to replace.
+    found.other_services.clear();
+    let alone = summary(&found, &folder, true, true);
+    assert!(!alone.contains("To replace"), "{alone}");
 }
 #[test]
 fn the_summary_names_system_changes_and_the_privacy_statement() {
