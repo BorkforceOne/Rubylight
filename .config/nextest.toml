@@ -38,7 +38,9 @@ priority = 100
 # skips the slowest (>3s) full-window layout sweeps, fuzz loops, and heavy CPU simulation tests
 # while keeping 100% coverage in [profile.default] and [profile.ci].
 # Run only the skipped tests with `cargo nextest run --profile slow`.
+# One run shows every failure: these run on shared machines, where a second run waits its turn.
 [profile.local]
+fail-fast = false
 slow-timeout = { period = "15s", terminate-after = 4 }
 default-filter = '''
 not (
