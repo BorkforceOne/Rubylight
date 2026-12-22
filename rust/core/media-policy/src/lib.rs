@@ -136,6 +136,7 @@ pub mod audio_dsp;
 pub mod audio_passthrough;
 pub mod bandwidth_probe;
 pub mod bitstream;
+pub mod burst_parity;
 pub mod capture_policy;
 pub mod clock_sync;
 pub mod codec_support;

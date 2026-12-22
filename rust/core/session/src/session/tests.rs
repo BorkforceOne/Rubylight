@@ -2,6 +2,7 @@
 use super::*;
 use crate::state::Client;
 
+mod burst;
 mod fec;
 mod keyframe_loss;
 mod lifecycle;

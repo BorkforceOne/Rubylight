@@ -8,7 +8,8 @@
 //! modelled links ([`scenarios`]), and a checked-in numeric baseline ([`baseline`]) compared
 //! for equality. What runs in the loop is Rubylight's: [`LinkRate`] (loss after FEC, standing
 //! queues and probes, over [`WireBudget`]), the packet-level [`Congestion`] controller fed
-//! per-packet arrival feedback, the route pacing of [`network_pacing::rate_bps`] (Wi-Fi keeps
+//! per-packet arrival feedback, the parity a burst of loss raises ([`burst_parity`]), the
+//! route pacing of [`network_pacing::rate_bps`] (Wi-Fi keeps
 //! twice the bitrate, a wired route 800 Mbps) or the controller's own pace, and Moonlight's
 //! FEC block layout from [`VideoPacketizer`].
 //!
@@ -29,6 +30,7 @@ mod scenarios;
 use std::time::{Duration, Instant};
 
 use crate::adaptive_bitrate::WireBudget;
+use crate::burst_parity::{self, BurstParity};
 use crate::congestion::{self, Congestion, Feedback, PacketResult};
 use crate::link_rate::{self, LinkRate};
 use crate::network_pacing;
@@ -121,6 +123,8 @@ struct StreamCfg {
     repair_pct: u32,
     /// Delay from a frame's last packet to the host reading the client's report.
     feedback_ms: u64,
+    /// The host raises the parity while a burst of loss lasts ([`burst_parity`]).
+    burst_parity: bool,
 }
 
 impl Default for StreamCfg {
@@ -138,10 +142,12 @@ impl Default for StreamCfg {
             keyframe_pct: 300,
             repair_pct: 150,
             feedback_ms: 2,
+            burst_parity: true,
         }
     }
 }
 
+#[derive(Clone, Debug)]
 struct Scenario {
     name: &'static str,
     seed: u64,
@@ -356,6 +362,8 @@ fn simulate(sc: &Scenario) -> Trace {
     let fps = u64::from(sc.stream.fps.max(1));
     let mut index: u32 = 0;
     let mut sender_free_us = 0u64;
+    let mut burst = BurstParity::default();
+    let mut average = burst_parity::Average::default();
     for now_ms in 0..sc.duration_ms {
         let now_us = now_ms * 1_000;
         let phase = *sc
@@ -374,7 +382,9 @@ fn simulate(sc: &Scenario) -> Trace {
             let wire_frame = index;
             let idr = std::mem::take(&mut keyframe_due);
             let repair = !idr && std::mem::take(&mut repair_due);
-            let allowance = u64::from(encoder_kbps) * 125 * period.as_micros() as u64 / 1_000_000;
+            let raised = burst.percent().unwrap_or(FEC);
+            let picture = |kbps: u32| u64::from(kbps) * 125 * period.as_micros() as u64 / 1_000_000;
+            let allowance = picture(burst_parity::encoder_kbps(encoder_kbps, FEC, raised));
             let jitter = sc.stream.size_jitter_pct;
             let scale = 100 + rng.below(u64::from(2 * jitter) + 1) - u64::from(jitter);
             let mut bytes = if phase.idle {
@@ -400,7 +410,7 @@ fn simulate(sc: &Scenario) -> Trace {
                 rc_debt -= pay;
                 bytes -= pay;
             }
-            let packetizer = VideoPacketizer {
+            let mut packetizer = VideoPacketizer {
                 sequence: 0,
                 frame: wire_frame,
                 iv_counter: 0,
@@ -409,11 +419,22 @@ fn simulate(sc: &Scenario) -> Trace {
                 min_fec: 0,
                 key: None,
             };
+            let shards = |payload: u64| (payload as usize + 8).div_ceil(PACKET_SIZE - 16);
+            let limit = if idr || repair {
+                burst_parity::REPAIR_PICTURES
+                    * burst_parity::picture_packets(shards(picture(encoder_kbps)), FEC, 0)
+            } else {
+                average.packets()
+            };
+            // The pace is the ordinary share's, as `Session::fec_percent` gives it.
+            let steady = packetizer.clone();
+            packetizer.fec_percent =
+                burst_parity::picture_percent(FEC, raised, shards(bytes.max(1)), 0, limit);
             let layout = packetizer.block_layout(bytes.max(1) as usize);
             let packets: u64 = layout.iter().map(|(d, p)| (d + p) as u64).sum();
             let pace_bps = cc.as_ref().and_then(|c| c.pace_bps).unwrap_or_else(|| {
                 let needed =
-                    network_pacing::video_wire_rate_bps(&packetizer, encoder_kbps, period, true);
+                    network_pacing::video_wire_rate_bps(&steady, encoder_kbps, period, true);
                 network_pacing::rate_bps(0, encoder_kbps, 0, sc.stream.wireless, needed)
             });
             let gap_us = DATAGRAM * 8 * 1_000_000 / pace_bps.max(1);
@@ -427,6 +448,7 @@ fn simulate(sc: &Scenario) -> Trace {
                 keyframe_due = true;
                 continue;
             }
+            average.note(wire_frame, packets as usize);
             lr.on_sent(
                 wire_frame,
                 packets as u32,
@@ -445,6 +467,8 @@ fn simulate(sc: &Scenario) -> Trace {
             let blocks = layout.len() as u8;
             for (block, &(data, parity)) in layout.iter().enumerate() {
                 let (mut got_data, mut got_parity) = (0u16, 0u16);
+                // Moonlight reports a block it rebuilds once enough of it is there.
+                let (mut holes, mut missing) = (0u16, 0u16);
                 for i in 0..data + parity {
                     let sent_us = send_us;
                     send_us += gap_us;
@@ -453,6 +477,9 @@ fn simulate(sc: &Scenario) -> Trace {
                         Fate::Arrived(us) => {
                             last_arrival = last_arrival.max(us);
                             t.delivered_bytes += DATAGRAM;
+                            if usize::from(got_data + got_parity) < data {
+                                holes = missing;
+                            }
                             if i < data {
                                 got_data += 1;
                             } else {
@@ -460,7 +487,10 @@ fn simulate(sc: &Scenario) -> Trace {
                             }
                             Some(us)
                         }
-                        Fate::Lost | Fate::Refused => None,
+                        Fate::Lost | Fate::Refused => {
+                            missing += 1;
+                            None
+                        }
                     };
                     results.push(PacketResult {
                         sent_us,
@@ -478,12 +508,12 @@ fn simulate(sc: &Scenario) -> Trace {
                         frame: wire_frame,
                         highest_received: 0,
                         next_contiguous: 0,
-                        missing_before_highest: 0,
+                        missing_before_highest: holes,
                         data: data as u16,
                         parity: parity as u16,
                         received_data: got_data,
                         received_parity: got_parity,
-                        percentage: FEC as u8,
+                        percentage: packetizer.fec_percent as u8,
                         block: block as u8,
                         blocks,
                     };
@@ -510,9 +540,27 @@ fn simulate(sc: &Scenario) -> Trace {
         for report in due.drain(..) {
             match report {
                 Report::Status(status) => {
+                    let lost = lr.frame_lost(&status);
+                    // As `Session::record_fec_status` hands it on. A client reports a block
+                    // the moment it can rebuild it, with as many packets as it has data.
+                    let rebuilt = Status {
+                        received_parity: status.data.saturating_sub(status.received_data),
+                        ..status
+                    };
+                    if !lost
+                        && burst.percent().is_some()
+                        && burst_parity::needed_raise(&rebuilt, FEC, lr.reordered())
+                    {
+                        burst.on_saved(at(now_us));
+                        lr.on_saved(&status, false, at(now_us));
+                        continue;
+                    }
                     lr.on_status(&status, at(now_us));
-                    if lr.frame_lost(&status) {
+                    if lost {
                         lr.on_unrecoverable(status.frame, false, at(now_us));
+                        if sc.stream.burst_parity {
+                            burst.on_lost(FEC, burst_parity::lost_share(&status), at(now_us));
+                        }
                     }
                 }
                 Report::Lost(frame) => {
@@ -541,6 +589,7 @@ fn simulate(sc: &Scenario) -> Trace {
             t.queue.push(link.queue_us(now_us));
         }
         if now_ms % TICK_MS == 0 {
+            burst.tick(at(now_us));
             let limited = lr.tick(at(now_us), rtt, FEC, period, encoder_kbps, !phase.idle);
             if let Some(change) = lr.take_change() {
                 use link_rate::ChangeKind;
