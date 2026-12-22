@@ -44,7 +44,7 @@ Run `stream_doctor`, then follow its first cause.
 | `network_loss`, `network_delay`, `sending_late` | See problem 3. |
 | nothing found | The device. In Nightjar compare **Frame pacing**; check that the display runs at the stream's rate or a multiple. |
 
-A stutter every few seconds or minutes in a steady rhythm on Wi-Fi is usually a background scan: a fixed channel in the router, or a cable. When **Why did my stream stutter?** in Nightjar offers **Keep Wi-Fi awake (this stream)**, try that first; the setting is off by default.
+A stutter every few seconds or minutes in a steady rhythm on Wi-Fi is usually a background scan: a fixed channel in the router, or a cable. Short, regular hitches can be the device's Wi-Fi sleeping: try **Keep Wi-Fi awake (this stream)** when **Why did my stream stutter?** in Nightjar offers it; the setting is off by default.
 
 ### 2. Controls feel delayed
 
