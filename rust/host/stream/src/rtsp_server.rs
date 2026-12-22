@@ -405,6 +405,15 @@ async fn connection(
                         )
                         .as_bytes(),
                     );
+                    // Each SETUP answers for itself, and the replay window takes them in any order.
+                    body.extend_from_slice(
+                        format!(
+                            "a={}:{}\r\n",
+                            rubylight_protocol::rtsp_parallel::DESCRIBE_ATTRIBUTE,
+                            rubylight_protocol::rtsp_parallel::VERSION
+                        )
+                        .as_bytes(),
+                    );
                     if let Some(offer) = butterpollo_media_policy::audio_passthrough::ss_audio_codec_offer(
                         dolby,
                         launch_audio_channels,
