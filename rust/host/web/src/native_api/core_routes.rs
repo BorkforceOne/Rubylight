@@ -14,7 +14,7 @@ use butterpollo_session::{
     state::{App, Client},
 };
 use butterpollo_stream::{
-    couch_menu as stream_couch_menu, invites, library, mic, nucleus, state::Shared,
+    couch_menu as stream_couch_menu, game_updates, invites, library, mic, nucleus, state::Shared,
     tls::Connection, usb_forward,
 };
 use rubylight_native_api as native_api;
@@ -57,13 +57,15 @@ fn library_of(h: &Shared, client: &Client) -> native_api::library::Library {
     apps.retain(|app| visible(app.id()));
     // The same directory `/appasset` serves covers and hero art from.
     let assets = h.assets.parent().unwrap_or(&h.assets);
-    native::library_with_artwork(
+    let mut library = native::library_with_artwork(
         &apps,
         scan.as_ref(),
         current,
         |app| cover_fingerprint(app, assets),
         |app| hero_fingerprint(app, assets),
-    )
+    );
+    game_updates::add(h, &mut library);
+    library
 }
 
 fn file_fingerprint(path: &Path) -> String {
