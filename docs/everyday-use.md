@@ -103,7 +103,7 @@ Pairing a device gives it no Work permissions. This also applies to the first de
 4. Under **Device access**, select **Edit access** for a paired device. Work uses your signed-in Windows account inside the child session. Choose only the permissions you trust that device to use (viewing, control, terminal, clipboard, files, audio playback, internet access, and approval at this PC).
 5. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes Work permissions for all devices and cuts off active sessions immediately.
 
-**Resource preference** (**Balanced**, **Protect local gaming**, **Workstation priority**, or **Custom**) governs how Workstation shares CPU and GPU headroom with local gaming. For a controller-only game while someone uses the PC, see [background games with the co-op helper](nucleus-coop.md#background-streams).
+**Resource preference** (**Balanced**, **Protect local gaming**, **Workstation priority**, or **Custom**) governs how Workstation shares CPU and GPU headroom with local gaming. For a controller-only game while someone uses the PC, see [background streaming](configuration.md#background-streaming).
 
 ## Sleep and wake
 
