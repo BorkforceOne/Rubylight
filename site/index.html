@@ -6,8 +6,8 @@
 <title>Rubylight 8.0 · Stream games and Windows apps</title>
 <meta name="description" content="Stream games from a Windows PC to Nightjar or Moonlight. With Workstation Mode, open apps on a separate desktop while someone plays at the PC. Free and open source.">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#090a0d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0a0e" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://ramazankara.github.io/Rubylight/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Rubylight">
@@ -20,6 +20,7 @@
 <meta property="og:image:alt" content="Rubylight for Windows. A racing game on a monitor and a handheld.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="Figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="style.css">
 <script defer src="gallery.js"></script>
@@ -28,169 +29,65 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <div class="wrap bar">
-    <a class="brand" href="index.html"><img src="favicon.svg" width="30" height="30" alt="">Rubylight</a>
+    <a class="brand" href="index.html"><img src="favicon.svg" width="28" height="28" alt="">Rubylight</a>
     <nav class="topnav" aria-label="Main">
-      <a href="#workstation">Workstation Mode</a>
-      <a href="#tour">Console</a>
-      <a href="#nightjar">Nightjar</a>
+      <a class="section-link" href="#nightjar">Nightjar</a>
+      <a class="section-link" href="#workstation">Workstation Mode</a>
+      <a class="section-link" href="#tour">Console</a>
       <a href="docs/index.html">Docs</a>
+      <a class="source" href="https://github.com/RamazanKara/Rubylight">GitHub</a>
     </nav>
-    <a class="source" href="https://github.com/RamazanKara/Rubylight">GitHub
-      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
-    </a>
-    <a class="button top-download" href="#install">Get started</a>
+    <a class="button" href="#install">Get started</a>
   </div>
 </header>
 <main id="main" tabindex="-1">
   <section class="hero" aria-labelledby="headline">
-    <div class="wrap hero-inner">
-      <div class="hero-copy">
-        <a class="eyebrow" href="rust/RELEASE_NOTES.html">Rubylight 8.0 <span>+</span> Nightjar 8.0</a>
-        <h1 id="headline">One PC.<br>Two worlds<span>.</span></h1>
-        <p>Stream games from Windows to Nightjar or Moonlight. Workstation Mode lets someone use a separate desktop while you play.</p>
-        <div class="actions">
-          <a class="button primary" href="{{download_url}}">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-            Download for Windows
-          </a>
-          <a class="button client" href="https://ramazankara.github.io/nightjar/download.html">Get Nightjar
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
-          </a>
+    <div class="wrap">
+      <h1 id="headline">Play your PC games on your TV, phone or handheld.</h1>
+      <p class="lead">Rubylight is a free Windows app that streams your games to Nightjar or Moonlight.</p>
+      <div class="actions">
+        <a class="button primary" href="{{download_url}}"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+        <a class="button" href="https://ramazankara.github.io/nightjar/download.html">Get Nightjar<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      </div>
+      <p class="facts">Windows 10 or 11 x64 · Open source · <a href="rust/RELEASE_NOTES.html">New in 8.0</a></p>
+      <figure>
+        <div class="screens">
+          <div class="frame console"><picture>
+              <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-stream-dark.webp">
+              <img src="docs/media/readme/console-stream-light.webp" width="1600" height="1000" fetchpriority="high" alt="Rubylight’s Home on the PC while a game streams to another device">
+            </picture></div>
+          <div class="frame phone"><img src="client/docs/assets/readme/phone-home.webp" width="824" height="1830" alt="Nightjar on a phone, showing the same PC’s games"></div>
         </div>
-        <p class="requirements">Windows 10 or 11 x64 <span>·</span> Free and open source</p>
-      </div>
-      <div class="hero-art">
-        <img src="redline.webp" width="1536" height="1024" fetchpriority="high" alt="The same alpine race on a monitor and a handheld.">
-      </div>
+        <figcaption><span class="both">Rubylight on the PC, Nightjar on the phone. </span>Demo library and simulated readings.</figcaption>
+      </figure>
     </div>
   </section>
 
-  <section id="workstation" class="wrap section" aria-labelledby="work-title">
-    <div class="section-title">
-      <div>
-        <p class="eyebrow">Workstation Mode in 8.0</p>
-        <h2 id="work-title">Share the PC. Keep your own screen.</h2>
-      </div>
-      <a class="next" href="docs/workstation-mode.html">Workstation guide</a>
+  <section class="wrap section beside" id="features" aria-labelledby="screen-title">
+    <div class="photo"><img src="redline.webp" width="1536" height="1024" loading="lazy" decoding="async" alt="The same alpine race on a monitor and a handheld."></div>
+    <div>
+      <h2 id="screen-title">Play on the screen you choose</h2>
+      <p>Leave the game on the monitor or stream it to a TV, handheld or laptop. Nightjar and stock Moonlight clients can both use a virtual display matched to the receiving screen.</p>
+      <a class="go" href="docs/getting-started.html#virtual-displays-and-updates">Choose a display<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
     </div>
-    <div class="pair" id="features">
-      <article>
-        <div class="shot"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-home-dark.webp">
-            <img src="docs/media/readme/console-home-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Home reports the PC is ready for game streaming">
-          </picture></div>
-        <h3>Play on the screen you choose</h3>
-        <p>Leave the game on the monitor or stream it to a TV, handheld or laptop. Nightjar and stock Moonlight clients can both use a virtual display matched to the receiving screen.</p>
-        <a class="next" href="docs/getting-started.html#virtual-displays-and-updates">Choose a display</a>
-      </article>
-      <article>
-        <div class="shot"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-active-dark.webp">
-            <img src="docs/media/readme/console-active-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="An isolated session with a laptop in control, a tablet viewing and an emergency disconnect button">
-          </picture></div>
-        <h3>Work without taking over the game</h3>
-        <p>On Windows Pro or Enterprise, follow the guided setup in <strong>Workstations</strong>. Open approved apps in an isolated background session. Keyboard and pointer input stay pinned to Work.</p>
-        <a class="next" href="docs/everyday-use.html#workstations">Set device permissions</a>
-      </article>
-    </div>
-    <p class="note">Use multiple windows in Nightjar Desktop or Android, or grant browser access through <code>/work/</code>. Allow clipboard and file sharing separately. Detach and resume later, or use Emergency disconnect at the PC.</p>
   </section>
 
-  <section class="band" id="tour">
+  <section class="night" id="nightjar" aria-labelledby="nightjar-title">
     <div class="wrap section">
-      <p class="eyebrow">Rubylight Console</p>
       <div class="section-title">
-        <h2>Your stream, from start to finish.</h2>
-        <a href="docs/media/readme/console-tour.mp4" class="play" data-tour="Console">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M10 7.5 17 12l-7 4.5Z"/></svg>
-        Watch the Console tour</a>
+        <div>
+          <h2 id="nightjar-title">One library, wherever you play</h2>
+          <p>Nightjar is the matching client. It adapts to touch, controller and remote. On iPhone Duo, the iOS 27.1 build supports the full inner display and half-open layouts.</p>
+        </div>
+        <div class="actions">
+          <a class="button" href="client/docs/assets/readme/nightjar-tour.mp4" data-tour="Nightjar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5 18.5 12 8 18.5Z"/></svg>Watch the tour</a>
+          <a class="button" href="https://ramazankara.github.io/nightjar/download.html">Download Nightjar<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+        </div>
       </div>
-      <div class="gallery" aria-label="Console demo screens" role="group">
-        <figure data-label="Home">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-stream-dark.webp">
-            <img src="docs/media/readme/console-stream-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Home shows a game streaming to a handheld and an active Work session">
-          </picture></div>
-          <figcaption><strong>Home</strong> Check the game, device and stream health at a glance.</figcaption>
-        </figure>
-        <figure data-label="Games">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-games-dark.webp">
-            <img src="docs/media/readme/console-games-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Games grouped in a single library, with two custom settings on Ashen Crown">
-          </picture></div>
-          <figcaption><strong>Games</strong> Import titles from Steam, Epic, GOG and other launchers or add an app by hand.</figcaption>
-        </figure>
-        <figure data-label="Game overrides">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-game-dark.webp">
-            <img src="docs/media/readme/console-game-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Ashen Crown with its two custom stream overrides">
-          </picture></div>
-          <figcaption><strong>Game overrides</strong> Set a bitrate or frame limit for just one title. Reset it to inherit your defaults.</figcaption>
-        </figure>
-        <figure data-label="Workstations">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-workstations-dark.webp">
-            <img src="docs/media/readme/console-workstations-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Workstations shows guided setup and provisioning (port 55421, approved apps and shared folders), passed PC checks, and per-device Work access">
-          </picture></div>
-          <figcaption><strong>Workstations</strong> Review the PC’s isolation checks before you choose who can connect.</figcaption>
-        </figure>
-        <figure data-label="Work access">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-access-dark.webp">
-            <img src="docs/media/readme/console-access-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Work access switches for a paired laptop">
-          </picture></div>
-          <figcaption><strong>Work access</strong> Allow a tablet to view an app and a laptop to control it. Pairing alone grants neither.</figcaption>
-        </figure>
-        <figure data-label="Devices">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-devices-dark.webp">
-            <img src="docs/media/readme/console-devices-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Nightjar QR pairing and a PIN request in Devices">
-          </picture></div>
-          <figcaption><strong>Devices</strong> Scan the QR code with Nightjar on Android or enter the PIN from your Moonlight client.</figcaption>
-        </figure>
-        <figure data-label="Settings">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-settings-dark.webp">
-            <img src="docs/media/readme/console-settings-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Host settings for displays, stream quality and audio">
-          </picture></div>
-          <figcaption><strong>Settings</strong> Set your defaults once. Override just what changes for a game or device.</figcaption>
-        </figure>
-        <figure data-label="Stream details">
-          <div class="frame"><picture>
-            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-details-dark.webp">
-            <img src="docs/media/readme/console-details-light.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Stream details for a running game">
-          </picture></div>
-          <figcaption><strong>Stream details</strong> See where the PC spends time on each frame before changing a setting.</figcaption>
-        </figure>
-      </div>
-      <p class="caption">Demo library and simulated readings.<span class="zoom-hint"> Select a screen to enlarge it.</span></p>
-    </div>
-  </section>
-
-  <section class="wrap section" id="nightjar">
-    <p class="eyebrow">Nightjar · Moonlight client</p>
-    <div class="section-title">
-      <h2>One library, wherever you play.</h2>
-      <a href="client/docs/assets/readme/nightjar-tour.mp4" class="play" data-tour="Nightjar">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M10 7.5 17 12l-7 4.5Z"/></svg>
-        Watch the Nightjar tour</a>
-    </div>
-      <div class="gallery" aria-label="Nightjar demo screens" role="group">
+      <div class="gallery side" aria-label="Nightjar demo screens" role="group">
         <figure data-label="Desktop">
           <div class="frame"><img src="client/docs/assets/readme/desktop-home.webp" width="1280" height="800" loading="lazy" decoding="async" alt="The Games and Work switcher above a library of games"></div>
-          <figcaption><strong>Desktop</strong> Pick a game or switch to Work on a PC that offers it. Nightjar remembers your choice.</figcaption>
-        </figure>
-        <figure data-label="Work">
-          <div class="frame"><img src="client/docs/assets/readme/desktop-work.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Work on Studio PC with Overview, Applications, Displays, Devices, Files, and Performance tabs, verified isolation, and App windows / Full Desktop presentation controls"></div>
-          <figcaption><strong>Work</strong> Control apps, display geometry, clipboard, shared files, and viewers in an isolated session.</figcaption>
-        </figure>
-        <figure data-label="PCs">
-          <div class="frame"><img src="client/docs/assets/readme/desktop-pcs.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Four PCs with options to resume, open, wake or pair"></div>
-          <figcaption><strong>PCs</strong> See which PC is running a game, wake a sleeping one or pair another.</figcaption>
-        </figure>
-        <figure data-label="Settings">
-          <div class="frame"><img src="client/docs/assets/readme/desktop-settings.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Nightjar Settings with resolution, frame rate, bitrate, HDR, controllers and audio channels"></div>
-          <figcaption><strong>Settings</strong> Choose settings for every PC and game. Make an exception for a single title or host.</figcaption>
+          <figcaption>Pick a game or switch to Work on a PC that offers it. Nightjar remembers your choice.</figcaption>
         </figure>
         <figure data-label="Phone">
           <div class="frame phones">
@@ -198,116 +95,193 @@
             <img src="client/docs/assets/readme/phone-game.webp" width="824" height="1830" loading="lazy" decoding="async" alt="Game details on a phone">
             <img src="client/docs/assets/readme/phone-settings.webp" width="824" height="1830" loading="lazy" decoding="async" alt="Settings on a phone">
           </div>
-          <figcaption><strong>Phone</strong> Browse games, check the stream settings for a title and set defaults with one hand.</figcaption>
+          <figcaption>Browse games, check the stream settings for a title and set defaults with one hand.</figcaption>
         </figure>
         <figure data-label="Tablet">
           <div class="frame"><img src="client/docs/assets/readme/tablet-home.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Nightjar on an Android tablet"></div>
-          <figcaption><strong>Tablet</strong> Use the wider shelf to browse a collection. In Work, use a keyboard, mouse or stylus.</figcaption>
+          <figcaption>Use the wider shelf to browse a collection. In Work, use a keyboard, mouse or stylus.</figcaption>
         </figure>
         <figure data-label="Handheld">
-          <div class="frame"><picture><source media="(prefers-color-scheme: light)" srcset="client/docs/assets/readme/handheld-light.webp"><img src="client/docs/assets/readme/handheld-home.webp" width="1800" height="1012" loading="lazy" decoding="async" alt="Nightjar on an Android handheld"></picture></div>
-          <figcaption><strong>Handheld</strong> The ruby bookmark marks a running game. Choose Resume to pick it up again.</figcaption>
+          <div class="frame"><img src="client/docs/assets/readme/handheld-home.webp" width="1800" height="1012" loading="lazy" decoding="async" alt="Nightjar on an Android handheld"></div>
+          <figcaption>A running game is marked. Choose Resume to pick it up again.</figcaption>
         </figure>
         <figure data-label="TV">
-          <div class="frame"><img src="client/docs/assets/readme/tv-home.webp" width="1800" height="1012" loading="lazy" decoding="async" alt="A remote highlights Bright Water on Android TV"></div>
-          <figcaption><strong>TV</strong> Move between covers with a remote or gamepad. Hold OK for more options.</figcaption>
+          <div class="frame"><img src="client/docs/assets/readme/tv-home.webp" width="1800" height="1012" loading="lazy" decoding="async" alt="A remote highlights a game on Android TV"></div>
+          <figcaption>Move between covers with a remote or gamepad. Hold OK for more options.</figcaption>
+        </figure>
+        <figure data-label="PCs">
+          <div class="frame"><img src="client/docs/assets/readme/desktop-pcs.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Four PCs with options to resume, open, wake or pair"></div>
+          <figcaption>See which PC is running a game, wake a sleeping one or pair another.</figcaption>
+        </figure>
+        <figure data-label="Work">
+          <div class="frame"><img src="client/docs/assets/readme/desktop-work.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Work on Studio PC with verified isolation and a choice of app windows or the full desktop"></div>
+          <figcaption>Control apps, display geometry, clipboard, shared files, and viewers in an isolated session.</figcaption>
+        </figure>
+        <figure data-label="Settings">
+          <div class="frame"><img src="client/docs/assets/readme/desktop-settings.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Nightjar Settings with resolution, frame rate, bitrate, HDR, controllers and audio channels"></div>
+          <figcaption>Choose settings for every PC and game. Make an exception for a single title or host.</figcaption>
         </figure>
         <figure data-label="Controller Studio">
-          <div class="frame"><img src="client/docs/assets/readme/desktop-controls.webp" width="1800" height="1125" loading="lazy" decoding="async" alt="Controller Studio with a hardware diagram and response curve"></div>
-          <figcaption><strong>Controller Studio</strong> Check your layout and adjust stick and trigger dead zones.</figcaption>
+          <div class="frame"><img src="client/docs/assets/readme/desktop-controls.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Controller Studio with a hardware diagram and response curve"></div>
+          <figcaption>Check your layout and adjust stick and trigger dead zones.</figcaption>
         </figure>
         <figure data-label="Control Center">
           <div class="frame"><img src="client/docs/assets/readme/control-center.webp" width="1800" height="1012" loading="lazy" decoding="async" alt="Android Control Center over a sample racing scene"></div>
-          <figcaption><strong>Control Center</strong> Open the keyboard or switch touch mode during play. Disconnect leaves the game running by default.</figcaption>
+          <figcaption>Open the keyboard or switch touch mode during play. Disconnect leaves the game running by default.</figcaption>
         </figure>
       </div>
-    <p class="caption">Demo screens from Nightjar Desktop and Android. Features depend on the device and host.</p>
-    <div class="client-download">
-      <div>
-        <h3>Bring your own screen</h3>
-        <p>The fluid studio layout adapts to touch, controller and remote. On iPhone Duo, the iOS 27.1 build supports the full inner display and half-open layouts.</p>
-      </div>
-      <a class="button primary" href="https://ramazankara.github.io/nightjar/download.html">Download Nightjar</a>
+      <p class="caption">Demo screens from Nightjar Desktop and Android. Features depend on the device and host.</p>
     </div>
   </section>
 
-  <section class="band" id="performance">
-    <div class="wrap section">
-      <p class="eyebrow">Inside the stream</p>
-      <div class="section-title">
-        <h2>Follow a frame from PC to screen.</h2>
-        <a class="next" href="docs/performance.html">Methods and measurements</a>
+  <section class="wrap section beside text-first" id="workstation" aria-labelledby="work-title">
+    <div>
+      <h2 id="work-title">Share the PC. Keep your own screen.</h2>
+      <p>With Workstation Mode, someone can use a separate desktop on the PC while you play.</p>
+      <dl class="rows">
+        <div><dt>Set up</dt><dd>On Windows Pro or Enterprise, follow the guided setup in <strong>Workstations</strong>.</dd></div>
+        <div><dt>Work</dt><dd>Open approved apps in an isolated background session. Keyboard and pointer input stay pinned to Work.</dd></div>
+        <div><dt>Connect</dt><dd>Use multiple windows in Nightjar Desktop or Android, or grant browser access through <code>/work/</code>. Allow clipboard and file sharing separately.</dd></div>
+        <div><dt>Stop</dt><dd>Detach and resume later, or use Emergency disconnect at the PC.</dd></div>
+      </dl>
+      <div class="links">
+        <a class="go" href="docs/workstation-mode.html">Workstation guide<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+        <a class="go" href="docs/everyday-use.html#workstations">Set device permissions<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
       </div>
-      <div class="pipeline">
-        <article>
-          <h3>Capture</h3>
-          <p>Direct Driver Push takes frames straight from Rubylight’s virtual display. Physical monitors use Windows Graphics Capture or Desktop Duplication.</p>
-        </article>
-        <article>
-          <h3>Encode</h3>
-          <p>Stream with AMD Radeon AMF or NVIDIA NVENC. Intel Quick Sync detects available codecs. Check the <a href="docs/hardware-matrix.html">hardware matrix</a> for verified combinations.</p>
-        </article>
-        <article>
-          <h3>Present</h3>
-          <p>Display Phase Lock aligns capture with a compatible fixed-refresh screen. <a href="docs/frame-warp.html">Frame Warp</a> lets Nightjar respond to a camera turn between frames.</p>
-        </article>
-      </div>
-      <p class="note"><strong>Sharper text and fine detail.</strong> PyroWave 4:4:4 keeps full colour resolution on a fast local network. Nightjar on Apple Silicon uses CPU decoding by default, with <a href="https://github.com/RamazanKara/nightjar/blob/main/docs/pyrowave-decode.md">optional Metal GPU decoding</a>.</p>
     </div>
+    <div class="frame console crop"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-active-dark.webp">
+            <img src="docs/media/readme/console-active-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="An isolated session with a laptop in control, a tablet viewing and an emergency disconnect button">
+          </picture></div>
   </section>
 
-  <section id="install" class="wrap section">
-    <p class="eyebrow">Quick start</p>
+  <section class="wrap section" id="tour" aria-labelledby="tour-title">
     <div class="section-title">
-      <h2>Start on your home network.</h2>
-      <a class="next" href="docs/getting-started.html">Full setup guide</a>
+      <h2 id="tour-title">Run it all from the console</h2>
+      <a class="button" href="docs/media/readme/console-tour.mp4" data-tour="Console"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5 18.5 12 8 18.5Z"/></svg>Watch the tour</a>
     </div>
-    <ol class="steps">
-      <li>
-        <h3>Install the Windows host</h3>
-        <p>Run the <a href="{{download_url}}">Rubylight installer</a> on your PC. Open <strong>Rubylight</strong> from Start and create your local console account.</p>
-      </li>
-      <li>
-        <h3>Pair the client</h3>
-        <p>On the same network, select the PC in your client. Enter its PIN under <strong>Devices</strong> on the PC, or scan the QR code with <a href="https://ramazankara.github.io/nightjar/">Nightjar</a> on Android.</p>
-      </li>
-      <li>
-        <h3>Start with Desktop</h3>
-        <p>On the client, choose <strong>Desktop</strong> at 1080p and 60 fps with HDR off. Check sound and input, then <a href="docs/picture-and-smoothness.html">tune the picture</a> for your screen.</p>
-      </li>
-    </ol>
-    <div class="shortcuts">
-      <a href="docs/hardware-matrix.html">Check GPU support</a>
-      <a href="docs/getting-started.html#install-or-run-portable">Try the portable build</a>
-      <a href="docs/getting-started.html#coming-from-another-host">Switch from another host</a>
-      <a href="docs/troubleshooting.html#moonlight-cannot-find-or-pair-with-the-pc">Fix pairing issues</a>
-      <a href="docs/troubleshooting.html#low-latency-is-reported-but-motion-still-stutters">Diagnose stutter</a>
+    <div class="gallery" aria-label="Console demo screens" role="group">
+        <figure data-label="Games">
+          <div class="frame console"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-games-dark.webp">
+            <img src="docs/media/readme/console-games-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Games in one library, with their covers">
+          </picture></div>
+          <figcaption>Import titles from Steam, Epic, GOG and other launchers or add an app by hand.</figcaption>
+        </figure>
+        <figure data-label="One game">
+          <div class="frame console"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-game-dark.webp">
+            <img src="docs/media/readme/console-game-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The page of one game with its own stream settings">
+          </picture></div>
+          <figcaption>Set a bitrate or frame limit for just one title. Reset it to inherit your defaults.</figcaption>
+        </figure>
+        <figure data-label="Devices">
+          <div class="frame console"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-devices-dark.webp">
+            <img src="docs/media/readme/console-devices-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Nightjar QR pairing and a PIN request in Devices">
+          </picture></div>
+          <figcaption>Scan the QR code with Nightjar on Android or enter the PIN from your Moonlight client.</figcaption>
+        </figure>
+        <figure data-label="Settings">
+          <div class="frame console"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-settings-dark.webp">
+            <img src="docs/media/readme/console-settings-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Host settings for displays, stream quality and audio">
+          </picture></div>
+          <figcaption>Set your defaults once. Override just what changes for a game or device.</figcaption>
+        </figure>
+        <figure data-label="Workstations">
+          <div class="frame console"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-workstations-dark.webp">
+            <img src="docs/media/readme/console-workstations-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Workstations with the guided setup, passed PC checks and per-device Work access">
+          </picture></div>
+          <figcaption>Review the PC’s isolation checks before you choose who can connect.</figcaption>
+        </figure>
+        <figure data-label="Work access">
+          <div class="frame console"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-access-dark.webp">
+            <img src="docs/media/readme/console-access-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Work access switches for a paired laptop">
+          </picture></div>
+          <figcaption>Allow a tablet to view an app and a laptop to control it. Pairing alone grants neither.</figcaption>
+        </figure>
+    </div>
+    <p class="caption">Demo library and simulated readings.</p>
+  </section>
+
+  <section class="wrap section" id="performance" aria-labelledby="performance-title">
+    <div class="section-title">
+      <h2 id="performance-title">Follow a frame from PC to screen</h2>
+      <a class="go" href="docs/performance.html">Methods and measurements<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+    </div>
+    <div class="beside">
+      <div class="frame console crop"><picture>
+            <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-details-dark.webp">
+            <img src="docs/media/readme/console-details-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Stream details for a running game">
+          </picture></div>
+      <div>
+        <p><strong>Stream details</strong> show where the PC spends time on each frame before you change a setting.</p>
+        <dl class="rows">
+          <div><dt>Capture</dt><dd>Direct Driver Push takes frames straight from Rubylight’s virtual display. Physical monitors use Windows Graphics Capture or Desktop Duplication.</dd></div>
+          <div><dt>Encode</dt><dd>Stream with AMD Radeon AMF or NVIDIA NVENC. Intel Quick Sync detects available codecs. Check the <a href="docs/hardware-matrix.html">hardware matrix</a> for verified combinations.</dd></div>
+          <div><dt>Present</dt><dd>Display Phase Lock aligns capture with a compatible fixed-refresh screen. <a href="docs/frame-warp.html">Frame Warp</a> lets Nightjar respond to a camera turn between frames.</dd></div>
+          <div><dt>Detail</dt><dd>PyroWave 4:4:4 keeps full colour resolution on a fast local network. Nightjar on Apple Silicon uses CPU decoding by default, with <a href="https://github.com/RamazanKara/nightjar/blob/main/docs/pyrowave-decode.md">optional Metal GPU decoding</a>.</dd></div>
+        </dl>
+      </div>
     </div>
   </section>
 
-
-  <section class="band">
-    <div class="wrap section pipeline">
-      <article>
-        <h3>Play anywhere</h3>
-        <p>Wake a sleeping PC through another device at home. Connect over a private VPN or set up direct internet play.</p>
-        <a class="next" href="docs/play-anywhere.html">Plan for travel</a>
-      </article>
-      <article>
-        <h3>Play together</h3>
-        <p>Invite a friend with a time-limited browser link. Choose whether they can watch or play along.</p>
-        <a class="next" href="docs/browser-guests.html">Invite a guest</a>
-      </article>
-      <article>
-        <h3>Free and open source</h3>
-        <p>Rubylight and Nightjar are licensed under GPL-3.0. Read the source, build your own copy or contribute a change.</p>
-        <a class="next" href="docs/building.html">Build from source</a>
-      </article>
+  <section class="install" id="install" aria-labelledby="install-title">
+    <div class="wrap section">
+      <div>
+        <h2 id="install-title">Start on your home network</h2>
+        <div class="actions">
+          <a class="button primary" href="{{download_url}}"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+        </div>
+        <a class="go" href="docs/getting-started.html">Full setup guide<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Install the Windows host</h3>
+          <p>Run the installer on your PC. Open <strong>Rubylight</strong> from Start and create your local console account.</p>
+        </li>
+        <li>
+          <h3>Pair the client</h3>
+          <p>On the same network, select the PC in your client. Enter its PIN under <strong>Devices</strong> on the PC, or scan the QR code with <a href="https://ramazankara.github.io/nightjar/">Nightjar</a> on Android.</p>
+        </li>
+        <li>
+          <h3>Start with Desktop</h3>
+          <p>On the client, choose <strong>Desktop</strong> at 1080p and 60 fps with HDR off. Check sound and input, then <a href="docs/picture-and-smoothness.html">tune the picture</a> for your screen.</p>
+        </li>
+      </ol>
+      <nav class="shortcuts" aria-label="Setup help">
+        <a href="docs/hardware-matrix.html">Check GPU support</a>
+        <a href="docs/getting-started.html#install-or-run-portable">Try the portable build</a>
+        <a href="docs/getting-started.html#coming-from-another-host">Switch from another host</a>
+        <a href="docs/troubleshooting.html#moonlight-cannot-find-or-pair-with-the-pc">Fix pairing issues</a>
+        <a href="docs/troubleshooting.html#low-latency-is-reported-but-motion-still-stutters">Diagnose stutter</a>
+      </nav>
     </div>
+  </section>
+
+  <section class="wrap section more" aria-label="More">
+    <article>
+      <h2>Play anywhere</h2>
+      <p>Wake a sleeping PC through another device at home. Connect over a private VPN or set up direct internet play.</p>
+      <a class="go" href="docs/play-anywhere.html">Plan for travel<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+    </article>
+    <article>
+      <h2>Play together</h2>
+      <p>Invite a friend with a time-limited browser link. Choose whether they can watch or play along.</p>
+      <a class="go" href="docs/browser-guests.html">Invite a guest<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+    </article>
+    <article>
+      <h2>Free and open source</h2>
+      <p>Rubylight and Nightjar are licensed under GPL-3.0. Read the source, build your own copy or contribute a change.</p>
+      <a class="go" href="docs/building.html">Build from source<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+    </article>
   </section>
 </main>
-<dialog id="viewer" aria-labelledby="viewer-title">
-  <div class="viewer-bar"><strong id="viewer-title"></strong><form method="dialog"><button>Close</button></form></div>
+<dialog id="viewer" closedby="any" aria-labelledby="viewer-title">
+  <div class="viewer-bar"><strong id="viewer-title"></strong><form method="dialog"><button class="button">Close</button></form></div>
   <video controls playsinline preload="none" aria-labelledby="viewer-title" hidden></video>
   <div class="still"></div>
   <p><span class="pan-hint">Scroll sideways to see the full screen. </span>Demo library with sample data. Readings are simulated.</p>
