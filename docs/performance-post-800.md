@@ -37,6 +37,19 @@ On the same Windows 11 system with the Ryzen 7 5800X3D and RX 7900 XT, eight iso
 
 The software HEVC tests used libde265 and the bundled 24-frame, 1920×1080, 60 fps, 8-bit 4:2:0 clip on the Ryzen 7 H 255 running CachyOS Linux. Several trials missed the 60 fps target on both revisions during concurrent builds. With the build lanes idle, all 32 release trials met the target. On four physical cores, the medians were 6.93 and 6.94 ms per frame. On eight cores, they were 4.89 and 4.80 ms. These are medians of eight run medians per revision and core count.
 
+### Shared-baseline AV1 comparison
+
+These eight Windows release trials do **not** establish a latency or smoothness gain for this change alone. They compare `230e666265` (A) with `5a2e7d81f5` (B) on the 5800X3D and RX 7900 XT above. The order was ABBA, then BAAB. Each 24-second WGC stream used AV1 at 1080p60, 50 Mbps, GF16 and motion at the stream rate. Both test clients recorded the actual FFmpeg/libdav1d output timestamp and picture ID with the same external instrumentation. All 11,410 pictures matched the host trace. Excluding the first three seconds of each stream left 9,960 pictures. There was no display timestamp.
+
+| Median of four run percentiles, in ms | A p50 | B p50 | A p95 | B p95 | A p99 | B p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Captured picture's presentation time to decoder output | 7.551 | 7.513 | 8.677 | 8.702 | 9.378 | 9.274 |
+| Host claim to decoder output | 7.218 | 7.185 | 8.252 | 8.214 | 8.984 | 8.839 |
+| Host claim to encoded picture | 2.249 | 2.246 | 2.322 | 2.319 | 2.352 | 2.351 |
+| Encoded picture to last packet sent | 0.040 | 0.039 | 0.058 | 0.056 | 0.072 | 0.069 |
+
+Across all steady intervals, 13 of 4,972 (0.26%) for A and 24 of 4,980 (0.48%) for B exceeded one frame period by more than 3 ms. A repeated picture followed by a skipped picture occurred twice on A and 26 times on B. Trial 3B accounted for 25 of those 26 pairs and all 33 waits over 3 ms between acquisition and the host claiming a picture. The reversed block did not reproduce that cluster. Both blocks are included. Neither build needed another keyframe during the steady portion. These headless measurements end at decoder output and cannot establish what reached the viewer's screen.
+
 ## How to repeat the checks
 
 Run these commands from the repository root in an idle checkout. Use pinned release builds, the same power mode and the same CPU set for both revisions. Keep the fixtures, benchmark and compiler options identical. Warm the caches, alternate which revision goes first and record individual runs. The ignored tests print their own units and sample counts.
