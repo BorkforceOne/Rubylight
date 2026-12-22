@@ -627,8 +627,13 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
-        // Stream DVR clip download (`GET /dvr/clips/{id}/content`), for a device that may view or launch.
-        .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::DVR_DOWNLOAD))
+        // Stream DVR clip download (`GET /dvr/clips/{id}/content`), for a device that may view or
+        // launch and was not paired from an invite.
+        .chain(
+            ((client.allows(VIEW) || client.allows(LAUNCH))
+                && butterpollo_session::invites::invited_guest(client).is_none())
+            .then_some(feature::DVR_DOWNLOAD),
+        )
         // Workstation AI agent safety HUD and remote takeover, for a device with View, Launch, or Host control.
         .chain(
             (client.allows(VIEW) || client.allows(LAUNCH) || native::host_control(client))

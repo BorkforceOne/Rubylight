@@ -1,0 +1,1 @@
+- **An invited friend no longer sees your saved clips.** A device paired from an invite could list and download the clips saved on the PC. It can only join the running game now, as intended.
