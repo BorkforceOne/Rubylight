@@ -151,14 +151,16 @@ impl PadTaps {
         let before = pad.newest().map_or([false; 2], |newest| newest.pulled);
         state.pulled =
             std::array::from_fn(|side| trigger_pulled(state.triggers[side], before[side]));
-        let leaves = state.active & (1 << id) == 0;
-        if leaves {
-            pad.waiting.clear();
-            pad.due = None;
-            pad.changed = None;
+        if state.active & (1 << id) == 0 {
+            // It leaves: nothing of it waits, and the next one's presses are not measured by it.
+            *pad = Pad {
+                shown: Some(state),
+                ..Pad::default()
+            };
+            return out(state.event(id));
         }
         if pad.waiting.is_empty() {
-            if leaves || !pad.is_too_soon(&state, now) {
+            if !pad.is_too_soon(&state, now) {
                 pad.show(state, now);
                 return out(state.event(id));
             }
