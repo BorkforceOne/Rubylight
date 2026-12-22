@@ -79,6 +79,8 @@ pub struct Monitor {
     arrival: OnceLock<Arrival>,
     state: AtomicU8,
     modes: Mutex<Vec<Mode>>,
+    /// The two sizes of a monitor created with `IOCTL_ADD_PAIR`, set before it exists.
+    pair: OnceLock<[(u32, u32); 2]>,
     /// Serializes optimistic mode updates so an older failed update cannot clobber a newer one.
     mode_gen: AtomicU64,
     /// The live swap-chain worker; dropping it joins the thread.
@@ -141,6 +143,7 @@ impl Monitor {
             arrival: OnceLock::new(),
             state: AtomicU8::new(CREATING),
             modes: Mutex::new(modes),
+            pair: OnceLock::new(),
             mode_gen: AtomicU64::new(0),
             swap: Mutex::new(None),
             ring: Mutex::new(None),
@@ -685,13 +688,18 @@ pub fn target_mode2(width: u32, height: u32, refresh_mhz: u32) -> iddcx::IDDCX_T
     }
 }
 
-/// `IOCTL_ADD`: create and arrive `owner`'s monitor. Returns `(monitor_id, target_id,
-/// adapter_luid_low, adapter_luid_high)`, or the status to fail the IOCTL with.
+/// `IOCTL_ADD`, or with the `other` size `IOCTL_ADD_PAIR`: create and arrive `owner`'s monitor.
+/// Returns `(monitor_id, target_id, adapter_luid_low, adapter_luid_high)`, or the status to fail
+/// the IOCTL with.
 ///
 /// The entry is registered pending before `IddCxMonitorCreate`, so the mode DDIs the create
 /// re-enters find it by id. A create failure reclaims the id; an arrival failure also deletes
 /// the created object, since only an arrived monitor may depart.
-pub fn create_monitor(owner: u32, req: &AddRequest) -> Result<(u32, u32, u32, i32), NTSTATUS> {
+pub fn create_monitor(
+    owner: u32,
+    req: &AddRequest,
+    other: Option<(u32, u32)>,
+) -> Result<(u32, u32, u32, i32), NTSTATUS> {
     // No adapter yet: busy, so the host retries instead of reporting the display missing.
     let adapter = crate::adapter::adapter().ok_or(crate::STATUS_DEVICE_BUSY)?;
     // One identity per owner and session: a re-ADD departs the stale monitor first.
@@ -707,13 +715,14 @@ pub fn create_monitor(owner: u32, req: &AddRequest) -> Result<(u32, u32, u32, i3
         height: req.height,
         refresh_mhz: vec![req.refresh_mhz],
     };
+    let pair = other.map(|other| [(req.width, req.height), other]);
     let monitor = registry::insert(
         owner,
         req.session_id,
         req.preferred_monitor_id,
         req.flags & control::ADD_FLAG_EXACT_ID != 0,
         req.refresh_mhz,
-        modes::advertised_modes(requested, &[]),
+        modes::advertised_screens(pair.as_ref(), requested, &[]),
         req.flags & control::ADD_FLAG_D3D12 != 0,
     )
     .map_err(|e| match e {
@@ -721,6 +730,9 @@ pub fn create_monitor(owner: u32, req: &AddRequest) -> Result<(u32, u32, u32, i3
         IdError::Full => crate::STATUS_INSUFFICIENT_RESOURCES,
     })?;
     let id = monitor.id;
+    if let Some(pair) = pair {
+        let _ = monitor.pair.set(pair);
+    }
 
     let lum = edid::ClientLuminance {
         max_nits: req.max_luminance_nits,
@@ -848,7 +860,8 @@ pub fn update_monitor_modes(
     let (old_modes, new_modes, epoch) = {
         let mut list = lock(&m.modes);
         let epoch = m.mode_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-        let new_modes = modes::advertised_modes(
+        let new_modes = modes::advertised_screens(
+            m.pair.get(),
             Mode {
                 width,
                 height,

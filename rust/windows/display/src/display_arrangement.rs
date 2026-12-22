@@ -981,6 +981,15 @@ pub fn display_arrived(device_id: &str) -> Result<()> {
         Topology::save_current,
     )
 }
+/// A stream's display took another size in place. A layout kept in the Windows display database
+/// is saved with it, or Windows recalls the earlier size when a fullscreen game loses focus.
+pub fn display_resized() -> Result<()> {
+    let state = crate::lock_unpoisoned(state());
+    if state.users == 0 || !state.persisted || !saves_layout(&state, None) {
+        return Ok(());
+    }
+    settled(Topology::save_current)
+}
 /// Switch on what is on once `device_id` joined, and save that only as any other
 /// layout is ([`saves_layout`]): with no virtual display it persists for left, nothing
 /// would ever take that entry back, and Windows would recall the user's monitors off.

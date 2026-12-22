@@ -39,7 +39,7 @@ fn messages() -> impl Strategy<Value = Vec<Message>> {
     use butterpollo_input_policy::client_cursor;
     use butterpollo_media_policy::{
         clock_sync, congestion, display_caps, frame_warp, host_timing, link_notice, phase_sync,
-        pipeline_rates, statistical_fec,
+        pipeline_rates, screen_change, statistical_fec,
     };
     use proptest::prelude::*;
     let kind = prop_oneof![
@@ -59,6 +59,7 @@ fn messages() -> impl Strategy<Value = Vec<Message>> {
             frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE,
             rubylight_protocol::motion_cover::MOTION_COVER_MESSAGE_TYPE,
             congestion::TRANSPORT_FEEDBACK_MESSAGE_TYPE,
+            screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
         ]),
         1 => any::<u16>(),
     ]

@@ -53,8 +53,8 @@ fn xinput_x360_is_chosen_by_name_only_and_never_replaced() {
     assert_eq!(gamepad_profile("x360"), VHF_XBOX_ONE);
     assert_eq!(gamepad_profile("vigem_x360"), VIGEM_X360);
     let policy = Policy::resolve(&Config::default()).unwrap();
-    let own = 1 << (XINPUT_X360 - 1);
-    let others = u32::MAX & !own;
+    let own = 1u32 << (XINPUT_X360 - 1);
+    let others = !own;
     for kind in 0..=4 {
         for caps in [0, 8, 0x30, 0x38, 0x600] {
             for steam in [false, true] {

@@ -282,6 +282,8 @@ impl Injector {
                     MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                 ));
             }
+            // A press belongs to the position that was dropped before it.
+            MouseButton { down: true, .. } if self.resizing && self.absolute => return Ok(None),
             MouseButton { button, down } => {
                 // With absolute input (touch, pen, a tablet), Moonlight sends a
                 // right press right after a left release for a long press: the

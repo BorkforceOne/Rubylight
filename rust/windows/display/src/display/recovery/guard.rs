@@ -2,7 +2,8 @@
 
 use super::super::modes::{format_timing, supported_modes};
 use super::super::virtual_display::{
-    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, retime_lease_exclusive,
+    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, reserve_lease,
+    retime_lease_exclusive,
 };
 use super::super::*;
 use super::{
@@ -587,6 +588,45 @@ impl Guard {
             bail!("Windows did not show {width}x{height} on the virtual display");
         }
         Ok(())
+    }
+    /// Whether this guard created its virtual display with both `sizes`, so that Windows can
+    /// switch between them.
+    pub fn lists_both(&self, sizes: [(u32, u32); 2]) -> bool {
+        !self.attached_existing
+            && self
+                .virtual_display
+                .as_ref()
+                .is_some_and(|display| crate::lock_unpoisoned(display).lists_both(sizes))
+    }
+    /// Reserves this guard's own virtual display for a change between `sizes`, or says why
+    /// not. A stream that joins the display waits until the reservation is dropped.
+    pub fn reserve_size(
+        &self,
+        sizes: [(u32, u32); 2],
+        scale: ScaleRule,
+    ) -> std::result::Result<SizeChange, butterpollo_media_policy::screen_change::Reason> {
+        use butterpollo_media_policy::screen_change::Reason;
+        let display = self.virtual_display.as_ref().ok_or(Reason::Ineligible)?;
+        if !self.lists_both(sizes) {
+            return Err(Reason::Ineligible);
+        }
+        {
+            let current = crate::lock_unpoisoned(display);
+            // Recovered since this stream last looked: its layout, HDR and mode come first.
+            if current.generation != self.generation || self.restore_pending {
+                return Err(Reason::Busy);
+            }
+        }
+        let size = self.virtual_size();
+        let claim = reserve_lease(display).ok_or(Reason::OwnershipChanged)?;
+        let change = SizeChange::new(display.clone(), claim, self.identity.clone(), scale);
+        // A resolution chosen in Windows during the stream stays.
+        let shown = mode(&self.output).map(|now| (now.dmPelsWidth, now.dmPelsHeight));
+        match (size, shown) {
+            (Some(size), Ok(shown)) if size == shown && sizes.contains(&size) => Ok(change),
+            (_, Ok(_)) => Err(Reason::Ineligible),
+            (_, Err(_)) => Err(Reason::Busy),
+        }
     }
     /// Whether this guard attached to an already-live shared virtual display
     /// instead of creating a fresh one (so DPI scale, HDR, ICC profile, and

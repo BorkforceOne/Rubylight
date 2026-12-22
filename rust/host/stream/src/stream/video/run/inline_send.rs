@@ -329,6 +329,10 @@ impl InlineSender {
         if !output.is_empty() {
             ctx.s.launch.warnings.clear("encoder_recovery");
             source.device_recovered(&source.warnings);
+            // The first keyframe of a desktop that changed its size.
+            if ctx.s.screen_changes.awaits_keyframe() && output.iter().any(|unit| unit.idr) {
+                ctx.s.screen_changes.keyframe();
+            }
         }
         if let Some(sender) = ctx.pyrowave_sender {
             crate::stream::dvr::tap_video(ctx.s, &output);
@@ -542,10 +546,7 @@ impl InlineSender {
             let header_bytes =
                 butterpollo_media_policy::pyrowave::frame_header_bytes(s.config.capture_timing);
             let result = self.slice_route.route(frame, |first| {
-                // While a burst of loss raises the parity, a picture's share depends on its size
-                // (`Session::video_fec_percent`), which is known once it is whole.
                 self.delivery.streams()
-                    && !s.fec_raised()
                     && first.frame_cap_bytes.is_some_and(|cap| {
                         self.packetizer.streamable_for_header(
                             self.delivery.blocks(),

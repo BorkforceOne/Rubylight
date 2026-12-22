@@ -79,6 +79,7 @@ SETUP_PATH_INPUTS = (
     'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/core/session/src/acl.rs',
     'rust/core/session/src/host_service.rs',
+    'rust/core/session/src/installed_by.rs',
     'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs',
     'rust/windows/io/src/net_adapter.rs',

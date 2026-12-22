@@ -144,7 +144,7 @@ A payload that is shorter, has another version or has a value outside these limi
 - **A request for the current size and rate changes nothing**, and withdraws a request still waiting.
 - **The switch happens between frames.** The encoder is recreated at the new size and rate, and its first frame is a keyframe whose sequence header (SPS/PPS for H.264 and HEVC, the sequence header OBU for AV1) carries the new size. Frames already encoded at the old size can still arrive before it. Frame numbers continue without a gap.
 - **Pacing follows the new rate.** A phase lock (`0x5530`) is released at a rate change and locks again from the client's next reports.
-- **The PC's display keeps its mode.** The picture is scaled to the new size on the GPU, keeping its aspect ratio, with black bars where the shapes differ. Absolute mouse, touch and pen positions follow the new size. The display's refresh rate and a game's frame limit stay as they were set when the stream started, so a frame rate above the display's refresh repeats pictures.
+- **The PC's display keeps its mode**, unless a foldable then asks for its other screen (`0x555E`). The picture is scaled to the new size on the GPU, keeping its aspect ratio, with black bars where the shapes differ. Absolute mouse, touch and pen positions follow the new size. The display's refresh rate and a game's frame limit stay as they were set when the stream started, so a frame rate above the display's refresh repeats pictures.
 - **Everything else stays as negotiated**: codec, HDR, chroma, bitrate and audio. To change the bitrate as well, use the client's usual bitrate request.
 
 The host does not reply. It keeps the old size when:
@@ -231,6 +231,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x5559` | Motion cover | `motion_cover::Request`, `motion_cover::Moves` | both | on a stream whose launch sent `rlMotionCover=1` | `MotionCoverVersion` |
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
 | `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
+| `0x555E` | Screen change | `screen_change::Request`, `screen_change::Outcome` | both | on a stream whose launch named both screens (`rlScreenChange=1`, `rlOtherScreen`) and whose own virtual display lists both sizes | `ScreenChangeVersion` |
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
@@ -444,6 +445,41 @@ The host applies an event once, whichever copy comes first: from a datagram only
 
 A client uses this only when serverinfo has `InputRepeatVersion`, it sent `rlInputRepeat=1`, and `DESCRIBE` lists both `0x5554` and `a=x-rl-direct-input:1`. All others keep `0x0206` and single-packet datagrams.
 
+### 0x555E screen change (12 bytes)
+
+A foldable that switches between its two screens during a stream asks the host to give its virtual display the other screen's size (`client/protocol/core/src/screen_change.rs`). `0x5532` stays the message for the picture; this one is for the PC's display, and both sizes are named before the stream starts, so Windows sees one mode change and nothing it did not know.
+
+The client launches with `mode` at the screen in use (panel A) and sends `rlScreenChange=1` with `rlOtherScreen=WIDTHxHEIGHT` for the other one (panel B) with `/launch` or `/resume`, to a host with `ScreenChangeVersion`. Both sizes are even, 320-7680 by 256-4320, both wide or both tall, and of different shapes. A pair that does not fit never fails the launch: the stream goes on as any other. `0x555e` in that stream's `DESCRIBE` is the host's yes. It is there only when the display is this stream's own virtual display, the driver made it with both sizes, and nothing else decides the size: not on a physical, shared or joined display, for a guest, a co-op player, a browser, a background stream or a second screen, nor with a fixed, remembered or device resolution, a render scale, a turned display, a forced output or an app window. Without it, neither side sends `0x555E`.
+
+Every message is 12 bytes, reliable and encrypted:
+
+| Offset | Type | Field | Value |
+| --- | --- | --- | --- |
+| 0 | u8 | version | `1` |
+| 1 | u8 | kind | `1` select and `2` cancel (client to host), `3` result (host to client) |
+| 2 | u8 | panel | `0` A, `1` B, `255` none |
+| 3 | u8 | reason | in a result, below; otherwise 0 |
+| 4 | u32 | sequence | the client's, from 1 and rising within the stream; a result repeats it |
+| 8 | u16, u16 | width, height | in a select the size of the picture the client shows now; in a result the display's size as Windows has it, 0 with panel `255` |
+
+**Order.** The client changes the picture first (`0x5532`), waits until it shows the new size, and then selects the panel. The host compares the size in the select with the picture it codes, and refuses when they differ or the shape is not the panel's. A newer request replaces an older one. A cancel drops every earlier request, and a change that is under way goes back.
+
+**Results.** Each request gets one, a cancel too. Asked again with the same bytes, a finished request gets the same result again. The result says what the display shows; it is never a reason to resize the decoder.
+
+| Reason | Meaning |
+| --- | --- |
+| `0` | the display has the panel's size, now or already |
+| `1`, `2` | cancelled; replaced by a later request |
+| `3`, `4` | the display is not this stream's to change; another stream took or joined it |
+| `5` | not now: the display is being set up or recovered, the lock screen or a launch curtain is up, or the game is suspended |
+| `6` | the picture does not have the size the client reported |
+| `7`, `8`, `9` | Windows does not list the size at the display's refresh rate; the way back could not be saved; Windows refused the size |
+| `10`, `11` | no picture of the new size, or no keyframe from it, within 2 seconds |
+| `12` | the earlier size could not be confirmed either; the stream makes no further change |
+| `13` | another display would have to move, or HDR, scale or layout changed along |
+
+After any reason but `0` the stream goes on with the picture scaled to fit. The host changes the size at most once a second, never at another refresh rate, and writes the way back to its recovery journal first. The capture closes for the change and the first new picture is a keyframe. Positions of touches, pen and mouse are dropped until the display has its size; keys, relative movement and controllers go on.
+
 ### 0x5547 transport feedback (20 bytes and the entries)
 
 Per-packet arrival times of the video stream, for the host's congestion control ([configuration](configuration.md#adapt-to-network-congestion)). The client sends them only to a host that lists `0x5547` in `a=x-rl-control`, unreliable and unsequenced, about every 50 ms while video arrives, and drops a report rather than queue it behind a backlog.
@@ -520,6 +556,7 @@ Each is absent until the host offers it.
 | serverinfo | `HdrDynamicControl` | `1`: the host reads `rlHdrDynamic` |
 | serverinfo | `DisplayScaleVersion` | the host reads `rlDisplayScale` |
 | serverinfo | `SecondScreenVersion` | the host reads `rlSecondScreen` |
+| serverinfo | `ScreenChangeVersion` | `1`: the installed virtual display driver makes a display with a second size, so a launch may name a foldable's two screens for `0x555E` |
 | serverinfo | `RustHostInternetPlayVersion` | paired only: `1` while `internet_play` is on (else `0`): the host serves `GET /internet-play/v1` on the paired port and answers hole punches ([Play over the internet](internet-play.md)) |
 | serverinfo | `ExternalIP` | paired only: the router's public IPv4 address, while `upnp` or `internet_play` is on and the host knows it (Moonlight's remote address) |
 | serverinfo | `QuickSuspendVersion` | `1` while `quick_suspend` is `manual`: the host takes `0x554B` and serves `/api/native/v1/session/suspend` and `/session/resume` (feature `session.quick_suspend`) |
@@ -531,6 +568,7 @@ Each is absent until the host offers it.
 | serverinfo | `StreamDvrVersion` | `1`: the host keeps instant-replay clips and takes `0x554A` (listed in `a=x-rl-control`); the native API lists `stream.dvr`. Whether the replay buffer runs is in `0x554A`'s host state and `GET /api/native/v1/dvr` |
 | every HTTPS request | `rlSecondScreen` | `1` marks a request of a paired device's second screen (Nightjar's Dual screen mode). On `/launch` and `/resume` it starts or resumes that screen's stream, which the host keeps beside the device's first stream as a device of its own under the same pairing, and lays the two displays out as the user left them. The second screen always has a display of its own: a virtual display beside the first screen's, also when it resumes the game the first screen plays (it never joins the game's display), or, when the device's streams show physical displays, the PC's other monitor (the same one only when there is no other). The second screen's process sends it on every other request too (`/bitrate`, `/api/abr/capabilities`, `/api/network-path`, `/api/hardware-metrics`, `/actions/clipboard`, the native API), so each reaches its own stream; without it a request is the device's first screen's. Permissions, the enabled switch and the device's settings are the device's for both screens, except the resolution and scale kept from a stream, which each screen keeps for itself; a second screen takes no Nucleus Co-op seat. Unpairing or turning the device off ends both and releases what both held. Any other value is the device itself |
 | `/launch` | `rlDisplayScale` | the Windows scale (text and interface size) of the stream's virtual display in percent, one of 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450 or 500; anything else is refused. Sent with or without `virtualDisplay=1`, since the host may make a virtual display of its own; ignored for a stream on a physical display. It comes before the device, app and host `dd_virtual_display_scale`, is lowered, with a warning, to the largest the display's resolution allows, and a scale Windows refuses is a warning, not a failed stream. `scaleFactor` is the render size, not this |
+| `/launch`, `/resume` | `rlScreenChange`, `rlOtherScreen` | `1` and the size of a foldable's other screen, `WIDTHxHEIGHT`, for `0x555E`. Send them only with `ScreenChangeVersion`; a pair the host cannot use changes nothing about the launch |
 | `/launch`, `/resume` | `rlFecPercentage` | `host` or absent keeps the host's settings, `auto` follows the `0x5539` reports, 0-255 fixes the share; anything else is refused |
 | `/launch` | `rlRtxHdr`, `rlRtxVideo` | `1` turns RTX HDR or RTX Video enhancement on for this stream and `0` off, over the app's setting; anything else or absent follows the app. Send each only when its `NvidiaEnhancements` bit is set |
 | `/launch`, `/resume` | `rlHdrDynamic` | `0` leaves HDR10+ and HDR Vivid metadata out of this stream, over `hdr_dynamic_metadata`; `1` or absent keeps the host's setting; anything else is refused. Dolby Vision RPUs still carry per-frame values. Send it only with `HdrDynamicControl` |

@@ -277,10 +277,6 @@ impl Session {
         self.reset_refused = Some(bitrate);
         Ok(Err(error))
     }
-    /// Whether the driver takes a new bitrate without a reset, as far as it has shown.
-    pub(super) fn changes_rate_in_place(&self) -> bool {
-        self.dynamic_bitrate && !self.in_place_refused
-    }
     pub(super) fn apply_bitrate(&mut self, bitrate: u32, with_cap: bool) -> Result<BitrateOutcome> {
         if bitrate == 0 {
             bail!("NVENC bitrate out of range");
@@ -398,14 +394,12 @@ impl Session {
                     if let Err(error) = self.reset_to(bitrate, scaled_vbv, uncapped)? {
                         return Ok(BitrateOutcome::Refused(error));
                     }
-                    self.in_place_refused = true;
                 }
                 cap_result = Err(error);
             } else {
                 if let Err(error) = self.reset_to(bitrate, scaled_vbv, error)? {
                     return Ok(BitrateOutcome::Refused(error));
                 }
-                self.in_place_refused = true;
                 applied_cap = false;
             }
         }

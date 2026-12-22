@@ -6,7 +6,7 @@
    */
   import { onMount } from 'svelte';
   import type { InputMessage } from '../lib/webrtc/input';
-  import { MAX_TYPED_CHARS, TextQueue } from '../lib/webrtc/type-text';
+  import { MAX_TYPED_CHARS, panelKey, TextQueue } from '../lib/webrtc/type-text';
 
   let {
     send,
@@ -31,16 +31,14 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
+    const does = panelKey(event, event.target === field, text);
+    if (!does) return;
+    event.preventDefault();
+    if (does === 'close') {
       event.stopPropagation();
       onclose();
-    } else if (event.key === 'Enter' && !event.shiftKey && event.target === field) {
-      event.preventDefault();
-      if (text) submit();
-      else queue.key('Enter');
-    }
+    } else if (does === 'send') submit();
+    else if (does === 'enter') queue.key('Enter');
   }
 
   onMount(() => field?.focus());

@@ -134,28 +134,59 @@ pub fn union_history(into: &mut Vec<Mode>, history: &[Mode], fastest_mhz: u32) {
 /// the requested one.
 #[must_use]
 pub fn advertised_modes(requested: Mode, history: &[Mode]) -> Vec<Mode> {
-    let fastest = requested.refresh_mhz.iter().copied().max().unwrap_or(0);
-    let fallback_cap = fastest.max(60_000);
-    let same_resolution = Mode {
-        width: requested.width,
-        height: requested.height,
-        refresh_mhz: REQUESTED_RESOLUTION_RATES
-            .into_iter()
-            .filter(|&rate| rate < fastest)
-            .collect(),
+    advertised(vec![requested], history)
+}
+
+/// [`advertised_modes`] for a monitor that serves both `screens` of a foldable. While
+/// `requested` is one of them, the other follows it at the same rates, before every fallback.
+#[must_use]
+pub fn advertised_screens(
+    screens: Option<&[(u32, u32); 2]>,
+    requested: Mode,
+    history: &[Mode],
+) -> Vec<Mode> {
+    let size = (requested.width, requested.height);
+    let other = match screens {
+        Some(&[a, b]) if a == size => Some(b),
+        Some(&[a, b]) if b == size => Some(a),
+        _ => None,
     };
+    let other = other.map(|(width, height)| Mode {
+        width,
+        height,
+        refresh_mhz: requested.refresh_mhz.clone(),
+    });
+    advertised([requested].into_iter().chain(other).collect(), history)
+}
+
+fn advertised(requested: Vec<Mode>, history: &[Mode]) -> Vec<Mode> {
+    let fastest = flatten(&requested)
+        .map(|mode| mode.refresh_mhz)
+        .max()
+        .unwrap_or(0);
+    let fallback_cap = fastest.max(60_000);
+    let slower: Vec<Mode> = requested
+        .iter()
+        .map(|mode| Mode {
+            width: mode.width,
+            height: mode.height,
+            refresh_mhz: REQUESTED_RESOLUTION_RATES
+                .into_iter()
+                .filter(|&rate| rate < fastest)
+                .collect(),
+        })
+        .collect();
     let mut fallbacks = default_modes();
     for mode in &mut fallbacks {
-        let cap = if (mode.width, mode.height) == (requested.width, requested.height) {
-            fastest
-        } else {
-            fallback_cap
-        };
+        let asked = requested
+            .iter()
+            .any(|r| (r.width, r.height) == (mode.width, mode.height));
+        let cap = if asked { fastest } else { fallback_cap };
         mode.refresh_mhz.retain(|&rate| rate <= cap);
     }
     fallbacks.retain(|mode| !mode.refresh_mhz.is_empty());
-    let mut modes = vec![requested];
-    union_modes(&mut modes, &[same_resolution]);
+    let mut modes = requested;
+    union_modes(&mut modes, &slower);
     union_modes(&mut modes, &fallbacks);
     union_history(&mut modes, history, fastest);
     modes
@@ -502,6 +533,58 @@ mod tests {
         assert_eq!(list[0], mode(3840, 2160, &[60_000]));
         let list = advertised_modes(mode(3840, 2160, &[144_000]), &[]);
         assert_eq!(list[0], mode(3840, 2160, &[144_000, 60_000, 120_000]));
+    }
+
+    #[test]
+    fn both_screens_of_a_foldable_lead_at_the_same_rates() {
+        let (cover, inner) = ((1972, 1248), (2448, 1848));
+        for (first, other) in [(cover, inner), (inner, cover)] {
+            let asked = mode(first.0, first.1, &[480_000]);
+            let list = advertised_screens(Some(&[cover, inner]), asked.clone(), &[]);
+            let rates = [480_000, 60_000, 120_000, 240_000];
+            assert_eq!(list[0], mode(first.0, first.1, &rates));
+            assert_eq!(list[1], mode(other.0, other.1, &rates));
+            // Apart from the other screen it is the list a plain request gets.
+            let mut without = list;
+            without.remove(1);
+            assert_eq!(without, advertised_modes(asked, &[]));
+        }
+    }
+
+    #[test]
+    fn the_other_screen_can_be_a_standard_size() {
+        // 1080p is a fallback too: listed once, and no faster than the stream asked for.
+        let list = advertised_screens(
+            Some(&[(2448, 1848), (1920, 1080)]),
+            mode(2448, 1848, &[60_000]),
+            &[],
+        );
+        assert_eq!(list[1], mode(1920, 1080, &[60_000]));
+        assert_eq!(list.iter().filter(|m| m.width == 1920).count(), 1);
+    }
+
+    #[test]
+    fn a_rate_change_keeps_both_screens_and_brings_no_faster_rate_back() {
+        let screens = [(1972, 1248), (2448, 1848)];
+        let first = advertised_screens(Some(&screens), mode(1972, 1248, &[480_000]), &[]);
+        let slower = advertised_screens(Some(&screens), mode(1972, 1248, &[119_880]), &first);
+        for (at, size) in [(0, (1972, 1248)), (1, (2448, 1848))] {
+            assert_eq!((slower[at].width, slower[at].height), size);
+            assert_eq!(slower[at].refresh_mhz, [119_880, 60_000]);
+        }
+        assert!(flatten(&slower).all(|m| m.refresh_mhz <= 119_880));
+        // Leading with the other screen keeps the first one listed.
+        let turned = advertised_screens(Some(&screens), mode(2448, 1848, &[119_880]), &slower);
+        assert_eq!((turned[0].width, turned[1].width), (2448, 1972));
+        assert!(turned[1].refresh_mhz.contains(&119_880));
+        // A size that is neither screen leads alone, and both stay listed behind it.
+        let own = advertised_screens(Some(&screens), mode(3440, 1440, &[119_880]), &turned);
+        assert_eq!(own[0].width, 3440);
+        assert!(
+            screens
+                .iter()
+                .all(|s| own.iter().any(|m| (m.width, m.height) == *s))
+        );
     }
 
     #[test]
