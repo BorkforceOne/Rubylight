@@ -828,7 +828,9 @@
     "nvidia_virtual_display_vsync_desc": "Opt-in (off by default). Temporarily enables NVIDIA global VSync for the duration of virtual display streams to fix skipped frames (such as with DLSS frame generation). Restores the original setting when the stream ends; per-game profiles and custom values are left untouched. Restart running games.",
     "sdl_gamepad_compatibility": "Xbox compatibility in SDL games",
     "sdl_gamepad_compatibility_desc": "Restores buttons and sticks when older SDL games detect only LT and RT. Quit and relaunch the game to apply changes.",
-    "sdl_gamepad_compatibility_details": "Automatic disables SDL Raw Input when Rubylight launches a game with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game’s defaults. Explicit SDL input settings take priority. XInput supports four controllers and may change button mappings."
+    "sdl_gamepad_compatibility_details": "Automatic disables SDL Raw Input when Rubylight launches a game with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game’s defaults. Explicit SDL input settings take priority. XInput supports four controllers and may change button mappings.",
+    "stream_tips": "Stream tips",
+    "stream_tips_desc": "After a few streams with lost pictures, the start page suggests a lower bitrate for that device. Nothing changes unless you choose it."
   },
   "index": {
     "description": "Rubylight is a self-hosted game stream host for Moonlight.",
@@ -1553,5 +1555,24 @@
   "mcp_panic_hotkey": "MCP panic takeover hotkey",
   "mcp_human_takeover_cooldown_ms": "MCP human takeover cooldown",
   "mcp_max_actions_per_sec": "MCP max actions per second",
-  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP"
+  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP",
+  "stream_tip": {
+    "title": "Stream tip",
+    "switch": "Switch to {rate}",
+    "try": "Try {rate}",
+    "back": "Go back to {rate}",
+    "keep": "Keep {rate}",
+    "not_now": "Not now",
+    "why": "Why?",
+    "why_title": "Why this tip?",
+    "side": "{rate} · Streams: {streams} · {minutes} min",
+    "lossy": "Pictures lost in {percent} % of the seconds",
+    "never": "Never suggest this again",
+    "done": "{rate} is set for {device} from the next stream.",
+    "undo": "Undo",
+    "loss": "Pictures were lost in {lost} of the last {streams} streams at {rate} to {device}.",
+    "missed": "{rate} did not bring what was expected on {device}. Go back to {before}?",
+    "source": "Measured by this PC from what the device reported. Nothing was sent anywhere.",
+    "promise": "The change sets a bitrate limit for {device} from the next stream. After three more streams, Rubylight checks whether it helped."
+  }
 }
