@@ -123,8 +123,8 @@
       </div>
       <p class="muted">
         Your friend opens the link in Nightjar, or pastes it under Add PC. Their device pairs as a guest: start a game from
-        your device or from Library → Launch, and they can join it (you’ll be asked unless “Let in without asking” is set
-        under Settings → Games → Play together). When the time is up the device is removed. While an invite works, this PC
+        your device or with Launch on PC in Games, and they can join it. You’ll be asked, unless
+        Settings → Games → Play together lets them in without asking. When the time is up the device is removed. While an invite works, this PC
         also listens for your friend over the internet even when Play over the internet is off.
       </p>
       {#if made}

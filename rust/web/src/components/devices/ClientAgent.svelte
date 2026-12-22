@@ -7,12 +7,12 @@
 
 {#if client.client_warning}
   <p class="notice warn client-warning" role="status">
-    <span>This client build has a known problem: {client.client_warning.problem}. It can still connect.</span>
+    <span>This version of the app has a known problem: {client.client_warning.problem}. It can still connect.</span>
     <a href={client.client_warning.link} target="_blank" rel="noreferrer">Details<Icon name="external" size={14} /></a>
   </p>
 {/if}
 {#if client.client_agent}
-  <p class="agent muted">Client: <span class="mono">{client.client_agent}</span></p>
+  <p class="agent muted">App: <span class="mono">{client.client_agent}</span></p>
 {/if}
 
 <style>

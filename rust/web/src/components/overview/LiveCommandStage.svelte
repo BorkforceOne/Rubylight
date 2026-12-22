@@ -139,7 +139,7 @@
         {#if network}
           <span class="figure" title={network.label}><span class="visually-hidden">{network.label} </span><b class="num">{network.now}</b> {network.unit}</span>
         {:else}
-          <span class="figure" title="Host frame time"><span class="visually-hidden">Host frame time </span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span>
+          <span class="figure" title="Host processing"><span class="visually-hidden">Host processing </span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span>
         {/if}
       {:else}
         <span>Still picture</span>
@@ -208,7 +208,7 @@
           </dd>
         </div>
         <div>
-          <dt>Encoding (p95)</dt>
+          <dt>Encoding (95% below)</dt>
           <dd class="value num">{timing(single.performance.encode_p95_ms)}</dd>
           <dd class="sub">Average <span class="num">{timing(single.performance.encode_mean_ms)}</span></dd>
         </div>

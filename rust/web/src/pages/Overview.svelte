@@ -305,7 +305,7 @@
             : 'Session blocked';
       const parts: string[] = [];
       if (workOverview.controller) parts.push(`Controller: ${workOverview.controller}`);
-      else if (workOverview.phase === 'detached') parts.push('Detached — apps running');
+      else if (workOverview.phase === 'detached') parts.push('Nobody connected, apps keep running');
       if (workOverview.viewer_count > 0) {
         const viewerLabel =
           workOverview.viewers.length > 0 && workOverview.viewers.length <= 2

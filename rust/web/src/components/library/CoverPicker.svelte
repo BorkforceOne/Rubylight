@@ -14,13 +14,10 @@
   let {
     draft,
     preview = $bindable(),
-    shown = false,
   }: {
     draft: AppDraft;
     /** The image chosen in this visit, for as long as the host does not serve it. */
     preview?: string;
-    /** The page shows the cover itself, so the picker doesn't. */
-    shown?: boolean;
   } = $props();
 
   const uid = $props.id();
@@ -137,19 +134,17 @@
 </script>
 
 <div class="picker">
-  <div class="head" class:shown>
-    {#if !shown}
-      <div class="preview">
-        <AppCover
-          name={draft.app.name}
-          uuid={draft.saved.uuid}
-          path={path && path === savedPath ? savedPath : ''}
-          src={preview}
-          style={selectedStyle}
-          alt={name ? `Cover of ${name}` : 'Cover'}
-        />
-      </div>
-    {/if}
+  <div class="head">
+    <div class="preview">
+      <AppCover
+        name={draft.app.name}
+        uuid={draft.saved.uuid}
+        path={path && path === savedPath ? savedPath : ''}
+        src={preview}
+        style={selectedStyle}
+        alt={name ? `Cover of ${name}` : 'Cover'}
+      />
+    </div>
     <div class="side">
       {#if path !== savedPath}
         <p class="change">
@@ -270,9 +265,6 @@
     grid-template-columns: 76px minmax(0, 1fr);
     gap: var(--space-4);
     align-items: start;
-  }
-  .head.shown {
-    grid-template-columns: minmax(0, 1fr);
   }
   .side {
     display: grid;

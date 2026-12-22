@@ -358,7 +358,7 @@ export function describeDefault(setting: Setting): DefaultText {
     case 'adapter':
       return literal(toText(value), 'Automatic');
     case 'audio':
-      return literal(toText(value), 'System default');
+      return literal(toText(value), setting.key === 'virtual_sink' ? 'Automatic' : 'System default');
     case 'list':
       return literal(toList(value).join(', '), setting.key === 'hardware_metrics_selection' ? 'All supported readings' : 'None');
     case 'flags': {

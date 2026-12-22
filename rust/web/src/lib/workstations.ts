@@ -2153,7 +2153,7 @@ export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRep
     case 'configure_applications':
       return {
         note: 'Add at least one approved local Windows .exe application in Rubylight’s Workstation setup below, then save.',
-        actionLabel: 'Open Rubylight Setup',
+        actionLabel: 'Open setup',
         opensSetup: true,
       };
     case 'verify_rdp_listener':

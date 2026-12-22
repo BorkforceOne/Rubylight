@@ -82,7 +82,7 @@ test('the deciding layer is the first that sets a value: game on device, game, d
   assert.equal(lib.resolve(bitrate, layers({})).value, bitrate.default);
   assert.equal(lib.resolve(bitrate, layers({ host: null })).unknown, true);
   assert.equal(lib.resolve(bitrate, layers({ device: { max_bitrate: 1 }, host: null })).unknown, false);
-  assert.deepEqual(lib.OWNER_TAG, { pair: 'Custom for this device', app: 'App override', device: 'From Device', host: 'Inherited from Host' });
+  assert.deepEqual(lib.OWNER_TAG, { pair: 'Custom for this device', app: 'From this game’s settings', device: 'From the device’s settings', host: 'From the host settings' });
 });
 
 test('values read in words, and a control stores what the host reads', () => {
@@ -129,7 +129,7 @@ test('a card names who decides, shows every layer, and offers Reset to inherited
     onset: () => {},
   } }).body;
   assert.equal((out.match(/<article class="card[^"]*"/g) ?? []).length, 4);
-  for (const tag of ['Custom for this device', 'App override', 'From Device', 'Inherited from Host']) assert.match(out, new RegExp(tag));
+  for (const tag of ['Custom for this device', 'From this game’s settings', 'From the device’s settings', 'From the host settings']) assert.match(out, new RegExp(tag));
   assert.equal((out.match(/Reset to inherited/g) ?? []).length, 1);
   assert.equal((out.match(/class="[^"]*\bwins\b/g) ?? []).length, 4, 'one deciding layer per card');
   assert.equal((out.match(/<li[^>]*>/g) ?? []).length, 16, 'four layers on each card');
@@ -203,9 +203,9 @@ test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfa
     'device-overrides': { tv: {} },
   });
   const overridesHtml = render(DeviceOverrides, { props: { draft } }).body;
-  assert.match(overridesHtml, /Keep PC audio playing[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
-  assert.match(overridesHtml, /RTX HDR[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
-  assert.match(overridesHtml, /Display phase lock[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
+  assert.match(overridesHtml, /Keep PC audio playing[\s\S]*?From this game’s settings[\s\S]*?This game[\s\S]*?On/);
+  assert.match(overridesHtml, /RTX HDR[\s\S]*?From this game’s settings[\s\S]*?This game[\s\S]*?On/);
+  assert.match(overridesHtml, /Display phase lock[\s\S]*?From this game’s settings[\s\S]*?This game[\s\S]*?On/);
 });
 
 test('the game page opens with a cover-lit header: launcher, name, state, stream profile and quick actions', () => {

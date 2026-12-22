@@ -24,7 +24,7 @@ export const ACCESS_CHOICES: { id: Access; label: string; hint: string }[] = [
   {
     id: 'all',
     label: 'Everything',
-    hint: 'Play games, share the clipboard and run PC commands. Only for devices you trust. Work access requires separate permission in Workstations. Host control, Sleep PC, USB, File transfer, Restart/Shutdown and (for later devices) Approve new devices are granted on their own.',
+    hint: 'Play games, share the clipboard and run PC commands. Only for devices you trust. Turning this PC off, files, USB devices, Host control and Approve new devices need their own permission. Work access requires separate permission in Workstations.',
   },
 ];
 

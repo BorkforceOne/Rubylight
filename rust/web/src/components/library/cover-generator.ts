@@ -14,7 +14,6 @@ export const COVER_STYLES = [
 ] as const;
 
 export type CoverStyle = (typeof COVER_STYLES)[number];
-export type CoverOrientation = 'portrait' | 'landscape';
 
 export const COVER_STYLE_OPTIONS: readonly { value: '' | CoverStyle; label: string }[] = [
   { value: '', label: 'Automatic (from title)' },
@@ -29,7 +28,6 @@ export const COVER_STYLE_OPTIONS: readonly { value: '' | CoverStyle; label: stri
 export interface CoverOptions {
   name: string;
   style?: CoverStyle | 'auto' | '' | null;
-  orientation?: CoverOrientation;
   /** One of the palettes by name, in place of the title's own. */
   hue?: string;
 }
@@ -168,13 +166,12 @@ function placeIcon(name: string): string {
 
 /** The cover as a self-contained SVG, the same for the same options. */
 export function generateCoverSvg(options: CoverOptions): string {
-  const landscape = options.orientation === 'landscape';
   const style = resolveCoverStyle(options.name, options.style);
   const { light, base, deep } = PALETTES.find((palette) => palette.name === options.hue) ?? coverPalette(options.name);
   const hash = hashTitle(options.name);
   const random = sequence(hash);
-  const W = landscape ? 640 : 400;
-  const H = landscape ? 360 : 600;
+  const W = 400;
+  const H = 600;
   const size = Math.min(W, H);
 
   // Large words sit at the top, so there the light comes from below.
@@ -192,17 +189,17 @@ export function generateCoverSvg(options: CoverOptions): string {
     const x = W * (0.55 + random() * 0.25);
     art = facet([[x, 0], [W, 0], [W, H], [x - size * 0.5, H]], 0.08) + facet([[0, 0], [x * 0.7, 0], [0, H * 0.7]], -0.12);
   } else if (style === 'emblem') {
-    const cy = H * (landscape ? 0.42 : 0.4);
+    const cy = H * 0.4;
     const icon = placeIcon(options.name);
     art = icon
-      ? `<g transform="translate(${W / 2} ${cy}) scale(${landscape ? 1.3 : 1.8})" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${icon}</g>`
+      ? `<g transform="translate(${W / 2} ${cy}) scale(1.8)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${icon}</g>`
       : gem(W / 2, cy, size * 0.38);
   } else if (style === 'editorial') {
     // The name fills the top, so the stone sits low and runs off the edge.
-    art = gem(W * 0.86, H * (landscape ? 0.86 : 0.84), size * 0.62, random() * 24 - 12);
+    art = gem(W * 0.86, H * 0.84, size * 0.62, random() * 24 - 12);
   } else if (style === 'glass') {
-    const cx = W * (landscape ? 0.66 : 0.52);
-    const cy = H * (landscape ? 0.46 : 0.38);
+    const cx = W * 0.52;
+    const cy = H * 0.38;
     const turn = -14 + random() * 10;
     const pane = (dx: number, dy: number, angle: number, opacity: number) =>
       `<rect x="${(cx + dx - size * 0.24).toFixed(1)}" y="${(cy + dy - size * 0.32).toFixed(1)}" width="${(size * 0.48).toFixed(1)}" height="${(size * 0.64).toFixed(1)}" rx="${(size * 0.06).toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${cx} ${cy})" fill="url(#pane)" fill-opacity="${opacity}" stroke="#fff" stroke-opacity="0.3" stroke-width="1.5"/>`;

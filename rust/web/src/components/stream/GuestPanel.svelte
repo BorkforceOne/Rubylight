@@ -109,7 +109,7 @@
   );
   const physicalMonitors = $derived(monitors.filter((m) => !m.virtual));
   const roomMonitorOptions = $derived([
-    { value: '', label: 'Primary / configured monitor' },
+    { value: '', label: 'The monitor set in Settings' },
     ...physicalMonitors.map((m) => ({
       value: m.display_name,
       label: `${m.friendly_name || m.display_name}${m.primary ? ' (Primary)' : ''}`,
@@ -408,7 +408,7 @@
     {#if activeRoom}
       <Button variant="danger" size="sm" icon="stop" busy={roomBusy} onclick={stopRoom}>Stop</Button>
     {:else if canOpenRoom}
-      <Button variant="secondary" size="sm" icon="monitor" onclick={openRoomDialog}>Open this PC</Button>
+      <Button variant="secondary" size="sm" icon="monitor" onclick={openRoomDialog}>Open to guests</Button>
     {/if}
     <Button variant="primary" size="sm" icon="link" onclick={invite}>Invite</Button>
   {/snippet}

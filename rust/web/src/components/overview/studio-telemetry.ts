@@ -214,7 +214,7 @@ export function traces(stream: StreamSession): Trace[] {
       values: bitrateValues,
     },
     {
-      id: 'host', label: 'Host frame time', unit: 'ms',
+      id: 'host', label: 'Host processing', unit: 'ms',
       now: measured ? shortMs(perf.host_processing_mean_ms) : '–',
       sub: measured ? `99% under ${shortMs(perf.host_processing_p99_ms)} ms` : 'No new pictures to time',
       values: hostValues,
@@ -307,7 +307,7 @@ export function diagnosticsText(stream: StreamSession, game: string | null): str
   ];
   if (measured) {
     lines.push(`Frame rate: ${Math.round(perf.fps)} of ${stream.fps} fps`);
-    lines.push(`Host frame time: ${shortMs(perf.host_processing_mean_ms)} ms average, 99% under ${shortMs(perf.host_processing_p99_ms)} ms`);
+    lines.push(`Host processing: ${shortMs(perf.host_processing_mean_ms)} ms average, 99% under ${shortMs(perf.host_processing_p99_ms)} ms`);
     lines.push(`Encoding: ${shortMs(perf.encode_mean_ms)} ms average, 95% under ${shortMs(perf.encode_p95_ms)} ms`);
   } else {
     lines.push('Frame rate: no new pictures in the last seconds (a still picture)');

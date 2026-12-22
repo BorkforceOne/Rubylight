@@ -26,8 +26,8 @@
 
   const natWords: Record<string, string> = {
     none: 'None: the PC has a public address',
-    cone: 'Open to direct paths',
-    symmetric: 'Changes ports per destination (symmetric)',
+    cone: 'Open: direct connections work',
+    symmetric: 'Strict (symmetric): direct connections may fail',
     unknown: 'Not known yet',
   };
 
@@ -94,7 +94,7 @@
           {#if !status.enabled}
             <Badge tone="neutral">Off</Badge>
           {:else if !status.rendezvous}
-            <Badge tone="warn">Not running</Badge> <span class="muted">Restart the host to start it.</span>
+            <Badge tone="warn">Not running</Badge> <span class="muted">Restart Rubylight to start it.</span>
           {:else if status.rendezvous.stunError || status.rendezvous.dhtError}
             <Badge tone="warn">Not reachable</Badge>
             <span class="muted">{status.rendezvous.stunError ?? status.rendezvous.dhtError}</span>

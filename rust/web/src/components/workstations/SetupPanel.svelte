@@ -285,7 +285,7 @@
     if (setupState === 'needs_sign_out') {
       return {
         tone: 'warn' as const,
-        title: 'Sign out and back in to activate child sessions',
+        title: 'Sign out and back in to finish setup',
         body:
           setupMessage ||
           'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign back in.',
@@ -674,21 +674,21 @@
 
           <div>
             <Button size="sm" variant="ghost" icon="library" expanded={libraryOpen} controls="{uid}-library-import" disabled={locked} onclick={() => void toggleLibraryImport()}>
-              {libraryOpen ? 'Close Games & Apps' : 'Import from Games & Apps'}
+              {libraryOpen ? 'Close Games' : 'Import from Games'}
             </Button>
           </div>
           {#if libraryOpen}
             <div id="{uid}-library-import" class="import-box">
               <div class="import-head">
-                <strong>Programs in Games &amp; Apps</strong>
+                <strong>Programs in Games</strong>
                 <Button size="sm" variant="ghost" icon="refresh" busy={libraryLoading} onclick={() => void loadLibraryApps()}>
                   Refresh list
                 </Button>
               </div>
               {#if libraryLoading && libraryApps === null}
-                <p class="empty-note">Loading Games &amp; Apps library…</p>
+                <p class="empty-note">Loading your games…</p>
               {:else if libraryError}
-                <p class="field-error" role="alert">Could not load Games &amp; Apps: {libraryError}</p>
+                <p class="field-error" role="alert">Could not load your games: {libraryError}</p>
               {:else if importableLibraryApps.length === 0}
                 <p class="empty-note">
                   No library entries point directly to a local Windows <code>.exe</code> path. Use Browse above to choose any installed program.

@@ -90,9 +90,9 @@ export function presetOutcome(id: string): string | undefined {
     case 'lowest_latency':
       return 'Prioritizes lowest encoding delay at the cost of some picture quality.';
     case 'reference':
-      return 'Removes the keyframe size limit for fast, stable networks; uses more bandwidth on packet loss.';
+      return 'Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.';
     case 'workstation':
-      return 'Tuned for crisp text, UI, and steady desktop pacing without aggressive gaming frame caps.';
+      return 'For desktop work: steady, crisp text instead of limits tuned for games.';
     case 'balanced':
       return 'Default balance of low latency and crisp picture quality.';
   }

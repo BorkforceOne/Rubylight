@@ -3,7 +3,7 @@
   import { api } from '../../lib/api';
   import { coverVersion } from './app';
   import Cover from './Cover.svelte';
-  import type { CoverOrientation, CoverStyle } from './cover-generator';
+  import type { CoverStyle } from './cover-generator';
 
   let {
     name,
@@ -12,7 +12,6 @@
     src: override,
     alt = '',
     style = '',
-    orientation = 'portrait',
   }: {
     name: string;
     uuid?: string;
@@ -22,10 +21,9 @@
     src?: string;
     alt?: string;
     style?: CoverStyle | 'auto' | '';
-    orientation?: CoverOrientation;
   } = $props();
 
   const src = $derived(override || (uuid && path ? api.apps.coverUrl(uuid, coverVersion(path)) : ''));
 </script>
 
-<Cover {name} {uuid} {src} {alt} {style} {orientation} />
+<Cover {name} {uuid} {src} {alt} {style} />

@@ -333,7 +333,7 @@
       <div class="toggle-cell">
         <Toggle
           label="Allow this device to connect"
-          hint="When off, this device cannot connect. Saving with it off disconnects the device."
+          hint="Saving with it off ends this device’s stream. The device stays paired."
           bind:checked={draft.enabled}
         />
       </div>

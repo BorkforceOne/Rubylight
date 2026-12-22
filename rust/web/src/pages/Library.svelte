@@ -22,7 +22,7 @@
   let status = $state<SessionStatus | null>(null);
   const running = $derived(runningName(status));
   // Only a game that runs changes what can be done here; the covers need no instructions.
-  const guidance = $derived(running ? `Close ${running} before starting another game. You can still edit any title.` : undefined);
+  const guidance = $derived(running ? `Quit ${running} to start another game.` : undefined);
   let reordering = $state(false);
   let latestLoad = 0;
 

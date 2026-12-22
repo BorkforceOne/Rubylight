@@ -27,7 +27,7 @@
       icon: ICONS[choice.id],
       tag: recommend && choice.id === 'play' ? 'Recommended' : undefined,
     })),
-    ...(custom ? [{ id: 'custom' as const, label: 'Custom', hint: 'Pick each permission below.', icon: 'settings' as const }] : []),
+    ...(custom ? [{ id: 'custom' as const, label: 'Custom', hint: 'Pick each permission below: List apps, View streams, Launch apps and more.', icon: 'settings' as const }] : []),
   ]);
 </script>
 

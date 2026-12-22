@@ -4,7 +4,7 @@
    * host, so the players use it too; the console's AppCover adds where the art comes from.
    */
   import { initials } from '../../lib/initials';
-  import { generateCoverDataUrl, resolveCoverStyle, type CoverOrientation, type CoverStyle } from './cover-generator';
+  import { generateCoverDataUrl, resolveCoverStyle, type CoverStyle } from './cover-generator';
 
   let {
     name,
@@ -12,7 +12,6 @@
     src = '',
     alt = '',
     style = '',
-    orientation = 'portrait',
   }: {
     name: string;
     uuid?: string;
@@ -21,28 +20,25 @@
     alt?: string;
     /** The cut of a generated cover; empty or 'auto' picks the title's own. */
     style?: CoverStyle | 'auto' | '';
-    /** Portrait (2:3) or landscape (16:9) tile aspect ratio. */
-    orientation?: CoverOrientation;
   } = $props();
 
   let broken = $state('');
   const cut = $derived(resolveCoverStyle(name, style));
-  const generated = $derived(generateCoverDataUrl({ name, style, orientation }));
+  const generated = $derived(generateCoverDataUrl({ name, style }));
 </script>
 
 <!-- data-cover: the router morphs the cover of the game a navigation enters or leaves (lib/router.svelte.ts). -->
 {#if src && broken !== src}
-  <div class="cover" class:landscape={orientation === 'landscape'} data-cover={uuid}>
+  <div class="cover" data-cover={uuid}>
     <img {src} {alt} loading="lazy" draggable="false" onerror={() => (broken = src)} />
   </div>
 {:else}
   <!-- No art: a drawn stone with the name on it, the same one for the same title. -->
   <div
     class="cover blank {cut}"
-    class:landscape={orientation === 'landscape'}
+   
     data-cover={uuid}
     data-cover-style={cut}
-    data-orientation={orientation}
   >
     <img src={generated} {alt} draggable="false" />
     {#if cut === 'monogram'}<span class="letters" aria-hidden="true">{initials(name)}</span>{/if}
@@ -59,9 +55,6 @@
     overflow: hidden;
     border-radius: var(--radius);
     background: var(--sunken);
-  }
-  .cover.landscape {
-    aspect-ratio: 16 / 9;
   }
   /* Dark art would melt into a dark page without an edge. */
   .cover::after {
@@ -113,19 +106,6 @@
     font-weight: 800;
     line-height: 1;
     opacity: 0.92;
-  }
-  .landscape .name {
-    font-size: 7cqw;
-    inset-inline: 6cqw;
-    inset-block-end: 5cqw;
-  }
-  .landscape.editorial .name {
-    inset-block: 6cqw auto;
-    font-size: 9cqw;
-  }
-  .landscape .letters {
-    inset-inline: 6cqw;
-    font-size: 28cqw;
   }
   @container (max-width: 90px) {
     .name,
