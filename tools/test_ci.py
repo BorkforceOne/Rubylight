@@ -546,9 +546,11 @@ class Filters(unittest.TestCase):
             wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
             desktop_steps = wf['jobs']['desktop']['steps']
             first = next(s for s in desktop_steps if s.get('name') in ('Test the desktop client', 'Test and lint the desktop client'))
-            # Clippy covers the workspace in one of the jobs.
-            self.assertIn('cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings',
-                          '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps']), wf_path)
+            # Clippy covers the workspace in one of the jobs: the C library apart, which has no std to unwind with.
+            runs = '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps'])
+            for command in ('cargo clippy --workspace --exclude rubylight-protocol-ffi --all-targets --keep-going',
+                            'CARGO_PROFILE_DEV_PANIC=abort cargo clippy -p rubylight-protocol-ffi --all-targets'):
+                self.assertIn(f'{command} --locked -- -D warnings', runs, wf_path)
             pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
@@ -945,7 +947,7 @@ class NightjarProfiles(unittest.TestCase):
                 for name, job in (workflow.get('jobs') or {}).items():
                     script = '\n'.join(str(step.get('run', '')) for step in job.get('steps', []))
                     # The five desktop crates together hold a program and tests that start it.
-                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace --all-targets)', script):
+                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace )', script):
                         env = {**(workflow.get('env') or {}), **(job.get('env') or {})}
                         found.append(f'{folder}/{path.name} {name}')
                         with self.subTest(job=found[-1]):

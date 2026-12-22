@@ -184,7 +184,9 @@ jobs:
       - name: Lint the workspace
         run: |
           cd protocol
-          cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings
+          cargo clippy --workspace --exclude rubylight-protocol-ffi --all-targets --keep-going --locked -- -D warnings
+          # It has no std, so it cannot unwind.
+          CARGO_PROFILE_DEV_PANIC=abort cargo clippy -p rubylight-protocol-ffi --all-targets --locked -- -D warnings
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
   build:
