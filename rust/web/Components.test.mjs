@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
@@ -134,4 +135,19 @@ test('a background switch says what it stops while no mode can run games, and on
   const helper = await hint({ background_mode: 'coop_helper' }, true);
   assert.match(helper, /The co-op helper runs these games/);
   assert.doesNotMatch(helper, /Nothing starts|choose Co-op helper/);
+});
+
+test('a background switch can’t be turned on while no mode runs games, and can always be turned off', async () => {
+  const { backgroundSwitchLocked: locked } = await server.ssrLoadModule('/src/components/BackgroundGameHint.svelte');
+  for (const host of [{ background_mode: 'workstation' }, {}]) {
+    assert.equal(locked(host, false), true);
+    assert.equal(locked(host, true), false);
+  }
+  assert.equal(locked({ background_mode: 'coop_helper' }, false), false);
+  // Settings that were not read must not lock a switch.
+  assert.equal(locked(null, false), false);
+  for (const editor of ['devices/DeviceEditor', 'library/AppEditor']) {
+    const source = await readFile(new URL(`./src/components/${editor}.svelte`, import.meta.url), 'utf8');
+    assert.match(source, /backgroundSwitchLocked\((?:hostConfig|host), draft\./, editor);
+  }
 });

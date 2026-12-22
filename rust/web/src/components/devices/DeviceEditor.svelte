@@ -3,7 +3,7 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
-  import BackgroundGameHint from '../BackgroundGameHint.svelte';
+  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
@@ -548,6 +548,7 @@
       label="Stream in the background"
       hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
+      disabled={backgroundSwitchLocked(hostConfig, draft.background_stream)}
     />
     <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>

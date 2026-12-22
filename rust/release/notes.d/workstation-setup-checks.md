@@ -1,0 +1,4 @@
+- When Workstation can't start, the host log now names the exact step that failed and the Windows error number, including the Remote Desktop control's own disconnect reason ([#332](https://github.com/RamazanKara/Rubylight/issues/332)).
+- **Workstations** asks you to approve applications only while none is approved. After a refused start with a complete setup it offers a new check instead.
+- The sound guidance for Workstation names the device it uses, Steam Streaming Speakers. **Isolated microphone** no longer shows as blocked because of the PC's own audio devices, which it doesn't use.
+- **Stream in the background** can be turned on for a device or a game only when **Background game mode** can run games. With Workstation chosen it would have kept every normal stream from starting ([#335](https://github.com/RamazanKara/Rubylight/issues/335)). You can always turn it off.
