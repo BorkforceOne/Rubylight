@@ -79,6 +79,7 @@ fn measure_on(gpu: Device, case: Case, config: &Config) -> Result<Measured> {
     let interval = Duration::from_secs(1) / case.fps.max(1);
     let mut next = Instant::now();
     let mut keyframe_at = None;
+    let mut repair_offered = false;
     let mut repaired_at = None;
     for picture in 0..PICTURES {
         loop {
@@ -100,8 +101,13 @@ fn measure_on(gpu: Device, case: Case, config: &Config) -> Result<Measured> {
             keyframe_at = Some(run.measured.sent);
         }
         if repaired_at.is_none() && picture >= LOSS_AT && encoder.supports_invalidation() {
-            let applied = encoder.invalidate_ref_frames(sent.saturating_sub(1), sent);
-            repaired_at = Some((run.measured.sent, applied));
+            // An encoder that finds a keyframe smaller than a repair from the picture it kept
+            // says no, and a stream then gets that keyframe. It keeps a new one every few
+            // pictures, so it is asked again until the lost picture comes right after one.
+            repair_offered = true;
+            if encoder.invalidate_ref_frames(sent, sent) {
+                repaired_at = Some(run.measured.sent);
+            }
         }
         let keyframe = picture == 0 || keyframe_at == Some(run.measured.sent);
         let bitrate = if picture < HALF_RATE_AT {
@@ -131,8 +137,10 @@ fn measure_on(gpu: Device, case: Case, config: &Config) -> Result<Measured> {
     let mut measured = run.measured;
     let came_as_keyframe = |at: usize| run.keyframes.get(at).copied();
     measured.keyframe = keyframe_at.and_then(came_as_keyframe);
-    measured.repaired = repaired_at
-        .and_then(|(at, applied)| came_as_keyframe(at).map(|keyframe| applied && !keyframe));
+    measured.repaired = match repaired_at {
+        Some(at) => came_as_keyframe(at).map(|keyframe| !keyframe),
+        None => repair_offered.then_some(false),
+    };
     measured.compute = encoder.converts_on_compute();
     measured.slices = encoder.slice_delivery();
     let warnings = warnings.snapshot().into_iter().map(|found| found.message);
@@ -327,6 +335,7 @@ mod tests {
             let asked = u64::from(case.bitrate_kbps);
             assert!(full * 10 >= asked * 6, "the pictures are too easy\n{text}");
             assert!(half * 10 <= full * 7, "the lower bitrate counts\n{text}");
+            assert_ne!(found.repaired, Some(false), "a lost picture\n{text}");
         }
         let h264 = &report.tries[0].1;
         assert!(matches!(h264, Outcome::Measured(_)), "{text}");
