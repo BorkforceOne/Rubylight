@@ -312,6 +312,35 @@ fn persistent_removal_ends_clients_even_when_the_gpu_worker_does_not_return() ->
 }
 
 #[test]
+fn a_gpu_back_after_the_encoder_budget_gets_that_budget_for_its_new_encoder() -> Result<()> {
+    let mut stream = Stream::new()?;
+    let lost = Instant::now();
+    stream.step(lost)?;
+    stream.encoder.as_mut().unwrap().fault_directory = Some(stream.directory.clone());
+    std::fs::write(stream.directory.join("DXGI_ERROR_DEVICE_REMOVED"), [])?;
+    stream
+        .recovery
+        .collect(&mut stream.encoder, &Default::default(), || lost)?;
+    assert!(stream.recovery.take_device_loss().is_some());
+    stream.encoder = None;
+    // A driver update takes the adapter away for longer than an encoder may stay silent and
+    // less than the GPU may stay away.
+    let back = lost + ENCODER_RECOVERY + Duration::from_secs(5);
+    assert!(back < lost + device_recovery::TIMEOUT);
+    stream.recovery.recreated(&stream.session);
+    // A new encoder has nothing to return for its first picture yet.
+    assert!(stream.recovery.output(vec![], || back)?.is_empty());
+    // One that then fails still has the ordinary budget, and no more.
+    stream.recovery.record_failure(back);
+    let end = back + ENCODER_RECOVERY;
+    stream
+        .recovery
+        .output(vec![], || end - Duration::from_millis(1))?;
+    assert!(stream.recovery.output(vec![], || end).is_err());
+    Ok(())
+}
+
+#[test]
 fn an_amf_repeat_stall_checks_removal_before_recreating_only_the_encoder() -> Result<()> {
     let now = Instant::now();
     let loss = DeviceLost(0x887a0006_u32 as i32);

@@ -317,7 +317,7 @@ impl SessionThread<'_> {
             if let Some(sender) = inline_sender.video_sender.get() {
                 sender.backlog()?;
             }
-            if let Some(loss) = recovery.device_loss.take() {
+            if let Some(loss) = recovery.take_device_loss() {
                 // A GPU reset or device loss is not the compute path's
                 // fault, so its failure event never counts against it.
                 counted_failures.device_loss(recovery.failure_epoch);
