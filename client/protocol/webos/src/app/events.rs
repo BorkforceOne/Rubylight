@@ -249,7 +249,6 @@ impl<'a> App<'a> {
                 app_id,
                 version,
                 image,
-                ambient,
                 prepared,
             } => {
                 let Some(id) = self.id_of(&uuid) else {
@@ -259,26 +258,12 @@ impl<'a> App<'a> {
                 if let Some(host) = self.model.get_mut(id)
                     && host.art_versions.get(&app_id) == Some(&version)
                 {
-                    let glow = nightjar_desktop_ui::ambient::glow_of(&ambient);
-                    Arc::make_mut(&mut host.ambient_glow).insert(app_id, glow);
-                    let ambient = egui.load_texture(
-                        format!("ambient-{id}-{app_id}"),
-                        ambient,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    let ambient_id = ambient.id();
-                    Arc::make_mut(&mut host.ambient).insert(app_id, ambient);
                     let art = egui.load_texture(
                         format!("art-{id}-{app_id}"),
                         image,
                         egui::TextureOptions::LINEAR,
                     );
-                    nightjar_desktop_ui::ambient::register_prepared(
-                        &egui,
-                        Some(art.id()),
-                        Some(ambient_id),
-                        prepared,
-                    );
+                    nightjar_desktop_ui::ambient::register_prepared(&egui, art.id(), prepared);
                     Arc::make_mut(&mut host.art).insert(app_id, Art::Ready(art));
                     self.art_landed = true;
                     self.dirty = true;
@@ -388,8 +373,7 @@ impl<'a> App<'a> {
                             );
                             nightjar_desktop_ui::ambient::register_prepared(
                                 &egui,
-                                Some(texture.id()),
-                                None,
+                                texture.id(),
                                 prepared,
                             );
                             self.art_landed = true;
@@ -568,8 +552,10 @@ impl<'a> App<'a> {
                 if running.role == AppRole::Stream && curtain.offered(curtain_offered).is_none() {
                     self.overlay.curtain = Some(curtain);
                 }
+                let mut running = *running;
                 let notice = running.notice.clone();
-                self.running = Some(*running);
+                let steam_account_kept = running.steam_account_kept.take();
+                self.running = Some(running);
                 self.sync_stream_input_mode();
                 nightjar_desktop_ui::theme::set_over_video(&self.egui, true);
                 if let Some(hint) = stream_start_controls_toast(
@@ -579,8 +565,9 @@ impl<'a> App<'a> {
                 ) {
                     self.overlay.toast = Some((hint, Instant::now()));
                 }
-                if let Some(notice) = notice {
-                    self.overlay.toast = Some((notice, Instant::now()));
+                // Whose saves the game opens comes before everything else.
+                if let Some(text) = steam_account_kept.or(notice) {
+                    self.overlay.toast = Some((text, Instant::now()));
                 }
                 self.dirty = true;
                 // Replay any control events that arrived before `StreamStarted` landed on the UI thread.

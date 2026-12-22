@@ -83,6 +83,8 @@ fn a_measured_stream_keeps_where_its_pictures_spent_their_time() {
         let mut performance = session.stats.performance.lock().unwrap();
         performance.record_stages(&stamps, 0);
     }
+    // Its length counts in whole milliseconds, and one of zero has no figures.
+    std::thread::sleep(Duration::from_millis(2));
     f.host.record_session(&session, history::REASON_ENDED);
     let entries = f.host.session_history.entries();
     let timing = entries[0].timing.as_ref().expect("a measured stream");

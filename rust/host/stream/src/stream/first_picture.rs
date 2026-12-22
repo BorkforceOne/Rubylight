@@ -9,7 +9,7 @@ use std::time::Duration;
 /// soon as the driver comes back: at once in a normal start, after 16 s at the most in what users
 /// recorded. With [`CONVERSION`] this stays below the minute the least patient client, Moonlight
 /// on iPhone and iPad, gives a launch.
-const OLDER_DEVICES: Duration = Duration::from_secs(20);
+pub(super) const OLDER_DEVICES: Duration = Duration::from_secs(20);
 
 /// Waits until no GPU device made ahead of an earlier launch or by the encoder's rehearsal exists
 /// ([`ahead`] says why). Call it before a display can arrive, after telling those devices to go.
