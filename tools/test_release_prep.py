@@ -253,6 +253,15 @@ class ReleasePrepUnitTests(unittest.TestCase):
             (self.next_ver, self.cur_code + 1),
         )
         self.assertEqual(res2["steps"]["notes"]["nightjar_status"], "skipped_already_assembled")
+        # Nothing writes Nightjar's section by itself, and only the tag's build would stop without it.
+        unwritten = f"client/RELEASE_NOTES.md has no `## New in {self.next_ver}` yet"
+        self.assertTrue(any(w.startswith(unwritten) for w in res2["warnings"]), res2["warnings"])
+        notes = self.root / "client/RELEASE_NOTES.md"
+        notes.write_text(f"# Notes\n\n## New in {self.next_ver}\n\n- Faster game lists.\n", encoding="utf-8")
+        res3 = release_prep.run_release_prep(
+            root=self.root, version=self.next_ver, manifest_path=self.manifest, no_gh=True, gate_runner=_ok_gates
+        )
+        self.assertFalse(any(w.startswith(unwritten) for w in res3["warnings"]), res3["warnings"])
 
     def test_a_pre_release_with_a_fragment_stays_out_of_the_linux_version_list(self):
         self._add_commit("client/notes.d/a-ui.md", "## en\n- Faster game list.\n", "Speed up the game list")
