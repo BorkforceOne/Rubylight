@@ -107,6 +107,16 @@ export const settings: Setting[] = [
     default: false,
   },
   {
+    key: 'stream_tips',
+    label: 'Stream tips',
+    description: 'After a few streams with lost pictures, the start page suggests a lower bitrate for that device. Nothing changes unless you choose it.',
+    details: 'Uses only what this PC sent and what the device reported lost; it stays on this PC. Off also deletes these measurements and your answers. Newer Nightjar apps give tips themselves, so this covers Moonlight and other apps.',
+    category: 'general',
+    group: 'Stream tips',
+    control: { kind: 'toggle' },
+    default: true,
+  },
+  {
     key: 'sleep_after_idle_minutes',
     label: 'Sleep after idle',
     description: 'Put this PC to sleep when nobody has used it for this long. Set up waking it from a device first, or you cannot reach it while it sleeps.',

@@ -219,6 +219,8 @@ pub struct Host {
     pub privacy_curtain: crate::privacy_curtain::PrivacyCurtain,
     /// Ended streams for the console's Sessions page, saved in the profile directory.
     pub session_history: crate::session_history::History,
+    /// What the console suggests from ended streams (`stream_tips`).
+    pub stream_tips: crate::stream_tips::StreamTips,
     pub confirmations: Mutex<butterpollo_session::remote::Confirmations>,
     pub app_audio: Mutex<Option<Arc<butterpollo_win_io::audio_route::Route>>>,
     /// When the current `app_audio` route first became idle (`strong_count == 1`),

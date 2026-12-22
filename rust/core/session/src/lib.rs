@@ -6,6 +6,7 @@
 )]
 
 pub mod acl;
+pub mod advice;
 pub mod audio_dsp_api;
 pub mod audio_scope;
 pub mod auto_lock;

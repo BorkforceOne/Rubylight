@@ -31,6 +31,18 @@ The button with the PC's name at the foot of the sidebar (on a phone, the end of
 2. Select that row to open **Stream details**. Compare frame rate, bitrate and host frame time over the last two minutes. The timing breakdown shows where the PC spent time capturing, converting, encoding and sending frames.
 3. Choose **Copy diagnostics** there while the problem is happening, and paste it into your report. After the stream ends, **Advanced → Sessions** shows how it ran and **How it ended**. For ongoing issues, open **Help**: **Log analysis** explains known failures, and **Download support bundle** makes the file for a bug report.
 
+### Stream tips
+
+When a device keeps losing pictures at its bitrate, **Home** shows one card after a stream: "Pictures were lost in 4 of the last 5 streams at 80 Mbps to Living room TV." It never appears while a device streams, and nothing changes unless you choose it.
+
+- **Try 55 Mbps** sets that bitrate as the limit of this one device (`max_bitrate` in its settings) from its next stream. **Undo** puts back exactly what the device had before. If you changed the limit yourself in the meantime, yours stays.
+- After four more evenings, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
+- **No thanks** ends that tip for good. So does leaving it unanswered on three days. **Why?** shows the numbers.
+
+A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.3 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
+
+The measurements and your answers stay on this PC in `stream-tips.json`, without device names. If that file is lost, the tips start over; a limit you accepted stays in the device's settings. **All settings → This PC › Stream tips** (`stream_tips`) turns the tips off and deletes the file.
+
 ## Games and apps
 
 Rubylight finds the games your launchers have installed: Steam, Playnite, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox and Microsoft Store, and game folders such as `D:\Games`. They appear on **Games** with their covers, and every Moonlight client sees them as apps. At the bottom of the page, **Where your games come from** has a switch for each launcher; its options link leads to the games you want to leave out. **Sync now** there reads the launchers again. A game you remove stays out until you choose **Restore removed games**.
