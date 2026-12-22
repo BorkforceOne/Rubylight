@@ -20,6 +20,7 @@ Change it when a game or a tool needs something else:
 - **A game ignores the controller, or the camera drifts.** Some games read the controller's name. Give that game **DualSense with waveform haptics (USB/IP)** or **Xbox Series** on its page in **Games** (**Video and input**), not every controller.
 - **Steam Input should see a Steam Controller**, with both trackpads, back grips, 250 Hz gyro polling and motion: choose **Steam Controller**.
 - **reWASD or another tool sees no controller.** These look only for USB controllers. Choose **Xbox 360 (ViGEmBus)** or **DualShock 4 (ViGEmBus)** after installing ViGEmBus yourself. ViGEmBus no longer gets updates, and the Xbox 360 pad has no motion or touchpad, so choose these only for such a tool ([reWASD or another tool doesn't see the virtual controller](troubleshooting.md#rewasd-or-another-tool-doesnt-see-the-virtual-controller)).
+- **An Xbox controller stops when another window is in front.** Give that game or device **Xbox 360 (works without focus)**. Every open XInput game on the PC then receives its input, so don't choose it for everything ([Controllers](configuration.md#controllers)).
 
 A device can have its own type under **Devices**, and a game under **Games** ([Controllers](configuration.md#controllers)).
 
