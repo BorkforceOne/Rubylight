@@ -396,7 +396,7 @@ pub fn unavailable(
         } else if stream_hdr && source != Source::Sdr {
             // The display went to HDR when the stream started, so turning RTX HDR on
             // later changes nothing until the next stream asks for an SDR display (#208).
-            reasons.push("RTX HDR is on, but the streamed display is in HDR, and RTX HDR converts only an SDR picture. To use it, disconnect and connect again, or turn off HDR for that display in Windows.".into());
+            reasons.push("RTX HDR is on, but the streamed display is in HDR, and RTX HDR converts only an SDR picture. To use it, disconnect, turn off HDR for that display in Windows if it is still on, and connect again. If this game has its own HDR, you can ignore this.".into());
         }
     }
     if rtx_video_enabled(config) {
@@ -671,6 +671,7 @@ mod tests {
             let reason = unavailable(&hdr, ALL, true, source, None).unwrap();
             assert!(reason.starts_with("RTX HDR is on"), "{reason}");
             assert!(reason.contains("connect again"), "{reason}");
+            assert!(reason.contains("its own HDR"), "{reason}");
             // An SDR stream never runs it, so there is nothing to explain.
             assert_eq!(unavailable(&hdr, ALL, false, source, None), None);
         }
