@@ -90,10 +90,12 @@ pub const ADDITIVE_INCREASE: f64 = 0.02;
 const MIN_ADDITIVE_BPS: f64 = 100_000.;
 /// The client received this much more than the last capacity without overuse: forget it.
 const FORGET_CAPACITY: f64 = 1.15;
-/// "Near" the capacity: within this share of it.
-const NEAR_CAPACITY: f64 = 0.9;
-/// The rate grows only while the client receives at least this share of it, plus 10 kbps:
-/// a static picture sends little, and a rate far above what is sent proves nothing.
+/// "Near" the capacity: the stream sends this share of it. An encoder fills 80 to 90 % of its
+/// rate, so the rate itself is then within a tenth of the capacity.
+const NEAR_CAPACITY: f64 = 0.75;
+/// A light picture's rate grows only while the client receives at least this share of it, plus
+/// 10 kbps: it sends little, and a rate far above what is sent proves nothing. The frames of a
+/// busy source follow the rate, filled or not (a PyroWave game fills 58 % of its budget).
 const APP_LIMITED: f64 = 1.5;
 /// The least share of the stream's frames a source is taken to send: a film at 24 fps on the
 /// fastest stream (480 fps) sends 0.05.
@@ -124,8 +126,9 @@ pub const LOSS_WINDOW_US: u64 = 1_000_000;
 pub const LOSS_MIN_PACKETS: u64 = 100;
 /// The least time between two loss cuts (plus a round trip).
 pub const LOSS_CUT_GAP_US: u64 = 300_000;
-/// How long a held loss cut counts as made: the next one starts from where it would have left
-/// the rate, so loss that goes on ends in a cut that lowers what is sent.
+/// How long a held loss cut counts as made: while the picture stays light, the next one starts
+/// from where it would have left the rate, grown back meanwhile as a made cut is, so loss that
+/// goes on ends in a cut that lowers what is sent.
 pub const LOSS_HELD_US: u64 = 10_000_000;
 /// Without feedback for this long the controller lets go: the rate returns to the request.
 pub const STALE_US: u64 = 500_000;

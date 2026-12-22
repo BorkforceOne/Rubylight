@@ -24,6 +24,9 @@ impl Congestion {
     ) -> Decision {
         self.fec_percent = fec_percent;
         self.source = source.map(|share| share.clamp(MIN_SOURCE_SHARE, 1.));
+        if self.source.is_some() {
+            self.held_loss = None;
+        }
         let dt = self
             .last_tick
             .replace(now_us)
@@ -92,9 +95,6 @@ impl Congestion {
     }
 
     fn delay_rate(&mut self, now_us: u64, dt: f64, acked: Option<u64>, rtt_us: u64) {
-        // The rate at which a source with this share of the frames sends `bps`.
-        let share = self.source.unwrap_or(1.);
-        let rate_for = |bps: u64| bps as f64 / share;
         if self.state == RateState::Decrease {
             self.overuse_since.get_or_insert(now_us);
         }
@@ -116,13 +116,16 @@ impl Congestion {
         match self.state {
             RateState::Hold => {}
             RateState::Increase => {
-                let limit = acked.map(|a| APP_LIMITED * rate_for(a) + 10_000.);
+                let limit = acked
+                    .filter(|_| self.source.is_none())
+                    .map(|a| APP_LIMITED * a as f64 + 10_000.);
                 if limit.is_some_and(|limit| self.delay_bps >= limit) {
                     return;
                 }
                 let near = self
                     .capacity_bps
-                    .is_some_and(|cap| self.delay_bps * share >= NEAR_CAPACITY * cap);
+                    .zip(self.sent_bps())
+                    .is_some_and(|(cap, sent)| sent as f64 >= NEAR_CAPACITY * cap);
                 let grown = if near {
                     self.delay_bps + (ADDITIVE_INCREASE * self.delay_bps).max(MIN_ADDITIVE_BPS) * dt
                 } else {
@@ -143,7 +146,8 @@ impl Congestion {
                     .is_none_or(|at| now_us.saturating_sub(at) >= rtt_us);
                 if let (true, Some(acked)) = (due, acked) {
                     let from = self.target_bps();
-                    let aimed = DECREASE_FACTOR * rate_for(acked);
+                    // A source with this share of the frames sends that share of the rate.
+                    let aimed = DECREASE_FACTOR * acked as f64 / self.source.unwrap_or(1.);
                     if aimed < self.delay_bps {
                         self.delay_bps = aimed.max(self.delay_bps * (1. - MAX_CUT));
                         self.delay_bps = self.delay_bps.max(self.min_bps as f64);
@@ -189,14 +193,17 @@ impl Congestion {
                 .is_none_or(|at| now_us.saturating_sub(at) >= LOSS_CUT_GAP_US + rtt_us);
             if due {
                 let sent = self.sent_bps();
-                // Cuts held back lately count as made, unless the stream has sent more since.
+                // Cuts held back lately count as made, unless the picture got busy since.
                 let from = self
                     .held_loss
                     .filter(|&(at, level)| {
                         now_us.saturating_sub(at) < LOSS_HELD_US
                             && sent.is_some_and(|sent| sent as f64 <= level)
                     })
-                    .map_or(before as f64, |(_, level)| level.min(before as f64));
+                    .map_or(before as f64, |(at, level)| {
+                        let since = now_us.saturating_sub(at) as f64 / 1e6;
+                        (level * (1. + MULTIPLICATIVE_INCREASE).powf(since)).min(before as f64)
+                    });
                 let cut = (from * (1. - 0.5 * loss)).max(self.min_bps as f64);
                 // A light picture sends less than the cut would allow: the loss is not the
                 // rate's doing, and the rate could not grow back while so little is sent.

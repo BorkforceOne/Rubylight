@@ -74,19 +74,39 @@ fn run_content(
     max_bps: u64,
     content_bps: u64,
 ) -> Run {
-    run_source(cc, link, from_us, micros, max_bps, content_bps, 1)
+    let source = Source {
+        content_bps,
+        ..FULL
+    };
+    run_source(cc, link, from_us, micros, max_bps, source)
 }
 
-/// The same from a source that renders only every `every`-th frame of the stream: each still
-/// gets one stream frame's share of the target.
+/// What a game gives the encoder.
+#[derive(Clone, Copy)]
+struct Source {
+    /// The picture needs no more than this.
+    content_bps: u64,
+    /// It renders only every `every`-th frame of the stream: each still gets one stream frame's
+    /// share of the target.
+    every: u64,
+    /// How much of that share a frame fills.
+    fill_percent: u64,
+}
+
+const FULL: Source = Source {
+    content_bps: u64::MAX,
+    every: 1,
+    fill_percent: 100,
+};
+
+/// The same from a `source` of its own frame rate and fill.
 fn run_source(
     cc: &mut Congestion,
     link: &mut Link,
     from_us: u64,
     micros: u64,
     max_bps: u64,
-    content_bps: u64,
-    every: u64,
+    source: Source,
 ) -> Run {
     let mut pending: VecDeque<PacketResult> = VecDeque::new();
     let mut decision = Decision::default();
@@ -100,7 +120,7 @@ fn run_source(
         if now >= next_frame {
             let target = decision.video_bps.unwrap_or(max_bps);
             let pace = decision.pace_bps.unwrap_or(target * 3) as f64;
-            let bytes = target.min(content_bps) / 60 / 8;
+            let bytes = target.min(source.content_bps) * source.fill_percent / 100 / 60 / 8;
             let packets = bytes.div_ceil(u64::from(PACKET)).max(1);
             for i in 0..packets {
                 let sent = now + (i as f64 * f64::from(PACKET) * 8. * 1e6 / pace) as u64;
@@ -111,7 +131,7 @@ fn run_source(
                     wire_bytes: PACKET,
                 });
             }
-            next_frame += every * FRAME_US;
+            next_frame += source.every * FRAME_US;
         }
         if now >= next_report {
             // Reported in send order up to the first packet still in flight.
@@ -142,9 +162,9 @@ fn run_source(
         }
         if now >= next_tick {
             // Its frames are full unless the picture needs less than the target.
-            let full = decision.video_bps.unwrap_or(max_bps) <= content_bps;
-            let source = full.then_some(1. / every as f64);
-            decision = cc.tick(now, Duration::from_millis(10), 20, source);
+            let full = decision.video_bps.unwrap_or(max_bps) <= source.content_bps;
+            let share = full.then_some(1. / source.every as f64);
+            decision = cc.tick(now, Duration::from_millis(10), 20, share);
             targets.push((now, decision.video_bps.unwrap_or(max_bps)));
             next_tick += 20_000;
         }
@@ -329,6 +349,32 @@ fn a_stall_that_drains_cuts_nothing_and_a_queue_that_stands_does() {
     }
 }
 
+/// One 50 ms report of `packets` packets, those `lost` names missing, and the tick after it.
+fn report(
+    cc: &mut Congestion,
+    now: &mut u64,
+    packets: u64,
+    source: Option<f64>,
+    lost: impl Fn(u64) -> bool,
+) {
+    let packets: Vec<_> = (0..packets)
+        .map(|i| PacketResult {
+            sent_us: *now + i * 400,
+            arrival_us: (!lost(i)).then_some(CLIENT_OFFSET + *now + i * 400 + 2_000),
+            wire_bytes: PACKET,
+        })
+        .collect();
+    *now += 50_000;
+    let feedback = Feedback {
+        packets: &packets,
+        stride: 1,
+        late: 0,
+        skipped: 0,
+    };
+    cc.on_feedback(*now, feedback, 20 + 2 * packets.len());
+    cc.tick(*now, Duration::from_millis(10), 0, source);
+}
+
 /// Loss while the picture needs little is not the rate's doing: a cut would stay above what is
 /// sent, change nothing now and hold the next busy scene down.
 #[test]
@@ -337,23 +383,8 @@ fn loss_while_the_picture_needs_little_cuts_nothing_and_a_full_stream_is_cut() {
         let mut cc = Congestion::new(2_000_000, 40_000_000);
         let mut now = 0;
         for burst in 0..30u64 {
-            let packets: Vec<_> = (0..20u64)
-                .map(|i| PacketResult {
-                    sent_us: now + i * 400,
-                    arrival_us: (!(25..28).contains(&burst))
-                        .then_some(CLIENT_OFFSET + now + i * 400 + 2_000),
-                    wire_bytes: PACKET,
-                })
-                .collect();
-            now += 50_000;
-            let feedback = Feedback {
-                packets: &packets,
-                stride: 1,
-                late: 0,
-                skipped: 0,
-            };
-            cc.on_feedback(now, feedback, 60);
-            cc.tick(now, Duration::from_millis(10), 0, busy.then_some(1.));
+            let lost = (25..28).contains(&burst);
+            report(&mut cc, &mut now, 20, busy.then_some(1.), |_| lost);
         }
         let counters = cc.counters();
         assert_eq!(counters.loss_cuts, cuts, "busy {busy}: {counters:?}");
@@ -368,29 +399,70 @@ fn loss_while_the_picture_needs_little_cuts_nothing_and_a_full_stream_is_cut() {
 fn loss_that_goes_on_through_a_light_picture_is_cut_in_the_end() {
     let mut cc = Congestion::new(2_000_000, 40_000_000);
     let mut now = 0;
-    for _ in 0..60u64 {
+    for _ in 0..60 {
         // 15 Mbps of the 40, nearly every second packet lost.
-        let packets: Vec<_> = (0..67u64)
-            .map(|i| PacketResult {
-                sent_us: now + i * 400,
-                arrival_us: (i % 15 >= 7).then_some(CLIENT_OFFSET + now + i * 400 + 2_000),
-                wire_bytes: PACKET,
-            })
-            .collect();
-        now += 50_000;
-        let feedback = Feedback {
-            packets: &packets,
-            stride: 1,
-            late: 0,
-            skipped: 0,
-        };
-        cc.on_feedback(now, feedback, 160);
-        cc.tick(now, Duration::from_millis(10), 20, None);
+        report(&mut cc, &mut now, 67, None, |i| i % 15 < 7);
     }
     let counters = cc.counters();
     assert!(counters.loss_held >= 2, "{counters:?}");
     assert!(counters.loss_cuts >= 1, "{counters:?}");
     assert!(cc.target_bps() < 15_000_000, "{}", cc.target_bps());
+}
+
+/// Bursts far apart do not add up: a made cut would have grown back between them.
+#[test]
+fn separate_bursts_in_a_light_picture_never_cut() {
+    let mut cc = Congestion::new(2_000_000, 40_000_000);
+    let mut now = 0;
+    for _ in 0..20 {
+        // 3 Mbps; a second with a third of it lost in every nine.
+        for tick in 0..180 {
+            report(&mut cc, &mut now, 13, None, |i| tick < 20 && i % 3 == 0);
+        }
+    }
+    let counters = cc.counters();
+    assert!(counters.loss_held >= 20, "{counters:?}");
+    assert_eq!(counters.loss_cuts, 0, "{counters:?}");
+    assert_eq!(cc.target_bps(), 40_000_000);
+}
+
+/// What was held in a calm scene does not deepen the first cut of the game after it.
+#[test]
+fn a_held_cut_is_forgotten_when_the_picture_gets_busy() {
+    let mut cc = Congestion::new(2_000_000, 40_000_000);
+    let mut now = 0;
+    for tick in 0..30 {
+        report(&mut cc, &mut now, 20, None, |i| tick >= 20 && i % 3 == 0);
+    }
+    assert!(cc.counters().loss_held >= 1, "{:?}", cc.counters());
+    // A game at half the stream's rate: 20 Mbps, then a burst of loss.
+    for _ in 0..25 {
+        report(&mut cc, &mut now, 89, Some(0.5), |_| false);
+    }
+    while cc.counters().loss_cuts == 0 {
+        assert!(now < 5_000_000, "no cut: {:?}", cc.counters());
+        report(&mut cc, &mut now, 89, Some(0.5), |_| true);
+    }
+    assert!(cc.target_bps() > 34_000_000, "{}", cc.target_bps());
+}
+
+/// A PyroWave game fills about 58 % of its frame budget whatever the bitrate: after a cut the
+/// rate still grows back to the request.
+#[test]
+fn frames_that_never_fill_their_budget_do_not_hold_the_rate_down() {
+    let max = 80_000_000;
+    let mut cc = Congestion::new(2_000_000, max);
+    let mut link = Link::new(25e6);
+    let sparse = Source {
+        fill_percent: 58,
+        ..FULL
+    };
+    let narrow = run_source(&mut cc, &mut link, 0, 10_000_000, max, sparse);
+    assert!(cc.counters().overuse_cuts >= 1, "{:?}", cc.counters());
+    assert!(narrow.last.video_bps.is_some_and(|bps| bps < 60_000_000));
+    link.bps = 300e6;
+    let wide = run_source(&mut cc, &mut link, 10_000_000, 45_000_000, max, sparse);
+    assert_eq!(wide.last.video_bps, None, "{:?}", cc.counters());
 }
 
 /// A 30 fps game on a 60 fps stream sends half its bitrate with every frame full. A cut lands
@@ -401,12 +473,13 @@ fn a_source_slower_than_the_stream_is_cut_to_the_link_and_recovers_in_full() {
     let max = 80_000_000;
     let mut cc = Congestion::new(2_000_000, max);
     let mut link = Link::new(300e6);
-    let clean = run_source(&mut cc, &mut link, 0, 5_000_000, max, u64::MAX, 2);
+    let half = Source { every: 2, ..FULL };
+    let clean = run_source(&mut cc, &mut link, 0, 5_000_000, max, half);
     assert!(clean.targets.iter().all(|&(_, bps)| bps == max));
 
     // 40 Mbps sent into 25: a target of 50 fills the link.
     link.bps = 25e6;
-    let narrow = run_source(&mut cc, &mut link, 5_000_000, 15_000_000, max, u64::MAX, 2);
+    let narrow = run_source(&mut cc, &mut link, 5_000_000, 15_000_000, max, half);
     let counters = cc.counters();
     assert!(counters.overuse_cuts >= 1, "{counters:?}");
     let lowest = narrow.targets.iter().map(|&(_, bps)| bps).min().unwrap();
@@ -415,7 +488,7 @@ fn a_source_slower_than_the_stream_is_cut_to_the_link_and_recovers_in_full() {
     assert!((36e6..56e6).contains(&mean), "{mean} {counters:?}");
 
     link.bps = 300e6;
-    let wide = run_source(&mut cc, &mut link, 20_000_000, 30_000_000, max, u64::MAX, 2);
+    let wide = run_source(&mut cc, &mut link, 20_000_000, 30_000_000, max, half);
     assert_eq!(wide.last.video_bps, None, "{:?}", cc.counters());
 }
 
@@ -1296,22 +1369,26 @@ fn bottleneck_pacing_expires_when_clean_and_clears_on_stale_feedback() {
         "{narrow_pace}"
     );
 
-    // Widening the link to 400 Mbps with clean traffic must let bottleneck pacing expire back
-    // to `None` rather than sustaining synthetic ceiling echoes forever.
+    // Widening the link to 400 Mbps must not leave the old estimate in force: within seconds the
+    // pace is gone or near the new link's own rate ...
     link.bps = 400e6;
     let clean = run(&mut cc, &mut link, 10_000_000, 6, max);
-    assert_eq!(
-        clean.last.pace_bps, None,
-        "synthetic echoes must not keep bottleneck pacing pinned after link widens"
+    assert!(
+        clean.last.pace_bps.is_none_or(|pace| pace > 300_000_000),
+        "still paced for the old link: {:?}",
+        clean.last.pace_bps
     );
+    // ... and once the rate is back at the request nothing is paced at all.
+    let restored = run(&mut cc, &mut link, 16_000_000, 34, max);
+    assert_eq!(restored.last, Decision::default());
 
     // Stale feedback clears active bottleneck pacing immediately too.
     let mut link2 = Link::new(20e6);
-    let _ = run(&mut cc, &mut link2, 16_000_000, 6, max);
-    let before_stale = cc.tick(22_000_000, Duration::from_millis(5), 20, None);
+    let _ = run(&mut cc, &mut link2, 50_000_000, 6, max);
+    let before_stale = cc.tick(56_000_000, Duration::from_millis(5), 20, None);
     assert!(before_stale.pace_bps.is_some());
     let after_stale = cc.tick(
-        22_000_000 + STALE_US + 1_000,
+        56_000_000 + STALE_US + 1_000,
         Duration::from_millis(5),
         20,
         None,
