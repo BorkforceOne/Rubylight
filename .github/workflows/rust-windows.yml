@@ -278,8 +278,9 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
   # Whether the Windows code compiles and Clippy is quiet, on Linux in a few minutes (tools/wincheck.py).
-  # The Windows runners below start only after it: a third of the failed jobs were code that didn't
-  # compile, found by each of them after 10 to 20 minutes.
+  # Early word only: a third of the failed jobs were code that didn't compile, found by each Windows
+  # runner after 10 to 20 minutes. Nothing waits for it, and lint covers all of it, so checks doesn't
+  # ask for it. tools/ci.py stops at the first red job.
   wincheck:
     needs: [tag, gate]
     if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
@@ -316,8 +317,8 @@ jobs:
   # run in parallel. A signed release waits for tests and clippy before it asks
   # SignPath, and publish needs all four (checks and windows).
   test:
-    needs: [tag, gate, wincheck]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && needs.wincheck.result == 'success' }}
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -397,8 +398,8 @@ jobs:
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
   # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
-    needs: [tag, gate, wincheck]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && needs.wincheck.result == 'success' }}
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -504,9 +505,8 @@ jobs:
           exit 1
   # The release build and package, and a release's signing.
   windows:
-    # wincheck is skipped, not red, when main takes a branch's green run over.
-    needs: [tag, changes, wincheck]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && contains(fromJSON('["success", "skipped"]'), needs.wincheck.result) && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
+    needs: [tag, changes]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
     runs-on: windows-2022
     # A signed release builds without the cache and waits for a SignPath
     # approver once per request (up to three requests, an hour each). A
@@ -806,8 +806,8 @@ jobs:
   # (docs/code-signing-policy.md). nvidia-assets attaches it to the published
   # release; publish never waits on it.
   nvidia:
-    needs: [tag, wincheck]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && contains(fromJSON('["success", "skipped"]'), needs.wincheck.result) && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' }}
+    needs: tag
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:

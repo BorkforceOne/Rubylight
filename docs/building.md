@@ -135,7 +135,7 @@ python3 tools/dev.py wincheck -p butterpollo-host   # one package; other Clippy 
 
 It checks and builds nothing. Clippy never links, so empty stand-ins replace the C compiler, windres, the linker and the shaders, and bindgen reads the vendored encoder headers with `rust/windows/abi/include/check` in place of the Windows SDK. The build script accepts them only with `BUTTERPOLLO_SHADER_PLACEHOLDERS=1` in the debug profile, `rust/build.ps1 -Package` refuses that variable, and the results stay in a target folder of their own. Tests, linking, C code, resources and the drivers still need a Windows PC, and so does Nightjar's desktop: its FFmpeg bindings need the real Direct3D headers and Windows packages.
 
-On GitHub the `wincheck` job runs first in `rust-windows.yml`, and no Windows runner starts before it is green. The Windows `lint` job stays: it also sees the real bindings and the build scripts' Windows parts.
+On GitHub the `wincheck` job in `rust-windows.yml` runs beside the Windows jobs and is only an early warning: it reports code that doesn't compile sooner than they do. Nothing waits for it. The `checks` job doesn't ask for it, because `lint` covers the same on Windows, with the real bindings and the build scripts' Windows parts. A red `wincheck` still turns the run red.
 
 ### Faster local builds
 
@@ -284,7 +284,9 @@ commit. main always builds its own host package. The `checks` job says what the
 results rest on, links the earlier run, and fails for anything skipped, partial
 or from another commit; release candidates and releases need it. Every Monday
 main runs the host's tests afresh. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
-watches the runs of the branch's head on origin and prints the result;
+watches the runs of the branch's head on origin and prints the result, or stops at the first
+red job and names it while the rest still runs (`python3 tools/ci.py --keep-going` waits for all;
+`gh run cancel <id>` saves the remaining runners);
 `-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
 push touched only docs, since GitHub filters each push by its own changes.
 

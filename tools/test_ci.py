@@ -204,8 +204,8 @@ chmod +x "$2"/configure"""
         web_job = jobs['web-lint']
         self.assertEqual(lint_job['runs-on'], 'windows-2022')
         self.assertEqual(web_job['runs-on'], 'ubuntu-24.04')
-        self.assertEqual([*web_job['needs'], 'wincheck'], lint_job['needs'])
-        self.assertEqual(web_job['if'].replace(' }}', " && needs.wincheck.result == 'success' }}"), lint_job['if'])
+        self.assertEqual(web_job['needs'], lint_job['needs'])
+        self.assertEqual(web_job['if'], lint_job['if'])
 
         # Windows-only release tests remain in lint; web console checks moved to web-lint.
         lint_runs = '\n'.join(s.get('run', '') for s in lint_job['steps'])
@@ -248,23 +248,18 @@ chmod +x "$2"/configure"""
         for job in ('test', 'lint', 'web-lint'):
             self.assertNotIn('continue-on-error', jobs[job])
 
-    def test_no_windows_runner_starts_before_the_windows_code_compiles(self):
+    def test_the_linux_check_of_the_windows_code_holds_nothing_up(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
         check = jobs['wincheck']
         self.assertEqual(check['runs-on'], 'ubuntu-24.04')
         self.assertNotIn('continue-on-error', check)
         self.assertIn('python3 tools/dev.py wincheck', [step.get('run') for step in check['steps']])
-        # Where the tests run, the check must be green. main's package and the NVIDIA component also start
-        # when it was skipped, as main takes a branch's green run over.
-        for name in ('test', 'lint'):
-            self.assertIn('wincheck', jobs[name]['needs'], name)
-            self.assertIn("needs.wincheck.result == 'success'", jobs[name]['if'], name)
-        for name in ('windows', 'nvidia'):
-            self.assertIn('wincheck', jobs[name]['needs'], name)
-            self.assertIn("""contains(fromJSON('["success", "skipped"]'), needs.wincheck.result)""", jobs[name]['if'], name)
-        first = {name for name, job in jobs.items() if str(job.get('runs-on', '')).startswith('windows')
-                 and not {'checks', 'windows', 'wincheck'} & set(job['needs'])}
-        self.assertEqual(first, set())
+        # It starts with lint, which covers the same on Windows and which checks asks for instead.
+        self.assertEqual((check['needs'], check['if']), (jobs['lint']['needs'], jobs['lint']['if']))
+        self.assertIn('lint', jobs['checks']['needs'])
+        for name, job in jobs.items():
+            self.assertNotIn('wincheck', job.get('needs', []), name)
+            self.assertNotIn('wincheck', job.get('if', ''), name)
 
     # On Windows, bash may be the WSL starter without a Linux behind it.
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with bash')
@@ -304,14 +299,13 @@ chmod +x "$2"/configure"""
         self.assertIn("!inputs.notes", changes['if'])
         self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
 
-        # test, lint, and web-lint keep exact names and start without waiting on changes.
-        self.assertEqual(jobs['web-lint']['needs'], ['tag', 'gate'])
-        for fast_job in ('test', 'lint'):
-            self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate', 'wincheck'], fast_job)
+        # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
+        for fast_job in ('test', 'lint', 'web-lint'):
+            self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 
         # windows runs on main, tags, workflow_dispatch, failed changes, or when package == 'true'.
         windows = jobs['windows']
-        self.assertEqual(windows['needs'], ['tag', 'changes', 'wincheck'])
+        self.assertEqual(windows['needs'], ['tag', 'changes'])
         for clause in (
             '!cancelled()',
             "needs.tag.result != 'failure'",
@@ -646,6 +640,8 @@ class Watch(unittest.TestCase):
                                 event=event, url=f'https://x/{i}', createdAt='2026-11-18T00:00:00Z',
                                 updatedAt='2026-11-18T00:10:00Z') for i, (name, status, conclusion, event) in enumerate(items)])
 
+    lint = 'failure'
+
     def main(self, gh_outputs, *argv):
         calls = []
 
@@ -654,7 +650,7 @@ class Watch(unittest.TestCase):
             if args[0] == 'run' and args[1] == 'list':
                 return gh_outputs.pop(0) if len(gh_outputs) > 1 else gh_outputs[0]
             if args[0] == 'run' and args[1] == 'view':
-                return json.dumps(dict(jobs=[dict(name='lint', conclusion='failure'), dict(name='test', conclusion='success')]))
+                return json.dumps(dict(jobs=[dict(name='lint', conclusion=self.lint), dict(name='test', conclusion='success')]))
             return ''
         out = io.StringIO()
         with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
@@ -665,6 +661,7 @@ class Watch(unittest.TestCase):
         return code, out.getvalue(), calls
 
     def test_passed_runs_exit_zero(self):
+        self.lint = None  # still running
         code, out, _ = self.main([self.runs(('Rubylight Windows', 'in_progress', '', 'push'),
                                             ('Developer workflow checks', 'completed', 'success', 'push')),
                                   self.runs(('Rubylight Windows', 'completed', 'success', 'push'),
@@ -677,6 +674,40 @@ class Watch(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('failed job: lint', out)
         self.assertNotIn('failed job: test', out)
+
+    def test_the_first_red_job_ends_the_wait_and_is_named(self):
+        going = self.runs(('Rubylight Windows', 'in_progress', '', 'push'))
+        beside = self.runs(('Rubylight Windows', 'in_progress', '', 'push'),
+                           ('Developer workflow checks', 'completed', 'success', 'push'))
+        done = self.runs(('Rubylight Windows', 'completed', 'success', 'push'),
+                         ('Developer workflow checks', 'completed', 'success', 'push'))
+        log = '2026-12-22T17:00:12.7911684Z error[E0053]: method `start` has an incompatible type for trait\n'
+        with mock.patch.object(ci, 'run', return_value=log) as asked:
+            code, out, calls = self.main([beside])
+        self.assertEqual(code, 1, out)
+        self.assertIn('failed job: lint', out)
+        self.assertIn('Still running: Rubylight Windows (', out)
+        self.assertIn('error[E0053]', out)
+        self.assertIn('/logs', asked.call_args_list[0].args[2])
+        with mock.patch.object(ci, 'run', side_effect=SystemExit('HTTP 404')):
+            code, out, _ = self.main([beside])
+        self.assertEqual(code, 1, 'no log is no reason to wait on')
+        self.assertIn('failed job: lint', out)
+        self.assertFalse([call for call in calls if 'cancel' in call or 'rerun' in call])
+        self.assertEqual(self.main([beside, done], '--keep-going')[0], 0)
+
+        def looks(conclusion):
+            jobs = json.dumps(dict(jobs=[dict(name='lint', conclusion=conclusion, databaseId=7)]))
+            with mock.patch.object(ci, 'gh', return_value=jobs):
+                return [job['id'] for job in ci.red_jobs(json.loads(going)[0])]
+        self.assertEqual([looks(c) for c in ('failure', 'timed_out', 'cancelled', 'skipped', 'success', None)],
+                         [[7], [7], [], [], [], []])
+
+    def test_a_failed_run_ends_the_wait_for_the_others(self):
+        code, out, _ = self.main([self.runs(('Rubylight Windows', 'completed', 'failure', 'push'),
+                                            ('Developer workflow checks', 'queued', '', 'push'))])
+        self.assertEqual(code, 1, out)
+        self.assertIn('Still running: Developer workflow checks', out)
 
     def test_no_run_says_how_to_start_one(self):
         code, out, _ = self.main(['[]'])

@@ -99,6 +99,7 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertEqual(payload['exit_code'], 1)
         win_run = next(r for r in payload['runs'] if r['workflow'] == 'Rubylight Windows')
         self.assertEqual(win_run['failed_jobs'], [{
+            'id': None,
             'name': 'lint',
             'conclusion': 'failure',
             'failed_steps': ['Run clippy'],
