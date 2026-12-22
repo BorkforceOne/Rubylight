@@ -2843,7 +2843,7 @@ enum Game {
     /// Moonlight on another paired device.
     OtherDevice(
         Arc<butterpollo_stream::state::Session>,
-        butterpollo_stream::stream::reconnect_harness::Client,
+        Box<butterpollo_stream::stream::reconnect_harness::Client>,
     ),
 }
 
@@ -2855,7 +2855,7 @@ impl Game {
         } else {
             let launch = work.h.launch(0, false).await?;
             let (session, client) = work.h.play(&launch).await?;
-            Self::OtherDevice(session, client)
+            Self::OtherDevice(session, Box::new(client))
         })
     }
 
@@ -2886,7 +2886,7 @@ impl Game {
                 .await;
                 assert_eq!(recorder.seen(|seen| seen.terminated), None);
             }
-            Self::OtherDevice(session, client) => work.h.end(&session, client).await?,
+            Self::OtherDevice(session, client) => work.h.end(&session, *client).await?,
         }
         until("the game stream was released", common::LOADED, || {
             work.h.h.sessions.lock().unwrap().idle()
