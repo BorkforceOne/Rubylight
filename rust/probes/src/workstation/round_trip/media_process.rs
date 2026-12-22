@@ -31,7 +31,8 @@ impl<S: WindowSource> RunDue for host::presentation::feed::Feed<S> {
 
 use super::super::{VideoEvent, VideoPacketizer, video_receiver};
 use super::{
-    AttachRequest, Calls, DeferredWindow, DeviceSession, LocalPipe, Platform, Role, connected, host,
+    AttachRequest, Calls, DeferredWindow, DeviceSession, LocalPipe, Platform, Role, admit_guest,
+    connected, host, over_lan,
 };
 use host::{
     presentation::{
@@ -739,22 +740,7 @@ fn video_worker_process_target_checks_require_the_current_controller_picture() {
     let mut other = host.open_window(&owner, offer(43)).unwrap();
     let mut control = feed.subscribe(&mut host, &owner).unwrap();
     let mut another = other.subscribe(&mut host, &owner).unwrap();
-    host.grant(
-        "guest",
-        host::Permissions {
-            viewer: Some(presentation),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let guest = host
-        .admit(AttachRequest {
-            device: DeviceSession::new("guest", true, true),
-            role: host::Role::Viewer,
-            path: host::AccessPath::Lan,
-            presentation,
-        })
-        .unwrap();
+    let guest = admit_guest(&mut host, presentation);
     let mut viewer = feed.subscribe(&mut host, &guest).unwrap();
     for (stream, receiver) in [(&mut feed, &mut control), (&mut other, &mut another)] {
         assert!(!stream.run_due(&mut host).unwrap());
@@ -963,16 +949,15 @@ fn video_worker_process_lifetime_follows_authority_without_polling() {
                     },
                 )
                 .unwrap();
-                let request = AttachRequest {
-                    device: DeviceSession::new("second", true, true),
-                    role: if control {
+                let request = over_lan(
+                    "second",
+                    if control {
                         host::Role::Control
                     } else {
                         host::Role::Viewer
                     },
-                    path: host::AccessPath::Lan,
                     presentation,
-                };
+                );
                 if control {
                     // A second approval might still be on the way when the
                     // user hands the same presentation to a different device.
