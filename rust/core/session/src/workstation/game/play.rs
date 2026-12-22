@@ -266,6 +266,10 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
         !matches!(self.state, State::Idle)
     }
 
+    pub fn desk(&mut self) -> &mut D {
+        &mut self.desk
+    }
+
     pub fn status(&self) -> Option<Status> {
         Some(match &self.state {
             State::Idle => return None,

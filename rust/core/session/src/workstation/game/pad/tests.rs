@@ -205,7 +205,11 @@ fn rumble_goes_only_to_the_stream_that_plays() {
     assert_eq!(port.rumble("one"), None);
     port.bind("one", gate.begin());
     assert_eq!(port.rumble("two"), None);
-    assert_eq!(port.rumble("one"), Some(motors));
+    assert_eq!(port.rumble("one"), Some((0, motors)));
+    // Back to the controller that plays, whatever the device calls it.
+    port.input("one", &event(2, 0b100, 0));
+    world.pc().rumble = Some(motors);
+    assert_eq!(port.rumble("one"), Some((2, motors)));
     world.pc().rumble = Some(motors);
     gate.shut();
     assert_eq!(port.rumble("one"), None);

@@ -72,6 +72,8 @@ impl Maker for NoMaker {
 struct Inner {
     pad: Option<Box<dyn PrivatePad>>,
     stream: Option<(String, Pass)>,
+    /// The device's number for the controller that plays.
+    player: u16,
 }
 
 /// Shared with the thread that receives the device's input.
@@ -95,10 +97,17 @@ impl Port {
             return false;
         };
         let mut inner = self.lock();
-        let Inner { pad, stream } = &mut *inner;
+        let Inner {
+            pad,
+            stream,
+            player,
+        } = &mut *inner;
         let theirs = stream
             .as_ref()
             .is_some_and(|(owner, pass)| owner == launch && pass.holds());
+        if theirs && let Input::Controller { id, .. } = event {
+            *player = *id;
+        }
         theirs && pad.as_mut().is_some_and(|pad| pad.set(state))
     }
 
@@ -115,13 +124,19 @@ impl Port {
         }
     }
 
-    pub fn rumble(&self, launch: &str) -> Option<Rumble> {
+    /// What the motors do now, if that changed, and for which controller
+    /// of the device.
+    pub fn rumble(&self, launch: &str) -> Option<(u16, Rumble)> {
         let mut inner = self.lock();
-        let Inner { pad, stream } = &mut *inner;
+        let Inner {
+            pad,
+            stream,
+            player,
+        } = &mut *inner;
         stream
             .as_ref()
             .filter(|(owner, pass)| owner == launch && pass.holds())?;
-        pad.as_mut()?.rumble()
+        Some((*player, pad.as_mut()?.rumble()?))
     }
 
     fn set(&self, state: State) -> bool {

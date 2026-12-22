@@ -414,6 +414,17 @@ impl<P, A> Sessions<P, A> {
         }
         canceled
     }
+    /// Stop `client`'s stream of a game in its own Windows session.
+    #[must_use = "drop canceled launches after releasing the sessions lock"]
+    pub fn stop_isolated(&mut self, client: &str) -> Vec<Launch<P, A>> {
+        let canceled = self.remove_pending(|l| l.isolated && l.client.uuid == client);
+        for s in self.active.values() {
+            if s.launch.isolated && s.launch.client.uuid == client {
+                s.stop();
+            }
+        }
+        canceled
+    }
     /// Stop non-Nucleus host `Role::Stream` sessions and pending launches without
     /// disrupting concurrent Nucleus Co-op/background, Remote Monitor, or InputOnly sessions.
     #[must_use = "drop canceled launches after releasing the sessions lock"]

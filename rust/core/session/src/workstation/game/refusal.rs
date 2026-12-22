@@ -19,6 +19,8 @@ pub enum Refusal {
     AlreadyOpen,
     /// The client can't take this stream: not Nightjar, or no encryption.
     Client,
+    /// The game's worker sends stereo only.
+    Surround,
     /// Windows opened no separate session, or its worker did not answer.
     Session,
     Picture,
@@ -65,6 +67,9 @@ impl Refusal {
             Self::AlreadyOpen => "This game is already open on the PC. Close it there first.",
             Self::Client => {
                 "Background games need a current version of Nightjar with an encrypted stream. To stream as usual, turn off Stream in the background for this device in Rubylight’s console."
+            }
+            Self::Surround => {
+                "Background games have stereo sound. Set the sound of this device to stereo, then start the game again."
             }
             Self::Session => {
                 "Windows could not open a separate session for the game. Sign in at the PC, then check Workstations in Rubylight’s console."
@@ -159,7 +164,7 @@ impl End {
 mod tests {
     use super::*;
 
-    const ALL: [Refusal; 23] = [
+    const ALL: [Refusal; 24] = [
         Refusal::NotReady,
         Refusal::WorkOpen,
         Refusal::OtherPlayer,
@@ -171,6 +176,7 @@ mod tests {
         Refusal::AntiCheat,
         Refusal::AlreadyOpen,
         Refusal::Client,
+        Refusal::Surround,
         Refusal::Session,
         Refusal::Picture,
         Refusal::Sound,
