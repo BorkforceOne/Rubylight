@@ -85,6 +85,13 @@ fn supported(h: &Shared) -> bool {
 pub fn status(h: &Shared) -> Value {
     let mut state = h.updates.lock().unwrap().clone();
     state["install_supported"] = json!(supported(h));
+    // The console names the command; the host's own updates work beside winget's and Chocolatey's,
+    // which go by the version Windows lists.
+    state["installed_by"] = json!(
+        butterpollo_win_io::service::package_manager(supported(h)).map(|manager| {
+            json!({ "name": manager.name(), "command": manager.update_command() })
+        })
+    );
     state["updates"] = json!(match h.config.read().unwrap().updates() {
         butterpollo_config::config::UpdatesMode::Off => "off",
         butterpollo_config::config::UpdatesMode::TellMe => "tell_me",
