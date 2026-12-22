@@ -61,6 +61,8 @@ pub struct Outcome {
     pub changed: bool,
     pub games: usize,
     pub importable: usize,
+    /// The pass left covers for the next one ([`CoverBudget::more`]).
+    pub covers_waiting: bool,
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -114,6 +116,7 @@ fn sync_beside(
                         && steam::importable(g, settings.include_tools)
                 })
                 .count(),
+            covers_waiting: false,
         });
     }
     sync_catalog(h, settings, discovery)
@@ -183,6 +186,7 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
                     && steam::importable(g, settings.include_tools)
             })
             .count(),
+        covers_waiting: budget.more(),
     })
 }
 /// Change the app library as JSON and save it when `change` reports a change.
@@ -225,32 +229,56 @@ pub fn update_library(
 pub(crate) struct CoverBudget {
     downloads: Cell<usize>,
     deadline: Instant,
+    /// A cover had to wait for the next pass.
+    left: Cell<bool>,
+    /// A cover was made in this pass.
+    made: Cell<bool>,
 }
-/// Downloads one cover pass may make, as SteamGridDB's per-pass cap.
-pub(crate) const COVER_DOWNLOADS_PER_PASS: usize = 8;
-/// How long one cover pass may spend preparing covers before the rest wait.
-pub(crate) const COVER_PASS_BUDGET: Duration = Duration::from_secs(90);
+/// Downloads one cover pass may make.
+pub(crate) const COVER_DOWNLOADS_PER_PASS: usize = 32;
+/// How long one cover pass may spend preparing covers before the rest wait. The games
+/// join the library when it ends, so this is also how long a first sync may show none.
+pub(crate) const COVER_PASS_BUDGET: Duration = Duration::from_secs(30);
+/// The next pass after one that left covers waiting ([`CoverBudget::more`]), instead of
+/// a sync's usual five or ten minutes, with which the covers of 3,000 games took a day.
+pub(crate) const MORE_COVERS_AFTER: Duration = Duration::from_secs(60);
 impl CoverBudget {
     pub(crate) fn new(downloads: usize, within: Duration) -> Self {
         Self {
             downloads: Cell::new(downloads),
             deadline: Instant::now() + within,
+            left: Cell::new(false),
+            made: Cell::new(false),
         }
     }
     /// One on-demand cover (the games endpoint): its two store-portrait tries.
     fn single() -> Self {
         Self::new(2, Duration::from_secs(30))
     }
+    /// Whether the pass's time is over, which leaves the cover asked for to the next one.
     pub(crate) fn expired(&self) -> bool {
-        Instant::now() >= self.deadline
+        let expired = Instant::now() >= self.deadline;
+        self.left.set(self.left.get() || expired);
+        expired
     }
     /// Whether a download may go ahead now, spending one of the pass's downloads.
     pub(crate) fn allow_download(&self) -> bool {
         if self.expired() || self.downloads.get() == 0 {
+            self.left.set(true);
             return false;
         }
         self.downloads.set(self.downloads.get() - 1);
         true
+    }
+    /// Notes a cover made in this pass.
+    pub(crate) fn note_made(&self) {
+        self.made.set(true);
+    }
+    /// Whether the next pass should come soon ([`MORE_COVERS_AFTER`]): covers wait, and this
+    /// pass got some done. One that got nothing done (no network, a drive too slow to look at
+    /// every game in time) would only be repeated.
+    pub(crate) fn more(&self) -> bool {
+        self.left.get() && self.made.get()
     }
 }
 /// The game's cover as a PNG in the profile's covers folder. A missing or
@@ -406,6 +434,7 @@ fn cover_with(
     };
     match converted {
         Ok(()) => {
+            budget.note_made();
             let _ = butterpollo_session::state::atomic_write(&meta, stamp.as_bytes());
             Some(png)
         }
@@ -610,6 +639,8 @@ struct Watch {
     fingerprint: u64,
     synced: Option<Instant>,
     failed: Option<(u64, Instant, u32)>,
+    /// The last sync left covers for the next one.
+    covers_waiting: bool,
 }
 
 impl Watch {
@@ -623,10 +654,15 @@ impl Watch {
                 .min(WATCH_ERROR_BACKOFF_CAP);
             return now.saturating_duration_since(failed_at) >= wait;
         }
+        let every = if self.covers_waiting {
+            MORE_COVERS_AFTER
+        } else {
+            Duration::from_secs(300)
+        };
         self.fingerprint != current
             || self
                 .synced
-                .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(300))
+                .is_none_or(|at| now.saturating_duration_since(at) >= every)
     }
 
     fn record_ok(&mut self, current: u64, now: Instant) {
@@ -648,6 +684,7 @@ static WATCH: Mutex<Watch> = Mutex::new(Watch {
     fingerprint: 0,
     synced: None,
     failed: None,
+    covers_waiting: false,
 });
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SYNC: Mutex<()> = Mutex::new(());
@@ -690,8 +727,10 @@ pub fn watch(h: &Shared, roots: &Roots) {
     let due = WATCH.lock().unwrap().is_due(current, now);
     if due {
         match sync_inner(h) {
-            Ok(_) => {
-                WATCH.lock().unwrap().record_ok(current, Instant::now());
+            Ok(outcome) => {
+                let mut watch = WATCH.lock().unwrap();
+                watch.record_ok(current, Instant::now());
+                watch.covers_waiting = outcome.covers_waiting;
             }
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "Steam auto-sync skipped");

@@ -654,6 +654,7 @@ fn launcher_cover(h: &Shared, game: &mut library::Game, budget: &crate::steam::C
     };
     match converted {
         Ok(_) => {
+            budget.note_made();
             if let Some(stamp) = &stamp {
                 let _ = butterpollo_session::state::atomic_write(&meta, stamp.as_bytes());
             }
@@ -905,8 +906,9 @@ fn sync_discovering_reported(
 
 /// Each game's cover made ready where the sync may use it: for a game no app has yet, and for
 /// one whose own app (by `launcher-source` and `launcher-id`) has no cover. Any other game's
-/// cover is dropped, so only a converted cover reaches the library.
-fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<()> {
+/// cover is dropped, so only a converted cover reaches the library. True when covers wait for
+/// the next pass.
+fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<bool> {
     let apps: Vec<Value> = h
         .apps
         .read()
@@ -953,7 +955,7 @@ fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<()> {
             game.cover = None;
         }
     }
-    Ok(())
+    Ok(budget.more())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1025,7 +1027,10 @@ fn sync_games_reported(
 ) -> Result<(library::SyncChange, KeptUninstalled)> {
     // Only what the sync keeps needs a cover.
     games.retain(|game| settings.options(game.source).is_some_and(|o| o.enabled));
-    prepare_covers(h, &mut games)?;
+    let covers_waiting = prepare_covers(h, &mut games)?;
+    if let Some(last) = lock_synced().get_mut(&h.directory) {
+        last.covers_waiting = covers_waiting;
+    }
     let mut change = library::SyncChange::default();
     let mut kept = KeptUninstalled::default();
     crate::steam::update_library(h, |apps, document| {
@@ -1044,7 +1049,10 @@ fn sync_games_reported(
             kept_uninstalled_setting = kept.setting,
             "launcher library synced"
         );
-        invalidate(h);
+        // Covers alone say nothing new about what is installed.
+        if change.added + change.removed + change.updated + change.handed_over > 0 {
+            invalidate(h);
+        }
         if change.added > 0 {
             crate::steamgriddb::trigger(h);
         }
@@ -1052,9 +1060,28 @@ fn sync_games_reported(
     Ok((change, kept))
 }
 
-/// The last automatic launcher sync by profile directory, with the settings it ran with.
-static SYNCED: LazyLock<Mutex<HashMap<PathBuf, (Instant, String)>>> =
-    LazyLock::new(Default::default);
+/// The last automatic launcher sync, with the settings it ran with.
+struct Synced {
+    at: Instant,
+    settings: String,
+    /// It left covers for the next one.
+    covers_waiting: bool,
+}
+impl Synced {
+    fn due(&self, settings: &str, now: Instant) -> bool {
+        let every = if self.covers_waiting {
+            crate::steam::MORE_COVERS_AFTER
+        } else {
+            SCAN_EVERY
+        };
+        self.settings != settings || now.saturating_duration_since(self.at) >= every
+    }
+}
+/// By profile directory.
+static SYNCED: LazyLock<Mutex<HashMap<PathBuf, Synced>>> = LazyLock::new(Default::default);
+fn lock_synced() -> MutexGuard<'static, HashMap<PathBuf, Synced>> {
+    SYNCED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What Steam's library looked like at the last housekeeping tick, by profile directory.
 static STEAM_STAMPS: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
@@ -1251,7 +1278,8 @@ fn sweep_cover_files(
 }
 
 /// The automatic launcher sync, from the 30-second housekeeping tick: at once when the launcher
-/// settings change or Steam's library does, else every five minutes like the cached scan. A game
+/// settings change or Steam's library does, a minute after a sync that left covers waiting, else
+/// every five minutes like the cached scan. A game
 /// installed or removed in Steam, or a collection edited, reaches the next library request after
 /// one tick, whether or not the sync is on. Deferred while streaming.
 pub fn watch(h: &Shared, steam: &crate::steam::Roots) {
@@ -1272,14 +1300,22 @@ fn watch_stamp(h: &Shared, stamp: u64) {
     }
     let key = format!("{settings:?}");
     {
-        let mut synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
-        let due = synced
+        let mut synced = lock_synced();
+        let now = Instant::now();
+        if synced
             .get(&h.directory)
-            .is_none_or(|(at, last)| *last != key || at.elapsed() >= SCAN_EVERY);
-        if !due {
+            .is_some_and(|last| !last.due(&key, now))
+        {
             return;
         }
-        synced.insert(h.directory.clone(), (Instant::now(), key));
+        synced.insert(
+            h.directory.clone(),
+            Synced {
+                at: now,
+                settings: key,
+                covers_waiting: false,
+            },
+        );
     }
     if let Err(error) = sync_with(h, true) {
         tracing::warn!(error = %format!("{error:#}"), "the launcher library sync failed");

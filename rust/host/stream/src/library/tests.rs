@@ -892,3 +892,18 @@ fn deleting_a_big_library_reads_the_deleted_games_once() {
     dismiss(&mut document, &apps);
     assert_eq!(document, before);
 }
+
+#[test]
+fn the_launcher_sync_comes_back_soon_while_covers_wait() {
+    let at = Instant::now();
+    let mut last = Synced {
+        at,
+        settings: "all".into(),
+        covers_waiting: false,
+    };
+    let after = |seconds| at + Duration::from_secs(seconds);
+    assert!(!last.due("all", after(299)) && last.due("all", after(300)));
+    assert!(last.due("other", at));
+    last.covers_waiting = true;
+    assert!(!last.due("all", after(59)) && last.due("all", after(60)));
+}

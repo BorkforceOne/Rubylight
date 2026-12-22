@@ -295,6 +295,30 @@ fn a_cover_budget_spends_its_downloads_and_stops_at_its_deadline() {
 }
 
 #[test]
+fn covers_of_a_big_library_follow_each_other_until_none_waits() {
+    let mut missing = 3000;
+    let mut passes = 0;
+    loop {
+        let budget = CoverBudget::new(COVER_DOWNLOADS_PER_PASS, COVER_PASS_BUDGET);
+        for _ in 0..missing {
+            if budget.allow_download() {
+                budget.note_made();
+                missing -= 1;
+            }
+        }
+        passes += 1;
+        if !budget.more() {
+            break;
+        }
+    }
+    assert_eq!((missing, passes), (0, 94));
+    // Nothing done (no network): the usual interval, not a pass a minute.
+    let offline = CoverBudget::new(1, COVER_PASS_BUDGET);
+    assert!(offline.allow_download() && !offline.allow_download());
+    assert!(!offline.more());
+}
+
+#[test]
 fn a_library_folder_that_appears_later_moves_the_fingerprint_with_the_vdf_unchanged() {
     let f = Fixture::new();
     let apps = f.host.directory.join("steamapps");
@@ -866,6 +890,7 @@ mod hsc13_tests {
             fingerprint: 0,
             synced: None,
             failed: None,
+            covers_waiting: false,
         };
         assert!(watch.is_due(11, start));
         watch.record_err(11, start);
@@ -882,5 +907,10 @@ mod hsc13_tests {
         watch.record_ok(12, start + Duration::from_secs(100));
         assert!(!watch.is_due(12, start + Duration::from_secs(399)));
         assert!(watch.is_due(12, start + Duration::from_secs(400)));
+
+        // Covers left waiting: the next sync comes after a minute.
+        watch.covers_waiting = true;
+        assert!(!watch.is_due(12, start + Duration::from_secs(159)));
+        assert!(watch.is_due(12, start + Duration::from_secs(160)));
     }
 }
