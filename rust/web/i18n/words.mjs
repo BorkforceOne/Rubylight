@@ -69,5 +69,14 @@ export const NOT_TEXT = {
   'Tiếng Việt': true,
 };
 
+/** Texts of one small word, which looks like an identifier: the files that show it. */
+export const SMALL_WORDS = {
+  never: ['lib/format.ts', 'components/maintenance/SessionsPanel.svelte'],
+  yesterday: ['lib/format.ts'],
+  now: ['components/overview/TelemetrySparklines.svelte'],
+  forwarded: ['lib/guests.ts', 'components/stream/InternetReach.svelte'],
+  them: ['work/WorkFilesPanel.svelte'],
+};
+
 /** One English text with several meanings: key, then sense, then the files it has that meaning in. */
 export const AMBIGUOUS = {};

@@ -3,7 +3,7 @@
 // are and a text without a translation stays English. How it works: rust/web/i18n/README.md.
 import { parse } from 'svelte/compiler';
 import MagicString from 'magic-string';
-import { AMBIGUOUS, NOT_TEXT } from './words.mjs';
+import { AMBIGUOUS, NOT_TEXT, SMALL_WORDS } from './words.mjs';
 
 const MODULE_OPEN = '<script module lang="ts">';
 
@@ -39,6 +39,8 @@ const COUNTERS = {
   plural: (args) => args.length === 3 && [args[1].value, args[2].value],
   counted: (args) => args.length === 2 && typeof args[1].value === 'string' && [args[1].value, `${args[1].value}s`],
 };
+/** Where a number's text goes straight to the page or is handed back to be shown. */
+const SHOWN = new Set(['ExpressionTag', 'ConditionalExpression', 'ReturnStatement', 'ArrowFunctionExpression']);
 const DATE_CALLS = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']);
 const MOST_VARIANTS = 8;
 
@@ -51,6 +53,7 @@ const squash = (text) => text.replace(/\s+/g, ' ');
 export function isText(text, file = '', property = false) {
   const value = text.trim();
   if (!letters(value) || refused(value, file)) return false;
+  if (Object.hasOwn(SMALL_WORDS, value)) return SMALL_WORDS[value].includes(file);
   if (/^[A-Z]:\\|^%\w+%|^HK(CU|LM)\\|^data:|^\S+\.\w{2,4}$|^X-|^[a-z]+_[a-z_]+$|^\(?(max|min)-(width|height):|\w="|^(min|max|clamp)\(/.test(value)) return false;
   if (/[<>]\w|:\/\/|var\(|calc\(|^[#/.?&]|^--|\\\\|^[a-z]+:\S+$|^\w+\([^ ]*$|^[MLHVCSQTAZmlhvcsqtaz]\s?-?[\d.]+[ ,-]+[\d.]/.test(value) && !SPOKEN.test(value)) return false;
   if (/\s/.test(value)) {
@@ -439,6 +442,11 @@ export function transform(source, { file, runtime }) {
 
   function call(node, parent, edits) {
     const name = node.callee.type === 'MemberExpression' ? node.callee.property.name : node.callee.name;
+    // A number written out for reading gets the language's decimal sign; one inside another string is data.
+    if (isFixed(node) && !file.endsWith('cover-generator.ts') && SHOWN.has(parent?.type)) {
+      edits.push({ start: node.start, end: node.end, text: `${helper('dec')}(${plainCall(node)})` });
+      return;
+    }
     visit(node.callee, node, 'callee', edits);
     if (DATE_CALLS.has(name)) {
       localeArgument(node, edits);
@@ -465,6 +473,12 @@ export function transform(source, { file, runtime }) {
     }
     within(typeof name === 'string' && /^[a-z]/.test(name) ? `${name}()` : '', () => visitAll(node.arguments, node, 'arguments', edits));
   }
+
+  const plainCall = (node) => {
+    const inner = [];
+    visit(node.callee, node, 'callee', inner);
+    return patch(text, node.start, node.end, inner);
+  };
 
   /** Dates and numbers follow the chosen language; English keeps the browser's own. */
   function localeArgument(node, edits) {

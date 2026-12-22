@@ -1,3 +1,4 @@
+import { sourceText } from '../../lib/i18n';
 import type { Setting } from '../../lib/settings-types';
 
 /** A tab or topic a setting shows under: search matches its name and id. */
@@ -44,7 +45,8 @@ export function matchesSetting(setting: Setting, category: Topic, words: readonl
     ? setting.control.options.flatMap((option) => [option.label, option.value])
     : [];
   return matchesWords([
-    setting.label, setting.key, setting.key.replaceAll('_', ' '), setting.description, setting.details,
+    // The English name too: guides and forum answers use it.
+    setting.label, sourceText(setting.label), setting.key, setting.key.replaceAll('_', ' '), setting.description, setting.details,
     // Broad category descriptions mention unrelated choices (for example all
     // GPU vendors under Encoders), so use the category name and group instead.
     setting.group, setting.inactiveHint, category.label, category.id, aliases[setting.key], ...options,

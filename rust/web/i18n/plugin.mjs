@@ -89,11 +89,12 @@ export function texts({ page = 'console', pseudo = false } = {}) {
       for (const [language, ref] of refs) this.setAssetSource(ref, JSON.stringify(languageFile(language, used, page)));
     },
     configureServer(server) {
+      const marked = pseudo ? pseudoLocale() : undefined;
       server.middlewares.use((request, response, next) => {
         const language = request.url?.startsWith(DEV) ? request.url.slice(DEV.length).replace(/\.json.*$/, '') : '';
         if (!LANGUAGES.includes(language)) return next();
         response.setHeader('content-type', 'application/json');
-        response.end(JSON.stringify(languageFile(language, null, 'console', pseudo ? pseudoLocale() : undefined)));
+        response.end(JSON.stringify(languageFile(language, null, 'console', marked)));
       });
     },
     // The page's own chunk is loaded after its language: tell the browser about it at once.

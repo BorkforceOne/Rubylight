@@ -29,7 +29,9 @@ export function writeLocale(language, entries) {
   writeFileSync(localePath(language), `{\n${rows.join(',\n')}\n}\n`);
 }
 
-const marks = (text) => (text.match(/\{\w+\}|<\/?\w+\/?>/g) ?? []).sort();
+/** Values (`{name}`, `<name/>`) and the tags of inline elements; `<Company>` in a sentence is only words. */
+const MARK = /\{\w+\}|<\/?[a-z]+\d*>|<\w+\/>/g;
+export const marks = (text) => (text.match(MARK) ?? []).sort();
 const forms = new Map();
 /** The plural forms a language needs for whole numbers. */
 export function pluralForms(language) {
@@ -65,8 +67,7 @@ const same = (english, translation) => {
 
 function nested(text) {
   let open = '';
-  for (const [, close, name, single] of text.matchAll(/<(\/?)(\w+)(\/?)>/g)) {
-    if (single) continue;
+  for (const [, close, name] of text.matchAll(/<(\/?)([a-z]+\d*)>/g)) {
     if (close ? open !== name : open) return false;
     open = close ? '' : name;
   }

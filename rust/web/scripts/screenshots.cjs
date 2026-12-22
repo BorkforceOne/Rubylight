@@ -13,6 +13,7 @@
 // SHOT_COOP=missing, failed, blocked or notice sets the Co-op helper folder state (/troubleshoot, /library/steam-620).
 // SHOT_TEXT=1 writes every text and spoken attribute of a page (.txt) instead of a picture, and SHOT_PLAIN=1 leaves out the
 // build step that translates: the two must write the same files in English.
+// SHOT_TIMEOUT=30000 waits longer for a page on a busy PC.
 // SHOT_PSEUDO=1 with SHOT_LOCALE=de-DE marks every translated text with ⟦ ⟧ and makes it 40 % longer.
 // SHOT_LOCALE=de-DE sets the browser locale, and with it the console's language; SHOT_STRESS=de|cjk injects German compound or CJK fixture strings.
 // SHOT_CONFIG='{"amd_usage":"auto"}' adds saved settings to the fixture's configuration.
@@ -625,7 +626,7 @@ function pageTexts() {
         const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}),
           ...(process.env.SHOT_DESKTOP && viewport.width < 900 ? { hasTouch: true, isMobile: true } : {}),
           ...({ contrast: { contrast: 'more' }, forced: { forcedColors: 'active' }, still: { reducedMotion: 'reduce' } }[process.env.SHOT_MEDIA] || {}) });
-        page.setDefaultTimeout(8000);
+        page.setDefaultTimeout(Number(process.env.SHOT_TIMEOUT || 8000));
         await page.route('**/*', async route => {
           const url = new URL(route.request().url());
           if (url.origin !== base) return route.abort();

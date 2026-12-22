@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { catalogue } from './catalogue.mjs';
 import { hostTexts } from './host.mjs';
-import { LANGUAGES, flaws, readLocale, textId, writeLocale } from './locale.mjs';
+import { LANGUAGES, flaws, marks, readLocale, textId, writeLocale } from './locale.mjs';
 
 /** Texts per file for a translator. */
 const PART = 250;
@@ -31,7 +31,7 @@ export function everything() {
   return { all, ids };
 }
 
-const values = (key) => [...new Set(key.match(/\{\w+\}|<\/?\w+\/?>/g) ?? [])];
+const values = (key) => [...new Set(marks(key))];
 
 /** Short texts sit on buttons, tabs and chips: how long a translation may get without help from the layout. */
 const room = (key, places) => key.length <= 24 && places.some((place) => place.kind !== 'host') ? Math.max(10, Math.ceil(key.length * 1.5)) : undefined;

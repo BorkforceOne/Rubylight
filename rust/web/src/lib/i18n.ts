@@ -100,11 +100,15 @@ export async function loadLanguage(files: Readonly<Record<string, string>>): Pro
   const wanted = chosenLanguage() ?? browserLanguage();
   const address = files[wanted];
   if (wanted === 'en' || !address) return;
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), FILE_TIMEOUT_MS);
   try {
-    const response = await fetch(address, { signal: AbortSignal.timeout(FILE_TIMEOUT_MS) });
+    const response = await fetch(address, { signal: late.signal });
     if (response.ok) useLanguage(wanted, (await response.json()) as LanguageFile);
   } catch {
     // English, then.
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -128,7 +132,7 @@ const PLACEHOLDER = /\{(\w+)\}/g;
 const shown = (value: unknown): string => (file && typeof value === 'number' && !Number.isInteger(value) ? dec(String(value)) : String(value));
 
 const fill = (text: string, args?: Args): string =>
-  args ? text.replace(PLACEHOLDER, (mark, name: string) => (Object.hasOwn(args, name) ? shown(args[name]) : mark)) : text;
+  args ? text.replace(PLACEHOLDER, (mark, name: string) => (name in args ? shown(args[name]) : mark)) : text;
 
 /** The key without the sense a text with several meanings carries ("Open##verb"). */
 const english = (key: string): string => key.replace(/##\w+$/, '');
