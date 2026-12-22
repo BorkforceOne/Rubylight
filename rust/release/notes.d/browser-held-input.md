@@ -1,1 +1,0 @@
-- **Held keys and mouse buttons stay down in browser play.** Without a controller connected, a key or mouse button you held while the mouse was still was let go on the PC after two seconds: aiming with the right button, or walking after tapping another key. It now stays down until you let go.

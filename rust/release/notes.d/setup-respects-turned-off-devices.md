@@ -1,1 +1,0 @@
-- **A virtual gamepad or display turned off in Device Manager stays off, and setup says so.** Running setup again used to report that its driver could not be set up. It now names the reason, once, and leaves the device alone.

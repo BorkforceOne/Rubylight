@@ -1,1 +1,0 @@
-- **Long rumble keeps going in browser play.** A controller in the browser stopped vibrating after one second when the game kept the same rumble going, as racing games do. It now lasts until the game changes it.

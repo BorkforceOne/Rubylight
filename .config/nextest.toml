@@ -140,3 +140,9 @@ filter = '''
     | test(=webrtc_tests::a_console_stream_socket_ends_when_its_device_is_disabled_or_it_opens_again)
 '''
 retries = { backoff = "exponential", count = 1, delay = "500ms" }
+
+# These say whether they ran on a graphics card or were skipped without one, as on GitHub's
+# Windows runners. nextest shows nothing of a passed test otherwise.
+[[profile.ci.overrides]]
+filter = 'test(/^media::d3d11::tests::/) | test(=stream::color_probe::tests::d3d11va_decodes_hevc_4_4_4_where_the_gpu_lists_it)'
+success-output = "immediate"

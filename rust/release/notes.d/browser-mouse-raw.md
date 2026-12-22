@@ -1,1 +1,0 @@
-- **The mouse moves with less delay in browser play.** Chrome, Edge and Firefox from version 148 on report the mouse between two screen refreshes, and the Stream page, the play page and the page for guests now pass that on every 4 ms instead of once per refresh. Safari does not report it and works as before.

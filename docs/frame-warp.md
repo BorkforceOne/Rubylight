@@ -212,6 +212,38 @@ values.
 Messages: the request (0x5543, 12 bytes) and the meta (0x5549, unreliable, one per frame);
 [the protocol](../client/docs/protocol/frame-warp.md#messages) has their formats.
 
+## Motion cover
+
+When pictures are lost, the last whole one stands still until the stream recovers. Motion cover
+keeps it moving instead: the host sends how the camera moved from each picture to the next, and the
+client draws the picture it holds where the one that is missing would be. It works with Frame Warp
+or without it, and like it is off until a client asks (`rlMotionCover=1` at launch, then a request
+on `0x5559`).
+
+- **Measuring.** The host fits one homography to each pair of thumbnails: from the nine cells'
+  shifts, then refined on the brightness itself (Gauss-Newton), with the HUD left out and whatever
+  does not follow the camera weighed down (`frame_warp/cover.rs`). A move that explains less than
+  15 % of the change counts as standing still, and a scene cut is sent as one. There is no GPU pass
+  beside Frame Warp's thumbnail, and no work without a client that asked.
+- **Sending.** One unreliable message goes out with each frame, before its packets: 17 bytes for
+  each of the last six pictures, 110 bytes in all, about 53 kbit/s at 60 fps. A message that arrives
+  fills in for the ones lost before it. The newest picture's move is usually still being measured,
+  so it comes one message later.
+- **Drawing.** The client learns how long after its message a picture usually appears. Only when a
+  picture is later than that does it move the held one, composing the moves between the two into the
+  homography the Frame Warp shaders already draw. A move that has not come yet is taken from the ones
+  beside it. It stops at a scene cut, a quarter of a second after the picture it holds, or when the
+  move would uncover more than a third of the picture. A picture that arrives late is moved on to
+  the present as well, so the scene never jumps back.
+
+It cannot show what the held picture does not contain: a figure that walks keeps its last pose, and
+what comes into view at the edges is the edge fill. In a simulation on rendered scenes with a real
+game's texture, the moved picture's likeness to the true one (SSIM) was 0.92 after two lost pictures
+and 0.86 after four in a turn, where a still one had 0.54 and 0.40. Strafing gave 0.88 and 0.77
+against 0.37 and 0.35. Running past near walls gained little: 0.54 and 0.40 against 0.42 and 0.37.
+A small copy of each picture for the same data reached 0.45 to 0.60. None of this has been measured
+on a real stream yet.
+
 ## Accuracy limits
 
 - The shift is a camera turn: right all over the picture for a turn left or right, or up or

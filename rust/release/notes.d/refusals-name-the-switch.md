@@ -1,1 +1,0 @@
-- A device that lacks a permission is told its name as the console shows it. Some refusals named switches that don't exist, such as "View apps" for **View streams**.

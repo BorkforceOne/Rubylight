@@ -1,1 +1,0 @@
-- **Command and Caps Lock work from a Mac's browser.** A key pressed together with Command stayed down on the PC, because macOS never reports that it was let go. It now goes up with Command. Turning Caps Lock off on the Mac also turns it off on the PC.

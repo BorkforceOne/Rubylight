@@ -1,1 +1,0 @@
-- **The next step, where you need it.** Settings, Network says what is left to do before your devices can reach the PC over the internet: restart Rubylight, then open Nightjar once at home on each device. A failed update points to the support bundle.

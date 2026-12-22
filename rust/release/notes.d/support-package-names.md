@@ -1,1 +1,0 @@
-- **Support packages leave out more of you.** The host names of your own web addresses (trusted web origins and webhook receivers) and the names of devices and games you have removed since are now replaced by marks, like the rest.

@@ -1,1 +1,0 @@
-- **Updating a Rubylight that runs beside another host asks on one page.** Setup showed two before it started. The one page now also says how to replace the other host instead.

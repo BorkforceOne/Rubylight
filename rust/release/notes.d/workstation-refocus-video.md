@@ -1,1 +1,0 @@
-- **Workstation windows no longer turn black when you come back.** Returning to Nightjar, or opening and closing an app, could leave a window black while its next picture was still being encoded. The window now stays connected and continues with a fresh picture.

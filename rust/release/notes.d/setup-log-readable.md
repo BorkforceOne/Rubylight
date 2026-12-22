@@ -1,2 +1,0 @@
-- **You can read setup's log even when someone else's account installed Rubylight.** When a standard user starts setup with an administrator's password and it fails, **Open setup log** now opens a copy that user may read. If there is none, setup says whose account can open the log. Setup also no longer opens a browser or an editor as administrator when Windows can't open it as you.
-- **The support bundle has the log of a setup that crashed or lost power.** Setup now writes its log next to the host's logs while it works, not only at the end.

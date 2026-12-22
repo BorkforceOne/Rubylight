@@ -91,6 +91,8 @@ pub struct Client {
     pub curtain: Notices,
     /// Couch Party Audio state syncs (0x554C) the host sent.
     pub party_audio: Notices,
+    /// Motion cover messages (0x5559) the host sent.
+    pub motion_cover: Notices,
     /// Frame Warp messages (0x5544 to 0x5546) the host sent, with their types.
     pub frame_warp: FrameWarpMessages,
     /// Cursor shapes (0x5541) and positions or states (0x5542) the host sent.
@@ -131,6 +133,7 @@ impl Client {
         let clipboard = Notices::default();
         let curtain = Notices::default();
         let party_audio = Notices::default();
+        let motion_cover = Notices::default();
         let frame_warp = FrameWarpMessages::default();
         let cursor = CursorMessages::default();
         let outbox = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -173,6 +176,7 @@ impl Client {
         let worker_clipboard = clipboard.clone();
         let worker_curtain = curtain.clone();
         let worker_party_audio = party_audio.clone();
+        let worker_motion_cover = motion_cover.clone();
         let worker_frame_warp = frame_warp.clone();
         let worker_cursor = cursor.clone();
         let worker_rounds = rounds.clone();
@@ -230,6 +234,12 @@ impl Client {
                         if kind == rubylight_protocol::party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE
                         {
                             worker_party_audio
+                                .lock()
+                                .unwrap()
+                                .push((Instant::now(), payload.clone()));
+                        }
+                        if kind == rubylight_protocol::motion_cover::MOTION_COVER_MESSAGE_TYPE {
+                            worker_motion_cover
                                 .lock()
                                 .unwrap()
                                 .push((Instant::now(), payload.clone()));
@@ -337,6 +347,7 @@ impl Client {
             clipboard,
             curtain,
             party_audio,
+            motion_cover,
             frame_warp,
             cursor,
             outbox,
