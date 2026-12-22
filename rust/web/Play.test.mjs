@@ -425,8 +425,8 @@ test('the library names the game in focus and gives every game a tile a remote r
   assert.match(body, /Running on the PC/);
   assert.match(body, /aria-label="Portal 2, running"/);
   assert.match(body, /<img src="data:image\/png;base64,AAAA" alt=""/);
-  // A game without a cover shows its initials, the ones the console shows.
-  assert.match(body, />FH</);
+  // A game without a cover gets the drawn one the console gives it, with its name on it.
+  assert.match(body, /data-cover-style="[a-z]+"[\s\S]*?>Forza Horizon 5</);
   body = render(Library, { props: { apps: [], covers: {}, loading: false, onstart() {} } }).body;
   assert.match(body, /No games yet/);
   assert.match(body, /Add them in the Rubylight console/);
@@ -455,13 +455,14 @@ test('the dock offers Lock mouse when pointer lock is supported on non-touch inp
   };
 
   let body = render(Dock, { props: base }).body;
-  assert.match(body, /aria-pressed="false"[^>]*>[\s\S]*?>Lock mouse<[\s\S]*?>Off</);
+  const lock = (pressed) => new RegExp(`<button class="control[^"]*" data-nav aria-pressed="${pressed}"[^>]*>(?:(?!</button>)[\\s\\S])*>Lock mouse<`);
+  assert.match(body, lock(false));
   const controls = body.match(/<button class="control[^"]*"[^>]*>/g) ?? [];
   assert.equal(controls.length, 7);
   assert.ok(controls.every((control) => control.includes('data-nav')));
 
   body = render(Dock, { props: { ...base, pointerLock: true, source: 'keyboard' } }).body;
-  assert.match(body, /aria-pressed="true"[^>]*>[\s\S]*?>Lock mouse<[\s\S]*?>On</);
+  assert.match(body, lock(true));
 
   // Hidden on touch devices and on browsers without Pointer Lock support.
   body = render(Dock, { props: { ...base, source: 'touch' } }).body;

@@ -106,7 +106,9 @@ test('pages load as chunks, covers watch nothing each, and the tab title names t
 });
 
 test('the small print: guest names are required, sign-in does not pre-tick remember-me, topology reset asks', () => {
-  assert.match(read('guest/GuestJoinCard.svelte'), /hint="Required — the host sees this name\."/);
+  const invite = read('guest/GuestJoinCard.svelte');
+  assert.match(invite, /The host sees the name you pick\./);
+  assert.match(invite, /<Input id="guest-name"[^>]* required \/>/);
   assert.match(read('pages/Login.svelte'), /let remember = \$state\(false\)/);
   assert.match(read('components/devices/DisplayTopologyCanvas.svelte'), /Reset the display arrangement\?/);
   assert.match(read('pages/LibraryImport.svelte'), /selectAllBox\.indeterminate/);
