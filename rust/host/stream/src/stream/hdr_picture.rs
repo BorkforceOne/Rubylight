@@ -5,7 +5,8 @@
 //! The player chooses it: the `hdr_picture` setting, or the Stream Doctor's remedy for the
 //! running stream ([`Session::reads_hdr10`]). Only the game's own fullscreen picture is
 //! relabelled, never the desktop or a launcher, whose white would become 10000 nits. Without the
-//! choice a check looks at a few rows about once a second and only suggests it.
+//! choice, and for the known games only, a check looks at a few rows about once a second and
+//! suggests it. An SDR stream without the choice does none of this.
 use crate::state::{Session, Shared};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::hdr_picture::{self, Check, Look, Verdict};
@@ -36,7 +37,8 @@ struct Scene {
     front: Option<(String, u32)>,
     /// It, or the app the stream launched, is one of [`hdr_picture::GAMES`].
     known: bool,
-    /// The display is a real one, not known while Windows does not say.
+    /// The display is a real one. Asked of Windows for a known game only; `None` also while
+    /// Windows does not say.
     real_display: Option<bool>,
 }
 
@@ -58,18 +60,21 @@ impl Scout {
                 let tracker = Tracker::default();
                 let mut kind: Option<(String, Instant, Option<bool>)> = None;
                 while let Ok((h, display)) = receiver.recv() {
-                    let name = &display.display_name;
-                    let fresh = kind
-                        .as_ref()
-                        .is_some_and(|(of, at, _)| of == name && at.elapsed() < DISPLAY_KEPT);
-                    if !fresh {
-                        let real = butterpollo_win_display::display::is_real(name);
-                        kind = Some((name.clone(), Instant::now(), real));
+                    let Some(mut found) = look(&h, &tracker, &display) else {
+                        continue;
+                    };
+                    if found.known {
+                        let name = &display.display_name;
+                        let fresh = kind
+                            .as_ref()
+                            .is_some_and(|(of, at, _)| of == name && at.elapsed() < DISPLAY_KEPT);
+                        if !fresh {
+                            let real = butterpollo_win_display::display::is_real(name);
+                            kind = Some((name.clone(), Instant::now(), real));
+                        }
+                        found.real_display = kind.as_ref().and_then(|(_, _, real)| *real);
                     }
-                    let real = kind.as_ref().and_then(|(_, _, real)| *real);
-                    if let Some(found) = look(&h, &tracker, &display, real) {
-                        *shared.lock().unwrap_or_else(PoisonError::into_inner) = found;
-                    }
+                    *shared.lock().unwrap_or_else(PoisonError::into_inner) = found;
                 }
             })
             .is_ok();
@@ -94,7 +99,7 @@ impl Scout {
 }
 
 /// The scene now, `None` while another thread holds the running app.
-fn look(h: &Shared, tracker: &Tracker, display: &Display, real: Option<bool>) -> Option<Scene> {
+fn look(h: &Shared, tracker: &Tracker, display: &Display) -> Option<Scene> {
     let app = h.try_current_app()?;
     let running = app.as_ref().map(|app| app.id);
     let owned = app
@@ -121,7 +126,7 @@ fn look(h: &Shared, tracker: &Tracker, display: &Display, real: Option<bool>) ->
     Some(Scene {
         front,
         known,
-        real_display: real,
+        real_display: None,
     })
 }
 
@@ -165,10 +170,10 @@ impl Picture {
             self.configured = Some(configured);
             s.set_reads_hdr10(configured);
         }
-        if !s.config.hdr && !s.config.sdr_tone_map {
+        let chosen = s.reads_hdr10();
+        if !s.config.hdr && !(chosen && s.config.sdr_tone_map) {
             return;
         }
-        let chosen = s.reads_hdr10();
         let now = Instant::now();
         if self.due.is_none_or(|due| now >= due) {
             self.due = Some(now + if chosen { FOLLOW } else { WATCH });
@@ -200,6 +205,7 @@ impl Picture {
                 .as_ref()
                 .is_some_and(|(_, pid)| foreground::process() == Some(*pid));
         if hdr_picture::check_applies(
+            self.scene.known,
             chosen,
             self.scene.real_display == Some(true),
             image.gpu.display_in_hdr(),
@@ -235,7 +241,7 @@ impl Picture {
         };
         self.check
             .observe(&pixels, image.gpu.sdr_white_nits() / 80.);
-        match self.check.verdict(self.scene.known) {
+        match self.check.verdict() {
             Verdict::LooksHdr10 => s.launch.warnings.set(
                 LOOKS_HDR10,
                 "This game's picture looks like HDR10, but Windows reports an ordinary one. If its colours look washed out, set \"HDR picture\" to \"Read as HDR10\" for this game.",

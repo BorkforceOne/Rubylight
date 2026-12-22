@@ -107,33 +107,23 @@ fn composed(codes: &[[f32; 3]], scale: f32) -> Vec<[f32; 3]> {
         .collect()
 }
 
-fn run(
-    pictures: u32,
-    seed: u64,
-    codes: impl Fn(&mut Dice) -> Vec<[f32; 3]>,
-    known: bool,
-) -> Verdict {
+fn run(pictures: u32, seed: u64, codes: impl Fn(&mut Dice) -> Vec<[f32; 3]>) -> Verdict {
     let mut dice = Dice(seed);
     let mut check = Check::default();
     for _ in 0..pictures {
         let picture = codes(&mut dice);
         check.observe(&composed(&picture, 3.), 3.);
     }
-    check.verdict(known)
+    check.verdict()
 }
 
 #[test]
 fn hdr10_games_are_found_at_every_usual_peak() {
     for (seed, peak) in [(11, 600.), (12, 1000.), (13, 2000.), (14, 4000.)] {
-        let verdict = run(
-            120,
-            seed,
-            |dice| {
-                let (saturation, key) = (dice.between(0.3, 1.), dice.between(0.03, 0.5));
-                hdr10(&scene(dice, saturation, key), true, peak)
-            },
-            true,
-        );
+        let verdict = run(120, seed, |dice| {
+            let (saturation, key) = (dice.between(0.3, 1.), dice.between(0.03, 0.5));
+            hdr10(&scene(dice, saturation, key), true, peak)
+        });
         assert_eq!(verdict, Verdict::LooksHdr10, "peak {peak}");
     }
 }
@@ -146,19 +136,12 @@ fn ordinary_games_with_white_or_strong_colours_are_never_suggested() {
         (23, false, 1., (0.7, 1.)),
         (24, true, 0.97, (0.3, 0.6)),
     ] {
-        for known in [true, false] {
-            let verdict = run(
-                200,
-                seed,
-                |dice| {
-                    let amount = dice.between(saturation.0, saturation.1);
-                    let key = dice.between(0.03, 0.4);
-                    ordinary(&scene(dice, amount, key), hud, cap)
-                },
-                known,
-            );
-            assert_eq!(verdict, Verdict::Ordinary, "seed {seed}, known {known}");
-        }
+        let verdict = run(200, seed, |dice| {
+            let amount = dice.between(saturation.0, saturation.1);
+            let key = dice.between(0.03, 0.4);
+            ordinary(&scene(dice, amount, key), hud, cap)
+        });
+        assert_eq!(verdict, Verdict::Ordinary, "seed {seed}");
     }
 }
 
@@ -166,11 +149,10 @@ fn ordinary_games_with_white_or_strong_colours_are_never_suggested() {
 fn a_grey_or_short_look_says_nothing() {
     // A film in grey: HDR10 or not cannot be told without colour.
     let grey = |dice: &mut Dice| hdr10(&scene(dice, 0.02, 0.2), false, 1000.);
-    assert_eq!(run(60, 31, grey, true), Verdict::Unsure);
+    assert_eq!(run(60, 31, grey), Verdict::Unsure);
     let game = |dice: &mut Dice| hdr10(&scene(dice, 0.8, 0.3), true, 1000.);
-    assert_eq!(run(Check::KNOWN_GAME - 1, 32, game, true), Verdict::Unsure);
-    assert_eq!(run(Check::KNOWN_GAME, 32, game, false), Verdict::Unsure);
-    assert_eq!(run(Check::OTHER_GAME, 32, game, false), Verdict::LooksHdr10);
+    assert_eq!(run(Check::PICTURES - 1, 32, game), Verdict::Unsure);
+    assert_eq!(run(Check::PICTURES, 32, game), Verdict::LooksHdr10);
     let mut check = Check::default();
     for _ in 0..200 {
         check.observe(&[[1.5; 3]; 16], 3.);
@@ -178,7 +160,7 @@ fn a_grey_or_short_look_says_nothing() {
         check.observe(&[[0.5; 3]; 2048], f32::NAN);
     }
     assert_eq!(
-        check.verdict(true),
+        check.verdict(),
         Verdict::Unsure,
         "too few pixels, no brightness"
     );
@@ -192,11 +174,11 @@ fn a_hint_is_taken_back_once_white_shows() {
         let light = scene(&mut dice, 0.8, 0.3);
         check.observe(&composed(&hdr10(&light, true, 1000.), 2.), 2.);
     }
-    assert_eq!(check.verdict(true), Verdict::LooksHdr10);
+    assert_eq!(check.verdict(), Verdict::LooksHdr10);
     for _ in 0..3 {
         check.observe(&composed(&[[0.96; 3]; 4096], 2.), 2.);
     }
-    assert_eq!(check.verdict(true), Verdict::Ordinary);
+    assert_eq!(check.verdict(), Verdict::Ordinary);
 }
 
 #[test]
@@ -205,12 +187,12 @@ fn real_hdr_light_above_white_is_no_unlabelled_picture() {
     let mut picture = vec![[0.4, 0.3, 0.2]; 4096];
     picture[..40].fill([9.; 3]);
     check.observe(&picture, 3.);
-    assert_eq!(check.verdict(true), Verdict::Ordinary);
+    assert_eq!(check.verdict(), Verdict::Ordinary);
     // BT.2020 colours of a labelled picture are negative in scRGB.
     let mut check = Check::default();
     picture[..40].fill([-0.4, 1., 0.1]);
     check.observe(&picture, 3.);
-    assert_eq!(check.verdict(true), Verdict::Ordinary);
+    assert_eq!(check.verdict(), Verdict::Ordinary);
 }
 
 #[test]
@@ -243,16 +225,18 @@ fn only_the_chosen_game_in_front_is_relabelled() {
 
 #[test]
 fn the_check_runs_only_where_such_a_picture_can_be() {
-    assert!(check_applies(false, true, Some(true), 0x1002));
-    assert!(check_applies(false, true, Some(true), 0x10de));
-    assert!(!check_applies(false, true, Some(true), 0x8086));
+    let known = |chosen, real, hdr, vendor| check_applies(true, chosen, real, hdr, vendor);
+    assert!(known(false, true, Some(true), 0x1002));
+    assert!(known(false, true, Some(true), 0x10de));
+    assert!(!known(false, true, Some(true), 0x8086));
+    assert!(!known(true, true, Some(true), 0x1002), "already chosen");
+    assert!(!known(false, false, Some(true), 0x1002), "virtual");
+    assert!(!known(false, true, Some(false), 0x1002));
+    assert!(!known(false, true, None, 0x1002));
     assert!(
-        !check_applies(true, true, Some(true), 0x1002),
-        "already chosen"
+        !check_applies(false, false, true, Some(true), 0x1002),
+        "a game nobody named is never guessed at"
     );
-    assert!(!check_applies(false, false, Some(true), 0x1002), "virtual");
-    assert!(!check_applies(false, true, Some(false), 0x1002));
-    assert!(!check_applies(false, true, None, 0x1002));
 }
 
 #[test]

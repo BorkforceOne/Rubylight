@@ -32,12 +32,12 @@ Windows composes a picture without a color space as sRGB, with white at its **SD
 
 `hdr_picture` is `windows` or `hdr10`, for the host or one game. Nothing switches by itself.
 
-The host may suggest it. `hdr_picture::Check` reads 16 rows of 256 pixels about once a second, copied on the GPU and read when done, and only while the display is a real one on an AMD or NVIDIA card with Windows HDR on. Two facts tell HDR10 codes from an ordinary picture:
+The host may suggest it. `hdr_picture::Check` reads 16 rows of 256 pixels about once a second, copied on the GPU and read when done, and only for a game of the list, on a real display on an AMD or NVIDIA card with Windows HDR on. Two facts tell HDR10 codes from an ordinary picture:
 
 - PQ spends its codes on 10000 nits. Paper white is near 0.58 and highlights seldom pass 0.85, while an ordinary picture has text, a sky or a menu near 1.
 - Colors made for BT.709 stay inside BT.709 when their codes are read as BT.2020 PQ. The strong colors of an ordinary picture do not.
 
-In a simulation of made-up pictures, HDR10 with peaks from 600 to 4000 nits was found in 16 of 16 runs and ordinary pictures with white were ruled out in 16 of 16. Ordinary pictures that show neither white nor strong colors for minutes can look alike, and HDR10 graded to a 10000-nit peak is not recognized. So it needs 30 readings for a game of the list and 180 for another, takes the hint back when white shows up, and never does more than suggest.
+In a simulation of made-up pictures, HDR10 with peaks from 600 to 4000 nits was found in 16 of 16 runs and ordinary pictures with white were ruled out in 16 of 16. Ordinary pictures that show neither white nor strong colors can look alike, and HDR10 graded to a 10000-nit peak is not recognized. So a game that is not on the list is never guessed at: a wrong hint there would lead to a blinding picture. For a listed one it needs 30 readings, takes the hint back when white shows up, and never does more than suggest. The setting itself can be chosen for any game.
 
 ## On the PC and the device
 

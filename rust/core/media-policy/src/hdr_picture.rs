@@ -96,9 +96,12 @@ pub fn reads_as_hdr10(look: Look) -> bool {
     look.chosen && look.fp16 && look.game_in_front && look.carries_hdr
 }
 
-/// What the check needs to be worth running. Only a display connected to an AMD or NVIDIA card
-/// can show such a picture, so every virtual display is left out.
+/// Whether the check runs: for a game of [`GAMES`] (`known`) only. Told apart by its picture alone,
+/// an ordinary dark game could be taken for HDR10, and following that hint would make it blinding.
+/// Only a display connected to an AMD or NVIDIA card can show such a picture, so every virtual
+/// display is left out.
 pub fn check_applies(
+    known: bool,
     chosen: bool,
     real_display: bool,
     windows_hdr: Option<bool>,
@@ -106,7 +109,7 @@ pub fn check_applies(
 ) -> bool {
     const AMD: u32 = 0x1002;
     const NVIDIA: u32 = 0x10de;
-    !chosen && real_display && windows_hdr == Some(true) && matches!(vendor, AMD | NVIDIA)
+    known && !chosen && real_display && windows_hdr == Some(true) && matches!(vendor, AMD | NVIDIA)
 }
 
 /// What [`Check`] makes of the game's pictures so far.
@@ -126,8 +129,8 @@ pub enum Verdict {
 /// PQ spends its codes on 10000 nits, so a game's white is near code 0.58 and its highlights
 /// seldom pass 0.85, while an ordinary picture has text or a sky near 1. And colours made for
 /// BT.709 screens stay inside BT.709 once read as BT.2020 PQ, which the saturated colours of an
-/// ordinary picture do not. An ordinary game that shows neither white nor strong colours for
-/// minutes still looks alike, which is why this only ever suggests.
+/// ordinary picture do not. An ordinary picture that shows neither white nor strong colours still
+/// looks alike, which is why this runs for known games only and only ever suggests.
 #[derive(Clone, Debug, Default)]
 pub struct Check {
     samples: u32,
@@ -139,9 +142,8 @@ pub struct Check {
 }
 
 impl Check {
-    /// Pictures before a verdict, about one a second: fewer for a game of [`GAMES`].
-    pub const KNOWN_GAME: u32 = 30;
-    pub const OTHER_GAME: u32 = 180;
+    /// Pictures before a verdict, about one a second.
+    pub const PICTURES: u32 = 30;
     /// Pixels a picture needs to count.
     pub const MIN_PIXELS: usize = 1024;
     const MIN_COLOURED: u32 = 1000;
@@ -203,15 +205,10 @@ impl Check {
         self.inside as f32 / self.coloured.max(1) as f32
     }
 
-    pub fn verdict(&self, known_game: bool) -> Verdict {
-        let wanted = if known_game {
-            Self::KNOWN_GAME
-        } else {
-            Self::OTHER_GAME
-        };
+    pub fn verdict(&self) -> Verdict {
         if self.ordinary {
             Verdict::Ordinary
-        } else if self.samples >= wanted
+        } else if self.samples >= Self::PICTURES
             && (0.5..=0.9).contains(&self.peak)
             && self.coloured >= Self::MIN_COLOURED
             && self.inside_share() >= 0.95
