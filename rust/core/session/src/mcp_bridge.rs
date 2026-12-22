@@ -745,6 +745,15 @@ impl HostMcpDispatcher {
         held
     }
 
+    /// Records human input that can still belong to the click on Approve: mouse movement, or
+    /// the release of a key or button. It only counts once the approval has settled.
+    pub fn note_human_motion(&self, now_ms: u64) -> Option<HeldRelease> {
+        if self.lock_guard().is_settling(now_ms) {
+            return None;
+        }
+        self.note_human_input(now_ms)
+    }
+
     /// Immediately revokes active agent control, releases held inputs and any
     /// spectator virtual display lease, and advances the preemption epoch when
     /// the host's physical-input preemption monitor loses health or exits.
@@ -4734,6 +4743,40 @@ mod tests {
         assert_eq!(typed.error.unwrap().code, McpErrorCode::Preempted);
         assert!(backend.state().injected_text.is_empty());
         assert_eq!(dispatcher.hud_snapshot(120).state, AgentState::Idle);
+    }
+
+    #[test]
+    fn the_mouse_that_clicked_approve_does_not_end_the_session_it_approved() {
+        let approved = || {
+            let dispatcher =
+                HostMcpDispatcher::new(enabled_cfg(true, 10), FakeBackend::new(), false);
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, None), 100)
+                    .ok
+            );
+            dispatcher.approve_local(200).unwrap();
+            dispatcher
+        };
+        let state = |dispatcher: &HostMcpDispatcher, at| dispatcher.hud_snapshot(at).state;
+
+        let dispatcher = approved();
+        assert!(dispatcher.note_human_motion(210).is_none());
+        assert_eq!(state(&dispatcher, 210), AgentState::Active);
+        // From the agent's first action on, any movement ends its session.
+        let read = req(2, McpProfile::ComputerUse, McpOp::ClipboardGet);
+        assert!(dispatcher.handle_request(read, 220).ok);
+        assert!(dispatcher.note_human_motion(230).is_some());
+        assert_eq!(state(&dispatcher, 230), AgentState::HumanPaused);
+
+        // A key or a click always does.
+        let dispatcher = approved();
+        assert!(dispatcher.note_human_input(210).is_some());
+        assert_eq!(state(&dispatcher, 210), AgentState::HumanPaused);
+
+        // So does movement once the hand should have come to rest.
+        let dispatcher = approved();
+        assert!(dispatcher.note_human_motion(2_200).is_some());
     }
 
     #[test]

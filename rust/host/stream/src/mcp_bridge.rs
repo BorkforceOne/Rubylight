@@ -251,6 +251,20 @@ pub fn is_physical_human_raw_input(event: RawInputEvent) -> bool {
     }
 }
 
+/// Returns `true` iff `event` presses nothing: mouse movement, or the release of a key or
+/// button. The human who just clicked Approve still sends those.
+pub fn is_motion_or_release(event: RawInputEvent) -> bool {
+    /// `RI_MOUSE_BUTTON_1_UP` to `RI_MOUSE_BUTTON_5_UP`.
+    const BUTTONS_UP: u16 = 0x0002 | 0x0008 | 0x0020 | 0x0080 | 0x0200;
+    /// `RI_KEY_BREAK`.
+    const KEY_UP: u16 = 0x0001;
+    match event {
+        RawInputEvent::Mouse { button_flags, .. } => button_flags & !BUTTONS_UP == 0,
+        RawInputEvent::Keyboard { flags, .. } => flags & KEY_UP != 0,
+        RawInputEvent::Other => false,
+    }
+}
+
 /// Returns `true` iff virtual-desktop pixel `(x, y)` lies strictly inside `rect`.
 pub fn point_in_desktop_rect(x: i32, y: i32, rect: DesktopRect) -> bool {
     let px = i64::from(x);
@@ -2953,7 +2967,12 @@ impl StreamMcpBridge {
                         },
                     };
                     if is_physical_human_raw_input(event) {
-                        let _ = human_dispatcher.note_human_input(unix_time_ms());
+                        let now_ms = unix_time_ms();
+                        let _ = if is_motion_or_release(event) {
+                            human_dispatcher.note_human_motion(now_ms)
+                        } else {
+                            human_dispatcher.note_human_input(now_ms)
+                        };
                     }
                 },
                 move || {
@@ -6190,6 +6209,27 @@ mod tests {
             extra_info: 0,
         }));
         assert!(!is_physical_human_raw_input(RawInputEvent::Other));
+
+        let mouse = |button_flags| RawInputEvent::Mouse {
+            has_device: true,
+            button_flags,
+            last_x: 3,
+            last_y: 0,
+            extra_info: 0,
+        };
+        let key = |flags| RawInputEvent::Keyboard {
+            has_device: true,
+            vkey: 0x0D,
+            flags,
+            extra_info: 0,
+        };
+        for event in [mouse(0), mouse(0x0002), mouse(0x0200), key(1), key(3)] {
+            assert!(is_motion_or_release(event), "{event:?}");
+        }
+        // Left down, left up and right down in one packet, wheel, key down.
+        for event in [mouse(0x0001), mouse(0x0006), mouse(0x0400), key(0), key(2)] {
+            assert!(!is_motion_or_release(event), "{event:?}");
+        }
     }
 
     #[test]
