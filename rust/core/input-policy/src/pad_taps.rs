@@ -26,6 +26,8 @@ const CONTROLLERS: usize = 16;
 /// One controller's state, as [`Input::Controller`] without its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct State {
+    /// Every controller the client has, as of the newest event: a waiting state must not go out
+    /// with an old list, or the host unplugs the controllers that came since.
     active: u16,
     buttons: u32,
     triggers: [u8; 2],
@@ -55,7 +57,7 @@ impl State {
 
     /// The same is pressed, so only the newest sticks and triggers matter.
     fn same_buttons(&self, other: &Self) -> bool {
-        self.active == other.active && self.pressed() == other.pressed()
+        self.pressed() == other.pressed()
     }
 
     /// Takes over what need not wait: the sticks, and a trigger that is pulled in both or in
@@ -85,6 +87,11 @@ impl Pad {
     /// What the client sent last.
     fn newest(&self) -> Option<&State> {
         self.waiting.back().or(self.shown.as_ref())
+    }
+
+    /// Every state that can still go out.
+    fn states(&mut self) -> impl Iterator<Item = &mut State> {
+        self.shown.iter_mut().chain(&mut self.waiting)
     }
 
     fn show(&mut self, state: State, now: Instant) {
@@ -143,10 +150,16 @@ impl PadTaps {
                 for state in pad.waiting {
                     out(state.event(u16::from(id)));
                 }
+                for state in self.pads.iter_mut().flat_map(Pad::states) {
+                    state.active |= 1 << id;
+                }
                 return out(event);
             }
             _ => return out(event),
         };
+        for other in self.pads.iter_mut().flat_map(Pad::states) {
+            other.active = state.active;
+        }
         let pad = &mut self.pads[usize::from(id)];
         let before = pad.newest().map_or([false; 2], |newest| newest.pulled);
         state.pulled =
@@ -383,6 +396,39 @@ mod tests {
         assert_eq!(buttons.len(), 20);
         assert_eq!(buttons.last(), Some(&0));
         assert!(at <= t0 + TAP_HOLD * (MAX_WAITING as u32 + 1));
+    }
+
+    /// The host unplugs every controller a state doesn't list.
+    #[test]
+    fn a_waiting_release_lists_the_controllers_of_now() {
+        let of = |id: u16, active: u16, buttons: u32| Input::Controller {
+            id,
+            active,
+            buttons,
+            left_trigger: 0,
+            right_trigger: 0,
+            sticks: [0; 4],
+        };
+        let arrival = Input::Arrival {
+            id: 1,
+            kind: 1,
+            capabilities: 0,
+            buttons: 0,
+        };
+        let (mut taps, t0) = (PadTaps::default(), Instant::now());
+        push(&mut taps, t0, of(0, 0b01, 1));
+        assert_eq!(push(&mut taps, t0, of(0, 0b01, 0)), [of(0, 0b01, 1)]);
+        // The second controller has arrived and sent nothing yet.
+        assert_eq!(push(&mut taps, t0, arrival.clone()), [arrival]);
+        assert_eq!(due(&mut taps, t0 + TAP_HOLD), [of(0, 0b11, 0)]);
+
+        let t1 = t0 + ms(100);
+        push(&mut taps, t1, of(0, 0b11, 1));
+        push(&mut taps, t1, of(0, 0b11, 0));
+        // A third one comes, and the second one leaves.
+        push(&mut taps, t1, of(2, 0b111, 0));
+        push(&mut taps, t1, of(1, 0b101, 0));
+        assert_eq!(due(&mut taps, t1 + TAP_HOLD), [of(0, 0b101, 0)]);
     }
 
     #[test]
