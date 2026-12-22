@@ -187,6 +187,8 @@ struct Sending {
     /// When the first part was ready, which the send queue is counted from.
     prepared: Instant,
     bps: u64,
+    /// The small-buffer cap this picture skips, while it leaves at the route's pace.
+    capped_bps: Option<u64>,
     packets: usize,
     frame_bytes: usize,
     wire_bytes: usize,
@@ -245,6 +247,8 @@ struct Transport<'a> {
     timer: Timer,
     batch: Batch,
     pacer: network_pacing::Pacer,
+    /// Which pictures skip the pace cap of a client with a small receive buffer.
+    recv_burst: network_pacing::RecvBurst,
     link: Option<Link>,
     /// The route, looked up off this thread.
     watch: Arc<LinkWatch>,
@@ -291,7 +295,10 @@ impl Transport<'_> {
             peer,
             route,
         );
-        let recovery::Pace { bps, needed, safe } = if frame.idr || frame.after_invalidation {
+        let recovery_frame = frame.idr || frame.after_invalidation;
+        let recovery::Pace {
+            bps, needed, safe, ..
+        } = if recovery_frame {
             recovery::recovery_pace_with(
                 s,
                 self.pacing_config,
@@ -304,13 +311,33 @@ impl Transport<'_> {
             steady
         };
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
-        let bps = s.keyframe_loss_bps(bps, safe, frame.wire_frame, frame.idr);
+        let burst_bps = steady.burst_bps.filter(|_| {
+            !recovery_frame
+                && frame.planned_frame.is_some_and(|(_, wire)| {
+                    self.recv_burst.admit(dequeued, &self.pacer, wire as u64)
+                })
+        });
+        let capped_bps = burst_bps.map(|_| bps);
+        if burst_bps.is_none() {
+            self.recv_burst.hold(&mut self.pacer);
+        }
+        // The loss guard judges the rate this picture really leaves at. If a loss slowed the
+        // stream in between, the cap applies as well.
+        let bps = match s.keyframe_loss_bps(
+            burst_bps.unwrap_or(bps),
+            safe,
+            frame.wire_frame,
+            frame.idr,
+        ) {
+            slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(bps),
+            chosen => chosen,
+        };
         if Instant::now() >= self.link_due {
             crate::video_send::check_route_mtu(s, s.config.packet_size, self.watch.mtu(peer));
             recovery::report_selected_pacing(
                 s,
                 route,
-                bps,
+                capped_bps.unwrap_or(bps),
                 needed,
                 configured_kbps,
                 &mut self.reported_pacing,
@@ -342,6 +369,7 @@ impl Transport<'_> {
             dequeued,
             prepared: frame.prepared,
             bps,
+            capped_bps,
             packets: 0,
             frame_bytes: 0,
             wire_bytes: 0,
@@ -631,18 +659,16 @@ impl Transport<'_> {
                 offset += count;
                 cur.sent_packets += count;
                 cur.sent_bytes += bytes;
-                self.pacer.sent(
-                    finished,
-                    bytes
-                        + if tunnelled {
-                            sent_packets * super::TUNNEL_OVERHEAD
-                        } else {
-                            0
-                        },
-                    sent_packets,
-                    ipv6,
-                    bps,
-                );
+                let paced_bytes = bytes
+                    + if tunnelled {
+                        sent_packets * super::TUNNEL_OVERHEAD
+                    } else {
+                        0
+                    };
+                self.pacer
+                    .sent(finished, paced_bytes, sent_packets, ipv6, bps);
+                self.recv_burst
+                    .sent(finished, paced_bytes, sent_packets, ipv6, cur.capped_bps);
                 if frame.idr {
                     cur.remaining_wire_bytes =
                         cur.remaining_wire_bytes.saturating_sub(batch_wire_bytes);
@@ -918,6 +944,7 @@ pub(super) fn run_with(
     let batch_kb = 64;
     let pacing_config = recovery::PacingConfig::from_config(&c, false);
     let outage = SendOutage::from_env();
+    let recv_burst = network_pacing::RecvBurst::new(s.config.client_recv_buf_kib, pacing_due);
     let mut transport = Transport {
         shared,
         socket,
@@ -929,6 +956,7 @@ pub(super) fn run_with(
         timer: Timer::new()?,
         batch,
         pacer: network_pacing::Pacer::new(pacing_due),
+        recv_burst,
         link: None,
         watch,
         link_due: Instant::now(),
