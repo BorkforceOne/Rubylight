@@ -1,14 +1,38 @@
 //! The couch menu's pass on the compute queue (docs/couch-menu-design.md
 //! 6.2): while an overlay is set, each conversion runs its entry's menu
 //! variant over the panel's blocks after the closed dispatch, the colours
-//! read from the panel image. Closed, nothing here is recorded.
+//! read from the panel image. Closed, nothing here is recorded. The pass is
+//! made on a thread of its own while the menu is still closed: making it takes
+//! the driver up to 31 ms, which the first open took from the video loop.
 use super::*;
 use crate::overlay::Overlay;
+use std::sync::mpsc::{Receiver, channel};
 
 /// Textures the panel image rotates through.
 const RING: usize = 3;
 /// The panel image's descriptor among each slot's views.
 pub(super) const VIEW: usize = 5;
+
+/// Conversions before the pass is made ahead, so it does not compete with the
+/// stream's first pictures.
+const MAKE_AFTER: u32 = 60;
+
+/// A menu pipeline and the entry it was made for.
+type Made = (&'static [u8], ID3D12RootSignature, ID3D12PipelineState);
+/// Where a pipeline comes from that is still being made, by its entry.
+type Making = (&'static [u8], Receiver<Result<Made>>);
+
+fn make(device: &ID3D12Device, entry: &'static [u8], first: u32, uavs: u32) -> Result<Made> {
+    let started = std::time::Instant::now();
+    let root = menu_root(device, first, uavs)?;
+    let pipeline = pipeline(device, &root, entry)?;
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_secs_f64() * 1e3,
+        thread = std::thread::current().name().unwrap_or_default(),
+        "couch menu: compute pass made"
+    );
+    Ok((entry, root, pipeline))
+}
 
 struct Image {
     texture: ID3D12Resource,
@@ -24,8 +48,11 @@ struct Image {
 #[derive(Default)]
 pub(super) struct Menu {
     overlay: Option<Overlay>,
-    /// Made on the first open, for the entry it was made for.
-    pipeline: Option<(&'static [u8], ID3D12RootSignature, ID3D12PipelineState)>,
+    /// The pass, once [`Menu::make_ahead`] or the first open made it.
+    pipeline: Option<Made>,
+    making: Option<Making>,
+    /// Conversions with the menu closed, up to [`MAKE_AFTER`].
+    closed: u32,
     ring: Vec<Image>,
     /// The ring texture holding the panel image, and its revision.
     current: Option<(usize, u64)>,
@@ -38,6 +65,54 @@ pub(super) struct Menu {
     passes: u64,
 }
 impl Menu {
+    /// While the menu is closed: has `entry`'s pass made on another thread,
+    /// once per entry and after the stream's first pictures.
+    fn make_ahead(&mut self, device: &ID3D12Device, entry: &'static [u8], first: u32, uavs: u32) {
+        if self.closed < MAKE_AFTER {
+            self.closed += 1;
+            return;
+        }
+        let made = self.pipeline.as_ref().map(|(entry, ..)| *entry);
+        let making = self.making.as_ref().map(|(entry, _)| *entry);
+        if made == Some(entry) || making == Some(entry) {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let device = device.clone();
+        // Without a thread the sender is dropped, and the first open makes it.
+        let _ = std::thread::Builder::new()
+            .name("couch-menu-pass".into())
+            .spawn(move || {
+                let _ = sender.send(make(&device, entry, first, uavs));
+            });
+        self.making = Some((entry, receiver));
+    }
+    /// `entry`'s pass for an open menu: the one made ahead, waiting for it if
+    /// it is not done, else made here.
+    fn made(
+        &mut self,
+        device: &ID3D12Device,
+        entry: &'static [u8],
+        first: u32,
+        uavs: u32,
+    ) -> Result<()> {
+        if self
+            .pipeline
+            .as_ref()
+            .is_some_and(|(made, ..)| *made == entry)
+        {
+            return Ok(());
+        }
+        let ahead = self
+            .making
+            .take_if(|(making, _)| *making == entry)
+            .and_then(|(_, receiver)| receiver.recv().ok()?.ok());
+        self.pipeline = Some(match ahead {
+            Some(made) => made,
+            None => make(device, entry, first, uavs)?,
+        });
+        Ok(())
+    }
     pub(super) fn retain(&self, work: &mut RetainedWork) {
         if let Some((_, root, pipeline)) = &self.pipeline {
             work.keep(root);
@@ -164,6 +239,16 @@ impl Converter {
             self.menu.overlay = overlay.cloned();
         }
     }
+    /// Whether the closed menu's pass was asked for and is there, waiting for
+    /// one still being made.
+    #[cfg(test)]
+    pub(crate) fn menu_made_ahead(&mut self) -> bool {
+        let Some((_, receiver)) = self.menu.making.take() else {
+            return false;
+        };
+        self.menu.pipeline = receiver.recv().ok().and_then(Result::ok);
+        self.menu.pipeline.is_some()
+    }
     /// Panel images uploaded and menu passes recorded so far.
     #[cfg(test)]
     pub(crate) fn menu_counts(&self) -> (u64, u64) {
@@ -182,25 +267,13 @@ impl Converter {
         block: [u32; 2],
     ) -> Result<Option<Pass>> {
         let Some(overlay) = self.menu.overlay.clone() else {
+            self.menu
+                .make_ahead(&self.compute.device, entry, first, uavs);
             return Ok(None);
         };
         overlay.validate([self.values[2], self.values[3]])?;
         let device = self.compute.device.clone();
-        if self
-            .menu
-            .pipeline
-            .as_ref()
-            .is_none_or(|(made, ..)| *made != entry)
-        {
-            let started = std::time::Instant::now();
-            let root = menu_root(&device, first, uavs)?;
-            let pipeline = pipeline(&device, &root, entry)?;
-            tracing::info!(
-                elapsed_ms = started.elapsed().as_secs_f64() * 1e3,
-                "couch menu: compute pass made"
-            );
-            self.menu.pipeline = Some((entry, root, pipeline));
-        }
+        self.menu.made(&device, entry, first, uavs)?;
         let constants = overlay.constants(block);
         // SAFETY: The slot is idle, and its 48 menu bytes fit the second 256-byte region,
         // `(SLOTS + slot) * 256`, of the mapped SLOTS * 512 bytes.

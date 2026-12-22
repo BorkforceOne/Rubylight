@@ -26,7 +26,7 @@ Naming: code, config and the native API say `couch_menu`. Text on screen says "H
 | Permissions | Exactly the native API rules: Disconnect needs View or Launch; End needs Launch; Close game needs Launch plus `host_control`; every Radeon write, restore and preset change needs `host_control`. A locked row is shown with its reason, never hidden. |
 | Preset change | Saved as the device's `config_overrides.stream_preset` through the console's own validation. It applies **from the next stream**, and the row says so. A live encoder rebuild is deferred until it has been measured. |
 | Nightjar | An "Open host menu" item, gated by the native feature, never by host brand. No new native toggles: Nightjar already has native Radeon and session panels. Each sibling feature brings its own native setting in its own design. |
-| Closed cost | No new GPU work, upload, PSO, descriptor or thread. Each frame does one atomic load. Each input event does one bitmask compare. |
+| Closed cost | No new GPU work, upload or descriptor. The menu's PSO is made once, on a short-lived thread a second into the stream (D3D12). Each frame does one atomic load. Each input event does one bitmask compare. |
 | Open cost | Shown per frame in a new `overlay` column of the timing record, and per 5 s in `menu_frames`/`menu_uploads` on the `stream timings` line. |
 
 ## 2. Goals and non-goals
@@ -238,7 +238,7 @@ Range, 10-bit and PyroWave codes all come from the existing `lumaCode`, `chromaC
 3. b0 is the slot's colour region, as in the main pass. b2 (`cbuffer Menu`, `Overlay::constants`: `menuOrigin`, `menuSize`, `menuOriginBlocks`, `menuBlocks`, `menuScale`) points at a second 256-byte region per slot, so the constant buffer grows from `SLOTS×256` to `SLOTS×512`. A separate cbuffer, rather than more `Config` fields, keeps the closed entries' bytecode byte-identical.
 4. `Dispatch(ceil(menuBlocks / 8))`.
 
-The menu PSOs and root are created on the first open, and that first-open cost is logged.
+The menu PSO and root are made on a thread of their own after the converter's first 60 pictures, so the first open does not hold up the video loop (making them took 31 ms in a 60 Hz stream, a gap of 57 ms between two pictures). A menu opened earlier makes them itself. The time is logged either way.
 
 **Upload.**
 - A ring of 3 DEFAULT textures and one UPLOAD buffer per converter.
@@ -458,7 +458,7 @@ The quick loop for each brief is `C:\src\rl-quick.ps1 -Repo <worktree> -Crates <
 2. Implement 6.2 and 6.3 exactly:
    - the shared bodies with `bool menu`;
    - the new entries;
-   - the menu root, PSOs (created lazily) and upload ring;
+   - the menu root, PSOs (made ahead while closed) and upload ring;
    - the second dispatch only when an overlay is set;
    - the D3D11 menu PS draws.
 3. `Encoder::set_overlay` stores the overlay. AMF and PyroWave pass it to their converters. `encode()` errors when an overlay is set.
