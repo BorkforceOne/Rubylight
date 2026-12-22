@@ -557,11 +557,12 @@ pub(super) fn apply_overrides(
     config.fold_layer(&mut layer);
     let overrides: serde_json::Map<String, serde_json::Value> = layer
         .iter()
-        .filter(|(_, v)| v.as_str() != Some(""))
-        // No preset of its own, like "": the layer below keeps its preset,
-        // where a null would remove it and fall back to Balanced.
+        // Nothing of its own, empty or null: the layer below keeps its value, where a null
+        // would remove it and fall back to the default. A null HDR request says Follow the
+        // device.
         .filter(|(k, v)| {
-            !(k.as_str() == butterpollo_media_policy::stream_preset::SETTING && v.is_null())
+            v.as_str() != Some("")
+                && !(v.is_null() && k.as_str() != butterpollo_config::config::HDR_REQUEST)
         })
         .filter(|(k, _)| !butterpollo_config::config::removed(k))
         .map(|(k, v)| (butterpollo_config::config::current_name(k).to_owned(), v))
@@ -580,7 +581,6 @@ pub(super) fn apply_overrides(
     // One at a time: an override the host cannot use (an imported frame
     // limit of -1) is skipped, as in the C++ host, instead of failing every
     // stream of the device or app, or the running stream when it is edited.
-    let inherited = config.clone();
     let mut overrides = overrides;
     overrides.retain(|key, value| {
         let single = serde_json::Map::from_iter([(key.clone(), value.clone())]);
@@ -598,18 +598,13 @@ pub(super) fn apply_overrides(
             }
         }
     });
-    // A device or app that sets an enhancement chose it (`nvidia_enhance::marker`);
-    // a null restores the inherited value.
-    for (key, value) in &overrides {
+    // A device or app that sets an enhancement chose it (`nvidia_enhance::marker`).
+    for key in overrides.keys() {
         if butterpollo_media_policy::nvidia_enhance::is_key(key) {
-            if value.is_null() {
-                butterpollo_media_policy::nvidia_enhance::choose(config, &inherited, key, None);
-            } else {
-                config.values.insert(
-                    butterpollo_media_policy::nvidia_enhance::marker(key),
-                    "true".into(),
-                );
-            }
+            config.values.insert(
+                butterpollo_media_policy::nvidia_enhance::marker(key),
+                "true".into(),
+            );
         }
     }
     Ok(())

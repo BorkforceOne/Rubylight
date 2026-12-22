@@ -386,6 +386,16 @@ fn stream_presets_fill_the_host_and_a_device_or_app_can_pick_its_own() {
         assert_eq!(config.get("stream_preset", ""), "lowest_latency");
         assert_eq!(config.get("amd_max_frame_size", ""), "1");
     }
+    // Nor is a null any other setting's value: the host's stays, not the default.
+    set("max_bitrate=20000\nstream_audio=false");
+    let mut nulls = client.clone();
+    nulls.extra.insert(
+        "config_overrides".into(),
+        json!({"max_bitrate": null, "stream_audio": null, "dd_hdr_option": null}),
+    );
+    let config = effective(&nulls);
+    assert_eq!(config.integer("max_bitrate", 0), 20_000);
+    assert!(!config.boolean("stream_audio", true));
     // An app's preset beats the device's for what is unset, and the
     // device's explicit value still wins over it.
     set("");
