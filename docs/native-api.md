@@ -930,6 +930,7 @@ Instant replay and recording on the host, without re-encoding: while `dvr_enable
 | POST | `/dvr/clip` | Launch, the stream's owner | `{}` or `{"duration_secs": 60}`; 200 `ClipSaved` once the file is written, or 409 `dvr_refused` |
 | POST | `/dvr/record` | Launch, the stream's owner | `{"action": "start"}` or `{"action": "stop"}`; 200 `RecordResult` (with `clip` after a stop), or 409 `dvr_refused` |
 | GET | `/dvr/clips?limit=50&cursor=` | View or Launch; 403 `forbidden` for a device paired from an invite | `ClipList`, newest first |
+| GET | `/dvr/clips/{id}/content` | View or Launch; 403 `forbidden` for a device paired from an invite | The clip's MP4, with `Range` support (feature `stream.dvr.download`); 404 `not_found` for an unknown id |
 | DELETE | `/dvr/clips/{id}` | Host control | 204; 404 `not_found` for an unknown id |
 
 ```json

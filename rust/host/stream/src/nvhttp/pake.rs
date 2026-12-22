@@ -170,7 +170,7 @@ pub(super) async fn pake_start(
     };
     let peer = connection.peer.ip().to_canonical();
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
-        return json_error(StatusCode::FORBIDDEN, "pairing is disabled");
+        return json_error(StatusCode::FORBIDDEN, pairing::PAIRING_OFF);
     }
     let (locked, abandoned) = h.pake_sessions.lock().unwrap().locked_out(peer);
     strike_abandoned_approvals(&h, abandoned);
@@ -270,7 +270,7 @@ pub(super) async fn pake_start(
         let Ok(Ok((pin, approved_name, permission, approver))) = response else {
             return json_error(
                 StatusCode::REQUEST_TIMEOUT,
-                "PIN entry timed out or cancelled",
+                "Nobody entered the PIN on the PC in time, or the pairing was cancelled there. Pair again.",
             );
         };
         (pin, approved_name, permission, None, approver, None)

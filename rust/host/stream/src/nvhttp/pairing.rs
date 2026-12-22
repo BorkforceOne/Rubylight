@@ -3,7 +3,7 @@
 use super::*;
 
 /// The console's Devices page offers this button where pairing is off.
-const PAIRING_OFF: &str = "Pairing is turned off on this PC. In the Rubylight console, open Devices and choose Allow pairing.";
+pub(super) const PAIRING_OFF: &str = "Pairing is turned off on this PC. In the Rubylight console, open Devices and choose Allow pairing.";
 const ANOTHER_DEVICE_PAIRING_MSG: &str =
     "another device is pairing with this PC; finish or cancel that first";
 
