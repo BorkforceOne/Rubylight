@@ -30,7 +30,9 @@ An evening counts once, however many streams it had, because they share the game
 | Device gets hot: the highest frame rate that stayed cool, else the next lower | On 4 of the last 5 evenings of 15 minutes and more |
 | Room for more bitrate | 3 clean evenings, large pictures arrived much faster than needed. Two thirds of the worst evening's speed, at most double, at most 1.4 times the app's own choice, never on mobile data |
 
-Compared are only streams of the same PC, network, screen and decoder with all other settings equal (bitrates within a quarter). The gain is the middle of all differences between an evening here and one there (Hodges-Lehmann), its cautious end the bound of the Mann-Whitney test that errs once in a hundred. What was not measured supports nothing. The lower frame rate and H.264 are never suggested for their delay alone, and nothing that loses more pictures.
+Compared are only streams of the same PC, network, screen and system version with all other settings equal (bitrates within a quarter), and within one value of the same decoder. What a player changed for one evening only, such as the bitrate in the Control Center, does not count. The gain is the middle of all differences between an evening here and one there (Hodges-Lehmann), its cautious end the bound of the Mann-Whitney test that errs once in a hundred. What was not measured supports nothing. The lower frame rate and H.264 are never suggested for their delay alone, and nothing that loses more pictures.
+
+A tip never moves the page: one that is found while Home is open waits until Home opens again.
 
 The most urgent tip wins: router, loss, decoder, heat, steadier, sooner, room. One on show stays until it is answered or clearly gone (60 % of the bar), so it does not come and go.
 
