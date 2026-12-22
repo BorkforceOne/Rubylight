@@ -222,7 +222,7 @@
   </div>
 
   {#if error}
-    <p class="notice danger" role="alert">Could not read the log: {error}. {paused ? 'Resume updates to try again.' : 'Trying again every second.'}</p>
+    <p class="notice danger" role="alert">Could not read the log: {error.replace(/\.+$/, '')}. {paused ? 'Resume updates to try again.' : 'Trying again every second.'}</p>
   {/if}
 
   <LogView lines={visible} {pattern} {matched} {current} {placeholder} {empty} bind:follow />

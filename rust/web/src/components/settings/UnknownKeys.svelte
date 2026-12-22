@@ -74,7 +74,7 @@
       {#each keys as key, index (key)}
         {@const removed = edits[key] === null}
         {@const marked = has(changes, key)}
-        <li class:marked>
+        <li>
           <Field label="Configuration key" id="{uid}-{key}-key">
             <input id="{uid}-{key}-key" class="input mono" value={key} readonly />
           </Field>
@@ -169,22 +169,13 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    overflow: clip;
+    gap: var(--space-3);
   }
   li {
     display: grid;
     grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
     align-items: center;
     gap: var(--space-1) var(--space-3);
-    padding: var(--space-2) var(--space-3);
-  }
-  li + li {
-    border-top: 1px solid var(--line);
-  }
-  li.marked {
-    background: var(--sunken);
   }
   .value {
     display: flex;

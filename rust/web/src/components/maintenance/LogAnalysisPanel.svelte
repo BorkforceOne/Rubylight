@@ -37,7 +37,7 @@
       <LogFindings {analysis} />
     {/if}
     <div class="row">
-      <Button {busy} icon="refresh" onclick={load}>Analyze again</Button>
+      {#if analysis || !loadError}<Button {busy} icon="refresh" onclick={load}>Analyze again</Button>{/if}
       <Button href="/logs" variant="ghost" icon="logs">Open logs</Button>
     </div>
   </div>

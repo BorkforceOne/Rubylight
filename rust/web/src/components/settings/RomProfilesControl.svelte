@@ -257,7 +257,7 @@
   }
   .cell {
     display: grid;
-    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-columns: 100px minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2);
   }
