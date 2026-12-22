@@ -567,6 +567,37 @@ fn a_launcher_cover_is_reconverted_when_its_source_changes() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// A sync leaves covers to its next pass while somebody streams; for an import none may come.
+#[test]
+fn a_game_imported_during_a_stream_still_gets_its_cover_looked_for() {
+    let f = Fixture::new();
+    let _stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    let mut game = library::ubisoft("13504", Path::new("F:/Games/Mirage"), "Mirage").unwrap();
+    game.cover_url = Some("https://asked.invalid/tall.jpg".into());
+    let tried = f
+        .host
+        .directory
+        .join("covers")
+        .join(format!("launcher_{}.download.failed", game.uuid()));
+    // Outside the host's runtime no download can work: the mark of a failed try is what is left.
+    let mut synced = game.clone();
+    launcher_cover(
+        &f.host,
+        &mut synced,
+        &crate::steam::CoverBudget::pass(&f.host, 8),
+    );
+    assert!(!tried.exists(), "the sync's pass waits for the stream");
+    let selection = Selection {
+        source: game.source,
+        id: game.id.clone(),
+    };
+    import_games(&f.host, vec![game], &[selection]).unwrap();
+    assert!(tried.exists());
+}
+
 #[test]
 fn a_downloaded_launcher_cover_is_deleted_once_converted() {
     let f = Fixture::new();

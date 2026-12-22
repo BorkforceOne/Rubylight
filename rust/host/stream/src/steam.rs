@@ -261,9 +261,10 @@ impl CoverBudget {
             ..Self::new(downloads, COVER_PASS_BUDGET)
         }
     }
-    /// One on-demand cover (the games endpoint): its two store-portrait tries.
-    fn single(h: &Shared) -> Self {
-        Self::pass(h, 2)
+    /// The covers of games somebody asks for right now, by an import or by looking at one: a
+    /// stream does not stop them, as no later pass may come for them.
+    pub(crate) fn asked(downloads: usize) -> Self {
+        Self::new(downloads, COVER_PASS_BUDGET)
     }
     /// Whether the pass is over, by its time or because a stream runs, which leaves the cover
     /// asked for to the next one.
@@ -903,7 +904,7 @@ pub fn games(h: &Shared, appid: Option<u32>) -> Result<Value> {
         .iter()
         .filter(|g| appid.is_none_or(|id| id == g.appid))
         .map(|game| {
-            let cover = appid.and_then(|_| cover(h, game, &CoverBudget::single(h)));
+            let cover = appid.and_then(|_| cover(h, game, &CoverBudget::asked(2)));
             let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
             let importable = (!game.shortcut || settings.include_shortcuts)
                 && steam::importable(game, settings.include_tools);

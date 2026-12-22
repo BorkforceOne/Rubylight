@@ -1355,7 +1355,7 @@ pub(crate) fn import_games(
         .iter()
         .map(|entry| (entry.source, entry.id.clone()))
         .collect();
-    let budget = crate::steam::CoverBudget::pass(h, crate::steam::COVER_DOWNLOADS_PER_PASS);
+    let budget = crate::steam::CoverBudget::asked(crate::steam::COVER_DOWNLOADS_PER_PASS);
     for game in &mut games {
         if index.matches(&existing, game) {
             continue;
