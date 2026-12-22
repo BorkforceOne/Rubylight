@@ -188,10 +188,54 @@ class Filters(unittest.TestCase):
         wait_step = next(s for s in jobs['windows']['steps'] if s.get('name') == 'Wait for tests and clippy')
         self.assertIn('.name == "test" or .name == "lint"', wait_step['run'])
 
-        # rc, certum, and publish all require web-lint to pass.
+        # rc, certum, and publish all require checks, which requires all three to pass.
+        self.assertLessEqual({'test', 'lint', 'web-lint'}, set(jobs['checks']['needs']))
         for downstream in ('rc', 'certum', 'publish'):
-            self.assertIn('web-lint', jobs[downstream]['needs'], downstream)
-            self.assertIn("needs.web-lint.result == 'success'", jobs[downstream]['if'], downstream)
+            self.assertIn('checks', jobs[downstream]['needs'], downstream)
+            self.assertIn("needs.checks.result == 'success' && needs.windows.result == 'success'", jobs[downstream]['if'], downstream)
+
+    def test_the_host_run_takes_over_only_tests_that_passed_on_this_commit(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        self.assertIn('schedule', jobs[True])
+        self.assertIn("github.event_name == 'schedule' && 'weekly'", jobs['concurrency']['group'])
+        jobs = jobs['jobs']
+        # Only a push to main asks; a tag, a release by hand and the weekly run always test.
+        self.assertEqual(jobs['gate']['if'], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        look = next(s for s in jobs['gate']['steps'] if s.get('id') == 'green')
+        self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint'])
+        self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
+                         {'test', 'lint', 'web-lint'})
+        # main's own package is always built here: a branch's is for validation only.
+        self.assertNotIn('gate', jobs['windows']['needs'])
+        checks = jobs['checks']
+        self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}')
+        for job in ('test', 'lint', 'web-lint'):
+            self.assertNotIn('continue-on-error', jobs[job])
+
+    @unittest.skipUnless(shutil.which('bash'), 'runs the step with bash')
+    def test_a_host_run_with_skipped_tests_ends_red(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        step = jobs['checks']['steps'][0]
+        self.assertEqual(step['env']['RESULTS'],
+                         '${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }}')
+
+        def passes(results, green='', earlier='', event='push', ref='refs/heads/main'):
+            env = dict(os.environ, RESULTS=results, GREEN=green, EARLIER=earlier, GITHUB_EVENT_NAME=event,
+                       GITHUB_REF=ref, GITHUB_SHA='abc')
+            return subprocess.run(['bash', '-e', '-c', step['run']], env=env, capture_output=True, timeout=30).returncode == 0
+
+        run = 'https://example.org/1'
+        self.assertTrue(passes('success success success'))
+        self.assertTrue(passes('success success success', event='pull_request', ref='refs/pull/1/merge'))
+        self.assertTrue(passes('skipped skipped skipped', 'true', run))
+        self.assertFalse(passes('skipped skipped skipped'))
+        self.assertFalse(passes('skipped skipped skipped', 'false', run))
+        self.assertFalse(passes('skipped skipped skipped', 'true'))
+        self.assertFalse(passes('skipped skipped skipped', 'true', run, ref='refs/tags/v8.0.3'))
+        self.assertFalse(passes('skipped skipped skipped', 'true', run, event='workflow_dispatch'))
+        self.assertFalse(passes('success skipped success', 'true', run))
+        for bad in ('failure', 'cancelled', 'skipped', ''):
+            self.assertFalse(passes(f'success success {bad}', 'true', run), bad)
 
     def test_rust_windows_skips_package_job_on_code_only_pr_and_wip(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
@@ -207,7 +251,7 @@ class Filters(unittest.TestCase):
 
         # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
         for fast_job in ('test', 'lint', 'web-lint'):
-            self.assertEqual(jobs[fast_job]['needs'], 'tag', fast_job)
+            self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 
         # windows runs on main, tags, workflow_dispatch, failed changes, or when package == 'true'.
         windows = jobs['windows']
@@ -1711,24 +1755,41 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
     def test_already_green_trusts_only_this_repositorys_own_runs(self):
         action = yaml.safe_load((ci.ROOT / '.github/actions/already-green/action.yml').read_text(encoding='utf-8'))
         script = action['runs']['steps'][0]['run']
-        ours = dict(id=1, event='push', head_repository=dict(full_name='o/r'), html_url='https://example.org/1')
+        ours = dict(id=1, event='push', head_repository=dict(full_name='o/r'), html_url='https://example.org/1',
+                    head_sha='abc', conclusion='success')
 
-        def green(*runs, event='push', answers=True):
+        def green(*runs, event='push', answers=True, jobs='', passed=None):
             with tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 (root / 'runs.json').write_text(json.dumps(dict(workflow_runs=list(runs))))
                 gh = root / 'gh'
-                gh.write_text(f'#!/usr/bin/env bash\n[[ $2 == */nightjar-ios.yml/runs?head_sha=abc* ]] || exit 1\n'
+                for run, names in (passed or {}).items():
+                    (root / f'{run}.json').write_text(json.dumps(dict(jobs=[dict(name=n, conclusion=c) for n, c in names.items()])))
+                gh.write_text('#!/usr/bin/env bash\n'
+                              f'if [[ $2 =~ /runs/([0-9]+)/jobs ]]; then jq -r "$4" "{root}/${{BASH_REMATCH[1]}}.json"; exit; fi\n'
+                              '[[ $2 == */nightjar-ios.yml/runs?head_sha=abc* ]] || exit 1\n'
                               + (f'jq -r "$4" {root}/runs.json\n' if answers else 'exit 1\n'))
                 gh.chmod(0o755)
                 env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', GITHUB_OUTPUT=str(root / 'out'), GITHUB_SHA='abc',
-                           GITHUB_RUN_ID='9', GITHUB_REPOSITORY='o/r', GITHUB_EVENT_NAME=event,
+                           GITHUB_RUN_ID='9', GITHUB_REPOSITORY='o/r', GITHUB_EVENT_NAME=event, JOBS=jobs,
                            WORKFLOW_REF='o/r/.github/workflows/nightjar-ios.yml@refs/heads/main')
                 subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script], env=env, check=True, capture_output=True, timeout=30)
                 return (root / 'out').read_text().strip()
 
-        self.assertEqual(green(ours), 'green=true')
-        self.assertEqual(green(dict(ours, event='workflow_dispatch')), 'green=true')
+        yes = 'run=https://example.org/1\ngreen=true'
+        self.assertEqual(green(ours), yes)
+        self.assertEqual(green(dict(ours, event='workflow_dispatch')), yes)
+        self.assertEqual(green(dict(ours, head_sha='abd')), 'green=false')
+        self.assertEqual(green(dict(ours, conclusion='failure')), 'green=false')
+        # Each named job must have passed in one and the same run: a green run can have skipped it.
+        full, partial = dict(test='success', lint='success', rc='skipped'), dict(test='success', lint='skipped')
+        self.assertEqual(green(ours, jobs='test lint', passed={1: full}), yes)
+        self.assertEqual(green(ours, jobs='test lint', passed={1: partial}), 'green=false')
+        self.assertEqual(green(ours, jobs='test lint', passed={1: {'test': 'success', 'web-lint': 'success'}}), 'green=false')
+        self.assertEqual(green(ours, jobs='test lint'), 'green=false')
+        other = dict(ours, id=2, html_url='https://example.org/2')
+        self.assertEqual(green(other, ours, jobs='test lint', passed={2: partial, 1: full}), yes)
+        self.assertEqual(green(other, ours, jobs='test lint', passed={2: partial, 1: {'lint': 'success'}}), 'green=false')
         self.assertEqual(green(), 'green=false')
         self.assertEqual(green(dict(ours, id=9)), 'green=false')
         self.assertEqual(green(dict(ours, event='pull_request')), 'green=false')
