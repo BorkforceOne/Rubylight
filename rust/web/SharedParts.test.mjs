@@ -163,6 +163,17 @@ test('the save bar is announced outside its buttons, and buttons repeated in a l
   assert.deepEqual(names, ['Sign out Chrome on Windows', 'Sign out Safari on iPhone']);
 });
 
+test('names keep whole words and their own capitals in every language', () => {
+  const app = source('App.svelte').match(/\n  \.dock \{\n    position: fixed;[^}]*\}\n  \.dock > :is\(a, button\) \{[^}]*\}/)[0];
+  assert.match(app, /repeat\(5, auto\)/, 'a tab is as wide as its name');
+  assert.match(app, /white-space: nowrap;/);
+  // German writes nouns with a capital, and other languages turn "Download" and its object around.
+  assert.doesNotMatch(source('components/tokens/TokenList.svelte'), /toLowerCase/);
+  assert.match(source('pages/Logs.svelte'), /<span class="long">Download support bundle<\/span><span class="short">Support bundle<\/span>/);
+  assert.match(source('work/WorkSegments.svelte'), /grid-auto-columns: minmax\(min-content, 1fr\);[\s\S]*overflow-wrap: normal;/);
+  assert.match(source('work/WorkToolbar.svelte'), /\.narrow \.state \{[^}]*white-space: normal;/);
+});
+
 test('a named hue colours a cover in place of the title’s own', () => {
   const draw = (hue) => covers.generateCoverSvg({ name: 'Portal 2', style: 'geometric', hue });
   assert.notEqual(draw('ruby'), draw('ocean'));
