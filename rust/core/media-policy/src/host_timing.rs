@@ -8,11 +8,11 @@
 //! picture; the control loop sends the pending ones as reports.
 use crate::performance::Stamps;
 pub use rubylight_protocol::control::{
-    HOST_TIMING_EXTENDED_MAX_RECORDS, HostTiming, HostTimingExtra, HostTimingRequest,
+    HOST_TIMING_EXTENDED_MAX_RECORDS, HostTiming, HostTimingExtra, HostTimingRequest, SlowerGames,
 };
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Instant;
 
 pub use rubylight_protocol::control::HOST_TIMING_MESSAGE_TYPE;
@@ -28,6 +28,8 @@ pub struct HostTimings {
     /// record kept, and cleared under it by `take_report` when the last
     /// waiting report is taken, so a record cannot land behind the clear.
     queued: AtomicBool,
+    /// What the client said it needs of a game slower than the stream.
+    slower_games: AtomicU8,
     inner: Mutex<Reports>,
 }
 
@@ -46,6 +48,8 @@ impl HostTimings {
     /// malformed request, which changes nothing.
     pub fn on_request(&self, payload: &[u8]) -> Option<bool> {
         let request = HostTimingRequest::decode(payload)?;
+        self.slower_games
+            .store(request.slower_games as u8, Ordering::Release);
         let mut inner = self.inner.lock().unwrap();
         inner.enabled = request.enabled;
         self.enabled.store(inner.enabled, Ordering::Release);
@@ -58,6 +62,11 @@ impl HostTimings {
 
     pub fn enabled(&self) -> bool {
         self.enabled.load(Ordering::Acquire)
+    }
+
+    /// What the client needs of a game slower than the stream, by its latest request.
+    pub fn slower_games(&self) -> SlowerGames {
+        SlowerGames::from_wire(self.slower_games.load(Ordering::Acquire))
     }
 
     /// Notes a new picture whose last packet was just handed to the socket as video frame
@@ -186,7 +195,13 @@ mod tests {
         assert!(!timings.queued());
         assert_eq!(timings.take_report(), None);
         assert!(!timings.queued(), "a quiet pass reads the gate clear");
-        timings.on_request(&HostTimingRequest { enabled: true }.encode());
+        timings.on_request(
+            &HostTimingRequest {
+                enabled: true,
+                ..Default::default()
+            }
+            .encode(),
+        );
         // The record lands after the look above.
         timings.record(41, &stamps(at), epoch(at));
         assert!(timings.queued(), "the next pass sees the record");
@@ -203,7 +218,13 @@ mod tests {
         timings.record(42, &stamps(at), epoch(at));
         assert!(timings.queued());
         assert_eq!(
-            timings.on_request(&HostTimingRequest { enabled: false }.encode()),
+            timings.on_request(
+                &HostTimingRequest {
+                    enabled: false,
+                    ..Default::default()
+                }
+                .encode()
+            ),
             Some(false)
         );
         assert_eq!(
@@ -275,7 +296,13 @@ mod tests {
         assert_eq!(timings.on_request(&[1, 1]), None, "short request");
         assert!(!timings.enabled());
         assert_eq!(
-            timings.on_request(&HostTimingRequest { enabled: true }.encode()),
+            timings.on_request(
+                &HostTimingRequest {
+                    enabled: true,
+                    ..Default::default()
+                }
+                .encode()
+            ),
             Some(true)
         );
         for frame in 0..40 {
@@ -298,7 +325,13 @@ mod tests {
         assert_eq!(timings.take_report(), None);
         timings.record(50, &stamps(at), epoch(at));
         assert_eq!(
-            timings.on_request(&HostTimingRequest { enabled: false }.encode()),
+            timings.on_request(
+                &HostTimingRequest {
+                    enabled: false,
+                    ..Default::default()
+                }
+                .encode()
+            ),
             Some(false)
         );
         assert_eq!(
@@ -311,7 +344,13 @@ mod tests {
     #[test]
     fn a_full_extended_report_decodes_in_the_old_decoder() {
         let timings = HostTimings::default();
-        timings.on_request(&HostTimingRequest { enabled: true }.encode());
+        timings.on_request(
+            &HostTimingRequest {
+                enabled: true,
+                ..Default::default()
+            }
+            .encode(),
+        );
         let at = Instant::now();
         for frame in 0..HOST_TIMING_EXTENDED_MAX_RECORDS as u32 {
             timings.record(frame, &stamps(at), epoch(at));
@@ -335,7 +374,13 @@ mod tests {
         // Nightjar's patched common-c hands 0x5536 to Java only if `length <= 644`.
         const NATIVE_LIMIT: usize = 644;
         let timings = HostTimings::default();
-        timings.on_request(&HostTimingRequest { enabled: true }.encode());
+        timings.on_request(
+            &HostTimingRequest {
+                enabled: true,
+                ..Default::default()
+            }
+            .encode(),
+        );
         let at = Instant::now();
         for frame in 0..40 {
             timings.record(frame, &stamps(at), epoch(at));
@@ -361,7 +406,13 @@ mod tests {
     #[test]
     fn a_stalled_control_loop_keeps_the_newest_records() {
         let timings = HostTimings::default();
-        timings.on_request(&HostTimingRequest { enabled: true }.encode());
+        timings.on_request(
+            &HostTimingRequest {
+                enabled: true,
+                ..Default::default()
+            }
+            .encode(),
+        );
         let at = Instant::now();
         for frame in 0..(HostTimings::LIMIT as u32 + 10) {
             timings.record(frame, &stamps(at), epoch(at));

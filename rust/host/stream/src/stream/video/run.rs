@@ -633,6 +633,14 @@ impl SessionThread<'_> {
                     raw_image.origin,
                     submitted_origin,
                 );
+            still.repeat_steady_games(
+                Instant::now(),
+                butterpollo_media_policy::stream_policy::StillRefresh::repeats(
+                    s.host_timings.slower_games(),
+                    &stream,
+                    webrtc_sender.is_some(),
+                ),
+            );
             let (admission_recovering, encoding, sending, encoding_limit) = match check_admission(
                 &ctx,
                 encoder,
@@ -945,10 +953,10 @@ impl SessionThread<'_> {
                         ready: begin,
                     });
             }
-            if picture == Picture::Resend {
-                still.resent(begin);
-            } else {
-                still.changed(begin);
+            match picture {
+                Picture::New => still.new_picture(begin),
+                Picture::Changed => still.changed(begin),
+                Picture::Resend => still.resent(begin),
             }
             if picture == Picture::New {
                 advance_pacing(

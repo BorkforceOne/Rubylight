@@ -4,6 +4,7 @@ mod bitrate_share;
 mod pacer;
 mod send_faults;
 mod source_phase;
+mod steady_game;
 mod still_refresh;
 
 pub use bitrate_share::BitrateShare;
@@ -14,6 +15,7 @@ pub use send_faults::{
 };
 #[cfg(test)]
 use source_phase::SourcePhase;
+use steady_game::SteadyGame;
 pub use still_refresh::StillRefresh;
 
 use crate::rtsp::Negotiated;

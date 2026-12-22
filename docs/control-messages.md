@@ -38,7 +38,7 @@ Each message travels on the control stream like Moonlight's client-to-host contr
 | `0x5533` | Controller speaker | none (host: `controller_audio::SPEAKER`) | Host to client: the virtual DualSense's speaker PCM ([DualSense haptics](dualsense-haptics.md#controller-speaker-headset-and-microphone)). |
 | `0x5534` | Controller microphone | none (host: `controller_audio::MICROPHONE`) | Client to host: the physical controller's microphone PCM. |
 | `0x5535` | Controller audio state | none (host: `controller_audio::CONTROL`) | Both ways: capability, mute and volume state of controller audio. The wire formats of `0x5533`-`0x5535` are in Nightjar's [DualSense guide](https://github.com/RamazanKara/nightjar/blob/main/docs/dualsense-haptics.md#protocol-and-implementation). |
-| `0x5536` | Host timing | `control::HostTimingRequest` | Sends reports of where each new picture's time went on the host, after its last packet left ([below](#0x5536-host-timing)). |
+| `0x5536` | Host timing | `control::HostTimingRequest` | Sends reports of where each new picture's time went on the host, after its last packet left; the request also says what the client needs of a slower game ([below](#0x5536-host-timing)). |
 | `0x5537` | Clock sync | `control::ClockSyncRequest` | Answers at once with a `control::ClockSyncReply` on the video RTP clock ([below](#0x5537-clock-sync)). |
 | `0x5538` | Link notice | `control::LinkNoticeRequest`, `control::LinkNotice` | Tells the client when it lowers the video bitrate for the network, and when it is back ([below](#0x5538-link-notice)). |
 | `0x5508` | Clipboard sync | `clipboard_sync::Frame` | Both ways: puts the client's copies on the PC's clipboard and sends the PC's copies back. Listed on the second `a=x-rl-control` line only for a `/launch` or `/resume` with `rlClipboardSync=1` from a device that may view and read or write the clipboard. The frame is Moonlight V+'s: version `1`, kind (`1` UTF-8 text, `2` PNG, `3` blob reference, which the host refuses), a u32 echo token, a u32 length and the payload, at most 65500 bytes in all. An empty text frame starts the PC's copies without touching its clipboard. The client's copies need "Write to the clipboard", the PC's "Read the clipboard", PNGs `clipboard_image`; a frame that comes back with a token the sender used recently is dropped. |
@@ -47,7 +47,19 @@ Each message travels on the control stream like Moonlight's client-to-host contr
 
 A client asks for per-picture host timing and the host answers with reports; Moonlight's frame header holds only one host latency, written before the first packet, so it cannot hold the send.
 
-The request is 4 bytes: version `1`, a flags byte (bit 0 turns reports on, `0` turns them off) and two reserved bytes. Send it once the stream starts. The host sends no reports to a client that did not ask, and keeps nothing for it.
+The request is 4 bytes: version `1`, a flags byte (bit 0 turns reports on, `0` turns them off), `slower_games` (below) and a reserved byte. Send it once the stream starts, and again when something in it changes. The host sends no reports to a client that did not ask, and keeps nothing for it.
+
+`slower_games` (from 8.1) says what the client needs to show a game evenly that runs steadily at a half, a third or a quarter of the stream's rate. Hosts before 8.1 ignore it, and so does any host a value it doesn't know:
+
+| Value | Meaning | The host |
+| --- | --- | --- |
+| 0 | Nothing said: Moonlight, which never sends this message, and Nightjar before 8.1 | goes by the stream: as `2`, or as `1` for a variable refresh rate stream and a browser |
+| 1 | The display shows each picture as it comes, or the client keeps the game's rhythm itself | sends each picture once |
+| 2 | The display takes one picture per refresh from a queue | sends the latest picture again on each beat of the stream until the next new one's |
+
+Nightjar decides in one table, [`slower_games.rs`](../client/protocol/policy/src/slower_games.rs), by the display path, the frame pacing and whether the display follows the pictures. On a computer it tells the host again when that last answer changes during a stream; on Android the answer from the start of the stream stays.
+
+The host repeats only while the game's new pictures come two, three or four stream periods apart on average, never holds a new picture back for a repeat, and leaves one repeat out every 150 periods, so that a display slightly slower than the stream doesn't fall behind. Not covered: a game five or more periods apart (24 fps in a 120 fps stream), and a display at twice the stream's rate whose driver doesn't report when a picture was shown.
 
 The host answers on the same message type, unreliably. A report is a 4-byte header, version `1`, the record count, `extra` (see below) and a reserved byte, followed by `count` 20-byte records of five 32-bit words:
 
