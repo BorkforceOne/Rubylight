@@ -270,6 +270,42 @@ fn restore_does_not_call_set_default_for_an_absent_target() -> Result<()> {
 }
 
 #[test]
+fn a_device_picked_during_the_stream_and_gone_by_its_end_does_not_strand_the_sound() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let steam = steam_endpoint("{steam}");
+    let speakers = endpoint("{speakers}", "Speakers (Realtek)", "Speakers", "Realtek");
+    let headset = endpoint("{headset}", "Headphones (USB)", "Headphones", "USB Audio");
+    let controller = endpoint(
+        "{controller}",
+        "Speakers (DualSense Wireless Controller)",
+        "Speakers",
+        "DualSense Wireless Controller",
+    );
+    let mut journal = playback_journal(roles_of("{speakers}"), "{steam}", None);
+
+    // Windows made the forwarded controller's speaker the default: nobody chose it.
+    let all = [steam.clone(), speakers.clone(), controller];
+    assert!(!journal.adopt(&roles_of("{controller}"), &all, "{steam}"));
+    assert_eq!(journal.before, roles_of("{speakers}"));
+
+    // The user picks a headset, which is what goes back while it is there.
+    let all = [steam.clone(), speakers.clone(), headset];
+    assert!(journal.adopt(&roles_of("{headset}"), &all, "{steam}"));
+    save(dir.path(), &journal)?;
+    let backend = fake_backend(roles_of("{steam}"), &[]);
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(*backend.playback.lock().unwrap(), roles_of("{headset}"));
+
+    // Unplugged by the end of the stream: the speakers from before it go back.
+    save(dir.path(), &journal)?;
+    let backend = fake_backend(roles_of("{steam}"), &[]);
+    restore_with(dir.path(), &[steam, speakers], false, &backend)?;
+    assert_eq!(*backend.playback.lock().unwrap(), roles_of("{speakers}"));
+    assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}
+
+#[test]
 fn restore_attempts_targets_when_enumeration_came_back_empty() -> Result<()> {
     // An empty endpoint list is a failed enumeration, not proof the saved
     // device is absent: the restore must still be attempted instead of

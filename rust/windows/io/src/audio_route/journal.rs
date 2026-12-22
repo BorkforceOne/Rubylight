@@ -57,6 +57,10 @@ impl FormatChange {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Journal {
     pub(super) before: [Option<String>; 3],
+    /// The device `before` named until the user first picked another one during the stream.
+    /// It goes back when the picked one is gone by the end (a headset that was unplugged).
+    #[serde(default)]
+    pub(super) replaced: [Option<String>; 3],
     pub(super) applied: String,
     pub(super) format: Option<FormatChange>,
     /// Unfinished format/speaker recoveries from previously targeted endpoints that must
@@ -85,6 +89,37 @@ impl Journal {
             || !self.retired_formats.is_empty()
             || self.capture_before.iter().any(Option::is_some)
             || self.reenabled_endpoint.is_some()
+    }
+
+    /// Saves the devices the user picked while the stream played on `sink`, to put back instead
+    /// of the earlier ones. A device Windows made default on its own is not one of them: Steam
+    /// Streaming Microphone when its driver arrives, or a forwarded controller's speaker.
+    /// Returns whether anything changed.
+    pub(super) fn adopt(
+        &mut self,
+        current: &[Option<String>; 3],
+        all: &[Endpoint],
+        sink: &str,
+    ) -> bool {
+        let earlier = self.before.clone();
+        let changed =
+            butterpollo_media_policy::audio_defaults::adopt(&mut self.before, current, |id| {
+                id.eq_ignore_ascii_case(sink)
+                    || host_owned(all, id)
+                    || all.iter().any(|endpoint| {
+                        endpoint.id.eq_ignore_ascii_case(id)
+                            && butterpollo_media_policy::audio_defaults::controller_speaker(
+                                &endpoint.name,
+                                &endpoint.adapter,
+                            )
+                    })
+            });
+        for (index, earlier) in earlier.into_iter().enumerate() {
+            if self.before[index] != earlier && self.replaced[index].is_none() {
+                self.replaced[index] = earlier;
+            }
+        }
+        changed
     }
 }
 
@@ -545,7 +580,22 @@ fn restore_with_logging_lock_report(
                 continue;
             }
         };
-        let targets = butterpollo_media_policy::audio_defaults::restore_targets(saved, steam);
+        let mut targets = butterpollo_media_policy::audio_defaults::restore_targets(saved, steam);
+        if flow == eRender {
+            let present = |id: &str| {
+                all.iter()
+                    .any(|endpoint| endpoint.id.eq_ignore_ascii_case(id))
+            };
+            for (target, replaced) in targets.iter_mut().zip(&journal.replaced) {
+                if let (Some(picked), Some(earlier)) = (target.as_deref(), replaced)
+                    && !present(picked)
+                    && present(earlier)
+                    && !steam(earlier)
+                {
+                    *target = Some(earlier.clone());
+                }
+            }
+        }
         let mut attempted = Vec::new();
         for (index, target) in
             butterpollo_media_policy::audio_defaults::switches(&current, &targets, switchable)

@@ -15,7 +15,7 @@ Controller speaker and headset audio, microphone input and controller preparatio
 
 Automatic selects the composite controller only when the chosen profile is DualSense and the client controller advertises waveform playback. If USB/IP is unavailable or fails to attach, Automatic keeps the VHF controller and shows a warning; native waveform haptics are unavailable in that fallback. The explicit USB/IP choice requires usbip-win2 and reports an error if it cannot attach; it works with any client, and its Sony USB identity is why a game that reads controller names may need it even when the client has no waveform haptics.
 
-The host exposes Sony USB identity 054c:0ce6 with HID and audio interfaces in the same device. Rubylight does not change the Windows default audio device. If Windows selects the newly attached controller, switch game audio back to your normal output: the DualSense endpoint is for games' dedicated haptic output.
+The host exposes Sony USB identity 054c:0ce6 with HID and audio interfaces in the same device. Rubylight does not change the Windows default audio device. While **Keep virtual speakers default** is on, a stream moves the default back to its own speakers if Windows selects the newly attached controller, and your PC's earlier device returns when the stream ends. Otherwise switch game audio back to your normal output: the DualSense endpoint is for games' dedicated haptic output.
 
 ## Haptics strength
 
