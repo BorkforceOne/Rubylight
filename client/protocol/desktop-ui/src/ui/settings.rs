@@ -17,7 +17,9 @@ use nightjar_policy::simple_profile as simple;
 use nightjar_policy::stream_menu::{Hotkey, NO_TILE};
 
 mod essentials;
+mod shortcut_pages;
 use essentials::ESSENTIALS;
+pub(super) use shortcut_pages::{RowAct, more_button};
 
 pub(super) const STREAM_RESET_LINK: &str = "stream-reset-link";
 pub(super) const COLOR_LUT_LINK: &str = "color-lut-link";
@@ -519,6 +521,16 @@ impl Launcher {
     /// confirmation, the search field, its results, then on a narrow window a section's page for the
     /// list. True when the page stays.
     pub(super) fn escape_search(&mut self) -> bool {
+        // A row's "…" menu, whose button takes the focus back.
+        if let Some(menu) = self.settings_view.row_menu.take()
+            && matches!(
+                self.screen,
+                Screen::Profiles | Screen::Shortcuts | Screen::StreamHotkeys | Screen::Controllers
+            )
+        {
+            self.settings_view.row_menu_left = Some(menu);
+            return true;
+        }
         if !matches!(
             self.screen,
             Screen::Settings
@@ -673,6 +685,7 @@ impl Launcher {
         layered: bool,
         commands: &mut Vec<Command>,
     ) {
+        let screen = self.screen;
         // A page of one section, in place of the list, leads back to it instead.
         let page_of = self.settings_view.stacked && self.settings_view.page_open;
         if !page_of || self.settings_view.searching() {
@@ -750,6 +763,10 @@ impl Launcher {
             let rest = ui.available_rect_before_wrap();
             Rect::from_min_max(rest.min, page.max)
         };
+        if self.screen != screen {
+            // The menu of who the settings are for led to Profiles, which takes the focus.
+            return;
+        }
         if profiles {
             self.focused_key = Some("profiles-link".into());
             commands.push(Command::SaveSettings);
@@ -757,6 +774,8 @@ impl Launcher {
             return;
         }
         if !rows_shown {
+            self.settings_view.drawn.clear();
+            self.settings_view.actions.clear();
             // The page just chosen comes next frame; its rows take the focus then.
             if !self.settings_view.page_open
                 && std::mem::take(&mut self.settings_view.focus_rows)
@@ -775,7 +794,6 @@ impl Launcher {
                 .layout(Layout::top_down(Align::Min)),
         );
         let keys = !matches!(self.input_source, crate::input_source::InputSource::None);
-        let screen = self.screen;
         let profile_result = !layered && self.profiles_match_search();
         let mut manage = self.section_title(&mut column, view, profile_result, commands);
         if self.screen != screen {
@@ -831,6 +849,7 @@ impl Launcher {
             {
                 ui.memory_mut(|m| m.request_focus(entry));
             }
+            self.keep_to_values(ui);
             if wide {
                 self.left_to_sections(ui, rows_rect, &entries);
                 self.right_to_rows(ui, &entries);
@@ -998,7 +1017,38 @@ impl Launcher {
         }
     }
 
-    /// Left from a control in the rows goes to the open section's entry in the list never to whatever egui's nearest-widget search finds above, such as
+    /// Up and Down from a row's value go to the next row's value, not to the Reset or Keep beside it, which
+    /// can stand right under a wider value. From one of those they stay with them. egui moves the focus at
+    /// the end of the frame, so its move is corrected on the next one.
+    fn keep_to_values(&mut self, ui: &Ui) {
+        let view = &mut self.settings_view;
+        let from = view.vertical_from.take();
+        let Some(id) = ui.memory(|m| m.focused()) else {
+            return;
+        };
+        if egui::Popup::is_any_open(ui.ctx()) {
+            return;
+        }
+        let beside = view.actions.iter().find(|(action, _)| *action == id);
+        if let (Some(from), Some(&(_, value))) = (from, beside)
+            && from != value
+        {
+            ui.memory_mut(|m| m.request_focus(value));
+            ui.ctx().request_repaint();
+            return;
+        }
+        let vertical = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key { key: Key::ArrowDown | Key::ArrowUp, pressed: true, modifiers, .. } if !modifiers.any())
+            })
+        });
+        if vertical && beside.is_none() {
+            view.vertical_from = Some(id);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Left from a control in the rows goes to the open section's entry in the list, never to whatever egui's nearest-widget search finds above, such as
     /// the header, another chip or another row's Reset. egui moves the focus at the end of the
     /// frame, so a move to anything outside the row it left is corrected on the next one: a
     /// control with another left of it in its row (its Reset) still goes there, and a slider or a
@@ -1175,6 +1225,8 @@ impl Launcher {
             section: "",
             group: "",
             heading: None,
+            only: &[],
+            actions: Vec::new(),
             found: [0; SECTION_COUNT],
             shown: true,
             more: self.settings_view.more,
@@ -1341,9 +1393,20 @@ impl Launcher {
                 screen,
                 style,
             };
-            video_sections::draw_video_sections(ui, view, s, &mut rows, &mut ctx);
-            controls_sections::draw_controls_sections(ui, view, commands, s, &mut rows, &mut ctx);
-            advanced_sections::draw_advanced_sections(ui, commands, s, &mut rows, &mut ctx);
+            let once: [(&str, &[&'static str]); 1] = [("", &[])];
+            let passes = if rows.essentials() {
+                &essentials::PASSES[..]
+            } else {
+                &once[..]
+            };
+            for (_, only) in passes {
+                rows.only = *only;
+                video_sections::draw_video_sections(ui, view, s, &mut rows, &mut ctx);
+                controls_sections::draw_controls_sections(
+                    ui, view, commands, s, &mut rows, &mut ctx,
+                );
+                advanced_sections::draw_advanced_sections(ui, commands, s, &mut rows, &mut ctx);
+            }
             mobile_limit = ctx.mobile_limit;
             reset_all = ctx.reset_all;
             reset_stream = ctx.reset_stream;
@@ -1400,13 +1463,14 @@ impl Launcher {
         }
         let toggled = rows.toggled;
         let found = rows.found;
-        let drawn = rows.drawn;
+        let (drawn, actions) = (rows.drawn, rows.actions);
         let focus_first = rows.focus_first;
         if searching && found != self.settings_view.found {
             ui.ctx().request_repaint();
         }
         self.settings_view.found = found;
         self.settings_view.drawn = drawn;
+        self.settings_view.actions = actions;
         // Still waiting when no row was drawn to take it.
         self.settings_view.focus_rows &= focus_first;
         if let Some(at) = toggled {
