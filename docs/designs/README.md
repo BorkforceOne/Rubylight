@@ -49,3 +49,4 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [34-android-passthrough-format.md](34-android-passthrough-format.md) | Android passthrough format selection and Opus fallback | Implemented, awaiting device verification |
 | [35-touch-preset-transfer.md](35-touch-preset-transfer.md) | Move saved Android touch presets by file or paired PC | Implemented, awaiting device verification |
 | [36-touch-gyro.md](36-touch-gyro.md) | Android gyro aiming for Look touch zones | Implemented, awaiting device verification |
+| [38-magnifier.md](38-magnifier.md) | Magnifier lens over the stream (nightjar #309) | In progress |
