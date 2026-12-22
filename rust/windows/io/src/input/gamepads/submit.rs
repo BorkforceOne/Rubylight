@@ -186,7 +186,7 @@ impl Gamepads {
             return Ok(());
         }
         // Only the PlayStation, Switch (Pro and Joy-Con L/R) and Steam Controller
-        // profiles have a battery.
+        // profiles and the pad that works without focus have a battery.
         if !matches!(
             self.profiles.get(&id).copied(),
             Some(
@@ -195,6 +195,7 @@ impl Gamepads {
                     | VHF_SWITCH_JOYCON_LEFT
                     | VHF_SWITCH_JOYCON_RIGHT
                     | VIGEM_DS4
+                    | XINPUT_X360
             )
         ) {
             return Ok(());

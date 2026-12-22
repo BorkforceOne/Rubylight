@@ -230,7 +230,8 @@ impl Drop for Slot {
 
 /// Whether an error is the driver saying its device is gone: what the VHF
 /// virtual pads answer after Windows leaves D0 (sleep, hibernate), before the
-/// slot is created again (`libvirtualgamepad`'s `protocol.h`). No other
+/// slot is created again (`libvirtualgamepad`'s `protocol.h`), and what
+/// `xinput_pad` reports when a pad's own device is gone. No other
 /// backend has this signal: ViGEmBus pads are emulated devices, and the
 /// USB/IP pads are real USB devices on usbip-win2's vhci bus that Windows
 /// re-enumerates itself (see `recreate`).
