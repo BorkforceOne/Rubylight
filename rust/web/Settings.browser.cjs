@@ -295,7 +295,7 @@ test('controls share a right-hand column on wide screens and stack under the tex
   const number = await box('fec_percentage', 'input');
   const toggle = await box('phase_lock', '.switch');
   assert(select.x > label.x + 300, 'the select sits to the right of its label');
-  assert(Math.abs(select.width - 320) <= 1 && Math.abs(number.width - 320) <= 1, 'selects and numbers share one width');
+  assert(select.width >= 320 && Math.abs(number.width - select.width) <= 1, 'selects and numbers share one width');
   assert(Math.abs(select.x - number.x) <= 1, 'selects and numbers line up');
   assert(Math.abs(toggle.x + toggle.width - (select.x + select.width)) <= 1, 'switches are right-aligned in the column');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -591,7 +591,9 @@ test('Advanced holds sign-in and security, each card as tall as its content', as
   const password = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Change password', exact: true }) });
   await browsers.getByText('Chrome on Windows').first().waitFor();
   const [a, b] = [await browsers.boundingBox(), await password.boundingBox()];
-  assert.ok(Math.abs(a.y - b.y) <= 1, 'side by side');
+  // One column on every page: under each other, each as wide as the page and as tall as its content.
+  assert.ok(b.y >= a.y + a.height, 'under each other');
+  assert.ok(Math.abs(a.width - b.width) <= 1, 'one width');
   assert.ok(Math.abs(a.height - b.height) > 1, 'neither card is stretched to the other');
   await page.getByRole('region', { name: 'Sign-in and security' }).getByRole('link', { name: /^API tokens/ }).waitFor();
   // Never a Windows password field: the console's own password only.

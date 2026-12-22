@@ -2076,6 +2076,57 @@ test('closing the review gives focus back to Review changes', async t => {
   assert(await focused(review), 'focus is on ' + await page.evaluate(() => document.activeElement.outerHTML.slice(0, 60)));
 });
 
+test('a button that disappears when it is pressed leaves the focus on the page', async t => {
+  const device = { id: 'a'.repeat(64), name: 'Tablet', enabled: true, grant: { ...workstationGrant, view: true, require_approval: true } };
+  const work = { enabled: false, checks: [], background_mode: 'workstation', access: { revision: 1, profile: 'balanced', devices: [device], activity: [] } };
+  const { page } = await fixture(t, { apps: [{ uuid: 'one', name: 'One' }, { uuid: 'two', name: 'Two' }], api: (method, path, request) => {
+    if (path === '/api/library/discovery') return { json: { status: true, sources: [{ source: 'steam', name: 'Steam', state: 'available', errors: [] }],
+      games: ['1', '2'].map(id => ({ source: 'steam', id, uuid: 'game-' + id, name: 'Game ' + id, install_dir: '', has_cover: false, already_added: false, unavailable_reason: null })) } };
+    if (path === '/api/library/import') return { json: { status: true, results: request.postDataJSON().games.map(game => ({ ...game, result: 'added', error: null })) } };
+    if (path !== '/api/workstations') return null;
+    if (method === 'GET') return { json: work };
+    const body = request.postDataJSON();
+    if (body.op === 'grant') device.grant = body.grant;
+    if (body.op === 'profile') work.access.profile = body.profile;
+    work.access.revision++;
+    return { json: work.access };
+  } });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const lost = [];
+  const press = async (where, target) => {
+    await target.press('Enter');
+    await target.waitFor({ state: 'detached' });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    if (await page.evaluate(() => document.activeElement === document.body)) lost.push(where);
+  };
+  await page.goto(base + '/library/import');
+  const game = page.getByRole('checkbox', { name: 'Add Game 1 from Steam' });
+  await game.press('Space');
+  await press('Add games: Clear', button('Clear'));
+  await game.press('Space');
+  await press('Add games: Add selected games', button('Add selected games'));
+  await page.goto(base + '/library');
+  await press('Games: Select', button('Select'));
+  await press('Games: Done', button('Done'));
+  await page.getByRole('searchbox', { name: 'Search games by name' }).fill('One');
+  await press('Games: Clear filters', button('Clear filters'));
+  await page.goto(base + '/settings');
+  const name = page.getByLabel('PC name', { exact: true });
+  await name.fill('Studio');
+  await press('Settings: Undo', button('Undo PC name'));
+  await name.fill('Studio');
+  await press('Settings: Save changes', button('Save changes'));
+  await press('Settings: Dismiss', button('Dismiss'));
+  await page.goto(base + '/workstations');
+  await button('Edit access for Tablet').press('Enter');
+  await page.getByRole('switch', { name: /^Control workstation/ }).press('Space');
+  await press('Workstations: Save access', button('Save access'));
+  await page.locator('summary', { hasText: 'Resource preference' }).press('Enter');
+  await page.getByRole('radio', { name: /^Protect local gaming/ }).press('Space');
+  await press('Workstations: Save preference', button('Save preference'));
+  assert.deepEqual(lost, []);
+});
+
 test('the PC menu is the next Tab stop after its button, and Escape returns there', async t => {
   const { page } = await fixture(t);
   await page.goto(base + '/devices');

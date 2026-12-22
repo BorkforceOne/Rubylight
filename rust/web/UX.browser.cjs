@@ -34,6 +34,12 @@ function powerStatus(changes = {}) {
   };
 }
 
+/** A phone's window, once the shell has changed to its tab bar. */
+async function onPhone(page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('navigation', { name: 'Tabs' }).waitFor();
+}
+
 async function fixture(t, intercept = async () => false) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10000);
@@ -118,7 +124,7 @@ test('Troubleshoot panels recover failed loads without reloading the console', a
   await page.goto(base + '/troubleshoot');
   await page.getByText('A layout is saved. Rubylight couldn’t compare it with the displays as they are now.', { exact: true }).waitFor();
   assert.equal(await page.getByText('A layout is saved and matches the displays as they are now.', { exact: true }).count(), 0);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
@@ -297,7 +303,7 @@ test('the global close-on-disconnect default saves and survives a reload', async
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'disconnect-global-desktop.png') });
   }
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'disconnect-global-mobile.png') });
@@ -347,7 +353,7 @@ test('app disconnect overrides preserve explicit Off and can return to inheritan
     await select.waitFor();
     assert.equal(await select.inputValue(), selected);
   }
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   await select.scrollIntoViewIfNeeded();
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
@@ -531,7 +537,7 @@ test('Essentials shows the main settings as outcomes, saves only changed keys an
   const fold = page.locator('details.disclosure', { has: page.locator(':scope > summary', { hasText: 'Frame pacing' }) });
   await page.locator('[data-setting="phase_lock"]').waitFor();
   assert.equal(await fold.evaluate(node => node.open), true);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   await page.goto(base + '/settings');
   await page.locator('[data-setting="sunshine_name"]').waitFor();
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -609,7 +615,7 @@ test('Wake-on-LAN changes apply in one click, exactly as listed, and a stale lis
     { changes: now, fast_startup_off: true },
   ]);
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) await panel.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'power-panel.png') });
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
@@ -625,8 +631,8 @@ test('refreshing the Windows session status spins only its own button', async t 
     return true;
   });
   await page.goto(base + '/troubleshoot');
-  await page.getByText('The desktop is in a Remote Desktop session.', { exact: true }).waitFor();
-  const refresh = page.getByRole('button', { name: 'Check again: Windows session', exact: true });
+  await page.locator('#windows-session').getByText(/^The desktop is in a Remote Desktop session\./).waitFor();
+  const refresh = page.getByRole('button', { name: /^Check again ?: Windows session$/ });
   const back = page.getByRole('button', { name: 'Return to console', exact: true });
   await refresh.click();
   assert.equal(await refresh.getAttribute('aria-busy'), 'true');
@@ -776,7 +782,7 @@ test('API tokens can select every offered permission beyond 64 paths, clear and 
   await page.getByText('160 permissions on 80 paths', { exact: true }).waitFor();
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'token-all-desktop.png'), fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
+    await onPhone(page);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'token-all-mobile.png'), fullPage: true });
   }
@@ -841,16 +847,23 @@ test('installed imports filter by launcher, preserve selection and send only sta
   await page.getByRole('searchbox', { name: 'Search games', exact: true }).fill('');
   await page.getByRole('combobox', { name: 'Launcher', exact: true }).selectOption('all');
   assert.equal(await steam.isChecked(), true);
-  assert.equal(await page.getByRole('checkbox', { name: 'Add Battle.net game from Battle.net', exact: true }).isDisabled(), true);
+  // A game the library has is left out; asked for, it shows without a box to tick.
+  const list = page.getByRole('list', { name: 'Installed games' });
+  const known = list.getByRole('listitem').filter({ hasText: 'Battle.net game' });
+  assert.equal(await known.count(), 0);
+  await page.getByRole('button', { name: 'Show the 1 you already have' }).click();
+  await known.waitFor();
+  assert.equal(await page.getByRole('checkbox', { name: 'Add Battle.net game from Battle.net', exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Hide the 1 you already have' }).click();
   assert.equal(await page.getByRole('checkbox', { name: 'Add EA app game from EA app', exact: true }).isDisabled(), true);
   await page.getByRole('button', { name: 'Add selected games', exact: true }).click();
   await page.getByText('1 game added.', { exact: true }).waitFor();
   await page.getByText(/Same title: Game was uninstalled/).waitFor();
   assert.deepEqual(writes.find(write => write.path === '/api/library/import').body, { games: [{ source: 'steam', id: '0' }, { source: 'epic', id: '1' }] });
-  assert.equal(await steam.isDisabled(), true);
+  assert.equal(await steam.count(), 0, 'what was added cannot be added again');
   assert.equal(await epic.isChecked(), true, 'failed imports remain selected for retry');
   assert.equal(await page.getByRole('link', { name: 'Add manually', exact: true }).getAttribute('href'), '/library/new');
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
@@ -876,7 +889,8 @@ test('import scans distinguish missing launchers, empty libraries, partial error
   fail = true;
   await page.getByRole('button', { name: 'Scan again', exact: true }).click();
   await page.getByRole('alert').filter({ hasText: 'Discovery unavailable' }).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Add selected games', exact: true }).isDisabled(), true);
+  // Nothing is picked, so there is nothing to add.
+  assert.equal(await page.getByRole('button', { name: 'Add selected games', exact: true }).count(), 0);
   fail = false;
   await page.getByRole('button', { name: 'Scan again', exact: true }).click();
   await page.getByRole('heading', { name: 'No installed games found' }).waitFor();
@@ -913,9 +927,9 @@ test('Return to console is offered only when Windows allows it, and the reason s
     return true;
   });
   await page.goto(base + '/troubleshoot');
-  await page.getByText('Rubylight already runs on the physical console.', { exact: true }).waitFor();
+  await page.locator('#windows-session').getByText(/^Rubylight already runs on the physical console\./).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Return to console', exact: true }).count(), 0);
-  await page.getByRole('button', { name: 'Check again: Windows session', exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Check again ?: Windows session$/ }).waitFor();
 });
 
 test('Stream with the WebRTC server off turns it on in one click and restarts Rubylight', async t => {
@@ -999,7 +1013,7 @@ test('Ctrl+K finds a game, a device and an action from any page, and the old Hel
   assert.deepEqual(writes.map(write => write.path).filter(path => path.endsWith('sync')).sort(), ['/api/library/sync']);
   assert.equal(new URL(page.url()).pathname, '/devices');
   // On a phone the button keeps a 44 px target and the dialog fits.
-  await page.setViewportSize({ width: 390, height: 844 });
+  await onPhone(page);
   // The compact header mounts its own button after the viewport change.
   const phoneSearch = page.locator('.topbar').getByRole('button', { name: 'Search', exact: true });
   await phoneSearch.waitFor();
