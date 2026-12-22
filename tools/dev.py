@@ -25,7 +25,7 @@ with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -1461,6 +1461,30 @@ def _ensure_gradle_daemon(root, env, temp_dir=None):
 
 
 def run(command, log, cwd, env=None, shell=False, json_messages=False):
+    """Run one command of a check into its log, and note there how long it took (step_times())."""
+    start = time.monotonic()
+    code = _run(command, log, cwd, env, shell, json_messages)
+    words = command.split() if isinstance(command, str) else [str(word) for word in command]
+    step = ' '.join([pathlib.PurePath(words[0]).name, *itertools.takewhile(lambda word: not word.startswith('-'), words[1:4])])
+    with open(log, 'a', encoding='utf-8', errors='replace') as f:
+        f.write(f'\n== took {time.monotonic() - start:.0f} s: {step}{" --no-run" if "--no-run" in words else ""}\n')
+    return code
+
+
+def step_times(log_text, least=10):
+    """Where a check's time went: `cargo clippy 120 s, cargo nextest run 300 s (tests 45 s)`, for steps of `least` seconds."""
+    steps, tests = [], None
+    for line in _ANSI_RE.sub('', log_text).splitlines():
+        if found := re.match(r'\s*Summary \[\s*([\d.]+)s\]', line):
+            tests = float(found[1])
+        elif found := re.match(r'== took (\d+) s: (.*)', line):
+            if int(found[1]) >= least:
+                steps.append(f'{found[2]} {found[1]} s' + (f' (tests {tests:.0f} s)' if tests is not None else ''))
+            tests = None
+    return ', '.join(steps)
+
+
+def _run(command, log, cwd, env, shell, json_messages):
     with open(log, 'a', encoding='utf-8', errors='replace') as f:
         f.write(f'\n== {command if isinstance(command, str) else " ".join(map(str, command))}\n')
         f.flush()
@@ -1917,8 +1941,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 node_cmd = [node_bin, '--experimental-strip-types', '--test', str(steam_test)]
             else:
                 node_cmd = None
-                log.write(f'== skipping {steam_test.name}: Node {ver.stdout.strip()} < 22.6 (needs native TS stripping)\n')
-                log.flush()
+                with log.open('a', encoding='utf-8') as out:
+                    out.write(f'== skipping {steam_test.name}: Node {ver.stdout.strip()} < 22.6 (needs native TS stripping)\n')
             if node_cmd and run(node_cmd, log, root, env=env) != 0:
                 return False
         return True
@@ -2176,6 +2200,10 @@ def main(argv=None):
     print(f'{"check":<16} {"result":<7} {"time":>6} {"wait":>6}  detail')
     for name, result, took, wait, detail in rows:
         print(f'{name:<16} {result:<7} {took:>6} {wait:>6}  {detail}')
+        log = log_dir / f'{name}.log'
+        steps = step_times(log.read_text(encoding='utf-8', errors='replace')) if took and log.is_file() else ''
+        if steps:
+            print(f'{"":<16} {steps}')
     if failed:
         failed_items = [(checks[idx], log_dir / f'{checks[idx].name}.log')
                         for idx, row in enumerate(rows) if row[1] == 'FAIL']
