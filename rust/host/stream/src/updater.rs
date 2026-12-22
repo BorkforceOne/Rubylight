@@ -8,7 +8,10 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, PoisonError, atomic::Ordering},
+    sync::{
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -383,10 +386,14 @@ pub fn cancel(h: &Shared) -> Result<()> {
 /// Called by maintenance. All admission checks and the final handoff share the
 /// Moonlight launch lock, so a connection cannot slip between the check and setup.
 pub fn poll(h: &Shared) {
+    poll_reporting(h, &NEXT_REPORT);
+}
+/// [`poll`] with the time of the next report, which a test keeps for itself.
+fn poll_reporting(h: &Shared, next_report: &AtomicU64) {
     tidy_downloads(h);
     let now = now();
-    if NEXT_REPORT.load(Ordering::Relaxed) <= now {
-        NEXT_REPORT.store(now + 30, Ordering::Relaxed);
+    if next_report.load(Ordering::Relaxed) <= now {
+        next_report.store(now + 30, Ordering::Relaxed);
         withdraw_installed_warning(h);
         report_failed_install(h, None);
         driver_warnings(h);

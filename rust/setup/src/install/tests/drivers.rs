@@ -883,24 +883,35 @@ fn the_packages_driver_version_is_read_in_either_encoding() {
     assert_eq!(inf_version(&wide).as_deref(), Some("8.1.0.8540"));
     assert_eq!(inf_version(b"[Version]\nDriverVer=\n"), None);
 }
-/// A package without the scripts: the step fails, and setting up the drivers returns it. Only
-/// the gamepad's, as the display's writes to the registry on a Windows too old for it.
+/// A package without the scripts: the step fails, and setting up the drivers returns it. The
+/// steps are the test's own, so it is the same on a PC with Rubylight and changes nothing there.
 #[test]
 fn a_driver_missing_from_the_package_is_returned_as_failed() {
     let package = tempfile::tempdir().unwrap();
     crate::ui::progress("test", "test", true, move |progress| {
-        let mut notes = Vec::new();
-        let none = run_drivers(package.path(), false, false, false, &progress, &mut notes);
-        assert!(none.failed.is_empty() && notes.is_empty());
-        let done = run_drivers(package.path(), false, true, false, &progress, &mut notes);
-        assert!(
-            notes[0].contains("is missing from this package"),
-            "{notes:?}"
-        );
-        let [failed] = done.failed[..] else {
-            panic!("{done:?}");
+        let missing = |_, notes: &mut Vec<String>| {
+            rubylight_gamepad_driver(package.path(), &progress, notes).step(false, 1)
         };
-        assert_eq!(failed.driver, Driver::Gamepad);
+        let run = |display, gamepad| {
+            let mut notes = Vec::new();
+            let done = run_driver_steps(package.path(), display, gamepad, &mut notes, missing);
+            assert_eq!(notes.len(), done.failed.len());
+            assert!(
+                notes
+                    .iter()
+                    .all(|note| note.contains("is missing from this package")),
+                "{notes:?}"
+            );
+            let failed = done.failed.into_iter().map(|failed| failed.driver);
+            failed.collect::<Vec<_>>()
+        };
+        assert_eq!(run(false, false), []);
+        assert_eq!(run(false, true), [Driver::Gamepad]);
+        assert_eq!(run(true, true), [Driver::Display, Driver::Gamepad]);
+        // One that the user turned off did not fail.
+        let off = |driver, notes: &mut Vec<String>| left_off(driver, true, notes).unwrap();
+        let done = run_driver_steps(package.path(), true, true, &mut Vec::new(), off);
+        assert!(done.failed.is_empty(), "{done:?}");
     });
     // Both ways to install without an update in place record it too.
     let install = include_str!("../../install.rs");

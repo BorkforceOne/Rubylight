@@ -100,10 +100,10 @@ fn the_failed_update_warning_goes_once_that_release_is_installed() -> Result<()>
 #[test]
 fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Result<()> {
     let f = Fixture::new();
-    // As the maintenance loop does, each time its turn has come.
+    // As the maintenance loop does, each time its turn has come. The time is the test's own:
+    // other tests poll at the same moment and would take the turn.
     let shown = || {
-        NEXT_REPORT.store(0, Ordering::Relaxed);
-        poll(&f.host);
+        poll_reporting(&f.host, &AtomicU64::new(0));
         crate::host_warnings::visible(&f.directory, &f.host.warnings)
             .into_iter()
             .filter(|warning| [DISPLAY_DRIVER, GAMEPAD_DRIVER].contains(&warning.code.as_str()))
