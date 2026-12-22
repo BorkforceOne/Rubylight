@@ -974,7 +974,8 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         for heading in ('## New in 7.9.3', '## 7.9.3'):
             self.assertEqual(check(f'# Notes\n\n{heading}\n\n- A fix.\n').returncode, 0, heading)
         for notes in (None, '## New in 7.9.2\n\n- A fix.\n', '## New in 7.9.3\n\n-\n',
-                      '## New in 7.9.3-rc.1\n\n- A fix.\n'):
+                      '## New in 7.9.3-rc.1\n\n- A fix.\n',
+                      "## New in 7.9.3\n\n## What's new\n\n-\n\n## Fixes\n", '## New in 7.9.3\n\n<!-- TODO:\nwrite -->\n'):
             tag = check(notes)
             self.assertEqual(tag.returncode, 1, notes)
             self.assertIn('::error::RELEASE_NOTES.md has no text for 7.9.3', tag.stdout)
@@ -982,6 +983,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             self.assertEqual(dry.returncode, 0, dry.stderr)
             self.assertIn('::warning::', dry.stdout)
 
+    def test_promoted_releases_reach_the_feeds_and_play_despite_skipped_builds(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         jobs = release['jobs']
         for job in ('play', 'pages-repos'):
