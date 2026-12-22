@@ -228,23 +228,11 @@ pub fn mime_type_for(format: CaptureFormat) -> &'static str {
     }
 }
 
-/// Decodes a bridge [`FrameCaptureResult`] into an [`RgbaImage`].
+/// Decodes a bridge [`FrameCaptureResult`] into an [`RgbaImage`] with its capture timestamp and
+/// provenance metadata.
 ///
 /// Prefers `rgba_base64` when present and falls back to decoding
 /// `encoded_base64` via `image`.
-pub fn decode_capture_to_rgba(capture: &FrameCaptureResult) -> Result<DecodedFrame, String> {
-    decode_capture_to_rgba_with_ts(capture, 0)
-}
-
-/// Decodes a bridge [`FrameCaptureResult`] with an explicit capture timestamp.
-pub fn decode_capture_to_rgba_with_ts(
-    capture: &FrameCaptureResult,
-    timestamp_ms: u64,
-) -> Result<DecodedFrame, String> {
-    decode_capture_to_rgba_with_meta(capture, timestamp_ms, None, None)
-}
-
-/// Decodes a bridge [`FrameCaptureResult`] with capture timestamp and provenance metadata.
 pub fn decode_capture_to_rgba_with_meta(
     capture: &FrameCaptureResult,
     timestamp_ms: u64,

@@ -247,15 +247,6 @@ impl RubylightMcpServer {
         }
     }
 
-    /// Returns the list of currently registered tool names.
-    pub fn registered_tool_names(&self) -> Vec<String> {
-        self.tool_router
-            .list_all()
-            .into_iter()
-            .map(|t| t.name.into_owned())
-            .collect()
-    }
-
     async fn cache_bridge_metadata(&self, raw_status: &Value) {
         if let Some(rate) = extract_max_actions_per_sec(raw_status) {
             *self.max_actions_per_sec.lock().await = Some(rate);
