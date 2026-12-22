@@ -1296,7 +1296,7 @@
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
       {/if}
       {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in so child sessions activate.</p>
+        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>

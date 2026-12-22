@@ -59,7 +59,7 @@
       return 'Turned off';
     }
     if (launcher.state === 'error') return 'Scan incomplete';
-    if (launcher.state === 'unavailable') return 'Launcher not found';
+    if (launcher.state === 'unavailable') return 'Not installed on this PC';
     return count ? count + ' installed' : 'No installed games';
   }
 
@@ -135,7 +135,7 @@
 
 <div class="page">
   <a class="back" href="/library" use:link><span class="back-icon"><Icon name="chevron" size={16} /></span>Games</a>
-  <PageHeader title="Add games" subtitle="Pick from what is installed on this PC. Each game still opens through its launcher.">
+  <PageHeader title="Add games" subtitle="Pick from what is installed on this PC.">
     {#snippet actions()}
       <Button icon="refresh" onclick={scan} disabled={scanning || importing} busy={scanning}>Scan again</Button>
       <Button href="/library/new">Add manually</Button>

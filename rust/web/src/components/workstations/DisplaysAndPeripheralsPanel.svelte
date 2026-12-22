@@ -134,7 +134,7 @@
                   busy={busyKey === `revoke:${item.id}`}
                   onclick={() => (pendingRevoke = item)}
                 >
-                  Revoke class
+                  Revoke access
                 </Button>
               </div>
             </li>

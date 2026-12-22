@@ -16,9 +16,9 @@ export type LayerId = 'pair' | 'app' | 'device' | 'host';
 /** What a card says about the layer that decides. */
 export const OWNER_TAG: Readonly<Record<LayerId, string>> = {
   pair: 'Custom for this device',
-  app: 'App override',
-  device: 'From Device',
-  host: 'Inherited from Host',
+  app: 'From this game’s settings',
+  device: 'From the device’s settings',
+  host: 'From the host settings',
 };
 
 export interface Layer {

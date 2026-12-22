@@ -43,7 +43,7 @@ export function launcherOf(app: App): Launcher | null {
  */
 export function deleteMessage(app: App): string {
   return launcherOf(app)
-    ? 'It is removed from the library and devices can no longer start it. No sync adds it back; Restore removed games under Where your games come from brings it back.'
+    ? 'Devices can no longer start it. The game stays installed on this PC. To bring it back, use Restore removed games under Where your games come from.'
     : 'It is removed from the library and devices can no longer start it. This can’t be undone.';
 }
 

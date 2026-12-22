@@ -925,7 +925,7 @@ test('ActiveSessionPanel renders generation, phase, controller, viewers, telemet
       onend: () => {},
     },
   });
-  assert.match(body, /Generation 7/);
+  assert.doesNotMatch(body, /Generation/);
   assert.match(body, /Active/);
   assert.match(body, /VS Code and Terminal/);
   assert.match(body, /Studio Laptop/);
@@ -1039,7 +1039,7 @@ test('DisplaysAndPeripheralsPanel renders display layout and per-class detach/re
   assert.match(body, /Recording \/ live/);
   assert.match(body, /Hardware Security Key/);
   assert.match(body, /Detach/);
-  assert.match(body, /Revoke class/);
+  assert.match(body, /Revoke access/);
   assert.doesNotMatch(body, /internal-slot-id-1|attach-mic-secret|attach-usb-secret/);
 });
 
@@ -1574,7 +1574,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
     automated: false,
   });
   assert.equal(appGuidance.opensSetup, true);
-  assert.equal(appGuidance.actionLabel, 'Open Rubylight Setup');
+  assert.equal(appGuidance.actionLabel, 'Open setup');
   assert.doesNotMatch(appGuidance.note, /Windows Settings/i);
 
   const rdpGuidance = workstations.manualRepairGuidance({

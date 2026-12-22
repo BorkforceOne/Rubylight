@@ -248,7 +248,7 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
     'C:\\Program Files\\VS Code\\Code.exe',
   );
 
-  await setupSection.getByRole('button', { name: 'Import from Games & Apps' }).click();
+  await setupSection.getByRole('button', { name: 'Import from Games' }).click();
   await setupSection.getByText('Blender', { exact: true }).waitFor();
   await setupSection.getByRole('button', { name: 'Import', exact: true }).click();
   await setupSection.locator('ol.item-list li').nth(1).waitFor();
@@ -481,7 +481,7 @@ test('Wave 19B-Fix Console Workstations: H10 unsupported mic honesty, M2 checkin
   await setupSection.getByRole('button', { name: 'Configure approved applications' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText(/Rubylight’s Workstation setup below/).waitFor();
-  await dialog.getByRole('button', { name: 'Open Rubylight Setup' }).click();
+  await dialog.getByRole('button', { name: 'Open setup' }).click();
 
   // M3: Partially typed composer input is preserved across background M2 poll AND triggers navigation guard!
   const appNameComposer = setupSection.locator('.composer').first().getByLabel('Display name');

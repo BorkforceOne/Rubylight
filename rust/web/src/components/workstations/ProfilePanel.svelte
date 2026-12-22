@@ -96,7 +96,7 @@
       <fieldset class="custom-panel" disabled={saving || disabled}>
         <legend>Custom workstation limits</legend>
         <p class="custom-note">
-          Only controls enforced by this host’s workstation provider are shown. Leave a field blank for automatic scaling; global game limiters and physical display settings are never changed.
+          Leave a field empty to let Rubylight decide.
         </p>
         <div class="custom-grid">
           {#if capabilities.cpu_percent}

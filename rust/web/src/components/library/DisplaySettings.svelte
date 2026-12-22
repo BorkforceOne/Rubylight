@@ -116,7 +116,7 @@
       'virtual-display-primary',
       'Make the virtual display primary',
       layoutSet
-        ? 'Not used: Virtual display layout below is set, and its choice decides which screen is primary.'
+        ? 'Not used: Monitor layout while streaming below is set, and its choice decides which screen is primary.'
         : 'The virtual display becomes the main screen beside your monitors, so this app opens on the stream. A device’s or client’s display choice comes first.',
       layoutSet,
     )}
@@ -165,9 +165,9 @@
       </div>
     {/if}
     <Field
-      label="Display"
+      label="Physical display"
       id="{uid}-output"
-      hint="Device ID or name of the physical monitor to stream. Leave empty to use the device or host setting."
+      hint="Windows’ name of the monitor to stream, such as \\.\DISPLAY1. Leave empty to use the device or host setting."
     >
       <input
         id="{uid}-output"
