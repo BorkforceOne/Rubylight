@@ -51,15 +51,26 @@ _ANSI_RE = log_digest.ANSI_RE
 _ISO_TS_RE = log_digest.ISO_TS_RE
 
 
-def run(*command, check=True):
-    out = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', cwd=ROOT)
+# GitHub or the network is away for a moment, as gh says it.
+AWAY = re.compile(r'HTTP 5\d\d|timed? ?out|connection (?:reset|refused)|no such host|error connecting', re.I)
+
+
+def run(*command, check=True, again=()):
+    """The output of `command`, which runs once more after each wait in `again` while GitHub is away."""
+    for wait in (*again, None):
+        out = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', cwd=ROOT)
+        if not out.returncode or wait is None or not AWAY.search(out.stderr or ''):
+            break
+        time.sleep(wait)
     if check and out.returncode:
         raise SystemExit(f'{" ".join(command)} failed: {(out.stderr or out.stdout).strip()}')
     return out.stdout
 
 
 def gh(*args, check=True):
-    return run('gh', '-R', REPO, *args, check=check)
+    # Asking twice is harmless, starting a run twice is not: the first try may have arrived.
+    starts = args[:2] == ('workflow', 'run')
+    return run('gh', '-R', REPO, *args, check=check, again=() if starts else (5, 15, 30, 60, 120))
 
 
 def glob_regex(pattern):
