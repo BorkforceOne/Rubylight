@@ -59,6 +59,10 @@ pub const BACK_GRIP_KEYS: [&str; 4] = [
     "back_grip_l5",
 ];
 
+/// Set in a launch's effective settings when its device, its game or Nightjar chose the
+/// `gamepad` type by name, which then holds for every controller.
+pub const GAMEPAD_CHOSEN_KEY: &str = "__gamepad_chosen";
+
 /// The stream-card hint for a back grip pressed while it is unmapped.
 pub const BACK_GRIP_HINT: &str = "A controller's back grips (a Steam Deck's L4, R4, L5 or R5) were pressed, but no virtual controller has them, so they do nothing. Choose what each one presses under Steam Deck and back grips in Settings, Sound & controls on the PC.";
 
@@ -267,6 +271,10 @@ pub struct Policy {
     pub keybindings: BTreeMap<u16, u16>,
     /// Optional keyboard key/chord bound to the virtual controller's Guide/Home button (`0x0400`).
     pub guide_button_hotkey: Option<crate::guide_hotkey::GuideHotkey>,
+    /// Whether an Xbox pad past Windows' four XInput players becomes a DualShock 4
+    /// ([`crate::xinput_players`]): not when the type was chosen for this device or game
+    /// ([`GAMEPAD_CHOSEN_KEY`]), and never in a co-op session, whose game reads only XInput.
+    pub stand_in_past_xinput: bool,
     /// Whether the stream's app starts through Steam (`steam::launched_through_steam`),
     /// whose games read a virtual Steam Controller through Steam Input. The host sets it from
     /// the launch; [`Policy::resolve`] leaves it off.
@@ -350,6 +358,7 @@ impl Policy {
             },
             keybindings,
             guide_button_hotkey: crate::guide_hotkey::GuideHotkey::resolve(config),
+            stand_in_past_xinput: !config.boolean(GAMEPAD_CHOSEN_KEY, false),
             steam_app: false,
         })
     }

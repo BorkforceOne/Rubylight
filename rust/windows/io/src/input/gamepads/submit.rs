@@ -103,6 +103,10 @@ impl Gamepads {
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
+        self.xinput_players.remove(&id);
+        if self.past_xinput.remove(&id) {
+            self.tell_past_xinput();
+        }
         self.arrivals.remove(&id);
         self.identities.remove(&id);
         self.batteries.remove(&id);
@@ -216,7 +220,8 @@ impl Gamepads {
     }
     /// The buttons as the pad's profile takes them: a Steam Controller's
     /// own, and on a ViGEmBus DualShock 4 Back also clicking the touchpad
-    /// (Moonlight's touchpad button) unless `ds4_back_as_touchpad_click` is off.
+    /// (Moonlight's touchpad button) unless `ds4_back_as_touchpad_click` is off. The
+    /// DualShock 4 in place of an Xbox pad does the same: that controller has no touchpad.
     pub(super) fn profile_buttons(&self, id: u16, buttons: u32) -> u32 {
         match self.profiles.get(&id).copied() {
             Some(VHF_STEAM_CONTROLLER) => {
@@ -224,6 +229,13 @@ impl Gamepads {
                 steam_pad::buttons(buttons, capabilities)
             }
             Some(VIGEM_DS4) if self.policy.ds4_back_as_touchpad_click && buttons & 0x20 != 0 => {
+                buttons | 0x10_0000
+            }
+            Some(butterpollo_input_policy::input_policy::VHF_DS4)
+                if self.past_xinput.contains(&id)
+                    && self.policy.ds4_back_as_touchpad_click
+                    && buttons & 0x20 != 0 =>
+            {
                 buttons | 0x10_0000
             }
             _ => buttons,

@@ -1,5 +1,6 @@
 //! A launch's effective configuration: host, device, app and stream-preset layers.
 use super::*;
+use butterpollo_input_policy::input_policy::GAMEPAD_CHOSEN_KEY;
 use butterpollo_session::config_ext::ConfigExt;
 
 /// Whether `overrides` set the peak brightness, under its name before or
@@ -297,7 +298,28 @@ fn apply_launch_gamepad(launch: &Launch, config: &mut Config) {
             );
         }
         config.values.insert("gamepad".into(), requested.into());
+        config
+            .values
+            .insert(GAMEPAD_CHOSEN_KEY.into(), "true".into());
     }
+}
+
+/// Whether the device or the game (`app`) names a controller type of its own. The game's word
+/// comes last, so its Automatic takes the device's choice back.
+fn gamepad_chosen(
+    client: &butterpollo_session::state::Client,
+    app: Option<&butterpollo_session::state::App>,
+) -> bool {
+    let of = |layer: Option<&serde_json::Value>| layer?.get("gamepad")?.as_str().map(str::to_owned);
+    [
+        of(client.extra.get("config_overrides")),
+        app.and_then(|app| app.extra.get("gamepad")?.as_str().map(str::to_owned)),
+        app.and_then(|app| of(app.extra.get("config-overrides"))),
+    ]
+    .into_iter()
+    .flatten()
+    .rfind(|choice| !choice.is_empty())
+    .is_some_and(|choice| choice != "auto")
 }
 
 /// A game started in the console has no client or prepared controllers.
@@ -435,6 +457,11 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     );
     // And its `rlHdrDynamic=0` turns HDR10+ and HDR Vivid off for this stream.
     butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut config, &launch.options)?;
+    if gamepad_chosen(&launch.client, app.as_ref()) {
+        config
+            .values
+            .insert(GAMEPAD_CHOSEN_KEY.into(), "true".into());
+    }
     // Per-game emulated controller override (`rlGamepad`), unless edited live in the console.
     apply_launch_gamepad(launch, &mut config);
     config.values.insert(
@@ -1264,6 +1291,53 @@ mod tests {
             gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
             "usbip_switch2"
         );
+    }
+
+    /// A type chosen for the device, the game or in Nightjar holds for a fifth Xbox controller
+    /// too; the host's own setting does not, nor does Automatic anywhere.
+    #[test]
+    fn only_a_choice_for_this_device_or_game_keeps_a_fifth_xbox_controller() {
+        use butterpollo_input_policy::input_policy::Policy;
+        use rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER;
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox\n").unwrap();
+        let stands_in = |launch: &Launch| {
+            let config = effective_config(&f.host, launch).unwrap();
+            Policy::resolve(&config).unwrap().stand_in_past_xinput
+        };
+        let client = f.client(u32::MAX);
+        assert!(stands_in(&f.launch(client.clone(), Role::Stream)));
+
+        let mut asked = f.launch(client.clone(), Role::Stream);
+        let mut ask = |value: &str| {
+            asked.options.insert(GAMEPAD_PARAMETER.into(), value.into());
+            stands_in(&asked)
+        };
+        assert!(ask("auto"));
+        assert!(!ask("vhf_xbox"));
+
+        let mut own = client.clone();
+        let mut device = |value: &str| {
+            own.extra.insert(
+                "config_overrides".into(),
+                serde_json::json!({"gamepad": value}),
+            );
+            f.launch(own.clone(), Role::Stream)
+        };
+        assert!(stands_in(&device("")));
+        assert!(stands_in(&device("auto")));
+        let chosen = device("vhf_xbox");
+        assert!(!stands_in(&chosen));
+
+        let game = |value: &str| {
+            f.host.apps.write().unwrap()[0]
+                .extra
+                .insert("gamepad".into(), serde_json::json!(value));
+        };
+        game("auto");
+        assert!(stands_in(&chosen), "the game's Automatic comes after it");
+        game("vhf_xbox_one");
+        assert!(!stands_in(&f.launch(client, Role::Stream)));
     }
 
     #[test]
