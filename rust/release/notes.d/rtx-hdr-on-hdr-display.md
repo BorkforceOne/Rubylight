@@ -1,1 +1,1 @@
-- **RTX HDR says why it is not running.** Turning **RTX HDR** on during a stream whose display is already in HDR changed nothing and gave no reason. The stream card now says so and what to do: disconnect, turn off HDR for that display in Windows if it is still on, and connect again. If the game has its own HDR, you can ignore it.
+- **RTX HDR says why it is not running.** RTX HDR needs a display in SDR. If the streamed display stays in HDR, for example because another stream shares it, the stream card now says so and what to do. If the game has its own HDR, you can ignore it.
