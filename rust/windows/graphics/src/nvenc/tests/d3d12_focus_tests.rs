@@ -406,12 +406,15 @@ fn every_codecs_map_reaches_a_driver_that_reads_all_of_it() -> Result<()> {
                 )
                 .map_err(anyhow::Error::msg)?;
                 encoder.next_map = Some(map);
-                encoder.submit(slot, None, frame == 0, Instant::now())?;
+                encoder.submit(slot, converted(frame + 5), frame == 0, Instant::now())?;
                 encoder.poll()?;
             }
             state(|d| {
                 let carried = d.maps.iter().map(Option::is_some).collect::<Vec<_>>();
                 assert_eq!(carried, [false, true, true], "codec {codec}");
+                // Each picture waits for its own conversion.
+                let waits = [5, 6, 7].map(|value| (CONVERSION_FENCE, value, value - 4));
+                assert_eq!(d.fence_points, waits);
             });
             drop(encoder);
             assert_clean();
