@@ -191,6 +191,31 @@ fn a_primary_windows_keeps_taking_back_stays_on_the_card() {
     assert!(!message.contains("kept taking"), "{message}");
 }
 #[test]
+fn a_player_hears_that_games_open_on_the_monitor_only_while_they_do() {
+    use butterpollo_session::native::doctor::problems;
+    let warnings = Arc::new(Warnings::default());
+    let report = ModeReport::new(warnings.clone(), (None, None, None), 60_000);
+    // The watch still takes the main screen back: nothing to say yet.
+    report.primary_elsewhere();
+    assert!(codes(&warnings).is_empty());
+    // The last restore went through, so the stream's display is the main screen now.
+    report.primary_restored();
+    report.primary_gave_up(PrimaryStop::KeptTaking);
+    assert!(problems(&warnings.snapshot()).is_empty());
+    let resumed = Arc::new(Warnings::default());
+    report.attach(resumed.clone());
+    assert!(problems(&resumed.snapshot()).is_empty());
+    // Windows moves it once more, and nobody takes it back.
+    report.primary_elsewhere();
+    let told = problems(&resumed.snapshot());
+    assert_eq!(
+        serde_json::to_value(&told).unwrap(),
+        serde_json::json!(["games_on_monitor"])
+    );
+    report.primary_restored();
+    assert!(problems(&resumed.snapshot()).is_empty());
+}
+#[test]
 fn only_a_primary_the_layout_makes_for_this_stream_is_watched() {
     use butterpollo_media_policy::display_policy::Arrangement;
     let applies = |planned: Arrangement, lease_primary, active, secure| {

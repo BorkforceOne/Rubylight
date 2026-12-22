@@ -515,6 +515,7 @@ impl Prepared {
             }
             return;
         }
+        self.mode_report.primary_elsewhere();
         if let Some(delay) = self.machine.primary_watch.change_delay(now) {
             tracing::info!(output = %self.output, delay_ms = %delay.as_millis(), "the stream's display lost the primary one after a Windows change");
         }
