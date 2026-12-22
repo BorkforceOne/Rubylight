@@ -96,11 +96,8 @@ async fn the_switch_opens_for_exactly_the_games_that_start() {
         let (name, mode, offer) = (&case["pc"], case["mode"].as_str().unwrap(), &case["offer"]);
         if mode == "rdp" {
             // Written into the file by hand: the console offers no such mode.
-            f.host
-                .config
-                .write()
-                .unwrap()
-                .insert("background_mode", mode);
+            let mut config = f.host.config.write().unwrap();
+            config.values.insert("background_mode".into(), mode.into());
         } else {
             let choice = json!({ "background_mode": mode, "background_start": { "open": true } });
             let saved = request(&f, "PATCH", "/api/config", choice).await;
