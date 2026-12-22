@@ -54,7 +54,7 @@ The default **Preserve indefinitely** keeps applications and background jobs run
 
 ### Copy text and pictures
 
-With **Read clipboard** or **Write clipboard** granted and clipboard sync on in Nightjar, what you copy on one side can be pasted on the other. Nightjar shares the clipboard only while a Work window is in front. Something you copy in another app on your device goes to the workstation when you return to Work. When you leave Work, Nightjar removes text and pictures that came from the workstation from your device's clipboard.
+With **Read clipboard** or **Write clipboard** granted and clipboard sync on in Nightjar, what you copy on one side can be pasted on the other. Nightjar shares the clipboard only while a Work window is in front. Something you copy in another app on your device goes to the workstation when you return to Work. Text and pictures that came from the workstation stay on your computer's clipboard while another window is in front, so you can paste them there. Nightjar removes them when you leave Work: when you close it or disconnect, or when the workstation signs out. On Android, switching to another app disconnects Work.
 
 ### Send a file through the clipboard
 
