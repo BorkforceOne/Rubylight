@@ -103,7 +103,7 @@
         <p class="muted">{view.text}</p>
       {:else if view.kind === 'setup' && status}
         <p class="lead">{view.text}</p>
-        {#if !helperForBackground(status)}<p class="muted note"><BackgroundGameHint /></p>{/if}
+        {#if !helperForBackground(status)}<BackgroundGameHint />{/if}
         <NucleusFolder {status} onchosen={load} />
       {:else if view.kind === 'failed' && status}
         <Banner tone="danger" title={view.title} live>{view.error}</Banner>

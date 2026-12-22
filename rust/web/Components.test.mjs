@@ -118,3 +118,20 @@ test('a button removed under the focus hands it on, and one the focus has left d
     [globalThis.document, globalThis.requestAnimationFrame] = saved;
   }
 });
+
+test('a background switch says what it stops while no mode can run games, and only then', async () => {
+  const hint = (host, on) => body('BackgroundGameHint', { host, on, blocks: 'Nothing starts on this device while this is on' });
+  const blocked = await hint({ background_mode: 'workstation' }, true);
+  assert.match(blocked, /role="status"[\s\S]*Nothing starts on this device while this is on/);
+  assert.match(blocked, /<a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a>[\s\S]*turn this off to\s+stream as usual/);
+  // The default is Workstation, also where the setting was never saved.
+  assert.match(await hint({}, true), /Nothing starts on this device/);
+  // Off, or before the host answered, it only explains.
+  for (const quiet of [await hint({}, false), await hint(null, true)]) {
+    assert.doesNotMatch(quiet, /Nothing starts/);
+    assert.match(quiet, /With Workstation, the game stays closed/);
+  }
+  const helper = await hint({ background_mode: 'coop_helper' }, true);
+  assert.match(helper, /The co-op helper runs these games/);
+  assert.doesNotMatch(helper, /Nothing starts|choose Co-op helper/);
+});
