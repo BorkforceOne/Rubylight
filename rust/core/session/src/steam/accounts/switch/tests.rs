@@ -26,6 +26,9 @@ enum Start {
     Updates,
     /// Signs in to this account, whatever was chosen.
     Ignores(u64),
+    /// Signs in to the account used last, whatever was chosen, where the host starts it. By itself
+    /// it does as it is told: what happens without the host nobody here could prevent.
+    LastUsed,
 }
 
 /// How many seconds Steam shows its window before it signs in.
@@ -53,6 +56,9 @@ struct Fake {
     ms: u64,
     closing: Option<u64>,
     starting: Option<u64>,
+    /// Started by itself or by a game, not by the host.
+    by_itself: bool,
+    last: Client,
     did: Vec<&'static str>,
 }
 
@@ -79,6 +85,8 @@ impl Default for Fake {
             ms: 0,
             closing: None,
             starting: None,
+            by_itself: false,
+            last: Client::SignedIn(number(DAD)),
             did: vec![],
         }
     }
@@ -100,18 +108,22 @@ impl Fake {
         }
         let Some(from) = self.starting else { return };
         let running = (self.ms - from) / 1000;
-        self.client = match self.start {
+        let start = match self.start {
+            Start::LastUsed if self.by_itself => Start::SignsIn(8),
+            start => start,
+        };
+        self.client = match start {
+            Start::LastUsed if running >= 5 => self.last,
             Start::SignsIn(after) if running >= after => self.chosen(),
             Start::Ignores(id) if running >= 5 => Client::SignedIn(number(id)),
             Start::SignsIn(after) if running + WINDOW_BEFORE >= after => Client::SignedOut,
-            Start::Ignores(_) if running >= 2 => Client::SignedOut,
+            Start::Ignores(_) | Start::LastUsed if running >= 2 => Client::SignedOut,
             Start::Asks if running >= 3 => Client::SignedOut,
-            Start::SignsIn(_) | Start::Ignores(_) | Start::Asks | Start::Updates => {
-                Client::Starting
-            }
+            _ => Client::Starting,
         };
         if matches!(self.client, Client::SignedIn(_)) {
             self.starting = None;
+            self.last = self.client;
         }
     }
     /// Somebody at the PC signs in to this account, which Steam then signs in to by itself.
@@ -121,12 +133,17 @@ impl Fake {
         self.choice.login = find(&known, id).unwrap().login.clone();
         self.list = Some(choose(&list, Some(id)).unwrap());
         self.client = Client::SignedIn(number(id));
+        self.last = self.client;
         (self.starting, self.closing) = (None, None);
+    }
+    fn starts_by_itself(&mut self) {
+        self.client = Client::Starting;
+        self.starting = Some(self.ms);
+        self.by_itself = true;
     }
     /// The PC restarts, and Steam with it.
     fn restarts(&mut self) {
-        self.client = Client::Starting;
-        self.starting = Some(self.ms);
+        self.starts_by_itself();
         self.closing = None;
         self.game_until = 0;
     }
@@ -179,6 +196,7 @@ impl Pc for Fake {
     fn start(&mut self) -> bool {
         self.did.push("start");
         self.starting = Some(self.ms);
+        self.by_itself = false;
         self.client = Client::Starting;
         true
     }
@@ -205,14 +223,24 @@ fn launch(pc: &mut Fake, wanted: Option<u64>) -> Result<Launch, Refusal> {
     let from = pc.ms;
     let result = for_launch(pc, wanted, waits);
     if result.is_err() {
-        // Only for the account of another device, and never for good: whoever signs in at the PC
-        // plays.
-        assert_ne!(pc.note.as_ref().map(|note| note.to), wanted);
-        let mut helped = pc.clone();
-        helped.by_hand(DAD);
-        helped.stop_at = None;
-        let waits = helped.note.clone();
-        assert!(for_launch(&mut helped, None, waits).is_ok());
+        // Only for the account of another device, and never for good: signing in or closing Steam
+        // at the PC helps.
+        let note = pc.note.as_ref().unwrap();
+        assert!(note.to.iter().any(|id| Some(*id) != wanted));
+        let helps = |help: fn(&mut Fake)| {
+            let mut pc = pc.clone();
+            help(&mut pc);
+            pc.stop_at = None;
+            let waits = pc.note.clone();
+            for_launch(&mut pc, None, waits).is_ok()
+        };
+        assert!(
+            helps(|pc| pc.by_hand(DAD))
+                || helps(|pc| {
+                    pc.client = Client::Closed;
+                    (pc.starting, pc.closing) = (None, None);
+                })
+        );
     }
     assert!(pc.ms - from <= 90_000, "a device gives up after 120 s");
     result
@@ -249,7 +277,7 @@ fn mias_note() -> Note {
     Note {
         user: USER.into(),
         before: Some(DAD),
-        to: MIA,
+        to: vec![MIA],
         ran: true,
         failed: false,
         closing: 0,
@@ -481,7 +509,7 @@ fn a_steam_that_does_not_close_is_not_killed() {
     pc.closes = None;
     assert_eq!(launch(&mut pc, Some(TOM)), Err(Refusal::StaysOpen));
     let kept = pc.note.clone().unwrap();
-    assert_eq!((kept.to, kept.before), (MIA, Some(DAD)));
+    assert_eq!((kept.to, kept.before), (vec![MIA, TOM], Some(DAD)));
     assert!(note.is_some() && pc.signed_in(MIA));
     // Nor is it asked for ever, or waited for by the next launch without need.
     let from = pc.ms;
@@ -635,18 +663,12 @@ fn in_no_order_of_events_does_a_game_open_another_devices_saves() {
                     if stopped || result.is_err() {
                         continue;
                     }
-                    // The game starts, and starts Steam where that is closed. By then Steam does
-                    // as it is told: what it does without the host nobody could prevent.
-                    let start = pc.start;
-                    if matches!(start, Start::Ignores(_)) && pc.starting.is_none() {
-                        pc.start = Start::SignsIn(8);
-                    }
+                    // The game starts, and starts Steam where that is closed.
                     pc.game_until = pc.ms / 1000 + 90 + dice.below(200);
                     for _ in 0..90 {
                         pc.follow();
                         if pc.client == Client::Closed {
-                            pc.client = Client::Starting;
-                            pc.starting = Some(pc.ms);
+                            pc.starts_by_itself();
                         }
                         pc.ms += 1000;
                     }
@@ -657,7 +679,6 @@ fn in_no_order_of_events_does_a_game_open_another_devices_saves() {
                             pc.note
                         );
                     }
-                    pc.start = start;
                 }
                 // The host looks, as long as nobody plays.
                 5..=7 => {
@@ -675,18 +696,19 @@ fn in_no_order_of_events_does_a_game_open_another_devices_saves() {
                     (pc.starting, pc.closing) = (None, None);
                 }
                 13 => pc.closes = dice.one(&[Some(3), Some(20), Some(45), Some(100), None]),
-                14 => {
+                14 if pc.starting.is_none() && pc.readable => {
                     pc.start = dice.one(&[
                         Start::SignsIn(8),
                         Start::SignsIn(8),
                         Start::SignsIn(30),
                         Start::Asks,
                         Start::Updates,
-                        Start::Ignores(DAD),
-                        Start::Ignores(MIA),
+                        Start::LastUsed,
+                        Start::LastUsed,
                     ]);
                 }
-                15 => {
+                // A Steam that also disobeys while its list can't be read is beyond anyone.
+                15 if pc.start != Start::LastUsed => {
                     pc.says = dice.below(4) > 0;
                     pc.readable = dice.below(4) > 0;
                     pc.writes = dice.below(4) > 0;
@@ -769,7 +791,7 @@ fn the_account_from_before_the_first_change_is_the_one_that_comes_back() {
     assert_eq!(play(&mut pc, MIA), Ok(Ready::Changed));
     assert_eq!(play(&mut pc, tom), Ok(Ready::Changed));
     let note = pc.note.clone().unwrap();
-    assert_eq!((note.before, note.to), (Some(DAD), tom));
+    assert_eq!((note.before, note.to), (Some(DAD), vec![tom]));
     // Dad's own device brings Dad back: nothing is left to do.
     assert_eq!(play(&mut pc, DAD), Ok(Ready::Changed));
     assert_eq!(pc.note, None);
@@ -968,7 +990,7 @@ fn a_game_never_starts_in_the_account_of_another_device() {
         pc.start = Start::Ignores(MIA);
         assert_eq!(launch(&mut pc, wanted), Err(Refusal::OtherAccount));
         let note = pc.note.clone().unwrap();
-        assert_eq!((note.before, note.to, note.failed), (Some(DAD), MIA, true));
+        assert!(note.before == Some(DAD) && note.to[0] == MIA && note.failed);
     }
     // It updates itself with Mia's account chosen: it will be hers, and nobody else's.
     let mut pc = Fake {

@@ -586,7 +586,7 @@ mod tests {
         Note {
             user: USER.into(),
             before: None,
-            to: accounts::parse_setting(MIA).unwrap(),
+            to: accounts::parse_setting(MIA).into_iter().collect(),
             ran: true,
             failed,
             closing: 0,
