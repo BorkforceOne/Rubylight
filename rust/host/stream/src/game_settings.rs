@@ -40,7 +40,6 @@ use crate::{
     state::{Host, Shared},
 };
 use butterpollo_session::{
-    game_files,
     game_settings::{self, Report, Store, Watched},
     state::App,
 };

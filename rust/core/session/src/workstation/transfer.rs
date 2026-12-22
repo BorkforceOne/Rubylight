@@ -1031,7 +1031,6 @@ impl TransferEngine {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn authorize_existing<P: WorkstationProvider>(
         &mut self,
         coordinator: &mut Coordinator<P>,
