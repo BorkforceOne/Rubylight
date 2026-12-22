@@ -470,6 +470,21 @@ impl Catch {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        // Windows lets a process take the focus when the last input was its own. Behind the hooks no
+        // input counts any more, so this comes before them.
+        for _ in 0..50 {
+            // SAFETY: our own window.
+            if unsafe { GetForegroundWindow() } == window {
+                break;
+            }
+            beat();
+            // SAFETY: our own window.
+            unsafe {
+                let _ = SetForegroundWindow(window);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            pump();
+        }
         let (ready, is_ready) = mpsc::channel();
         let thread = std::thread::spawn(move || hook_thread(ready));
         let hooks = is_ready.recv().context("the hook thread ended")??;
@@ -495,7 +510,6 @@ impl Catch {
         MOUSE_BEAT.store(0, SeqCst);
         for _ in 0..20 {
             beat();
-            // Our own event was the last one, which lets this process take the focus.
             // SAFETY: our own window.
             unsafe {
                 let _ = SetForegroundWindow(window);
