@@ -591,7 +591,6 @@ pub(super) fn encode_frame(
     if let Some(error) = active.take_focus_failure() {
         focus.failed(&error, &s.encoder_focus_state, &s.launch.warnings);
     }
-    focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
     let wanted = focus.settings(|| {
         butterpollo_win_graphics::encoder::focus_cursor(image, (stream.width, stream.height))
     });
@@ -672,6 +671,7 @@ pub(super) fn encode_frame(
                 EncodeOutcome::Shed => Ok(EncodeStep::Shed { output, begin }),
                 EncodeOutcome::Accepted => {
                     share.sent(begin);
+                    focus.encoded(begin);
                     Ok(EncodeStep::Encoded {
                         output,
                         begin,

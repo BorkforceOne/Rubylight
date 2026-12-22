@@ -780,6 +780,7 @@ impl Host {
                 .unwrap_or(""),
         );
         let session = crate::session_control::Control::new(&directory);
+        let encoder_starts = super::encoder_starts::EncoderStarts::new(directory.clone());
         let session_history = crate::session_history::History::load(&directory);
         let stream_tips = crate::stream_tips::StreamTips::load(&directory, config.stream_tips());
         let steam_account = crate::steam_account::Keeper::load(&directory);
@@ -948,6 +949,7 @@ impl Host {
             last_failures: Mutex::new(BTreeMap::new()),
             probed_encoder: Mutex::new(""),
             rehearsal_note: Default::default(),
+            encoder_starts,
             codec_missing: Mutex::new(Vec::new()),
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),

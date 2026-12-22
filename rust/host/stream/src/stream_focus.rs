@@ -2,14 +2,16 @@
 //! resolve the requested mode against what the session and the startup check
 //! allow, and hand the encoder new settings only when they change.
 
+use crate::state::encoder_starts::{EncoderStarts, Start};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::encoder_focus::{
     self, Context, FocusState, Levels, Requested, Resolved,
 };
 use butterpollo_session::session::Warnings;
 use butterpollo_win_graphics::compute::FocusSettings;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 pub(crate) struct Focus {
     context: Context,
@@ -21,6 +23,8 @@ pub(crate) struct Focus {
     applied: Option<Option<FocusSettings>>,
     /// The encoder refused a map: off until the stream ends.
     refused: bool,
+    /// The note beside the current encoder's start.
+    start: Option<Start>,
 }
 
 impl Focus {
@@ -51,6 +55,7 @@ impl Focus {
             resolved: Resolved::Off { reason: None },
             applied: None,
             refused: false,
+            start: None,
         };
         match parsed {
             Ok(value) => requested.store(value.wire(), Ordering::Relaxed),
@@ -156,6 +161,28 @@ impl Focus {
         set(wanted)?;
         self.applied = Some(wanted);
         Ok(())
+    }
+    /// An encoder is about to be made: notes its start on disk, and returns its settings.
+    /// NVENC takes a map only when it is opened for one, so they carry the focus in force.
+    pub(crate) fn encoder_starts(
+        &mut self,
+        starts: &Arc<EncoderStarts>,
+        config: &Config,
+    ) -> Config {
+        self.start = starts.begin(self.context.codec, self.on());
+        let mut config = config.clone();
+        let mode = match self.resolved {
+            Resolved::On(mode) => mode.as_str(),
+            Resolved::Off { .. } => "off",
+        };
+        config.values.insert("encoder_focus".into(), mode.into());
+        config
+    }
+    /// The encoder took a picture at `now`.
+    pub(crate) fn encoded(&mut self, now: Instant) {
+        if let Some(start) = &mut self.start {
+            start.encoded(now);
+        }
     }
     /// A recreated encoder starts without a map.
     pub(crate) fn encoder_recreated(&mut self) {
@@ -290,6 +317,35 @@ mod tests {
             calls,
             [Some((10, 10)), Some((20, 10)), Some((20, 10)), None]
         );
+    }
+    #[test]
+    fn an_encoder_is_made_with_the_focus_in_force_and_its_start_is_noted() {
+        let folder = crate::state::encoder_starts::TestFolder::new();
+        let starts = EncoderStarts::new(folder.0.clone());
+        let note = || std::fs::read_to_string(folder.0.join("encoder-starts.json")).ok();
+        // Chosen live, against the settings file's "off".
+        let config = Config::parse("encoder_focus=off").unwrap();
+        let (mut focus, requested, state, warnings) =
+            start("encoder_focus=off", Support::Verified { delta: 10.0 });
+        let made = focus.encoder_starts(&starts, &config);
+        assert_eq!(made.get("encoder_focus", ""), "off");
+        assert!(note().unwrap().contains(r#""tried":{"codec":1}"#));
+        requested.store(Requested::Centre.wire(), Ordering::Relaxed);
+        focus.update(&requested, &state, &warnings);
+        let made = focus.encoder_starts(&starts, &config);
+        assert_eq!(made.get("encoder_focus", ""), "centre");
+        assert!(note().unwrap().contains(r#""tried":"focus""#));
+        // Refused by the startup check: the encoder is not opened for a map.
+        let unsupported = Support::Unsupported {
+            reason: Reason::CodecUnsupported,
+            message: "crashed".into(),
+        };
+        let (mut refused, ..) = start("encoder_focus=centre", unsupported);
+        let config = Config::parse("encoder_focus=centre").unwrap();
+        let made = refused.encoder_starts(&starts, &config);
+        assert_eq!(made.get("encoder_focus", ""), "off");
+        drop((focus, refused));
+        assert!(note().is_none(), "the streams ended");
     }
     #[test]
     fn a_refused_map_turns_focus_off_loudly() {

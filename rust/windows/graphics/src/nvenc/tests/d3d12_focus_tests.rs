@@ -281,47 +281,59 @@ fn a_d3d12_session_needs_api_12_and_has_no_slices_or_weighted_prediction() -> Re
     assert_clean();
     Ok(())
 }
+/// A session as a stream with encoder focus opens it.
+const FOCUS: &str = "encoder_focus = centre\n";
+/// A delta map of the default picture.
+fn deltas(codec: u8) -> Vec<i8> {
+    let stream = Negotiated::default();
+    let (columns, rows) =
+        butterpollo_media_policy::nvenc::delta_grid(codec, stream.width, stream.height);
+    (0..columns * rows)
+        .map(|block| if block % 2 == 0 { -3 } else { 3 })
+        .collect()
+}
 #[test]
-fn a_focus_map_rides_on_inter_frames_and_turns_on_without_a_reset() -> Result<()> {
+fn a_focus_map_rides_on_inter_frames_of_a_session_opened_for_it() -> Result<()> {
     reset();
     let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
-    // SAFETY: Initialization filled the rate control.
     assert_eq!(
         initialized().1.rcParams.qpMapMode,
         _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DISABLED
     );
     let slot = input(&mut encoder, 17)?;
     // Without the delta map on, a map is not passed.
-    encoder.next_map = Some(vec![-3, 3]);
     encoder.submit(slot, None, true, Instant::now())?;
     encoder.poll()?;
-    encoder.enable_qp_map()?;
-    state(|d| {
-        let (parameters, config) = d.reconfigured.take().unwrap();
-        assert_eq!((parameters.resetEncoder(), parameters.forceIDR()), (0, 0));
-        assert_eq!(
-            config.rcParams.qpMapMode,
-            _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA
-        );
-    });
-    assert!(!encoder.force_idr);
-    encoder.enable_qp_map()?;
-    state(|d| assert!(d.reconfigured.is_none(), "turned on once"));
+    encoder.next_map = Some(deltas(0));
+    encoder.submit(slot, None, false, Instant::now())?;
+    encoder.poll()?;
+    state(|d| assert_eq!(d.maps, [None, None]));
+    drop(encoder);
+    assert_clean();
+    reset();
+    let mut encoder = session_with(&Negotiated::default(), ApiVersion(13, 0), FOCUS)?;
+    assert_eq!(
+        initialized().1.rcParams.qpMapMode,
+        _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA
+    );
+    let slot = input(&mut encoder, 17)?;
+    // A new bitrate keeps the mode (the fake driver checks it).
+    encoder.bitrate(9_000)?;
     // A keyframe carries no map; an inter frame carries its own, once.
-    encoder.next_map = Some(vec![-3, 3]);
+    encoder.next_map = Some(deltas(0));
     encoder.submit(slot, None, true, Instant::now())?;
     encoder.poll()?;
-    encoder.next_map = Some(vec![-3, 3]);
+    encoder.next_map = Some(deltas(0));
     encoder.submit(slot, None, false, Instant::now())?;
     encoder.poll()?;
     encoder.submit(slot, None, false, Instant::now())?;
     encoder.poll()?;
-    state(|d| assert_eq!(d.maps, [None, None, Some(vec![-3, 3]), None]));
+    state(|d| assert_eq!(d.maps, [None, Some(deltas(0)), None]));
     // A frame asked as an inter frame becomes a keyframe when the encoder
     // must make one, and the keyframe drops the map.
     encoder.force_idr = true;
     assert!(encoder.keyframe(false));
-    encoder.next_map = Some(vec![-3, 3]);
+    encoder.next_map = Some(deltas(0));
     encoder.submit(slot, None, false, Instant::now())?;
     assert!(encoder.poll()?[0].idr);
     state(|d| assert_eq!(d.maps.last(), Some(&None)));
@@ -330,13 +342,59 @@ fn a_focus_map_rides_on_inter_frames_and_turns_on_without_a_reset() -> Result<()
     Ok(())
 }
 #[test]
+fn every_codecs_map_reaches_a_driver_that_reads_all_of_it() -> Result<()> {
+    // The picture of Rubylight #340: 2992 is no multiple of a block's 32 or 64.
+    for codec in 0..3 {
+        for hdr in [false, true] {
+            let stream = Negotiated {
+                codec,
+                hdr: hdr && codec != 0,
+                width: 2992,
+                height: 1440,
+                fps: 90,
+                bitrate_kbps: 39_000,
+                ..Default::default()
+            };
+            reset();
+            let mut encoder = d3d12_session(&stream, ApiVersion(13, 0), FOCUS)?;
+            assert_eq!(
+                initialized().1.rcParams.qpMapMode,
+                _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA
+            );
+            let slot = d3d12_input(&mut encoder, 17)?;
+            let (columns, rows) = encoder_focus::grid(codec, stream.width, stream.height);
+            let importance = vec![4; (columns * rows) as usize];
+            for frame in 0..3 {
+                let mut map = Vec::new();
+                butterpollo_media_policy::nvenc::focus_deltas(
+                    codec,
+                    (stream.width, stream.height),
+                    &importance,
+                    (columns, rows),
+                    &mut map,
+                )
+                .map_err(anyhow::Error::msg)?;
+                encoder.next_map = Some(map);
+                encoder.submit(slot, None, frame == 0, Instant::now())?;
+                encoder.poll()?;
+            }
+            state(|d| {
+                let carried = d.maps.iter().map(Option::is_some).collect::<Vec<_>>();
+                assert_eq!(carried, [false, true, true], "codec {codec}");
+            });
+            drop(encoder);
+            assert_clean();
+        }
+    }
+    Ok(())
+}
+#[test]
 fn a_focus_maps_buffer_is_taken_back_and_refilled_for_the_next_map() -> Result<()> {
     reset();
-    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
-    encoder.enable_qp_map()?;
+    let mut encoder = session_with(&Negotiated::default(), ApiVersion(13, 0), FOCUS)?;
     let slot = input(&mut encoder, 17)?;
     // A map left over from a frame that cannot carry one keeps its buffer.
-    encoder.next_map = Some(vec![7]);
+    encoder.next_map = Some(vec![7; deltas(0).len()]);
     encoder.submit(slot, None, true, Instant::now())?;
     encoder.poll()?;
     assert!(
@@ -347,10 +405,10 @@ fn a_focus_maps_buffer_is_taken_back_and_refilled_for_the_next_map() -> Result<(
     // the first's slot handed back, so the maps ride one allocation.
     let mut address = None;
     for _ in 0..2 {
-        let mut deltas = std::mem::take(&mut encoder.map_scratch);
-        deltas.extend([-3, 3]);
-        address.get_or_insert(deltas.as_ptr());
-        encoder.next_map = Some(deltas);
+        let mut map = std::mem::take(&mut encoder.map_scratch);
+        map.extend(deltas(0));
+        address.get_or_insert(map.as_ptr());
+        encoder.next_map = Some(map);
         encoder.submit(slot, None, false, Instant::now())?;
         encoder.poll()?;
     }
@@ -361,7 +419,7 @@ fn a_focus_maps_buffer_is_taken_back_and_refilled_for_the_next_map() -> Result<(
     state(|d| {
         assert_eq!(
             d.maps,
-            [None, Some(vec![-3, 3]), Some(vec![-3, 3])],
+            [None, Some(deltas(0)), Some(deltas(0))],
             "the recycled buffer carries the same values"
         )
     });
@@ -373,18 +431,17 @@ fn a_focus_maps_buffer_is_taken_back_and_refilled_for_the_next_map() -> Result<(
 fn each_pictures_parameters_are_reset_not_left_from_the_frame_before() -> Result<()> {
     reset();
     let stream = Negotiated::default();
-    let mut encoder = session(&stream, ApiVersion(13, 0))?;
+    let mut encoder = session_with(&stream, ApiVersion(13, 0), FOCUS)?;
     let slot = input(&mut encoder, 17)?;
-    encoder.enable_qp_map()?;
     // A keyframe, an inter frame that carries a delta map, then one without.
     encoder.submit(slot, None, true, Instant::now())?;
     encoder.poll()?;
-    encoder.next_map = Some(vec![-3, 3]);
+    encoder.next_map = Some(deltas(0));
     encoder.submit(slot, None, false, Instant::now())?;
     encoder.poll()?;
     encoder.submit(slot, None, false, Instant::now())?;
     encoder.poll()?;
-    state(|d| assert_eq!(d.maps, [None, Some(vec![-3, 3]), None]));
+    state(|d| assert_eq!(d.maps, [None, Some(deltas(0)), None]));
     state(|d| {
         // Field by field: the struct has padding (after pictureType, for
         // one) that a copy need not preserve and a literal leaves undefined.
@@ -426,7 +483,7 @@ fn each_pictures_parameters_are_reset_not_left_from_the_frame_before() -> Result
             };
             if frame == 1 {
                 expected.qpDeltaMap = p.qpDeltaMap;
-                expected.qpDeltaMapSize = 2;
+                expected.qpDeltaMapSize = deltas(0).len() as u32;
             }
             macro_rules! same {
                 ($($field:ident),* $(,)?) => {$(

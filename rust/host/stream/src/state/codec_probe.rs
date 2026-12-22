@@ -115,6 +115,14 @@ pub(super) fn focus_verdict(
     )
 }
 
+/// Focus after the driver crashed with it ([`super::encoder_starts`]).
+fn focus_left_out() -> butterpollo_media_policy::encoder_focus::Support {
+    butterpollo_media_policy::encoder_focus::Support::Unsupported {
+        reason: butterpollo_media_policy::encoder_focus::Reason::CodecUnsupported,
+        message: "the graphics driver crashed with it; update the driver, or choose Try again in the Rubylight console".into(),
+    }
+}
+
 /// What an encoder that did not open says about its codec.
 fn failed_outcome(error: &anyhow::Error) -> butterpollo_media_policy::codec_support::Outcome {
     use butterpollo_media_policy::codec_support::Outcome;
@@ -240,6 +248,7 @@ impl Host {
             use std::sync::atomic::Ordering;
             let mut retry = CodecRetry::new(Instant::now());
             let mut retrying = false;
+            h.encoder_starts.warn(&h.warnings);
             loop {
                 if h.stop.load(Ordering::Acquire) {
                     return;
@@ -250,6 +259,8 @@ impl Host {
                 // Probe the driver's ability independently of the stream's
                 // opt-in: the default asks for long-term references in AV1.
                 config.values.remove("amd_ltr_frames");
+                // Nor may a codec depend on the map; the focus check asks for it by itself.
+                config.values.remove("encoder_focus");
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
                     h.probe_codecs_once(&config, retrying)
                 });
@@ -311,6 +322,24 @@ impl Host {
         });
     }
 
+    /// Uses again what was left out after the graphics driver crashed: checked once no stream
+    /// runs, and left out again if the host dies of it.
+    pub fn retry_encoder_starts(self: &Arc<Self>) {
+        use super::encoder_starts::{CODEC_LEFT_OUT, FOCUS_LEFT_OUT};
+        if !self.encoder_starts.forget_failures() {
+            return;
+        }
+        for code in [FOCUS_LEFT_OUT, CODEC_LEFT_OUT] {
+            crate::host_warnings::withdraw(&self.directory, &self.warnings, code);
+        }
+        let host = self.clone();
+        std::thread::spawn(move || {
+            if host.wait_until_idle("encoder") {
+                host.probe_codecs();
+            }
+        });
+    }
+
     /// A launch is being prepared, or a stream runs or closes.
     pub(super) fn launching_or_streaming(&self) -> bool {
         matches!(
@@ -336,13 +365,11 @@ impl Host {
         if stop() {
             return;
         }
-        let system = butterpollo_win_graphics::host_diag::cached();
-        let key = format!(
-            "{} {} {}",
-            env!("CARGO_PKG_VERSION"),
-            system.gpu.as_deref().unwrap_or_default(),
-            system.gpu_driver.as_deref().unwrap_or_default()
-        );
+        if self.encoder_starts.codec_failed() {
+            tracing::info!("no encoder rehearsal: the graphics driver crashed in an encoder");
+            return;
+        }
+        let key = super::encoder_starts::driver_key();
         let path = self.directory.join("encoder-rehearsal.txt");
         match self.rehearsal_note.begin(&path, &key) {
             Ok(true) => {}
@@ -375,9 +402,12 @@ impl Host {
                 ..Default::default()
             };
             let began = Instant::now();
+            // A crash here is one for every stream with this codec.
+            let start = self.encoder_starts.begin(codec, false);
             let rehearsed = butterpollo_win_graphics::capture::ComGuard::new().and_then(|_com| {
                 butterpollo_win_graphics::encoder::Encoder::rehearse(&stream, config, &stop)
             });
+            drop(start);
             let ended = match &rehearsed {
                 Ok(Some(done)) if done.picture.is_some() => Ended::Encoded,
                 Ok(Some(_)) => Ended::NoPicture,
@@ -517,6 +547,10 @@ impl Host {
                 outcomes.push((probed, Outcome::Disabled));
                 continue;
             }
+            if self.encoder_starts.left_out(codec, false) {
+                outcomes.push((probed, Outcome::LeftOut));
+                continue;
+            }
             if probed.yuv444 {
                 // A 4:2:0 gap is explained already.
                 if flags & probed.chroma_420().bit() == 0 {
@@ -544,6 +578,7 @@ impl Host {
                 yuv444: probed.yuv444,
                 ..Default::default()
             };
+            let start = self.encoder_starts.begin(codec, false);
             match butterpollo_win_graphics::encoder::Encoder::new_checking(
                 &negotiated,
                 config.get("output_name", ""),
@@ -570,8 +605,9 @@ impl Host {
                                 flags |= bit;
                                 outcome =
                                     butterpollo_media_policy::codec_support::Outcome::Available;
+                                // Another try keeps what the last pass found until it ends.
                                 self.codecs
-                                    .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
+                                    .fetch_or(flags, std::sync::atomic::Ordering::AcqRel);
                                 if encoder.supports_invalidation() {
                                     flags |= 0x40000000;
                                 }
@@ -588,6 +624,7 @@ impl Host {
                             _ => std::thread::sleep(Duration::from_millis(5)),
                         }
                     }
+                    drop(start);
                     // The focus check is a 4:2:0 verdict per codec and depth.
                     if outcome == butterpollo_media_policy::codec_support::Outcome::Available
                         && !probed.yuv444
@@ -595,7 +632,12 @@ impl Host {
                         && let Some(index) =
                             butterpollo_media_policy::encoder_focus::support_index(codec, hdr)
                     {
-                        focus[index] = focus_verdict(encoder.probe_focus());
+                        focus[index] = if self.encoder_starts.left_out(codec, true) {
+                            focus_left_out()
+                        } else {
+                            let _start = self.encoder_starts.begin(codec, true);
+                            focus_verdict(encoder.probe_focus())
+                        };
                     }
                     outcomes.push((probed, outcome));
                 }

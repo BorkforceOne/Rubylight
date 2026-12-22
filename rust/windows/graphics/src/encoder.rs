@@ -716,6 +716,10 @@ impl Encoder {
             _ => Ok(()),
         }
     }
+    /// Whether focus runs only in an encoder made with `encoder_focus` on.
+    pub fn focus_needs_new_encoder(&self) -> bool {
+        matches!(self, Self::Nvenc(e) if e.focus_needs_new_encoder())
+    }
     pub fn set_focus_verify(&mut self, every: Option<u32>) {
         match self {
             Self::Amf(e) => e.set_focus_verify(every),

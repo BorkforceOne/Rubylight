@@ -220,7 +220,12 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
         )?,
         ("POST", "/api/warnings/dismiss") => {
             let code = data.get("code").and_then(Value::as_str).unwrap_or_default();
-            butterpollo_stream::host_warnings::dismiss(&h.directory, &h.warnings, code)?;
+            // "Try again" beside the two warnings about a driver that crashed.
+            if data.get("retry").and_then(Value::as_bool) == Some(true) {
+                h.retry_encoder_starts();
+            } else {
+                butterpollo_stream::host_warnings::dismiss(&h.directory, &h.warnings, code)?;
+            }
             // The tray stops naming it.
             h.wake_maintenance();
             json!({"status":true})

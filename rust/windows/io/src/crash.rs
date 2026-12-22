@@ -30,6 +30,9 @@ use windows::Win32::{
     },
 };
 
+mod fault;
+pub use fault::{Fault, fault};
+
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
 static WRITING: AtomicU32 = AtomicU32::new(0);
 
@@ -638,6 +641,18 @@ mod tests {
         let context: CONTEXT = read(&bytes, exception.ThreadContext.Rva);
         assert_ne!(context.Rip, 0);
         assert_eq!({ exception.ExceptionRecord.ExceptionAddress }, context.Rip);
+        // The next start reads where it was: RaiseException is KernelBase's.
+        let crashed = std::fs::read_dir(directory.path().join("crashes"))
+            .unwrap()
+            .find_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.split('.').nth(1)?.parse::<u32>().ok()
+            })
+            .unwrap();
+        let Fault::Module(module) = fault(directory.path(), crashed, 0) else {
+            panic!("the dump names no module");
+        };
+        assert!(module.eq_ignore_ascii_case("KernelBase.dll"), "{module}");
     }
 
     #[test]

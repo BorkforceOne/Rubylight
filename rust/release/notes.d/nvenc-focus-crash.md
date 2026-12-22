@@ -1,0 +1,3 @@
+# NVIDIA: crashes with Static area sharpening
+- **HEVC and AV1 streams no longer end right after they start with Static area sharpening on.** On one PC the NVIDIA driver crashed at the first pictures and took Rubylight along, many times in one evening. Rubylight now sets this up when the encoder opens. Switching it on during a stream shows one new full picture.
+- **One crash in the graphics driver no longer becomes a row of them.** If the driver crashes while a stream starts, Rubylight goes on without what it tried: first without Static area sharpening, otherwise without that codec. The console says so and offers **Try again**. An updated driver or Rubylight tries it again by itself.

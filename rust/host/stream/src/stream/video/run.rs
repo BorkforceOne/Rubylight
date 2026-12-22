@@ -721,6 +721,16 @@ impl SessionThread<'_> {
                 rebuild_encoder = true;
                 pacer.reset_source_phase();
             }
+            // Turned on during the stream, focus can need an encoder made for it.
+            focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
+            if focus.on()
+                && encoder
+                    .as_ref()
+                    .is_some_and(|encoder| encoder.focus_needs_new_encoder())
+            {
+                rebuild_encoder = true;
+                pacer.reset_source_phase();
+            }
             let rebuilt = rebuild_encoder;
             if rebuild_encoder {
                 match rebuild_encoder_now(

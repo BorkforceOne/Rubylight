@@ -491,6 +491,20 @@ unsafe extern "C" fn encode(raw: *mut c_void, parameters: *mut NV_ENC_PIC_PARAMS
             d.fence = value;
         }
         let codec = state_codec(d);
+        if !p.qpDeltaMap.is_null() {
+            let (_, config) = d.initialized.unwrap();
+            assert_eq!(
+                config.rcParams.qpMapMode, _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA,
+                "the driver makes the map's state when the encoder is initialized; without it, a map reads a null pointer (Rubylight #340)"
+            );
+            let (columns, rows) =
+                butterpollo_media_policy::nvenc::delta_grid(codec, p.inputWidth, p.inputHeight);
+            assert_eq!(
+                p.qpDeltaMapSize,
+                columns * rows,
+                "one offset for every block, those cut by the picture's edge too"
+            );
+        }
         let buffer = d.outputs.get_mut(&(p.outputBitstream as usize)).unwrap();
         buffer.bytes = p.inputTimeStamp.to_le_bytes().to_vec();
         buffer.bytes.extend((8..d.picture).map(|i| i as u8));
@@ -683,6 +697,11 @@ unsafe extern "C" fn reconfigure(
     state(|d| {
         d.reconfigure_count += 1;
         note(d, "reconfigure");
+        assert_eq!(
+            config.rcParams.qpMapMode,
+            d.initialized.unwrap().1.rcParams.qpMapMode,
+            "the map's mode is the one the encoder was initialized with (Rubylight #340)"
+        );
         d.reconfigured = Some((p, config));
         if d.reject_reconfigure || (d.reject_in_place && p.resetEncoder() == 0) {
             if d.remove_on_refusal == Some(p.resetEncoder() != 0) {

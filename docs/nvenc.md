@@ -52,12 +52,16 @@ NVENC takes the compute queue's output as AMF does. The session opens on the com
 
 Focus works as on AMF: the D3D12 compute conversion builds the importance map from its still-age detector (`compute::Converter::latest_map`), and the same rules pick the frames that carry it ([`amf::focus`](../rust/windows/graphics/src/amf/focus.rs)). No map goes on a keyframe, a recovery picture, the encoder's first frame or the 30 frames after them, or when the map is uniform or not newer than the last one used. Without the D3D12 conversion, focus is off with the same reason as on AMF.
 
-- **Delta map.** NVENC takes the map as a per-picture `qpDeltaMap` (`NV_ENC_QP_MAP_DELTA`): one signed offset per 16x16 macroblock for H.264, per 32x32 CTB for HEVC (the only CTB size NVENC codes) and per 64x64 superblock for AV1 (`nvenc::focus_deltas`). Turning focus on switches `qpMapMode` with a reconfigure, without a reset or a keyframe. The emphasis map is H.264-only, so it is not used.
+- **Delta map.** NVENC takes the map as a per-picture `qpDeltaMap` (`NV_ENC_QP_MAP_DELTA`): one signed offset per 16x16 macroblock for H.264, per 32x32 CTB for HEVC (the only CTB size NVENC codes) and per 64x64 superblock for AV1 (`nvenc::focus_deltas`). The mode belongs to the session's first configuration, as in OBS: an encoder made with focus on gets `qpMapMode` at initialize, and focus turned on during a stream makes a new encoder, which starts with a keyframe. A reconfigure never changes the mode: the driver accepted that and then read a null pointer around the first pictures with a map (RTX 5060 Laptop, driver 621.47, 8.0.2, [#340](https://github.com/RamazanKara/Rubylight/issues/340)). The emphasis map is H.264-only, so it is not used.
 - **Same weight as AMF.** Each importance step is half a QP (two q-index steps on AV1), the effect AMF's map measured on the RX 7900 XT. The offsets are centred on the picture's mean importance, so the map moves bits between blocks and leaves the frame's QP to the rate control and its one-frame VBV.
 - **Startup check.** The probe encodes half-and-half maps, as on AMF, on a session of its own with the delta map and per-block statistics, so the codec check never depends on either. GeForce drivers cap the sessions open at once, so the probe closes the stream's session first and opens it again after, never two at a time. It reads each block's QP from `NV_ENC_OUTPUT_STATS_BLOCK` and needs an effect of 2 QP (8 q-index on AV1). Block statistics need API 12.1, NVIDIA driver 531.61 or newer (`NV_ENC_CAPS_OUTPUT_BLOCK_STATS`); without them focus reports that ROI cannot be verified and says whether the driver is too old or the GPU has none (an RTX 2070 SUPER reports none on driver 621.24).
 - **Verification during a stream.** `encoder_focus_verify` turns block statistics on when the encoder is made, and `qp_delta` then reports the QP difference between the least and most important blocks, as on AMF.
 
 The D3D11 conversion builds no map, so focus needs the D3D12 conversion on NVENC too.
+
+## After a crash in the driver
+
+A fault inside the driver ends the host. Each start of an encoder is noted in `encoder-starts.json` before the driver is asked and taken back after ten seconds of pictures ([`encoder_start`](../rust/core/media-policy/src/encoder_start.rs)), on every GPU vendor. The next host start that finds a note reads the module at fault from the crash dump. A crash in the graphics driver counts at once, an end without a dump only twice in a row, a crash in other code not at all. Encoder focus is then left out, or, without focus, the codec: it is no longer offered, so clients take another. H.264 always stays. The console says so and offers **Try again**; a new driver, graphics card or Rubylight version forgets it too. The startup check, the focus check and the encoder rehearsal are noted the same way, and no rehearsal runs after a codec failed.
 
 ## Driver settings and Reflex
 
@@ -144,7 +148,7 @@ The rows above pass the fake-driver tests. These behaviours follow NVIDIA's head
 - The D3D12 session: fence points, READBACK output and completion by fence.
 - Sessions opened with API 11.0 to 12.1 (drivers older than about 551.76): the longer initialize, reconfigure and lock structures, and a reconfigure with and without `resetEncoder` and `forceIDR`.
 - A changed picture size or pixel format, or a bitrate change that needs an encoder reset, while a game holds the GPU: on D3D12 and D3D11 the drain waits up to 3 s for the pictures in flight. Reference invalidation and teardown still wait 100 ms.
-- Encoder focus: the delta map's effect per codec, `qpMapMode` switched by a reconfigure, and the block statistics the probe reads.
+- Encoder focus: the delta map's effect per codec, maps in a stream's session opened with `qpMapMode` on, and the block statistics the probe reads.
 - The GPU clocks profile: that the driver takes it for the running host, and NVENC's encode time with it on and off on a lightly loaded GPU.
 - The driver settings: reading and writing each one through NVAPI, and the restore after a session and after a crash.
 - Forced Vertical sync on the virtual display (`nvidia_virtual_display_vsync`): that a game started after the write takes it, and that it gives the full frame rate with DLSS frame generation. It makes no NVAPI call the driver settings do not already make.

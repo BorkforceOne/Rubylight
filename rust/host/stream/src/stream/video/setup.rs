@@ -388,11 +388,7 @@ impl SessionThread<'_> {
             .launch
             .timeline
             .step("enhancement", || enhancer.apply(&s, &c, 0, first.clone()));
-        m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
-            .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;
-        drop(first_for_encoder);
-        drop(first);
-        let focus = crate::stream_focus::Focus::start(
+        let mut focus = crate::stream_focus::Focus::start(
             &c,
             butterpollo_media_policy::encoder_focus::Context {
                 codec: s.config.codec,
@@ -407,6 +403,12 @@ impl SessionThread<'_> {
             &s.encoder_focus_state,
             &s.launch.warnings,
         );
+        focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
+        let c = focus.encoder_starts(&h.encoder_starts, &c);
+        m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
+            .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;
+        drop(first_for_encoder);
+        drop(first);
         // One frame a second gets QP feedback for `qp_delta`.
         let focus_verify =
             crate::stream::config::encoder_focus_verify(&c).then(|| s.config.fps.max(1));
