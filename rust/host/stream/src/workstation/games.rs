@@ -152,7 +152,9 @@ fn work_facts(h: &Shared) -> Facts {
     }
     Facts {
         windows_home: windows_edition() == Some(Edition::Home),
-        checking: super::services::checking(&h.directory),
+        // A check whose child session Windows still has to close isn't over: it can be repeated.
+        checking: super::services::checking(&h.directory)
+            || super::services::cleanup_pending_at(&h.directory),
         ..setup_facts(super::services::provisioning(h).ok(), PrivatePads::lately)
     }
 }
@@ -200,6 +202,18 @@ fn the_saved_setup_says_what_is_missing_and_an_unreadable_one_nothing() {
     assert_eq!(why(setup(true, true, true), || false), Closed::NoDriver);
     assert_eq!(why(setup(true, true, true), || true), Closed::NotReady);
     assert_eq!(why(None, unasked), Closed::NotReady);
+}
+
+#[test]
+fn a_check_goes_on_until_windows_has_closed_its_session() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let host = &fixture.host;
+    let checking = || work_facts(host).checking;
+    assert!(!checking());
+    super::services::set_cleanup_pending_for_test(&host.directory, true);
+    assert!(checking());
+    super::services::set_cleanup_pending_for_test(&host.directory, false);
+    assert!(!checking());
 }
 
 /// Let a test stand on a PC of another kind, with [`Facts`] of its own.
