@@ -1,11 +1,11 @@
 //! Redaction of the host's logs and diagnostics for a support bundle. Out go what identifies the
 //! person rather than the problem: IP addresses (loopback and unspecified ones stay, and a local
 //! one is marked as such), MAC addresses, user folders on Windows, macOS and Linux, the Windows
-//! user names, the PC's name, paired devices' names, the library's game titles, and the value after
-//! a secret's name (`pin=`, `token=`, `Bearer`). In stay what support needs to diagnose a stream:
-//! error codes, GPU and driver names and versions, codecs, timings, ports, stream IDs and log
-//! levels. A known name becomes a mark that keeps lines comparable: `[user]`, `[pc]`,
-//! `[device-2]`, `[app-3]`.
+//! user names, the PC's name, paired devices' names, the library's game titles, the host names of
+//! the user's own web addresses, and the value after a secret's name (`pin=`, `token=`,
+//! `Bearer`). In stay what support needs to diagnose a stream: error codes, GPU and driver names
+//! and versions, codecs, timings, ports, stream IDs and log levels. A known name becomes a mark
+//! that keeps lines comparable: `[user]`, `[pc]`, `[host]`, `[device-2]`, `[app-3]`.
 //!
 //! A version written as four small numbers (`1.2.3.4`) can't be told from an IPv4 address and is
 //! redacted as one; driver versions have a group above 255 and stay.
@@ -431,6 +431,11 @@ impl Redactor {
     /// The PC's name, or the name clients show for it.
     pub fn pc(&mut self, name: &str) {
         self.add(name, "[pc]".into(), true);
+    }
+
+    /// The host name of a web address the user set up, such as the console's behind a proxy.
+    pub fn host(&mut self, name: &str) {
+        self.add(name, "[host]".into(), true);
     }
 
     /// A paired device's name.

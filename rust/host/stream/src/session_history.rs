@@ -173,7 +173,7 @@ impl History {
     }
     /// Adds an entry as the newest session and has it saved: on the saver thread
     /// when it runs, so a stream's teardown never waits for the disk.
-    fn push(&self, entry: Entry) {
+    pub(crate) fn push(&self, entry: Entry) {
         self.store
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
