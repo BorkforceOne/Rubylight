@@ -7,7 +7,7 @@ use rubylight_protocol::launch_curtain::{CurtainState, LAUNCH_PARAMETER, Phase, 
 const ON: &str = "launch_curtain=true\n";
 
 /// The DESCRIBE's `a=x-rl-control` lines, joined.
-async fn control_ids(h: &Harness, launch: &Launch, sequence: u32) -> Result<String> {
+pub(super) async fn control_ids(h: &Harness, launch: &Launch, sequence: u32) -> Result<String> {
     let describe = h.rtsp(launch, sequence, "DESCRIBE", "").await?;
     Ok(describe
         .lines()

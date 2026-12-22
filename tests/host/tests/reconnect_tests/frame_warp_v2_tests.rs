@@ -2,6 +2,7 @@
 //! loop: a version 2 request brings a model, the frames' tags and a meta for each, and the gyro
 //! pad's readings reach the metas; an older Nightjar's version 1 request, and a client that never
 //! asks, get nothing while the stream goes on. No GPU pass runs, so the host learns nothing.
+use super::frame_warp_tests::heard;
 use super::*;
 use butterpollo_media_policy::frame_warp::{
     FRAME_WARP_MODEL_MESSAGE_TYPE, FRAME_WARP_REQUEST_MESSAGE_TYPE, FRAME_WARP_TAGS_MESSAGE_TYPE,
@@ -37,18 +38,6 @@ fn gyro(xyz: [f32; 3]) -> Vec<u8> {
         b[12 + 4 * axis..16 + 4 * axis].copy_from_slice(&value.to_le_bytes());
     }
     b
-}
-
-/// The Frame Warp messages of `kind` the client heard.
-fn heard(client: &Client, kind: u16) -> Vec<Vec<u8>> {
-    client
-        .frame_warp
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(k, _)| *k == kind)
-        .map(|(_, payload)| payload.clone())
-        .collect()
 }
 
 /// The newest meta the client heard.

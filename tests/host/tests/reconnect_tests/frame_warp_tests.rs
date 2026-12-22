@@ -2,6 +2,7 @@
 //! tags its frames as the video senders do; no GPU pass runs, so the host learns nothing and
 //! sends only the model a request is answered with, the tags and their metas
 //! (`frame_warp_v2_tests.rs`).
+use super::cursor_state_tests::relative_move;
 use super::*;
 use butterpollo_media_policy::frame_warp::{
     FRAME_WARP_MODEL_MESSAGE_TYPE, FRAME_WARP_REQUEST_MESSAGE_TYPE, FRAME_WARP_TAGS_MESSAGE_TYPE,
@@ -20,18 +21,8 @@ fn request(enabled: bool) -> Vec<u8> {
     .to_vec()
 }
 
-/// A relative mouse move, as Moonlight sends it (0x0206, magic 7).
-fn mouse_move(dx: i16, dy: i16) -> Vec<u8> {
-    let mut b = vec![0u8; 12];
-    b[..4].copy_from_slice(&8u32.to_be_bytes());
-    b[4..8].copy_from_slice(&7u32.to_le_bytes());
-    b[8..10].copy_from_slice(&dx.to_be_bytes());
-    b[10..12].copy_from_slice(&dy.to_be_bytes());
-    b
-}
-
 /// The Frame Warp messages of `kind` the client heard.
-fn heard(client: &Client, kind: u16) -> Vec<Vec<u8>> {
+pub(super) fn heard(client: &Client, kind: u16) -> Vec<Vec<u8>> {
     client
         .frame_warp
         .lock()
@@ -75,8 +66,8 @@ async fn a_request_brings_a_model_and_tags_that_carry_the_mouse() -> Result<()> 
     assert!(!model.mouse_locked && !model.stick_locked, "{model:?}");
     until("the first tags", WAIT, || newest_tag(&client).is_some()).await;
 
-    client.send_encrypted(&launch.key, 1, 0x0206, &mouse_move(40, -8));
-    client.send_encrypted(&launch.key, 2, 0x0206, &mouse_move(2, 3));
+    client.send_encrypted(&launch.key, 1, 0x0206, &relative_move(40, -8));
+    client.send_encrypted(&launch.key, 2, 0x0206, &relative_move(2, 3));
     until("a tag that carries both moves", WAIT, || {
         newest_tag(&client).is_some_and(|tag| (tag.mouse_x, tag.mouse_y) == (42, -5))
     })

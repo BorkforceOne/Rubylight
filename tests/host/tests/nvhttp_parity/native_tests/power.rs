@@ -1,6 +1,7 @@
 //! `/power` and `/update` against a fake backend: every grant, gate and
 //! refusal. Nothing here can reach Windows' restart or shutdown: the default
 //! backend under `cfg(test)` panics, and each test installs [`Fake`].
+use super::wake::lan;
 use super::*;
 use anyhow::Result;
 use butterpollo_session::power_action::{Action, RESTART_SHUTDOWN_OFF, SleepStates, Unconfirmed};
@@ -60,13 +61,6 @@ fn grant(s: &Setup, granted: bool) {
         extra.insert("allow_restart_shutdown".into(), true.into());
     } else {
         extra.remove("allow_restart_shutdown");
-    }
-}
-/// The request reached the PC on the wake fixture's Ethernet address.
-fn lan(s: &Setup) -> Connection {
-    Connection {
-        local: "192.168.4.20:47984".parse().unwrap(),
-        ..s.connection.clone()
     }
 }
 async fn power(s: &Setup) -> Power {

@@ -3,20 +3,12 @@
 //! - Opted-in clients receive `0x554C` in `DESCRIBE` and authoritative `StateSync` snapshots.
 //! - Mix updates apply cleanly and non-owner `SetHostOutput` attempts are refused and resynced.
 
+use super::curtain_tests::control_ids;
 use super::*;
 use rubylight_protocol::party_audio::{
     DUCK_SUBTLE_Q15, LAUNCH_PARAMETER, Opcode, PARTY_AUDIO_CONTROL_MESSAGE_TYPE, PartyAudioCommand,
     PartyAudioState, UNITY_GAIN_Q15, flags, pct_to_gain_q15, slot_flags,
 };
-
-async fn describe_control_lines(h: &Harness, launch: &Launch, sequence: u32) -> Result<String> {
-    let describe = h.rtsp(launch, sequence, "DESCRIBE", "").await?;
-    Ok(describe
-        .lines()
-        .filter(|line| line.starts_with("a=x-rl-control:"))
-        .collect::<Vec<_>>()
-        .join("|"))
-}
 
 fn decoded_states(client: &Client) -> Vec<PartyAudioState> {
     client
@@ -43,7 +35,7 @@ fn send_party_command(client: &Client, launch: &Launch, seq: &mut u32, cmd: Part
 async fn stock_moonlight_never_sees_party_audio_describe_or_control_frames() -> Result<()> {
     let h = Harness::new(10_000, 1).await?;
     let stock = h.launch(0, false).await?;
-    let lines = describe_control_lines(&h, &stock, 10).await?;
+    let lines = control_ids(&h, &stock, 10).await?;
     assert!(
         !lines.contains("0x554c"),
         "stock client must not see 0x554c in DESCRIBE: {lines}"
@@ -77,7 +69,7 @@ async fn opted_in_party_audio_control_syncs_mix_and_blocks_guest_host_output() -
         owner_launch.guest().is_none(),
         "expected client 0 to stream as session owner"
     );
-    let lines = describe_control_lines(&h, &owner_launch, 10).await?;
+    let lines = control_ids(&h, &owner_launch, 10).await?;
     assert!(lines.contains("0x554c"), "missing 0x554c: {lines}");
     let (owner_session, owner_client) = h.play(&owner_launch).await?;
 
