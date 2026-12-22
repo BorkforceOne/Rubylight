@@ -2470,6 +2470,9 @@ impl HostMcpDispatcher {
             )
         };
 
+        // Encoding a large picture takes a while: what is ready only after the human ended
+        // the session stays here.
+        exec_guard.check_human_epoch()?;
         Ok(McpResult::ScreenCapture(FrameCaptureResult {
             width,
             height,
@@ -4022,6 +4025,7 @@ mod tests {
         on_before_text: Option<GuardCheckHook>,
         on_before_hotkey: Option<GuardCheckHook>,
         on_clipboard_get: Option<Box<dyn FnOnce() + Send>>,
+        on_capture: Option<Box<dyn FnOnce() + Send>>,
     }
 
     impl Default for FakeBackendState {
@@ -4058,6 +4062,7 @@ mod tests {
                 on_before_text: None,
                 on_before_hotkey: None,
                 on_clipboard_get: None,
+                on_capture: None,
             }
         }
     }
@@ -4224,6 +4229,10 @@ mod tests {
                 }
             }
             let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+            let hook = self.state().on_capture.take();
+            if let Some(hook) = hook {
+                hook();
+            }
             Ok((w, h, rgba, seq))
         }
 
@@ -4807,6 +4816,43 @@ mod tests {
         let denied = read(3);
         assert!(denied.result.is_none());
         assert_eq!(denied.error.unwrap().code, McpErrorCode::Preempted);
+    }
+
+    #[test]
+    fn a_screenshot_the_human_denies_while_it_is_encoded_is_not_returned() {
+        for raw_rgba in [false, true] {
+            let backend = FakeBackend::new();
+            let dispatcher = Arc::new(HostMcpDispatcher::new(
+                enabled_cfg(false, 10),
+                backend.clone(),
+                false,
+            ));
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, None), 100)
+                    .ok
+            );
+            let capture = |id| {
+                let op = McpOp::ScreenCapture {
+                    crop: None,
+                    max_width: None,
+                    max_height: None,
+                    format: None,
+                    quality: None,
+                    raw_rgba,
+                };
+                dispatcher.handle_request(req(id, McpProfile::ComputerUse, op), 100 + id)
+            };
+            assert!(capture(2).ok);
+            // The screen is copied, and every check of the copy is over.
+            let human = Arc::clone(&dispatcher);
+            backend.state().on_capture = Some(Box::new(move || {
+                let _ = human.deny_local(103);
+            }));
+            let denied = capture(3);
+            assert!(denied.result.is_none());
+            assert_eq!(denied.error.unwrap().code, McpErrorCode::Preempted);
+        }
     }
 
     #[test]
