@@ -599,27 +599,6 @@
     }
   }
 
-  async function handleStopBackgroundGame() {
-    if (!status || actionsLocked) return;
-    const ok = await confirm({
-      title: 'End this background game?',
-      message: 'The game closes at once on this PC and on the device playing it. Progress it has not saved is lost.',
-      confirm: 'End game',
-      danger: true,
-    });
-    if (!ok || actionsLocked) return;
-    sessionBusyAction = 'stop_background_game';
-    try {
-      await api.workstations.stopBackgroundGame();
-      await load(false, { preserveDirty: true });
-      notify('Background game ended.', 'ok');
-    } catch (error) {
-      saveFailed('Ending the background game failed', error);
-    } finally {
-      sessionBusyAction = '';
-    }
-  }
-
   async function handleRestartSession() {
     await runSessionAction(
       'restart_session',
@@ -1140,14 +1119,7 @@
 
     <div class="options">
       {#if !stale}
-        <BackgroundGames
-          mode={status.background_mode}
-          isolated={status.background_isolated}
-          game={status.background_game}
-          busy={sessionBusyAction === 'stop_background_game'}
-          disabled={actionsLocked}
-          onstop={handleStopBackgroundGame}
-        />
+        <BackgroundGames mode={status.background_mode} />
       {/if}
       <ProfilePanel
         saved={status.access.profile}

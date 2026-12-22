@@ -321,19 +321,9 @@ export interface WorkstationCapabilities {
   desktop_presentation: boolean;
 }
 
-/** The background game in a Windows session of its own. The names are missing while it starts or closes. */
-export interface IsolatedGame {
-  step: 'starting' | 'connecting' | 'playing' | 'paused' | 'closing';
-  device?: string;
-  app?: string;
-}
-
 export interface WorkstationStatus {
   enabled: boolean;
   background_mode?: 'workstation' | 'coop_helper' | 'invalid';
-  /** This host can run background games in a Windows session of their own. */
-  background_isolated?: boolean;
-  background_game?: IsolatedGame;
   checks: WorkstationCheck[];
   access: WorkstationAccess;
   capabilities?: WorkstationCapabilities;
@@ -2721,14 +2711,11 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
   const displays = normalizeDisplays(data.displays);
   const peripherals = normalizePeripherals(data.peripherals);
   const repair = normalizeRepairAction(data.repair);
-  const isolatedGame = normalizeIsolatedGame(data.background_game);
   return {
     enabled: data.enabled === true,
     ...(data.background_mode === 'workstation' || data.background_mode === 'coop_helper' || data.background_mode === 'invalid'
       ? { background_mode: data.background_mode }
       : {}),
-    ...(data.background_isolated === true ? { background_isolated: true } : {}),
-    ...(isolatedGame !== undefined ? { background_game: isolatedGame } : {}),
     checks,
     access: normalizeAccess(data.access),
     ...(capabilities !== undefined ? { capabilities } : {}),
@@ -2744,19 +2731,6 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(displays !== undefined ? { displays } : {}),
     ...(peripherals !== undefined ? { peripherals } : {}),
     ...(repair !== undefined ? { repair } : {}),
-  };
-}
-
-const ISOLATED_STEPS: readonly string[] = ['starting', 'connecting', 'playing', 'paused', 'closing'];
-
-function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const { step, device, app } = raw as Record<string, unknown>;
-  if (typeof step !== 'string' || !ISOLATED_STEPS.includes(step)) return undefined;
-  return {
-    step: step as IsolatedGame['step'],
-    ...(typeof device === 'string' && device.trim() ? { device: device.trim() } : {}),
-    ...(typeof app === 'string' && app.trim() ? { app: app.trim() } : {}),
   };
 }
 
@@ -2969,9 +2943,6 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           repair_id: repairId,
         }),
       ),
-    stopBackgroundGame: async (): Promise<void> => {
-      await call<unknown>('POST', '/api/workstations', { action: 'stop_background_game' });
-    },
     agentAction: async (
       action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent',
       requestId?: string,
