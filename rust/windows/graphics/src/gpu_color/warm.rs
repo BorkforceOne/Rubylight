@@ -185,13 +185,38 @@ mod tests {
     use super::*;
     use windows::core::Interface;
 
+    /// Whether `gpu` has the 10-bit texture a converter draws HDR into. Windows Server 2022, which
+    /// GitHub tests on, draws in software without one.
+    fn has_ten_bit(gpu: &Device) -> bool {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 128,
+            Height: 128,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_P010,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET.0
+                | D3D11_BIND_SHADER_RESOURCE.0
+                | D3D11_BIND_UNORDERED_ACCESS.0) as u32,
+            ..Default::default()
+        };
+        let mut made = None;
+        // SAFETY: the device and the description are live, and `made` takes the texture.
+        unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut made)) }.is_ok()
+    }
+
     #[test]
     fn every_converter_of_a_device_uses_the_shader_made_first() -> Result<()> {
         let gpu = Device::warp_for_test()?;
+        let ten_bit = has_ten_bit(&gpu);
         warm(&gpu, true, Duration::from_secs(30))?;
         let made = gpu.shaders.compute(&gpu.device, b"yuv420_cs\0")?.as_raw();
         // A stream's encoder holds a clone of the capture's device; 8 and 10 bit share one entry.
-        for hdr in [false, true] {
+        for hdr in [false, true].into_iter().filter(|hdr| !hdr || ten_bit) {
             let stream = Negotiated {
                 width: 128,
                 height: 128,
