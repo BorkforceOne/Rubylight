@@ -485,7 +485,7 @@ test('the play page says what this device may do, and hears when the console cha
   assert.ok(rustText('webrtc/src/session/actor.rs').includes(`"${access.MAY_NOT_START}"`));
   assert.match(readFileSync(new URL('./src/components/devices/access.ts', import.meta.url), 'utf8'), /label: 'Play games'/);
   const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
-  assert.match(page, /\|\| !access\.launch\) return;\n    streamAccess = access;/);
+  assert.match(page, /\|\| !access\.launch\) return;\r?\n    streamAccess = access;/);
 });
 
 test('a start that was stopped cannot fail the one after it', async (t) => {
