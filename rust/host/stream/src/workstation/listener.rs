@@ -2000,46 +2000,62 @@ fn serve_loop_inner<
                             .resources
                             .services
                             .file(&m, offer, bytes[5], download);
-                        let (prior, link) = socket
-                            .respond(|tls, r, send| match selected {
-                                Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
-                                    let (offer, target) = *begin;
-                                    live_ref
-                                        .begin_file_tls(&m, offer, target, tls, r, |reply| {
-                                            send(reply)
-                                        })
-                                        .map(|link| (None, link))
-                                }
-                                Some(FileRequest::Direct(selection)) => {
-                                    let (file, destination, direction, target) = *selection;
-                                    let approval = live_ref.approve_share_transfer(
-                                        file.share,
-                                        destination,
-                                        direction,
-                                    )?;
-                                    live_ref
-                                        .begin_direct_file_tls(
-                                            &m,
-                                            file,
-                                            approval,
-                                            target,
-                                            tls,
-                                            r,
-                                            |reply| send(reply),
-                                        )
-                                        .map(|link| (None, link))
-                                }
-                                Some(FileRequest::Resume(retained)) => live_ref
-                                    .resume_selected_file_tls(&m, &retained, tls, r, |reply| {
-                                        send(reply)
-                                    })
-                                    .map(|(prior, link)| (Some(prior), link)),
-                                _ => {
-                                    tls.receive(&m.workspace_token(), m.generation, r)?;
-                                    Err(service::Error::Denied)
-                                }
-                            })
-                            .map_err(|_| Error::Denied)?;
+                        let begun = socket.respond(|tls, r, send| match selected {
+                            Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
+                                let (offer, target) = *begin;
+                                live_ref
+                                    .begin_file_tls(&m, offer, target, tls, r, |reply| send(reply))
+                                    .map(|link| (None, link))
+                            }
+                            Some(FileRequest::Direct(selection)) => {
+                                let (file, destination, direction, target) = *selection;
+                                let approval = match live_ref.approve_share_transfer(
+                                    file.share,
+                                    destination,
+                                    direction,
+                                ) {
+                                    Ok(approval) => approval,
+                                    Err(error) => {
+                                        // Only an authenticated request gets a refusal.
+                                        tls.receive(&m.workspace_token(), m.generation, r)?;
+                                        return Err(error);
+                                    }
+                                };
+                                live_ref
+                                    .begin_direct_file_tls(
+                                        &m,
+                                        file,
+                                        approval,
+                                        target,
+                                        tls,
+                                        r,
+                                        |reply| send(reply),
+                                    )
+                                    .map(|link| (None, link))
+                            }
+                            Some(FileRequest::Resume(retained)) => live_ref
+                                .resume_selected_file_tls(&m, &retained, tls, r, |reply| {
+                                    send(reply)
+                                })
+                                .map(|(prior, link)| (Some(prior), link)),
+                            _ => {
+                                tls.receive(&m.workspace_token(), m.generation, r)?;
+                                Err(service::Error::Denied)
+                            }
+                        });
+                        let Ok((prior, link)) = begun else {
+                            // The refusal has been sent and nothing was started, so only the
+                            // transfer ends. `respond` closes the socket on any other failure.
+                            if socket.connection_id().strong_count() == 0
+                                || live_ref.recheck_isolation().is_err()
+                                || !live_ref
+                                    .workstation()
+                                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            {
+                                return Err(Error::Denied);
+                            }
+                            break;
+                        };
                         let lifetime = live_ref.file_lifetime(link).ok_or(Error::Denied)?;
                         if engine
                             .resources

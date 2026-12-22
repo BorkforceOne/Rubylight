@@ -1,0 +1,1 @@
+- **A refused Workstation download no longer ends the session.** Downloading a copied file after something else was copied on the PC could disconnect the whole Workstation. Now only that download fails, and you can try again.

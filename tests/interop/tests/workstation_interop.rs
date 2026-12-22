@@ -121,6 +121,12 @@ struct InputTargetState {
     lost: AtomicBool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum FileRefusal {
+    NoLongerOffered,
+    FolderNotShared,
+}
+
 #[derive(Default)]
 struct Child {
     sample: AtomicU64,
@@ -139,6 +145,7 @@ struct Child {
     only_second_window: AtomicBool,
     fail_first_window: Arc<AtomicBool>,
     input_target: Arc<InputTargetState>,
+    file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
     pasted_text: std::sync::Mutex<Vec<String>>,
     delivered_input: Arc<std::sync::Mutex<Vec<host::presentation::feed::input::Event>>>,
@@ -287,7 +294,11 @@ impl worker::Services for Child {
         };
         use nightjar_core::work_files::Direction;
         assert_eq!(kind, 11);
-        let share = ShareId::new(7).ok()?;
+        let share = match self.file_refusal.lock().unwrap().take() {
+            Some(FileRefusal::NoLongerOffered) => return None,
+            Some(FileRefusal::FolderNotShared) => ShareId::new(8).ok()?,
+            None => ShareId::new(7).ok()?,
+        };
         let destination = DestinationId::new(if download { 11 } else { 13 }).ok()?;
         let mut handle = scratch();
         let selection = if download {
@@ -2167,5 +2178,58 @@ async fn losing_the_input_window_with_input_still_queued_keeps_the_other_window_
         work.child.delivered_input.lock().unwrap().is_empty(),
         "a key queued for the lost target must never be delivered"
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_file_request_leaves_the_session_usable() -> Result<()> {
+    use nightjar_core::work_files::{self, Direction, File, Pending};
+    let work = Work::new().await?;
+    let access = work.access();
+    let device = access
+        .devices
+        .iter()
+        .find(|d| d.name == "Nightjar")
+        .unwrap();
+    work.manage(Management::Grant {
+        expected_revision: access.revision,
+        id: device.id.clone(),
+        grant: Grant {
+            files_read: true,
+            ..device.grant
+        },
+    });
+    let ticket = work.attach(1, SessionAction::Start {});
+    let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+    live.channels
+        .set_capabilities(work.client.workstation_status()?.capabilities);
+    let file = File {
+        direction: Direction::Download,
+        share: 7,
+        source: 11,
+        version: 17,
+        destination: 11,
+        size: 3,
+        sha256: abc_digest(),
+    };
+    for refusal in [FileRefusal::NoLongerOffered, FileRefusal::FolderNotShared] {
+        *work.child.file_refusal.lock().unwrap() = Some(refusal);
+        let pending = Pending::new(live.windows.session(), live.stamp, file, scratch()).unwrap();
+        let pending = live
+            .channels
+            .begin_direct_file(&mut live.windows, pending, 9)
+            .unwrap();
+        let reply = live.other();
+        assert!(
+            matches!(
+                live.channels
+                    .finish_direct_file(&mut live.windows, pending, &reply),
+                Err(work_files::Error::Denied)
+            ),
+            "{refusal:?}"
+        );
+    }
+    live.transfer(file, 9);
+    assert!(work.child.downloaded.load(Ordering::SeqCst));
     Ok(())
 }
