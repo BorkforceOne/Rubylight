@@ -17,7 +17,8 @@ fn three() -> String {
 /// What this Steam does when it is started.
 #[derive(Clone, Copy, PartialEq)]
 enum Start {
-    /// Signs in to the chosen account after this many seconds.
+    /// Signs in to the chosen account after this many seconds. Its window is up for the last
+    /// [`WINDOW_BEFORE`] of them, with nobody signed in.
     SignsIn(u64),
     /// Shows its sign-in window or account chooser and stays there.
     Asks,
@@ -27,6 +28,10 @@ enum Start {
     Ignores(u64),
 }
 
+/// How many seconds Steam shows its window before it signs in.
+const WINDOW_BEFORE: u64 = 5;
+
+#[derive(Clone)]
 struct Fake {
     user: Option<&'static str>,
     client: Client,
@@ -36,6 +41,7 @@ struct Fake {
     download: bool,
     person: bool,
     list: Option<String>,
+    readable: bool,
     choice: Choice,
     start: Start,
     /// Seconds until a Steam asked to close is closed; none when it stays open.
@@ -61,6 +67,7 @@ impl Default for Fake {
             download: false,
             person: false,
             list: Some(two()),
+            readable: true,
             choice: Choice {
                 login: "dad_login".into(),
             },
@@ -96,6 +103,8 @@ impl Fake {
         self.client = match self.start {
             Start::SignsIn(after) if running >= after => self.chosen(),
             Start::Ignores(id) if running >= 5 => Client::SignedIn(number(id)),
+            Start::SignsIn(after) if running + WINDOW_BEFORE >= after => Client::SignedOut,
+            Start::Ignores(_) if running >= 2 => Client::SignedOut,
             Start::Asks if running >= 3 => Client::SignedOut,
             Start::SignsIn(_) | Start::Ignores(_) | Start::Asks | Start::Updates => {
                 Client::Starting
@@ -104,6 +113,25 @@ impl Fake {
         if matches!(self.client, Client::SignedIn(_)) {
             self.starting = None;
         }
+    }
+    /// Somebody at the PC signs in to this account, which Steam then signs in to by itself.
+    fn by_hand(&mut self, id: u64) {
+        let list = self.list.clone().unwrap();
+        let known = accounts(&list).unwrap();
+        self.choice.login = find(&known, id).unwrap().login.clone();
+        self.list = Some(choose(&list, Some(id)).unwrap());
+        self.client = Client::SignedIn(number(id));
+        (self.starting, self.closing) = (None, None);
+    }
+    /// The PC restarts, and Steam with it.
+    fn restarts(&mut self) {
+        self.client = Client::Starting;
+        self.starting = Some(self.ms);
+        self.closing = None;
+        self.game_until = 0;
+    }
+    fn closes_asked(&self) -> usize {
+        self.did.iter().filter(|did| **did == "close").count()
     }
     fn signed_in(&self, id: u64) -> bool {
         self.client == Client::SignedIn(number(id))
@@ -127,7 +155,7 @@ impl Pc for Fake {
         }
     }
     fn list(&mut self) -> Option<String> {
-        self.list.clone()
+        self.list.clone().filter(|_| self.readable)
     }
     fn choice(&mut self) -> Choice {
         self.choice.clone()
@@ -175,11 +203,17 @@ fn play(pc: &mut Fake, id: u64) -> Result<Ready, Refusal> {
 fn launch(pc: &mut Fake, wanted: Option<u64>) -> Result<Launch, Refusal> {
     let waits = pc.note.clone();
     let from = pc.ms;
-    let result = for_launch(pc, wanted, waits).map_err(|blocked| {
-        let to = pc.note.as_ref().map(|note| note.to);
-        assert_eq!(blocked.other_device, to != wanted);
-        blocked.why
-    });
+    let result = for_launch(pc, wanted, waits);
+    if result.is_err() {
+        // Only for the account of another device, and never for good: whoever signs in at the PC
+        // plays.
+        assert_ne!(pc.note.as_ref().map(|note| note.to), wanted);
+        let mut helped = pc.clone();
+        helped.by_hand(DAD);
+        helped.stop_at = None;
+        let waits = helped.note.clone();
+        assert!(for_launch(&mut helped, None, waits).is_ok());
+    }
     assert!(pc.ms - from <= 90_000, "a device gives up after 120 s");
     result
 }
@@ -220,6 +254,7 @@ fn mias_note() -> Note {
         failed: false,
         closing: 0,
         returned: 0,
+        seen: false,
     }
 }
 
@@ -434,8 +469,8 @@ fn a_steam_that_does_not_close_is_not_killed() {
     assert_eq!(pc.did, ["close"]);
     assert!(pc.signed_in(DAD) && pc.choice.login == "dad_login");
     // It is watched for a few minutes, and then it stays open for good.
-    assert_eq!(pc.note.clone().unwrap().closing, CLOSING_LOOKS - 1);
-    for _ in 2..CLOSING_LOOKS {
+    assert_eq!(pc.note.clone().unwrap().closing, CLOSING_LOOKS);
+    for _ in 1..CLOSING_LOOKS {
         assert_eq!(back(&mut pc), Ok(Returned::Later));
     }
     assert_eq!(back(&mut pc), Ok(Returned::Dropped));
@@ -448,6 +483,221 @@ fn a_steam_that_does_not_close_is_not_killed() {
     let kept = pc.note.clone().unwrap();
     assert_eq!((kept.to, kept.before), (MIA, Some(DAD)));
     assert!(note.is_some() && pc.signed_in(MIA));
+    // Nor is it asked for ever, or waited for by the next launch without need.
+    let from = pc.ms;
+    assert_eq!(launch(&mut pc, None), Err(Refusal::StaysOpen));
+    assert!(pc.ms - from <= 30_000 && pc.closes_asked() == 1);
+    for _ in 0..60 {
+        if pc.note.clone().unwrap().due(true) {
+            assert_eq!(back(&mut pc), Err(Refusal::StaysOpen));
+        }
+        pc.ms += 60_000;
+    }
+    assert_eq!(pc.closes_asked(), 1 + usize::from(RETURNS));
+    assert_eq!(launch(&mut pc, None), Err(Refusal::StaysOpen));
+}
+
+#[test]
+fn a_sign_in_window_that_does_not_close_is_in_nobodys_way() {
+    let mut pc = Fake {
+        client: Client::SignedOut,
+        closes: None,
+        ..Default::default()
+    };
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Kept(Refusal::StaysOpen))
+    );
+    assert!(pc.ms <= 10_000);
+    // Nothing was changed, so everybody else plays, and nobody waits again.
+    let from = pc.ms;
+    assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Kept(Refusal::StaysOpen))
+    );
+    assert_eq!(pc.ms, from);
+    for _ in 1..CLOSING_LOOKS {
+        assert_eq!(back(&mut pc), Ok(Returned::Later));
+    }
+    assert_eq!(back(&mut pc), Ok(Returned::Dropped));
+    assert!(pc.did == ["close"] && pc.note.is_none());
+}
+
+#[test]
+fn a_game_started_right_after_the_pc_boots_does_not_open_mias_saves() {
+    // Mia played, and the PC was turned off before Dad was back. Steam starts with Windows.
+    for after in 0..12 {
+        for returns in [true, false] {
+            let mut pc = after_mia();
+            pc.restarts();
+            pc.ms += after * 1000;
+            pc.follow();
+            if returns {
+                // The host itself looks at that moment.
+                let _ = back(&mut pc);
+            }
+            assert!(launch(&mut pc, None).is_ok());
+            pc.ms += 60_000;
+            pc.follow();
+            assert!(pc.signed_in(DAD), "{after} s after the start");
+        }
+    }
+}
+
+#[test]
+fn a_game_that_was_just_closed_is_waited_for_on_the_way_back_too() {
+    let mut pc = after_mia();
+    pc.game_until = pc.ms / 1000 + 6;
+    assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Changed)));
+    assert!(pc.signed_in(DAD));
+}
+
+#[test]
+fn a_device_whose_account_is_signed_in_needs_no_list() {
+    let mut pc = after_mia();
+    pc.list = None;
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Ready(Ready::Already))
+    );
+    assert!(pc.did.is_empty() && pc.note.is_some());
+}
+
+#[test]
+fn a_steam_still_closing_is_waited_for_and_then_changed() {
+    // Back on the connecting screen, and the same game again.
+    let mut pc = Fake {
+        stop_at: Some(1),
+        ..Default::default()
+    };
+    launch(&mut pc, Some(MIA)).unwrap();
+    pc.stop_at = None;
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Ready(Ready::Changed))
+    );
+    assert!(pc.signed_in(MIA));
+    assert_eq!(pc.did, ["close", "set", "start"]);
+    // Mia's Steam uploads for longer than the way back waits, and she comes again.
+    pc.did.clear();
+    pc.closes = Some(40);
+    assert_eq!(back(&mut pc), Err(Refusal::StaysOpen));
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Ready(Ready::Changed))
+    );
+    assert!(pc.signed_in(MIA));
+    assert_eq!(pc.did, ["close", "start"]);
+    assert_eq!(pc.note, Some(mias_note()));
+}
+
+/// Numbers that are the same in every run.
+struct Dice(u64);
+impl Dice {
+    fn below(&mut self, limit: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % limit
+    }
+    fn one<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len() as u64) as usize]
+    }
+}
+
+/// Launches of four devices, the host's own looks and everything that can happen at the PC, in any
+/// order. Mia's and Tom's accounts come up only through the host: no other device's game may ever
+/// run in them.
+#[test]
+fn in_no_order_of_events_does_a_game_open_another_devices_saves() {
+    for seed in 0..3_000 {
+        let mut dice = Dice(seed);
+        let mut pc = Fake {
+            list: Some(three()),
+            ..Default::default()
+        };
+        let mut events = vec![];
+        let returns = dice.below(3) > 0;
+        for _ in 0..25 {
+            let playing = pc.ms < pc.game_until * 1000;
+            let event = dice.below(16);
+            events.push(event);
+            match event {
+                0..=4 => {
+                    let wanted = dice.one(&[None, Some(MIA), Some(TOM), Some(DAD)]);
+                    // Now and then the player gives up.
+                    let stop = pc.ms / 1000 + dice.below(60);
+                    pc.stop_at = (dice.below(4) == 0).then_some(stop);
+                    let result = launch(&mut pc, wanted);
+                    let stopped = pc.stop_at.take().is_some_and(|at| pc.ms >= at * 1000);
+                    if stopped || result.is_err() {
+                        continue;
+                    }
+                    // The game starts, and starts Steam where that is closed. By then Steam does
+                    // as it is told: what it does without the host nobody could prevent.
+                    let start = pc.start;
+                    if matches!(start, Start::Ignores(_)) && pc.starting.is_none() {
+                        pc.start = Start::SignsIn(8);
+                    }
+                    pc.game_until = pc.ms / 1000 + 90 + dice.below(200);
+                    for _ in 0..90 {
+                        pc.follow();
+                        if pc.client == Client::Closed {
+                            pc.client = Client::Starting;
+                            pc.starting = Some(pc.ms);
+                        }
+                        pc.ms += 1000;
+                    }
+                    for account in [MIA, TOM] {
+                        assert!(
+                            wanted == Some(account) || !pc.signed_in(account),
+                            "seed {seed}: {wanted:?} plays as {account} after {events:?}, {:?}",
+                            pc.note
+                        );
+                    }
+                    pc.start = start;
+                }
+                // The host looks, as long as nobody plays.
+                5..=7 => {
+                    if !playing && pc.note.as_ref().is_some_and(|note| note.due(returns)) {
+                        let _ = back(&mut pc);
+                    }
+                    pc.ms += 60_000;
+                }
+                8 => pc.ms += dice.below(20) * 1000,
+                9 => pc.game_until = 0,
+                10 => pc.restarts(),
+                11 if !playing => pc.by_hand(DAD),
+                12 if !playing => {
+                    pc.client = Client::Closed;
+                    (pc.starting, pc.closing) = (None, None);
+                }
+                13 => pc.closes = dice.one(&[Some(3), Some(20), Some(45), Some(100), None]),
+                14 => {
+                    pc.start = dice.one(&[
+                        Start::SignsIn(8),
+                        Start::SignsIn(8),
+                        Start::SignsIn(30),
+                        Start::Asks,
+                        Start::Updates,
+                        Start::Ignores(DAD),
+                        Start::Ignores(MIA),
+                    ]);
+                }
+                15 => {
+                    pc.says = dice.below(4) > 0;
+                    pc.readable = dice.below(4) > 0;
+                    pc.writes = dice.below(4) > 0;
+                    pc.person = dice.below(4) == 0;
+                    pc.download = dice.below(4) == 0;
+                }
+                _ => {}
+            }
+            pc.follow();
+        }
+    }
 }
 
 #[test]
@@ -494,8 +744,14 @@ fn a_steam_that_closes_after_the_launch_gave_up_runs_again() {
             "whatever the owner set"
         );
         pc.stop_at = None;
-        // Dad's own device comes meanwhile, and finds him signed in.
-        assert_eq!(launch(pc, Some(DAD)), Ok(Launch::Ready(Ready::Already)));
+        // Dad's own device comes meanwhile, and finds him signed in or Steam closed.
+        let slow = pc.closes == Some(100);
+        let ready = if slow { Ready::Already } else { Ready::Changed };
+        assert_eq!(launch(pc, Some(DAD)), Ok(Launch::Ready(ready)));
+        if !slow {
+            assert!(pc.signed_in(DAD) && pc.note.is_none() && pc.did == ["close", "start"]);
+            continue;
+        }
         pc.ms += 100_000;
         assert_eq!(back(pc), Ok(Returned::Started));
         assert_eq!(pc.did, ["close", "start"]);
@@ -524,6 +780,10 @@ fn what_somebody_chose_meanwhile_stays() {
     let mut pc = Fake::default();
     play(&mut pc, MIA).unwrap();
     pc.client = Client::SignedIn(number(DAD));
+    // Mia is still the choice for the next start: the host does not forget that.
+    assert_eq!(back(&mut pc), Ok(Returned::Later));
+    assert!(pc.note.clone().unwrap().seen);
+    pc.by_hand(DAD);
     assert_eq!(back(&mut pc), Ok(Returned::Dropped));
     assert_eq!(pc.did.len(), 3, "no further restart");
 
@@ -600,17 +860,11 @@ fn the_note_and_the_refusals_name_nobody() {
     let texts: std::collections::BTreeSet<String> = Refusal::ALL
         .iter()
         .map(|why| why.kept())
-        .chain(Refusal::ALL.iter().flat_map(|why| {
-            [true, false].map(|other_device| {
-                let text = Blocked {
-                    why: *why,
-                    other_device,
-                }
-                .text();
-                assert_eq!(text.contains("goes first"), other_device);
-                assert!(text.contains("ry again"), "what to do: {text}");
-                text
-            })
+        .chain(Refusal::ALL.iter().map(|why| {
+            let text = why.blocked();
+            assert!(text.contains("goes first"));
+            assert!(text.contains("ry again"), "what to do: {text}");
+            text
         }))
         .collect();
     for text in &texts {
@@ -673,7 +927,7 @@ fn every_doubt_keeps_steam_and_the_game_starts_as_before() {
         match why {
             Refusal::NotWritten => assert_eq!(note, None),
             Refusal::WaitsForSignIn => assert_eq!(note.unwrap().returned, 1),
-            _ => assert!(!note.unwrap().ran),
+            _ => assert!(note.unwrap().seen),
         }
         assert!(pc.client != Client::Closed && !pc.signed_in(MIA), "{why:?}");
         // Dad signed in by himself where the choice was ignored; his own Steam keeps it.
@@ -716,13 +970,14 @@ fn a_game_never_starts_in_the_account_of_another_device() {
         let note = pc.note.clone().unwrap();
         assert_eq!((note.before, note.to, note.failed), (Some(DAD), MIA, true));
     }
-    // It updates itself with Mia's account chosen: nobody knows whose it will be.
+    // It updates itself with Mia's account chosen: it will be hers, and nobody else's.
     let mut pc = Fake {
         start: Start::Updates,
         ..Default::default()
     };
-    assert_eq!(launch(&mut pc, Some(MIA)), Err(Refusal::Busy));
-    assert!(pc.note.unwrap().failed);
+    assert_eq!(launch(&mut pc, Some(MIA)), Ok(Launch::Kept(Refusal::Busy)));
+    assert!(pc.note.clone().unwrap().failed);
+    assert_eq!(launch(&mut pc, None), Err(Refusal::Busy));
 }
 
 #[test]
@@ -753,13 +1008,12 @@ fn an_account_the_owner_removed_lets_nobody_play_as_mia() {
     // As does everyone once somebody has signed in to another account at the PC.
     pc.client = Client::SignedIn(number(TOM + 1));
     assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
-    assert_eq!(pc.note, None);
-    // Dad signed in at the PC while the list can't be read: there is nothing to put back.
+    // Dad signed in at the PC while the list can't be read: he plays, and the note waits.
     let mut pc = after_mia();
     pc.client = Client::SignedIn(number(DAD));
     pc.list = None;
     assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
-    assert_eq!(pc.note, None);
+    assert!(pc.did.is_empty() && pc.note.is_some());
 }
 
 #[test]
@@ -770,15 +1024,11 @@ fn another_windows_users_steam_is_not_touched_for_a_change_of_this_one() {
     pc.user = Some("S-1-5-21-1-2-3-1002");
     pc.client = Client::SignedIn(number(TOM));
     pc.choice.login = "tom_login".into();
-    assert_eq!(back(&mut pc), Err(Refusal::OtherUser));
+    assert_eq!(back(&mut pc), Ok(Returned::Later));
     assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
     assert_eq!(
         launch(&mut pc, Some(TOM)),
         Ok(Launch::Ready(Ready::Already))
-    );
-    assert_eq!(
-        launch(&mut pc, Some(DAD)),
-        Ok(Launch::Kept(Refusal::OtherUser))
     );
     assert!(pc.did.is_empty() && pc.choice.login == "tom_login" && pc.note == note);
     // Back with the first one, Mia's change is put right.
@@ -813,4 +1063,16 @@ fn a_finished_change_goes_back_by_itself_only_when_the_owner_wants_it() {
         ..note
     };
     assert!(failed.due(true) && failed.due(false));
+    // One that was asked to close is looked at in any case.
+    let closing = Note {
+        closing: 1,
+        returned: RETURNS,
+        ..failed.clone()
+    };
+    assert!(closing.due(false));
+    let given_up = Note {
+        returned: RETURNS,
+        ..failed
+    };
+    assert!(!given_up.due(true));
 }

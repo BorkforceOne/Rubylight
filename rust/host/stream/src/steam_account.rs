@@ -49,7 +49,9 @@ const LAUNCHING: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 struct Inner {
-    note: Option<Note>,
+    /// The changes to put back, one for each Windows user: every one has a Steam sign-in of their
+    /// own.
+    notes: Vec<Note>,
     /// When a client last streamed or was about to.
     streamed: Option<Instant>,
     /// The PC as the latest launch found it, and when.
@@ -66,7 +68,25 @@ struct Quiet {
     stream: Option<Duration>,
 }
 
-/// What the host remembers about the change, with the note as it is on disk.
+impl Inner {
+    /// When `note` is due to be put back.
+    fn at(&self, note: &Note) -> Instant {
+        let wait = if note.failed {
+            AFTER_FAILURE
+        } else {
+            RETURN_AFTER
+        };
+        let quiet = self.streamed.map(|at| at + wait);
+        let retry = self.tried.map(|at| at + RETRY);
+        [quiet, retry]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or_else(Instant::now)
+    }
+}
+
+/// What the host remembers about its changes, with the notes as they are on disk.
 #[derive(Default)]
 pub struct Keeper {
     inner: Mutex<Inner>,
@@ -80,12 +100,15 @@ fn untouched_for() -> Option<Duration> {
 
 impl Keeper {
     pub fn load(directory: &Path) -> Self {
-        let note = std::fs::read(directory.join(NOTE_FILE))
+        let notes: Vec<Note> = std::fs::read(directory.join(NOTE_FILE))
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         Self {
             inner: Mutex::new(Inner {
-                note,
+                // Somebody may have played until this moment, as before an update of the host.
+                streamed: (!notes.is_empty()).then(Instant::now),
+                notes,
                 ..Default::default()
             }),
         }
@@ -123,24 +146,16 @@ impl Keeper {
     pub fn kept(&self) -> Option<String> {
         self.locked().kept.take()
     }
-    /// When the account from before is due to come back; none while nothing is to be put back.
+    /// The change under this Windows user that was not put back.
+    fn note(&self, user: &str) -> Option<Note> {
+        let inner = self.locked();
+        inner.notes.iter().find(|note| note.user == user).cloned()
+    }
+    /// When an account from before is due to come back; none while nothing is to be put back.
     pub fn due(&self, returns: bool) -> Option<Instant> {
         let inner = self.locked();
-        let note = inner.note.as_ref().filter(|note| note.due(returns))?;
-        let wait = if note.failed {
-            AFTER_FAILURE
-        } else {
-            RETURN_AFTER
-        };
-        let quiet = inner.streamed.map(|at| at + wait);
-        let retry = inner.tried.map(|at| at + RETRY);
-        Some(
-            [quiet, retry]
-                .into_iter()
-                .flatten()
-                .max()
-                .unwrap_or_else(Instant::now),
-        )
+        let due = inner.notes.iter().filter(|note| note.due(returns));
+        due.map(|note| inner.at(note)).min()
     }
 }
 
@@ -148,6 +163,8 @@ impl Keeper {
 struct Host<'a> {
     h: &'a Shared,
     root: PathBuf,
+    /// The Windows user the change is for, also when another one signs in to Windows meanwhile.
+    user: Option<String>,
     quiet: Quiet,
     /// The launching device, for the line on its connecting screen.
     device: Option<&'a str>,
@@ -166,6 +183,7 @@ impl<'a> Host<'a> {
         Some(Self {
             h,
             root: account::installation()?,
+            user: account::user(),
             quiet,
             device,
             cancel,
@@ -220,7 +238,7 @@ impl<'a> Host<'a> {
 fn others_stream(h: &Shared, device: Option<&str>) -> bool {
     let other = |launch: &butterpollo_session::session::Launch| {
         launch.role == butterpollo_session::session::Role::Stream
-            && Some(launch.client.uuid.as_str()) != device
+            && !device.is_some_and(|own| crate::nvhttp::same_device(own, &launch.client.uuid))
     };
     let sessions = h.sessions.lock().unwrap();
     sessions.pending.values().any(|p| p.live() && other(p))
@@ -230,32 +248,39 @@ fn others_stream(h: &Shared, device: Option<&str>) -> bool {
             .any(|s| !s.stopping() && other(&s.launch))
 }
 
-/// Writes the note to disk, or removes it there. The host goes by it even when that failed.
-fn keep_note(h: &Shared, note: Option<&Note>) -> bool {
-    let path = h.directory.join(NOTE_FILE);
-    let written = match note {
-        Some(note) => serde_json::to_vec(note)
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| butterpollo_session::state::atomic_write(&path, &bytes)),
-        None => match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        },
-    };
+/// Writes this Windows user's note to disk, or removes it there. The host goes by it even when
+/// that failed.
+fn keep_note(h: &Shared, user: &str, note: Option<&Note>) -> bool {
+    let mut inner = h.steam_account.locked();
+    inner.notes.retain(|kept| kept.user != user);
+    inner.notes.extend(note.cloned());
+    let written = write_notes(&h.directory, &inner.notes);
     if let Err(error) = &written {
         tracing::warn!(%error, "the note about the Steam account could not be saved");
     }
-    h.steam_account.locked().note = note.cloned();
     written.is_ok()
+}
+fn write_notes(directory: &Path, notes: &[Note]) -> Result<()> {
+    let path = directory.join(NOTE_FILE);
+    if !notes.is_empty() {
+        return butterpollo_session::state::atomic_write(&path, &serde_json::to_vec(notes)?);
+    }
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 impl Pc for Host<'_> {
     fn user(&mut self) -> Option<String> {
-        account::user()
+        self.user.clone()
     }
     fn look(&mut self) -> Look {
-        let Ok(processes) = crate::process::session_processes() else {
-            // Not knowing is no reason to close anything.
+        let processes = crate::process::session_processes()
+            .ok()
+            .filter(|_| account::user() == self.user);
+        let Some(processes) = processes else {
+            // Not knowing is no reason to close anything, nor is another Windows user's Steam.
             return Look {
                 client: Client::Starting,
                 game: None,
@@ -298,7 +323,9 @@ impl Pc for Host<'_> {
         self.steam("-silent")
     }
     fn note(&mut self, note: Option<&Note>) -> bool {
-        keep_note(self.h, note)
+        self.user
+            .as_deref()
+            .is_some_and(|user| keep_note(self.h, user, note))
     }
     fn wait(&mut self) -> bool {
         std::thread::sleep(STEP);
@@ -329,8 +356,8 @@ fn wanted(app: &App, args: &HashMap<String, String>, config: &Config) -> Option<
 }
 
 /// Before `app` starts: the account chosen for this launch is signed in to Steam, or Steam is as it
-/// was and the device is told why ([`Keeper::kept`]). The launch fails only while Steam is still in
-/// an account this host changed to for another device. Nothing happens for an app that does not go
+/// was and the device is told why ([`Keeper::kept`]). The launch fails only while Steam is in an
+/// account this host changed to for another device, or would sign in to it. Nothing happens for an app that does not go
 /// through Steam, and nothing at all while no account is chosen and none waits to come back.
 pub fn before_launch(
     h: &Shared,
@@ -359,10 +386,10 @@ fn before_launch_on<P: Pc>(
     // Used up by this launch even when Steam does not matter to it: never by a later one.
     let quiet = h.steam_account.found(Instant::now());
     let wanted = wanted(app, args, config);
-    // Also with the return turned off: it says whose account Steam is in.
-    let stands = h.steam_account.locked().note.clone();
+    // Also with the return turned off: they say whose account Steam is in.
+    let changed = !h.steam_account.locked().notes.is_empty();
     if background
-        || (wanted.is_none() && stands.is_none())
+        || (wanted.is_none() && !changed)
         || !steam::launched_through_steam(&serde_json::to_value(app)?)
     {
         return Ok(());
@@ -375,6 +402,10 @@ fn before_launch_on<P: Pc>(
         }
         return Ok(());
     };
+    let stands = pc.user().and_then(|user| h.steam_account.note(&user));
+    if wanted.is_none() && stands.is_none() {
+        return Ok(());
+    }
     /// The line on the connecting screen goes with the change, however it ends.
     struct Said<'a>(&'a Shared);
     impl Drop for Said<'_> {
@@ -389,9 +420,9 @@ fn before_launch_on<P: Pc>(
     let unfinished = h
         .steam_account
         .locked()
-        .note
-        .as_ref()
-        .is_some_and(|note| note.failed);
+        .notes
+        .iter()
+        .any(|note| note.failed);
     if unfinished {
         h.steam_account.locked().tried = None;
         // The maintenance loop may rest: it puts an unfinished change right.
@@ -415,7 +446,7 @@ fn before_launch_on<P: Pc>(
         }
         Err(why) => {
             tracing::warn!(?why, ms, "Steam is not back in the account it had");
-            bail!(why.text());
+            bail!(why.blocked());
         }
     }
     Ok(())
@@ -423,7 +454,9 @@ fn before_launch_on<P: Pc>(
 
 /// When [`tick`] has something to do; none while nothing waits to come back.
 pub fn due(h: &Shared) -> Option<Instant> {
-    h.steam_account.locked().note.as_ref()?;
+    if h.steam_account.locked().notes.is_empty() {
+        return None;
+    }
     let returns = h.config.read().unwrap().steam_account_return();
     h.steam_account.due(returns)
 }
@@ -445,11 +478,23 @@ fn tick_on<P: Pc>(h: &Shared, pc: impl FnOnce(Quiet) -> Option<P>) {
         h.steam_account.streaming();
         return;
     }
-    let Some(note) = h.steam_account.locked().note.clone() else {
-        return;
+    let quiet = h.steam_account.quiet();
+    let mut pc = pc(quiet);
+    let user = pc.as_mut().and_then(Pc::user);
+    let returns = h.config.read().unwrap().steam_account_return();
+    let note = {
+        let mut inner = h.steam_account.locked();
+        let note = inner
+            .notes
+            .iter()
+            .find(|note| Some(&note.user) == user.as_ref())
+            .filter(|note| note.due(returns) && inner.at(note) <= Instant::now())
+            .cloned();
+        inner.tried = Some(Instant::now());
+        note
     };
-    h.steam_account.locked().tried = Some(Instant::now());
-    let Some(mut pc) = pc(h.steam_account.quiet()) else {
+    // The change of another Windows user waits for them.
+    let (Some(mut pc), Some(note)) = (pc, note) else {
         return;
     };
     match switch::put_back(&mut pc, &note) {
@@ -458,9 +503,41 @@ fn tick_on<P: Pc>(h: &Shared, pc: impl FnOnce(Quiet) -> Option<P>) {
     }
 }
 
-/// `/api/steam/accounts`, for the console alone: the accounts Steam remembers on this PC.
-pub fn list() -> Value {
-    let answer = |accounts: Vec<Value>, problem: Option<&str>| json!({"status": true, "accounts": accounts, "problem": problem});
+/// What the owner can clear when it does not go away by itself: changes that were not put back,
+/// of whoever is signed in to Windows and of others, and games Steam only marks as running.
+fn left(h: &Shared, user: Option<&str>, games: usize) -> Value {
+    let inner = h.steam_account.locked();
+    let (own, others): (Vec<_>, Vec<_>) = inner
+        .notes
+        .iter()
+        .partition(|note| Some(note.user.as_str()) == user);
+    json!({"change": !own.is_empty(), "other_users": !others.is_empty(), "games": games})
+}
+
+/// `/api/steam/accounts/clear`, for the console alone: forgets every open change, so the account
+/// Steam is in now counts as the PC's own, and the marks of games that no longer run.
+pub fn clear(h: &Shared) -> Result<Value> {
+    clear_with(h, account::clear_marks)?;
+    Ok(list(h))
+}
+fn clear_with(h: &Shared, marks: impl FnOnce() -> Result<()>) -> Result<()> {
+    let Ok(_transition) = h.launch_transition.try_lock() else {
+        bail!("A game is starting or Steam is changing its account. Try again in a minute.");
+    };
+    {
+        let mut inner = h.steam_account.locked();
+        write_notes(&h.directory, &[])?;
+        inner.notes.clear();
+    }
+    tracing::info!("the open changes of the Steam account were cleared in the console");
+    marks()
+}
+
+/// `/api/steam/accounts`, for the console alone: the accounts Steam remembers on this PC, and what
+/// is [`left`].
+pub fn list(h: &Shared) -> Value {
+    let left = left(h, account::user().as_deref(), account::marks());
+    let answer = |accounts: Vec<Value>, problem: Option<&str>| json!({"status": true, "accounts": accounts, "problem": problem, "left": left});
     let Some(root) = account::installation() else {
         return answer(vec![], Some("Steam was not found on this PC."));
     };
@@ -514,6 +591,7 @@ mod tests {
             failed,
             closing: 0,
             returned: 0,
+            seen: false,
         }
     }
 
@@ -545,13 +623,13 @@ mod tests {
     fn nothing_is_due_without_a_note_and_a_return_waits_for_the_last_stream() {
         let keeper = Keeper::default();
         assert_eq!(keeper.due(true), None);
-        keeper.locked().note = Some(note(false));
+        keeper.locked().notes = vec![note(false)];
         assert_eq!(keeper.due(false), None, "the owner wants no return");
         keeper.streaming();
         let ended = keeper.locked().streamed.unwrap();
         assert_eq!(keeper.due(true), Some(ended + RETURN_AFTER));
         // A change that failed goes back soon, whatever the owner chose.
-        keeper.locked().note = Some(note(true));
+        keeper.locked().notes = vec![note(true)];
         assert_eq!(keeper.due(false), Some(ended + AFTER_FAILURE));
         // A refused try is not repeated at once.
         keeper.locked().tried = Some(ended);
@@ -586,17 +664,19 @@ mod tests {
     #[test]
     fn the_note_survives_a_restart_of_the_host_and_a_damaged_one_is_none() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(Keeper::load(folder.path()).locked().note.is_none());
-        let path = folder.path().join(NOTE_FILE);
-        std::fs::write(&path, serde_json::to_vec(&note(true)).unwrap()).unwrap();
-        assert_eq!(Keeper::load(folder.path()).locked().note, Some(note(true)));
-        assert!(Keeper::load(folder.path()).due(false).is_some());
-        std::fs::write(&path, b"{").unwrap();
-        assert!(Keeper::load(folder.path()).locked().note.is_none());
+        assert!(Keeper::load(folder.path()).locked().notes.is_empty());
+        write_notes(folder.path(), &[note(false)]).unwrap();
+        let keeper = Keeper::load(folder.path());
+        assert_eq!(keeper.locked().notes, [note(false)]);
+        // Who streamed until the host restarted gets the two minutes too.
+        assert!(keeper.due(true).unwrap() > Instant::now() + RETURN_AFTER / 2);
+        std::fs::write(folder.path().join(NOTE_FILE), b"{").unwrap();
+        assert!(Keeper::load(folder.path()).locked().notes.is_empty());
     }
 
     /// A Steam that does at once what it is asked to, across several launches.
     struct Fake {
+        user: &'static str,
         client: Client,
         login: String,
         list: String,
@@ -615,6 +695,7 @@ mod tests {
     /// Dad's Steam, with nobody there.
     fn dads() -> Fake {
         Fake {
+            user: USER,
             client: signed_in(DAD),
             login: "dad".into(),
             list: LIST.into(),
@@ -627,7 +708,7 @@ mod tests {
     struct On<'a>(&'a Shared, &'a mut Fake);
     impl Pc for On<'_> {
         fn user(&mut self) -> Option<String> {
-            Some(USER.into())
+            Some(self.1.user.into())
         }
         fn look(&mut self) -> Look {
             Look {
@@ -667,7 +748,7 @@ mod tests {
             true
         }
         fn note(&mut self, note: Option<&Note>) -> bool {
-            keep_note(self.0, note)
+            keep_note(self.0, self.1.user, note)
         }
         fn wait(&mut self) -> bool {
             self.1.now += STEP;
@@ -736,7 +817,7 @@ mod tests {
             assert!(steam.is(MIA));
             assert_eq!(due(h), None, "it does not go back by itself");
             tick_on(h, no_steam);
-            assert!(Keeper::load(&h.directory).locked().note.is_some());
+            assert_eq!(Keeper::load(&h.directory).locked().notes.len(), 1);
 
             // While her game runs, nobody else starts one with her saves.
             steam.game = true;
@@ -748,7 +829,7 @@ mod tests {
             launch(h, &mut steam, account, false).unwrap();
             assert!(steam.is(DAD));
             assert_eq!(h.steam_account.kept().is_some(), account == TOM);
-            assert!(h.steam_account.locked().note.is_none());
+            assert!(h.steam_account.locked().notes.is_empty());
             assert!(!h.directory.join(NOTE_FILE).exists());
         }
     }
@@ -790,5 +871,49 @@ mod tests {
         assert!(!others_stream(h, Some(own)));
         assert!(others_stream(h, Some("another device")));
         assert!(others_stream(h, None));
+    }
+
+    #[test]
+    fn every_windows_user_has_their_own_change_and_the_owner_can_clear_what_is_left() {
+        let f = Fixture::new();
+        let h = &f.host;
+        let mut steam = dads();
+        launch(h, &mut steam, MIA, true).unwrap();
+        // Somebody else signs in to Windows, with a Steam of their own.
+        let mut other = Fake {
+            user: "S-1-5-21-1-2-3-1002",
+            ..dads()
+        };
+        launch(h, &mut other, "", true).unwrap();
+        assert!(other.did.is_empty());
+        launch(h, &mut other, MIA, true).unwrap();
+        assert!(other.is(MIA), "the first one's change is not in the way");
+        assert_eq!(Keeper::load(&h.directory).locked().notes.len(), 2);
+        launch(h, &mut other, "", true).unwrap();
+        assert!(other.is(DAD));
+
+        // The first one's waits for them, whoever looks.
+        h.steam_account.locked().streamed = None;
+        other.did.clear();
+        tick_on(h, |_| Some(On(h, &mut other)));
+        assert!(other.did.is_empty() && steam.is(MIA));
+        let is_left = |user| left(h, Some(user), 1);
+        assert_eq!(
+            is_left(USER),
+            json!({"change": true, "other_users": false, "games": 1})
+        );
+        assert_eq!(
+            is_left(other.user),
+            json!({"change": false, "other_users": true, "games": 1})
+        );
+
+        // Not while a game starts.
+        let starts = h.launch_transition.lock().unwrap();
+        assert!(clear_with(h, || panic!("nothing is cleared")).is_err());
+        drop(starts);
+        clear_with(h, || Ok(())).unwrap();
+        assert!(!h.directory.join(NOTE_FILE).exists());
+        assert_eq!(due(h), None);
+        assert_eq!(left(h, Some(USER), 0)["change"], false);
     }
 }

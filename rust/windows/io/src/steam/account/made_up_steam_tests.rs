@@ -6,8 +6,7 @@ use super::*;
 use butterpollo_session::steam::accounts::{
     accounts, number as account_number,
     switch::{
-        Blocked, Choice, Launch, Look, Note, Pc, Ready, Refusal, Returned, STEP, for_launch,
-        put_back,
+        Choice, Launch, Look, Note, Pc, Ready, Refusal, Returned, STEP, for_launch, put_back,
     },
 };
 use std::{
@@ -199,7 +198,7 @@ impl Steam {
         }
         assert!(self.is_as_it_was());
     }
-    fn launch(&mut self, wanted: u64) -> Result<Launch, Blocked> {
+    fn launch(&mut self, wanted: u64) -> Result<Launch, Refusal> {
         let waits = self.note.clone();
         for_launch(self, Some(wanted), waits)
     }
@@ -321,9 +320,10 @@ fn a_choice_written_by_half_goes_back_whole() {
     let mut steam = Steam::new();
     // The list can be written, Steam's key can't be opened.
     steam.key_to_write = Some(format!(r"{}\missing", steam.key));
-    let refused = steam.launch(MIA).map_err(|blocked| blocked.why);
-    assert_eq!(refused, Err(Refusal::NotWritten));
-    assert_ne!(steam.file(), LIST);
+    assert_eq!(steam.launch(MIA), Ok(Launch::Kept(Refusal::NotWritten)));
+    // The list was written twice, for Mia and back for Dad.
+    assert_eq!(steam.did, ["close", "set", "set"]);
+    assert_eq!(steam.file(), LIST);
     let note = steam.note.clone().unwrap();
     assert!(note.failed && !steam.running);
     steam.key_to_write = None;
@@ -380,8 +380,19 @@ fn a_running_game_keeps_steam_and_the_values_of_a_crashed_one_do_not_count() {
     steam.plays(0);
     let game = create(&format!(r"{}\Apps\730", steam.key));
     game.set("Running", REG_DWORD, &1u32.to_le_bytes()).unwrap();
+    steam.plays(730);
+    assert!(only_marked(&steam.key).is_empty());
+    clear_marks_in(&steam.key).unwrap();
     assert_eq!(game_runs_in(&steam.key), Some(true));
-    game.set("Running", REG_DWORD, &0u32.to_le_bytes()).unwrap();
+    // The mark alone may be left from a crash: nobody knows, until the owner clears it.
+    steam.plays(0);
+    assert_eq!(only_marked(&steam.key).len(), 1);
+    assert_eq!(game_runs_in(&steam.key), None);
+    clear_marks_in(&steam.key).unwrap();
+    assert_eq!(
+        number(&format!(r"{}\Apps\730", steam.key), "Running"),
+        Some(0)
+    );
     assert_eq!(game_runs_in(&steam.key), Some(false));
     // A Steam that says nothing about it stays as it is.
     // SAFETY: the key is open and the name NUL-terminated.
@@ -397,10 +408,25 @@ fn a_running_game_keeps_steam_and_the_values_of_a_crashed_one_do_not_count() {
 }
 
 #[test]
+fn a_steam_that_does_not_say_who_is_signed_in_is_not_closed() {
+    for value in ["pid", "ActiveUser"] {
+        let mut steam = Steam::new();
+        let key = create(&format!(r"{}\ActiveProcess", steam.key));
+        // SAFETY: the key is open and the name NUL-terminated.
+        unsafe { RegDeleteValueW(key.0, PCWSTR(wide(value).as_ptr())) }
+            .ok()
+            .unwrap();
+        assert_eq!(steam.client(), Client::Starting, "{value}");
+        assert_eq!(steam.launch(MIA), Ok(Launch::Kept(Refusal::Busy)));
+        assert!(steam.did.is_empty() && steam.is_as_it_was());
+    }
+}
+
+#[test]
 fn a_host_that_stopped_half_way_puts_dad_back_from_its_note() {
     let mut steam = Steam::new();
     steam.stop_at = Some(Duration::from_secs(6));
-    assert!(steam.launch(MIA).is_err());
+    let _stopped = steam.launch(MIA);
     let note = steam.note.clone().unwrap();
     assert!(note.failed);
     assert_eq!(automatic_in(&steam.key), "mia_login");

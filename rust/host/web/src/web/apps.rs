@@ -299,7 +299,11 @@ pub(super) async fn steam(
         }
         // Names of people: for the signed-in console, and in no API token's reach (`tokens.rs`).
         ("GET", "accounts") => {
-            tokio::task::spawn_blocking(|| Ok(butterpollo_stream::steam_account::list())).await
+            tokio::task::spawn_blocking(move || Ok(butterpollo_stream::steam_account::list(&h)))
+                .await
+        }
+        ("POST", "accounts/clear") => {
+            tokio::task::spawn_blocking(move || butterpollo_stream::steam_account::clear(&h)).await
         }
         ("POST", "force_sync") => {
             tokio::task::spawn_blocking(move || {

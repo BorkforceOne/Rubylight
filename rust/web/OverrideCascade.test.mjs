@@ -77,6 +77,26 @@ test('a Steam account reads as its name, and one device can leave Steam as it is
   }
 });
 
+test('what a crash or an unfinished change left behind is named once, with a way to clear it', async () => {
+  const { steamAccounts, leftText } = await server.ssrLoadModule('/src/lib/steam-accounts.svelte.ts');
+  const { default: Select } = await server.ssrLoadModule('/src/components/settings/SteamAccountSelect.svelte');
+  const draw = props => render(Select, { props: { id: 'x', value: '', onchange: () => {}, ...props } }).body;
+  try {
+    assert.doesNotMatch(draw({}), /Clear/);
+    steamAccounts.left = { change: false, other_users: false, games: 0 };
+    assert.doesNotMatch(draw({}), /Clear/);
+    for (const left of [{ change: true, other_users: false, games: 0 }, { change: false, other_users: true, games: 0 }, { change: false, other_users: false, games: 2 }]) {
+      assert.equal(leftText(left).length, 1);
+      steamAccounts.left = left;
+      assert.match(draw({}), /<button[^>]*>[\s\S]*Clear/);
+    }
+    // It is about the PC, not about one device or game.
+    assert.doesNotMatch(draw({ inherit: 'Inherit: Mia' }), /Clear/);
+  } finally {
+    steamAccounts.left = null;
+  }
+});
+
 test('Desktop on one TV can set a still-picture rate or return to automatic pacing', () => {
   const key = 'minimum_fps_target';
   assert.ok(lib.CASCADE_GROUPS.find(group => group.id === 'stream').keys.includes(key));

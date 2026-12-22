@@ -2,29 +2,51 @@
  * The accounts Steam remembers on the PC, for the controls that choose one. Read once, when the
  * first such control shows; the names stay in this page.
  */
-import { api, type SteamAccount } from './api';
+import { api, type SteamAccount, type SteamAccounts, type SteamLeft } from './api';
 import { errorMessage } from './errors';
 
 /** What the host stores for "leave Steam as it is" where a layer below has an account. */
 export const NO_ACCOUNT = 'none';
 
-export const steamAccounts = $state<{ list: SteamAccount[] | null; problem: string }>({ list: null, problem: '' });
+export const steamAccounts = $state<{ list: SteamAccount[] | null; problem: string; left: SteamLeft | null }>({
+  list: null,
+  problem: '',
+  left: null,
+});
 let reading: Promise<void> | null = null;
 
 export function readSteamAccounts(again = false): Promise<void> {
   if (reading && !again) return reading;
   reading = api.steam
     .accounts()
-    .then((answer) => {
-      steamAccounts.list = answer.accounts;
-      steamAccounts.problem = answer.problem ?? '';
-    })
+    .then(take)
     .catch((error: unknown) => {
       steamAccounts.list = null;
+      steamAccounts.left = null;
       steamAccounts.problem = `The Steam accounts could not be read: ${errorMessage(error)}`;
       reading = null;
     });
   return reading;
+}
+
+function take(answer: SteamAccounts): void {
+  steamAccounts.list = answer.accounts;
+  steamAccounts.problem = answer.problem ?? '';
+  steamAccounts.left = answer.left;
+}
+
+export async function clearSteamLeft(): Promise<void> {
+  take(await api.steam.clearAccounts());
+}
+
+/** What is left behind, in words; empty for nothing. */
+export function leftText(left: SteamLeft | null): string[] {
+  if (!left) return [];
+  const text: string[] = [];
+  if (left.change) text.push('A device changed the Steam account, and the earlier one has not come back yet.');
+  if (left.other_users) text.push('The same waits for another Windows user of this PC.');
+  if (left.games) text.push(`Steam still marks ${left.games === 1 ? 'a game' : `${left.games} games`} as running, but names none that runs. A crash can leave that behind.`);
+  return text;
 }
 
 /** An account in the menu: its shown name, with the sign-in name where two share it. */

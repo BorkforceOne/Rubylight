@@ -4129,7 +4129,7 @@ category = "library"
 group = "App behavior"
 label = "Steam account"
 description = "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game."
-details = "Only accounts signed in on this PC with Remember me on. This includes the account Steam is in now, or it could not come back. Rubylight never sees a password. While Steam runs a game, downloads or is used at the PC, it keeps its account: the game starts as usual and the device is told why. Games that Playnite starts, a game's own .exe and the desktop use whichever account Steam is in at that moment."
+details = "Only accounts signed in on this PC with Remember me on. This includes the account Steam is in now, or it could not come back. Rubylight never sees a password. While Steam runs a game, downloads or is used at the PC, it keeps its account: the game starts as usual and the device is told why. A device that joins or takes over a running game plays on with that game's account and saves. Games that Playnite starts, a game's own .exe and the desktop use whichever account Steam is in at that moment."
 control = { kind = "steam-account" }
 
 [[setting]]

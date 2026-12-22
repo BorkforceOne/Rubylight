@@ -105,20 +105,20 @@ fn client_in(key: Option<&str>, processes: &[Process]) -> Client {
     if !running("steam.exe") {
         return Client::Closed;
     }
-    let (pid, user) = key
-        .and_then(|key| {
-            let key = format!(r"{key}\ActiveProcess");
-            as_session_user_strict(|| (number(&key, "pid"), number(&key, "ActiveUser")))
-        })
-        .unwrap_or_default();
-    // The values outlive a Steam that crashed: they count only for the one that runs.
-    let current = pid.is_some_and(|pid| {
-        processes
-            .iter()
-            .any(|process| process.pid == pid && process.name.eq_ignore_ascii_case("steam.exe"))
+    let values = key.and_then(|key| {
+        let key = format!(r"{key}\ActiveProcess");
+        as_session_user_strict(|| Some((number(&key, "pid")?, number(&key, "ActiveUser")?)))?
     });
+    // Steam writes 0 for nobody. A value that is missing says nothing, so somebody may be signed in.
+    let Some((pid, user)) = values else {
+        return Client::Starting;
+    };
+    // The values outlive a Steam that crashed: they count only for the one that runs.
+    let current = processes
+        .iter()
+        .any(|process| process.pid == pid && process.name.eq_ignore_ascii_case("steam.exe"));
     match user {
-        Some(user) if current && user != 0 => Client::SignedIn(user),
+        user if current && user != 0 => Client::SignedIn(user),
         // Its windows run in a program of their own, which an update comes before.
         _ if running("steamwebhelper.exe") => Client::SignedOut,
         _ => Client::Starting,
@@ -131,17 +131,53 @@ pub fn game_runs() -> Option<bool> {
 }
 fn game_runs_in(key: &str) -> Option<bool> {
     as_session_user_strict(|| {
-        let running = number(key, "RunningAppID")? != 0;
-        let apps = format!(r"{key}\Apps");
-        // It also marks each game that runs. A mark a crash left behind keeps Steam as it is.
-        Some(
-            running
-                || crate::library::registry::subkeys(HKEY_USERS, &apps)
-                    .ok()?
-                    .iter()
-                    .any(|app| number(&format!(r"{apps}\{app}"), "Running").unwrap_or(0) != 0),
-        )
+        if number(key, "RunningAppID")? != 0 {
+            return Some(true);
+        }
+        // It also marks each game that runs. A mark alone may be one that a crash left behind.
+        marks_in(key)?.is_empty().then_some(false)
     })?
+}
+/// The keys of the games Steam marks as running. Runs as the signed-in user.
+fn marks_in(key: &str) -> Option<Vec<String>> {
+    let apps = format!(r"{key}\Apps");
+    let apps = crate::library::registry::subkeys(HKEY_USERS, &apps)
+        .ok()?
+        .into_iter()
+        .map(|app| format!(r"{apps}\{app}"));
+    Some(
+        apps.filter(|app| number(app, "Running").unwrap_or(0) != 0)
+            .collect(),
+    )
+}
+
+/// How many games are only marked as running, while Steam names none that runs.
+pub fn marks() -> usize {
+    key().map_or(0, |key| {
+        as_session_user_strict(|| only_marked(&key))
+            .unwrap_or_default()
+            .len()
+    })
+}
+fn only_marked(key: &str) -> Vec<String> {
+    if number(key, "RunningAppID") == Some(0) {
+        marks_in(key).unwrap_or_default()
+    } else {
+        vec![]
+    }
+}
+/// Clear the marks that [`marks`] counts. For the owner, who knows that no game runs.
+pub fn clear_marks() -> Result<()> {
+    clear_marks_in(&key()?)
+}
+fn clear_marks_in(key: &str) -> Result<()> {
+    as_session_user_strict(|| {
+        for app in only_marked(key) {
+            Key::open(&app)?.set("Running", REG_DWORD, &0u32.to_le_bytes())?;
+        }
+        Ok(())
+    })
+    .context("nobody is signed in to Windows")?
 }
 
 /// An open registry key, closed on drop.
@@ -153,6 +189,24 @@ impl Drop for Key {
     }
 }
 impl Key {
+    /// Steam's key or one in it, for setting values.
+    fn open(path: &str) -> Result<Self> {
+        let path = wide(path);
+        let mut opened = HKEY::default();
+        // SAFETY: the path is NUL-terminated and outlives the call; `opened` is closed by `Key`.
+        unsafe {
+            RegOpenKeyExW(
+                HKEY_USERS,
+                PCWSTR(path.as_ptr()),
+                None,
+                KEY_SET_VALUE,
+                &mut opened,
+            )
+        }
+        .ok()
+        .context("opening Steam's registry key")?;
+        Ok(Self(opened))
+    }
     fn set(&self, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) -> Result<()> {
         let wide = wide(name);
         // SAFETY: the key is open for setting values, the name NUL-terminated, `data` a live slice.
@@ -171,23 +225,9 @@ fn choose_in(key: &str, root: &Path, login: &str, text: &str) -> Result<()> {
     if login.chars().any(char::is_control) {
         bail!("the account's login name is not one");
     }
-    let path = wide(key);
     as_session_user_strict(|| {
         replace(&list_path(root), text).context("writing Steam's account list")?;
-        let mut opened = HKEY::default();
-        // SAFETY: the path is NUL-terminated and outlives the call; `opened` is closed by `Key`.
-        unsafe {
-            RegOpenKeyExW(
-                HKEY_USERS,
-                PCWSTR(path.as_ptr()),
-                None,
-                KEY_SET_VALUE,
-                &mut opened,
-            )
-        }
-        .ok()
-        .context("opening Steam's registry key")?;
-        let key = Key(opened);
+        let key = Key::open(key)?;
         let name: Vec<u8> = wide(login).into_iter().flat_map(u16::to_le_bytes).collect();
         key.set("AutoLoginUser", REG_SZ, &name)?;
         if !login.is_empty() {

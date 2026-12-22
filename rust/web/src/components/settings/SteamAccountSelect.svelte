@@ -1,6 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { NO_ACCOUNT, accountLabel, accountText, readSteamAccounts, steamAccounts } from '../../lib/steam-accounts.svelte';
+  import { confirm, failed } from '../../lib/feedback.svelte';
+  import {
+    NO_ACCOUNT,
+    accountLabel,
+    accountText,
+    clearSteamLeft,
+    leftText,
+    readSteamAccounts,
+    steamAccounts,
+  } from '../../lib/steam-accounts.svelte';
+  import Button from '../Button.svelte';
 
   let {
     id,
@@ -19,6 +29,27 @@
   } = $props();
 
   onMount(() => void readSteamAccounts());
+
+  // Once, on the host's own setting: it is about the PC, not about one device or game.
+  const left = $derived(inherit === undefined ? leftText(steamAccounts.left) : []);
+  let clearing = $state(false);
+
+  async function clear() {
+    const ok = await confirm({
+      title: 'Clear what is left?',
+      message: 'Check which account Steam is in first. Rubylight then treats it as the PC\'s own and no longer brings an earlier one back. Do this only while no game runs.',
+      confirm: 'Clear',
+    });
+    if (!ok) return;
+    clearing = true;
+    try {
+      await clearSteamLeft();
+    } catch (error) {
+      failed('Not cleared', error);
+    } finally {
+      clearing = false;
+    }
+  }
 
   const list = $derived(steamAccounts.list ?? []);
   const known = $derived(value === '' || value === NO_ACCOUNT || list.some((account) => account.id === value));
@@ -46,6 +77,12 @@
   {/each}
 </select>
 {#if note}<p class="note" id="{id}-steam">{note}</p>{/if}
+{#if left.length}
+  <div class="left">
+    <p class="note">{left.join(' ')}</p>
+    <Button size="sm" busy={clearing} onclick={clear}>Clear</Button>
+  </div>
+{/if}
 
 <style>
   .note {
@@ -54,5 +91,16 @@
     color: var(--muted);
     font-size: var(--text-xs);
     line-height: var(--leading-snug);
+  }
+
+  .left {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .left .note {
+    flex: 1 1 0;
   }
 </style>

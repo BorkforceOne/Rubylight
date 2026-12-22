@@ -4,8 +4,8 @@
 //! * nothing changes while a game runs, something downloads or someone at the PC uses Steam;
 //! * Steam is asked to close and never killed;
 //! * a launch never waits on a doubt: Steam goes back to what it was and the game starts as it
-//!   always did ([`for_launch`]). It is refused only while Steam can't be brought back from an
-//!   account this host signed in for another device, whose games and saves are not this one's;
+//!   always did ([`for_launch`]). It is refused only while Steam is in an account this host signed
+//!   in for another device, or would sign in to it: those games and saves are not this one's;
 //! * what was there before is written down first ([`Note`]), so a failed change, a crash of the
 //!   host or a restart of the PC can still be put right.
 use super::{Account, Damaged, accounts, choose, number};
@@ -22,6 +22,9 @@ const SETTLE: Duration = Duration::from_secs(20);
 const GAME_ENDS: Duration = Duration::from_secs(10);
 /// How long Steam may take to close. It waits for the saves of the last game to upload.
 const CLOSES: Duration = Duration::from_secs(30);
+/// The same with nobody signed in: there is nothing to upload, and its sign-in window may not
+/// close at all. A launch waits for that window no longer than this.
+const WINDOW: Duration = Duration::from_secs(10);
 /// How long Steam's window may be up with nobody signed in. Steam signs a remembered account in
 /// within seconds; longer means it waits for a password, a code or a choice.
 const SIGNS_IN: Duration = Duration::from_secs(40);
@@ -37,8 +40,8 @@ pub const PRESENT: Duration = Duration::from_secs(5 * 60);
 /// How many looks, a minute apart, a Steam that was asked to close may still take to do it. After
 /// that it stays open for good, and one that closes was closed by somebody.
 const CLOSING_LOOKS: u8 = 5;
-/// How often the account from before is put back without a launch asking for it. A Steam that
-/// signs in to the other one again and again is not restarted for ever.
+/// How often the account from before is put back without a launch asking for it. A Steam that does
+/// not close, or signs in to the other one again and again, is not asked for ever.
 const RETURNS: u8 = 3;
 
 /// Steam as it is right now.
@@ -109,9 +112,13 @@ pub struct Note {
     /// Looks left for a Steam that was asked to close and has not yet; 0 for none.
     #[serde(default)]
     pub closing: u8,
-    /// How often the account from before was put back. The note goes once Steam was seen in it.
+    /// How often putting the account from before back was tried. The note goes once Steam was seen
+    /// in it.
     #[serde(default)]
     pub returned: u8,
+    /// Somebody else was signed in since the change: who closes Steam then wants it closed.
+    #[serde(default)]
+    pub seen: bool,
 }
 
 impl Note {
@@ -119,7 +126,7 @@ impl Note {
     /// account from before back after the stream. Without that, the note still says whose account
     /// Steam is in.
     pub fn due(&self, returns: bool) -> bool {
-        (self.failed || returns) && self.returned < RETURNS
+        self.closing > 0 || ((self.failed || returns) && self.returned < RETURNS)
     }
 }
 
@@ -134,8 +141,6 @@ pub enum Refusal {
     NotRemembered,
     /// The account from before is no longer in Steam's list.
     BeforeGone,
-    /// A change under another Windows user still waits.
-    OtherUser,
     GameRuns,
     GameUnknown,
     Downloading,
@@ -149,14 +154,13 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 16] = [
         Self::NotInstalled,
         Self::ListUnreadable,
         Self::Unknown,
         Self::NeedsPassword,
         Self::NotRemembered,
         Self::BeforeGone,
-        Self::OtherUser,
         Self::GameRuns,
         Self::GameUnknown,
         Self::Downloading,
@@ -184,11 +188,10 @@ impl Refusal {
                 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on."
             }
             Self::BeforeGone => "The account from before is no longer in Steam's list on the PC.",
-            Self::OtherUser => {
-                "The account was last changed for another Windows user of the PC, who has to sign in to Windows first."
-            }
             Self::GameRuns => "Another game is running in Steam on the PC.",
-            Self::GameUnknown => "Steam on the PC does not say whether a game is running.",
+            Self::GameUnknown => {
+                "Steam on the PC does not say whether a game is running. If none is, open Rubylight on the PC under Settings, Games, and choose Clear at Steam account."
+            }
             Self::Downloading => "Steam on the PC is downloading.",
             Self::InUse => "Someone is using Steam on the PC right now.",
             Self::Busy => "Steam on the PC is starting or updating itself.",
@@ -212,57 +215,43 @@ impl Refusal {
             self.why()
         )
     }
-}
-
-/// Why a launch was refused: Steam could not be brought back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Blocked {
-    pub why: Refusal,
-    /// Steam is in the account of another device, and not halfway to this one's.
-    pub other_device: bool,
-}
-
-impl Blocked {
-    /// For the device: whose turn it is and what to do. It may not see the other account, so
-    /// neither that one nor its device is named.
-    pub fn text(self) -> String {
-        let whose = if self.other_device {
-            "Steam on the PC still uses the account of the device that played before, and that one goes first."
-        } else {
-            "Steam on the PC stopped halfway through the change to this device's account."
-        };
-        let then = match self.why {
-            Refusal::GameRuns => "Its game is still running. Close that game, then try again.",
-            Refusal::Downloading => {
+    /// For the device whose game does not start, as Steam could not be brought back: whose turn it
+    /// is and what to do. It may not see the other account, so neither that one nor its device is
+    /// named.
+    pub fn blocked(self) -> String {
+        let then = match self {
+            Self::GameRuns => "Its game is still running. Close that game, then try again.",
+            Self::Downloading => {
                 "Steam is downloading. Wait until it is done or pause it on the PC, then try again."
             }
-            Refusal::InUse => {
+            Self::InUse => {
                 "Someone is using Steam on the PC right now. Try again when they are done."
             }
-            Refusal::Busy => "Steam is starting or updating itself. Try again in a few minutes.",
-            Refusal::StaysOpen => {
+            Self::Busy => "Steam is starting or updating itself. Try again in a few minutes.",
+            Self::StaysOpen => {
                 "Steam did not close when asked. Close it on the PC, then try again."
             }
-            Refusal::GameUnknown => {
-                "Steam does not say whether a game is running. Close Steam on the PC, then try again."
+            Self::GameUnknown => {
+                "Steam does not say whether a game is running. If none is, close Steam on the PC, then try again."
             }
-            Refusal::BeforeGone => {
+            Self::BeforeGone => {
                 "The account from before is no longer in Steam's list. Open Steam on the PC and sign in to the account to use there, or choose one for this device in Rubylight on the PC, then try again."
             }
-            Refusal::Stopped => "Try again in a moment.",
-            Refusal::NotInstalled
-            | Refusal::ListUnreadable
-            | Refusal::Unknown
-            | Refusal::NeedsPassword
-            | Refusal::NotRemembered
-            | Refusal::OtherUser
-            | Refusal::WaitsForSignIn
-            | Refusal::OtherAccount
-            | Refusal::NotWritten => {
+            Self::Stopped => "Try again in a moment.",
+            Self::NotInstalled
+            | Self::ListUnreadable
+            | Self::Unknown
+            | Self::NeedsPassword
+            | Self::NotRemembered
+            | Self::WaitsForSignIn
+            | Self::OtherAccount
+            | Self::NotWritten => {
                 "Open Steam on the PC and sign in to the account that is usually used there, then try again."
             }
         };
-        format!("The game was not started. {whose} {then}")
+        format!(
+            "The game was not started. Steam on the PC still uses the account of the device that played before, and that one goes first. {then}"
+        )
     }
 }
 
@@ -291,8 +280,8 @@ pub enum Returned {
     Started,
     /// Somebody has chosen the account by now: nothing to put back.
     Dropped,
-    /// Steam is in the account from before, but its note stays: it may still close, or start in
-    /// the other one next time.
+    /// Steam is not in the device's account, but the note stays: it may still close, sign in, or
+    /// start in that account next time.
     Later,
 }
 
@@ -315,7 +304,7 @@ fn busy(look: &Look) -> Option<Refusal> {
         None
     } else if look.game == Some(true) {
         Some(Refusal::GameRuns)
-    } else if look.game.is_none() && matches!(look.client, Client::SignedIn(_)) {
+    } else if look.game.is_none() {
         // Not knowing is no reason to close anything.
         Some(Refusal::GameUnknown)
     } else if look.download {
@@ -355,29 +344,18 @@ fn read(pc: &mut impl Pc) -> Result<Vec<Account>, Refusal> {
 }
 
 /// What a launch does about its account: `wanted`, or none for a device without one. `stands` is
-/// the note of a change that was not put back, whether the owner wants that after a stream or not:
-/// a game never starts in the account of another device. An error refuses the launch, and leaves
-/// the note for a later try.
+/// the note of a change that was not put back, whether the owner wants that after a stream or not.
+/// An error refuses the launch: Steam is in the account of another device, or would sign in to it.
+/// The note stays for a later try.
 pub fn for_launch(
     pc: &mut impl Pc,
     wanted: Option<u64>,
     stands: Option<Note>,
-) -> Result<Launch, Blocked> {
+) -> Result<Launch, Refusal> {
     let end = pc.clock().saturating_add(LAUNCH);
     let user = pc.user();
-    if stands
-        .as_ref()
-        .is_some_and(|note| Some(&note.user) != user.as_ref())
-    {
-        // This user's Steam was never changed. The note waits for its own user.
-        return Ok(match wanted {
-            Some(wanted) if pc.look().client != Client::SignedIn(number(wanted)) => {
-                Launch::Kept(Refusal::OtherUser)
-            }
-            _ => Launch::Ready(Ready::Already),
-        });
-    }
-    let mut stands = stands;
+    // Another Windows user's Steam is another one.
+    let mut stands = stands.filter(|note| Some(&note.user) == user.as_ref());
     let why = match (wanted, user) {
         (Some(_), None) => Some(Refusal::ListUnreadable),
         (Some(wanted), Some(user)) => match play_as(pc, wanted, &user, &mut stands) {
@@ -390,19 +368,84 @@ pub fn for_launch(
         // Steam was not touched, and nobody's change stands.
         return Ok(why.map_or(Launch::Ready(Ready::Already), Launch::Kept));
     };
-    let blocked = |why| Blocked {
-        why,
-        other_device: wanted != Some(note.to),
+    // One that does not close was waited for just now.
+    let patience = if why == Some(Refusal::StaysOpen) {
+        Duration::ZERO
+    } else {
+        CLOSES
     };
-    let returned = back_by(pc, &note, end, CLOSES).map_err(blocked)?;
-    if returned == Returned::Started {
-        confirm(pc, &note, end).map_err(blocked)?;
+    let mut returned = back_by(pc, &note, end, patience);
+    if returned == Ok(Returned::Started)
+        && let Err(why) = confirm(pc, &note, end)
+    {
+        returned = Err(why);
+    }
+    if wanted != Some(note.to) && opens(pc, &note) {
+        return Err(returned.err().unwrap_or(Refusal::OtherAccount));
     }
     Ok(match (why, returned) {
         (Some(why), _) => Launch::Kept(why),
-        (None, Returned::Done | Returned::Started) => Launch::Ready(Ready::Changed),
-        (None, Returned::Dropped | Returned::Later) => Launch::Ready(Ready::Already),
+        (None, Ok(Returned::Done | Returned::Started)) => Launch::Ready(Ready::Changed),
+        (None, _) => Launch::Ready(Ready::Already),
     })
+}
+
+/// Whether a game that starts now opens the account of `note`: Steam is in it, or would sign in to
+/// it. Not knowing counts as yes. An account Steam was in before the change is nobody else's.
+fn opens(pc: &mut impl Pc, note: &Note) -> bool {
+    let look = pc.look();
+    note.before != Some(note.to) && left(pc, &look, note, false) != Some(false)
+}
+
+/// Whether Steam is as the change of `note` left it: in its account, or about to sign in to it;
+/// none when that can't be read. With `unfinished` a change that failed also left a Steam that is
+/// closed or signed out, whatever is chosen, until something was put back.
+fn left(pc: &mut impl Pc, look: &Look, note: &Note, unfinished: bool) -> Option<bool> {
+    match look.client {
+        Client::SignedIn(n) => Some(n == number(note.to)),
+        Client::SignedOut | Client::Closed if unfinished && note.failed && note.returned == 0 => {
+            Some(true)
+        }
+        // With its window up it may sign in a moment later. Who signed out on purpose is no longer
+        // chosen.
+        Client::SignedOut | Client::Closed | Client::Starting => still_chosen(pc, note),
+    }
+}
+
+/// Steam once it is up. One that is found starting shows its window some seconds before it signs
+/// in, which is waited for too. One that shows it already is waited for only when it `signs_in`.
+fn settled(pc: &mut impl Pc, end: Duration, signs_in: bool) -> Result<Look, Refusal> {
+    let look = pc.look();
+    let limit = match look.client {
+        Client::Starting => SETTLE,
+        Client::SignedOut if signs_in => WINDOW,
+        _ => return Ok(look),
+    };
+    let up = |look: &Look| matches!(look.client, Client::SignedIn(_) | Client::Closed);
+    let end = end.min(pc.clock().saturating_add(limit));
+    let look = until_at(pc, end, up).unwrap_or_else(|look| look);
+    if look.client == Client::Starting {
+        return Err(Refusal::Busy);
+    }
+    Ok(look)
+}
+
+/// How long a Steam that was asked to close is waited for.
+fn closes_within(look: &Look) -> Duration {
+    match look.client {
+        Client::SignedOut => WINDOW,
+        _ => CLOSES,
+    }
+}
+
+/// Waits for a Steam that was asked to close earlier. One without anybody signed in just shows its
+/// sign-in window, which is not waited for.
+fn asked_before(pc: &mut impl Pc, look: Look, end: Duration, patience: Duration) -> Look {
+    if !matches!(look.client, Client::SignedIn(_)) {
+        return look;
+    }
+    let closed = end.min(pc.clock().saturating_add(patience.min(CLOSES)));
+    until_at(pc, closed, |look| look.client == Client::Closed).unwrap_or_else(|look| look)
 }
 
 /// Did Steam take the account back? The game's own start then also reaches a Steam that is up.
@@ -438,37 +481,38 @@ fn play_as(
     stands: &mut Option<Note>,
 ) -> Result<Ready, Refusal> {
     let began = pc.clock();
-    let list = read(pc)?;
-    let account = find(&list, wanted).ok_or(Refusal::Unknown)?.clone();
     let there = Client::SignedIn(number(wanted));
-    let mut look =
-        until(pc, SETTLE, |look| look.client != Client::Starting).map_err(|_| Refusal::Busy)?;
+    let mut look = settled(pc, Duration::MAX, false)?;
+    let closing = stands.as_ref().is_some_and(|note| note.closing > 0);
+    if closing {
+        look = asked_before(pc, look, Duration::MAX, CLOSES);
+    }
     if look.client == there {
-        // An earlier change that seemed to fail came through after all.
-        if let Some(note) = stands.take_if(|note| note.to == wanted) {
+        // An earlier change that seemed to fail came through after all. One that may still close
+        // is started again from its note.
+        if !closing && let Some(note) = stands.take_if(|note| note.to == wanted) {
             came_through(pc, note);
         }
         return Ok(Ready::Already);
     }
-    if look.client != Client::Closed && stands.as_ref().is_some_and(|note| note.closing > 0) {
-        // A Steam that is just closing is put right first.
+    if closing && look.client != Client::Closed {
         return Err(Refusal::StaysOpen);
     }
+    let list = read(pc)?;
+    let account = find(&list, wanted).ok_or(Refusal::Unknown)?.clone();
     if !account.remembered {
         return Err(Refusal::NeedsPassword);
     }
     let before = stays_possible(pc, &list, &look)?;
-    if look.game == Some(true) {
-        look = until(pc, GAME_ENDS, |look| look.game != Some(true)).unwrap_or_else(|look| look);
-    }
+    look = game_ends(pc, look, Duration::MAX);
     if let Some(why) = busy(&look) {
         return Err(why);
     }
-    // Is somebody else signed in by now, the earlier change is over.
-    let earlier = stands.clone().filter(|note| match look.client {
-        Client::SignedIn(n) => n == number(note.to),
-        _ => true,
-    });
+    // Did somebody sign in to or choose another account by now, the earlier change is over.
+    let earlier = match stands.clone() {
+        Some(note) if left(pc, &look, &note, true) != Some(false) => Some(note),
+        _ => None,
+    };
     let first = Note {
         user: user.to_owned(),
         before,
@@ -477,6 +521,7 @@ fn play_as(
         failed: true,
         closing: 0,
         returned: 0,
+        seen: false,
     };
     let note = match &earlier {
         Some(earlier) => Note {
@@ -495,7 +540,8 @@ fn play_as(
     }
     if look.client != Client::Closed {
         let asked = pc.close();
-        if !asked || until(pc, CLOSES, |look| look.client == Client::Closed).is_err() {
+        let within = closes_within(&look);
+        if !asked || until(pc, within, |look| look.client == Client::Closed).is_err() {
             // The choice is untouched. A Steam that was asked may close later: then it is started
             // again, from this note.
             let open = Note {
@@ -512,8 +558,18 @@ fn play_as(
             });
         }
     }
+    if let Err(why) = set(pc, Some(&account)) {
+        // Steam would still sign in to the account of the device before.
+        let still = Note {
+            failed: true,
+            closing: 0,
+            ..earlier.unwrap_or(note)
+        };
+        pc.note(Some(&still));
+        *stands = Some(still);
+        return Err(why);
+    }
     *stands = Some(note.clone());
-    set(pc, Some(&account))?;
     if !pc.start() {
         return Err(Refusal::NotWritten);
     }
@@ -582,6 +638,7 @@ fn came_through(pc: &mut impl Pc, note: Note) {
             failed: false,
             closing: 0,
             returned: 0,
+            seen: false,
             ..note
         }));
     }
@@ -604,83 +661,85 @@ fn set(pc: &mut impl Pc, account: Option<&Account>) -> Result<(), Refusal> {
     }
 }
 
+/// Waits for a game that was just closed and may still count as running.
+fn game_ends(pc: &mut impl Pc, look: Look, end: Duration) -> Look {
+    if look.client == Client::Closed || look.game == Some(false) {
+        return look;
+    }
+    let ended = end.min(pc.clock().saturating_add(GAME_ENDS));
+    until_at(pc, ended, |look| look.game == Some(false)).unwrap_or_else(|look| look)
+}
+
 /// Puts the account from before `note` back, without a launch waiting for it. An error leaves the
 /// note, for a later try.
 pub fn put_back(pc: &mut impl Pc, note: &Note) -> Result<Returned, Refusal> {
     if pc.user().as_ref() != Some(&note.user) {
-        return Err(Refusal::OtherUser);
+        return Ok(Returned::Later);
     }
-    back_by(pc, note, Duration::MAX, Duration::ZERO)
+    let looks_on = note.closing > 0;
+    let returned = back_by(pc, note, Duration::MAX, Duration::ZERO);
+    let waits = matches!(returned, Ok(Returned::Later) | Err(Refusal::StaysOpen));
+    if looks_on && waits {
+        // One look less at a Steam that was asked to close. After the last one it stays open for
+        // good, and is asked again only while it is in the device's account.
+        let last = note.closing == 1;
+        if last && !opens(pc, note) && still_chosen(pc, note) == Some(false) {
+            pc.note(None);
+            return Ok(Returned::Dropped);
+        }
+        pc.note(Some(&Note {
+            closing: note.closing - 1,
+            ..note.clone()
+        }));
+    }
+    returned
 }
 
-/// Whether Steam's next start would still sign in to the account of `note`.
-fn still_chosen(pc: &mut impl Pc, note: &Note) -> bool {
+/// Whether Steam's next start would sign in to the account of `note`; none when the list can't be
+/// read.
+fn still_chosen(pc: &mut impl Pc, note: &Note) -> Option<bool> {
     let login = pc.choice().login;
-    read(pc).is_ok_and(|list| {
+    let list = read(pc).ok()?;
+    Some(
         find(&list, note.to)
-            .is_some_and(|account| account.chosen || account.login.eq_ignore_ascii_case(&login))
-    })
+            .is_some_and(|account| account.chosen || account.login.eq_ignore_ascii_case(&login)),
+    )
 }
 
-/// [`put_back`] until `end` at most. `patience` is how long a Steam that starts, or that was asked
-/// to close before, is waited for.
+/// [`put_back`] until `end` at most. `patience` is how long a Steam that starts, whose game ends,
+/// or that was asked to close before, is waited for.
 fn back_by(
     pc: &mut impl Pc,
     note: &Note,
     end: Duration,
     patience: Duration,
 ) -> Result<Returned, Refusal> {
-    let settled = end.min(pc.clock().saturating_add(patience.min(SETTLE)));
-    let mut look =
-        until_at(pc, settled, |look| look.client != Client::Starting).map_err(|_| Refusal::Busy)?;
-    let other = |look: &Look| matches!(look.client, Client::SignedIn(n) if n != number(note.to));
-    if note.closing > 0 && other(&look) {
-        let closed = end.min(pc.clock().saturating_add(patience));
-        look =
-            until_at(pc, closed, |look| look.client == Client::Closed).unwrap_or_else(|look| look);
-        if look.client != Client::Closed {
-            let left = note.closing - 1;
-            let waits = Note {
-                closing: left,
-                ..note.clone()
-            };
-            pc.note((left > 0).then_some(&waits));
-            return Ok(if left > 0 {
-                Returned::Later
-            } else {
-                Returned::Dropped
-            });
-        }
-    }
-    if other(&look) {
-        // As before already, or somebody else. After a failed change the choice for the next start
-        // may still be the device's: it is corrected once Steam is closed, which is not for this
-        // host to do, and neither is starting it again then.
-        if note.failed && still_chosen(pc, note) {
-            // Looked at every minute: written once.
-            if note.ran {
-                pc.note(Some(&Note {
-                    ran: false,
-                    ..note.clone()
-                }));
-            }
-            return Ok(Returned::Later);
-        }
-        pc.note(None);
-        return Ok(Returned::Dropped);
-    }
-    let theirs = match look.client {
-        Client::Starting => return Err(Refusal::Busy),
-        Client::SignedIn(_) => true,
-        // Asking is how Steam was left when nobody could be signed in. After a change that came
-        // through, someone signed out: that is their choice.
-        Client::SignedOut => note.failed && note.returned == 0,
-        // Set while it was closed, unless somebody has chosen another account since.
-        Client::Closed => (note.failed && note.returned == 0) || still_chosen(pc, note),
+    let mut look = if patience > Duration::ZERO {
+        // Started again a moment ago, it may still sign in to the wrong account.
+        settled(pc, end, note.returned > 0 && note.before.is_some())?
+    } else {
+        pc.look()
     };
-    if !theirs {
-        pc.note(None);
-        return Ok(Returned::Dropped);
+    if look.client == Client::Starting {
+        return Err(Refusal::Busy);
+    }
+    if note.closing > 0 {
+        look = asked_before(pc, look, end, patience);
+        if look.client != Client::Closed {
+            // Asked once is enough.
+            return if left(pc, &look, note, false) == Some(false) {
+                Ok(Returned::Later)
+            } else {
+                Err(Refusal::StaysOpen)
+            };
+        }
+    }
+    let ours = left(pc, &look, note, true).ok_or(Refusal::ListUnreadable)?;
+    if !ours {
+        return Ok(not_ours(pc, &look, note));
+    }
+    if patience > Duration::ZERO {
+        look = game_ends(pc, look, end);
     }
     let list = read(pc)?;
     let before = match note.before {
@@ -695,6 +754,7 @@ fn back_by(
     let unfinished = Note {
         failed: note.failed || was_open,
         closing: 0,
+        returned: note.returned.saturating_add(u8::from(was_open)),
         ..note.clone()
     };
     if !pc.note(Some(&unfinished)) {
@@ -702,28 +762,62 @@ fn back_by(
     }
     if was_open {
         let asked = pc.close();
-        let closed = end.min(pc.clock().saturating_add(CLOSES));
+        let closed = end.min(pc.clock().saturating_add(closes_within(&look)));
         if !asked || until_at(pc, closed, |look| look.client == Client::Closed).is_err() {
+            pc.note(Some(&Note {
+                closing: if asked { CLOSING_LOOKS } else { 0 },
+                ..unfinished
+            }));
             return Err(Refusal::StaysOpen);
         }
     }
     // Where Steam signed nobody in by itself, it asks again.
     set(pc, before.as_ref())?;
     // Steam runs again where it ran before, unless the player closed it in the meantime.
-    if !note.ran || !(was_open || note.failed) {
+    if !note.ran || !(was_open || (note.failed && !note.seen)) {
         pc.note(None);
         return Ok(Returned::Done);
     }
     // The note stays until Steam was seen in the account from before.
     pc.note(Some(&Note {
         failed: true,
-        returned: note.returned.saturating_add(1),
+        returned: unfinished.returned.max(1),
         ..unfinished
     }));
     if !pc.start() {
         return Err(Refusal::NotWritten);
     }
     Ok(Returned::Started)
+}
+
+/// Steam is not as the change of `note` left it: is there anything left to do later?
+fn not_ours(pc: &mut impl Pc, look: &Look, note: &Note) -> Returned {
+    let signed_in = matches!(look.client, Client::SignedIn(_));
+    // As before already, or somebody else. The choice for the next start may still be the
+    // device's: it is corrected once Steam is closed, which is not for this host to do.
+    if signed_in && still_chosen(pc, note) != Some(false) {
+        // Looked at every minute: written once.
+        if !note.seen {
+            pc.note(Some(&Note {
+                seen: true,
+                ..note.clone()
+            }));
+        }
+        return Returned::Later;
+    }
+    // Started again, it may not have signed in yet. Some looks later it asks for good.
+    if look.client == Client::SignedOut
+        && note.before.is_some()
+        && (1..RETURNS).contains(&note.returned)
+    {
+        pc.note(Some(&Note {
+            returned: note.returned + 1,
+            ..note.clone()
+        }));
+        return Returned::Later;
+    }
+    pc.note(None);
+    Returned::Dropped
 }
 
 #[cfg(test)]
