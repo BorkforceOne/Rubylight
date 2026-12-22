@@ -23,10 +23,11 @@ threads-required = "num-test-threads"
 filter = 'test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do) | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard) | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page) | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
-# Every stream the graphics card check tries, one after another on a real encoder: more than the
-# default minute. Ignored unless it is asked for.
+# Long runs on a real graphics card, ignored unless asked for: every stream the graphics card check
+# tries, one after another, and every size of the downscaling against its reference, which takes
+# 59 s on a laptop.
 [[profile.default.overrides]]
-filter = 'test(=graphics_check::tests::hardware_graphics_check)'
+filter = 'test(=graphics_check::tests::hardware_graphics_check) | test(=gpu_color::tests::downscale::gpu_downscale_coverage_matches_independent_reference)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
 # Nothing but computing: how long it takes says how busy the PC is.
