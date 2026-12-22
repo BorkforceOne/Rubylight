@@ -97,6 +97,7 @@ impl Fixture {
             roaming_offered: Default::default(),
             claimed_until: None,
             nucleus: None,
+            isolated: false,
             held: None,
             warnings: Default::default(),
         }

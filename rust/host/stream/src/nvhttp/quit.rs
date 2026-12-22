@@ -220,7 +220,7 @@ fn stop_host_streams_locked(h: &Shared, stop_app_for: Option<&str>) -> StopStrea
         let ids: Vec<String> = sessions
             .active
             .values()
-            .filter(|s| s.launch.role == Role::Stream && s.launch.nucleus.is_none())
+            .filter(|s| s.launch.role == Role::Stream && !s.launch.runs_apart())
             .map(|s| s.launch.id.clone())
             .chain(sessions.teardown.keys().cloned())
             .collect();

@@ -297,7 +297,7 @@ impl<P, A> Sessions<P, A> {
         transport: Transport,
     ) -> Vec<Launch<P, A>> {
         let other =
-            |l: &Launch<P, A>| l.role == role && l.transport != transport && l.nucleus.is_none();
+            |l: &Launch<P, A>| l.role == role && l.transport != transport && !l.runs_apart();
         let canceled = self.remove_pending(&other);
         for s in self.active.values() {
             if other(&s.launch) {
@@ -418,7 +418,7 @@ impl<P, A> Sessions<P, A> {
     /// disrupting concurrent Nucleus Co-op/background, Remote Monitor, or InputOnly sessions.
     #[must_use = "drop canceled launches after releasing the sessions lock"]
     pub fn stop_host_streams(&mut self) -> Vec<Launch<P, A>> {
-        let host_stream = |l: &Launch<P, A>| l.role == Role::Stream && l.nucleus.is_none();
+        let host_stream = |l: &Launch<P, A>| l.role == Role::Stream && !l.runs_apart();
         let canceled = self.remove_pending(host_stream);
         for s in self.active.values() {
             if host_stream(&s.launch) {
@@ -470,6 +470,7 @@ mod tests {
             roaming_offered: Default::default(),
             claimed_until: None,
             nucleus: None,
+            isolated: false,
             held: None,
             warnings: Default::default(),
         }
