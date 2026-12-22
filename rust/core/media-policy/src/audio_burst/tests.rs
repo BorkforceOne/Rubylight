@@ -77,7 +77,7 @@ fn late_packets_leave_at_once_and_early_ones_keep_their_slot() {
 }
 
 #[test]
-fn a_steady_stream_keeps_its_spacing_whatever_the_device_period() {
+fn a_steady_endpoint_with_whole_packets_in_its_period_keeps_its_spacing() {
     let start = Instant::now();
     // One or two packets a pass, and drivers that deliver 15, 20 or 30 ms at a time.
     for (interval, packets) in [(MS5, 1), (MS5, 2), (MS10, 1), (MS5, 3), (MS5, 4), (MS5, 6)] {
@@ -105,6 +105,46 @@ fn a_steady_stream_keeps_its_spacing_whatever_the_device_period() {
 }
 
 #[test]
+fn a_steady_endpoint_with_an_uneven_period_never_sends_later_and_keeps_the_order() {
+    let base = Instant::now();
+    // 10.16, 10.67 (512 frames), 12.5 and 16 ms of sound a pass: passes of two and three, or
+    // three and four 5 ms packets alternate, and the longer ones leave partly earlier than before.
+    for period in [10_160_000u64, 10_666_667, 12_500_000, 16_000_000] {
+        let mut schedule = BurstSchedule::default();
+        let (mut read, mut busy, mut busy_before) = (0, base, base);
+        for pass in 1..=20_000u64 {
+            let due = base + Duration::from_nanos(period * pass);
+            let packets = (period * pass / 5_000_000 - read) as usize;
+            read += packets as u64;
+            assert!(
+                busy <= due && busy_before <= due,
+                "a steady pass is on time"
+            );
+            let slots = schedule.pass(due, MS5, packets);
+            for index in 0..packets {
+                let at = slots.send_at(index).unwrap_or(due).max(due);
+                let before = due + from_the_pass_start(MS5, index, packets);
+                assert!(at <= before, "{period} ns, pass {pass}, packet {index}");
+                assert!(at >= busy, "{period} ns, pass {pass}, packet {index}");
+                (busy, busy_before) = (at, before);
+            }
+        }
+    }
+    // 10.67 ms: two packets at 74.67 ms, then three at 85.33 ms. They left after 0, 5 and 10 ms.
+    let mut schedule = BurstSchedule::default();
+    schedule.pass(base + Duration::from_nanos(7 * 10_666_667), MS5, 2);
+    let now = base + Duration::from_nanos(8 * 10_666_667);
+    let pass = schedule.pass(now, MS5, 3);
+    let waits = [0, 1, 2].map(|index| {
+        pass.send_at(index)
+            .unwrap()
+            .saturating_duration_since(now)
+            .as_micros()
+    });
+    assert_eq!(waits, [0, 0, 4333]);
+}
+
+#[test]
 fn a_long_stall_starts_a_new_schedule() {
     let start = Instant::now();
     // A stall, another device or a suspended PC: the backlog keeps its even spacing.
@@ -123,7 +163,7 @@ fn a_long_stall_starts_a_new_schedule() {
 }
 
 #[test]
-fn no_packet_waits_longer_than_before_and_at_most_20_ms_leave_together() {
+fn no_packet_leaves_later_than_in_the_same_pass_before_and_20_ms_at_most_leave_together() {
     let start = Instant::now();
     for interval in [ms(1), ms(3), MS5, ms(8), MS10, ms(12), ms(32)] {
         for first in 0..8 {
@@ -148,6 +188,37 @@ fn no_packet_waits_longer_than_before_and_at_most_20_ms_leave_together() {
             }
         }
     }
+}
+
+/// The promise is for one pass. A pass that ends sooner can split the backlog of the next hitch
+/// differently, and a packet of that one may then leave later than it did.
+#[test]
+fn two_hitches_in_a_row_keep_the_promise_for_each_pass_only() {
+    const MS2: Duration = Duration::from_millis(2);
+    let base = Instant::now();
+    let before = |packets| -> Vec<u64> {
+        (0..packets)
+            .map(|index| from_the_pass_start(MS2, index, packets).as_millis() as u64)
+            .collect()
+    };
+    // 5.1 PCM, 2 ms packets, 10 ms a delivery; the thread is held at 20-30 and 45-95 ms.
+    let mut schedule = BurstSchedule::default();
+    waits(&mut schedule, base + ms(10), MS2, 5);
+    // The first hitch: the last of ten leaves at 38 ms instead of 48, so the pass at 40 ms is on
+    // time. Before, the thread was still pacing then.
+    assert_eq!(
+        waits(&mut schedule, base + ms(30), MS2, 10),
+        [0, 0, 0, 0, 0, 0, 2, 4, 6, 8]
+    );
+    assert_eq!(before(10).last(), Some(&18));
+    assert_eq!(waits(&mut schedule, base + ms(40), MS2, 5), [0, 2, 4, 6, 8]);
+    // The second: ten packets are left for the pass at 95 ms. It is too late for the old schedule
+    // and spaced as the same pass was before, its last packet at 113 ms.
+    let second = waits(&mut schedule, base + ms(95), MS2, 10);
+    assert_eq!(second, before(10));
+    assert_eq!(95 + second[9], 113);
+    // Before, that pass read the 40 ms delivery too: 15 packets, too many to pace, all at 95 ms.
+    assert_eq!(before(15), [0; 15]);
 }
 
 /// The desktop client's concealment (`playout.rs`), without sound: 5 ms packets into a device
