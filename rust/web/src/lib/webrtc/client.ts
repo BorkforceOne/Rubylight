@@ -405,9 +405,7 @@ export class ConsoleStream {
         } else if (message.state === 'idle' && this.input) this.end(`The stream ended${text}.`, false);
         else status(`Host: ${String(message.state)}${text}`);
       } else if (replace && message.type === 'host-session-status') {
-        // Once the host began to quit the other game it no longer answers with an `error`.
-        if (message.state === 'failed') fail(new SignallingError(String(message.message ?? 'The host did not quit the app.')));
-        else if (message.state === 'starting') status('Starting the app…');
+        if (message.state === 'starting') status('Starting the app…');
       } else if (message.type === 'candidate' && this.pc && this.sessionId !== null && message.sessionId === this.sessionId && typeof message.candidate === 'string') {
         // The host trickles almost never (its candidates ride in the offer), but a candidate
         // on a restarted pair is accepted the same way.
@@ -419,7 +417,15 @@ export class ConsoleStream {
     const { width, height, fps, codec, bitrateKbps } = choice;
     status(replace ? 'Quitting the running game…' : 'Starting the app…');
     const video = { width, height, fps, codec, bitrateKbps, hdr: false };
-    const offer = await Promise.race([this.sig.request(request, { appId, video, audio: { channels: CHANNELS } }, 'offer', CONNECT_TIMEOUT_MS), failed]);
+    // Once the host began to quit the other game it no longer answers with an `error`. Its `failed`
+    // ends this request too, or a leftover one would take the offer of the next start.
+    const answers = replace ? ['offer', 'host-session-status'] : ['offer'];
+    const answered = (message: Message) => message.type !== 'host-session-status' || message.state === 'failed';
+    const offer = await Promise.race([
+      this.sig.request(request, { appId, video, audio: { channels: CHANNELS } }, answers, CONNECT_TIMEOUT_MS, answered),
+      failed,
+    ]);
+    if (offer.type !== 'offer') throw new SignallingError(String(offer.message ?? 'The host did not quit the app.'));
     const sessionId = offer.sessionId;
     const pc = (this.pc = new RTCPeerConnection({ iceServers: [] }));
     this.opened(pc);

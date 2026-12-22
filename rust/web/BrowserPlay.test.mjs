@@ -607,6 +607,10 @@ test('a game that is in the way quits only after the player agreed', async (t) =
   assert.equal(said.at(-1), 'Starting the app…');
   receive({ type: 'host-session-status', state: 'failed', message: 'The previous stream did not stop in time' });
   await assert.rejects(replaced, /The previous stream did not stop in time/);
+  // The next start gets its own offer: here it goes on to the connection, which Node does not have.
+  const next = begin(true);
+  receive({ type: 'offer', sessionId: 's', sdp: 'v=0' });
+  await assert.rejects(next, /RTCPeerConnection/);
 
   const body = render(ReplaceCard, { props: { next: 'Skybound', running: 'Portal 2', onkeep() {}, onreplace() {} } }).body;
   assert.match(body, /Quit Portal 2 and start Skybound\?/);
