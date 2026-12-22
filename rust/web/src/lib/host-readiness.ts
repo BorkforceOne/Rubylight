@@ -130,7 +130,7 @@ function virtualDisplay(meta: Metadata): Check {
       text: "It's turned on, but the driver can't be opened.",
       ...(monitor
         ? { fix: setting('Stream a monitor instead', { virtual_display_mode: 'disabled' }, 'Streams use a monitor.') }
-        : { help: 'Turn on a monitor to stream it instead, or restart this PC in case its display driver is still being installed. PC details says more.' }),
+        : { help: 'Turn on a monitor to stream it instead, or restart this PC in case its display driver is still being installed.' }),
       detail,
     };
   }

@@ -230,7 +230,6 @@ test('device drafts block links, tab closure and browser Back', async t => {
 test('disabled pairing offers to turn it on right there instead of claiming no request is waiting', async t => {
   const { page } = await fixture(t, { pairing: false });
   await page.goto(base + '/devices');
-  await page.getByText('Pairing is turned off', { exact: true }).waitFor();
   assert.equal(await page.getByText('Waiting for a request', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Allow pairing', exact: true }).waitFor();
 });
@@ -1221,7 +1220,7 @@ test('game access recovery opens the paired list directly, and a real request ca
   const main = page.getByRole('main');
   await main.getByRole('link', { name: 'Review devices' }).click();
   await page.waitForURL(base + '/devices?view=paired');
-  await main.getByRole('button', { name: 'Change access TV' }).click();
+  await main.getByRole('button', { name: 'Settings TV' }).click();
   await main.getByLabel('Name', { exact: true }).fill('Edited TV');
   assert.equal(await main.getByRole('list', { name: 'Pairing steps' }).count(), 0);
   assert.deepEqual(writes, [], 'no automatic pairing code while reviewing access');
@@ -1639,7 +1638,7 @@ test('PIN submission waits for actual paired-device confirmation and keeps view-
   await page.getByText('Tablet is paired.', { exact: true }).waitFor();
   assert.equal(await page.getByText('Pick a game on the device to start playing.', { exact: true }).count(), 0);
   await page.getByText('Can watch streams, but cannot start games or use controls.', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Change access Tablet', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings Tablet', exact: true }).click();
   assert.equal(await page.getByLabel('Display', { exact: true }).isVisible(), false);
   await page.getByLabel('Name', { exact: true }).fill('Renamed tablet');
   const request = page.waitForRequest(request => new URL(request.url()).pathname === '/api/clients/update');

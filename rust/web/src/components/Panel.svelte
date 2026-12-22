@@ -93,7 +93,7 @@
     justify-content: flex-end;
   }
   /* A quiet button has no edge to see, so its words end where the surface below does. */
-  .actions > :global(.button.ghost:last-child) {
+  .actions:has(> :global(.button.ghost:last-child)) {
     margin-inline-end: calc(-1 * (var(--space-3) + 3px));
   }
   .surface {

@@ -99,7 +99,8 @@ test('a device that pairs while the panel is open is the new one, never one alre
 test('pairing leads an unpaired Home, the access choice waits for a second device, and pairing off offers only to allow it', () => {
   const panel = source('components/devices/PairPanel.svelte');
   assert.match(panel, /choosing = \$derived\(\(session\.metadata\?\.paired_devices \?\? 0\) > 0 && !pairingOff\)/);
-  assert.match(panel, /\{#if !pairingOff && \(!welcome \|\| asking\)\}[\s\S]*?\{#if choosing\}\s*<details class="access">/);
+  // It holds for the code and the PIN alike, so it stands before both.
+  assert.match(panel, /\{#if choosing\}\s*<details class="access">[\s\S]*?<div class="methods"/);
   assert.doesNotMatch(panel, /class="step"|Type the PIN it shows here|Open the app on your device/);
   // Pairing off: the button that allows it, and no code or PIN to try. A code is only locked while the
   // settings file turns QR pairing off.
@@ -108,7 +109,13 @@ test('pairing leads an unpaired Home, the access choice waits for a second devic
   const qr = source('components/devices/QrPairing.svelte');
   // Locked, no code is asked for: a code made while pairing is off would expire unused.
   assert.match(qr, /if \(!inView \|\| !pageShown \|\| lock\) return;/);
+  // Devices turns pairing on with its own button and goes straight to the code.
+  const devices = source('pages/Devices.svelte');
+  assert.match(devices, /onclick=\{allowPairing\}>Allow pairing<\/Button>/);
+  assert.match(devices, /await refreshMetadata\(\);\s*await showPairing\(\);/);
   const overview = source('pages/Overview.svelte');
+  // The checks below Home's top leave its problem out, so the PC's own words stand there.
+  assert.match(overview, /heroProblem\?\.detail[^\n]*<p class="reason">\{heroProblem\.detail\}<\/p>/);
   assert.match(overview, /firstRun = \$derived\(Boolean\(metadata\) && !unavailable && !live && !top\?\.blocking && \(!paired \|\| welcomed !== undefined\)\)/);
   assert.match(overview, /<PairPanel bare onpaired=\{\(client\) => \(welcomed = client\)\}>\s*\{#snippet intro\(\)\}/);
   // Launchers sync by themselves: Home has no Add games, and leads immediately with the hero stage.

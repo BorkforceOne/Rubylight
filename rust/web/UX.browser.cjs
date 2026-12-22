@@ -206,7 +206,6 @@ test('pairing that is off can be turned on from Devices with the Settings call',
     return true;
   });
   await page.goto(base + '/devices');
-  await page.getByText('Pairing is turned off', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Allow pairing', exact: true }).click();
   await page.getByText('Waiting for a request', { exact: true }).waitFor();
   assert.deepEqual(writes.filter(write => write.path === '/api/config').map(write => write.body), [{ enable_pairing: true }]);

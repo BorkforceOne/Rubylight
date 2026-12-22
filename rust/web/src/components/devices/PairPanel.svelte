@@ -459,18 +459,22 @@
   .more { display: grid; margin-block: var(--space-5) calc(-1 * var(--space-2)); border-top: 1px solid var(--line); font-size: var(--text-sm); }
   .more > * + * { border-top: 1px solid var(--line); }
   .more > p { padding-block: var(--space-3); }
+  /* What the next device may do holds for the code and the PIN alike, so it stands before both
+     and looks like the menu it is. */
   .access summary {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: 0 var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
     color: var(--ink-2);
   }
-  .access summary::after { margin-inline-start: 0; }
+  .access summary:hover { background: var(--control); }
+  .access summary::after { flex: none; margin-inline-start: auto; }
   .access summary strong { color: var(--ink); font-weight: var(--weight-semibold); }
-  .access[open],
   .alternatives[open] { padding-block-end: var(--space-4); }
-  .access[open] summary { margin-block-end: var(--space-2); }
+  .access[open] summary { margin-block-end: var(--space-4); }
   .alternatives > p { margin: var(--space-2) 0 var(--space-4); color: var(--ink-2); }
   .addresses { font-size: var(--text-sm); color: var(--ink-2); }
   @container (max-width: 760px) {

@@ -176,12 +176,14 @@
     gap: var(--space-2);
   }
   /* A quiet button has no edge to see, so its words line up with the row's instead. */
-  .row-actions > :global(.ghost:last-child) {
+  .row-actions:has(> :global(.ghost:last-child)) {
     margin-inline-end: calc(-1 * (var(--space-3) + 3px));
   }
   @container (max-width: 560px) {
-    .row-actions {
+    .row-actions,
+    .row-actions:has(> :global(.ghost:last-child)) {
       width: 100%;
+      margin-inline-end: 0;
     }
     .row-actions > :global(.ghost:first-child) {
       margin-inline-start: calc(-1 * (var(--space-3) + 3px));

@@ -627,6 +627,8 @@
       <div class="lead">
         <h2>{heading}</h2>
         <p role="status">{copy}</p>
+        <!-- The checks below leave this problem out, so the PC's own words stand here. -->
+        {#if heroProblem?.detail && heroProblem.detail !== copy}<p class="reason">{heroProblem.detail}</p>{/if}
       </div>
       <div class="actions">
         {#if unavailable || nextStep && access === 'unknown'}
@@ -849,6 +851,12 @@
     color: var(--ink-2);
     font-size: var(--text-md);
     text-wrap: pretty;
+  }
+  .lead .reason {
+    max-width: 62ch;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
   }
   .actions {
     display: flex;

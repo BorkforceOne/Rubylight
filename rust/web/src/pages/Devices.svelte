@@ -13,7 +13,7 @@
   import UsbDevices from '../components/devices/UsbDevices.svelte';
   import { showUsb } from '../components/devices/usb';
   import { grantedLabels } from '../components/devices/device';
-  import { accessLabel, accessOf, accessSummary } from '../components/devices/access';
+  import { accessLabel, accessSummary } from '../components/devices/access';
   import { api, type Client, type UsbAttachment } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
@@ -38,6 +38,23 @@
     // Still the same page, so nothing unsaved is lost and Back does not open it again.
     if (query('pair')) navigate('/devices', { replace: true, force: true });
     void tick().then(() => heading?.querySelector('button')?.focus());
+  }
+
+  /** Pairing is off on this PC: the button turns it on and goes straight to the code. */
+  const pairingOff = $derived(session.metadata?.enable_pairing === false);
+  let allowing = $state(false);
+  async function allowPairing() {
+    allowing = true;
+    try {
+      // The panel's own Allow pairing: a code turned off in the settings file comes back with it.
+      await api.config.patch(session.metadata?.qr_pairing === false ? { enable_pairing: true, qr_pairing: true } : { enable_pairing: true });
+      await refreshMetadata();
+      await showPairing();
+    } catch (error) {
+      failed('Turning on pairing failed', error, 'danger');
+    } finally {
+      allowing = false;
+    }
   }
 
   async function showPairing() {
@@ -289,7 +306,9 @@
 
 <header class="page-header devices-heading" bind:this={heading}>
   <h1>Devices</h1>
-  {#if !pairingOpen}
+  {#if !pairingOpen && (pairingOff || allowing)}
+    <Button variant="primary" icon="plus" busy={allowing} onclick={allowPairing}>Allow pairing</Button>
+  {:else if !pairingOpen}
     <Button variant="primary" icon="plus" onclick={showPairing}>Pair a device</Button>
   {:else if clients?.length && !session.pending.length}
     <Button icon="x" onclick={closePairing}>Close pairing</Button>
@@ -362,8 +381,8 @@
               <ClientAgent {client} />
             </div>
             <div class="actions">
-              <Button size="sm" disabled={acting} icon={open ? 'x' : accessOf(client.perm) === 'view' ? 'key' : 'settings'} onclick={() => toggleEditor(client.uuid)}>
-                {open ? 'Close' : accessOf(client.perm) === 'view' ? 'Change access' : 'Settings'}<span class="visually-hidden"> {client.name}</span>
+              <Button size="sm" disabled={acting} icon={open ? 'x' : 'settings'} onclick={() => toggleEditor(client.uuid)}>
+                {open ? 'Close' : 'Settings'}<span class="visually-hidden"> {client.name}</span>
               </Button>
               <details class="more" use:menu><summary>More<span class="visually-hidden"> for {client.name}</span><Icon name="chevron" size={14} /></summary><div class="menu-list">
               {#if client.network_loss_routes?.length}
