@@ -109,10 +109,12 @@ fn measure_on(gpu: Device, case: Case, config: &Config) -> Result<Measured> {
         } else {
             case.bitrate_kbps / 2
         };
+        let before = encoder.last_submitted();
         run.waiting.push_back(Instant::now());
         run.measured.sent += 1;
         let returned = encoder.encode_gpu(&pictures[picture % SCENES], keyframe, bitrate)?;
-        if encoder.take_dropped() {
+        // A picture its full queue would not take leaves the stamp as it was.
+        if encoder.last_submitted() == before {
             run.waiting.pop_back();
             run.measured.sent -= 1;
             run.measured.skipped += 1;
