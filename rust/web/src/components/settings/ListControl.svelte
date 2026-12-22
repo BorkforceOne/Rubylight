@@ -227,10 +227,9 @@
   }
   .command {
     display: grid;
-    gap: var(--space-1-5);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    gap: var(--space-2);
+    padding-block: var(--space-3) var(--space-1);
+    border-top: 1px solid var(--line);
     min-width: 0;
   }
   .cell {
@@ -260,7 +259,6 @@
   }
   .check input {
     margin: 0;
-    accent-color: var(--ink-2);
   }
   .remove {
     display: grid;

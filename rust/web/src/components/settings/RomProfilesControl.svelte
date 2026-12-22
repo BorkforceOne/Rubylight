@@ -249,10 +249,9 @@
   }
   .profile {
     display: grid;
-    gap: var(--space-1-5);
-    padding: var(--space-3);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    gap: var(--space-2);
+    padding-block: var(--space-3) var(--space-1);
+    border-top: 1px solid var(--line);
     min-width: 0;
   }
   .cell {
@@ -288,13 +287,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+    font-size: var(--text-sm);
     cursor: pointer;
   }
   .check input {
     margin: 0;
-    accent-color: var(--accent);
   }
   .remove {
     display: grid;

@@ -467,7 +467,8 @@ test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, 
   assert.match(activeHtml, /Agent active/);
   assert.match(activeHtml, />[\s]*Pause[\s]*</);
   assert.match(activeHtml, />[\s]*Take over[\s]*</);
-  assert.match(activeHtml, />[\s]*Reset[\s]*</);
+  // Reset clears a stop, so it shows only after one.
+  assert.doesNotMatch(activeHtml, />[\s]*Reset[\s]*</);
   assert.match(activeHtml, /href="\/workstations"/);
   assert.doesNotMatch(activeHtml, /--dev/);
 
@@ -484,6 +485,7 @@ test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, 
     },
   }).body;
   assert.match(killedHtml, /Stopped \(takeover\)/);
+  assert.match(killedHtml, />[\s]*Reset[\s]*</);
 
   const unsavedHtml = render(McpSetupCard, {
     props: { unsaved: true, initialAgent: null },

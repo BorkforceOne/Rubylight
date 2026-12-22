@@ -983,6 +983,7 @@
     line-height: var(--leading-snug);
   }
   .head-summary {
+    text-wrap: pretty;
     font-size: var(--text-sm);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
