@@ -13,11 +13,9 @@ const WorkDiagnosticsCard = (await server.ssrLoadModule('/src/work/WorkDiagnosti
 const ActiveSessionPanel = (await server.ssrLoadModule('/src/components/workstations/ActiveSessionPanel.svelte')).default;
 
 const AGENT_TOKENS = [
-  '--agent-active-border',
   '--agent-active-fill',
   '--agent-active-rim',
   '--agent-active-ink',
-  '--agent-paused-border',
   '--agent-paused-fill',
   '--agent-paused-rim',
   '--agent-paused-ink',
