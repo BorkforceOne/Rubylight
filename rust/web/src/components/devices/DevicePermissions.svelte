@@ -78,35 +78,34 @@
   }
   .groups {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: var(--space-3);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: var(--space-4) var(--space-5);
+    margin-block-start: var(--space-3);
   }
+  /* A named group of ticks, not another box inside the device's row. */
   fieldset {
     display: grid;
-    gap: var(--space-1-5);
     align-content: start;
     margin: 0;
-    padding: var(--space-2) var(--space-3) var(--space-3);
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius);
-    background: var(--panel);
+    padding: 0;
+    border: 0;
     min-width: 0;
   }
   legend {
-    padding: 0 var(--space-1);
+    padding: 0 0 var(--space-1);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     color: var(--muted);
   }
+  /* Each line is a full target; the box stays with the first line of a long one. */
   .check {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-height: var(--control-height);
+    padding-block: calc((var(--control-height) - 1lh) / 2);
     font-size: var(--text-sm);
+    line-height: var(--leading-snug);
     cursor: pointer;
-  }
-  .check input {
-    margin: 0;
-    accent-color: var(--ink-2);
   }
 </style>

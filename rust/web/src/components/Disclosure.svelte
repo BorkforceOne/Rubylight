@@ -126,8 +126,10 @@
   }
   .description {
     grid-column: 1;
+    max-width: 70ch;
     font-size: var(--text-sm);
     color: var(--muted);
+    text-wrap: pretty;
   }
   .padded {
     padding: var(--space-1) var(--inset) var(--inset);

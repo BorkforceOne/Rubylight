@@ -105,4 +105,10 @@
     color: var(--muted);
     line-height: 1.45;
   }
+  /* Forced colours take the fills away: the knob and what is on are drawn again. */
+  @media (forced-colors: active) {
+    .thumb { background: ButtonText; }
+    input:checked + .track { background: Highlight; }
+    input:checked + .track .thumb { background: HighlightText; }
+  }
 </style>

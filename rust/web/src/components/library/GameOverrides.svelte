@@ -82,7 +82,6 @@
     gap: var(--space-3);
   }
   .intro p { color: var(--ink-2); max-width: 68ch; }
-  a { color: var(--accent-text); }
   .preset { font-weight: var(--weight-semibold); }
   .select { max-width: 100%; width: min(100%, 20rem); font-weight: var(--weight-regular); }
 </style>

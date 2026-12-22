@@ -186,7 +186,14 @@
       failed('Saving the app failed', error, 'danger');
     } finally {
       saving = false;
+      void keepFocus();
     }
+  }
+
+  /** Save and Discard leave with the bar they sit in; the keyboard stays with this game. */
+  async function keepFocus() {
+    await tick();
+    if (document.activeElement === document.body) formEl?.focus({ preventScroll: true });
   }
 
   async function discard() {
@@ -200,6 +207,7 @@
     if (!ok) return;
     attemptedSave = false;
     draft.reset(draft.saved);
+    void keepFocus();
   }
 
   // Panels holding a problem open themselves, so a collapsed panel never hides why Save is off.
@@ -348,7 +356,8 @@
 {/snippet}
 
 {#snippet foldMeta(count: number, invalid = 0)}
-  {#if count > 0 || invalid > 0}<DisclosureMeta customized={count} invalid={invalid} />{/if}
+  {#if count > 0}<span class="own">{count} customized</span>{/if}
+  {#if invalid > 0}<DisclosureMeta invalid={invalid} />{/if}
 {/snippet}
 
 <div class="editor">
@@ -391,7 +400,7 @@
   {/if}
 
 
-  <form class="sections" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
+  <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
     <Panel collapsible id="game-overrides" title="Stream overrides" description={overrides.label} bind:open={overridesOpen}>
       {#if overridesOpen || overridesVisited}
         <GameOverrides {draft} {overrides} {host} {hostError} {loadHost} />
@@ -684,11 +693,17 @@
     gap: var(--space-6);
     min-width: 0;
   }
+  .sections:focus {
+    outline: none;
+  }
   .top {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
     gap: var(--space-6) var(--space-5);
-    align-items: start;
+  }
+  /* Side by side, both surfaces end on one line. */
+  .top > :global(.panel) {
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .more {
     display: grid;
@@ -725,6 +740,9 @@
   }
   .group-list > :global(.disclosure.card:last-child:not(:first-child, [open]) > summary) {
     border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+  .own {
+    color: var(--muted);
   }
   .fields {
     display: grid;
@@ -776,6 +794,13 @@
     color: var(--muted);
   }
   .order span { margin-inline-end: var(--space-2); }
+  /* A phone: where it stands on a line of its own, then the two moves side by side. */
+  @media (max-width: 520px) {
+    .game-actions { gap: var(--space-4); }
+    .order { width: 100%; }
+    .order span { flex-basis: 100%; margin: 0; }
+    .order > :global(.button) { flex: 1; }
+  }
   .bar {
     display: flex;
     align-items: center;

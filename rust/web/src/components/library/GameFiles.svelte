@@ -90,7 +90,7 @@
   .head,
   .item {
     display: grid;
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 2fr) 30px;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 2fr) var(--control-height);
     gap: var(--space-2);
     align-items: center;
   }

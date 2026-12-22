@@ -7,7 +7,6 @@
    * The cards only write the first layer, through `onset`; the page saves it with the rest of
    * its form. Resolution is override-cascade.ts, the keys are the catalog's overridable ones.
    */
-  import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
@@ -132,13 +131,13 @@
           {@const control = setting.control}
           {@const field = `${id}-${setting.key}`}
           {@const error = rangeError(setting, text)}
-          <article class="card" class:own={isSet(own)} aria-labelledby="{field}-label">
+          <article class="card" aria-labelledby="{field}-label">
             <header>
               <h4 id="{field}-label">{setting.label}</h4>
               {#if compact}
                 {#if isSet(own)}<span class="muted">{inherit(setting)}</span>{/if}
               {:else}
-                <Badge tone={resolved.owner === top?.id ? 'accent' : 'neutral'}>{OWNER_TAG[resolved.owner]}</Badge>
+                <span class="owner" class:here={resolved.owner === top?.id}>{OWNER_TAG[resolved.owner]}</span>
               {/if}
             </header>
             {#if !compact}
@@ -240,22 +239,26 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr));
-    gap: var(--space-3);
+    gap: 0 var(--space-6);
     min-width: 0;
   }
+  /* One setting: a cell under a line. The page around it is a surface already. */
   .card {
     display: grid;
     align-content: start;
     gap: var(--space-3);
-    padding: var(--space-4);
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    padding: var(--space-4) 0 var(--space-5);
+    border-top: 1px solid var(--line);
     min-width: 0;
-    transition: border-color var(--duration-fast) var(--ease-standard);
   }
-  .card.own {
-    border-color: var(--accent-line);
+  .owner {
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+  }
+  .owner.here {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
   }
   .compact { container-type: inline-size; gap: 0; }
   .compact :global(.disclosure.inline > summary) {
@@ -273,9 +276,6 @@
     grid-template-columns: minmax(0, 1fr) min(60%, 29rem);
     padding: var(--space-3) 0;
     align-items: center;
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 0;
   }
   .compact header { display: grid; }
   .compact h4 { color: var(--ink); }
@@ -355,8 +355,8 @@
     font-weight: var(--weight-medium);
   }
   .chain .wins .dot {
-    border-color: var(--accent);
-    background: var(--accent);
+    border-color: var(--ink);
+    background: var(--ink);
   }
   .chain .over .at {
     text-decoration: line-through;
@@ -395,17 +395,19 @@
   .reset {
     min-height: var(--control-height);
     padding: 0 var(--space-3);
-    border-radius: var(--radius-pill);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: var(--text-xs);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
     font-weight: var(--weight-medium);
     white-space: nowrap;
     cursor: pointer;
     transition: background-color var(--duration-fast) var(--ease-standard);
   }
   .reset:hover {
-    background: color-mix(in oklab, var(--accent-soft), var(--accent) 12%);
+    background: var(--sunken);
+    color: var(--ink);
   }
   .error {
     color: var(--danger);

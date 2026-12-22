@@ -327,7 +327,7 @@
     padding: 0;
     border: 0;
     background: none;
-    text-align: left;
+    text-align: start;
     cursor: pointer;
   }
   .candidate:disabled {
@@ -342,7 +342,6 @@
     background: var(--sunken);
   }
   .candidate:hover:not(:disabled) .thumb {
-    border-color: var(--accent);
     box-shadow: var(--ring-selected);
   }
   .thumb img {

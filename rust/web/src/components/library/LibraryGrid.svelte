@@ -371,7 +371,7 @@
             {:else if isRunning}
               {#if status?.paused}<Badge tone="warn">Paused</Badge>{:else}<Badge tone="live">Running</Badge>{/if}
             {:else if notInstalled(app)}
-              <Badge>Not installed</Badge>
+              <span class="note">Not installed</span>
             {:else if isLatest}
               <span class="note">Last played{#if launcher}{' · '}{LAUNCHER_NAMES[launcher]}{/if}</span>
             {:else if launcher}
@@ -510,7 +510,7 @@
     .filters:has(.source-filter) .sort label { position: absolute; clip-path: inset(50%); }
     .sort .select { width: 100%; }
   }
-  @container (max-width: 330px) {
+  @container (max-width: 300px) {
     .filters { grid-auto-flow: row; }
   }
   .selectbar {
@@ -750,6 +750,20 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  /* Its target reaches into the gap below, so the row under it does not drop. */
+  .covers-grid .overrides {
+    justify-self: start;
+    margin-block: calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
+  }
+  /* A drawn cover's name stands above the button in its corner, never under it. */
+  .covers-grid .card:has(.fab:not(.reveal)) .art :global(.blank:not(.editorial) .name) {
+    inset-block-end: calc(var(--control-height) + var(--space-3));
+  }
+  @media (max-width: 860px), (any-pointer: coarse) {
+    .covers-grid .card:has(.fab) .art :global(.blank:not(.editorial) .name) {
+      inset-block-end: calc(var(--control-height) + var(--space-3));
+    }
   }
   /* The buttons sit in the cover's corner and rise with it. */
   .covers-grid .actions {

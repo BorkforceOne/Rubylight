@@ -228,7 +228,7 @@
     color: var(--ink);
     font: inherit;
     font-size: var(--text-sm);
-    text-align: left;
+    text-align: start;
     cursor: pointer;
   }
   .entry:hover:not(:disabled) {

@@ -88,6 +88,9 @@
     background: none;
     color: var(--muted);
     cursor: pointer;
-    padding: 2px;
+    padding: 0;
+    /* A full target centred on the first line, without making a short toast tall. */
+    margin-block: calc((var(--text-sm) * 1.5 - var(--control-height)) / 2);
+    margin-inline-end: calc(-1 * var(--space-3));
   }
 </style>

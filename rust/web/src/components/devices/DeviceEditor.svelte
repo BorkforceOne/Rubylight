@@ -283,7 +283,14 @@
       failed('Saving the device failed', error, 'danger');
     } finally {
       saving = false;
+      void keepFocus();
     }
+  }
+
+  /** Save and Discard leave with the bar they sit in; the keyboard stays with this device. */
+  async function keepFocus() {
+    await tick();
+    if (document.activeElement === document.body) editorForm?.focus({ preventScroll: true });
   }
 
   async function discard() {
@@ -299,6 +306,7 @@
     cascadeInvalid = false;
     cascadeReset += 1;
     draft = $state.snapshot(saved);
+    void keepFocus();
   }
 
   /** Why Save is off, counted where the user can see it instead of a silently disabled button. */
@@ -315,7 +323,7 @@
   }
 </script>
 
-<form class="editor" bind:this={editorForm} onsubmit={save} aria-label="Edit {client.name}">
+<form class="editor" tabindex="-1" bind:this={editorForm} onsubmit={save} aria-label="Edit {client.name}">
   <section>
     <h3>General</h3>
     <div class="form-grid">
@@ -598,6 +606,8 @@
   </section>
   </details>
 
+  <!-- Nothing to save, no bar, as on a game's page. -->
+  {#if hasEdits || saving}
   <footer>
     <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
     <Button disabled={!hasEdits || saving} onclick={discard}>Discard</Button>
@@ -611,6 +621,7 @@
       {/if}
     </span>
   </footer>
+  {/if}
 </form>
 
 <style>
@@ -619,6 +630,9 @@
     display: grid;
     border-top: 1px solid var(--line);
   }
+  .editor:focus { outline: none; }
+  /* The device list, or the save bar, draws the line under the last part. */
+  .override:last-child { border-bottom: 0; }
   /* Folded parts are rows: the name at the start, the chevron at the end. */
   .override { border-bottom: 1px solid var(--line); }
   .override > summary {

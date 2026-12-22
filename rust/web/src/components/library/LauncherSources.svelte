@@ -531,8 +531,8 @@
     border-top: 1px solid var(--line);
     font-size: var(--text-sm);
   }
-  .note {
-    text-wrap: pretty;
+  .note a {
+    white-space: nowrap;
   }
   .removed {
     display: flex;
