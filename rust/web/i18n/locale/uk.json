@@ -6253,7 +6253,7 @@
 "{streamPreset} (not a preset)": "{streamPreset} (немає такого пресета)",
 "{streams} streams": "Трансляцій: {streams}",
 "{streams} streams are running": "Триває трансляцій: {streams}",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Втрачені кадри в {number} % секунд",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Втрачені кадри в {number}% секунд",
 "{text} (not a choice)": "{text} (немає такого варіанта)",
 "{text} · primary": "{text} · основний",
 "{title} (Co-op)": "{title} (Co-op)",

@@ -6128,7 +6128,7 @@
 "{streamPreset} (not a preset)": "{streamPreset} (không hợp lệ)",
 "{streams} streams": "{streams} stream",
 "{streams} streams are running": "{streams} stream đang chạy",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Mất hình ảnh trong {number} % số giây",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Mất hình ảnh trong {number}% số giây",
 "{text} (not a choice)": "{text} (không hợp lệ)",
 "{text} · primary": "{text} · chính",
 "{title} did not start: {error}": "{title} không khởi động được: {error}",

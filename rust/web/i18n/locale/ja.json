@@ -6150,7 +6150,7 @@
 "{streamPreset} (not a preset)": "{streamPreset}（プリセットにない値）",
 "{streams} streams": "{streams} 件のストリーム",
 "{streams} streams are running": "{streams} 件のストリームが実行中",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · {number} % の秒で映像が失われました",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · {number}% の秒で映像が失われました",
 "{text} (not a choice)": "{text}（選択肢にない値）",
 "{text} · primary": "{text} · メイン",
 "{title} did not start: {error}": "{title} を起動できませんでした: {error}",
