@@ -286,6 +286,94 @@ fn an_interrupted_update_is_rolled_back_when_setup_starts() -> Result<()> {
     assert_eq!(std::fs::read(installed.join("host.exe"))?, b"later");
     Ok(())
 }
+/// Only the program's files are put back after a cut while the drivers are replaced, so what
+/// is recorded must not read as if all were as before.
+#[test]
+fn an_update_cut_off_in_the_driver_step_tells_that_the_drivers_may_be_newer() -> Result<()> {
+    for (in_driver_step, by_service) in [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let root = tempfile::tempdir()?;
+        let profile = root.path().join("config");
+        let install = root.path().join("installed");
+        let work = profile.join("updates/transaction-1-2");
+        let (staged, backup) = (work.join("package"), work.join("previous"));
+        let previous = package(&install, "8.0.2", "obsolete.dll")?;
+        let entries = package(&staged, env!("CARGO_PKG_VERSION"), "new.dll")?;
+        std::fs::write(install.join("uninstall.exe"), b"8.0.2 setup")?;
+        let before = snapshot(&install)?;
+        let paths = previous
+            .iter()
+            .chain(&entries)
+            .map(|entry| entry.path.clone())
+            .chain(["manifest.json".into(), "uninstall.exe".into()])
+            .collect();
+        Backup::create(&install, &backup, &paths)?;
+        let result = profile.join("update-result.json");
+        let read = || -> Result<serde_json::Value> {
+            Ok(serde_json::from_slice(&std::fs::read(&result)?)?)
+        };
+        write_record(&result, &installing(&backup, &install))?;
+        replace_package(&staged, &install, &entries)?;
+        if in_driver_step {
+            let mut during = Vec::new();
+            set_up_drivers(&result, &backup, &install, &mut || during.push(read()))?;
+            // On disk before the first driver changes, and still enough to roll back from.
+            let [Ok(record)] = &during[..] else {
+                panic!("the drivers are set up once: {during:?}");
+            };
+            assert_eq!(record["phase"], "installing");
+            assert_eq!(record["backup"], json!(backup));
+            assert_eq!(record[DRIVERS_STARTED], true);
+        }
+        // The power goes here: nothing else of this update runs.
+        if by_service {
+            butterpollo_session::update_recovery::recover(&profile, &install)?;
+        } else {
+            recover(&profile)?;
+        }
+        assert_eq!(snapshot(&install)?, before);
+        let record = read()?;
+        assert_eq!(record["phase"], "rolled_back");
+        let said = record["error"]
+            .as_str()
+            .unwrap()
+            .contains(DRIVERS_MAY_BE_NEWER);
+        let marked = record[DRIVERS_STARTED] == true;
+        // The host adds the sentence where the service left the mark, so never both.
+        assert_eq!(said, in_driver_step && !by_service, "{record}");
+        assert_eq!(marked, in_driver_step && by_service, "{record}");
+    }
+    Ok(())
+}
+#[test]
+fn a_failed_start_after_the_driver_step_tells_that_the_drivers_may_be_newer() {
+    let (backup, install) = (Path::new("backup"), Path::new("installed"));
+    let error = anyhow::anyhow!("The host did not start");
+    let before = installing(backup, install);
+    let mut started = before.clone();
+    started[DRIVERS_STARTED] = json!(true);
+    let (message, record) = failed_record(before, &error, &Ok(()), backup);
+    assert_eq!(
+        message,
+        "Update failed; the previous version was restored. The host did not start"
+    );
+    assert_eq!(record["error"], json!(message));
+    let (message, record) = failed_record(started.clone(), &error, &Ok(()), backup);
+    assert_eq!(
+        message,
+        format!(
+            "Update failed; the previous version was restored. {DRIVERS_MAY_BE_NEWER} The host did not start"
+        )
+    );
+    assert_eq!(record["phase"], "rolled_back");
+    assert!(record[DRIVERS_STARTED].is_null());
+    // The rollback is tried again later, and that one still has to tell it.
+    let rollback = Err(anyhow::anyhow!("a file is locked"));
+    let (_, record) = failed_record(started, &error, &rollback, backup);
+    assert_eq!(record["phase"], "recovery_failed");
+    assert_eq!(record["backup"], json!(backup));
+    assert_eq!(record[DRIVERS_STARTED], true);
+}
 /// The record setup writes before its backup is the one the service ends as
 /// failed when setup stopped there; keep the two in step.
 #[test]
