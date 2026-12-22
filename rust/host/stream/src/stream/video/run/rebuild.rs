@@ -277,18 +277,73 @@ fn follow_rate_change(
     }
 }
 
-/// Gives the stream's display the HDR state it needs once RTX HDR was turned on or off, off the
-/// encode thread (#208): RTX HDR reads an SDR picture, and without it the display shows HDR itself.
-pub(super) fn follow_rtx_hdr(
-    thread: &SessionThread<'_>,
-    before: &Config,
-    after: &Config,
+/// Gives the stream's display the HDR state it needs when RTX HDR is turned on or off during the
+/// stream (#208): RTX HDR reads an SDR picture, and without it the display shows HDR itself.
+#[derive(Default)]
+pub(super) struct RtxHdrDisplay {
+    /// The display was asked for SDR during this stream, for RTX HDR.
+    lent: bool,
+}
+
+impl RtxHdrDisplay {
+    /// The settings went from `before` to `after`.
+    pub(super) fn follow(
+        &mut self,
+        thread: &SessionThread<'_>,
+        before: &Config,
+        after: &Config,
+        prepared: &Arc<crate::display_session::Ready>,
+        enhancer: &crate::nvidia_enhance::Enhancer,
+    ) {
+        let s = thread.s;
+        let Some(requested) = prepared.rtx_hdr_change(before, after, s.config.hdr) else {
+            return;
+        };
+        let browser = s.launch.transport == butterpollo_session::session::Transport::WebRtc;
+        let on = butterpollo_media_policy::nvidia_enhance::rtx_hdr_runs(after);
+        if self.follows(on, browser, enhancer.rtx_hdr_usable()) {
+            switch_display_hdr(s, prepared, requested);
+        }
+    }
+
+    /// Whether the display changes when RTX HDR is turned `on` or off. `usable` says whether RTX
+    /// HDR can make this capture's pictures.
+    fn follows(&mut self, on: bool, browser: bool, usable: bool) -> bool {
+        // A browser stream has no SDR to fall back to: it ends when its display is out of HDR for
+        // two seconds. It keeps the display it has, and its card says why RTX HDR does not run.
+        let follows = !browser && (usable || !on);
+        self.lent = follows && on;
+        follows
+    }
+
+    /// RTX HDR failed after the display went to SDR for it: the display shows HDR itself again, so
+    /// the stream goes on as it was before RTX HDR was turned on.
+    pub(super) fn take_back(
+        &mut self,
+        thread: &SessionThread<'_>,
+        config: &Config,
+        prepared: &Arc<crate::display_session::Ready>,
+        enhancer: &crate::nvidia_enhance::Enhancer,
+    ) {
+        if !self.lent || enhancer.rtx_hdr_usable() {
+            return;
+        }
+        self.lent = false;
+        let mut without = config.clone();
+        without.values.insert("rtx_hdr".into(), "false".into());
+        if let Some(requested) = prepared.rtx_hdr_change(config, &without, thread.s.config.hdr) {
+            tracing::info!(client = %thread.s.launch.client.name, "RTX HDR does not run; the display goes back to its own HDR");
+            switch_display_hdr(thread.s, prepared, requested);
+        }
+    }
+}
+
+/// Changes the HDR state of the stream's display off the encode thread.
+fn switch_display_hdr(
+    s: &Arc<Session>,
     prepared: &Arc<crate::display_session::Ready>,
+    requested: Option<bool>,
 ) {
-    let s = thread.s;
-    let Some(requested) = prepared.rtx_hdr_change(before, after, s.config.hdr) else {
-        return;
-    };
     let generation = prepared.next_live_hdr_gen();
     // Not `display`: in a tracing macro that names tracing's own function.
     let ready = Arc::clone(prepared);
@@ -712,6 +767,28 @@ pub(super) fn apply_frame_cap(
 mod runtime_config_tests {
     use super::*;
     use butterpollo_media_policy::link_rate::State as LinkRateState;
+
+    /// Taking a display out of HDR for an RTX HDR that does not run would cost the stream its HDR,
+    /// and end a browser's.
+    #[test]
+    fn the_display_leaves_hdr_only_for_an_rtx_hdr_that_can_run() {
+        let follows = |on, browser, usable| {
+            let mut display = RtxHdrDisplay::default();
+            (display.follows(on, browser, usable), display.lent)
+        };
+        assert_eq!(follows(true, false, true), (true, true));
+        // The capture is on another card, or RTX HDR failed on it: native HDR goes on.
+        assert_eq!(follows(true, false, false), (false, false));
+        // Turned off, the display always goes back.
+        assert_eq!(follows(false, false, true), (true, false));
+        assert_eq!(follows(false, false, false), (true, false));
+        for (on, usable) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert_eq!(follows(on, true, usable), (false, false), "{on} {usable}");
+        }
+        let mut display = RtxHdrDisplay::default();
+        assert!(display.follows(true, false, true) && display.follows(false, false, true));
+        assert!(!display.lent, "nothing is left to take back");
+    }
 
     #[test]
     fn encoder_retry_delay_doubles_from_100ms_and_caps_at_1s() {

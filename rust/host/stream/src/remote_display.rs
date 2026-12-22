@@ -262,8 +262,11 @@ pub fn activate(
     make_way(h, client, mode, |ids| remember_placements(h, ids));
     let slot = match reserve(h, client, mode)? {
         Reserved::Existing(existing) => {
-            // RTX HDR may have been switched since its last stream.
-            existing.switch_hdr(Some(display_hdr))?;
+            // RTX HDR may have been switched since its last stream. A monitor that cannot follow
+            // still streams: the card says what is missing then.
+            if let Err(error) = existing.switch_hdr(Some(display_hdr)) {
+                tracing::warn!(client, hdr = display_hdr, error = %format!("{error:#}"), "the remote monitor could not follow RTX HDR; it keeps its HDR state");
+            }
             return Ok((existing, false));
         }
         Reserved::Slot(slot) => slot,

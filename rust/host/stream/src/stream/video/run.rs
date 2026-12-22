@@ -14,7 +14,7 @@ use crate::stream::capture::Consumer;
 use admission::{Admission, NewPicture, advance_pacing, check_admission, wait_grid_cadence};
 use encode::{EncodeStep, Picture, encode_frame, sync_cursor_policy, sync_stream_output};
 use inline_send::{InlineSender, SendContext};
-use rebuild::{RebuildOutcome, apply_pending_reconfigure, follow_rtx_hdr, rebuild_encoder_now};
+use rebuild::{RebuildOutcome, RtxHdrDisplay, apply_pending_reconfigure, rebuild_encoder_now};
 use timings::TimingsWindow;
 
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
@@ -174,6 +174,7 @@ impl SessionThread<'_> {
         let mut live_at = cadence.deadline();
         let mut rebuild_encoder = false;
         let mut applied_luminance: Option<(f32, f32)> = None;
+        let mut rtx_hdr_display = RtxHdrDisplay::default();
         let mut hdr_fallback = butterpollo_media_policy::hdr::HdrFallback::default();
         if stream.hdr && encoder.is_some() {
             hdr_fallback.note_hdr_active();
@@ -339,7 +340,7 @@ impl SessionThread<'_> {
                 {
                     let before =
                         std::mem::replace(&mut base_config, effective_config(&h, &s.launch)?);
-                    follow_rtx_hdr(self, &before, &base_config, &prepared);
+                    rtx_hdr_display.follow(self, &before, &base_config, &prepared, &enhancer);
                     config_version = version;
                     runtime_config = base_config.clone();
                     s.phase_sync
@@ -352,6 +353,7 @@ impl SessionThread<'_> {
                         *due = Instant::now() + Duration::from_secs(30);
                     }
                 }
+                rtx_hdr_display.take_back(self, &base_config, &prepared, &enhancer);
                 sync_cursor_policy(
                     latest,
                     &capture_wake,
