@@ -118,6 +118,15 @@ class Filters(unittest.TestCase):
                     self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
                     self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
 
+    def test_desktop_lint_reads_the_desktop_jobs_cache(self):
+        # rust-cache names a cache v0-rust-<key>-<job id>, or v0-rust-<shared-key>.
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
+        cache = {name: next(s['with'] for s in jobs[name]['steps'] if s.get('uses', '').startswith('Swatinem/rust-cache@'))
+                 for name in ('desktop', 'desktop-lint')}
+        self.assertEqual(cache['desktop-lint']['shared-key'], cache['desktop']['key'] + '-desktop')
+        self.assertIs(cache['desktop-lint']['save-if'], False)
+        self.assertEqual(jobs['desktop-lint']['runs-on'], jobs['desktop']['runs-on'])
+
     def test_nightjar_dependency_caches_survive_manifest_edits(self):
         for name in ('android', 'ios', 'macos'):
             workflow = yaml.safe_load((ci.ROOT / f'.github/workflows/nightjar-{name}.yml').read_text(encoding='utf-8'))
@@ -125,8 +134,9 @@ class Filters(unittest.TestCase):
             for job_name, job in workflow['jobs'].items():
                 for step in job['steps']:
                     if str(step.get('uses', '')).startswith('Swatinem/rust-cache@'):
-                        self.assertIn('${{ env.DEPENDENCY_CACHE }}', step['with']['key'], f'{name}/{job_name}')
-                        self.assertNotIn('hashFiles', step['with']['key'], f'{name}/{job_name}')
+                        cache = step['with'].get('key', step['with'].get('shared-key'))
+                        self.assertIn('${{ env.DEPENDENCY_CACHE }}', cache, f'{name}/{job_name}')
+                        self.assertNotIn('hashFiles', cache, f'{name}/{job_name}')
 
     def test_rust_windows_web_lint_job_is_parallel_and_blocks_publish(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
@@ -463,7 +473,10 @@ class Filters(unittest.TestCase):
         for wf_path in ('.github/workflows/nightjar-android.yml', 'client/.github/workflows/android.yml'):
             wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
             desktop_steps = wf['jobs']['desktop']['steps']
-            first = next(s for s in desktop_steps if s.get('name') == 'Test and lint the desktop client')
+            first = next(s for s in desktop_steps if s.get('name') in ('Test the desktop client', 'Test and lint the desktop client'))
+            # Clippy covers the workspace in one of the jobs.
+            self.assertIn('cargo clippy --workspace --all-targets --locked -- -D warnings',
+                          '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps']), wf_path)
             pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)

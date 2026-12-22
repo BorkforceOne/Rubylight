@@ -59,16 +59,18 @@ jobs:
           node scripts/check-doc-links.mjs
           node scripts/device-docs.mjs --check
   desktop:
-    # The Windows/Linux client: Linux build, unit tests and clippy (SDL3 is built from source).
+    # The Windows/Linux client: Linux build and unit tests (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - &desktop-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # SDL with the Vulkan interop patch (client/protocol/vendor/sdl3-src/README.md).
-      - name: SDL source
+      - &desktop-sdl
+        name: SDL source
         run: git submodule update --init --depth 1 protocol/vendor/sdl3-src/SDL
       # Compiled dependencies (SDL3's C objects among them, built against this image).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -79,13 +81,15 @@ jobs:
       # The runner's Ubuntu mirror has crawled at about 45 kB/s (cmake's 11 MB alone took
       # 4 minutes, and libudev-dev pulls a systemd update), three times past the job timeout.
       # The downloaded packages are cached between runs; the runner image has its own cmake.
-      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+      - &desktop-apt-cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: apt-cache
         with:
           path: ~/apt-archives
           key: desktop-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/nightjar-android.yml') }}
           restore-keys: desktop-apt-${{ runner.os }}-
-      - name: Install desktop build packages
+      - &desktop-apt
+        name: Install desktop build packages
         timeout-minutes: 25
         run: |
           mkdir -p ~/apt-archives/partial
@@ -100,14 +104,11 @@ jobs:
           sudo chown -R "$USER" ~/apt-archives
           cmake --version | head -n 1
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
-      - name: Clippy for the pinned toolchain
-        run: rustup component add clippy
-      - name: Test and lint the desktop client
+      - name: Test the desktop client
         env:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          cargo clippy --workspace --all-targets --locked -- -D warnings
           # Linux skips the CPU screenshot suite. Level 1 speeds up the large UI test build.
           cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
       # The non-ignored glslang 15 check runs in the step above with NIGHTJAR_REQUIRE_GLSLANG=1.
@@ -125,6 +126,27 @@ jobs:
         with:
           path: ~/apt-archives
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+  # Clippy over the whole workspace beside the tests, so its result doesn't wait for them.
+  desktop-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *desktop-checkout
+      - *desktop-sdl
+      # The desktop job's cache, read only: the same name rust-cache gives it from its key and job id.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'client/protocol -> target'
+          shared-key: ${{ env.DEPENDENCY_CACHE }}-desktop
+          save-if: false
+      - *desktop-apt-cache
+      - *desktop-apt
+      - name: Clippy for the pinned toolchain
+        run: rustup component add clippy
+      - name: Lint the workspace
+        run: |
+          cd protocol
+          cargo clippy --workspace --all-targets --locked -- -D warnings
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
   build:
