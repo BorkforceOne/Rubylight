@@ -998,7 +998,7 @@ fn release_capture_resources(
         drop(released);
     }
     *last_image = None;
-    enhancer.reset();
+    enhancer.reset(&s.launch.warnings);
     frame_warp.reset();
     pacer.reset_source_phase();
     cadence.reset_phase();
