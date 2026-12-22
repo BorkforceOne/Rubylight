@@ -17,6 +17,7 @@ What a file does stands in its own header, where `find` and `index` read it. `py
 | Which checks cover my change? | `python3 tools/dev.py check --local --dry-run` or `tools\dev.ps1 check -Local -DryRun` |
 | Check one folder? | `python3 tools/dev.py check --local --paths rust/core/session/src/library` accepts files and directories together |
 | Run one Cargo command in a warm target slot? | `python tools/dev.py cargo -- <args>` ([dev_cargo.py](../tools/dev_cargo.py)) |
+| Does the Windows code compile, asked on Linux or a Mac? | `python3 tools/dev.py wincheck` ([wincheck.py](../tools/wincheck.py)); stand-ins for its tools: [wincheck_standin.py](../tools/wincheck_standin.py), for the Windows SDK: `rust/windows/abi/include/check`; test: `tools/test_wincheck.py` |
 | Batch-edit or verify all locales? | `python tools/i18n.py check` (or `apply`, `rename`, `prune` with `tools/i18n_glossary.json`); the web console: `npm run texts check` in `rust/web/` |
 | Read every text changed since a release? | `python tools/i18n_changed.py --out <folder>` writes one checklist per language ([i18n_changed.py](../tools/i18n_changed.py)); `--since <commit>` starts at the last read |
 | Scaffold boilerplate or load a workflow skill? | `python tools/scaffold.py --help` and `.agents/skills/` |

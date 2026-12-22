@@ -25,7 +25,7 @@ const SOURCE: &str = include_str!("src/shaders/color.hlsl");
 #[cfg(all(windows, not(test)))]
 const RTX_VIDEO_SOURCE: &str = include_str!("src/shaders/rtx_video.hlsl");
 
-#[cfg(all(windows, not(test)))]
+#[cfg(not(test))]
 const RTX_VIDEO_ENTRIES: [(&str, &str); 3] = [
     ("vertex", "vs_5_0"),
     ("prepare", "ps_5_0"),
@@ -37,13 +37,11 @@ const CACHE_DIR_ENV: &str = "BUTTERPOLLO_SHADER_CACHE_DIR";
 
 /// Set to 1 for a build whose code never runs, such as Clippy's: every shader is a stand-in and
 /// the 10 minutes of a cold `D3DCompile` are skipped.
-#[cfg(any(windows, test))]
 const PLACEHOLDERS_ENV: &str = "BUTTERPOLLO_SHADER_PLACEHOLDERS";
 
 #[cfg(any(windows, test))]
 const CACHE_SCHEMA_VERSION: &[u8] = b"rl-dxbc-v1\0";
 
-#[cfg(any(windows, test))]
 const ENTRIES: [(&str, &str); 19] = [
     ("yuv420_cs", "cs_5_0"),
     ("chroma_pack_cs", "cs_5_0"),
@@ -116,7 +114,6 @@ pub fn compile(out: &Path) {
 
 /// Whether to write stand-ins. Refuses them for anything but Cargo's `debug` profiles;
 /// `rust/build.ps1 -Package` refuses them for every profile, so no package lacks its shaders.
-#[cfg(any(windows, test))]
 fn placeholders_wanted(requested: Option<&str>, profile: Option<&str>) -> bool {
     if requested != Some("1") {
         return false;
@@ -130,7 +127,6 @@ fn placeholders_wanted(requested: Option<&str>, profile: Option<&str>) -> bool {
 }
 
 /// Stand-ins for every shader, never put in the cache.
-#[cfg(any(windows, test))]
 fn write_placeholders(out: &Path, entries: &[(&str, &str)], rtx_entries: &[(&str, &str)]) {
     let names = entries.iter().map(|(entry, _)| (*entry).to_owned()).chain(
         rtx_entries
@@ -195,7 +191,6 @@ fn compile_entries<F>(
     write_shader_bindings_all(out, entries, &[]);
 }
 
-#[cfg(any(windows, test))]
 fn write_shader_bindings_all(out: &Path, entries: &[(&str, &str)], rtx_entries: &[(&str, &str)]) {
     let mut generated = String::from(
         "pub fn shader_bytecode(entry: &[u8], target: &[u8]) -> Option<&'static [u8]> {\nmatch (entry, target) {\n",
@@ -496,9 +491,23 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Whether another system than Windows writes stand-ins: yes for the check of the Windows code
+/// (`tools/dev.py wincheck`), no for its own programs. It has no shader compiler and no Windows
+/// SDK, so a Windows program built there would be broken: every other build stops here.
+#[cfg(any(not(windows), test))]
+fn foreign_check(target: Option<&str>, requested: Option<&str>, profile: Option<&str>) -> bool {
+    if target != Some("windows") {
+        return false;
+    }
+    assert!(
+        placeholders_wanted(requested, profile),
+        "the Windows code can only be checked here, not built: python3 tools/dev.py wincheck"
+    );
+    true
+}
+
 #[cfg(any(not(windows), test))]
 fn write_fallback_bindings(out: &Path) {
-    // Non-Windows cross builds keep the existing runtime compiler fallback.
     std::fs::write(
         out.join("shader_bytecode.rs"),
         "pub fn shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\npub fn rtx_video_shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\n",
@@ -506,9 +515,18 @@ fn write_fallback_bindings(out: &Path) {
     .expect("write cross-build shader fallback");
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 pub fn compile(out: &Path) {
-    write_fallback_bindings(out);
+    println!("cargo:rerun-if-env-changed={PLACEHOLDERS_ENV}");
+    if foreign_check(
+        std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref(),
+        std::env::var(PLACEHOLDERS_ENV).ok().as_deref(),
+        std::env::var("PROFILE").ok().as_deref(),
+    ) {
+        write_placeholders(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
+    } else {
+        write_fallback_bindings(out);
+    }
 }
 
 #[cfg(test)]
@@ -754,6 +772,21 @@ mod tests {
                     "stray temp file left behind: {name}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn another_system_only_checks_the_windows_code() {
+        assert!(!foreign_check(Some("linux"), None, Some("release")));
+        assert!(foreign_check(Some("windows"), Some("1"), Some("debug")));
+        for (requested, profile) in [(None, "debug"), (None, "release"), (Some("1"), "release")] {
+            assert!(
+                std::panic::catch_unwind(|| {
+                    foreign_check(Some("windows"), requested, Some(profile))
+                })
+                .is_err(),
+                "{requested:?} {profile}"
+            );
         }
     }
 

@@ -1,7 +1,7 @@
 """GitHub CI status and check lane: inspect main or watch a pushed wip/** branch, emit bounded digests.
 
 python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools|all] [--anyway]
-                    [--timeout SECONDS] [--no-wait] [--json]
+                    [--timeout SECONDS] [--keep-going] [--no-wait] [--json]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
@@ -17,7 +17,9 @@ compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch
 starts the named workflows on the branch anyway (workflow_dispatch ignores path
 filters). On failures, fetches failed job log tails and emits a bounded <=40-line
-structured failure digest (and machine-readable JSON with --json). Exit codes:
+structured failure digest (and machine-readable JSON with --json). It stops at the
+first red job, while others still run, and names it; it cancels nothing
+(`gh run cancel <id>` does), and --keep-going waits for all results. Exit codes:
 0 all runs passed, 1 a run failed or was cancelled, 2 no run to watch, 3 timed out.
 """
 import argparse, json, pathlib, re, subprocess, sys, time
@@ -218,6 +220,7 @@ def failed_jobs_detail(run_id):
                 if s.get('conclusion') not in ('success', 'skipped', None) and s.get('name')
             ]
             out.append({
+                'id': job.get('databaseId'),
                 'name': job.get('name', ''),
                 'conclusion': conclusion or '',
                 'failed_steps': steps,
@@ -256,9 +259,31 @@ def parse_failed_log(raw_text):
     return by_job
 
 
-def fetch_failed_logs(run_id):
-    raw = gh('run', 'view', str(run_id), '--log-failed', check=False)
-    return parse_failed_log(raw)
+def red_jobs(run_info):
+    """The jobs that already failed in a run still going. A cancelled one says nothing: GitHub may have had no Mac."""
+    if run_info['status'] == 'completed':
+        return []
+    return [job for job in failed_jobs_detail(run_info['databaseId']) if job['conclusion'] in ('failure', 'timed_out')]
+
+
+def job_log(job):
+    """The log of one finished job, also while its run goes on: `gh run view` refuses that."""
+    raw = ''
+    # Newer versions of gh print colour codes only when told to, older ones don't know the option.
+    for option in (['--allow-escape-sequences'], []):
+        try:
+            raw = run('gh', 'api', f'repos/{REPO}/actions/jobs/{job["id"]}/logs', *option, again=(5, 15))
+            break
+        except SystemExit:  # GitHub's answer to a refused question is no log
+            pass
+    return [line for lines in parse_failed_log(raw).values() for line in lines]
+
+
+def fetch_failed_logs(run_id, jobs=()):
+    """The failed jobs' logs by job; `jobs` names those of a run still going."""
+    if not jobs:
+        return parse_failed_log(gh('run', 'view', str(run_id), '--log-failed', check=False))
+    return {job['name']: job_log(job) for job in jobs}
 
 
 def extract_log_diagnostics(lines, tail_fallback=8):
@@ -334,6 +359,7 @@ def main(argv=None):
     parser.add_argument('--timeout', type=float, default=5400, help='give up watching after this many seconds')
     parser.add_argument('--settle', type=float, default=90, help='how long to wait for expected runs to appear')
     parser.add_argument('--poll', type=float, default=30)
+    parser.add_argument('--keep-going', action='store_true', help='wait for every run, also after a job failed')
     parser.add_argument('--no-wait', action='store_true', help='print the runs found so far and exit')
     parser.add_argument('--json', action='store_true', dest='json_output',
                         help='emit machine-readable JSON summary with bounded failure digest')
@@ -403,6 +429,7 @@ def main(argv=None):
     started = time.monotonic()
     last = None
     restarted = {}
+    red = {}  # workflow name: jobs that failed while their run goes on
     while True:
         found = runs_for(branch, sha)
         if wanted:
@@ -435,6 +462,11 @@ def main(argv=None):
                 continue
         if args.no_wait or (latest and done and (not missing or settled)) or (not latest and settled):
             break
+        if not args.keep_going:
+            red = {n: jobs for n, r in latest.items() if (jobs := red_jobs(r))}
+            if red or any(r['status'] == 'completed' and r['conclusion'] in ('failure', 'timed_out')
+                          and not only_lacked_a_machine(r) for r in latest.values()):
+                break
         if time.monotonic() - started >= args.timeout:
             msg = f'timed out after {args.timeout:g} s'
             if as_json:
@@ -460,7 +492,10 @@ def main(argv=None):
         else:
             print(msg)
         return 2
-    if missing and not args.no_wait:
+    going = [] if args.no_wait else sorted(n for n, r in latest.items() if r['status'] != 'completed')
+    if going:
+        say('Stopped at the first red job. Still running: ' + ', '.join(going) + ' (--keep-going waits for them).')
+    elif missing and not args.no_wait:
         say('Not started: ' + ', '.join(sorted(missing)) + ' (the last push did not touch their paths; --dispatch runs them).')
     say()
     say(f'{"workflow":<28} {"result":<10} {"time":>6}  url')
@@ -469,15 +504,15 @@ def main(argv=None):
     failed_entries = []
     for name, r in sorted(latest.items()):
         result = r['conclusion'] or r['status']
-        is_failed = r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral')
+        is_failed = name in red or (r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral'))
         bad |= is_failed
         say(f'{name:<28} {result:<10} {seconds(r):>5}s  {r["url"]}')
         jobs_detail = []
         if is_failed:
-            jobs_detail = failed_jobs_detail(r['databaseId'])
+            jobs_detail = red.get(name) or failed_jobs_detail(r['databaseId'])
             for job in jobs_detail:
                 say(f'    failed job: {job["name"]}')
-            logs_by_job = fetch_failed_logs(r['databaseId']) if args.digest_lines > 0 else {}
+            logs_by_job = fetch_failed_logs(r['databaseId'], red.get(name, ())) if args.digest_lines > 0 else {}
             failed_entries.append((name, r['url'], jobs_detail, logs_by_job))
         run_payloads.append(_run_payload(name, r, jobs_detail))
     digest = format_failure_digest(failed_entries, max_lines=args.digest_lines) if failed_entries else []

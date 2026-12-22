@@ -124,6 +124,19 @@ cargo +1.98.1-x86_64-pc-windows-gnu clippy --workspace --all-targets --locked --
 
 The service is a separate workspace: `rust/build.ps1` runs the same three commands for it with `--manifest-path rust/service/Cargo.toml`.
 
+### Check the Windows code on Linux or a Mac
+
+```sh
+python3 tools/dev.py wincheck                       # what CI's Windows Clippy checks
+python3 tools/dev.py wincheck -p butterpollo-host   # one package; other Clippy arguments work too
+```
+
+[wincheck.py](../tools/wincheck.py) type-checks the host workspace and the service for `x86_64-pc-windows-gnu`, tests included, and runs Clippy with warnings denied. It needs no Windows SDK, only libclang (Linux: `libclang-dev`, Mac: Xcode's tools). The first run adds the Rust target and downloads the pinned Vulkan headers. On an eight-thread build that takes 2.5 minutes cold, 40 to 60 seconds after a change to a core crate and 2 seconds when nothing changed.
+
+It checks and builds nothing. Clippy never links, so empty stand-ins replace the C compiler, windres, the linker and the shaders, and bindgen reads the vendored encoder headers with `rust/windows/abi/include/check` in place of the Windows SDK. The build script accepts them only with `BUTTERPOLLO_SHADER_PLACEHOLDERS=1` in the debug profile, `rust/build.ps1 -Package` refuses that variable, and the results stay in a target folder of their own. Tests, linking, C code, resources and the drivers still need a Windows PC, and so does Nightjar's desktop: its FFmpeg bindings need the real Direct3D headers and Windows packages.
+
+On GitHub the `wincheck` job in `rust-windows.yml` runs beside the Windows jobs and is only an early warning: it reports code that doesn't compile sooner than they do. Nothing waits for it. The `checks` job doesn't ask for it, because `lint` covers the same on Windows, with the real bindings and the build scripts' Windows parts. A red `wincheck` still turns the run red.
+
 ### Faster local builds
 
 From the repository root, preview the checks for your changes, run them, or focus on a few files and directories.
@@ -271,7 +284,9 @@ commit. main always builds its own host package. The `checks` job says what the
 results rest on, links the earlier run, and fails for anything skipped, partial
 or from another commit; release candidates and releases need it. Every Monday
 main runs the host's tests afresh. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
-watches the runs of the branch's head on origin and prints the result;
+watches the runs of the branch's head on origin and prints the result, or stops at the first
+red job and names it while the rest still runs (`python3 tools/ci.py --keep-going` waits for all;
+`gh run cancel <id>` saves the remaining runners);
 `-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
 push touched only docs, since GitHub filters each push by its own changes.
 
