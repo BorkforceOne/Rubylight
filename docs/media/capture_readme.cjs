@@ -304,7 +304,7 @@ const coopStreams = film.coopStreams.map((item) => (item.uuid === 'deck' ? { ...
 const idle = { apps: library };
 // A TV waits for its PIN.
 const pairing = { ...idle, pending: [{ uniqueid: 'bedroom', name: 'Bedroom TV', age_seconds: 6 }] };
-const streaming = { apps: library, streams: [stream], app: 'Redline', activeWork: true, curtainMode: 'blank', agent: mcpAgentActive };
+const streaming = { apps: library, streams: [stream], app: 'Redline', activeWork: true, curtainMode: 'blank' };
 const streamingDetails = { apps: library, streams: [stream], app: 'Redline', curtainMode: 'blank' };
 // Co-op with two devices in, one of them away, and one paired device that may not join yet.
 const coopSession = film.coop.sessions[0];
