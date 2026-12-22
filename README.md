@@ -153,7 +153,7 @@ The **Rubylight 8.0 Studio Console** puts your Live Command Stage, Cover-Lit Gam
   <a href="docs/media/readme/console-tour.mp4"><picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-stream-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-stream-dark.webp">
-    <img src="docs/media/readme/console-tour.webp" width="920" alt="Tour of Rubylight 8.0 Console: Live Command Stage with Privacy Curtain and Stream Details sparklines, Ashen Crown per-game overrides, Blanket defaults with interactive monitor layout preview, QR device pairing, Display Topology Visualizer, and DVR Clips.">
+    <img src="docs/media/readme/console-tour.webp" width="920" alt="Tour of Rubylight 8.0 Console: Live Command Stage with Privacy Curtain and Stream Details sparklines, Ashen Crown per-game overrides, everyday settings with interactive monitor layout preview, QR device pairing, Display Topology Visualizer, and DVR Clips.">
   </picture></a><br>
   <sub><b>DEMO</b> · <a href="docs/media/readme/console-tour.mp4">Watch the full 8.0 Console tour (MP4)</a> · Sample library and simulated readings</sub>
 </p>
@@ -290,7 +290,7 @@ Keep your existing Moonlight client. Rubylight speaks the standard Moonlight pro
 
 | Client | Platforms | What it unlocks |
 | --- | --- | --- |
-| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iOS, iPadOS, Apple TV, webOS | Workstation Mode, Blanket defaults, **local cursor &amp; automatic mouse mode**, Frame Warp 2, Real VRR, Direct-UDP input, 3D LUT calibration, Host Hub Sync, Couch Party Audio, PyroWave &amp; packed 4:4:4, QR pairing, full game library, Quick Suspend &amp; Instant Replay, Radeon &amp; NVIDIA driver toggles, MCP takeover HUD, Decky Loader plugin |
+| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iOS, iPadOS, Apple TV, webOS | Workstation Mode, one page of everyday settings, **local cursor &amp; automatic mouse mode**, Frame Warp 2, Real VRR, Direct-UDP input, 3D LUT calibration, Host Hub Sync, Couch Party Audio, PyroWave &amp; packed 4:4:4, QR pairing, full game library, Quick Suspend &amp; Instant Replay, Radeon &amp; NVIDIA driver toggles, MCP takeover HUD, Decky Loader plugin |
 | [Moonlight](https://moonlight-stream.org) | Windows, macOS, Linux, Android, iOS, Apple TV, Xbox &amp; community ports | H.264, HEVC, and AV1 in SDR or HDR, plus the host-drawn Couch Menu (`L3 + R3`) |
 | [Artemis](https://github.com/ClassicOldSong/moonlight-android) | Android | Virtual displays matched to the device |
 | [Nonary’s Moonlight](https://github.com/Nonary/moonlight-qt) | Desktop (Moonlight-Qt fork) | PyroWave 4:4:4 &amp; DualSense controller speakers |
