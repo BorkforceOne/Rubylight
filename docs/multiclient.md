@@ -29,7 +29,7 @@ A join is refused with a reason the client shows:
 - "The game ended before you could join"
 - "The player does not let you join this game"
 
-Moonlight clients show the text in their launch error.
+Moonlight clients show the text in their launch error. Nightjar says it in the player's language with what to do next (`guest_notice` in `client/protocol/policy/src/http/session_guests.rs` reads these words, so they stay as they are).
 
 Nightjar waits up to 120 seconds for a join answer. Moonlight clients that give up on a launch sooner than 45 seconds show their own timeout instead. In that case, answer sooner or switch to **Let in without asking**.
 

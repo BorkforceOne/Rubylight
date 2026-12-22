@@ -159,7 +159,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// The text a client is sent. Nightjar reads these to say them in the user's language
-    /// (`nightjar_policy::continue_here::resume_refusal`), so they stay as they are.
+    /// (`nightjar_policy::http::session_guests::guest_notice`), so they stay as they are.
     pub fn message(self) -> &'static str {
         match self {
             Self::Full => GUESTS_FULL,

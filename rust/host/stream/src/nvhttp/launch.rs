@@ -111,9 +111,26 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             _ => Err(error),
         }
     });
+    let refuse_guest = |refusal: butterpollo_session::multiclient::Refusal| {
+        launch_response(
+            Err(LaunchFailure(refusal.status(), refusal.message()).into()),
+            requested,
+            if resume { "resume" } else { "gamesession" },
+            resume,
+            false,
+        )
+    };
     let client = match authorized {
         Ok(c) => c,
         Err(error) => {
+            // A device paired from an invite starts nothing. Its friend is told that, not which
+            // permission to turn on in the console of a PC that is not theirs.
+            if control != Some(Control::Terminate)
+                && validate_launch_client(&h, &connection, control, true)
+                    .is_ok_and(|client| crate::invites::invited_live(&client))
+            {
+                return refuse_guest(butterpollo_session::multiclient::Refusal::InvitedJoinsOnly);
+            }
             tracing::warn!(%error, app_id = requested, resume, "Moonlight launch authorization failed");
             return xml(401, &[], Some(error.to_string()));
         }
@@ -144,15 +161,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         ) {
             Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
             Ok(crate::multiclient::Gate::NotGuest) => None,
-            Err(refusal) => {
-                return launch_response(
-                    Err(LaunchFailure(refusal.status(), refusal.message()).into()),
-                    requested,
-                    if resume { "resume" } else { "gamesession" },
-                    resume,
-                    false,
-                );
-            }
+            Err(refusal) => return refuse_guest(refusal),
         };
         // The device's earlier launch that still prepares is given up for this one, as its
         // queued launch is (`Sessions::supersede`), rather than waited for.
@@ -201,6 +210,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             guest_view_only,
             "view-only launch refused after running game ended"
         );
+        if invited_view {
+            return refuse_guest(butterpollo_session::multiclient::Refusal::GameEnded);
+        }
         return xml(
             401,
             &[],
@@ -1348,7 +1360,8 @@ mod tests {
         ));
 
         // End-to-end check: an invited client without LAUNCH_APPS sending `/launch` when the
-        // requested app is not running is refused with status_code="401" and starts no app.
+        // requested app is not running starts no app, and is told that it can only join: never
+        // which permission to turn on in the console of a friend's PC.
         let f = crate::state::test_support::Fixture::new();
         let _ = f.client(
             butterpollo_session::state::LIST_APPS | butterpollo_session::state::VIEW_STREAMS,
@@ -1375,8 +1388,9 @@ mod tests {
             .unwrap();
         let xml_body = String::from_utf8_lossy(&body);
         assert!(
-            xml_body.contains("status_code=\"401\""),
-            "expected 401 XML refusal, got: {xml_body}"
+            xml_body.contains("status_code=\"409\"")
+                && xml_body.contains(butterpollo_session::multiclient::INVITED_JOINS_ONLY),
+            "expected the invited device's refusal, got: {xml_body}"
         );
         assert!(f.host.current_app.lock().unwrap().is_none());
     }
