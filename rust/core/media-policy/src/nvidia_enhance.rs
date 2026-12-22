@@ -393,6 +393,10 @@ pub fn unavailable(
             );
         } else if let Some(elsewhere) = elsewhere.filter(|_| stream_hdr) {
             reasons.push(elsewhere.reason("RTX HDR"));
+        } else if stream_hdr && source != Source::Sdr {
+            // The display went to HDR when the stream started, so turning RTX HDR on
+            // later changes nothing until the next stream asks for an SDR display (#208).
+            reasons.push("RTX HDR is on, but the streamed display is in HDR, and RTX HDR converts only an SDR picture. To use it, disconnect and connect again, or turn off HDR for that display in Windows.".into());
         }
     }
     if rtx_video_enabled(config) {
@@ -656,6 +660,25 @@ mod tests {
                 .contains("10-bit")
         );
         assert_eq!(unavailable(&config(""), 0, true, Source::Sdr, None), None);
+    }
+
+    #[test]
+    fn rtx_hdr_turned_on_while_the_display_is_in_hdr_says_to_reconnect() {
+        // Issue #208: the toggle did nothing during the stream, and nothing said why.
+        let hdr = config("rtx_hdr = true\n");
+        for source in [Source::ScRgb, Source::Pq10] {
+            assert_eq!(select(&hdr, ALL, true, source), Enhancement::None);
+            let reason = unavailable(&hdr, ALL, true, source, None).unwrap();
+            assert!(reason.starts_with("RTX HDR is on"), "{reason}");
+            assert!(reason.contains("connect again"), "{reason}");
+            // An SDR stream never runs it, so there is nothing to explain.
+            assert_eq!(unavailable(&hdr, ALL, false, source, None), None);
+        }
+        assert_eq!(unavailable(&hdr, ALL, true, Source::Sdr, None), None);
+        assert_eq!(
+            unavailable(&config(""), ALL, true, Source::ScRgb, None),
+            None
+        );
     }
 
     #[test]
