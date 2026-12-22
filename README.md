@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/wordmark-dark.png">
-    <img src="docs/media/readme/wordmark-light.png" width="320" alt="Rubylight 8.0">
+    <img src="docs/media/readme/wordmark-light.png" width="320" alt="Rubylight 8.1">
   </picture>
 </h1>
 <p align="center">
