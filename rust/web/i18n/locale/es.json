@@ -4959,7 +4959,7 @@
 "Transfers": "Transferencias",
 "Tray": "Bandeja",
 "Treats the app as running until every process it launched exits.": "Considera que la aplicación sigue en ejecución hasta que terminen todos los procesos que inició.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Prueba unas cuantas transmisiones simuladas en la tarjeta gráfica de este PC y anota cómo ha ido. Tarda alrededor de medio minuto. Cierra antes los juegos. No se envía nada a ninguna parte: tú lees el informe y decides.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Prueba unas cuantas transmisiones simuladas en la tarjeta gráfica de este PC y anota cómo ha ido. Tarda alrededor de un minuto. Cierra antes los juegos. No se envía nada a ninguna parte: tú lees el informe y decides.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Se abre con el atajo del mando configurado, el atajo de teclado o al mantener pulsada la esquina superior izquierda. Desactívalo si un juego usa la misma combinación de botones.",
 "Troubleshoot": "Resolver problemas",
 "Trusted web origins": "Orígenes web de confianza",

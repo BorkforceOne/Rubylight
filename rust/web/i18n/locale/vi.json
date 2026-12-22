@@ -4958,7 +4958,7 @@
 "Transfers": "Truyền tệp",
 "Tray": "Khay",
 "Treats the app as running until every process it launched exits.": "Coi ứng dụng là đang chạy cho đến khi mọi tiến trình do ứng dụng khởi chạy thoát hết.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Thử vài stream giả lập trên card đồ họa của PC này và ghi lại kết quả. Mất khoảng nửa phút. Hãy đóng trò chơi trước. Không có gì được gửi đi đâu cả: bạn đọc báo cáo rồi tự quyết định.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Thử vài stream giả lập trên card đồ họa của PC này và ghi lại kết quả. Mất khoảng một phút. Hãy đóng trò chơi trước. Không có gì được gửi đi đâu cả: bạn đọc báo cáo rồi tự quyết định.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Mở bằng tổ hợp nút tay cầm, phím tắt đã đặt hoặc bằng cách giữ góc trên bên trái. Hãy tắt nếu trò chơi dùng cùng tổ hợp nút.",
 "Troubleshoot": "Khắc phục sự cố",
 "Trusted web origins": "Nguồn web tin cậy",

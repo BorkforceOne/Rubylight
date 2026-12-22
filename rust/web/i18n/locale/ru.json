@@ -4982,7 +4982,7 @@
 "Transfers": "Передачи",
 "Tray": "Значок",
 "Treats the app as running until every process it launched exits.": "Считает приложение запущенным, пока не завершатся все процессы, которые оно запустило.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Пробует на видеокарте этого ПК несколько пробных трансляций и записывает, как они прошли. Это займёт около полминуты. Сначала закройте игры. Никуда ничего не отправляется: вы читаете отчёт и решаете сами.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Пробует на видеокарте этого ПК несколько пробных трансляций и записывает, как они прошли. Это займёт около минуты. Сначала закройте игры. Никуда ничего не отправляется: вы читаете отчёт и решаете сами.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Открывается заданным сочетанием на контроллере, сочетанием клавиш или удержанием левого верхнего угла. Выключите, если игра использует то же сочетание кнопок.",
 "Troubleshoot": "Устранение неполадок",
 "Trusted web origins": "Доверенные веб-источники",

@@ -4936,7 +4936,7 @@
 "Transfers": "Übertragungen",
 "Tray": "Infobereich",
 "Treats the app as running until every process it launched exits.": "Behandelt die App als laufend, bis jeder von ihr gestartete Prozess beendet ist.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Probiert ein paar künstliche Streams auf der Grafikkarte dieses PCs aus und schreibt auf, wie sie liefen. Das dauert etwa eine halbe Minute. Schließe vorher deine Spiele. Nichts wird irgendwohin gesendet: Du liest den Bericht und entscheidest.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Probiert ein paar künstliche Streams auf der Grafikkarte dieses PCs aus und schreibt auf, wie sie liefen. Das dauert etwa eine Minute. Schließe vorher deine Spiele. Nichts wird irgendwohin gesendet: Du liest den Bericht und entscheidest.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Öffnet sich mit der eingestellten Controller-Kombination, dem Tastenkürzel oder durch Halten der oberen linken Ecke. Ausschalten, wenn ein Spiel dieselbe Tastenkombination nutzt.",
 "Troubleshoot": "Fehlerbehebung",
 "Trusted web origins": "Vertrauenswürdige Web-Origins",
