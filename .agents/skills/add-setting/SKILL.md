@@ -5,7 +5,7 @@ description: Add, change, migrate or retire host or Nightjar settings.
 
 # Settings
 
-Prefer measured defaults, merge related switches and hide irrelevant ones. In two short sentences say what the user gets, what it costs (delay, picture quality, network, load or what stops working) and when to change it ("Leave it on unless ..."), a value that can break streaming first. Facts from code, docs or our measurements only. Keep well-known terms (VRR, HDR, bitrate, HEVC), explain lesser-known ones in a few words and leave source-level internals to the console's details. No “Experimental”. Edit catalogs and regenerate outputs. Migrate or clear stored values and never reuse retired keys.
+Prefer measured defaults, merge related switches and hide irrelevant ones. In two short sentences say what the user gets, what it costs (delay, picture quality, network, load or what stops working) and when to change it ("Leave it on unless ..."), a value that can break streaming first. Facts from code, docs or our measurements only. Keep well-known terms (VRR, HDR, bitrate, HEVC), explain lesser-known ones in a few words and leave source-level internals to the console's details. Edit catalogs and regenerate outputs. Migrate or clear stored values and never reuse retired keys.
 
 Give a setting people know by another name `search = ["…"]`: at most six plain lower-case words, none on more than four settings. The questions every app answers are in `client/protocol/policy/search-questions.json`.
 
