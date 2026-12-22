@@ -136,6 +136,9 @@ pub(super) struct UsbPad<D: Device> {
     tcp: String,
     /// usbip-win2's hub port the controller is plugged into.
     port: u32,
+    /// What a test pad does where a real one runs usbip.exe.
+    #[cfg(test)]
+    pub(super) on_detach: Option<Box<dyn FnOnce() + Send>>,
 }
 /// The gamepad thread's priority for a USB/IP server thread, for as long as
 /// it runs. These threads wait on I/O and condition variables, never spin.
@@ -168,6 +171,8 @@ impl<D: Device> UsbPad<D> {
             exe: exe.to_owned(),
             tcp,
             port,
+            #[cfg(test)]
+            on_detach: None,
         })
     }
     pub(super) fn port(&self) -> u32 {
@@ -183,6 +188,9 @@ impl<D: Device> Drop for UsbPad<D> {
     fn drop(&mut self) {
         #[cfg(test)]
         if self.exe.as_os_str().is_empty() {
+            if let Some(run) = self.on_detach.take() {
+                run();
+            }
             drop(self.export.take());
             return;
         }
@@ -223,6 +231,7 @@ impl<D: Device> UsbPad<D> {
             exe: PathBuf::new(),
             tcp: String::new(),
             port: 0,
+            on_detach: None,
         }
     }
     /// A pad whose driver never connected or went away.
@@ -232,6 +241,7 @@ impl<D: Device> UsbPad<D> {
             exe: PathBuf::new(),
             tcp: String::new(),
             port: 0,
+            on_detach: None,
         }
     }
 }

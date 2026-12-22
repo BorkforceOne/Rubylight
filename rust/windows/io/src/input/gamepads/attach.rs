@@ -406,13 +406,13 @@ impl Gamepads {
     /// [`LOST_SPAN`].
     fn replace_usb_pad(&mut self, id: u16, now: Instant) -> Result<()> {
         let kind = if let Some(pad) = self.decks.remove(&id) {
-            self.detach_usb_pad(id, pad);
+            self.detach_usb_pad(LOST_PAD, pad);
             AttachKind::Deck
         } else if let Some(pad) = self.switch2s.remove(&id) {
-            self.detach_usb_pad(id, pad);
+            self.detach_usb_pad(LOST_PAD, pad);
             AttachKind::Switch2
         } else if let Some(pad) = self.dualsenses.remove(&id) {
-            self.detach_usb_pad(id, pad);
+            self.detach_usb_pad(LOST_PAD, pad);
             AttachKind::DualSense
         } else {
             return Ok(());

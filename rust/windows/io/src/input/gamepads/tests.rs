@@ -898,6 +898,45 @@ fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
     pads.wait_detach(None);
 }
 
+/// usbip.exe may take 15 seconds, likeliest just after it lost a pad. The client's other
+/// controllers stood still meanwhile.
+#[test]
+fn a_lost_usb_pad_is_replaced_without_waiting_for_its_detach() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.test_attach_hook = Some(std::sync::Arc::new(|_, _| {
+        anyhow::bail!("no usbip-win2 in a test")
+    }));
+    let deck = butterpollo_input_policy::input_policy::CTYPE_STEAM;
+    pads.arrivals.insert(0, (deck, 0x608));
+    let detached = std::sync::Arc::new(AtomicBool::new(false));
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let lost = steam_deck_pad::DeckPad::unlinked(Slot::reserve().unwrap()).on_detach({
+        let detached = std::sync::Arc::clone(&detached);
+        move || {
+            let _ = released.recv_timeout(Duration::from_secs(10));
+            detached.store(true, Ordering::SeqCst);
+        }
+    });
+    pads.decks.insert(0, lost);
+
+    let start = Instant::now();
+    pads.replace_unlinked_usb_pads(start).unwrap();
+    pads.replace_unlinked_usb_pads(start + attach::USB_CHECK)
+        .unwrap();
+    assert!(!pads.decks.contains_key(&0) && pads.active.contains_key(&0));
+    pads.apply(&state(0, 1)).unwrap();
+    assert!(
+        !detached.load(Ordering::SeqCst),
+        "neither the new pad nor the next input waited for it"
+    );
+    drop(release);
+    pads.wait_detach(None);
+    assert!(detached.load(Ordering::SeqCst), "teardown does wait");
+}
+
 /// Clients report the battery after the arrival and then only when it changes. A pad made after
 /// that report, over USB/IP or once the driver was gone, showed a full one.
 #[test]

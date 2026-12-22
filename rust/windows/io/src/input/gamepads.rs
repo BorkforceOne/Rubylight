@@ -143,6 +143,7 @@ pub struct Gamepads {
     /// spurious motion packets to non-gyro controllers.
     motion_seen: u16,
     /// Background USB/IP pad detaches still holding a [`Slot`], joined before reusing `id` or teardown.
+    /// Those of [`LOST_PAD`] are joined at teardown only, or when every slot is taken.
     pub(super) detaching: Vec<(u16, std::thread::JoinHandle<()>)>,
     next_attach_gen: u64,
     /// Wakes the owning gamepad thread when a background attach finishes.
@@ -176,6 +177,11 @@ pub(super) struct PadMemory {
 /// driver keeps refusing, so a sleep that leaves the driver gone is not asked
 /// at every controller state or 8 ms feedback poll.
 const RECREATE_RETRY: Duration = Duration::from_secs(1);
+
+/// The ID in [`Gamepads::detaching`] of pads whose connection broke, no controller's own. Windows
+/// has unplugged them already, so the controller's next pad need not wait for usbip.exe, which
+/// would hold up the client's other controllers for as long.
+const LOST_PAD: u16 = u16::MAX;
 
 fn retain_usb_pads<T: Send + 'static>(
     pads: &mut BTreeMap<u16, T>,
