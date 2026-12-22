@@ -25,6 +25,7 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [36-touch-gyro.md](36-touch-gyro.md) | Android gyro aiming for Look touch zones | Implemented, awaiting device verification |
 | [37-fold-display.md](37-fold-display.md) | Follow a foldable's active screen on a per-client virtual display (#275) | Proposed for the release after 8.0.2 |
 | [38-magnifier.md](38-magnifier.md) | Magnifier lens over the stream (nightjar #309) | In progress |
+| [39-stream-advice.md](39-stream-advice.md) | Stream tips: one suggestion from a device's own streams | Implemented, awaiting device verification |
 | [41-hdr-picture.md](41-hdr-picture.md) | HDR for games that ask the graphics card instead of Windows | Implemented, awaiting device verification |
 
 ## Finished designs

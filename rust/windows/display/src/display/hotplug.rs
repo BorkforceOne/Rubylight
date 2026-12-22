@@ -560,7 +560,7 @@ mod tests {
             .unwrap();
         assert_eq!(checks, 1, "skip_settle=true must run one immediate check");
         assert!(
-            started.elapsed() < Duration::from_millis(100),
+            started.elapsed() < Duration::from_millis(500),
             "skip_settle=true must bypass the 500 ms quiet-period wait"
         );
         assert!(

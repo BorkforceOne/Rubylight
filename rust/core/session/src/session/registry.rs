@@ -297,7 +297,7 @@ impl<P, A> Sessions<P, A> {
         transport: Transport,
     ) -> Vec<Launch<P, A>> {
         let other =
-            |l: &Launch<P, A>| l.role == role && l.transport != transport && l.nucleus.is_none();
+            |l: &Launch<P, A>| l.role == role && l.transport != transport && !l.runs_apart();
         let canceled = self.remove_pending(&other);
         for s in self.active.values() {
             if other(&s.launch) {
@@ -414,11 +414,22 @@ impl<P, A> Sessions<P, A> {
         }
         canceled
     }
+    /// Stop `client`'s stream of a game in its own Windows session.
+    #[must_use = "drop canceled launches after releasing the sessions lock"]
+    pub fn stop_isolated(&mut self, client: &str) -> Vec<Launch<P, A>> {
+        let canceled = self.remove_pending(|l| l.isolated && l.client.uuid == client);
+        for s in self.active.values() {
+            if s.launch.isolated && s.launch.client.uuid == client {
+                s.stop();
+            }
+        }
+        canceled
+    }
     /// Stop non-Nucleus host `Role::Stream` sessions and pending launches without
     /// disrupting concurrent Nucleus Co-op/background, Remote Monitor, or InputOnly sessions.
     #[must_use = "drop canceled launches after releasing the sessions lock"]
     pub fn stop_host_streams(&mut self) -> Vec<Launch<P, A>> {
-        let host_stream = |l: &Launch<P, A>| l.role == Role::Stream && l.nucleus.is_none();
+        let host_stream = |l: &Launch<P, A>| l.role == Role::Stream && !l.runs_apart();
         let canceled = self.remove_pending(host_stream);
         for s in self.active.values() {
             if host_stream(&s.launch) {
@@ -471,6 +482,7 @@ mod tests {
             roaming_offered: Default::default(),
             claimed_until: None,
             nucleus: None,
+            isolated: false,
             held: None,
             warnings: Default::default(),
         }
@@ -543,6 +555,34 @@ mod tests {
         let devices = sessions.streaming_devices();
         assert!(devices.contains("owner"));
         assert!(!devices.contains("guest"));
+    }
+
+    #[test]
+    fn stopping_an_isolated_game_leaves_every_other_stream() {
+        let mut sessions = Sessions::default();
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let mut start = |id: &str, device: &str, isolated: bool, role: Role| {
+            let mut launch = test_launch(id, device, peer);
+            launch.isolated = isolated;
+            launch.role = role;
+            assert!(sessions.queue(launch.clone()).unwrap().is_empty());
+            launch
+        };
+        let game = start("game", "tablet", true, Role::Stream);
+        let monitor = start("monitor", "tablet", false, Role::RemoteMonitor);
+        let desktop = start("desktop", "phone", false, Role::Stream);
+        let waiting = start("waiting", "tv", true, Role::Stream);
+        let game = sessions.start(game, Negotiated::default()).unwrap();
+        let monitor = sessions.start(monitor, Negotiated::default()).unwrap();
+        let desktop = sessions.start(desktop, Negotiated::default()).unwrap();
+
+        assert!(sessions.stop_isolated("phone").is_empty());
+        assert!(!desktop.stopping() && !game.stopping());
+        assert!(sessions.stop_isolated("tablet").is_empty());
+        assert!(game.stopping() && !monitor.stopping() && !desktop.stopping());
+        let canceled = sessions.stop_isolated("tv");
+        assert_eq!(canceled.len(), 1);
+        assert_eq!(canceled[0].id, waiting.id);
     }
 
     #[test]

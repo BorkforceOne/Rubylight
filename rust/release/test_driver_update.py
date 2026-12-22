@@ -1,14 +1,24 @@
-import json, os, pathlib, re, subprocess, sys, tempfile, threading, types, unittest
+import json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, types, unittest, zipfile
 from unittest.mock import patch
 import yaml
 import driver_update as du
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = '.github/workflows/driver-update.yml'
+POPEN = subprocess.Popen
 
 
 def workflow(name):
     return yaml.safe_load((ROOT / name).read_text(encoding='utf-8'))
+
+
+class Names(unittest.TestCase):
+    def test_no_function_hides_another_one_behind_a_name_of_its_own(self):
+        # update() runs on GitHub's Windows only: there a hidden name ended all three update parts at once.
+        functions = {name: f.__code__ for name, f in vars(du).items() if isinstance(f, types.FunctionType)}
+        for name, code in functions.items():
+            own = set(code.co_varnames[code.co_argcount:]) | set(code.co_cellvars)
+            self.assertEqual(own & functions.keys(), set(), name)
 
 
 class Reading(unittest.TestCase):
@@ -46,6 +56,24 @@ class Reading(unittest.TestCase):
         self.assertEqual(du.host_problems(log, '2026-12-22T01:30:00.000000', known), ['ERROR butterpollo_y: driver lost'])
         self.assertEqual(len(du.host_problems(log)), 3)
         self.assertEqual(du.host_problems(log, levels=('ERROR',)), ['ERROR butterpollo_y: driver lost'])
+
+    def test_only_a_missing_graphics_card_excuses_a_codec(self):
+        line = ('2026-12-22T02:00:00.000001Z  WARN butterpollo_stream::state::codec_probe: codec not advertised codec="HEVC" '
+                'reason=HEVC encoding is not available: the encoder driver refused it.')
+        missing = ' Rubylight needs an AMD Radeon, NVIDIA or Intel graphics card, and Windows lists no graphics card with a working driver on this PC.'
+        self.assertEqual(du.host_problems(line + missing), [])
+        self.assertEqual(len(du.host_problems(line)), 1)
+
+    def test_a_driver_rises_to_the_candidates_version(self):
+        kit, new = '10.0.28000.2526', '8.0.3.8540'
+        self.assertTrue(du.rose('8.0.2', 'display', '8.0.2.8537', new, new))
+        self.assertFalse(du.rose('8.0.2', 'display', new, new, new), 'the version stayed')
+        self.assertFalse(du.rose('8.0.2', 'display', '8.0.2.8537', '8.0.2.8538', new), "not the candidate's")
+        # 7.9.7's display driver bears the driver kit's version; nothing else may start higher.
+        self.assertTrue(du.rose('7.9.7', 'display', kit, new, new))
+        self.assertFalse(du.rose('7.9.7', 'display', kit, kit, new), 'the old driver stayed')
+        self.assertFalse(du.rose('7.9.7', 'gamepad', kit, new, new))
+        self.assertFalse(du.rose('8.0.2', 'display', kit, new, new))
 
     def test_leftovers_name_only_what_is_new(self):
         before = {'services': ['a', 'b'], 'files': ['x']}
@@ -143,65 +171,318 @@ class Report(unittest.TestCase):
         self.assertIn('XInput is what it is for', done.stderr)
 
 
-class CutOff(unittest.TestCase):
-    """cut_off() against a setup, a taskkill and a service that only move files about."""
+class Pc:
+    """A PC whose setup, service and drivers only move files and notes about. The whole of update() and fresh() runs
+    against it, so that a wrong name, path or return value shows here and not after the build on GitHub."""
+    NEW = '8.0.3'
+    INFS = {'gamepad': 'drivers/gamepad.inf', 'display': 'drivers/display.inf'}
+    INSTANCES = {'gamepad': r'ROOT\SYSTEM\0001', 'display': r'ROOT\DISPLAY\0000'}
 
-    def rows(self, restored=True, setup_fails=False):
-        with tempfile.TemporaryDirectory() as folder, patch('builtins.print'), patch('traceback.print_exc'):
-            root = pathlib.Path(folder)
-            install, profile, killed = root / 'Rubylight', root / 'config', threading.Event()
-            profile.mkdir()
-            old = {f'file{number}.dll': f'old {number}' for number in range(5)}
-            install.mkdir()
-            for name, text in old.items():
-                (install / name).write_text(text)
-            record = lambda phase, **more: (profile / 'update-result.json').write_text(json.dumps({'phase': phase, **more}))
+    def __init__(self, root, old='8.0.1', **faults):
+        self.root, self.OLD, self.faults, self.cards = root, old, faults, {}
+        self.system32 = root / 'System32'
+        self.system32.mkdir()
+        (self.system32 / 'version.dll').write_text('a library')
+        self.install, self.profile, self.portable = root / 'Rubylight', root / 'config', root / 'portable'
+        self.version, self.running, self.host, self.drivers = None, False, None, {}
+        self.updates, self.logs, self.killed, self.before = 0, 0, threading.Event(), {}
+        self.clients, self.apps = {}, [{'name': 'Desktop', 'cmd': ''}]
+        self.old_setup = root / f'rubylight-setup-{self.OLD}.exe'
+        self.old_setup.write_text('the published one')
+        self.candidate = root / 'candidate'
+        self.candidate.mkdir()
+        (self.candidate / f'rubylight-setup-{self.NEW}.exe').write_text('the candidate')
+        with zipfile.ZipFile(self.candidate / 'butterpollo-rust-release.zip', 'w') as package:
+            for name, text in self.package(self.NEW).items():
+                package.writestr(f'Rubylight/{name}', text)
+            package.writestr('Rubylight/licenses/Cargo.lock', f'name = "butterpollo"\nversion = "{self.NEW}"\n')
+        # What the real one prints, without a driver.
+        (self.candidate / 'installed_driver_probe.exe').write_text(
+            'import sys\nif "--restart" in sys.argv:\n    print("READY", flush=True)\n    assert input() == "GONE"\n'
+            'print("PASSED")\n')
 
-            def as_system(command):
-                if setup_fails:
-                    return 1
-                (install / '.staging').mkdir()
-                (install / '.staging' / 'file0.dll').write_text('old 0')
-                record('installing', backup='there')
-                for number in range(5):
-                    if killed.wait(.1):
-                        (install / f'.butterpollo-new-7-{number}').write_text('hal')
-                        return 1
-                    (install / 'next').write_text(f'new {number}')
-                    os.replace(install / 'next', install / f'file{number}.dll')
-                killed.wait(5)
+    def package(self, version):
+        # The first ones are the same in every version, as in the real packages.
+        files = {f'assets/{number}.png': 'a picture' for number in range(4)}
+        files |= {f'butterpollo{part}.exe': f'{part} {version}' for part in ('', '-service', '-setup')}
+        infs = {inf: f'DriverVer = 12/22/2026,{version}.7\n' for inf in self.INFS.values()}
+        return {**files, **infs, 'uninstall.exe': f'setup {version}', **{f'{n}.dll': f'{n} {version}' for n in range(5)}}
+
+    def log(self, text):
+        self.logs += 1
+        (self.root / 'temp' / f'butterpollo-setup-{self.logs}.log').write_text(f'[  0.1] {text}\n')
+
+    def record(self, phase, **more):
+        (self.profile / 'update-result.json').write_text(json.dumps({'phase': phase, 'version': self.NEW, **more}))
+
+    def write(self, files, wait=lambda: False):
+        for name, text in files.items():
+            if wait():
+                (self.install / f'{name}.butterpollo-new-7-1').write_text('hal')
+                return False
+            (self.install / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.install / 'next').write_bytes(text.encode())  # As the package has it, on Windows too.
+            os.replace(self.install / 'next', self.install / name)
+        return True
+
+    def start(self, version):
+        self.version, self.running, self.host = version, True, version
+        (self.profile / 'credentials').mkdir(parents=True, exist_ok=True)
+        (self.profile / 'logs').mkdir(exist_ok=True)
+        for name in ('credentials/cacert.pem', 'credentials/cakey.pem', 'logs/butterpollo.log'):
+            (self.profile / name).write_text(name)
+
+    def installs(self, version):
+        self.write(self.package(version))
+        self.start(version)
+        self.drivers = dict.fromkeys(self.INSTANCES, f'{version}.7')
+        return 0
+
+    def update(self):
+        """The candidate's setup. The first two times it takes long enough to be ended."""
+        self.updates += 1
+        slow = lambda seconds: self.updates < 3 and self.killed.wait(seconds)
+        self.killed.clear()
+        self.before = {name: (self.install / name).read_text() for name in self.package(self.OLD)}
+        self.running, self.host = False, None
+        self.record('installing', backup='there')
+        if not self.write(self.package(self.NEW), lambda: slow(.05)):
+            return 1
+        self.record('installing', backup='there', drivers_started=True)
+        for name in ('display', 'gamepad'):
+            self.drivers[name] = f'{self.NEW}.7'
+            if slow(3):
                 return 1
+        for half in self.install.glob('*.butterpollo-new-*'):
+            half.unlink()
+        self.start(self.NEW)
+        self.record('installed', error=None)
+        self.log('updated')
+        return 0
 
-            def run(command, **options):
-                self.assertEqual(command[-1], 'setup.exe')
-                killed.set()
+    def as_system(self, command, timeout=600):
+        words = list(map(str, command))
+        if words[1:3] == ['--quiet', '--update']:
+            assert words[0].endswith(f'rubylight-setup-{self.NEW}.exe') and words[3:] == ['--install-dir', str(self.install)]
+            return self.update()
+        if words[0] == 'reg.exe':
+            key = words[2].rsplit('\\', 1)[1]
+            if words[1] == 'delete':
+                del self.cards[key]
+            else:
+                self.cards.setdefault(key, {})[words[4]] = words[8]
+            return 0
+        assert words == [str(self.install / 'uninstall.exe'), '--repair-drivers'], words
+        self.log('repaired')
+        return self.installs(self.version)
 
-            def start_service(script):
-                self.assertIn('Start-Service', script)
-                for name, text in old.items():
-                    if restored or name != 'file0.dll':
-                        (install / name).write_text(text)
-                record('rolled_back', error='it did not finish')
+    def run(self, command, timeout=300, ok=(0,), **options):
+        words = [command] if isinstance(command, str) else list(map(str, command))
+        program, rest, code, said = pathlib.PurePath(words[0]).name, words[1:], 0, ''
+        if program == 'taskkill':
+            (self.killed.set if rest[-1] == f'rubylight-setup-{self.NEW}.exe' else self.stop)()
+        elif program == 'pnputil':
+            self.drivers = {name: version for name, version in self.drivers.items() if self.INSTANCES[name] != rest[1]}
+        elif program == self.old_setup.name:
+            vendors = ''.join(card['MatchingDeviceId'] for card in self.cards.values())
+            encodes = 'VEN_1002' in vendors and (self.system32 / 'amfrt64.dll').is_file()
+            if not (encodes if self.OLD == '7.9.7' else vendors):
+                self.log('error: This PC cannot run Rubylight')
+                code = 1
+            elif self.version and self.version != self.OLD:
+                self.log(f'Rubylight {self.version} is newer than this installer ({self.OLD}).')
+                code = 1
+            else:
+                back = self.updates > 0
+                self.log('warning: a driver was left as it is' if back and 'warns' in self.faults else 'installed')
+                self.installs(self.OLD)
+        elif words == ['the entry in Apps'] or '--uninstall' in rest:
+            self.log('removed')
+            shutil.rmtree(self.install)
+            self.version, self.running, self.host = None, False, None
+            if '--remove-drivers' in rest:
+                self.drivers = {}
+        elif rest in (['--quiet'], ['--repair', '--quiet']):
+            self.log('installed')
+            self.installs(self.NEW)
+        elif rest == ['--diagnostics']:
+            said = json.dumps({'virtual_display_driver': True, 'virtual_display_status': {}})
+        elif rest[:1] == ['--creds']:
+            said = f'saved in {self.profile}'
+        else:
+            raise AssertionError(words)
+        assert ok is None or code in ok, words
+        return types.SimpleNamespace(returncode=code, stdout=said, stderr='')
 
-            report = du.Report(root / 'evidence')
+    def stop(self):
+        self.host = None
+
+    def powershell(self, script, **options):
+        if 'QuietUninstallString' in script:
+            return 'the entry in Apps\n'
+        assert script == 'Start-Service ApolloService', script
+        self.write(self.before)
+        said = json.loads((self.profile / 'update-result.json').read_text())
+        if 'forgets' in self.faults:
+            said.pop('drivers_started', None)
+        self.record(**{**said, 'phase': 'rolled_back', 'error': 'it did not finish'})
+        self.start(self.OLD)
+        return ''
+
+    def devices(self):
+        return {name: {'instance': self.INSTANCES[name], 'status': 'OK', 'version': version}
+                for name, version in self.drivers.items()}
+
+    def driver_in_use(self, instance):
+        return next(self.drivers[name] for name in self.INSTANCES if self.INSTANCES[name] == instance), True
+
+    def popen(self, command, **options):
+        if command[0].endswith('installed_driver_probe.exe'):
+            # The older driver, after the way back.
+            broken = ['-c', 'print("FAILED: no controller")'] if self.version == self.OLD and 'deaf' in self.faults else command
+            return POPEN([sys.executable, *(broken[-2:] if broken is not command else command)], **options)
+        self.start_portable(command[0])
+
+    def start_portable(self, program, *rest):
+        profile = self.portable / 'config' if (self.portable / 'config').exists() else self.root / 'user'
+        (profile / 'logs').mkdir(parents=True)
+        (profile / 'logs' / 'butterpollo.log').write_text('')
+        self.host = self.NEW
+
+    def console(self, user, password, create=False):
+        """The console, signed in to: as much of it as Saved uses."""
+        conf = self.profile / 'sunshine.conf'
+
+        def get(path):
+            if path == '/api/apps':
+                return {'apps': self.apps}
+            assert path == '/api/config', path
+            text = conf.read_text() if conf.exists() else 'updates = tell_me'
+            return dict(re.findall(r'(?m)^(\w+) = (.*)$', text))
+
+        def post(path, data):
+            if path == '/api/config':
+                conf.write_text(''.join(f'{key} = {value}\n' for key, value in data.items()))
+            elif path == '/api/apps':
+                self.apps = [*self.apps, {'name': data['name'], 'cmd': data['cmd']}]
+            else:
+                assert path == '/api/clients/update', path
+                self.clients[data['uuid']] = {**self.clients[data['uuid']], 'perm': data['perm']}
+
+        assert self.running and user == 'test' and not create
+        return types.SimpleNamespace(get=get, post=post, devices=lambda: dict(self.clients))
+
+    def device(self, folder):
+        assert folder.is_dir()
+        return types.SimpleNamespace(
+            pair=lambda console, name: self.clients.update({'u1': {'uuid': 'u1', 'name': name, 'perm': 0}}),
+            reads_apps=lambda: self.running and bool(self.clients))
+
+    def play(self, part):
+        """Runs one part of the test and returns its rows as {check: passed}."""
+        for folder in ('temp', 'config', 'Rubylight'):
+            (self.root / folder).mkdir()
+        report = du.Report(self.root / 'driver-update' / 'evidence')
+        user = types.SimpleNamespace(NAME='somebody', profile=self.root / 'user', start=self.start_portable)
+        with patch('builtins.print'), patch('traceback.print_exc'), patch.object(tempfile, 'tempdir', str(self.root / 'temp')), \
+                patch.object(du.subprocess, 'Popen', self.popen), patch.multiple(
+                    du, INSTALL=self.install, SYSTEM32=self.system32, PROFILE=self.profile, PORTABLE=self.portable, INFS=self.INFS,
+                    OLD={self.OLD: du.sha256(self.old_setup)}, as_system=self.as_system, run=self.run, powershell=self.powershell,
+                    service=lambda: 'Running' if self.running else 'Stopped' if self.version else '',
+                    host_version=lambda: self.host, devices=self.devices, driver_in_use=self.driver_in_use,
+                    publishers=lambda: {'gamepad': {'us'}, 'display': {'us'}}, driver_signers=lambda folder, label: None,
+                    snapshot=lambda: {'services': [], 'certificates': [], 'packages': []},
+                    end_driver_process=lambda: '7', StandardUser=lambda: user,
+                    Console=self.console, Device=self.device):
+            test = du.Test(report, self.candidate, signed=True, without_xinput=True)
+            try:
+                du.update(test, self.old_setup) if part == 'update' else du.fresh(test)
+            except du.Stop as stopped:
+                report.check(f'stopped after {stopped}', False)
+        assert list(self.cards) == ['0099'] and not (self.system32 / 'amfrt64.dll').exists(), 'a stand-in stayed'
+        return {name: (passed, detail) for name, passed, detail in report.rows}
+
+
+class DryRun(unittest.TestCase):
+    def failed(self, part, **faults):
+        with tempfile.TemporaryDirectory() as folder:
+            self.rows = Pc(pathlib.Path(folder), **faults).play(part)
+        return {name: detail for name, (passed, detail) in self.rows.items() if passed is False}
+
+    def test_the_whole_update_and_the_way_back_go_through(self):
+        # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
+        for old in ('7.9.7', '8.0.1'):
+            with self.subTest(old=old):
+                self.assertEqual(self.failed('update', old=old), {})
+                self.assertGreater(len(self.rows), 100)
+                for name in ('Cut off: it was in the middle', f"Cut off: every program file is {old}'s again",
+                             f"Cut off at the drivers: every program file is {old}'s again",
+                             'Cut off at the drivers: the settings are kept', 'the older installer refuses',
+                             'Back: controller, keyboard, mouse and touchpad arrive', 'Back: the settings are kept'):
+                    self.assertIn(name, self.rows)
+
+    def test_a_fresh_installation_and_the_portable_package_go_through(self):
+        self.assertEqual(self.failed('fresh'), {})
+        self.assertIn("--creds saves in the installed host's profile", self.rows)
+
+    def test_a_rollback_that_forgets_the_drivers_and_a_way_back_with_a_warning_or_without_input_fail(self):
+        failed = self.failed('update', forgets=True, warns=True, deaf=True)
+        self.assertEqual(sorted(failed), ["Back: 8.0.1's setup warns of nothing it did not warn of at first",
+                                          'Back: controller, keyboard, mouse and touchpad arrive',
+                                          'Cut off at the drivers: controller, keyboard, mouse and touchpad arrive',
+                                          'Cut off at the drivers: the record tells that the drivers may be newer'])
+
+    def test_the_host_log_is_the_one_of_the_profile_in_use(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = pathlib.Path(folder) / 'logs'
+            logs.mkdir()
+            (logs / 'butterpollo.log').write_bytes(b'its own log')
+            with patch.object(du, 'PROFILE', pathlib.Path(folder)):
+                self.assertEqual(du.host_log(), 'its own log')
+
+
+class CutOff(unittest.TestCase):
+    def rows(self, code, what):
+        with tempfile.TemporaryDirectory() as folder, patch('builtins.print'):
+            report = du.Report(pathlib.Path(folder))
             test = types.SimpleNamespace(check=report.check, logs=set, new_logs=lambda label, before: '',
-                                         setup=root / 'setup.exe')
-            with patch.multiple(du, INSTALL=install, PROFILE=profile, as_system=as_system, run=run, powershell=start_service,
-                                service=lambda: 'Stopped', host_version=lambda: '8.0.1', devices=dict):
-                du.cut_off(test, '8.0.1', {})
+                                         setup=pathlib.Path('setup.exe'))
+            killed = threading.Event()
+            with patch.multiple(du, as_system=lambda command: what == 'late' and code or killed.wait(5) and code,
+                                run=lambda command, ok: killed.set()):
+                du.end_update(test, 'Cut', 'a file', lambda: what != 'late')
             return {name: passed for name, passed, _ in report.rows}
 
-    def test_it_ends_setup_midway_and_expects_every_old_file_back(self):
-        rows = self.rows()
-        self.assertEqual(len(rows), 6)
-        self.assertTrue(all(rows.values()), rows)
-        rows = self.rows(restored=False)
-        self.assertEqual([name for name, passed in rows.items() if not passed],
-                         ["Cut off: every program file is 8.0.1's again"])
+    def test_a_setup_that_was_done_before_it_could_be_ended_was_not_cut_off(self):
+        name = 'Cut: setup was ended before it was done'
+        self.assertEqual(self.rows(1, 'in time'), {name: True})
+        self.assertEqual(self.rows(0, 'in time'), {name: False})
+        with self.assertRaisesRegex(RuntimeError, 'setup ended by itself: 3010'):
+            self.rows(3010, 'late')
 
-    def test_a_setup_that_ends_before_it_was_cut_off_is_an_error(self):
-        with self.assertRaisesRegex(RuntimeError, 'setup ended by itself: exit code 1'):
-            self.rows(setup_fails=True)
+    def test_a_driver_counts_as_replaced_once_the_new_one_runs_for_a_moment(self):
+        # Its number changes before Windows restarts the device: that is too early.
+        asked, clock = [], [0.0]
+        states = [('8.0.1.7', True), ('8.0.3.7', True), ('8.0.3.7', False), OSError(), *[('8.0.3.7', True)] * 9]
+
+        def driver_in_use(instance):
+            clock[0] += .2
+            asked.append(states[len(asked)])
+            if isinstance(asked[-1], OSError):
+                raise asked[-1]
+            return asked[-1]
+
+        def end_update(test, label, what, happened):
+            while not happened():
+                pass
+            raise InterruptedError('replaced')
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(du.time, 'monotonic', lambda: clock[0]), patch.multiple(
+                du, INSTALL=pathlib.Path(folder), driver_in_use=driver_in_use, end_update=end_update):
+            test = types.SimpleNamespace(check=lambda *row: None)
+            with self.assertRaisesRegex(InterruptedError, 'replaced'):
+                du.cut_off_at_the_drivers(test, '8.0.1', {'display': {'instance': 'x', 'version': '8.0.1.7'}})
+        self.assertEqual(len(asked), 8)
 
 
 class Needed(unittest.TestCase):

@@ -43,6 +43,7 @@ fn pending_idr_is_served_within_the_short_poll_instead_of_a_stream_period() -> R
             roaming_offered: Default::default(),
             claimed_until: None,
             nucleus: None,
+            isolated: false,
             held: None,
             warnings: Default::default(),
         },

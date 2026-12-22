@@ -689,6 +689,7 @@ pub async fn maintain(
     let library_ticking = Arc::new(AtomicBool::new(false));
     let covers_fetching = Arc::new(AtomicBool::new(false));
     let updating = Arc::new(AtomicBool::new(false));
+    let steam_returning = Arc::new(AtomicBool::new(false));
     let mut display_recovery = DisplayRecoveryRetry::default();
     let mut deferred_limiter = DeferredLimiter::default();
     let mut library_tick_watch = LibraryTickWatch::default();
@@ -755,6 +756,14 @@ pub async fn maintain(
         }
         hotkey.poll(&h);
         work_owner.poll(&h);
+        if crate::updater::streaming(&h) {
+            h.steam_account.streaming();
+        }
+        if crate::steam_account::due(&h).is_some_and(|at| at <= Instant::now()) {
+            // Closing Steam takes seconds.
+            let h = h.clone();
+            spawn_exclusive(&steam_returning, move || crate::steam_account::tick(&h));
+        }
         if Instant::now() >= look_at && !resting {
             look_at = crate::launch_curtain::next_look(&h, crate::launch_focus::EVERY);
             let h = h.clone();
@@ -893,6 +902,7 @@ pub async fn maintain(
             notices,
             auto_lock.due(),
             work_owner.due(),
+            crate::steam_account::due(&h),
             display_recovery.due(butterpollo_win_display::display_recovery::has_pending()),
         ];
         let at = idle_until(Instant::now(), timers.into_iter().flatten());
@@ -1084,7 +1094,7 @@ fn refresh_limiter_warnings_with(
                 .values()
                 .filter(|session| {
                     session.launch.role != Role::InputOnly
-                        && session.launch.nucleus.is_none()
+                        && !session.launch.runs_apart()
                         && !session.stopping()
                 })
                 .map(|session| session.launch.clone())
@@ -1092,7 +1102,7 @@ fn refresh_limiter_warnings_with(
                     sessions
                         .pending
                         .values()
-                        .filter(|launch| launch.role != Role::InputOnly && launch.nucleus.is_none())
+                        .filter(|launch| launch.role != Role::InputOnly && !launch.runs_apart())
                         .cloned(),
                 )
                 .collect()

@@ -2245,6 +2245,19 @@ impl<const N: usize> Windows<N> {
         .await;
     }
 
+    /// Nightjar asks for the clipboard after the first picture of each layout: a new layout
+    /// withdraws the consent given on the one before.
+    async fn share_clipboard(&mut self) {
+        self.live.request_clipboard();
+        until("clipboard bound", Duration::from_secs(10), || {
+            matches!(
+                self.event(),
+                Some(Event::Bound(route)) if route.service() == Service::Clipboard
+            )
+        })
+        .await;
+    }
+
     /// Present waiting pictures and return the first other event, if any.
     fn event(&mut self) -> Option<Event> {
         loop {
@@ -2357,14 +2370,7 @@ impl OneWindow {
         };
         let upload = live.start_transfer(file, 9);
         let mut windows = Windows::shown_on(live).await;
-        windows.live.request_clipboard();
-        until("clipboard bound", Duration::from_secs(10), || {
-            matches!(
-                windows.event(),
-                Some(Event::Bound(route)) if route.service() == Service::Clipboard
-            )
-        })
-        .await;
+        windows.share_clipboard().await;
         Ok(Self {
             work,
             windows,
@@ -2391,6 +2397,8 @@ impl OneWindow {
         let live = &mut self.windows.live;
         live.finish_transfer(nightjar_core::work_files::Direction::Upload, self.upload);
         assert!(self.work.child.uploaded.load(Ordering::SeqCst));
+        self.windows.share_clipboard().await;
+        let live = &mut self.windows.live;
         self.work.child.copy_in_work("still shared".into());
         let mut copied = false;
         until("the copy", Duration::from_secs(5), || {
@@ -2440,12 +2448,18 @@ async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Resu
     let mut session = OneWindow::new().await?;
     session.window_goes_away().await;
     let child = session.work.child.clone();
+    let splash = child.opened.load(Ordering::SeqCst);
     let opens = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         child.show_only(&[42]);
     });
     session.windows.renew(3).unwrap();
     opens.join().unwrap();
+    let opened = session.work.child.opened.load(Ordering::SeqCst);
+    assert!(
+        opened > splash,
+        "the main window is opened, not the splash window kept"
+    );
     session.windows.show_pictures().await;
     session.everything_else_goes_on().await;
     Ok(())
@@ -2765,6 +2779,157 @@ async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
     })
     .await;
     assert!(apps[0].is_some() && apps[1].is_some() && apps[0] != apps[1]);
+    Ok(())
+}
+
+/// Work with one window that has the keyboard.
+struct Typist {
+    windows: TwoWindows,
+    input: work_connection::Route,
+    typed: usize,
+}
+
+impl Typist {
+    async fn at(work: &Work) -> Result<Self> {
+        let mut windows = TwoWindows::subscribed(work).await?;
+        let key = windows.keys[1];
+        let live = &mut windows.live;
+        live.windows.focus_surface(key).unwrap();
+        live.channels.begin_input(&mut live.windows, key).unwrap();
+        let mut input = None;
+        until("input bound", common::LOADED, || {
+            if let Some(Event::Bound(route)) = windows.event() {
+                input = Some(route);
+            }
+            input.is_some()
+        })
+        .await;
+        Ok(Self {
+            windows,
+            input: input.unwrap(),
+            typed: 0,
+        })
+    }
+
+    /// Both windows show new pictures, and a key reaches its window and is let go.
+    async fn goes_on(&mut self, work: &Work) {
+        self.windows.show_pictures().await;
+        let live = &mut self.windows.live;
+        for down in [true, false] {
+            let key = live.windows.queue_key(0x04, down).unwrap();
+            live.channels
+                .dispatch(&mut live.windows, &self.input, key)
+                .unwrap();
+        }
+        self.typed += 2;
+        until("the key in Work", common::LOADED, || {
+            assert!(self.windows.event().is_none());
+            work.child.delivered_input.lock().unwrap().len() >= self.typed
+        })
+        .await;
+        assert_eq!(work.child.delivered_input.lock().unwrap().len(), self.typed);
+        assert!(work.child.held_keys.lock().unwrap().is_empty());
+    }
+}
+
+/// An ordinary stream of the PC's own session.
+enum Game {
+    /// Nightjar's second window, on the device that also has Work open.
+    SameDevice(
+        Arc<butterpollo_stream::state::Session>,
+        Box<nightjar_core::session::Session>,
+        common::Recorder,
+    ),
+    /// Moonlight on another paired device.
+    OtherDevice(
+        Arc<butterpollo_stream::state::Session>,
+        Box<butterpollo_stream::stream::reconnect_harness::Client>,
+    ),
+}
+
+impl Game {
+    async fn start(work: &Work, same_device: bool) -> Result<Self> {
+        Ok(if same_device {
+            let (_, session, stream, recorder) = common::stream(&work.h, &work.client).await?;
+            Self::SameDevice(session, Box::new(stream), recorder)
+        } else {
+            let launch = work.h.launch(0, false).await?;
+            let (session, client) = work.h.play(&launch).await?;
+            Self::OtherDevice(session, Box::new(client))
+        })
+    }
+
+    fn frames(&self) -> usize {
+        match self {
+            Self::SameDevice(_, _, recorder) => recorder.frames(),
+            Self::OtherDevice(_, client) => client.frames.load(Ordering::Acquire),
+        }
+    }
+
+    async fn goes_on(&self) {
+        let before = self.frames();
+        until("new pictures of the game", common::LOADED, || {
+            self.frames() > before + 5
+        })
+        .await;
+        let (Self::SameDevice(session, ..) | Self::OtherDevice(session, _)) = self;
+        assert!(!session.stopping());
+    }
+
+    async fn stop(self, work: &Work) -> Result<()> {
+        match self {
+            Self::SameDevice(session, stream, recorder) => {
+                stream.stop();
+                until("the game stream ended", common::LOADED, || {
+                    session.stopping()
+                })
+                .await;
+                assert_eq!(recorder.seen(|seen| seen.terminated), None);
+            }
+            Self::OtherDevice(session, client) => work.h.end(&session, *client).await?,
+        }
+        until("the game stream was released", common::LOADED, || {
+            work.h.h.sessions.lock().unwrap().idle()
+        })
+        .await;
+        Ok(())
+    }
+}
+
+/// Private work and a game at the same time: Work beside an ordinary stream of the PC's own
+/// session, from two devices and from two Nightjar windows on one device. Windows' own part,
+/// the child session's sound and controllers, needs a real PC.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_and_a_game_stream_run_side_by_side() -> Result<()> {
+    for same_device in [true, false] {
+        // The game starts and ends while Work is in use.
+        let work = Work::new().await?;
+        common::paired(&work.h, |device| device.perm = u32::MAX);
+        let mut typist = Typist::at(&work).await?;
+        typist.goes_on(&work).await;
+        let game = Game::start(&work, same_device).await?;
+        for _ in 0..3 {
+            typist.goes_on(&work).await;
+            game.goes_on().await;
+        }
+        game.stop(&work).await?;
+        typist.goes_on(&work).await;
+
+        // Work starts and is left while the game runs.
+        let work = Work::new().await?;
+        common::paired(&work.h, |device| device.perm = u32::MAX);
+        let game = Game::start(&work, same_device).await?;
+        game.goes_on().await;
+        let mut typist = Typist::at(&work).await?;
+        for _ in 0..3 {
+            typist.goes_on(&work).await;
+            game.goes_on().await;
+        }
+        drop(typist);
+        host_detached(&work).await;
+        game.goes_on().await;
+        game.stop(&work).await?;
+    }
     Ok(())
 }
 
