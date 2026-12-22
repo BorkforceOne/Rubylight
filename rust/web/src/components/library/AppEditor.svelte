@@ -482,7 +482,7 @@
           <CouchSettings {draft} />
         </Panel>
 
-        <Panel collapsible bind:open={devicesOpen} title="Per device" description="This game’s settings on one device: stream preset, frame limit, what to stream, driver preset and game files.">
+        <Panel collapsible bind:open={devicesOpen} title="Per device" description="This game’s settings on one device, such as 60 fps on the TV and 120 on a handheld.">
           {#snippet facts()}{@render foldMeta(customized.devices, devicesProblems)}{/snippet}
           <DeviceOverrides {draft} {host} {hostError} {loadHost} />
         </Panel>

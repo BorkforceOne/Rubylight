@@ -60,7 +60,6 @@
   {/each}
   {#key `${draft.resetCount}-${resets}`}
     <OverrideCascadeCards
-      compact
       id="{uid}-game"
       layers={[{ id: 'app', name: 'This game', values: config }, { id: 'host', name: 'Host', values: host }]}
       {skip}

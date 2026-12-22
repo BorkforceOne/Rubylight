@@ -13,17 +13,9 @@ import { choice, numberError, sameValue, textError, toBoolean, toNumber, toText,
 
 export type LayerId = 'pair' | 'app' | 'device' | 'host';
 
-/** What a card says about the layer that decides. */
-export const OWNER_TAG: Readonly<Record<LayerId, string>> = {
-  pair: 'Custom for this device',
-  app: 'From this game’s settings',
-  device: 'From the device’s settings',
-  host: 'From the host settings',
-};
-
 export interface Layer {
   id: LayerId;
-  /** As the chain names it: "Portal 2 on Steam Deck", "Portal 2", "Steam Deck", "Host". */
+  /** As a row names it: "This game", "Steam Deck". */
   name: string;
   /** The layer's stored overrides; the host's settings for the host. `null` while they are not read. */
   values: Readonly<Record<string, unknown>> | null | undefined;
@@ -93,38 +85,20 @@ export function cascadeSetting(key: string): Setting | undefined {
 /** Whether a layer sets the value: the host skips an absent, null or empty override (`apply_overrides`). */
 export const isSet = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
 
-export interface Step {
-  layer: Layer;
-  set: boolean;
-  value: unknown;
-  /** The layer that decides. */
-  wins: boolean;
-}
-
 export interface Resolved {
-  owner: LayerId;
+  /** The layer that decides. */
+  layer: Layer;
   value: unknown;
-  /** Winner first, the host last. */
-  steps: Step[];
-  /** The host's settings are not read yet, and no layer above it decides. */
+  /** The host decides, and its settings are not read yet. */
   unknown: boolean;
 }
 
 /** Which layer decides `setting` among `layers` (winner first; the host, if listed, always has a value). */
 export function resolve(setting: Setting, layers: readonly Layer[]): Resolved {
-  const steps = layers.map((layer): Step => {
-    const stored = layer.values?.[setting.key];
-    if (layer.id === 'host') return { layer, set: true, value: isSet(stored) ? stored : setting.default, wins: false };
-    return { layer, set: isSet(stored), value: stored, wins: false };
-  });
-  const winner = steps.find((step) => step.set) ?? steps[steps.length - 1];
-  if (winner) winner.wins = true;
-  return {
-    owner: winner?.layer.id ?? 'host',
-    value: winner?.value,
-    steps,
-    unknown: winner?.layer.id === 'host' && winner.layer.values === null,
-  };
+  const layer = layers.find((known) => known.id === 'host' || isSet(known.values?.[setting.key])) ?? layers[layers.length - 1]!;
+  const stored = layer.values?.[setting.key];
+  const host = layer.id === 'host';
+  return { layer, value: host && !isSet(stored) ? setting.default : stored, unknown: host && layer.values === null };
 }
 
 /** A stored value in words: an option's label, On or Off, a number with its unit. */

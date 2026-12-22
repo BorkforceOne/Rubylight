@@ -377,9 +377,7 @@
   <section>
     <p class="note">What this device sets for itself. A game’s own setting wins over these; “Inherit” follows the host.</p>
     {#key cascadeReset}
-      <!-- Two layers: the menu says "Inherit" with the host's value, so a drawn chain would only repeat it. -->
       <OverrideCascadeCards
-        compact
         id="{uid}-cascade"
         layers={[
           { id: 'device', name: draft.name.trim() || 'This device', values: draft.other_overrides },

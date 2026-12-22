@@ -78,8 +78,7 @@
 
 <div class="devices">
   <p class="hint">
-    Settings for this game on one device, such as 60 fps on the TV and 120 on a handheld. They win over the game’s own
-    settings and the device’s.
+    These win over the game’s own settings and the device’s.
   </p>
 
   {#each listed as device (device)}
@@ -184,7 +183,7 @@
       </div>
       <div class="more">
         <h4>More stream settings</h4>
-        <p class="note">Each card shows who decides: this game on this device, the game, the device, then the host.</p>
+        <p class="note">Left on “Inherit”, a setting follows this game, then the device, then the host.</p>
         {#key draft.resetCount}
           <OverrideCascadeCards
             id="{uid}-{device}-cascade"
