@@ -15,6 +15,28 @@ impl Drop for Capture {
 }
 
 #[test]
+fn a_capture_opens_again_only_after_the_menus_thread_let_the_old_device_go() {
+    let alive = Arc::new(AtomicBool::new(true));
+    let lost = Capture(alive.clone());
+    let (go_on, slow) = std::sync::mpsc::channel::<()>();
+    let work = move || {
+        let _ = slow.recv();
+    };
+    ahead::on_the_side("slow-driver", work).unwrap();
+    let (waiting, waits) = std::sync::mpsc::channel();
+    let reopen = thread::spawn(move || {
+        drop_lost(lost, Duration::from_secs(30), &|| waiting.send(()).is_err());
+    });
+    waits.recv().expect("it waits for the thread");
+    assert!(!alive.load(Ordering::Acquire), "the capture itself is gone");
+    assert!(!reopen.is_finished());
+    drop(go_on);
+    reopen.join().unwrap();
+    // Without such a thread nothing is waited for.
+    drop_lost((), Duration::from_secs(30), &|| panic!("no wait"));
+}
+
+#[test]
 fn a_lost_capture_drops_only_after_its_consumers_released_it() -> Result<()> {
     let alive = Arc::new(AtomicBool::new(true));
     let checked = std::cell::Cell::new(0u32);

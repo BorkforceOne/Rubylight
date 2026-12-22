@@ -57,6 +57,8 @@ pub(super) struct Menu {
     making: Option<Making>,
     /// Conversions with the menu closed, up to [`MAKE_AFTER`].
     closed: u32,
+    /// Whether the menu may open in this stream ([`crate::capture::Device::expect_menu`]).
+    pub(super) expected: bool,
     /// Since when the menu is closed.
     closed_since: Option<Instant>,
     ring: Vec<Image>,
@@ -72,10 +74,13 @@ pub(super) struct Menu {
 }
 impl Menu {
     /// While the menu is closed: has `entry`'s pass made on another thread,
-    /// once per entry and after the stream's first pictures.
+    /// once per entry and after the stream's first pictures, unless it is off.
     fn make_ahead(&mut self, device: &ID3D12Device, entry: &'static [u8], first: u32, uavs: u32) {
         if self.closed < MAKE_AFTER {
             self.closed += 1;
+            return;
+        }
+        if !self.expected {
             return;
         }
         let made = self.pipeline.as_ref().map(|(entry, ..)| *entry);
@@ -86,11 +91,9 @@ impl Menu {
         let (sender, receiver) = channel();
         let device = device.clone();
         // Without a thread the sender is dropped, and the first open makes it.
-        let _ = std::thread::Builder::new()
-            .name("couch-menu-pass".into())
-            .spawn(move || {
-                let _ = sender.send(make(&device, entry, first, uavs));
-            });
+        let _ = crate::capture::ahead::on_the_side("couch-menu-pass", move || {
+            let _ = sender.send(make(&device, entry, first, uavs));
+        });
         self.making = Some((entry, receiver));
     }
     /// While the menu is closed: drops its images after [`KEEP_CLOSED`], once no conversion reads

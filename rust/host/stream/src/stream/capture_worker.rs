@@ -7,7 +7,7 @@ mod stall;
 mod state;
 
 use super::*;
-use butterpollo_win_graphics::capture::{TEN_BIT_WARNING, TenBitCheck};
+use butterpollo_win_graphics::capture::{TEN_BIT_WARNING, TenBitCheck, ahead};
 use refused_wgc::{RefusedWgc, opens_with_wgc};
 use single_flight::{IN_FLIGHT_CAPTURES, SingleFlight, acquire_single_flight};
 use stall::{PHYSICAL_WGC_DUPLICATION_WARNING, PhysicalWgcRecovery, PhysicalWgcStall};
@@ -88,6 +88,20 @@ fn keep_until_consumers_released<C>(
             ));
         }
         wait();
+    }
+}
+
+/// Drops the lost capture and waits up to `limit`, or until `stop`, for a thread that still holds
+/// its device: one that makes the couch menu's step ([`ahead::on_the_side`]).
+fn drop_lost<C>(lost: C, limit: Duration, stop: &dyn Fn() -> bool) {
+    drop(lost);
+    let waited = ahead::wait_side_gone(limit, stop);
+    if !waited.took.is_zero() {
+        tracing::info!(
+            waited_ms = waited.took.as_millis() as u64,
+            gave_up = waited.gave_up,
+            "capture recovery waited for the couch menu's step on the lost device"
+        );
     }
 }
 
@@ -396,7 +410,10 @@ impl Media {
                             return Err(error);
                         }
                     };
-                    drop(lost);
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    drop_lost(lost, left.min(super::first_picture::OLDER_DEVICES), &|| {
+                        worker_stop.load(Ordering::Acquire) || worker.check().is_err()
+                    });
                     let release_ms = recovery_started.elapsed().as_millis();
                     let mut missing_since = None;
                     let mut override_fail: Option<(String, Instant)> = None;
