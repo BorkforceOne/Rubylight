@@ -639,7 +639,12 @@ fn client_hooks_use_the_saved_environment_on_disconnect() {
             .collect::<Vec<_>>(),
         ["connected", "disconnected"]
     );
-    std::fs::remove_file(&path).unwrap();
+    // The hook's shell can still have the file open for a moment.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while let Err(error) = std::fs::remove_file(&path) {
+        assert!(std::time::Instant::now() < deadline, "{error}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let invalid = BTreeMap::from([
         ("do".into(), extra["do"].clone()),
         ("undo".into(), serde_json::json!([{"cmd":null}])),
