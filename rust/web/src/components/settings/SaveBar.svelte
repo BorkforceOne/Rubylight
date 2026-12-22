@@ -106,17 +106,17 @@
 <style>
   .save-bar {
     position: sticky;
-    bottom: var(--dock-space, 0px);
+    bottom: calc(var(--dock-space, 0px) + var(--space-3));
     z-index: var(--z-bar);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2) var(--space-4);
-    padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--inset);
+    border-radius: var(--radius-lg);
     background: var(--panel-raised);
-    box-shadow: var(--shadow-raised);
+    box-shadow: var(--edge), var(--shadow-raised);
   }
   .review {
     display: flex;
@@ -163,7 +163,8 @@
   }
   @container settings-page (max-width: 700px) {
     .save-bar {
-      padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom));
+      bottom: calc(var(--dock-space, 0px) + var(--space-2));
+      padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
       gap: var(--space-1);
     }
     .save-bar :global(.button) { padding-inline: var(--space-2); }

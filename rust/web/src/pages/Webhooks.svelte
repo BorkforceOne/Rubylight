@@ -158,6 +158,12 @@
     }
   }
 
+  /** The events as one sentence: only its first word is capital. */
+  function eventWords(names: string[]) {
+    const words = names.map((name) => EVENT_LABELS[name] ?? name).join(', ');
+    return words.replace(/, A(n?) /g, ', a$1 ');
+  }
+
   function describe(status: WebhookStatus) {
     if (status.ok) return `Delivered${status.http_status ? ` (HTTP ${status.http_status})` : ''}`;
     const tries = status.attempts > 1 ? ` after ${status.attempts} tries` : '';
@@ -167,16 +173,15 @@
   onMount(load);
 </script>
 
+{#snippet add()}<Button variant="primary" icon="plus" onclick={() => edit(null)}>Add a webhook</Button>{/snippet}
+
 <div class="page">
   <PageHeader
     title="Webhooks"
     subtitle="Tell other services when devices pair, apps start and stop, and streams begin and end."
+    actions={list && editing === null && !full && !list.error ? add : undefined}
   />
   <div class="stack">
-    <p class="notice usage">
-      <span>Each event is a signed JSON POST. Check the <code class="name">X-Rubylight-Signature</code> header, an HMAC-SHA256 of the body with the hook's secret, and refuse deliveries older than 5 minutes.</span>
-    </p>
-
     {#if secret}
       <div class="notice secret" role="status">
         <p><strong>Copy this secret now.</strong> It is shown only once; the receiver for <span class="mono">{secret.url}</span> needs it to check signatures.</p>
@@ -185,7 +190,7 @@
       </div>
     {/if}
 
-    <Panel title="Webhooks" description={list ? `${list.hooks.length} of ${list.max}` : undefined} flush>
+    <Panel flush>
       {#if list?.error}
         <p class="notice pad">The saved webhooks could not be read: {list.error}</p>
       {/if}
@@ -194,18 +199,18 @@
       {/if}
       {#if list && list.hooks.length === 0 && !list.error}
         <EmptyState icon="link" title="No webhooks">
-          <p>Add one below to send events to a URL.</p>
+          <p>Add one to send events to a URL.</p>
         </EmptyState>
       {:else if list}
-        <ul>
+        <ul aria-label="Webhooks">
           {#each list.hooks as hook (hook.url)}
             <li>
               <div class="info">
                 <strong class="mono url">{hook.url}</strong>
-                <p class="muted">{hook.events.map(e => EVENT_LABELS[e] ?? e).join(', ')}</p>
+                <p class="muted">{eventWords(hook.events)}</p>
                 {#if hook.last}
                   <p class:failed={!hook.last.ok}>
-                    Last: {hook.last.event}, {when(hook.last.time_unix_ms / 1000)}: {describe(hook.last)}
+                    Last: {hook.last.event} · {when(hook.last.time_unix_ms / 1000)} · {describe(hook.last)}
                   </p>
                 {:else}
                   <p class="muted">Nothing sent since the host started.</p>
@@ -220,7 +225,11 @@
             </li>
           {/each}
         </ul>
+        {#if full}<p class="footnote">The maximum of {list.max} webhooks is reached. Delete one to add another.</p>{/if}
       {/if}
+      <p class="footnote usage">
+        Each event is a signed JSON POST. Check the <code class="name">X-Rubylight-Signature</code> header, an HMAC-SHA256 of the body with the hook's secret, and refuse deliveries older than 5 minutes.
+      </p>
     </Panel>
 
     {#if editing !== null && list}
@@ -253,15 +262,8 @@
           {/if}
         </form>
       </Panel>
-    {:else if list}
-      <div>
-        <Button icon="plus" disabled={full || Boolean(list.error)} onclick={() => edit(null)}>Add a webhook</Button>
-        {#if full}
-          <p class="muted hint">The maximum of {list.max} webhooks is reached. Delete one to add another.</p>
-        {:else if list.error}
-          <p class="muted hint">Webhooks cannot be added until the saved ones can be read above.</p>
-        {/if}
-      </div>
+    {:else if list?.error}
+      <p class="muted hint">Webhooks cannot be added until the saved ones can be read above.</p>
     {/if}
   </div>
 </div>
@@ -280,12 +282,22 @@
     overflow-wrap: anywhere;
   }
   code {
-    padding: 1px var(--space-1-5);
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-xs);
-    background: var(--panel);
-    white-space: normal;
     overflow-wrap: anywhere;
+  }
+  .footnote {
+    max-width: none;
+    padding: var(--space-3) var(--inset);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .footnote code {
+    color: var(--ink-2);
+  }
+  .secret .value code {
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--field);
   }
   /* A header name stays whole instead of breaking at its hyphen. */
   code.name {
@@ -337,7 +349,7 @@
     font-size: var(--text-sm);
   }
   .failed {
-    color: var(--danger, inherit);
+    color: var(--danger);
   }
   .actions,
   .row {

@@ -37,6 +37,14 @@
     min-height: var(--control-height);
     cursor: pointer;
   }
+  /* With a sentence under the label the switch stays on the label's line. */
+  .toggle:has(.hint) {
+    align-items: flex-start;
+    padding-block: var(--space-2);
+  }
+  .toggle:has(.hint) .track {
+    margin-top: -1px;
+  }
   .disabled {
     cursor: default;
   }

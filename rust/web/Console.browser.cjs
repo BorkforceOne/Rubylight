@@ -643,15 +643,16 @@ test('the first panel sits the same distance below the page header on every page
   assert.equal(await gap('/troubleshoot', 'Troubleshoot'), devices);
 });
 
-test('on a phone, webhook rows line up with their panel title and the header name stays whole', async t => {
+test('on a phone, webhook rows line up with the note under them and the header name stays whole', async t => {
   const { page } = await fixture(t, { hooks: [{ url: 'https://home.example/hooks/rubylight', events: ['app.started'], last: null }] });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + '/webhooks');
   const row = page.locator('li', { hasText: 'home.example' });
   await row.waitFor();
-  const title = await page.getByRole('heading', { name: 'Webhooks', level: 2 }).evaluate(node => node.getBoundingClientRect().left);
-  const content = await row.evaluate(node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft));
-  assert.ok(Math.abs(content - title) < 1, `row content at ${content}, title at ${title}`);
+  const inset = node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft);
+  const note = await page.locator('p', { hasText: 'X-Rubylight-Signature' }).evaluate(inset);
+  const content = await row.evaluate(inset);
+  assert.ok(Math.abs(content - note) < 1, `row content at ${content}, note at ${note}`);
   const name = await page.locator('code', { hasText: 'X-Rubylight-Signature' }).evaluate(node =>
     [node.getClientRects().length, getComputedStyle(node).whiteSpace]);
   assert.deepEqual(name, [1, 'nowrap']);

@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The facts on a folded group of settings, as pills after its title: how many settings it
+   * The facts on a folded group of settings, in words after its title: how many settings it
    * holds, how many differ from the default, how many wait to be saved.
    */
   let { count, customized = 0, unsaved = 0, invalid = 0 }: { count?: number; customized?: number; unsaved?: number; invalid?: number } = $props();
@@ -18,30 +18,26 @@
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1);
+    gap: 0 var(--space-3);
   }
   .pill {
-    padding: 2px var(--space-2);
-    border-radius: var(--radius-pill);
-    background: var(--sunken);
     color: var(--muted);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
     font-variant-numeric: tabular-nums;
     letter-spacing: 0;
     line-height: var(--leading-snug);
     white-space: nowrap;
   }
   .customized {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    color: var(--ink-2);
   }
   .unsaved {
-    background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--ink);
+    font-weight: var(--weight-medium);
   }
   .invalid {
-    background: var(--danger-soft);
     color: var(--danger);
+    font-weight: var(--weight-medium);
   }
 </style>

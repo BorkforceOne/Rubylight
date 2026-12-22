@@ -335,6 +335,7 @@
       width: 100%;
     }
     .line {
+      padding-block: var(--space-1);
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }

@@ -143,7 +143,7 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--ink);
   }
   @container (max-width: 820px) {
     .side {

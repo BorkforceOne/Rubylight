@@ -6,7 +6,7 @@
   import { api, type ApiToken } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { when } from '../../lib/format';
-  import { permissions } from './scopes';
+  import { methodWord, permissions, scopeLabel } from './scopes';
 
   let {
     tokens,
@@ -18,6 +18,9 @@
   const expanded = new SvelteSet<string>();
   let revoking = $state<string | null>(null);
 
+  /** "Games (view, change)": what a path lets a script do, in the words the permissions are picked by. */
+  const powers = (token: ApiToken) =>
+    token.scopes.map((scope) => `${scopeLabel(scope.path)} (${[...new Set(scope.methods.map(methodWord))].join(', ').toLowerCase()})`);
   const created = (value: number | string) => (typeof value === 'number' ? when(value) : value);
 
   async function revoke(token: ApiToken) {
@@ -50,23 +53,20 @@
   {:else}
     <ul>
       {#each tokens as token (token.hash)}
-        {@const list = permissions(token.scopes)}
+        {@const list = powers(token)}
         {@const open = expanded.has(token.hash)}
         <li>
           <div class="info">
             <strong>Created {created(token.created_at)}</strong>
-            <p class="scopes mono">
-              {open ? list.join(', ') : list.slice(0, SUMMARY).join(', ')}{#if !open && list.length > SUMMARY}, …{/if}
-            </p>
-            {#if list.length > SUMMARY}
-              <button
-                class="more"
-                aria-expanded={open}
-                onclick={() => (open ? expanded.delete(token.hash) : expanded.add(token.hash))}
-              >
-                {open ? 'Show fewer' : `Show all ${list.length}`}
-              </button>
-            {/if}
+            <p class="scopes">{(open ? list : list.slice(0, SUMMARY)).join(', ')}{#if !open && list.length > SUMMARY}, …{/if}</p>
+            {#if open}<p class="scopes mono">{permissions(token.scopes).join(', ')}</p>{/if}
+            <button
+              class="more"
+              aria-expanded={open}
+              onclick={() => (open ? expanded.delete(token.hash) : expanded.add(token.hash))}
+            >
+              {open ? 'Show fewer' : list.length > SUMMARY ? `Show all ${list.length}` : 'Show paths'}<span class="visually-hidden">{` of the token created ${created(token.created_at)}`}</span>
+            </button>
           </div>
           <Button
             size="sm"
@@ -94,10 +94,9 @@
     padding: 0;
   }
   li {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-3) var(--space-4);
     padding: var(--space-3) var(--inset);
     font-size: var(--text-sm);
@@ -114,18 +113,22 @@
   }
   .info {
     display: grid;
-    flex: 1 1 260px;
     justify-items: start;
     gap: 2px;
     min-width: 0;
   }
   .scopes {
     color: var(--muted);
-    font-size: var(--text-xs);
-    line-height: var(--leading);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
     overflow-wrap: anywhere;
   }
+  .scopes.mono {
+    margin-top: var(--space-1);
+    font-size: var(--text-xs);
+  }
   .more {
+    margin-block: calc(-1 * var(--space-2));
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);

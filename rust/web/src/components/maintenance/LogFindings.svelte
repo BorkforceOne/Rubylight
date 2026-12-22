@@ -75,6 +75,6 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    margin-top: var(--space-1);
+    min-height: var(--control-height);
   }
 </style>

@@ -279,7 +279,7 @@
     inset-inline-start: 0;
     inline-size: 3px;
     border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
-    background: var(--accent);
+    background: var(--ink);
     content: '';
   }
   .previous bdi { color: var(--ink); font-weight: var(--weight-medium); }
@@ -344,7 +344,7 @@
     overflow-wrap: anywhere;
   }
   .state {
-    color: var(--accent-text);
+    color: var(--ink);
     font-weight: var(--weight-semibold);
   }
   .invalid .state {
@@ -361,6 +361,7 @@
     border: 0;
     padding: 0;
     background: none;
+    text-align: start;
     color: var(--ink-2);
     font-weight: var(--weight-medium);
     font-size: var(--text-sm);

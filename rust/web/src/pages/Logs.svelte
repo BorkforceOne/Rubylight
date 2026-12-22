@@ -191,7 +191,7 @@
   <PageHeader title="Logs" subtitle="Messages from the host, updated every second. The latest {MAX_LINES} lines are kept.">
     {#snippet actions()}
       <Button href={api.logs.downloadUrl} icon="download">Download log</Button>
-      <Button href={api.logs.supportBundleUrl} icon="download">Download support bundle</Button>
+      <Button href={api.logs.supportBundleUrl} icon="download"><span class="lead">Download&nbsp;</span><span class="what">support bundle</span></Button>
     {/snippet}
   </PageHeader>
 
@@ -294,7 +294,22 @@
   .down {
     transform: rotate(90deg);
   }
+  .what {
+    display: inline-block;
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
   @media (max-width: 600px) {
+    /* Both downloads on one line, so the log starts higher. The icon says what they do. */
+    .lead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+    .what {
+      margin-inline-start: 0;
+    }
+    .what::first-letter {
+      text-transform: uppercase;
+    }
     .search {
       flex-basis: 100%;
     }
