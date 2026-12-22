@@ -1043,7 +1043,7 @@ category = "network"
 group = "Discovery and internet"
 label = "Play over the internet"
 description = "Let paired Nightjar devices connect from outside your home network without manual port forwarding. Rubylight uses public servers to find the way to this PC."
-details = "Only paired Nightjar devices can decrypt the published connection info after pairing on your home network. Connection order: LAN, IPv6, router port map, then direct hole punch. Symmetric NAT on both sides still requires port forwarding. The STUN and DHT servers it contacts are listed under Privacy in Rubylight's documentation."
+details = "After the restart, open Nightjar once at home on each device; it learns the way there. Only paired Nightjar devices can decrypt the published connection info after pairing on your home network. Connection order: LAN, IPv6, router port map, then direct hole punch. Symmetric NAT on both sides still requires port forwarding. The STUN and DHT servers it contacts are listed under Privacy in Rubylight's documentation."
 control = { kind = "toggle" }
 doc_summary = "Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet)"
 
