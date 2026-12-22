@@ -181,7 +181,7 @@
     border-top: 1px solid var(--line);
   }
   li.marked {
-    box-shadow: var(--mark-accent);
+    background: var(--sunken);
   }
   .value {
     display: flex;

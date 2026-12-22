@@ -87,8 +87,6 @@
       <div class="plane"><code>--edge, --shadow</code></div>
       <div class="plane raised"><code>--shadow-raised</code></div>
       <div class="plane pop"><code>--shadow-pop</code></div>
-      <div class="plane wash"><code>--wash</code></div>
-      <div class="plane wash-accent"><code>--wash-accent</code></div>
     </div>
   </Panel>
 
@@ -312,12 +310,6 @@
   .plane.pop {
     background: var(--panel-raised);
     box-shadow: var(--edge), var(--shadow-pop);
-  }
-  .plane.wash {
-    background: var(--wash);
-  }
-  .plane.wash-accent {
-    background: var(--wash-accent);
   }
   .tight {
     gap: 0;

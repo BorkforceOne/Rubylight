@@ -268,7 +268,6 @@
     padding: var(--space-6);
     border-radius: var(--radius-xl);
     background: var(--panel);
-    background-image: var(--wash-accent);
     color: var(--ink);
     box-shadow: var(--edge), var(--shadow-raised);
   }

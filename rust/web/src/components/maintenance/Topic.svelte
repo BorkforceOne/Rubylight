@@ -77,7 +77,7 @@
     gap: 0 var(--space-3);
   }
   .title {
-    font-size: var(--text-base);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     letter-spacing: normal;
     line-height: var(--leading-snug);

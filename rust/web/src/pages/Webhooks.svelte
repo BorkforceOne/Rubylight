@@ -334,7 +334,7 @@
     font-size: var(--text-sm);
   }
   .info strong {
-    font-size: var(--text-base, inherit);
+    font-size: var(--text-sm);
   }
   .failed {
     color: var(--danger, inherit);

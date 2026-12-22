@@ -89,7 +89,7 @@
     display: block;
     inline-size: 100%;
     block-size: 100%;
-    border-radius: 5px;
+    border-radius: var(--radius-xs);
   }
   .dark {
     display: grid;
@@ -138,7 +138,7 @@
     color: var(--ink-2);
   }
   .between :global(svg:first-child) {
-    margin-inline-end: -6px;
+    margin-inline-end: calc(-1 * var(--space-1-5));
     transform: rotate(180deg);
   }
   .apart::before {

@@ -435,8 +435,8 @@
     padding: var(--space-1);
     overflow: hidden;
     border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
     background: var(--panel-raised);
-    box-shadow: inset 0 0 0 1px var(--line-strong);
     color: var(--ink-2);
     line-height: var(--leading-snug);
     text-align: center;
@@ -477,15 +477,12 @@
     }
   }
   .tile.virtual .screen {
+    border-style: dashed;
     background: none;
-    box-shadow: none;
-    outline: 1px dashed var(--line-strong);
-    outline-offset: -1px;
   }
   .tile.target .screen {
+    border-color: var(--accent-line);
     background: var(--accent-soft);
-    box-shadow: inset 0 0 0 1px var(--accent-line);
-    outline: none;
     color: var(--accent-text);
   }
   .tile.target .screen-res {
@@ -495,8 +492,8 @@
     background: var(--control);
   }
   .tile.selected .screen {
+    border-color: transparent;
     box-shadow: var(--ring-selected);
-    outline: none;
   }
   .tile.dragging .screen {
     box-shadow: var(--ring-selected), var(--shadow-raised);

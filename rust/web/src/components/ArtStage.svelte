@@ -156,12 +156,12 @@
       min-height: 0;
     }
     .art-stage:not(.has-art) .words {
-      padding-block-start: 120px;
+      padding-block-start: calc(var(--space-8) * 2);
     }
     .has-art .words {
       position: relative;
       z-index: var(--z-base);
-      padding-block-start: 212px;
+      padding-block-start: calc(var(--space-8) * 3 + var(--space-4));
     }
     .has-art .cover {
       position: absolute;

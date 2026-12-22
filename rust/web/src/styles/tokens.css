@@ -3,8 +3,7 @@
    dark in both. Tokens.test.mjs checks every text/background pair for 4.5:1 and keeps the two
    dark blocks identical, so edit both together. RawCssValues.test.mjs rejects raw colours,
    shadows, radii, layers and durations everywhere else. The host's other surfaces mirror
-   these values: rust/host/web/src/console/style.css, the couch menu's theme_70.rs,
-   the tray's status.rs and setup's ui_theme.rs. */
+   these values: the couch menu's theme_70.rs, the tray's status.rs and the website's tokens.css. */
 :root {
   /* Type: Figtree (fonts.css), then the system's own face for the scripts it lacks. */
   --font: 'Figtree', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -118,7 +117,6 @@
   --focus: #18161d;
   --ok: #006940;
   --ok-soft: #e0f7e9;
-  --ok-line: #a6dcbe;
   --warn: #885500;
   --warn-soft: #fdf1d8;
   --warn-line: #ebcd90;
@@ -173,7 +171,6 @@
   --media-viz-4: #52db9c;
   --media-control: rgb(255 255 255 / 14%); /* a secondary button over art */
   --media-control-hover: rgb(255 255 255 / 22%);
-  --media-hairline: rgb(255 255 255 / 10%); /* a divider over art */
   --media-stage: linear-gradient(90deg, rgb(11 10 14 / 84%) 0%, rgb(11 10 14 / 68%) 50%, rgb(11 10 14 / 16%) 100%); /* the wash between lit art and the words on it */
   --media-stage-tall: linear-gradient(rgb(11 10 14 / 40%) 0%, rgb(11 10 14 / 80%) 45%, rgb(11 10 14 / 88%) 100%); /* the same on a phone, where the words stand under the art */
   --media-scrim: rgb(11 10 14 / 72%);
@@ -212,7 +209,6 @@
   --focus: #f6f5f8;
   --ok: #52db9c;
   --ok-soft: #102b1e;
-  --ok-line: #1c4d38;
   --warn: #f1bf4e;
   --warn-soft: #31250e;
   --warn-line: #5a4414;
@@ -266,7 +262,6 @@
     --focus: #f6f5f8;
     --ok: #52db9c;
     --ok-soft: #102b1e;
-    --ok-line: #1c4d38;
     --warn: #f1bf4e;
     --warn-soft: #31250e;
     --warn-line: #5a4414;

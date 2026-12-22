@@ -453,8 +453,7 @@
     background: var(--sunken);
   }
   .game.picked {
-    background: var(--accent-soft);
-    box-shadow: var(--mark-accent);
+    background: var(--sunken);
   }
   .added .game {
     cursor: default;
