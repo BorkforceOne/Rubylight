@@ -253,6 +253,17 @@ test("warnings a player can act on are found, a driver's own words are not", () 
   assert.ok(Object.hasOwn(play.texts, textId('The launch was stopped before the game started.')), 'why a launch in the browser was refused');
 });
 
+test('warnings name settings as the console does today', () => {
+  const said = [...new Set(hostTexts().map(({ key }) => key))];
+  const old = /Maximum stream resolution|Mouse input method|DSU server port|HDR policy|display policy|capture sink|under Input\b/;
+  assert.deepEqual(said.filter((key) => old.test(key)), []);
+  const { all } = everything();
+  for (const label of ['Max encode resolution', 'Mouse driver mode', 'Windows injection', 'Motion server port', 'Windows HDR mode', 'Match stream', 'Audio output device', 'Keyboard layout']) {
+    assert.ok(all.has(label), `${label} is a name in the console`);
+    assert.ok(said.some((key) => key.includes(label)), `a warning names ${label}`);
+  }
+});
+
 test('a warning put together from parts is shown whole in the language', () => {
   const de = readLocale('de');
   i18n.useLanguage('de', languageFile('de', null));
@@ -271,6 +282,8 @@ test('a warning put together from parts is shown whole in the language', () => {
     };
     for (const [english, german] of Object.entries(cases)) assert.equal(i18n.hostText(english), german);
     const interrupted = i18n.hostText('Audio capture interrupted (lost); sending silence until this display has a verified app again.');
+    const past = i18n.hostWords({ end_detail: 'Stream ended: the driver was reset', end_reason: 'error' });
+    assert.deepEqual(past, { end_detail: 'Stream beendet: the driver was reset', end_reason: 'error' });
     assert.ok(interrupted.endsWith(de['sending silence until this display has a verified app again.']), interrupted);
   } finally {
     inEnglish();
