@@ -99,8 +99,8 @@ test('a device that pairs while the panel is open is the new one, never one alre
 test('pairing leads an unpaired Home, the access choice waits for a second device, and pairing off offers only to allow it', () => {
   const panel = source('components/devices/PairPanel.svelte');
   assert.match(panel, /choosing = \$derived\(\(session\.metadata\?\.paired_devices \?\? 0\) > 0 && !pairingOff\)/);
-  // It holds for the code and the PIN alike, so it stands before both.
-  assert.match(panel, /\{#if choosing\}\s*<details class="access">[\s\S]*?<div class="methods"/);
+  // What the device may do comes before the ways to let it in, and only while pairing is on.
+  assert.match(panel, /\{:else if pairingOff\}[\s\S]*?\{:else\}\s*\{#if choosing\}\s*<details class="access">[\s\S]*?<div class="methods"/);
   assert.doesNotMatch(panel, /class="step"|Type the PIN it shows here|Open the app on your device/);
   // Pairing off: the button that allows it, and no code or PIN to try. A code is only locked while the
   // settings file turns QR pairing off.

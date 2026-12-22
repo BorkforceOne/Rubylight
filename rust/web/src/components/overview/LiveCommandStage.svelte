@@ -164,7 +164,7 @@
       <p class="old" role="status">Waiting for this PC. These figures are a few seconds old.</p>
     {:else if health?.level === 'action'}
       <p class="notice danger" role="status">
-        {health.cause} <a href="/troubleshoot" use:link>Troubleshoot</a>
+        {health.cause} <a href="/help" use:link>Get help</a>
       </p>
     {/if}
     {#if single || status?.appRunning}
@@ -189,7 +189,7 @@
           <p>
             {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
             {#if !stale && health && health.level !== 'action'}
-              {health.cause}{#if health.level === 'attention'} <a href="/troubleshoot" use:link>Troubleshoot</a>{/if}
+              {health.cause}{#if health.level === 'attention'} <a href="/help" use:link>Get help</a>{/if}
             {/if}
           </p>
         </div>

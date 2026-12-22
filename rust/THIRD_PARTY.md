@@ -484,7 +484,7 @@ Citation: C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual Evalu
 
 ## Bundled components
 
-These components ship with their license texts beside them: libadrenotools (BSD-2-Clause, Copyright (c) 2021 Billy Laws, https://github.com/bylaws/libadrenotools at `8fae8ce254dfc1344527e05301e43f37dea2df80`; text in `client/app/src/main/assets/pyrowave_notices.txt`), AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.; text in `client/app/src/main/assets/NOTICE-FSR1.txt`), the Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors; text in `client/app/src/main/assets/Figtree-OFL.txt`), and dav1d (BSD-2-Clause), whose COPYING is copied into desktop packages as `licenses-dav1d/COPYING` by `client/protocol/desktop-media/ffmpeg-decode-only.sh` and `macos-deps.sh`.
+These components ship with their license texts beside them: libadrenotools (BSD-2-Clause, Copyright (c) 2021 Billy Laws, https://github.com/bylaws/libadrenotools at `8fae8ce254dfc1344527e05301e43f37dea2df80`; text in `client/app/src/main/assets/pyrowave_notices.txt`), AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.; text in `client/app/src/main/assets/NOTICE-FSR1.txt`), the Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors; text in `client/app/src/main/assets/Figtree-OFL.txt` and, for the web console, `rust/web/public/licenses/Figtree-OFL.txt`), and dav1d (BSD-2-Clause), whose COPYING is copied into desktop packages as `licenses-dav1d/COPYING` by `client/protocol/desktop-media/ffmpeg-decode-only.sh` and `macos-deps.sh`.
 
 ### Nightjar software AV1 decoder
 

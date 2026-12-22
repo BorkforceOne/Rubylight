@@ -127,6 +127,9 @@
           {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}
         </p>
       {/if}
+      {#if available && !updates.install_supported}
+        <p class="notice">This copy of Rubylight can’t update itself. Download the new version from the release page.</p>
+      {/if}
       <div class="row">
         <Button icon="refresh" busy={acting === 'check' || updates.checking} disabled={queued || acting !== null} onclick={() => act('check')}>Check now</Button>
         {#if queued && updates.phase !== 'installing'}
@@ -136,6 +139,7 @@
           <Button variant="primary" busy={acting === 'install'} disabled={acting !== null} onclick={() => act('install')}>Install when idle</Button>
           <Button variant="danger" busy={acting === 'installNow'} disabled={acting !== null} onclick={() => act('installNow')}>Install now</Button>
         {/if}
+        {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Release page<Icon name="external" size={14} /></a>{/if}
       </div>
       <Disclosure variant="inline" title="Schedule and release notes">
         <div class="links">
@@ -146,14 +150,10 @@
           {/if}
           <dt>Automatic installation</dt><dd>{!updates.install_supported ? 'Unavailable — requires the Windows service' : updates.update_check_interval <= 0 ? 'Off — automatic update checks are disabled' : updates.auto_update ? 'On — installs when idle' : 'Off — notify me first'}</dd>
         </dl>
-        {#if !updates.install_supported}<p class="notice">This copy of Rubylight can’t update itself. Download the new version from the release page.</p>{/if}
         <Disclosure variant="inline" title="How installing works">
           <p class="about"><strong>Install when idle</strong> waits for streams, pending connections and running apps to stop, then installs after one minute of idle time. <strong>Install now</strong> installs right away: the stream ends, games started from a device close, and you can connect again once Rubylight has restarted. Settings and paired devices stay in place.</p>
         </Disclosure>
         {#if latest && notes}<Disclosure variant="inline" title="Release notes for {latest.name || latest.tag_name}"><pre class="notes">{notes}</pre></Disclosure>{/if}
-        <div class="row small">
-          {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Open the release page<Icon name="external" size={14} /></a>{/if}
-        </div>
         </div>
       </Disclosure>
     </div>

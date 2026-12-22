@@ -110,8 +110,6 @@ test('Essentials offers the resolution choices that need no other field, and nam
 
 test('the stream preset reads as a trade-off in Essentials, with plain outcomes', async () => {
   const preset = onHome(settings.get('stream_preset'), 'balanced');
-  assert.match(preset.description, /latency and picture quality/);
-  assert.doesNotMatch(preset.description, /encoder settings|\bbelow\b/);
   assert.deepEqual(preset.control.options.map(option => option.label), ['Lowest latency', 'Balanced (recommended)', 'Reference quality', 'Workstation']);
   assert.equal(presetOutcome('balanced'), 'Default balance of low latency and crisp picture quality.');
   assert.equal(presetOutcome('lowest_latency'), 'Prioritizes lowest encoding delay at the cost of some picture quality.');

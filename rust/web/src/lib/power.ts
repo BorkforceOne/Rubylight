@@ -78,7 +78,7 @@ export function readiness(power: PowerStatus): Readiness {
     case 'ready':
       return { status: 'ready', label: 'Ready', tone: 'ok', text: `Devices can wake this PC through ${name}.` };
     case 'needs_setup':
-      return { status: 'warning', label: 'Needs setup', tone: 'warn', text: `A wake setting of ${name} is off. Apply the changes below to turn it on.` };
+      return { status: 'warning', label: 'Needs setup', tone: 'warn', text: `A wake setting of ${name} is off.` };
     case 'experimental':
       return { status: 'idle', label: 'Depends on Wi-Fi', tone: 'neutral', text: `Devices wake this PC through ${name}. Waking through Wi-Fi depends on the adapter and the access point.` };
     default:

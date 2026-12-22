@@ -93,7 +93,7 @@ test('host readiness writes notes in the text face and opens them only for probl
     capture_status: { ...metadata.capture_status, virtual_display_configured: true },
   });
   assert.match(broken, /<details open[^>]*>\s*<summary[^>]*>Details<\/summary>\s*<p class="detail[^"]*">Only the Rubylight/);
-  assert.match(broken, /restart this PC in case its display driver is still being installed/);
+  assert.match(broken, /Turn on a monitor to stream it instead/);
 });
 
 test('host readiness lists the host warnings with a way to dismiss each', () => {

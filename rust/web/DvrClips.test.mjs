@@ -217,7 +217,7 @@ test('turned off: the reason, a link to the setting, and the buttons disabled', 
 test('a PyroWave stream: unsupported, with the codec to switch to', () => {
   const out = live(status({ state: 'unsupported', reason: 'pyrowave' }));
   assert.match(out, /Unavailable/);
-  assert.match(out, /Switch to H\.264, HEVC, or AV1 to use “Instant replay & clips”\./);
+  assert.match(out, /Switch to H\.264, HEVC, or AV1 to use “Instant replay &amp; clips”\./);
   assert.match(button(out, 'Save clip'), /disabled/);
   assert.match(button(out, 'Start recording'), /disabled/);
   assert.match(button(out, 'Save clip'), /title="Clips cannot be saved while streaming with PyroWave/);

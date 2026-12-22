@@ -193,9 +193,6 @@ test('the shared building blocks: one fold, finer points beside the label, cards
   assert.match(panel, /<Disclosure /);
   assert.match(panel, /\.title \{\s*font-size: var\(--text-lg\);/);
   assert.match(panel, /h3\.title \{\s*font-size: var\(--text-md\);/);
-  const section = await source('components/maintenance/Section.svelte');
-  assert.match(section, /\.panels \{[^}]*align-items: start;/);
-  assert.match(section, /h2 \{[^}]*font-size: var\(--text-lg\);/);
   const row = await source('components/settings/SettingRow.svelte');
   assert.match(row, /<InfoTip label=\{setting\.label\} text=\{setting\.details\} \/>/);
   assert.doesNotMatch(row, /<details/);

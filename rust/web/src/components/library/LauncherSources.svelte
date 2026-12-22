@@ -110,6 +110,16 @@
     rows.every((source) => source.state === 'disabled' || flag(AUTO_SYNC_KEYS[source.source], flag('library_auto_sync', true))),
   );
 
+  /** Off, only the games played last are kept in the library. */
+  const everything = $derived(flag('library_sync_all_installed', true));
+  const syncNote = $derived(
+    !automatic
+      ? 'Not every launcher here syncs by itself. After you install a game, press Sync now.'
+      : everything
+        ? 'Every installed game is added by itself and removed when you uninstall it.'
+        : 'The games you played last are added by themselves. Older ones are removed again.',
+  );
+
   async function load() {
     loading = true;
     try {
@@ -361,7 +371,7 @@
       {/if}
     </ul>
     <p class="foot muted note">
-      {automatic ? 'Every installed game is added by itself and removed when you uninstall it.' : 'Not every launcher here syncs by itself. After you install a game, press Sync now.'}
+      {syncNote}
       {#if playnite?.active}While Playnite runs, it adds the games of every launcher.{/if}
       <a href={GAMES_SETTINGS} use:link>Change this in Settings</a>
     </p>

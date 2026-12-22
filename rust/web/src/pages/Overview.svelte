@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
   import ArtStage from '../components/ArtStage.svelte';
@@ -363,7 +363,17 @@
     };
   });
   // A session in use matters more than the shelf; otherwise the games come first.
-  const workFirst = $derived(Boolean(workAgent || workOverview && ['active', 'detached', 'blocked'].includes(workOverview.phase ?? '')));
+  const workMatters = $derived(Boolean(workAgent || workOverview && ['active', 'detached', 'blocked'].includes(workOverview.phase ?? '')));
+  /** Where Workstations stands. It never moves away from under a pointer or the focus: it waits until both have left. */
+  let workFirst = $state(false);
+  let workElement = $state<HTMLElement>();
+  function placeWork() {
+    if (workFirst !== workMatters && !workElement?.matches(':hover, :focus-within')) workFirst = workMatters;
+  }
+  $effect(() => {
+    void workMatters;
+    untrack(placeWork);
+  });
   // Keep the last or running game reachable by name even outside the first six.
   const shelf = $derived.by(() => {
     if (!apps) return [];
@@ -641,7 +651,7 @@
         {:else if heroProblem?.href}
           <Button variant="primary" href={checkLink(heroProblem)}>{heroProblem.settings}</Button>
         {:else if heroProblem?.warning}
-          <Button href="/troubleshoot" variant="primary">Troubleshoot</Button>
+          <Button href="/help" variant="primary">Get help</Button>
           <Button variant="ghost" busy={fixes.running === heroProblem.id} disabled={Boolean(fixes.running)}
             onclick={() => heroProblem && dismissWarning(heroProblem, recheck)}>Dismiss</Button>
         {:else if browseGames}
@@ -702,7 +712,7 @@
 
 <!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
 {#snippet workstations()}
-  <nav class="work" aria-label="Workstations">
+  <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
     <a class="work-link" href={workCard.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
