@@ -89,6 +89,7 @@ async fn network_history_is_visible_and_only_authenticated_reset_clears_it() {
         StatusCode::OK,
     )
     .await;
+    assert_eq!(listed["clients"][0]["network_pace_links"], json!([]));
     let routes = &listed["clients"][0]["network_loss_routes"];
     assert_eq!(routes[0]["address"], "127.0.0.1");
     assert_eq!(routes[0]["sessions_until_probe"], 2);
@@ -112,17 +113,23 @@ async fn network_history_is_visible_and_only_authenticated_reset_clears_it() {
             &f,
             "POST",
             "/api/clients/update",
-            json!({"uuid":client.uuid,"network_loss_routes":[{"address":"forged"}]}),
+            json!({
+                "uuid":client.uuid,
+                "network_loss_routes":[{"address":"forged"}],
+                "network_pace_links":[{"network":"forged"}],
+            }),
         )
         .await,
         StatusCode::OK,
     )
     .await;
-    assert!(
-        !f.host.paired.read().unwrap().clients[0]
-            .extra
-            .contains_key("network_loss_routes")
-    );
+    for key in ["network_loss_routes", "network_pace_links"] {
+        assert!(
+            !f.host.paired.read().unwrap().clients[0]
+                .extra
+                .contains_key(key)
+        );
+    }
     value(
         request(
             &f,

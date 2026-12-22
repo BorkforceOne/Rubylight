@@ -22,6 +22,7 @@ mod desktop_sound;
 mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
+pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
 #[cfg(any(test, feature = "test-support"))]

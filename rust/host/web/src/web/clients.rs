@@ -29,6 +29,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
     Ok(match (method, path) {
         ("GET", "/api/clients/list") => {
             let loss_routes = h.keyframe_loss_routes();
+            let pace_links = h.wifi_pace_links();
             let connected = h
                 .sessions
                 .lock()
@@ -67,6 +68,8 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                         .get(&c.uuid)
                         .cloned()
                         .unwrap_or_else(|| json!([]));
+                    v["network_pace_links"] =
+                        json!(pace_links.get(&c.uuid).cloned().unwrap_or_default());
                     let agent = agents.get(&c.uuid).map(String::as_str);
                     v["client_agent"] = json!(agent);
                     v["client_warning"] =
@@ -184,6 +187,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                         | "enabled"
                         | "connected"
                         | "network_loss_routes"
+                        | "network_pace_links"
                         | "client_agent"
                         | "client_warning"
                 ) {
