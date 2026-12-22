@@ -1039,7 +1039,8 @@ pub fn launch_webrtc(
         Some(LaunchFailure(404, _)) => WebRtcLaunchError::InvalidApplication,
         Some(LaunchFailure(409, message)) => WebRtcLaunchError::SessionActive((*message).into()),
         Some(LaunchFailure(503, message))
-            if *message == butterpollo_session::nucleus::mode::UNAVAILABLE =>
+            if butterpollo_session::nucleus::mode::Closed::refused_with(message)
+                || *message == crate::workstation::games::MAIN_SCREEN =>
         {
             WebRtcLaunchError::Failed((*message).into())
         }

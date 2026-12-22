@@ -121,6 +121,11 @@ pub fn readiness(path: &Path) -> &'static str {
         .unwrap_or(DISABLED)
 }
 
+/// Whether the check that ends with a listener is still under way.
+pub fn checking(path: &Path) -> bool {
+    readiness(path) == CHECKING
+}
+
 #[derive(Default)]
 pub(crate) struct Setup {
     // Lives on Host even before first registration. No global peers or host ownership cycle.
@@ -128,6 +133,9 @@ pub(crate) struct Setup {
     busy: AtomicBool,
     sign_out: AtomicBool,
     revision: AtomicU64,
+    /// The PC a test stands on instead of this one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
 }
 
 impl Setup {

@@ -867,6 +867,11 @@ for every stream of that device (`background_stream`), or **Games → (app) → 
 background** for one app (`background-stream`). Either one is enough; it applies
 from the next launch.
 
+The switch can be turned on once this PC can run a game that way. Until then the
+console says what is missing, such as Workstation that isn't set up, a missing
+gamepad driver or Windows Home, and links to where you change it. A device
+that starts a game anyway is told the same. You can always turn the switch off.
+
 Choose **Settings → Games → Play together → Background game mode**
 (`background_mode`) on the PC. This host-wide choice applies at the next
 background game launch. It has no effect on regular games or the separate
@@ -1475,7 +1480,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
-| Play together: Background game mode | `background_mode` | `workstation` (Workstation) | How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them. |
+| Play together: Background game mode | `background_mode` | `workstation` (Workstation) | How a game plays for a device while someone else uses this PC. Workstation plays it in a Windows session of its own once Games in the background is on in its setup; Co-op helper plays the games it supports. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
 | Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers. |
 | Play together: When another device joins the running game | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |

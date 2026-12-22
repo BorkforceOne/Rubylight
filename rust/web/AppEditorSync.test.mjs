@@ -48,11 +48,11 @@ test('saving a synced app has no banner but explains the hand-over; a failed sav
   assert.match(source, /const startedBy = \$derived\(launcher && launcher !== 'local' && launcher !== 'rom' \? launcherName : ''\);/);
 });
 
-test('background games explain the default isolation check and link to the explicit helper setting', () => {
+test('before the host answers, background games explain both ways and link to the choice', () => {
   const page = editor({});
-  assert.match(page, /Stream in the background[\s\S]*choose Co-op helper/);
-  assert.match(page, /With Workstation, the game\s+stays closed/);
-  assert.match(page, /choose Co-op helper in (?:<!--.*?-->)*<a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a>(?:<!--.*?-->)* and save/);
+  assert.match(page, /Stream in the background[\s\S]*Workstation gives a game a Windows session of its own/);
+  assert.match(page, /Co-op helper runs the games it supports, also on Windows Home/);
+  assert.match(page, /<a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a>(?:<!--.*?-->)* decides how/);
 });
 
 test('the editor links to Settings \u203a Games for the global defaults', () => {

@@ -392,13 +392,14 @@ test('Workstations makes no availability claims or session offers while loading'
 });
 
 test('Background games explain a blocked launch and show the saved helper choice only when explicit', () => {
-  const panel = (mode, enabled = false) => {
+  const panel = (mode, enabled = false, background_start = undefined) => {
     const status = workstations.normalizeStatus({
       enabled,
       background_mode: mode,
+      background_start,
       access: { revision: 1, profile: 'balanced', devices: [] },
     });
-    return render(BackgroundGames, { props: { mode: status.background_mode } }).body;
+    return render(BackgroundGames, { props: { mode: status.background_mode, start: status.background_start } }).body;
   };
   // Turning Workstation Mode on doesn't change it: background games have a switch of their own.
   for (const blocked of [panel('workstation'), panel('workstation', true)]) {
@@ -406,6 +407,13 @@ test('Background games explain a blocked launch and show the saved helper choice
     assert.match(blocked, /choose Co-op helper and save/);
     assert.match(blocked, /href="[^"]*background_mode"/);
     assert.doesNotMatch(blocked, /You selected Co-op helper/);
+  }
+  // With the host's answer it gives the host's reason instead.
+  const offers = JSON.parse(readFileSync(new URL('../core/session/src/nucleus/offers.json', import.meta.url), 'utf8'));
+  for (const { pc, offer } of offers.filter((one) => !one.offer.open && one.mode === 'workstation')) {
+    const text = panel('workstation', true, offer);
+    assert.ok(text.includes(offer.reason), pc);
+    assert.doesNotMatch(text, /stay closed in this mode/, pc);
   }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);

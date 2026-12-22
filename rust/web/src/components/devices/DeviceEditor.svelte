@@ -3,7 +3,8 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
-  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
+  import { backgroundSwitchLocked } from '../../lib/background-start';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';

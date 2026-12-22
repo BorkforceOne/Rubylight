@@ -438,6 +438,14 @@ fn ends_background_game(body: &[u8]) -> bool {
         .is_ok_and(|value| value == json!({ "action": "stop_background_game" }))
 }
 
+/// Whether a game can start in the background on this PC, and why not. The console locks the
+/// switches for it by this answer, and a launch goes by the same one.
+pub(super) fn background_start(h: &Shared) -> Value {
+    json!(mode::Offer::from(
+        butterpollo_stream::workstation::games::closed(h)
+    ))
+}
+
 /// Which device plays what in a Windows session of its own. The PC's owner
 /// sees no window of it.
 fn attach_background_game(h: &Shared, value: &mut Value) {
@@ -767,6 +775,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                     Err(_) => "invalid",
                 });
                 drop(config);
+                value["background_start"] = background_start(&h);
                 attach_background_game(&h, &mut value);
                 attach_agent_hud(&h, &mut value);
             }
@@ -862,7 +871,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             drop(paired);
             let mut value = json!({
                 "enabled": false, "checks": checks, "access": access,
-                "background_mode": background_mode,
+                "background_mode": background_mode, "background_start": background_start(&h),
             });
             enrich(&h, &mut value, &discovery, guidance)?;
             attach_agent_hud(&h, &mut value);

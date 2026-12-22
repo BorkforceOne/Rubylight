@@ -6,7 +6,8 @@
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
   import PathPicker from '../PathPicker.svelte';
-  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
+  import { backgroundSwitchLocked } from '../../lib/background-start';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import CoverPicker from './CoverPicker.svelte';
   import GameStudioHeader from './GameStudioHeader.svelte';

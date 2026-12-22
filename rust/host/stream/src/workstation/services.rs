@@ -11,8 +11,8 @@ pub(super) use startup::for_game;
 #[cfg(test)]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub use startup::{
-    STALE_SETUP, StartupBlocker, blocker, cleanup_pending, configure, host_reserved_ports,
-    provisioning, provisioning_revision, readiness, setup_state, start,
+    STALE_SETUP, StartupBlocker, blocker, checking, cleanup_pending, configure,
+    host_reserved_ports, provisioning, provisioning_revision, readiness, setup_state, start,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at};
 

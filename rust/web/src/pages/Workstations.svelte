@@ -1142,6 +1142,7 @@
       {#if !stale}
         <BackgroundGames
           mode={status.background_mode}
+          start={status.background_start}
           isolated={status.background_isolated}
           game={status.background_game}
           busy={sessionBusyAction === 'stop_background_game'}

@@ -27,6 +27,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             v["platform"] = json!("windows");
             v["version"] = json!(env!("CARGO_PKG_VERSION"));
             v["restart_pending"] = json!(restart_pending(h, &c));
+            v["background_start"] = super::workstations::background_start(h);
             v
         }
         ("POST" | "PATCH", "/api/config") => {
@@ -34,7 +35,13 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .as_object()
                 .ok_or_else(|| anyhow::anyhow!("configuration must be an object"))?
                 .clone();
-            for key in ["status", "platform", "version", "restart_pending"] {
+            for key in [
+                "status",
+                "platform",
+                "version",
+                "restart_pending",
+                "background_start",
+            ] {
                 object.remove(key);
             }
             // The SteamGridDB key is kept in the administrators-only credentials folder, never in

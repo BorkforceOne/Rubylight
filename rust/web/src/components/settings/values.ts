@@ -19,7 +19,7 @@ import { readFolders, storedFolders } from '../../lib/shared-folders';
 import { readRomProfiles, storedRomProfiles } from '../../lib/rom-profiles';
 
 /** Keys GET /api/config adds that are not settings. They are never sent back. */
-export const NOT_SETTINGS: ReadonlySet<string> = new Set(['status', 'platform', 'version', 'restart_pending']);
+export const NOT_SETTINGS: ReadonlySet<string> = new Set(['status', 'platform', 'version', 'restart_pending', 'background_start']);
 
 /** Edited values by key. null asks for the key to be removed (back to the default). */
 export type Edits = Record<string, ConfigValue>;
