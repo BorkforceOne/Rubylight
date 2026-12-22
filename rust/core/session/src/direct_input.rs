@@ -21,6 +21,13 @@ pub use rubylight_protocol::direct_input::{
     FLAG_ADDITIVE, MAGIC, SDP_ATTRIBUTE, StreamKey, is_direct_input,
 };
 
+/// The number of a datagram whose plaintext is an `input_repeat` body
+/// ([`rubylight_protocol::direct_input::FLAG_REPEAT`]).
+pub fn repeat_seq(datagram: &[u8]) -> Option<u32> {
+    let header = DatagramRef::parse(datagram).ok()?.header;
+    header.is_repeat().then_some(header.seq)
+}
+
 /// How long a reliable ENet neutral-axis, gyro-park, or touch-release transition fences out
 /// older in-flight direct-UDP packets for that specific logical sub-stream.
 pub const RELIABLE_FENCE: Duration = Duration::from_millis(20);
@@ -396,8 +403,8 @@ impl<P: Copy + Eq> DirectInputTable<P> {
         ) {
             return None;
         }
-        let additive = parsed.header.is_additive();
-        if additive {
+        // A repeating body holds many inputs with their own order, which its receiver keeps.
+        if parsed.header.is_additive() || parsed.header.is_repeat() {
             if !replay.accept_for(seq, true, StreamKey::Other) {
                 return None;
             }
@@ -601,6 +608,42 @@ mod tests {
         )
         .unwrap();
         (wire, len)
+    }
+
+    #[test]
+    fn a_repeating_datagram_passes_once_and_leaves_order_to_its_receiver() {
+        use rubylight_protocol::direct_input::FLAG_REPEAT;
+        let keys = DirectInputKeys::derive(&RIKEY);
+        let mut table = DirectInputTable::default();
+        table.insert(1usize, &RIKEY, addr(50000));
+        let make = |seq: u32, flags: u8| {
+            let mut wire = [0u8; MAX_DATAGRAM_BYTES];
+            let header = Header {
+                flags,
+                session_tag: keys.session_tag,
+                seq,
+            };
+            let len = seal_into(&keys.key, header, &[0; 40], &mut wire).unwrap();
+            wire[..len].to_vec()
+        };
+        let mut plain = [0u8; MAX_PAYLOAD_BYTES];
+        let mut open = |wire: &[u8]| {
+            table
+                .open_into(addr(50000), wire, &mut plain)
+                .map(|(_, len)| len)
+        };
+        let (late, newer) = (make(4, FLAG_REPEAT), make(5, FLAG_REPEAT));
+        assert_eq!(repeat_seq(&newer), Some(5));
+        assert_eq!(repeat_seq(&make(6, 0)), None);
+        assert_eq!(repeat_seq(&newer[..20]), None);
+        assert_eq!(open(&newer), Some(40));
+        assert_eq!(
+            open(&late),
+            Some(40),
+            "it may hold what the newer one did not"
+        );
+        assert_eq!(open(&newer), None);
+        assert_eq!(open(&late), None);
     }
 
     #[test]

@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
-    frame_warp_v2, gamepad_override, hdr, hdr_calibration, keyboard_layout, launch_curtain,
-    motion_cover, party_audio, pen, pipeline_rates, quick_suspend, rate_change, session_cipher,
-    stream_dvr, text_input, transport_feedback, usb, video_packet, wifi_keepawake,
+    frame_warp_v2, gamepad_override, hdr, hdr_calibration, input_repeat, keyboard_layout,
+    launch_curtain, motion_cover, party_audio, pen, pipeline_rates, quick_suspend, rate_change,
+    session_cipher, stream_dvr, text_input, transport_feedback, usb, video_packet, wifi_keepawake,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -164,6 +164,11 @@ pub struct Offered {
     pub session_ciphers: u8,
     /// `LtrAckVersion`: host honours `rlLtrAck=1` to mark LTR frames for `0x0350` acks.
     pub ltr_ack: bool,
+    /// `InputRepeatVersion`: a launch may ask for numbered input with `rlInputRepeat=1`.
+    pub input_repeat: bool,
+    /// Numbered input and its confirmations (`0x5554`), in the DESCRIBE of a stream whose launch
+    /// asked.
+    pub input_repeat_stream: bool,
     /// `HdrCalibrationVersion`: host honours `rlHdrMinMillinits`, `rlHdrPeakNits`, and
     /// `rlHdrMaxFallNits` launch options for virtual display HDR EDID volume and tone mapping.
     pub hdr_calibration: bool,
@@ -213,6 +218,8 @@ impl Offered {
         pake_pairing: false,
         session_ciphers: 0,
         ltr_ack: false,
+        input_repeat: false,
+        input_repeat_stream: false,
         hdr_calibration: false,
         gamepad_override: false,
         wifi_keepawake: false,
@@ -361,6 +368,12 @@ impl Offered {
                 session_cipher::LTR_ACK_SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.input_repeat {
+            fields.push((
+                input_repeat::SERVERINFO_FIELD,
+                input_repeat::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         if self.hdr_calibration {
             fields.push((
                 hdr_calibration::SERVERINFO_FIELD,
@@ -502,6 +515,10 @@ impl Offered {
             (
                 self.party_audio_stream,
                 party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE,
+            ),
+            (
+                self.input_repeat_stream,
+                input_repeat::INPUT_REPEAT_MESSAGE_TYPE,
             ),
         ]
         .into_iter()

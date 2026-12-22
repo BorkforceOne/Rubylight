@@ -39,6 +39,8 @@ const ALL_ON: Offered = Offered {
     pake_pairing: true,
     session_ciphers: session_cipher::MASK_ALL,
     ltr_ack: true,
+    input_repeat: true,
+    input_repeat_stream: true,
     hdr_calibration: true,
     gamepad_override: true,
     wifi_keepawake: true,
@@ -94,6 +96,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("PairingPakeVersion", "1"),
             ("SessionCiphers", "7"),
             ("LtrAckVersion", "1"),
+            ("InputRepeatVersion", "1"),
             ("HdrCalibrationVersion", "1"),
             ("GamepadOverrideVersion", "1"),
             ("WifiKeepAwakeVersion", "1"),
@@ -114,13 +117,13 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
              a=x-rl-audio.pcmFormats:176400,24\r\n\
              a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5508,0x5539,0x553a,0x553b,0x553c,0x553d,0x553e,0x5540,0x5542,0x5543,\
-             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5559\r\n"
+             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5559\r\n"
     );
     assert_eq!(
         ALL_ON.control_ids(),
         [
             0x5508, 0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5542, 0x5543, 0x5544,
-            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5559
+            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5559
         ]
     );
 }
@@ -208,6 +211,24 @@ fn party_audio_is_a_serverinfo_element_and_a_describe_id_only_on_opt_in() {
         ..host
     };
     assert_eq!(opted_in.describe_lines(), "a=x-rl-control:0x554c\r\n");
+}
+
+#[test]
+fn numbered_input_is_a_serverinfo_element_and_a_describe_id_per_launch() {
+    let host = Offered {
+        input_repeat: true,
+        ..Offered::NONE
+    };
+    assert_eq!(
+        host.serverinfo_fields(),
+        [("InputRepeatVersion", "1".to_string())]
+    );
+    assert_eq!(host.describe_lines(), "");
+    let stream = Offered {
+        input_repeat_stream: true,
+        ..host
+    };
+    assert_eq!(stream.describe_lines(), "a=x-rl-control:0x5554\r\n");
 }
 
 #[test]

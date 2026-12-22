@@ -46,6 +46,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         launch_curtain_stream: launch_curtain_stream(config, launch),
         party_audio_stream: party_audio_stream(launch),
         motion_cover_stream: motion_cover_stream(launch),
+        input_repeat_stream: input_repeat_stream(launch),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
         hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::max_for_channels(
             channels,
@@ -68,6 +69,12 @@ pub fn motion_cover_stream(launch: &Launch) -> bool {
     use rubylight_protocol::motion_cover::{LAUNCH_PARAMETER, requested};
     requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
         && launch.role == butterpollo_session::session::Role::Stream
+}
+
+/// Numbered input (`0x5554`): for a launch that asked with `rlInputRepeat=1`.
+pub fn input_repeat_stream(launch: &Launch) -> bool {
+    use rubylight_protocol::input_repeat::{LAUNCH_PARAMETER, requested};
+    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
 }
 
 /// Video: the largest video packet this stream's path carries (`MaxVideoPacket`'s
@@ -182,6 +189,8 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         pake_pairing: config.boolean("enable_pairing", true),
         session_ciphers: session_ciphers(config),
         ltr_ack: true,
+        input_repeat: true,
+        input_repeat_stream: false,
         hdr_calibration: true,
         gamepad_override: true,
         wifi_keepawake: true,

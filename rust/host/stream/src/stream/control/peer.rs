@@ -3,7 +3,7 @@
 
 use super::super::*;
 use super::haptics::RumbleForwarded;
-use super::input::PadsWait;
+use super::input::{PadsWait, queue_input};
 use super::socket::ControlSocket;
 
 /// Reusable per-loop buffers: clock syncs, control packet, legacy input.
@@ -55,6 +55,10 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) roaming: bool,
     /// Whether the session is in the control socket's direct-UDP input table.
     pub(super) direct_input: bool,
+    /// Numbered input, for a stream whose launch asked, and what keeps a press that came
+    /// together with its release long enough for a game to see.
+    pub(super) repeat: Option<Box<super::input_repeat::PeerRepeat>>,
+    pub(super) pad_taps: Option<butterpollo_input_policy::pad_taps::PadTaps>,
     /// The couch menu's filter for this peer's session.
     pub(super) couch: crate::couch_menu::PeerMenu,
     /// Haptics from game audio for this peer's controllers.
@@ -142,6 +146,8 @@ impl ControlPeer {
             command_at: None,
             roaming: false,
             direct_input: false,
+            repeat: None,
+            pad_taps: None,
             couch: Default::default(),
             audio_haptics: Default::default(),
             keyboard_layout: Default::default(),
@@ -156,6 +162,28 @@ impl ControlPeer {
             monitor_switch: Default::default(),
             party_audio: super::super::party_audio::PeerPartyAudio::from_launch(launch),
             qos: Default::default(),
+        }
+    }
+
+    /// Queues `event` for injection. False when the queue is full.
+    pub(super) fn queue(&mut self, event: input::Input) -> bool {
+        let Some(taps) = &mut self.pad_taps else {
+            return queue_input(&mut self.inputs, event);
+        };
+        let mut queued = true;
+        taps.push(event, Instant::now(), |event| {
+            queued &= queue_input(&mut self.inputs, event);
+        });
+        queued
+    }
+
+    /// Queues the controller releases that waited for their press to last.
+    pub(super) fn pass_due_taps(&mut self, now: Instant) {
+        if let Some(taps) = &mut self.pad_taps {
+            // Only presses let through earlier have releases here: the queue has room for them.
+            taps.due(now, |event| {
+                queue_input(&mut self.inputs, event);
+            });
         }
     }
 

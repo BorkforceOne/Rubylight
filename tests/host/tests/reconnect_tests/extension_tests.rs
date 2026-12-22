@@ -58,6 +58,44 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
     h.finish().await
 }
 
+/// Numbered input: serverinfo names it, and only the DESCRIBE of a launch that asked lists its
+/// message, last on the second line. Nothing else changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn numbered_input_is_offered_only_to_a_launch_that_asks() -> Result<()> {
+    use rubylight_protocol::input_repeat::{LAUNCH_PARAMETER, SERVERINFO_FIELD};
+    let mut control_lines = Vec::new();
+    for (asks, offered) in [(None, false), (Some("2"), false), (Some("1"), true)] {
+        let h = Harness::new(10_000, 1).await?;
+        let config = h.h.config.read().unwrap().clone();
+        let fields = butterpollo_stream::extensions::offered(&h.h, &config).serverinfo_fields();
+        assert!(
+            fields
+                .iter()
+                .any(|(field, value)| *field == SERVERINFO_FIELD && value == "1")
+        );
+        let extra: Vec<_> = asks
+            .map(|value| (LAUNCH_PARAMETER, value))
+            .into_iter()
+            .collect();
+        let launch = h.launch_with(0, false, None, &extra).await?;
+        let describe = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+        assert_eq!(describe.contains("0x5554"), offered, "{asks:?}: {describe}");
+        control_lines.push(
+            describe
+                .lines()
+                .filter(|line| line.starts_with("a=x-rl-control:"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let (session, client) = h.play(&launch).await?;
+        h.end(&session, client).await?;
+        h.finish().await?;
+    }
+    assert_eq!(control_lines[0], control_lines[1]);
+    assert_eq!(control_lines[2], format!("{},0x5554", control_lines[0]));
+    Ok(())
+}
+
 /// Frame Warp is always offered: DESCRIBE lists its control messages and serverinfo has
 /// `FrameWarpProtocol` 2 and never Frame Warp 1's `FrameWarpVersion`, so an older Nightjar
 /// streams without Frame Warp. Legacy `frame_warp=false` in a saved config is ignored.
