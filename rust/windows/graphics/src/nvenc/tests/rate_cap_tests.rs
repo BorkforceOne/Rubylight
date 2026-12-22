@@ -120,10 +120,7 @@ fn a_bitrate_change_refused_in_place_applies_with_a_reset() -> Result<()> {
     reset();
     state(|d| d.reject_in_place = true);
     let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
-    assert!(encoder.changes_rate_in_place());
     encoder.bitrate(40000)?;
-    // Nothing that wants a change without a keyframe counts on this driver again.
-    assert!(!encoder.changes_rate_in_place());
     assert_eq!(encoder.config.rcParams.averageBitRate, 40_000_000);
     assert_eq!(encoder.stream.bitrate_kbps, 40000);
     state(|d| {

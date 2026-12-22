@@ -802,8 +802,11 @@ impl Media {
                     let Some(config) = session.configure(&mut workers)? else {
                         return Ok(());
                     };
-                    let display =
-                        session.prepare_display(&config.c, &mut leases.stream_preparation)?;
+                    let Some(display) =
+                        session.prepare_display(&config.c, &mut leases.stream_preparation)?
+                    else {
+                        return Ok(());
+                    };
                     leases.privacy_curtain = Some(h.privacy_curtain.begin_stream(
                         s.launch.id.clone(),
                         &config.c,

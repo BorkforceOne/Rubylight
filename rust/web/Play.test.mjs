@@ -527,7 +527,7 @@ test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepa
 
   // Active poll followed by idle poll (menu open / tab hidden / blur) keeps controller identity and neutralizes state.
   const makeChannel = () => ({ readyState: 'open', sent: [], send(data) { this.sent.push(JSON.parse(data)); } });
-  const stream = new play.PlayStream({ onclose: null, closeReason: '' });
+  const stream = new play.PlayStream({ on: () => () => {}, onclose: null, closeReason: '' });
   const [control, gamepads] = [makeChannel(), makeChannel()];
   Object.assign(stream, { control, pad: gamepads });
 
@@ -551,7 +551,7 @@ test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepa
   assert.equal(gamepads.sent[1].rightStickY, 0);
 
   // First-ever poll being idle (e.g., blurred/menu before any active poll) must also announce cleanly without throwing.
-  const cold = new play.PlayStream({ onclose: null, closeReason: '' });
+  const cold = new play.PlayStream({ on: () => () => {}, onclose: null, closeReason: '' });
   const [coldControl, coldPads] = [makeChannel(), makeChannel()];
   Object.assign(cold, { control: coldControl, pad: coldPads });
   cold.pollPads([new WebIdlGamepad({ index: 1, pressed: [0], vibrationActuator: null })], 0, true);
@@ -607,7 +607,7 @@ test('Play.svelte keeps gamepad input neutral while window is unfocused-but-visi
     vibrationActuator: null,
   });
   const [control, gamepads] = [makeChannel(), makeChannel()];
-  const stream = new play.PlayStream({ onclose: null, closeReason: '' });
+  const stream = new play.PlayStream({ on: () => () => {}, onclose: null, closeReason: '' });
   Object.assign(stream, { control, pad: gamepads });
   const pad0 = makePad(0, [0]);
   const pad1 = makePad(1, [1]);

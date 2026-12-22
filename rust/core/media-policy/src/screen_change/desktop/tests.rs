@@ -169,7 +169,8 @@ fn a_display_at_that_size_is_left_alone() {
 
 #[test]
 fn windows_doing_something_else_is_noticed_and_put_back() {
-    let acts: [(&str, fn(&mut Shown, Size), Reason); 7] = [
+    type Act = fn(&mut Shown, Size);
+    let acts: [(&str, Act, Reason); 7] = [
         ("nothing", |_, _| {}, Reason::WindowsRefused),
         (
             "another size",

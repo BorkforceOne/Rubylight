@@ -90,10 +90,23 @@ pub struct Look {
     pub game_in_front: bool,
     /// The stream can carry the result: it is HDR, or tone-maps HDR to SDR.
     pub carries_hdr: bool,
+    /// The streamed display is a real one; `None` while Windows does not say. On a virtual one
+    /// the game cannot turn HDR on, so its picture is ordinary.
+    pub real_display: Option<bool>,
+    /// Windows composes that display in HDR. Without it, as on another monitor after the HDR one
+    /// was unplugged, the game's picture is ordinary too.
+    pub windows_hdr: Option<bool>,
 }
 
+/// The choice is saved for the game, so it meets every display the game is streamed from. What
+/// Windows does not say counts as no: colors stay washed out instead of blinding.
 pub fn reads_as_hdr10(look: Look) -> bool {
-    look.chosen && look.fp16 && look.game_in_front && look.carries_hdr
+    look.chosen
+        && look.fp16
+        && look.game_in_front
+        && look.carries_hdr
+        && look.real_display == Some(true)
+        && look.windows_hdr == Some(true)
 }
 
 /// Whether the check runs: for a game of [`GAMES`] (`known`) only. Told apart by its picture alone,

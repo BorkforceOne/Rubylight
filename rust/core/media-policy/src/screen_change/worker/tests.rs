@@ -563,3 +563,18 @@ fn there_and_back_many_times() {
     }
     assert_eq!((display.count("apply"), display.count("restore")), (3, 0));
 }
+
+/// The client waits [`rubylight_protocol::screen_change::ANSWER_WITHIN_MS`] and then stops
+/// following for the rest of the connection. The longest way to an answer has to fit.
+#[test]
+fn the_longest_way_to_an_answer_fits_the_clients_wait() {
+    /// What Windows may take for one change of the mode.
+    const WINDOWS: Duration = Duration::from_secs(2);
+    let there = PARK + WINDOWS + PICTURE;
+    let back = PARK + WINDOWS + PICTURE;
+    // A newer request drops the running change at once. At worst Windows is just at it.
+    let earlier = WINDOWS + back;
+    let longest = earlier + PICTURE_WAIT.max(MIN_INTERVAL) + there + back;
+    let wait = Duration::from_millis(rubylight_protocol::screen_change::ANSWER_WITHIN_MS.into());
+    assert!(longest <= wait, "{longest:?}");
+}

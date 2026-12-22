@@ -76,10 +76,11 @@ pub(crate) fn console(h: &Shared, data: &Value) -> Result<Value> {
     let view = change_app(h, uuid, |app| {
         let plan = card_hdr::plan(app, &screens).context("this game asks Windows for HDR")?;
         match (action, plan) {
-            ("undo", _) => card_hdr::forget(app),
-            ("play", Plan::PlayOn(screen)) => {
-                card_hdr::play_on(app, &screen);
-            }
+            ("undo", _) => anyhow::ensure!(
+                card_hdr::undo(app),
+                "There is nothing to undo: this game's display settings were chosen in its own settings. Change them there."
+            ),
+            ("play", Plan::PlayOn(screen)) => card_hdr::play_on(app, &screen),
             ("play", Plan::Connect) => anyhow::bail!(
                 "No HDR display is connected to this PC's graphics card. Connect an HDR monitor or TV, or a dummy plug that reports HDR, then try again."
             ),

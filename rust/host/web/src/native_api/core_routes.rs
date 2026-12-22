@@ -314,7 +314,7 @@ mod library_tests {
         let mut other = App::desktop();
         other.name = "Another game".into();
         *f.host.apps.write().unwrap() = vec![other, app];
-        let marked: Vec<u32> = library_of(&f.host)
+        let marked: Vec<u32> = library_of(&f.host, &f.client(u32::MAX))
             .games
             .iter()
             .filter(|game| game.running)

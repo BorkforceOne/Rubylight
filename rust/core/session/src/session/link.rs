@@ -142,8 +142,7 @@ impl<P, A> Session<P, A> {
             .note_full(self.bitrate.load(Ordering::Acquire));
     }
     /// A frame the video sender sent: its wire frame number, packets (data and
-    /// parity) and wire bytes. Any sender path may call it: it takes no lock but the short
-    /// one over the average picture size.
+    /// parity) and wire bytes. Lock-free, so any sender path may call it.
     pub fn record_link_sent(&self, wire_frame: u32, packets: usize, wire_bytes: u64) {
         self.record_link_sent_at(wire_frame, packets, wire_bytes, Instant::now());
     }
@@ -154,7 +153,6 @@ impl<P, A> Session<P, A> {
         wire_bytes: u64,
         at: Instant,
     ) {
-        self.note_picture_packets(wire_frame, packets);
         self.link_sent.record(
             wire_frame,
             packets.min(u32::MAX as usize) as u32,
@@ -208,30 +206,6 @@ impl<P, A> Session<P, A> {
         link.rate.on_status(status, now);
         if network_loss && (self.config.fec_gf16 || link.rate.frame_lost(status)) {
             link.rate.on_unrecoverable(status.frame, keyframe, now);
-        }
-    }
-    /// A block only the raised parity of a burst saved ([`Self::burst_saved`]), for the
-    /// controller a lost one.
-    pub(super) fn link_saved(
-        &self,
-        status: &rubylight_wire::fec_status::Status,
-        keyframe: bool,
-        now: Instant,
-    ) {
-        if !self.link_sent.live() {
-            return;
-        }
-        let mut link = self.link_rate.lock().unwrap();
-        link.drain(&self.link_sent);
-        link.rate.on_saved(status, keyframe, now);
-    }
-    /// The share of packets the path delivers late, as the controller learned it; 0 while it
-    /// is off.
-    pub(super) fn link_reordered(&self) -> f32 {
-        if self.link_sent.live() {
-            self.link_rate.lock().unwrap().rate.reordered()
-        } else {
-            0.0
         }
     }
     /// The link-rate state for the session API and the `stream timings` line.

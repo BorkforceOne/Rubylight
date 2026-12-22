@@ -199,7 +199,8 @@ fn hook_thread(ready: mpsc::Sender<Result<u32>>) {
     }
 }
 
-/// One key release and one move by nothing, for the hooks to catch.
+/// One key release, and one move by a pixel and back, for the hooks to catch. Windows need not show a
+/// hook a move by nothing. Were the hooks gone, the pointer would still end where it was.
 fn beat() {
     let key = INPUT {
         r#type: INPUT_KEYBOARD,
@@ -212,18 +213,19 @@ fn beat() {
             },
         },
     };
-    let mouse = INPUT {
+    let mouse = |dx| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
+                dx,
                 dwFlags: MOUSEEVENTF_MOVE,
                 dwExtraInfo: BEAT,
                 ..Default::default()
             },
         },
     };
-    // SAFETY: two complete INPUTs of the size given.
-    unsafe { SendInput(&[key, mouse], size_of::<INPUT>() as i32) };
+    // SAFETY: three complete INPUTs of the size given.
+    unsafe { SendInput(&[key, mouse(1), mouse(-1)], size_of::<INPUT>() as i32) };
 }
 
 const TEXT: PCWSTR = w!("Rubylight test is running. Hold Esc for 2 seconds to stop.");
@@ -270,7 +272,13 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-/// The 1080p monitor: the only one tests may use on the PC that has more than one.
+/// The 1080p monitor, the only one tests may use on a PC that has more than one; on a PC with a single monitor, that one.
+fn pick(found: &[RECT]) -> Option<RECT> {
+    let full_hd = |r: &&RECT| (r.right - r.left, r.bottom - r.top) == (1920, 1080);
+    let single = (found.len() == 1).then(|| found.first()).flatten();
+    found.iter().find(full_hd).or(single).copied()
+}
+
 fn monitor() -> Result<RECT> {
     unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {
         let mut info = MONITORINFO {
@@ -290,10 +298,7 @@ fn monitor() -> Result<RECT> {
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut found as isize));
     }
-    found
-        .into_iter()
-        .find(|r| (r.right - r.left, r.bottom - r.top) == (1920, 1080))
-        .context("no 1080p monitor")
+    pick(&found).context("no 1080p monitor")
 }
 
 fn open_window() -> Result<HWND> {
@@ -318,7 +323,7 @@ fn open_window() -> Result<HWND> {
             class,
             TEXT,
             WS_POPUP | WS_BORDER | WS_VISIBLE,
-            area.left + (1920 - width) / 2,
+            area.left + (area.right - area.left - width) / 2,
             area.top + 40,
             width,
             height,
@@ -613,6 +618,22 @@ mod tests {
             mouse_beat: 9_800,
             behind_since: 0,
         }
+    }
+
+    #[test]
+    fn beside_a_second_monitor_only_the_1080p_one_is_taken() {
+        let screen = |left, width, height| RECT {
+            left,
+            top: 0,
+            right: left + width,
+            bottom: height,
+        };
+        let (wide, full_hd) = (screen(0, 5120, 1440), screen(5120, 1920, 1080));
+        let (laptop, other) = (screen(0, 1600, 900), screen(1600, 2560, 1440));
+        assert_eq!(pick(&[wide, full_hd]), Some(full_hd));
+        assert_eq!(pick(&[laptop]), Some(laptop));
+        assert_eq!(pick(&[laptop, other]), None);
+        assert_eq!(pick(&[]), None);
     }
 
     #[test]

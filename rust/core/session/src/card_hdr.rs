@@ -13,23 +13,29 @@ const MONITOR_ACTION: &str = "dd-configuration-option";
 /// The read-time app field with the console's [`view`]. Never stored.
 pub const VIEW: &str = "hdr-display";
 
-/// A game's settings from before the click.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Before {
-    fields: Vec<(&'static str, Option<Value>)>,
-    picture: Option<Value>,
+/// The app field with the game's settings from before the click, for the undo. Only the host
+/// writes it ([`keep`]).
+pub const BEFORE: &str = "hdr-display-before";
+
+/// The settings the click writes for a display.
+fn written(display: &str) -> [(&'static str, &str); 3] {
+    [
+        (hdr_picture::DISPLAY_OUTPUT, display),
+        (hdr_picture::DISPLAY_MODE, "disabled"),
+        (MONITOR_ACTION, "ensure_active"),
+    ]
 }
 
 fn text<'a>(app: &'a App, key: &str) -> Option<&'a str> {
     app.extra.get(key).and_then(Value::as_str)
 }
 
+fn picture(app: &App) -> Option<&Value> {
+    app.extra.get(OVERRIDES)?.get(hdr_picture::SETTING)
+}
+
 fn reads_hdr10(app: &App) -> bool {
-    app.extra
-        .get(OVERRIDES)
-        .and_then(|overrides| overrides.get(hdr_picture::SETTING))
-        .and_then(Value::as_str)
-        == Some(hdr_picture::HDR10)
+    picture(app).and_then(Value::as_str) == Some(hdr_picture::HDR10)
 }
 
 /// What to do for `app`, `None` when it is not one of these games.
@@ -43,11 +49,13 @@ pub fn plan(app: &App, screens: &[Screen]) -> Option<Plan> {
 }
 
 /// The plan for `app` as the console reads it: `state` is `ready`, `play` or `connect`, with the
-/// display's name for the first two, and with `ready` whether the game is read as HDR10.
+/// display's name for the first two, and with `ready` whether the game is read as HDR10 and whether
+/// there is a click to undo.
 pub fn view(app: &App, plan: &Plan) -> Value {
     match plan {
         Plan::Ready(screen) => {
-            json!({"state": "ready", "display": screen.name, "hdr10": reads_hdr10(app)})
+            json!({"state": "ready", "display": screen.name, "hdr10": reads_hdr10(app),
+                "undo": remembers(app)})
         }
         Plan::PlayOn(screen) => json!({"state": "play", "display": screen.name}),
         Plan::Connect => json!({"state": "connect"}),
@@ -55,23 +63,26 @@ pub fn view(app: &App, plan: &Plan) -> Value {
 }
 
 /// Has `app` streamed from `screen` from its next start. The monitor is switched on when it is
-/// off, as it is after a stream that turned the PC's monitors off.
-pub fn play_on(app: &mut App, screen: &Screen) -> Before {
-    let wanted = [
-        (hdr_picture::DISPLAY_OUTPUT, json!(screen.id)),
-        (hdr_picture::DISPLAY_MODE, json!("disabled")),
-        (MONITOR_ACTION, json!("ensure_active")),
-    ];
-    let fields = wanted
-        .into_iter()
-        .map(|(key, value)| (key, app.extra.insert(key.into(), value)))
-        .collect();
-    let picture = app
-        .extra
-        .get(OVERRIDES)
-        .and_then(|overrides| overrides.get(hdr_picture::SETTING))
-        .cloned();
-    Before { fields, picture }
+/// off, as it is after a stream that turned the PC's monitors off. What was set before is saved
+/// with the game for [`undo`]; a second click, for another display, keeps the first one's.
+pub fn play_on(app: &mut App, screen: &Screen) {
+    if stands(app, screen) {
+        return;
+    }
+    let mut before = if remembers(app) {
+        app.extra[BEFORE].clone()
+    } else {
+        let fields: serde_json::Map<String, Value> = written(&screen.id)
+            .iter()
+            .filter_map(|(key, _)| Some(((*key).into(), app.extra.get(*key)?.clone())))
+            .collect();
+        json!({"fields": fields, "picture": picture(app)})
+    };
+    before["display"] = json!(screen.id);
+    app.extra.insert(BEFORE.into(), before);
+    for (key, value) in written(&screen.id) {
+        app.extra.insert(key.into(), json!(value));
+    }
 }
 
 /// Has the picture of `app` read as HDR10, or again as the host's own setting says.
@@ -101,42 +112,61 @@ fn set_picture(app: &mut App, value: Option<Value>) {
 
 /// Whether the settings [`play_on`] wrote still stand: an undo must not overwrite a later change.
 pub fn stands(app: &App, screen: &Screen) -> bool {
-    text(app, hdr_picture::DISPLAY_OUTPUT) == Some(&screen.id)
-        && text(app, hdr_picture::DISPLAY_MODE) == Some("disabled")
-        && text(app, MONITOR_ACTION) == Some("ensure_active")
+    stands_on(app, &screen.id)
 }
 
-/// Puts the settings from before [`play_on`] back, the reading as HDR10 too: a virtual display
-/// shows an ordinary picture of these games.
-pub fn restore(app: &mut App, before: &Before) {
-    for (key, value) in &before.fields {
-        put(&mut app.extra, key, value.clone());
+fn stands_on(app: &App, display: &str) -> bool {
+    written(display)
+        .into_iter()
+        .all(|(key, value)| text(app, key) == Some(value))
+}
+
+/// Whether `before`, a [`BEFORE`], belongs to the settings `app` has now.
+fn belongs(app: &App, before: &Value) -> bool {
+    before["fields"].is_object()
+        && before["display"]
+            .as_str()
+            .is_some_and(|display| stands_on(app, display))
+}
+
+/// Whether [`undo`] has something to put back: a click whose settings still stand.
+pub fn remembers(app: &App) -> bool {
+    app.extra
+        .get(BEFORE)
+        .is_some_and(|before| belongs(app, before))
+}
+
+/// Puts back exactly what was set before [`play_on`], the reading of the picture too. Changes
+/// nothing and says `false` without a click to undo: the settings are then the player's own.
+pub fn undo(app: &mut App) -> bool {
+    if !remembers(app) {
+        return false;
     }
-    set_picture(app, before.picture.clone());
-}
-
-/// The host's own settings again, for the console's Undo of a click it no longer remembers.
-pub fn forget(app: &mut App) {
-    restore(
-        app,
-        &Before {
-            fields: [
-                hdr_picture::DISPLAY_OUTPUT,
-                hdr_picture::DISPLAY_MODE,
-                MONITOR_ACTION,
-            ]
-            .map(|key| (key, None))
-            .to_vec(),
-            picture: None,
-        },
-    );
-}
-
-fn put(extra: &mut std::collections::BTreeMap<String, Value>, key: &str, value: Option<Value>) {
-    match value {
-        Some(value) => extra.insert(key.into(), value),
-        None => extra.remove(key),
+    let Some(before) = app.extra.remove(BEFORE) else {
+        return false;
     };
+    for (key, _) in written("") {
+        match before["fields"].get(key) {
+            Some(value) => app.extra.insert(key.into(), value.clone()),
+            None => app.extra.remove(key),
+        };
+    }
+    let earlier = Some(&before["picture"]).filter(|value| !value.is_null());
+    if picture(app) != earlier {
+        set_picture(app, earlier.cloned());
+    }
+    true
+}
+
+/// Carries the undo over when an editor or a script saves the game: `saved` is the library's.
+/// What `app` says of it is dropped, and so is an undo whose settings the save changed.
+pub fn keep(saved: Option<&App>, app: &mut App) {
+    app.extra.remove(BEFORE);
+    if let Some(before) = saved.and_then(|saved| saved.extra.get(BEFORE))
+        && belongs(app, before)
+    {
+        app.extra.insert(BEFORE.into(), before.clone());
+    }
 }
 
 #[cfg(test)]
@@ -189,44 +219,95 @@ mod tests {
             let screens = [tv()];
             assert_eq!(plan(&game, &screens), Some(Plan::PlayOn(tv())));
             assert!(!stands(&game, &tv()));
-            let undo = play_on(&mut game, &tv());
+            play_on(&mut game, &tv());
             assert!(stands(&game, &tv()));
             let ready = Plan::Ready(tv());
             assert_eq!(plan(&game, &screens), Some(ready.clone()));
             // HDR is still off in the game: its ordinary picture is not read as HDR10 yet.
             assert_eq!(
                 view(&game, &ready),
-                json!({"state": "ready", "display": "Living room TV", "hdr10": false})
+                json!({"state": "ready", "display": "Living room TV", "hdr10": false, "undo": true})
             );
             read_as_hdr10(&mut game, true);
             assert_eq!(plan(&game, &screens), Some(ready.clone()));
             assert_eq!(view(&game, &ready)["hdr10"], true);
             assert!(stands(&game, &tv()), "the second click is no other change");
             crate::device_overrides::check_config_overrides(&game.extra[OVERRIDES], false).unwrap();
-            restore(&mut game, &undo);
+            assert!(undo(&mut game));
             assert_eq!(game.extra, original.extra);
+            assert!(!undo(&mut game), "once");
         }
     }
 
     #[test]
-    fn a_later_change_is_seen_and_forgetting_keeps_other_settings() {
-        let mut game = app(json!({"name": "Atomfall", "config-overrides": {"max_bitrate": 1}}));
+    fn undo_leaves_the_players_own_settings_alone() {
+        // Set up by hand, never clicked: there is nothing to undo.
+        let own = app(json!({"name": "Atomfall", "display-output": "{tv}",
+            "virtual-display-mode": "disabled", "config-overrides": {"hdr_picture": "hdr10"}}));
+        let mut game = own.clone();
+        assert_eq!(view(&game, &Plan::Ready(tv()))["undo"], false);
+        assert!(!undo(&mut game));
+        assert_eq!(game.extra, own.extra);
+        // Changed since the click: the later choice stays.
         play_on(&mut game, &tv());
-        read_as_hdr10(&mut game, true);
         game.extra
             .insert(hdr_picture::DISPLAY_OUTPUT.into(), json!("{desk}"));
         assert!(!stands(&game, &tv()));
-        forget(&mut game);
-        assert_eq!(game.extra.len(), 1);
-        assert_eq!(game.extra[OVERRIDES], json!({"max_bitrate": 1}));
-        // Settings in an unexpected shape are replaced, not a panic.
-        let mut odd = app(json!({"name": "Atomfall", "config-overrides": 5}));
+        let changed = game.clone();
+        assert!(!undo(&mut game));
+        assert_eq!(game.extra, changed.extra);
+        // The next click remembers that choice, not the one before it.
+        play_on(&mut game, &tv());
+        assert!(undo(&mut game));
+        assert_eq!(game.extra[hdr_picture::DISPLAY_OUTPUT], "{desk}");
+    }
+
+    #[test]
+    fn a_second_click_and_a_save_keep_the_first_memory() {
+        let original = app(json!({"name": "Atomfall", "display-output": "{desk}"}));
+        let mut game = original.clone();
+        play_on(&mut game, &tv());
+        play_on(&mut game, &tv());
+        let mut other = tv();
+        other.id = "{projector}".into();
+        play_on(&mut game, &other);
+        // An editor posts the game back without the memory, or with one of its own.
+        for posted in [None, Some(json!({"display": "{projector}", "fields": {}}))] {
+            let mut save = game.clone();
+            save.extra.remove(BEFORE);
+            if let Some(posted) = posted {
+                save.extra.insert(BEFORE.into(), posted);
+            }
+            let mut copy = save.clone();
+            keep(None, &mut copy);
+            assert!(!remembers(&copy), "a new game has nothing to undo");
+            keep(Some(&game), &mut save);
+            assert!(undo(&mut save));
+            assert_eq!(save.extra, original.extra);
+        }
+        // The save chose another display: the undo ends with it.
+        let mut save = game.clone();
+        save.extra
+            .insert(hdr_picture::DISPLAY_OUTPUT.into(), json!("{desk}"));
+        keep(Some(&game), &mut save);
+        assert!(!save.extra.contains_key(BEFORE));
+    }
+
+    #[test]
+    fn settings_in_an_unexpected_shape_are_no_panic() {
+        let original = app(json!({"name": "Atomfall", "config-overrides": 5}));
+        let mut odd = original.clone();
         play_on(&mut odd, &tv());
-        assert!(stands(&odd, &tv()));
+        assert!(undo(&mut odd));
+        assert_eq!(odd.extra, original.extra);
         read_as_hdr10(&mut odd, true);
         assert!(reads_hdr10(&odd));
         read_as_hdr10(&mut odd, false);
         assert!(!reads_hdr10(&odd) && !odd.extra.contains_key(OVERRIDES));
+        for before in [json!(5), json!({}), json!({"display": 1, "fields": {}})] {
+            odd.extra.insert(BEFORE.into(), before);
+            assert!(!undo(&mut odd));
+        }
     }
 
     #[test]

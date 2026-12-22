@@ -208,6 +208,7 @@ class GeneratedDocs(unittest.TestCase):
                 'client/protocol/policy/src/settings_catalog_gen.rs',
                 'client/protocol/desktop-config/src/config/defaults_gen.rs',
                 'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
+                'rust/web/src/lib/schema/search.gen.ts',
             },
         )
 
