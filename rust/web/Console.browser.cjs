@@ -1671,6 +1671,25 @@ test('unpairing every device while a code shows replaces it with one for the fir
   }, before);
 });
 
+test('the access choice goes with the last device, although the console’s own stays listed', async t => {
+  const clients = [{ uuid: 'tv', name: 'Den TV', enabled: true, connected: false, perm: 0x071f1f00 },
+    { uuid: 'console', name: 'Console (fixture)', enabled: true, connected: false, perm: 0x071f1f00 }], asked = [];
+  const { page, metadata } = await fixture(t, { clients, api: pairingCodes(asked) });
+  await page.clock.install();
+  await page.goto(base + '/devices?pair=qr');
+  await page.locator('a[href="rubylight://pair?fixture=1"]').waitFor();
+  const choice = page.locator('summary', { hasText: 'Pairing access' });
+  await choice.click();
+  await page.getByRole('radio', { name: /^Watch only/ }).check();
+  await page.locator('a[href="rubylight://pair?fixture=2"]').waitFor();
+  clients.shift();
+  metadata.paired_devices = 0;
+  await page.clock.runFor(5_100);
+  await page.locator('a[href="rubylight://pair?fixture=3"]').waitFor();
+  assert.equal(await choice.count(), 0);
+  assert.deepEqual(asked, ['play', 'view', 'play']);
+});
+
 test('a Watch only link sent to someone does not choose for the next device', async t => {
   const asked = [];
   const { page } = await fixture(t, { api: pairingCodes(asked) });
