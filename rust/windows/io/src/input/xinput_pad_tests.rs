@@ -64,6 +64,16 @@ fn only_a_controller_on_its_battery_shows_a_level() {
 }
 
 #[test]
+fn a_list_of_devices_ends_with_its_empty_string() {
+    let list = |text: &str| listed(&text.encode_utf16().collect::<Vec<_>>());
+    let path = |text: &str| wide(text);
+    assert_eq!(list("one\0two\0\0"), [path("one"), path("two")]);
+    assert_eq!(list("one\0\0left over\0"), [path("one")]);
+    assert!(list("\0").is_empty());
+    assert!(list("\0\0").is_empty());
+}
+
+#[test]
 fn rumble_is_reported_once_per_change() {
     let mut seen = 0;
     let feedback = |sequence, large_motor, small_motor| Feedback {
@@ -82,7 +92,7 @@ fn rumble_is_reported_once_per_change() {
 }
 
 /// The four player numbers are the whole process's, and plain `cargo test` runs these at once.
-fn players_alone() -> std::sync::MutexGuard<'static, ()> {
+pub(in crate::input) fn players_alone() -> std::sync::MutexGuard<'static, ()> {
     static ALONE: Mutex<()> = Mutex::new(());
     ALONE
         .lock()
@@ -101,8 +111,24 @@ impl Device for Recorded {
     }
 }
 
+/// A client for one session, whose pads start at once and write down what they are sent and
+/// for which session they were asked.
+pub(in crate::input) fn recorded(
+    session: Option<u32>,
+    sent: Arc<Mutex<Vec<Submit>>>,
+    asked: Arc<Mutex<Vec<Option<u32>>>>,
+) -> Client {
+    Client {
+        plug: Arc::new(move |_, session, _: &AtomicBool| {
+            asked.lock().unwrap().push(session);
+            Ok(Box::new(Recorded(sent.clone())))
+        }),
+        ..Client::open(session)
+    }
+}
+
 /// A client whose pads start as `plug` says.
-fn client(
+pub(in crate::input) fn client(
     plug: impl Fn(u8, &AtomicBool) -> Result<Box<dyn Device>> + Send + Sync + 'static,
 ) -> Client {
     Client {
@@ -111,7 +137,7 @@ fn client(
     }
 }
 
-const SOON: Duration = Duration::from_secs(5);
+pub(in crate::input) const SOON: Duration = Duration::from_secs(5);
 
 /// Polls as the gamepad thread does until the slot's pad runs.
 fn ready(client: &mut Client, slot: u32) {

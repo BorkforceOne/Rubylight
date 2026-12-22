@@ -22,17 +22,20 @@ use butterpollo_session::workstation::{
     IsolationEvidence,
     game::{
         desk::{Reel, Routes, Seen, SessionDesk, Stand},
-        pad::{NoMaker, Seat, State, Witness},
+        pad::{Seat, State, Witness},
         play::{Pads, Pass, Plays, Stage, Want},
     },
     provider::{ProviderError, ProviderSession},
     supervisor::{Launcher, VideoLauncher},
 };
-use butterpollo_win_io::workstation::{
-    identity::ApprovedExecutable,
-    supervisor::{
-        game_launcher,
-        service::{Answer, Operation, WorkerLink},
+use butterpollo_win_io::{
+    input::PrivatePads,
+    workstation::{
+        identity::ApprovedExecutable,
+        supervisor::{
+            game_launcher,
+            service::{Answer, Operation, WorkerLink},
+        },
     },
 };
 use rubylight_native_api::workstation as wire;
@@ -255,9 +258,9 @@ impl Witness for Reader {
     }
 }
 
-/// Background games for this host. `None` while this version can't make a
-/// pad that one Windows session keeps to itself: every launch is refused
-/// then, exactly as without the switch.
+/// Background games for this host. `None` while its gamepad driver can't
+/// make a pad that one Windows session keeps to itself: every launch is
+/// refused then, exactly as without the switch.
 pub(in crate::workstation) fn provide(
     h: &Shared,
     proof: &IsolationEvidence,
@@ -281,7 +284,7 @@ pub(in crate::workstation) fn provide(
         routes: desk.routes(),
         worker,
     };
-    let seat = Seat::new(NoMaker, reader);
+    let seat = Seat::new(PrivatePads, reader);
     if let Err(refusal) = seat.available() {
         tracing::info!(%refusal, "background games stay off");
         return None;

@@ -417,6 +417,40 @@ test('Background games explain a blocked launch and show the saved helper choice
   }
 });
 
+test('Background games show the PC owner who plays in the separate Windows session, and let them end it', () => {
+  const panel = (raw) => {
+    const status = workstations.normalizeStatus({
+      enabled: true,
+      background_mode: 'workstation',
+      access: { revision: 1, profile: 'balanced', devices: [] },
+      ...raw,
+    });
+    return render(BackgroundGames, {
+      props: {
+        mode: status.background_mode,
+        isolated: status.background_isolated,
+        game: status.background_game,
+        onstop: () => {},
+      },
+    }).body;
+  };
+  const ready = panel({ background_isolated: true });
+  assert.match(ready, /in a Windows session of its own/);
+  assert.doesNotMatch(ready, /can’t play in the background|End game/);
+  const playing = panel({
+    background_isolated: true,
+    background_game: { step: 'playing', device: 'Tablet', app: 'Duck' },
+  });
+  assert.match(playing, /Tablet/);
+  assert.match(playing, /Duck/);
+  assert.match(playing, /End game/);
+  const closing = panel({ background_isolated: true, background_game: { step: 'closing', device: 'Tablet', app: null } });
+  assert.match(closing, /still closing/);
+  assert.doesNotMatch(closing, /null/);
+  // A host that offers no such session can't claim one, whatever else it sends.
+  assert.match(panel({ background_isolated: 'yes', background_game: { step: 'dancing' } }), /can’t play in the background/);
+});
+
 test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw check ids', () => {
   const checks = [
     { id: 'internal-check-id-999', state: 'pass', title: 'Windows edition', detail: 'Windows 11 Pro detected.' },

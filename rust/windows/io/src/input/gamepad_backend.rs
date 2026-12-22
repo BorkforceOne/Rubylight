@@ -219,6 +219,12 @@ pub(super) enum Backend {
     #[cfg(test)]
     Fake(fake::Driver),
 }
+/// Whether the installed driver has the pad that works without focus, the only one that can
+/// belong to one Windows session.
+pub(super) fn xinput_driver() -> Result<()> {
+    Backend::open(XINPUT_X360).map(drop)
+}
+
 impl Backend {
     fn vigem(client: Result<vigem::Client>, profile: u16) -> Result<(Self, u32)> {
         let pad = if profile == VIGEM_DS4 {

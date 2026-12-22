@@ -2,13 +2,15 @@
 //! A HID arrival or removal invalidates the original inventory even if
 //! Windows restores the same device list before the worker polls again.
 
-use super::{Exposure, Snapshot, sample, stable};
+use super::{Exposure, Snapshot, sample, sample_with_pads, stable};
+use crate::input::XUSB;
 use std::{
     ffi::c_void,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use windows::Win32::Devices::{
     DeviceAndDriverInstallation::{
@@ -18,23 +20,57 @@ use windows::Win32::Devices::{
     },
     HumanInterfaceDevice::GUID_DEVINTERFACE_HID,
 };
+use windows::core::GUID;
+
+/// How long XInput may take to number a private pad that was just plugged in.
+const NUMBERED_WITHIN: Duration = Duration::from_secs(3);
 
 /// Negative evidence only. A quiet watch cannot establish a private input
 /// route, cover every XInput implementation or authorize controller input.
 pub struct ControllerWatch {
     listener: Listener,
+    /// An XInput device brings no HID notification of its own.
+    _pads: Option<Listener>,
     baseline: Snapshot,
+    read: fn() -> Option<Snapshot>,
 }
 
 impl ControllerWatch {
     pub fn acquire() -> Result<Self, Exposure> {
-        let listener = Listener::register()?;
-        let baseline = stable(sample, sample)?;
+        Self::begin(false, sample)
+    }
+
+    /// For the session of a game with a private pad. It has to be the only
+    /// controller there. XInput may still be numbering it.
+    pub fn with_private_pad() -> Result<Self, Exposure> {
+        let until = Instant::now() + NUMBERED_WITHIN;
+        loop {
+            match Self::begin(true, sample_with_pads) {
+                Err(Exposure::Changed | Exposure::Unknown) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                ended => return ended,
+            }
+        }
+    }
+
+    fn begin(pads: bool, read: fn() -> Option<Snapshot>) -> Result<Self, Exposure> {
+        let changed = Arc::default();
+        let listener = Listener::register(&changed, GUID_DEVINTERFACE_HID)?;
+        let pads = pads
+            .then(|| Listener::register(&changed, XUSB))
+            .transpose()?;
+        let baseline = stable(read, read)?;
         let exposure = baseline.exposure();
         if exposure.blocks_launch() {
             return Err(exposure);
         }
-        let watch = Self { listener, baseline };
+        let watch = Self {
+            listener,
+            _pads: pads,
+            baseline,
+            read,
+        };
         if !watch.unchanged() {
             return Err(Exposure::Changed);
         }
@@ -49,7 +85,7 @@ impl ControllerWatch {
     /// Re-enumerate only at launch, selection and capture boundaries.
     pub fn recheck(&self) -> Result<(), Exposure> {
         verify(&self.listener.changed, &self.baseline, || {
-            stable(sample, sample)
+            stable(self.read, self.read)
         })
     }
 }
@@ -62,7 +98,7 @@ pub struct WorkerDevices(Option<ControllerWatch>);
 
 impl WorkerDevices {
     pub fn acquire(game: bool) -> Result<Self, Exposure> {
-        Self::watched(game, ControllerWatch::acquire)
+        Self::watched(game, ControllerWatch::with_private_pad)
     }
 
     fn watched(
@@ -106,16 +142,15 @@ struct Listener {
 }
 
 impl Listener {
-    fn register() -> Result<Self, Exposure> {
+    /// Notes in `changed` that a device of `class` came or went.
+    fn register(changed: &Arc<AtomicBool>, class: GUID) -> Result<Self, Exposure> {
         let mut filter = CM_NOTIFY_FILTER {
             cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
             FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
             ..Default::default()
         };
-        filter.u.DeviceInterface = CM_NOTIFY_FILTER_0_0 {
-            ClassGuid: GUID_DEVINTERFACE_HID,
-        };
-        let changed = Arc::new(AtomicBool::new(false));
+        filter.u.DeviceInterface = CM_NOTIFY_FILTER_0_0 { ClassGuid: class };
+        let changed = changed.clone();
         let mut handle = HCMNOTIFICATION::default();
         // SAFETY: the sized filter and output handle are valid for the call.
         // The atomic has a stable address until unregister drains callbacks.
@@ -247,8 +282,10 @@ mod tests {
 
         let game = WorkerDevices::watched(true, || {
             Ok(ControllerWatch {
-                listener: Listener::register()?,
+                listener: Listener::register(&Arc::default(), GUID_DEVINTERFACE_HID)?,
+                _pads: None,
                 baseline: sample_device(),
+                read: || Some(sample_device()),
             })
         })
         .ok()
@@ -261,11 +298,13 @@ mod tests {
 
     #[test]
     fn windows_registration_owns_and_releases_only_its_callback_context() {
-        let listener = Listener::register().unwrap();
-        let changed = Arc::downgrade(&listener.changed);
-        signal(&listener.changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
-        assert!(listener.changed.load(Ordering::Acquire));
-        drop(listener);
-        assert!(changed.upgrade().is_none());
+        for class in [GUID_DEVINTERFACE_HID, XUSB] {
+            let listener = Listener::register(&Arc::default(), class).unwrap();
+            let changed = Arc::downgrade(&listener.changed);
+            signal(&listener.changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
+            assert!(listener.changed.load(Ordering::Acquire));
+            drop(listener);
+            assert!(changed.upgrade().is_none());
+        }
     }
 }

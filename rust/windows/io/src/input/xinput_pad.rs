@@ -193,32 +193,70 @@ fn wait_unless<T>(
 
 /// The path of the host's interface on a device, once the driver runs on it.
 fn host_interface(instance: &[u16]) -> Option<Vec<u16>> {
-    let instance = PCWSTR(instance.as_ptr());
+    interfaces(&HOST_INTERFACE, Some(instance))?
+        .into_iter()
+        .next()
+}
+
+/// The paths of the present devices with an interface of `class`, each terminated: those of the
+/// device `instance` (terminated), or of all. `None` when Windows didn't give the whole list.
+pub(crate) fn interfaces(class: &GUID, instance: Option<&[u16]>) -> Option<Vec<Vec<u16>>> {
+    if instance.is_some_and(|instance| instance.last() != Some(&0)) {
+        return None;
+    }
+    let instance = instance.map_or(PCWSTR::null(), |instance| PCWSTR(instance.as_ptr()));
     let mut len = 0;
-    // SAFETY: `instance` is terminated and `len` receives the size in characters.
+    // SAFETY: `instance` is terminated or null and `len` receives the size in characters.
     let found = unsafe {
         CM_Get_Device_Interface_List_SizeW(
             &mut len,
-            &HOST_INTERFACE,
+            class,
             instance,
             CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
         )
     };
-    // An empty list is its terminator alone.
-    if found != CR_SUCCESS || !(2..=4096).contains(&len) {
+    if found != CR_SUCCESS || !(1..=65536).contains(&len) {
         return None;
     }
     let mut paths = vec![0u16; len as usize];
     // SAFETY: as above; `paths` has the size Windows asked for.
     let found = unsafe {
         CM_Get_Device_Interface_ListW(
-            &HOST_INTERFACE,
+            class,
             instance,
             &mut paths,
             CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
         )
     };
-    (found == CR_SUCCESS && paths[0] != 0 && paths.ends_with(&[0])).then_some(paths)
+    (found == CR_SUCCESS && paths.ends_with(&[0])).then(|| listed(&paths))
+}
+
+/// The strings of a list that ends with an empty one.
+fn listed(list: &[u16]) -> Vec<Vec<u16>> {
+    list.split_inclusive(|&unit| unit == 0)
+        .take_while(|path| path.len() > 1)
+        .map(<[u16]>::to_vec)
+        .collect()
+}
+
+/// Opens a device by its terminated path.
+pub(super) fn open(path: &[u16], access: u32) -> windows::core::Result<OwnedHandle> {
+    if path.last() != Some(&0) {
+        return Err(ERROR_INVALID_PARAMETER.into());
+    }
+    // SAFETY: `path` is terminated, and the new handle goes to its only owner.
+    unsafe {
+        let handle = CreateFileW(
+            PCWSTR(path.as_ptr()),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )?;
+        Ok(OwnedHandle::from_raw_handle(handle.0))
+    }
 }
 
 /// The number Device Manager shows for a device that doesn't run ("Code 52").
@@ -253,27 +291,13 @@ fn start(
             None => bail!("the controller's driver did not start in time"),
         }
     };
-    // SAFETY: `path` is terminated, and the new handle goes to its only owner.
-    let handle = unsafe {
-        OwnedHandle::from_raw_handle(
-            CreateFileW(
-                PCWSTR(path.as_ptr()),
-                GENERIC_READ.0 | GENERIC_WRITE.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                None,
-                OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
-                None,
-            )
-            .context("the gamepad driver did not let the host open the controller")?
-            .0,
-        )
-    };
+    let handle = open(&path, GENERIC_READ.0 | GENERIC_WRITE.0)
+        .context("the gamepad driver did not let the host open the controller")?;
     Ok((handle, device))
 }
 
 /// One request to a pad's driver, and how many bytes it answered.
-fn control(
+pub(super) fn control(
     handle: &OwnedHandle,
     code: u32,
     input: &[u8],
@@ -636,4 +660,4 @@ impl Client {
 mod driver_tests;
 #[cfg(test)]
 #[path = "xinput_pad_tests.rs"]
-mod tests;
+pub(super) mod tests;
