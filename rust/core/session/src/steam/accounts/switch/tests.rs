@@ -907,7 +907,9 @@ fn every_doubt_keeps_steam_and_the_game_starts_as_before() {
         row(MIA, "mia_login", "Mia", false, ""),
         row(DAD, "dad_login", "Dad", true, ""),
     ]);
-    let untouched: [(fn(&mut Fake, String), Refusal); 10] = [
+    /// Puts the PC in doubt; the text is a list in which nobody is remembered.
+    type Doubt = fn(&mut Fake, String);
+    let untouched: [(Doubt, Refusal); 10] = [
         (|pc, _| pc.user = None, Refusal::ListUnreadable),
         (|pc, _| pc.says = false, Refusal::GameUnknown),
         // Dad would have to type his password and a code to come back.
@@ -941,7 +943,8 @@ fn every_doubt_keeps_steam_and_the_game_starts_as_before() {
         assert!(pc.untouched() && pc.signed_in(DAD), "{why:?}");
     }
     // Steam was closed already: Dad is back before the game starts.
-    let changed: [(fn(&mut Fake), Refusal); 3] = [
+    type Trouble = fn(&mut Fake);
+    let changed: [(Trouble, Refusal); 3] = [
         (|pc| pc.start = Start::Asks, Refusal::WaitsForSignIn),
         (|pc| pc.start = Start::Ignores(DAD), Refusal::OtherAccount),
         (|pc| pc.writes = false, Refusal::NotWritten),
