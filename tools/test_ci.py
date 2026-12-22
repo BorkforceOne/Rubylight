@@ -915,6 +915,17 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(replay(mac, head_branch=rc, event='push'), [])
         self.assertEqual(replay(mac, head_branch='v7.9.3-beta.1'), [])
         self.assertEqual(replay(mac, release='success'), [])
+        # Optional packages: a broken build of one doesn't cost the Mac jobs their retry.
+        jobs = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']
+        self.assertIs(jobs['tvos']['continue-on-error'], True)
+        self.assertIs(jobs['webos44']['continue-on-error'], True)
+        self.assertEqual(jobs['desktop-linux']['continue-on-error'], "${{ matrix.arch == 'aarch64' }}")
+        self.assertEqual(next(iter(jobs['desktop-linux']['strategy']['matrix']['include'][0])), 'arch')
+        for name in ('tvos', 'webos44', 'desktop-linux (aarch64, ubuntu-22.04-arm, arm64)'):
+            broken = dict(mac, name=name, conclusion='failure', runner_name='runner', steps=[{}])
+            self.assertEqual(replay(mac, broken), retry, name)
+            self.assertEqual(replay(broken), [], name)
+        self.assertEqual(replay(mac, dict(mac, name='desktop-linux (x86_64, ubuntu-22.04)', conclusion='failure')), [])
 
     def test_retry_unassigned_apple_jobs_on_latest_main_push(self):
         replay, mac, retry = self._apple_retry('.github/workflows/retry-apple-runner.yml', release_build=False)
@@ -1117,6 +1128,14 @@ mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
         strict = next(s for s in steps if s.get('name') == 'Install, start and remove the packages')
         self.assertNotIn('weston', strict['run'])
         self.assertNotIn('continue-on-error', strict)
+
+    def test_developer_checks_run_the_workflow_scripts_on_linux_without_a_skip(self):
+        job = yaml.safe_load((ci.ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8'))['jobs']['linux']
+        self.assertTrue(job['runs-on'].startswith('ubuntu-'))
+        script = '\n'.join(s.get('run', '') for s in job['steps'])
+        self.assertIn(' ostree', script)
+        self.assertIn('unittest -v tools.test_ci', script)
+        self.assertIn("if grep -F '... skipped ' tests.log; then", script)
 
     @unittest.skipUnless(sys.platform == 'linux', 'runs the start check with stand-ins for the X11 and Wayland tools')
     def test_start_check_needs_a_picture_on_wayland_itself(self):
@@ -1513,7 +1532,12 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertEqual(tv['runs-on'], 'xcode-27')
         # The required ios job gets the scarce runner first, and a skipped preflight job must not skip this one.
         self.assertEqual(tv['needs'], ['preflight', 'ios'])
-        for part in ('!cancelled()', "needs.preflight.result == 'success'", "needs.ios.result == 'success'",
+        # needs.ios.result is 'success' even after a failed build, because ios has continue-on-error.
+        self.assertNotIn('needs.ios.result', tv['if'])
+        self.assertEqual(jobs['ios']['outputs']['package_id'], '${{ steps.upload.outputs.artifact-id }}')
+        upload = next(s for s in jobs['ios']['steps'] if s.get('id') == 'upload')
+        self.assertEqual(upload['with']['name'], 'ios-release')
+        for part in ('!cancelled()', "needs.preflight.result == 'success'", "needs.ios.outputs.package_id != ''",
                      "needs.preflight.outputs.promote_run == ''"):
             self.assertIn(part, tv['if'])
         ci_tv = yaml.safe_load((ci.ROOT / 'client/.github/workflows/ios.yml').read_text(encoding='utf-8'))['jobs']['tvos']
