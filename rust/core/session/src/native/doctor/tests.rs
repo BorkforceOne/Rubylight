@@ -83,8 +83,7 @@ fn a_change_since_the_trial_wins_over_its_undo() {
         trials,
         Trials {
             issued: 1,
-            bitrate: None,
-            wifi_keepawake: None,
+            ..Default::default()
         }
     );
 }
