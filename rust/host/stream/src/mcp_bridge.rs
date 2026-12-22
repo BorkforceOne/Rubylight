@@ -130,6 +130,45 @@ pub fn remove_bridge(host: &Arc<Host>) -> Option<Arc<StreamMcpBridge>> {
     Some(reg.swap_remove(pos).1)
 }
 
+/// What the command line asks of the local bridge.
+#[derive(Clone, Debug, Default)]
+pub struct BridgeStart {
+    /// It runs whatever the settings say.
+    pub force: bool,
+    /// Computer use is on whatever the settings say.
+    pub control: bool,
+    pub dev: bool,
+    pub endpoint: Option<std::path::PathBuf>,
+}
+
+/// Opens the bridge while computer use, AI troubleshooting or the command line wants it, gives a
+/// running one the settings, and closes it with its pipe and every connection once nobody does.
+/// Waits for the bridge's threads: not for an async task.
+pub fn sync_bridge(host: &Arc<Host>, start: &BridgeStart) -> Result<(), McpIpcError> {
+    use butterpollo_session::config_ext::ConfigExt;
+    let (mut config, troubleshoot) = {
+        let config = host.config.read().unwrap_or_else(|e| e.into_inner());
+        (config.mcp_guard_config(), crate::assist::enabled(&config))
+    };
+    config.enabled |= start.control;
+    let wanted = start.force || start.control || start.dev || config.enabled || troubleshoot;
+    match active_bridge(host) {
+        Some(bridge) => {
+            let _ = bridge.update_config(config);
+            bridge.assist().set_enabled(troubleshoot);
+            if !wanted {
+                let _ = remove_bridge(host);
+                bridge.shutdown();
+            }
+        }
+        None if wanted => {
+            StreamMcpBridge::start_server(host.clone(), config, start.dev, start.endpoint.clone())?;
+        }
+        None => {}
+    }
+    Ok(())
+}
+
 /// Set once computer use was on in this process. Until then a stream's input costs one
 /// atomic read in [`note_stream_input`].
 static COMPUTER_USE_SEEN: AtomicBool = AtomicBool::new(false);
@@ -5928,6 +5967,48 @@ mod tests {
 
         bridge.reset_kill_local();
         assert_eq!(bridge.hud_snapshot(120).state, AgentState::Idle);
+    }
+
+    /// Not a program that already holds the pipe, either: its connection ends too.
+    #[cfg(windows)]
+    #[test]
+    fn switching_troubleshooting_off_closes_the_pipe_at_once() {
+        use std::io::Read;
+
+        let f = Fixture::new();
+        let pipe = windows_pipe::pipe_name(&format!("test-off-{}", uuid::Uuid::new_v4().simple()))
+            .expect("pipe name");
+        let start = BridgeStart {
+            endpoint: Some((&pipe).into()),
+            ..Default::default()
+        };
+        let switch = |on: bool| {
+            f.host
+                .config
+                .write()
+                .unwrap()
+                .values
+                .insert("mcp_troubleshooting_enabled".into(), on.to_string());
+            sync_bridge(&f.host, &start).unwrap();
+        };
+        let open = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&pipe)
+        };
+        switch(false);
+        assert!(active_bridge(&f.host).is_none(), "off from the start");
+        switch(true);
+        let mut held = open().expect("the pipe is there");
+        switch(false);
+        assert!(active_bridge(&f.host).is_none());
+        assert!(open().is_err(), "nobody can ask any more");
+        assert!(matches!(held.read(&mut [0; 8]), Ok(0) | Err(_)));
+        // And on again under the same name.
+        switch(true);
+        assert!(open().is_ok());
+        switch(false);
     }
 
     #[cfg(windows)]
