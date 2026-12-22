@@ -90,6 +90,13 @@ test('a comparison follows the translation of its text', () => {
   assert.match(code, /item\.name === __t\("Sleep and wake"\)/);
 });
 
+test('a kind and a state with the same word are two texts, and seconds are a text', () => {
+  const source = readFileSync(new URL('./src/components/dvr/dvr-view.ts', import.meta.url), 'utf8');
+  const keys = transform(source, { file: 'components/dvr/dvr-view.ts', runtime: './i18n' }).messages.map(({ key }) => key);
+  assert.ok(['Recording', 'Recording##kind', '{seconds} s'].every((key) => keys.includes(key)), keys.join('\n'));
+  assert.doesNotMatch(step('export const time = (n) => { return `${n}s`; };', 'lib/sample.ts').code, /__t/);
+});
+
 test('a share gets the decimal sign, a drawing does not', () => {
   assert.match(step('export const loss = (value) => { return `${value.toFixed(2)}%`; };', 'lib/sample.ts').code, /__dec\(value\.toFixed\(2\)\)\}%/);
   assert.doesNotMatch(step('export const point = (x, y) => { return `${x.toFixed(1)},${y.toFixed(1)}`; };', 'lib/sample.ts').code, /__dec/);

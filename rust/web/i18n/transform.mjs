@@ -47,6 +47,8 @@ const MOST_VARIANTS = 8;
 /** Four words in a row are a sentence, whatever else it holds. */
 const SPOKEN = /\p{L}{2,} \p{L}+ \p{L}+ \p{L}{2,}/u;
 const letters = (text) => /\p{L}{2}/u.test(text);
+/** "30 s": seconds are the one unit of a single letter that other languages write differently. */
+const SECONDS = /^\{\w+\} s$/;
 const squash = (text) => text.replace(/\s+/g, ' ');
 
 /** Whether a written string is something to read, not an identifier, a path, a colour or a class list. */
@@ -104,7 +106,7 @@ export function transform(source, { file, runtime }) {
   /** Remember a text and return its key, with the meaning it has in this file when it has several. */
   const record = (key, node, kind, extra = {}) => {
     const senses = Object.hasOwn(AMBIGUOUS, key) && AMBIGUOUS[key];
-    const sense = senses && Object.keys(senses).find((name) => senses[name].some((part) => file.startsWith(part)));
+    const sense = senses && Object.keys(senses).find((name) => senses[name].some((part) => typeof part === 'string' ? file.startsWith(part) : file === part.file && (place ?? '') === part.place));
     const full = sense ? `${key}##${sense}` : key;
     messages.push({ key: full, file, line: lineOf(node.start), kind, ...(place && { place }), ...extra });
     return full;
@@ -237,7 +239,7 @@ export function transform(source, { file, runtime }) {
     }
     const args = argumentsOf();
     const key = squash(keyOf(parts, args));
-    if (!letters(key.replace(/\{[^}]*\}|<\/?\w+>/g, ''))) {
+    if (!SECONDS.test(key) && !letters(key.replace(/\{[^}]*\}|<\/?\w+>/g, ''))) {
       // Nothing to translate, only values and signs.
       return plainly(parts, markup);
     }
@@ -453,8 +455,7 @@ export function transform(source, { file, runtime }) {
   function template(node, parent, edits) {
     const parts = partsOf(node);
     const flat = words(parts);
-    if (!letters(flat) || !isTemplateText(flat)) return false;
-    // A value beside a sign or a unit's letter only, such as `${a} s`, still has a word to translate.
+    if (flat !== '\u0001 s' && (!letters(flat) || !isTemplateText(flat))) return false;
     edits.push({ start: node.start, end: node.end, text: `(${message(parts, node, 'script', false)})` });
     return true;
   }

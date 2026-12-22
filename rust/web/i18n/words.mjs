@@ -90,11 +90,13 @@ export const SMALL_WORDS = {
   and: ['lib/workstations.ts', 'components/devices/device.ts'],
 };
 
-/** One English text with several meanings: key, then sense, then the files it has that meaning in. */
+/** One English text with several meanings: key, then sense, then the files it has that meaning in, or a file and the property. */
 export const AMBIGUOUS = {
   // Everywhere else "Never" is a choice.
   Never: { notYet: ['components/maintenance/UpdatesPanel.svelte'] },
   // Titles of the commands that run when a device connects or disconnects; elsewhere they are buttons.
   Connect: { event: ['components/devices/DeviceEditor.svelte'] },
   Disconnect: { event: ['components/devices/DeviceEditor.svelte'] },
+  // What kind of clip it is; as a `label` and in the browser desktop it says that something records now.
+  Recording: { kind: [{ file: 'components/dvr/dvr-view.ts', place: '' }] },
 };

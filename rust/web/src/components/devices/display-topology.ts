@@ -540,13 +540,16 @@ export function topology(displays: readonly DisplayDevice[], target?: string): T
   return { spatial, ratio: maxX / maxY, bounds: { minX, minY, spanX: maxX, spanY: maxY }, tiles };
 }
 
+/** "HDR on", or nothing for a display without HDR. */
+export const hdrText = (tile: Tile): string => (tile.hdr === 'on' ? 'HDR on' : tile.hdr === 'off' ? 'HDR off' : '');
+
 /** One sentence for a display, as a screen reader hears it. */
 export function describe(tile: Tile): string {
   return [
     tile.name,
     tile.mode.replace(' · ', ' at '),
     tile.scale && `${tile.scale} scale`,
-    tile.hdr && `HDR ${tile.hdr}`,
+    hdrText(tile),
     tile.virtual ? 'virtual display' : '',
     tile.place && lower(tile.place),
     tile.target ? 'streams to this device' : '',
