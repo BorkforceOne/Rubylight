@@ -361,7 +361,6 @@
             </div>
           {:else}
             <div class="pc" bind:this={pcMenu}>
-              {#if pcOpen}<div class="pc-menu" id="pc-menu">{@render pcActions()}</div>{/if}
               <button class="pc-button" aria-expanded={pcOpen} aria-controls={pcOpen ? 'pc-menu' : undefined}
                 bind:this={pcButton} onclick={() => (pcOpen = !pcOpen)}>
                 <Icon name="monitor" size={20} />
@@ -372,6 +371,8 @@
                 <span class="visually-hidden">Theme and sign out</span>
                 <Icon name="menu" size={16} />
               </button>
+              <!-- Opens upwards, but follows its button, so Tab walks into it. -->
+              {#if pcOpen}<div class="pc-menu" id="pc-menu">{@render pcActions()}</div>{/if}
             </div>
           {/if}
         </div>
@@ -731,7 +732,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: var(--space-6);
+    gap: var(--space-5);
     isolation: isolate;
   }
   /* Page changes (lib/router.svelte.ts starts them; none under reduced motion): the rail

@@ -231,7 +231,7 @@
 <style>
   .page {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
     min-width: 0;
   }
   /* One line: what to find, how much of it, then what the view does. On a phone each is its own line. */

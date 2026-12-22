@@ -12,6 +12,7 @@
     filters,
     onopen,
     onsearchinput,
+    onresults,
   }: {
     query: string;
     tabs: readonly SettingsTab[];
@@ -22,11 +23,19 @@
     filters: Snippet;
     onopen: (id: string, event?: MouseEvent) => void;
     onsearchinput: () => void;
+    /** Arrow down or Enter in the search: on to the first result. */
+    onresults: () => void;
   } = $props();
+
+  function searchKey(event: KeyboardEvent) {
+    if (!browsingResults || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
+    event.preventDefault();
+    onresults();
+  }
 </script>
 
 <div class="side">
-  <div class="search"><SearchField label="Search settings" bind:value={query} onsearch={onsearchinput} /></div>
+  <div class="search"><SearchField label="Search settings" bind:value={query} onsearch={onsearchinput} onkeydown={searchKey} /></div>
 
   <label class="picker">
     <span class="visually-hidden">Settings tab</span>

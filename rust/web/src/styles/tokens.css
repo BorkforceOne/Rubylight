@@ -86,7 +86,6 @@
   /* Rings and marks: token colours with fixed geometry, so components never write a shadow. */
   --ring-selected: 0 0 0 2px var(--ink);
   --ring-hollow: inset 0 0 0 1.5px var(--muted);
-  --ring-media: inset 0 0 0 1px var(--media-line);
   --ring-media-focus: inset 0 0 0 3px var(--media-focus);
   --ring-art: inset 0 0 0 1px rgb(255 255 255 / 9%); /* a hairline that lifts dark art off a dark page */
   --rule-above: 0 -1px 0 var(--line);
