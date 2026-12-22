@@ -60,6 +60,7 @@
   const pairingOff = $derived(session.metadata?.enable_pairing === false);
   // The first device always gets Everything, so the choice waits for the second.
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
+  const firstDevice = $derived(session.metadata?.paired_devices === 0);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
   let access = $state<Access>(kept && Date.now() - kept.at < CODE_LIFETIME_MS ? kept.access : 'play');
   onDestroy(() => (kept = access === 'view' ? { access, at: Date.now() } : null));
@@ -115,7 +116,10 @@
     const current = list;
     if (!current) return;
     const added = newlyPaired(known, current);
+    const emptied = Boolean(known?.size) && !current.length;
     known = knownDevices(current);
+    // The next device is the first again: the choice goes and the code changes with it.
+    if (emptied) refreshMetadata().catch(() => {});
     if (!added) {
       // The success card must not outlive a removed device or keep an access
       // level that someone has changed in the list below.
@@ -365,7 +369,7 @@
     {#if !welcome && !pairingOff}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
         <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
-        <QrPairing {access} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
+        <QrPairing {access} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
       </section>
     {/if}
   </div>
@@ -373,7 +377,7 @@
   {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
   {#if !pairingOff && (!welcome || asking)}
     <div class="more">
-      {#if session.metadata?.paired_devices === 0}
+      {#if firstDevice}
         <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
       {/if}
       {#if !welcome}
