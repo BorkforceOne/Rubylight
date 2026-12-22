@@ -578,5 +578,36 @@ class ReleaseMeasurements(unittest.TestCase):
                 self.assertEqual(proc.returncode, 3)
 
 
+
+class ElevatedHelper(unittest.TestCase):
+    """e2e.py runs a stream when imported, so the function is taken out of its source."""
+
+    def run_steps(self, folder, answers):
+        import ast, os, time
+        source = (pathlib.Path(__file__).parent / 'e2e.py').read_text(encoding='utf-8')
+        function = next(node for node in ast.parse(source).body
+                        if isinstance(node, ast.FunctionDef) and node.name == '_run_elevated_steps')
+        names = dict(ELEVATED_REQUEST_DIR=folder, ELEVATED_TASK_NAME='RubylightWebrtcE2eHost',
+                     json=json, os=os, subprocess=subprocess, time=time)
+        exec(compile(ast.Module([function], []), 'e2e.py', 'exec'), names)
+        with patch('subprocess.run', side_effect=answers), patch('subprocess.CREATE_NO_WINDOW', 0, create=True):
+            return names['_run_elevated_steps']([{'kill': True}], timeout=.5)
+
+    def test_the_previous_answer_is_gone_before_the_helper_writes_the_new_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = pathlib.Path(directory)
+            answer = folder / 'result.json'
+            answer.write_text(json.dumps(dict(id='earlier', results=['old'])))
+
+            def helper(*_args, **_kwargs):
+                # Windows refuses to write over a file the poll holds open: nothing is written then.
+                if not answer.exists():
+                    request = json.loads((folder / 'request.json').read_text())
+                    answer.write_text(json.dumps(dict(id=request['id'], results=['new'])))
+                return subprocess.CompletedProcess([], 0)
+
+            self.assertEqual(self.run_steps(folder, helper), ['new'])
+
+
 if __name__ == '__main__':
     unittest.main()
