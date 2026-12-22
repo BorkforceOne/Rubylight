@@ -636,7 +636,7 @@
       {/if}
 
       {#if stored === null}
-        {#if !loadError}<p class="placeholder muted">Loading settings…</p>{/if}
+        {#if !loadError}<Panel><p class="placeholder muted" role="status">Loading settings…</p></Panel>{/if}
       {:else if browsingResults}
         <SettingsResults
           {review}
@@ -793,7 +793,7 @@
     .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .load-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .placeholder { padding: var(--space-5) 0; font-size: var(--text-sm); }
+  .placeholder { font-size: var(--text-sm); }
   .rows { display: grid; }
   .rows > :global(.setting + .setting),
   .rows > :global([data-mcp-setup] + .setting) { border-top: 1px solid var(--line); }
