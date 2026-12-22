@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The current title stays legible at TV distance. Buttons remain in library
-  // order so arrow, remote and gamepad navigation all follow the same grid.
-  import { initials } from '../lib/initials';
+  // The games as covers a couch can read. The title over them is the one the focus is on. Buttons
+  // stay in library order, so arrows, a remote and a pad all follow the same grid.
+  import Cover from '../components/library/Cover.svelte';
   import type { AppEntry } from '../lib/webrtc/client';
 
   let {
@@ -20,7 +20,6 @@
   /** The tile with the focus or under the pointer; the first game until one has it. */
   let focusedId = $state('');
   const focused = $derived(apps.find((app) => app.id === focusedId) ?? apps[0]);
-
 </script>
 
 <section class="library" aria-label="Games">
@@ -48,13 +47,9 @@
           onfocus={() => (focusedId = app.id)}
           onpointerenter={() => (focusedId = app.id)}
         >
-          <span class="cover">
-            {#if covers[app.id]}<img src={covers[app.id]} alt="" />{:else}<span class="initial" aria-hidden="true">{initials(app.title) || '?'}</span>{/if}
-          </span>
-          <span class="title" aria-hidden="true">
-            {app.title}
-            {#if app.running}<span class="badge"><span class="dot"></span>Running</span>{/if}
-          </span>
+          <span class="art"><Cover name={app.title} src={covers[app.id] ?? ''} /></span>
+          <span class="title" aria-hidden="true">{app.title}</span>
+          {#if app.running}<span class="state running" aria-hidden="true"><span class="dot"></span>Running</span>{/if}
         </button>
       </li>
     {/each}
@@ -63,24 +58,22 @@
 
 <style>
   .library {
-    position: relative;
     display: grid;
-    gap: 1em;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.4em;
     min-width: 0;
-    isolation: isolate;
   }
   .now {
     display: grid;
-    gap: 0.3em;
-    min-height: 4.2em;
     align-content: end;
+    gap: 0.2em;
+    min-height: 4em;
   }
   h1 {
     margin: 0;
     overflow: hidden;
-    font-family: var(--font-display);
-    font-size: 1.9em;
-    font-weight: var(--weight-bold);
+    padding-block-end: 0.06em;
+    font-size: 2.8em;
     letter-spacing: var(--tracking-display);
     line-height: var(--leading-tight);
     text-overflow: ellipsis;
@@ -92,106 +85,84 @@
     gap: 0.5em;
     margin: 0;
     color: var(--media-idle);
-    font-size: 0.75em;
+    font-size: 0.8em;
     font-weight: var(--weight-semibold);
   }
-  .state.running {
+  .running {
     color: var(--media-ok);
   }
   .dot {
+    flex: none;
     width: 0.55em;
     height: 0.55em;
-    border-radius: var(--radius-pill);
+    border-radius: 50%;
     background: var(--media-ok);
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 14em), 1fr));
-    gap: 0.8em;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.2em), 1fr));
+    gap: 1.4em 1.1em;
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .tile {
     display: grid;
-    grid-template-columns: 3.1em minmax(0, 1fr);
-    gap: 0.85em;
-    align-items: center;
+    align-content: start;
+    gap: 0.55em;
     width: 100%;
-    padding: 0.55em;
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius);
-    background: var(--media-panel);
-    box-shadow: var(--media-edge);
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--media-ink-2);
     font: inherit;
     text-align: start;
     cursor: pointer;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
   }
-  .cover {
-    position: relative;
-    display: grid;
-    place-items: center;
-    aspect-ratio: 2 / 3;
-    overflow: hidden;
-    border-radius: var(--radius-xs);
-    background-color: var(--media-panel-raised);
-    box-shadow: var(--ring-media);
-  }
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .initial {
-    color: var(--media-ink);
-    font-family: var(--font-display);
-    font-size: 1.2em;
-    font-weight: var(--weight-bold);
-    letter-spacing: var(--tracking-display);
-  }
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4em;
-    margin-top: 0.25em;
-    padding: 0.1em 0.5em;
-    border: 1px solid color-mix(in srgb, var(--media-ok) 35%, transparent);
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--media-ok) 14%, transparent);
-    color: var(--media-ok);
-    font-size: 0.72em;
-    font-weight: var(--weight-semibold);
+  .art {
+    display: block;
+    border-radius: var(--radius);
+    transition: transform var(--duration-fast) var(--ease-standard);
   }
   .title {
-    display: grid;
-    justify-items: start;
-    font-size: 0.95em;
-    font-weight: var(--weight-medium);
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: 0.85em;
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
     overflow-wrap: anywhere;
   }
-  .tile:focus {
-    outline: 3px solid var(--media-focus);
-    outline-offset: 3px;
+  .tile .state {
+    margin-top: -0.35em;
+    font-size: 0.7em;
   }
-  .tile:focus,
-  .tile:hover {
+  .tile:hover,
+  .tile:focus {
     color: var(--media-ink);
-    background: var(--media-panel-raised);
-    border-color: var(--media-line-strong);
+  }
+  .tile:focus {
+    outline: none;
+  }
+  .tile:focus .art {
+    outline: 4px solid var(--media-focus);
+    outline-offset: 4px;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .tile:focus,
-    .tile:hover {
-      transform: translateY(-2px);
+    .tile:focus .art {
+      transform: scale(1.03);
     }
   }
   @media (max-width: 600px) {
-    h1 { font-size: 1.4em; }
+    h1 {
+      font-size: 1.7em;
+    }
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.3em 0.8em;
+    }
   }
 </style>

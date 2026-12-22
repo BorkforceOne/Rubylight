@@ -1,19 +1,24 @@
 <script lang="ts">
-  // The pages before the console: sign in, first setup, no connection. One column of words, and
+  // The pages before the console: sign in, first setup, no connection, an invite. One column of words, and
   // with `art` the product's own stone beside it where there is room.
   import type { Snippet } from 'svelte';
   import BrandMark from './BrandMark.svelte';
-  import { generateCoverDataUrl } from './library/cover-generator';
+  import { brandStone } from './library/cover-generator';
 
-  let { children, art = false }: { children: Snippet; art?: boolean } = $props();
-  const stone = generateCoverDataUrl({ name: 'Rubylight', style: 'geometric', hue: 'ruby' });
+  let { children, art = false, nested = false }: {
+    children: Snippet;
+    art?: boolean;
+    /** Inside a page that has its own <main> (an invite). */
+    nested?: boolean;
+  } = $props();
+  const stone = brandStone();
 </script>
 
-<main class="auth" class:split={art}>
+<svelte:element this={nested ? 'div' : 'main'} class="auth" class:split={art}>
   {#if art}<img class="art" src={stone} alt="" draggable="false" />{/if}
   <div class="brand"><BrandMark /><span>Rubylight</span></div>
   <div class="column">{@render children()}</div>
-</main>
+</svelte:element>
 
 <style>
   .auth {

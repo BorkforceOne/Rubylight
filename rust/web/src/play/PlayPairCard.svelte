@@ -1,130 +1,78 @@
 <script lang="ts">
   /**
-   * The play page's pairing screen: the PIN this browser made, one digit to a cell and large
-   * enough to read from the couch, with the three steps to take at the PC.
-   *
-   * The page waits for the PC's console to confirm the PIN; a wrong or expired one offers a new PIN.
+   * The play page's pairing screen: the PIN this browser made, large enough to read from the couch,
+   * and where to enter it. The page waits for the PC to confirm it; a wrong or expired one offers a
+   * new PIN.
    */
+  import { brandStone } from '../components/library/cover-generator';
+
   let { pin, name, error, onretry }: { pin: string; /** This browser, as the PC's Devices page will name it. */ name: string; error: string; onretry: () => void } = $props();
+  const stone = brandStone();
 </script>
 
 <section class="pair" aria-labelledby="pair-title">
-  <div class="lead">
-    <p class="eyebrow">First visit</p>
+  <div class="words">
     <h1 id="pair-title">Pair with your PC</h1>
-    <ol class="steps">
-      <li><span>Open the Rubylight console on your PC.</span></li>
-      <li><span>Go to <strong>Devices</strong>.</span></li>
-      <li><span>Enter this PIN.</span></li>
-    </ol>
-  </div>
-  <div class="code">
-    <p class="pin" class:spent={!!error} aria-label="PIN {pin.split('').join(' ')}">
+    <p class="where">On your PC, open Rubylight, go to <strong>Devices</strong> and enter this PIN.</p>
+    <p class="pin num" class:spent={!!error} aria-label="PIN {pin.split('').join(' ')}">
       {#each pin.split('') as digit, index (index)}<span aria-hidden="true">{digit}</span>{/each}
     </p>
     {#if error}
       <p class="error" role="alert">{error}</p>
-      <button class="action" data-nav onclick={onretry}>New PIN</button>
+      <div><button class="action" data-nav onclick={onretry}>New PIN</button></div>
     {:else}
       <p class="waiting" role="status"><span class="pulse" aria-hidden="true"></span>Waiting for the PC…</p>
     {/if}
-    <p class="device">This device: <strong>{name}</strong></p>
+    <p class="device">Your PC lists this device as <strong>{name}</strong>.</p>
   </div>
+  <img class="stone" src={stone} alt="" draggable="false" />
 </section>
 
 <style>
   .pair {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
     align-items: center;
-    gap: 2em 4em;
-    justify-self: center;
-    width: min(56em, 100%);
-    box-sizing: border-box;
-    padding: 2.5em;
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-sm);
-    background-color: var(--media-panel);
+    gap: 3em;
   }
-  .eyebrow {
-    margin: 0 0 0.6em;
-    color: var(--media-accent-text);
-    font-size: 0.7em;
-    font-weight: var(--weight-semibold);
+  .words {
+    display: grid;
+    gap: 0.9em;
+    min-width: 0;
+  }
+  h1,
+  p {
+    margin: 0;
   }
   h1 {
-    margin: 0 0 0.7em;
-    font-family: var(--font-display);
-    font-size: 2.2em;
-    font-weight: var(--weight-bold);
+    font-size: 2.6em;
     letter-spacing: var(--tracking-display);
     line-height: var(--leading-tight);
+    text-wrap: balance;
   }
-  .steps {
-    display: grid;
-    gap: 0.6em;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    counter-reset: step;
+  .where {
+    max-width: 24em;
     color: var(--media-ink-2);
+    font-size: 1.1em;
+    text-wrap: pretty;
   }
-  .steps li {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 0.7em;
-    counter-increment: step;
-  }
-  .steps li::before {
-    content: counter(step);
-    display: grid;
-    place-items: center;
-    width: 1.8em;
-    height: 1.8em;
-    border: 1px solid var(--media-line-strong);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel-raised);
+  strong {
     color: var(--media-ink);
-    font-size: 0.8em;
-    font-weight: var(--weight-bold);
-    font-variant-numeric: tabular-nums;
-  }
-  .steps strong {
-    color: var(--media-ink);
-  }
-  .code {
-    display: grid;
-    justify-items: center;
-    gap: 1em;
-    min-width: 0;
+    font-weight: var(--weight-semibold);
   }
   .pin {
     display: flex;
-    gap: 0.14em;
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 4em;
+    gap: 0.16em;
+    margin-block: 0.1em;
+    font-size: 6.4em;
     font-weight: var(--weight-bold);
-    font-variant-numeric: tabular-nums;
+    letter-spacing: var(--tracking-display);
     line-height: 1;
   }
-  .pin span {
-    display: grid;
-    place-items: center;
-    width: 1.05em;
-    height: 1.4em;
-    border: 1px solid var(--media-line-strong);
-    border-radius: var(--radius);
-    background: var(--media-bg);
-  }
   /* A PIN the PC turned down or that ran out. */
-  .pin.spent span {
+  .pin.spent {
     color: var(--media-idle);
     text-decoration: line-through;
-  }
-  p {
-    margin: 0;
   }
   .waiting {
     display: flex;
@@ -135,7 +83,7 @@
   .pulse {
     width: 0.6em;
     height: 0.6em;
-    border-radius: var(--radius-pill);
+    border-radius: 50%;
     background: var(--media-ok);
     animation: breathe var(--pulse-duration) var(--ease-standard) infinite alternate;
   }
@@ -150,9 +98,8 @@
     }
   }
   .error {
-    max-width: 22em;
+    max-width: 24em;
     color: var(--media-danger);
-    text-align: center;
   }
   .device {
     color: var(--media-idle);
@@ -162,10 +109,10 @@
     color: var(--media-ink-2);
   }
   .action {
-    min-width: 10em;
+    min-width: 9em;
     min-height: max(44px, 2.8em);
-    padding: 0.5em 1.2em;
-    border: 2px solid var(--media-accent);
+    padding: 0.5em 1.4em;
+    border: 0;
     border-radius: var(--radius);
     background: var(--media-accent);
     color: var(--media-accent-ink);
@@ -174,19 +121,27 @@
     cursor: pointer;
   }
   .action:focus {
-    outline: 4px solid var(--media-focus);
+    outline: 3px solid var(--media-focus);
     outline-offset: 4px;
+  }
+  .stone {
+    width: 100%;
+    height: 72vh;
+    border-radius: var(--radius-xl);
+    object-fit: cover;
   }
   @media (max-width: 900px) {
     .pair {
       grid-template-columns: minmax(0, 1fr);
-      padding: 1.4em;
+    }
+    .stone {
+      display: none;
     }
     h1 {
-      font-size: 1.7em;
+      font-size: 1.8em;
     }
     .pin {
-      font-size: 3.2em;
+      font-size: 4.6em;
     }
   }
 </style>

@@ -212,16 +212,21 @@ test('the game page opens with a cover-lit header: launcher, name, state, stream
   const facts = studio.studioFacts({ name: 'Portal 2', 'device-overrides': { tv: {}, deck: {} }, 'capture-window': 'window', 'not-installed': true });
   assert.deepEqual(facts.map(fact => fact.text), ['Not installed', 'Streams its window', '2 device profiles']);
   assert.equal(facts[0].tone, 'warn');
-  assert.deepEqual(studio.studioFacts({ name: 'Desktop' }).map(fact => fact.text), ['Host stream settings']);
+  assert.deepEqual(studio.studioFacts({ name: 'Desktop' }).map(fact => fact.text), ['Uses the default settings']);
   assert.deepEqual(studio.studioFacts({ name: 'A', 'device-overrides': { tv: {} } }).map(fact => fact.text), ['1 device profile']);
-  const out = render(Header, { props: { name: 'Portal 2', uuid: 'steam-620', launcher: 'Steam', status: 'running', facts } }).body;
+  const out = render(Header, { props: { name: 'Portal 2', app: { name: 'Portal 2', uuid: 'steam-620' }, launcher: 'Steam', status: 'running', facts } }).body;
   assert.match(out, /<h1[^>]*>Portal 2<\/h1>/);
   assert.match(out, /Steam/);
   assert.match(out, /Running/);
   assert.match(out, /<ul class="facts[^"]*" aria-label="Stream profile">/);
-  // One thumbnail for the router to morph, with no second cover behind the controls.
-  assert.equal((out.match(/data-cover="steam-620"/g) ?? []).length, 1);
-  assert.doesNotMatch(out, /class="wash/);
+  // The cover and the light it throws. The router morphs the first one, so the real cover leads; neither
+  // is read out, the heading names the game, and the page does not link to itself.
+  assert.equal((out.match(/data-cover="steam-620"/g) ?? []).length, 2);
+  assert.match(out, /<span class="cover[^"]*" aria-hidden="true">[\s\S]*?data-cover="steam-620"[\s\S]*?<span class="glow[^"]*" aria-hidden="true">[\s\S]*?data-cover="steam-620"/);
+  assert.doesNotMatch(out, /href="\/library\/steam-620"/);
+  // A cover chosen and not yet saved shows on the stage.
+  assert.match(render(Header, { props: { name: 'Portal 2', app: { name: 'Portal 2', uuid: 'steam-620' }, src: 'data:image/png;base64,chosen' } }).body,
+    /<img src="data:image\/png;base64,chosen"/);
   assert.match(render(Header, { props: { name: 'Notepad' } }).body, /Your own app/);
   const page = source('library/AppEditor.svelte');
   assert.match(page, /\{#if isNew\}\s*<PageHeader title="New app"/);

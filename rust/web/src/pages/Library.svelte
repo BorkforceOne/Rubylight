@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-    import Button from '../components/Button.svelte';
+  import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Skeleton from '../components/Skeleton.svelte';

@@ -495,7 +495,7 @@ test('a passing inventory cannot enable Work and stale details cannot report rea
   assert.match(stale, /Work status is out of date/);
   assert.match(stale, /Last known PC checks/);
   assert.doesNotMatch(stale, /Workstation Mode is ready|Set up Workstation Mode/);
-  assert.match(stale, /href="\/"/);
+  assert.doesNotMatch(stale, /<button/, 'an old report offers nothing to press');
   const blocked = panel({ checks: [{ ...checks[0], state: 'blocked' }] });
   assert.match(blocked, /href="[^"]*setting=encoder"/);
 });
@@ -1084,8 +1084,7 @@ test('ReadinessPanel renders optional owned repair action with elevation/restart
     },
   });
   assert.match(body, /Restore virtual speaker route/);
-  assert.match(body, /Requires administrator confirmation/);
-  assert.match(body, /Requires a Windows restart/);
+  assert.match(body, /Needs administrator confirmation and a Windows restart\./);
   assert.match(body, /Review repair/);
 });
 
@@ -1361,14 +1360,11 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
     },
   });
 
-  assert.match(body, /PC checks &amp; safe repairs/);
-  assert.match(body, /Approved applications/);
-  assert.match(body, /Shared folders/);
-  assert.match(body, /Listener, audio &amp; presentation/);
-  assert.match(body, /Drive roots like <code>C:\\<\/code> are blocked for safety/);
+  const steps = [...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<h3 id="[^"]*-step-\d"[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
+  assert.deepEqual(steps, ['PC checks', 'Approved applications', 'Shared folders', 'Port, sound and view']);
+  assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
-  assert.match(body, /Admin prompt/);
-  assert.match(body, /Sign-out required/);
+  assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
   assert.match(body, /Import from Games &amp; Apps/);
   assert.match(body, /Not verified on this host/);
   assert.match(body, /Enable &amp; verify Workstation Mode/);
@@ -1537,7 +1533,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
   }).body;
   assert.match(readyHtml, /Workstation Mode is ready/);
   assert.doesNotMatch(readyHtml, /Review this PC’s checks/);
-  assert.match(readyHtml, /Optional/);
+  assert.match(readyHtml, /Pending, optional/);
   assert.equal(workstations.isTransitionalSetupState('checking'), true);
   assert.equal(workstations.isTransitionalSetupState('starting'), true);
   assert.equal(workstations.isTransitionalSetupState('repairing'), true);
@@ -1650,10 +1646,13 @@ test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom hos
   // L2: SetupPanel.svelte renders wrapping full-value previews for BOTH new application and new folder composers.
   const { readFileSync } = await import('node:fs');
   const setupSource = readFileSync(new URL('./src/components/workstations/SetupPanel.svelte', import.meta.url), 'utf8');
-  assert.match(setupSource, /newAppName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
-  assert.match(setupSource, /newAppPath\.trim\(\)[\s\S]*full-path-preview/);
-  assert.match(setupSource, /newFolderName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
-  assert.match(setupSource, /newFolderPath\.trim\(\)[\s\S]*full-path-preview/);
+  const snippet = (name) => setupSource.match(new RegExp(`\\{#snippet ${name}\\([\\s\\S]*?\\{/snippet\\}`))[0];
+  assert.match(snippet('value'), /\{#if text\.trim\(\)\.length > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
+  assert.match(snippet('path'), /\{#if text\.trim\(\)\}\s*<p class="full-path-preview"[\s\S]*?><code>\{text\}<\/code>/);
+  assert.match(setupSource, /render value\('new-app-name', 'Display name', newAppName,/);
+  assert.match(setupSource, /'new-app', 'Executable path \(\.exe\)', 'executable', newAppPath,/);
+  assert.match(setupSource, /render value\('new-folder-name', 'Folder label', newFolderName,/);
+  assert.match(setupSource, /'new-folder', 'Folder path', 'directory', newFolderPath,/);
 });
 
 test('additive agent summary stays absent for legacy hosts and renders live controls on ActiveSessionPanel', () => {
@@ -2274,7 +2273,7 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
   }
 });
 
-test('SetupPanel enables Retry verification and surfaces footer repair CTA when enabled setup is blocked', () => {
+test('a blocked enabled setup can retry verification, and its repair is offered once, above the setup', async () => {
   const saved = {
     ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
     enabled: true,
@@ -2298,28 +2297,40 @@ test('SetupPanel enables Retry verification and surfaces footer repair CTA when 
     },
   ];
 
-  // Blocked with no unsaved edits: primary button switches to enabled "Retry verification"
-  // and footer banner offers direct repair CTA.
-  const blockedHtml = render(SetupPanel, {
-    props: {
-      saved,
-      draft: workstations.cloneProvisioning(saved),
-      checks,
-      setupState: 'blocked',
-      setupMessage: 'Windows Clipboard history is turned on for the signed-in account.',
-      repair,
-      open: true,
-      onsave: () => {},
-      onreset: () => {},
-      onrepair: () => {},
-    },
-  }).body;
+  // Blocked with no unsaved edits: primary button switches to enabled "Retry verification".
+  const setup = (props) =>
+    render(SetupPanel, {
+      props: {
+        saved,
+        draft: workstations.cloneProvisioning(saved),
+        checks,
+        setupState: 'blocked',
+        setupMessage: 'Windows Clipboard history is turned on for the signed-in account.',
+        repair,
+        open: true,
+        onsave: () => {},
+        onreset: () => {},
+        onrepair: () => {},
+        ...props,
+      },
+    }).body;
+  const blockedHtml = setup();
   assert.match(blockedHtml, /Retry verification/);
   assert.doesNotMatch(
     blockedHtml,
     /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Retry verification/,
   );
-  assert.match(blockedHtml, /Turn off clipboard history and sync/);
+  assert.match(blockedHtml, /Clipboard privacy/);
+  assert.doesNotMatch(blockedHtml, /Turn off clipboard history and sync/);
+  // Without a top repair the check offers its own.
+  assert.match(setup({ repair: null }), /<button[^>]*>(?:(?!<\/button>)[\s\S])*?Turn off clipboard history and sync/);
+  // The page puts the readiness panel, with the same repair, right before the setup.
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
+  assert.match(
+    page,
+    /<div class="mode">\s*<ReadinessPanel[\s\S]*?repair=\{status\.repair \?\? null\}[\s\S]*?onrepair=\{[^\n]*pendingRepair = action\)\}\s*\/>\s*<SetupPanel[\s\S]*?repair=\{status\.repair \?\? null\}/,
+  );
 
   // ReadinessPanel puts blocked Clipboard privacy at the top finding with Review repair.
   const readinessHtml = render(ReadinessPanel, {

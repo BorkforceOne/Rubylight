@@ -197,9 +197,10 @@
 
   <div class="toolbar">
     <div class="search"><SearchField label="Search the log" bind:value={query} onsearch={() => (current = null)} onkeydown={searchKeys} /></div>
+    <!-- The count stays in the page, so the first result is read out too. -->
+    <span class="count num" class:visually-hidden={!pattern} aria-live="polite">{matchLabel}</span>
     {#if pattern}
       <div class="steps">
-        <span class="count num" aria-live="polite">{matchLabel}</span>
         <button class="step" aria-label="Previous match" aria-keyshortcuts="Shift+Enter" title="Previous match (Shift+Enter)" disabled={!hits.total} onclick={() => go(-1)}>
           <span class="up"><Icon name="chevron" size={18} /></span>
         </button>
@@ -264,7 +265,6 @@
     gap: 0;
   }
   .count {
-    margin-inline-end: var(--space-1);
     color: var(--muted);
     font-size: var(--text-sm);
     white-space: nowrap;

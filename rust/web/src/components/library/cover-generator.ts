@@ -225,3 +225,6 @@ export function generateCoverSvg(options: CoverOptions): string {
 export function generateCoverDataUrl(options: CoverOptions): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(generateCoverSvg(options))}`;
 }
+
+/** Rubylight's own stone: the picture on sign-in, on an invite and where a TV pairs. */
+export const brandStone = (): string => generateCoverDataUrl({ name: 'Rubylight', style: 'geometric', hue: 'ruby' });

@@ -13,12 +13,13 @@ const sources = await server.ssrLoadModule('/src/components/library/LauncherSour
 const { schema, groupAnchor } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
 const { LAUNCHER_GROUPS } = await server.ssrLoadModule('/src/lib/schema/library.ts');
 
-test('every launcher’s Options sits on its name line, so its status line keeps one line on desktop', () => {
-  const name = source.match(/<span class="name">([\s\S]*?)<\/span>\s*<span class="state/);
-  assert.ok(name, 'the launcher name line comes before its status line');
-  assert.match(name[1], /\{#if key\}<a class="choose" href=\{optionsHref\(source\.source\)\} use:link aria-label="\{source\.name\} options">Options<\/a>/);
-  // Nothing between the text column and the switch takes the status line's width.
-  assert.doesNotMatch(source, /<\/span>\s*\{#if source\.source === 'steam'\}<a class="choose"/);
+test('every launcher’s Options is a gear beside its switch, named for the launcher, and leaves the status line its width', () => {
+  // The same gear for each launcher that has a setting, and for Playnite.
+  assert.match(source, /\{#if key\}\s*\{@render options\(source\.source, source\.name\)\}\s*<label/);
+  assert.match(source, /\{#snippet options\([^\n]*\)\}\s*<a class="options" href=\{optionsHref\(source\)\} use:link aria-label="\{name\} options" title="\{name\} options"><Icon name="settings"[^\n]*<\/a>\s*\{\/snippet\}/);
+  // A fixed square: the text column takes the rest of the row.
+  assert.match(source, /\.options \{[^}]*flex: none;[^}]*width: var\(--control-height\);\s*height: var\(--control-height\);/);
+  assert.match(source, /<strong id="launcher-\{source\.source\}">\{source\.name\}<\/strong>\s*<span class="state /);
 });
 
 test('each launcher’s Options opens its own group on All settings › Games', () => {
@@ -87,14 +88,14 @@ test('Playnite shows once, in the launcher list, and keeps its plugin, options a
   assert.doesNotMatch(page, /PlayniteSource/, 'no second Playnite bar under the panel');
   assert.match(source, /api\.playnite\.install\(\)/);
   assert.match(source, /'Update plugin' : 'Install plugin'/);
-  assert.match(source, /href=\{optionsHref\('playnite'\)\} use:link aria-label="Playnite options">Options<\/a>/);
+  assert.match(source, /\{@render options\('playnite', 'Playnite'\)\}/);
   assert.match(source, /plugin \$\{playnite\.installed_version\}/);
   // The panel's Sync now still syncs Playnite while it runs.
   assert.match(source, /playnite\?\.active \? api\.playnite\.sync\(\)/);
 });
 
 test('the panel links to All settings › Games, not the old tab names', () => {
-  assert.match(source, /<a href=\{GAMES_SETTINGS\} use:link>All settings › Games<\/a>/);
+  assert.match(source, /<a href=\{GAMES_SETTINGS\} use:link>Change this in Settings<\/a>/);
   assert.equal(sources.GAMES_SETTINGS, '/settings/games');
   for (const file of ['src/components/library/LauncherSources.svelte', 'src/pages/LibraryImport.svelte', 'src/components/library/AppEditor.svelte', 'src/components/library/LosslessSettings.svelte']) {
     const text = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');

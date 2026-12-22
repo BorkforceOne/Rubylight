@@ -14,11 +14,13 @@ const {
   categoryLabel,
   codecName,
   durationText,
+  formatText,
   fpsText,
   lossText,
   matches,
   p95Text,
   pictureText,
+  rateText,
   reasonLabel,
   reasonTone,
 } = await server.ssrLoadModule('/src/lib/session-history.ts');
@@ -77,9 +79,14 @@ test('a session shows what it ran: codec, picture, rate and HDR', () => {
   assert.equal(codecName('av1'), 'AV1');
   assert.equal(codecName('pyrowave'), 'PyroWave');
   assert.equal(codecName(''), 'Unknown video format');
-  assert.equal(pictureText(entry()), 'HEVC · 2560×1440 · 120 fps');
-  assert.equal(pictureText(entry({ hdr: true })), 'HEVC · 2560×1440 · HDR · 120 fps');
-  assert.equal(pictureText(entry({ width: 0, height: 0, codec: '', fps: 0 })), 'Unknown video format');
+  // The table gives the size, how it was sent, and the frame rate each their own words.
+  assert.equal(pictureText(entry()), '2560×1440');
+  assert.equal(formatText(entry()), 'HEVC');
+  assert.equal(formatText(entry({ hdr: true })), 'HEVC, HDR');
+  assert.equal(formatText(entry({ codec: '' })), 'Unknown video format');
+  assert.equal(rateText(entry()), '119.4 of 120 fps');
+  assert.equal(rateText(entry({ fps: 0 })), '119.4 fps');
+  assert.equal(rateText(entry({ mean_fps: 0 })), '–');
   assert.equal(fpsText(119.44), '119.4 fps');
   assert.equal(fpsText(0), '–');
 });
@@ -90,18 +97,18 @@ test('bitrate, loss and duration read as measured, not as the request', () => {
   assert.equal(bitrateText(entry({ mean_bitrate_kbps: 0, bitrate_kbps: 0 })), '–');
   assert.equal(
     bitrateText(entry({ mean_bitrate_kbps: 0, bitrate_kbps: 20_000 })),
-    '20.0 Mbps of 50.0 Mbps'
+    '20.0 of 50.0 Mbps'
   );
   // The network held the encoder below the rate the stream asked for: both
   // figures are shown, and an entry saved before the request was recorded
   // still reads as its single rate.
   assert.equal(
     bitrateText(entry({ bitrate_kbps: 40_000, requested_bitrate_kbps: 80_000 })),
-    '47.6 Mbps of 80.0 Mbps'
+    '47.6 of 80.0 Mbps'
   );
   assert.equal(
     bitrateText(entry({ mean_bitrate_kbps: 0, bitrate_kbps: 40_000, requested_bitrate_kbps: 80_000 })),
-    '40.0 Mbps of 80.0 Mbps'
+    '40.0 of 80.0 Mbps'
   );
   assert.equal(
     bitrateText(entry({ bitrate_kbps: 40_000, requested_bitrate_kbps: 0 })),
@@ -122,7 +129,7 @@ test('p95 shows only where the host has a 5% tail to report', () => {
   // Fewer than 20 sampled seconds: the lead-in shows no figure.
   assert.equal(p95Text(0), '–');
   // A start that never ran carries no picture either.
-  assert.equal(pictureText(entry({ width: 0, height: 0, fps: 0 })), 'HEVC');
+  assert.equal(pictureText(entry({ width: 0, height: 0, fps: 0 })), '–');
 });
 
 test('the search finds a device, a game, a codec or a reason, in any case', () => {
@@ -157,10 +164,17 @@ test('the page reads the history once and the live streams through the shared po
   assert.match(page, /up to the last \$\{caps\.limit\}, kept for \$\{caps\.days\} days/);
   // A newer response must not be overwritten by an older one.
   assert.match(page, /const id = \+\+latest;[\s\S]*?if \(id !== latest\) return;/);
-  // The history table explains its two unusual figures.
-  assert.match(page, /p95 is the frame rate the slowest 5% of sampled seconds ran at or below/);
-  assert.match(page, /Loss is what the\s+device reported missing/);
-  assert.match(page, /p95 \{p95Text\(entry\.p95_fps\)\}/);
+  // The history table explains its two unusual figures, and shows each only where there is one.
+  assert.match(page, /5% low is the frame rate the slowest 5% of sampled seconds ran at or below/);
+  assert.match(page, /Lost is the share of\s+the video the device reported missing/);
+  assert.match(page, /\{#if p95Text\(entry\.p95_fps\) !== '–'\}<span class="sub">5% low \{p95Text\(entry\.p95_fps\)\}<\/span>\{\/if\}/);
+  assert.match(page, /\{#if lossText\(entry\) !== '–'\}<span class="sub">\{lossText\(entry\)\} lost<\/span>\{\/if\}/);
+  // Its rows lead with the game's cover, and become labelled blocks on a phone.
+  assert.match(page, /<Table caption="Ended stream sessions" stack>/);
+  assert.match(page, /<GameLabel name=\{entry\.app \|\| 'No game'\} \{apps\}>\{entry\.device_name \|\| 'Unknown device'\}<\/GameLabel>/);
+  for (const label of ['Ended', 'Length', 'Picture', 'Frame rate', 'Bitrate', 'How it ended']) {
+    assert.match(page, new RegExp(`data-label="${label}"`), label);
+  }
 });
 
 test('a stream that ends while the page is open reloads the history at once', () => {
@@ -184,11 +198,13 @@ test('a stream that ends while the page is open reloads the history at once', ()
   assert.match(page, /stopStreams\(\);/);
 });
 
-test('Sessions draws its title, live section and search box without a host', () => {
+test('Sessions draws its title, history and search box without a host, and no empty live section', () => {
   const out = render(Sessions, { props: {} }).body;
   assert.match(out, /<h1[^>]*>Sessions<\/h1>/);
-  assert.match(out, /Live now/);
-  assert.match(out, /Loading the live streams/);
-  assert.match(out, />Search sessions</);
-  assert.match(out, /placeholder="Search a device or game"/);
+  assert.match(out, /Loading the session history/);
+  // With nothing live there is nothing to say; a failed read still shows, with its Retry.
+  assert.doesNotMatch(out, /Live now/);
+  assert.match(source('pages/Sessions.svelte'),
+    /\{#if streamsError \|\| others\.length\}\s*<Panel title=\{staged\.length \? 'Other connections' : 'Live now'\} flush>\s*\{#if streamsError\}[\s\S]*?<LoadState error=\{streamsError\}[^\n]*onretry=\{refreshStreams\}/);
+  assert.match(out, /<input type="search" aria-label="Search sessions" placeholder="Search a device or game"/);
 });

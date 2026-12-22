@@ -80,6 +80,7 @@
         </li>
       {/each}
     </ul>
+    <p class="usage">Scripts send their token with each request: <code>Authorization: Bearer &lt;token&gt;</code></p>
   {/if}
 </Panel>
 
@@ -103,6 +104,13 @@
   }
   li + li {
     border-top: 1px solid var(--line);
+  }
+  .usage {
+    padding: var(--space-3) var(--inset);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
   }
   .info {
     display: grid;
