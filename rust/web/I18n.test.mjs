@@ -58,6 +58,10 @@ test('defaults of properties, small words and the shared tables are texts too', 
 test('names, identifiers, paths and what a person typed are no texts', () => {
   assert.deepEqual(step('<h2>{game.name}</h2><code>Rubylight MCP</code>').keys, []);
   assert.deepEqual(step("export const a = [event.key === 'Enter', state === 'RUNNING', 'C:\\\\Games', 'calc(100% - 2px)', '/api/apps', new Set(['idle'])];", 'lib/sample.ts').keys, []);
+  // A key goes to the PC by its code; only the button's own word is a text.
+  const typed = step("<button onclick={() => queue.key('Enter')}>Enter</button>", 'play/PlayTypeText.svelte');
+  assert.deepEqual(typed.keys, ['Enter']);
+  assert.match(typed.code, /queue\.key\('Enter'\)\}>\{__t\("Enter"\)\}</);
   // The page loader's names must stay as they are in every language.
   const app = transform(readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8'), { file: 'App.svelte', runtime: './lib/i18n' });
   assert.match(app.code, /return 'Settings';/);

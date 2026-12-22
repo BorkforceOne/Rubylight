@@ -23,12 +23,12 @@ const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'cite', 'code', 'em', 'i', 'kbd
 const LITERAL = new Set(['code', 'kbd', 'pre', 'samp']);
 /** Elements that may hold only text. */
 const TEXT_ONLY = new Set(['option', 'textarea', 'title']);
-/** Calls whose words are looked up, compared or logged, never shown. */
+/** Calls whose words are looked up, compared, logged or sent to the PC (`key('Enter')`), never shown. */
 const PLAIN_CALLS = new Set([
   'addEventListener', 'removeEventListener', 'querySelector', 'querySelectorAll', 'closest', 'matches', 'createElement',
   'createElementNS', 'getItem', 'setItem', 'removeItem', 'getContext', 'setContext', 'getElementById', 'setProperty',
   'getPropertyValue', 'setAttribute', 'getAttribute', 'removeAttribute', 'hasAttribute', 'split', 'test', 'exec', 'match',
-  'matchAll', 'debug', 'log', 'info', 'warn', 'dispatchEvent', 'postMessage', 'append', 'subtle', 'importKey', 'fetch',
+  'matchAll', 'debug', 'log', 'info', 'warn', 'dispatchEvent', 'postMessage', 'append', 'subtle', 'importKey', 'fetch', 'key',
 ]);
 /** Calls that compare a text with another: their words follow a translation but are no text of their own. */
 const COMPARING_CALLS = new Set(['includes', 'startsWith', 'endsWith', 'indexOf', 'has', 'get', 'delete', 'replace', 'replaceAll']);
