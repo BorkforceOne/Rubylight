@@ -250,7 +250,7 @@ mod tests {
                 .unwrap();
         };
         run(&session);
-        assert_eq!(pad.streamed(), [session.launch.id.clone()]);
+        assert_eq!(pad.streamed(), std::slice::from_ref(&session.launch.id));
         assert!(session.stopping() && !session.failed());
         // Without a provider the stream fails. It never falls back to the PC.
         fixture.host.background_games.take();

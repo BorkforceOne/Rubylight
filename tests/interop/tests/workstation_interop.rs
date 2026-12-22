@@ -2837,7 +2837,7 @@ enum Game {
     /// Nightjar's second window, on the device that also has Work open.
     SameDevice(
         Arc<butterpollo_stream::state::Session>,
-        nightjar_core::session::Session,
+        Box<nightjar_core::session::Session>,
         common::Recorder,
     ),
     /// Moonlight on another paired device.
@@ -2851,7 +2851,7 @@ impl Game {
     async fn start(work: &Work, same_device: bool) -> Result<Self> {
         Ok(if same_device {
             let (_, session, stream, recorder) = common::stream(&work.h, &work.client).await?;
-            Self::SameDevice(session, stream, recorder)
+            Self::SameDevice(session, Box::new(stream), recorder)
         } else {
             let launch = work.h.launch(0, false).await?;
             let (session, client) = work.h.play(&launch).await?;
