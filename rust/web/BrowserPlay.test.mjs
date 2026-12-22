@@ -10,6 +10,7 @@ globalThis.location ??= new URL('http://localhost/');
 const server = await createTestServer();
 const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
+const signalling = await server.ssrLoadModule('/src/lib/webrtc/signalling.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
 const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
 const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
@@ -409,4 +410,45 @@ test('each page hears the mouse between frames, and each stream sends it so', ()
   for (const file of ['./src/lib/webrtc/client.ts', './src/lib/webrtc/guest.ts']) {
     assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /bufferedAmount \?\? 0,\s*motionClock\(\),/, file);
   }
+});
+
+test('a start that was stopped cannot fail the one after it', async (t) => {
+  let socket;
+  const globals = {
+    WebSocket: class {
+      sent = [];
+      constructor() { socket = this; }
+      send(data) { this.sent.push(JSON.parse(data)); }
+      close() {}
+    },
+    MediaStream: class {},
+    RTCRtpReceiver: { getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264' }] }) },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const real = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    t.after(() => (real ? Object.defineProperty(globalThis, name, real) : delete globalThis[name]));
+  }
+  const receive = (message) => socket.onmessage({ data: JSON.stringify({ version: 2, ...message }) });
+  const opening = client.ConsoleStream.connect('token', 'wss://pc/api/webrtc/signal');
+  socket.protocol = signalling.PROTOCOL;
+  socket.onopen();
+  receive({ type: 'authenticated' });
+  receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }] });
+  const stream = await opening;
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
+  const begin = (app) => stream.start(app, choice, { play: async () => {}, srcObject: null }, () => {});
+  const refuse = (message) => receive({ type: 'error', requestType: 'start-session', code: 'internal-error', message });
+
+  // The host still launches the first game when the player stops it and picks another.
+  const first = begin('1');
+  stream.disconnect();
+  await assert.rejects(first, /The stream was stopped/);
+  const second = begin('2');
+  refuse('The first game did not start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(socket.sent.at(-1).type, 'start-session', 'the second start goes on');
+  refuse('The second game did not start');
+  await assert.rejects(second, /The second game did not start/);
+  assert.equal(socket.sent.at(-1).type, 'stop-session');
 });

@@ -1,0 +1,1 @@
+- **Picking another game in the browser no longer fails with the first one's error.** When you stopped a game that was still starting and picked another one, a failed launch of the first game stopped the second.

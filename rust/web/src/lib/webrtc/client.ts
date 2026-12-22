@@ -367,6 +367,9 @@ export class ConsoleStream {
   ) {
     this.stopListening = this.sig.on((message: Message) => {
       if (message.type === 'error' && STREAM_REQUESTS.includes(String(message.requestType))) {
+        // Before the offer it may be about the start before this one, stopped while the host was
+        // still at it: `request` below hands each start its own answer.
+        if (message.requestType === 'start-session' && !this.pc) return;
         const error = new SignallingError(String(message.message ?? message.code), String(message.code ?? ''));
         fail(error);
         if (this.input) this.end(error.message, true);
