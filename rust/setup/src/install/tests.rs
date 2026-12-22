@@ -527,22 +527,23 @@ fn setup_refuses_streams_pending_connections_and_apps() {
             "<RustHostSessionCount>{}</RustHostSessionCount><RustHostPendingSessionCount>{}</RustHostPendingSessionCount><RustHostApplicationActive>{}</RustHostApplicationActive>",
             counts[0], counts[1], counts[2]
         );
-        assert_eq!(check_idle(&response).is_ok(), counts == [0, 0, 0]);
+        assert_eq!(reports_idle(&response), counts == [0, 0, 0]);
     }
     // A non-Rust host (no RustHostVersion) cannot say and is stopped as
     // before; a Rust host asked on its LAN bind_address blanks its
     // counts, which may mean a stream, so it is refused as busy.
-    assert!(check_idle("<state>SUNSHINE_SERVER_FREE</state>").is_ok());
-    assert!(check_idle("<RustHostVersion>2.0.0-rc.21</RustHostVersion><RustHostSessionCount></RustHostSessionCount><RustHostPendingSessionCount></RustHostPendingSessionCount><RustHostApplicationActive></RustHostApplicationActive>").is_err());
-    assert!(
-        check_idle(
-            "<state>SUNSHINE_SERVER_FREE</state><RustHostSessionCount></RustHostSessionCount>"
-        )
-        .is_ok()
-    );
-    assert!(check_idle("").is_ok());
+    assert!(reports_idle("<state>SUNSHINE_SERVER_FREE</state>"));
+    assert!(!reports_idle(
+        "<RustHostVersion>2.0.0-rc.21</RustHostVersion><RustHostSessionCount></RustHostSessionCount><RustHostPendingSessionCount></RustHostPendingSessionCount><RustHostApplicationActive></RustHostApplicationActive>"
+    ));
+    assert!(reports_idle(
+        "<state>SUNSHINE_SERVER_FREE</state><RustHostSessionCount></RustHostSessionCount>"
+    ));
+    assert!(reports_idle(""));
     // Positive idle answers still pass, and the reported version parses.
-    assert!(check_idle("<RustHostVersion>2.0.0</RustHostVersion><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>0</RustHostPendingSessionCount><RustHostApplicationActive>0</RustHostApplicationActive>").is_ok());
+    assert!(reports_idle(
+        "<RustHostVersion>2.0.0</RustHostVersion><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>0</RustHostPendingSessionCount><RustHostApplicationActive>0</RustHostApplicationActive>"
+    ));
     assert_eq!(
         rust_host_version_in("<RustHostVersion> 3.1.0 </RustHostVersion>"),
         Some("3.1.0".to_owned())
@@ -551,15 +552,52 @@ fn setup_refuses_streams_pending_connections_and_apps() {
     assert!(is_rust_host("<RustHostVersion>3.1.0</RustHostVersion>"));
     assert!(!is_rust_host("<state>FREE</state>"));
 }
+/// 8.0.2 on gaming-pc after a Work check whose cleanup failed; a game started with Launch on PC
+/// gives the same answer. Neither is a stream, and setup says so before it closes anything.
+#[test]
+fn an_open_game_or_what_8_0_reports_after_a_failed_work_check_is_named() -> Result<()> {
+    let answer = |sessions: &str, pending: &str| {
+        format!(
+            "HTTP/1.1 200 OK\r\n\r\n<root status_code=\"200\"><currentgame>0</currentgame><state>SUNSHINE_SERVER_FREE</state><RustHostVersion>8.0.2</RustHostVersion><RustHostSessionCount>{sessions}</RustHostSessionCount><RustHostPendingSessionCount>{pending}</RustHostPendingSessionCount><RustHostApplicationActive>1</RustHostApplicationActive></root>"
+        )
+    };
+    assert_eq!(activity_in(&answer("0", "0")), Activity::Open);
+    for (sessions, pending) in [("1", "0"), ("0", "1"), ("", "0"), ("0", "")] {
+        assert_eq!(activity_in(&answer(sessions, pending)), Activity::Streaming);
+    }
+    let host = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = host.local_addr()?;
+    let left = answer("0", "0");
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        use std::io::{Read, Write};
+        for _ in 0..2 {
+            let (mut socket, _) = host.accept()?;
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte)?;
+                request.push(byte[0]);
+            }
+            socket.write_all(left.as_bytes())?;
+        }
+        Ok(())
+    });
+    // A quiet setup changes nothing and names the way on, which then works.
+    let refused = ensure_idle(address, false).unwrap_err();
+    assert_eq!(crate::exit::code(&refused), crate::exit::STREAMING);
+    let text = refused.to_string();
+    assert!(
+        text.contains("--end-streams") && !text.contains("Disconnect"),
+        "{text}"
+    );
+    ensure_idle(address, true)?;
+    server.join().unwrap()?;
+    Ok(())
+}
 #[test]
 fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {
     // Windows refuses a closed loopback port only after about two seconds.
     let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    let ensure_idle = |address, end_streams| {
-        ensure_idle_at(address, end_streams, |response| {
-            super::leftover::activity_in(response, || false)
-        })
-    };
     ensure_idle(closed, false)?;
     let silent = std::net::TcpListener::bind("127.0.0.1:0")?;
     ensure_idle(silent.local_addr()?, false)?;

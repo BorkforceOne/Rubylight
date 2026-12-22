@@ -1,9 +1,6 @@
 //! Side-by-side port allocation, profile creation and host health probing.
-use super::{
-    leftover::{Activity, activity_in, nothing_open},
-    profile::profile_empty,
-};
-use crate::{detect, host_service, log::line, system};
+use super::profile::profile_empty;
+use crate::{detect, host_service, log::line};
 use anyhow::{Context, Result, bail};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -521,19 +518,17 @@ pub fn web_port(profile: &Path) -> u16 {
         .unwrap_or(47989);
     base + 1
 }
-/// The first value of `name` that is not empty, as the host reads it.
-pub(super) fn conf_value<'a>(conf: &'a str, name: &str) -> Option<&'a str> {
-    conf.lines().find_map(|line| {
-        let (key, value) = line.split('#').next()?.split_once('=')?;
-        let value = value.trim().trim_matches('"').trim();
-        (key.trim() == name && !value.is_empty()).then_some(value)
-    })
-}
 /// Where the host answers serverinfo: its bind_address, or this PC when
 /// that is blank, all interfaces or not an address (the host then listens
-/// on all of them or only on this PC).
+/// on all of them or only on this PC). The first value that is not empty
+/// counts, as the host reads it.
 pub(super) fn probe_address(conf: &str) -> IpAddr {
-    conf_value(conf, "bind_address")
+    conf.lines()
+        .find_map(|line| {
+            let (key, value) = line.split('#').next()?.split_once('=')?;
+            let value = value.trim().trim_matches('"').trim();
+            (key.trim() == "bind_address" && !value.is_empty()).then_some(value)
+        })
         .and_then(|value| value.parse::<IpAddr>().ok())
         .filter(|address| !address.is_unspecified())
         .unwrap_or(IpAddr::from([127, 0, 0, 1]))
@@ -543,18 +538,33 @@ pub(crate) fn probe(profile: &Path) -> SocketAddr {
     SocketAddr::new(probe_address(&conf_text(profile)), web_port(profile) - 1)
 }
 
-/// What the host at `profile`'s address is busy with; one that doesn't answer is idle.
-pub(crate) fn activity(profile: &Path) -> Activity {
-    serverinfo(probe(profile)).map_or(Activity::Idle, |response| activity_of(profile, &response))
+/// What a host reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Activity {
+    Idle,
+    /// A stream or a queued launch, or a host that doesn't say.
+    Streaming,
+    /// No stream, but a game or Work is still open. Rubylight 8.0.0 to 8.0.2 also say so for hours
+    /// after a Work check whose cleanup failed. A game started from the console looks exactly
+    /// the same from outside, so setup never takes this for nothing.
+    Open,
 }
-fn activity_of(profile: &Path, response: &str) -> Activity {
-    activity_in(response, || {
-        let nothing = nothing_open(profile, response, web_port(profile), system::one_desktop);
-        if nothing {
-            line("the host reports an active app, but nothing is open: a Work check left its note");
-        }
-        nothing
-    })
+/// What the host at `profile`'s address reports; one that doesn't answer is idle.
+pub(crate) fn activity(profile: &Path) -> Activity {
+    serverinfo(probe(profile)).map_or(Activity::Idle, |response| activity_in(&response))
+}
+pub(super) fn activity_in(response: &str) -> Activity {
+    let count = |field| host_count(response, field);
+    if reports_idle(response) {
+        Activity::Idle
+    } else if count("RustHostSessionCount") == Some(0)
+        && count("RustHostPendingSessionCount") == Some(0)
+        && count("RustHostApplicationActive").is_some()
+    {
+        Activity::Open
+    } else {
+        Activity::Streaming
+    }
 }
 /// Refuse to stop a host that reports a stream, a queued launch or a running
 /// app, unless the user chose to end them (`end_streams`). A host that cannot
@@ -562,18 +572,9 @@ fn activity_of(profile: &Path, response: &str) -> Activity {
 /// none is running (Windows refuses a closed loopback port only after about
 /// two seconds), or it is Vibepollo, Apollo or Sunshine. A Rust host whose
 /// counts are blank (a LAN bind_address) may be streaming and is refused.
-pub(crate) fn ensure_idle(profile: &Path, end_streams: bool) -> Result<()> {
-    ensure_idle_at(probe(profile), end_streams, |response| {
-        activity_of(profile, response)
-    })
-}
-pub(super) fn ensure_idle_at(
-    address: SocketAddr,
-    end_streams: bool,
-    activity: impl FnOnce(&str) -> Activity,
-) -> Result<()> {
+pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> {
     match serverinfo(address) {
-        Ok(response) => match activity(&response) {
+        Ok(response) => match activity_in(&response) {
             Activity::Idle => Ok(()),
             busy if end_streams => {
                 line(format!("the host is busy ({busy:?}); ending that as asked"));
@@ -650,17 +651,16 @@ fn missing_idle_count(response: &str) -> bool {
         .iter()
         .any(|field| host_count(response, field).is_none())
 }
-pub(super) fn check_idle(response: &str) -> Result<()> {
-    check_nonzero_counts(response)?;
+pub(super) fn reports_idle(response: &str) -> bool {
+    if check_nonzero_counts(response).is_err() {
+        return false;
+    }
     // A Rust host asked on a LAN bind_address blanks its counts, so a
     // present answer with missing counts may still be streaming: treat it
     // as busy, as `ensure_idle_positive` does for a repair. Only a
     // non-Rust answer (no RustHostVersion) or no answer at all stays
     // permissive, as before.
-    if is_rust_host(response) && missing_idle_count(response) {
-        return Err(crate::exit::streaming());
-    }
-    Ok(())
+    !(is_rust_host(response) && missing_idle_count(response))
 }
 /// The repair's idle check: proceeds only on a positive idle answer, every
 /// count present and 0. A host that does not answer, or answers with blank

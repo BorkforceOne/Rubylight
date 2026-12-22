@@ -563,7 +563,7 @@ fn run_install(args: &Arguments) -> i32 {
         return not_installed(args, &exit::other_host(&hosts));
     }
     // Sampled for the dialogs below and re-probed before installing (see
-    // the re-probe after them); both stay false in a quiet run.
+    // the re-probe after them); a quiet run keeps these values.
     let mut activity = Activity::Idle;
     let mut previous_host = false;
     // A quiet run applies the saved Wake-on-LAN choice; an update that did not ask leaves the

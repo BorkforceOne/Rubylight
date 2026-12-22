@@ -256,7 +256,7 @@ fn prepare(
     // The new backup must hold one whole version, not what an interrupted
     // update left. Stop the service first if recovery is actually needed so
     // loaded binaries do not block `Backup::restore` from removing added files.
-    install::ensure_idle(profile, end_streams)?;
+    install::ensure_idle(install::probe(profile), end_streams)?;
     let result_path = profile.join("update-result.json");
     if has_pending_recovery(&result_path) {
         progress.set("Stopping Rubylight…");
@@ -308,7 +308,7 @@ fn prepare(
         .map(|e| e.path.clone())
         .chain(["manifest.json".into(), "uninstall.exe".into()])
         .collect();
-    if let Err(error) = install::ensure_idle(profile, end_streams) {
+    if let Err(error) = install::ensure_idle(install::probe(profile), end_streams) {
         remove_work(&work);
         return Err(error);
     }
