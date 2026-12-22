@@ -3,7 +3,7 @@
   import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
-  import Icon from '../components/Icon.svelte';
+  import SearchField from '../components/SearchField.svelte';
   import GameLabel from '../components/library/GameLabel.svelte';
   import LiveCommandStage from '../components/overview/LiveCommandStage.svelte';
   import { heroGame } from '../components/overview/now-playing';
@@ -211,11 +211,7 @@
 
   <!-- Nothing to search once the history is known to be empty. -->
   {#snippet search()}
-    <label class="search">
-      <Icon name="search" size={16} />
-      <span class="visually-hidden">Search sessions</span>
-      <input type="search" placeholder="Search a device or game" bind:value={query} autocomplete="off" />
-    </label>
+    <div class="search"><SearchField label="Search sessions" placeholder="Search a device or game" bind:value={query} /></div>
   {/snippet}
   <Panel
     title="History"
@@ -333,32 +329,12 @@
     font-size: var(--text-sm);
   }
   .search {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
     width: 300px;
-    max-width: 100%;
-    padding: 0 var(--space-3);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    color: var(--muted);
   }
-  .search input {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: var(--control-height);
-    border: 0;
-    background: none;
-    color: var(--ink);
-    font: inherit;
-    font-size: var(--text-sm);
-  }
-  .search input:focus-visible {
-    outline: none;
-  }
-  .search:focus-within {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
+  @media (max-width: 620px) {
+    .search {
+      width: calc(100vw - 2 * var(--space-4));
+    }
   }
   .session {
     min-width: 180px;

@@ -1,12 +1,18 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  let { title, subtitle, actions }: { title: string; subtitle?: string; actions?: Snippet } = $props();
+  let { title, subtitle, actions, inline = false }: {
+    title: string;
+    subtitle?: string;
+    actions?: Snippet;
+    /** One short action: it stays beside the title on a phone too. */
+    inline?: boolean;
+  } = $props();
 </script>
 
 <!-- One rule on every page: actions sit on the title's line, centred on it, and
      the subtitle runs underneath. On a phone they move under the title and subtitle. -->
-<header class="page-header" class:has-subtitle={subtitle} class:has-actions={actions}>
+<header class="page-header" class:has-subtitle={subtitle} class:has-actions={actions && !inline}>
   <h1>{title}</h1>
   {#if subtitle}<p class="subtitle muted">{subtitle}</p>{/if}
   {#if actions}<div class="actions">{@render actions()}</div>{/if}

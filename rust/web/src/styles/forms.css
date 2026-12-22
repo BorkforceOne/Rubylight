@@ -54,34 +54,20 @@
   appearance: none;
   text-overflow: ellipsis;
   padding-inline-end: var(--space-6);
-  background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%),
-    linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
+  /* The console's chevron, from two strokes, so it takes the theme's colour. */
+  background-image: linear-gradient(45deg, transparent 39%, var(--ink-2) 43%, var(--ink-2) 57%, transparent 61%),
+    linear-gradient(135deg, transparent 39%, var(--ink-2) 43%, var(--ink-2) 57%, transparent 61%);
   background-position:
-    calc(100% - 17px) 52%,
-    calc(100% - 12px) 52%;
-  background-size: 5px 5px;
+    calc(100% - 20px) calc(50% + 1px),
+    calc(100% - 15px) calc(50% + 1px);
+  background-size: 6px 6px;
   background-repeat: no-repeat;
 }
 .select:dir(rtl),
 [dir='rtl'] .select {
   background-position:
-    12px 52%,
-    17px 52%;
-}
-@media (max-width: 520px) {
-  .select {
-    font-size: var(--text-sm);
-    padding-inline-end: var(--space-5);
-    background-position:
-      calc(100% - 13px) 52%,
-      calc(100% - 8px) 52%;
-  }
-  .select:dir(rtl),
-  [dir='rtl'] .select {
-    background-position:
-      8px 52%,
-      13px 52%;
-  }
+    15px calc(50% + 1px),
+    20px calc(50% + 1px);
 }
 /* Standalone menus and short numeric fields inside wide single-column panels never stretch edge to edge. */
 :where(.panel, .disclosure) :where(.select, input.input[type='number']):not(.form-grid *, .path-picker *) {

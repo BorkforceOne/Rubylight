@@ -106,11 +106,12 @@
 
 {#snippet addApp()}
   <Button variant="primary" icon="plus" href="/library/import">Add games</Button>
-  <Button href="/library/new">Add manually</Button>
+  <!-- On a phone this waits on the Add games page. -->
+  <span class="wide"><Button href="/library/new">Add manually</Button></span>
 {/snippet}
 
 {#if editing === null}
-  <PageHeader title="Games" subtitle={apps?.length ? guidance : undefined} actions={apps?.length === 0 ? undefined : addApp} />
+  <PageHeader title="Games" subtitle={apps?.length ? guidance : undefined} actions={apps?.length === 0 ? undefined : addApp} inline />
 
   {#if loadError}
     <div class="notice danger load-error" role="alert">
@@ -191,6 +192,14 @@
 {/if}
 
 <style>
+  .wide {
+    display: contents;
+  }
+  @media (max-width: 600px) {
+    .wide {
+      display: none;
+    }
+  }
   .empty-library {
     border-radius: var(--radius-lg);
     background: var(--panel);

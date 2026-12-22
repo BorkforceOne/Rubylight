@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
   import LoadState from '../LoadState.svelte';
   import Panel from '../Panel.svelte';
+  import SearchField from '../SearchField.svelte';
   import { api, type TokenScope } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
-  import { displayPath, methodWord, scopeGroup, scopeLabel, scopeRisk, SESSION_ONLY_SCOPES, type ScopeRisk } from './scopes';
+  import { displayPath, methodWord, scopeGroup, scopeLabel, scopeRisk, SESSION_ONLY_SCOPES } from './scopes';
   import { copyText } from '../../lib/clipboard';
 
   let { oncreated }: { oncreated: () => Promise<void> } = $props();
@@ -65,13 +65,13 @@
     ),
   );
 
-  const riskText = (risk: ScopeRisk) => (risk === 'read' ? 'View only' : risk === 'danger' ? 'Full control' : 'Can change');
-  const routeRisk = (route: TokenScope): ScopeRisk =>
-    route.methods.some((method) => scopeRisk(route.path, method) === 'danger')
-      ? 'danger'
-      : route.methods.every((method) => scopeRisk(route.path, method) === 'read')
-        ? 'read'
-        : 'change';
+  /** View and Change say themselves what they allow; only what can break something carries a word. */
+  const fullControl = (route: TokenScope) => route.methods.some((method) => scopeRisk(route.path, method) === 'danger');
+  const chosenIn = (group: { routes: TokenScope[] }) =>
+    group.routes.reduce((sum, route) => sum + route.methods.filter((method) => chosen.has(key(method, route.path))).length, 0);
+  /** A handful of paths lie open; a long list opens a group at a time, or all of them for a search. */
+  const FEW = 24;
+  const allOpen = $derived((routes?.length ?? 0) <= FEW || query.trim() !== '');
 
   async function loadRoutes() {
     try {
@@ -138,59 +138,49 @@
   }
 </script>
 
-<Panel title="Create a token" description="Choose what the script may do, in plain words. View-only permissions can look; full-control ones can also quit, restart or remove things.">
+<Panel title="Create a token" description="Pick only what the script needs. It can do nothing else." flush>
   {#if secret}
-    <div class="stack issued" bind:this={secretBox} tabindex="-1" aria-label="New token">
+    <div class="issued" bind:this={secretBox} tabindex="-1" aria-label="New token">
       <p class="notice warn" role="status">
         <Icon name="alert" />
-        <span>Copy this token now. It is not shown again; if you lose it, revoke it and create another.</span>
+        <span>Copy this token now. It is not shown again. If you lose it, revoke it and create another.</span>
       </p>
       <div class="secret">
         <code class="mono" aria-label="New token">{secret}</code>
-        <Button size="sm" icon="copy" onclick={copy}>Copy</Button>
-      </div>
-      <div class="row">
+        <Button variant="primary" icon="copy" onclick={copy}>Copy</Button>
         <Button onclick={() => (secret = null)}>Done</Button>
       </div>
+      <p class="muted">The script sends it with each request: <code>Authorization: Bearer &lt;token&gt;</code></p>
     </div>
   {:else if routes && routes.length === 0}
     <EmptyState icon="key" title="No API paths to grant">
       <p>This host offers no API paths for tokens. Update Rubylight, then come back to create one.</p>
     </EmptyState>
   {:else if routes}
-    <div class="stack">
-      <div class="search">
-        <label class="visually-hidden" for="route-search">Search what a token can do</label>
-        <span class="search-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
-        <input
-          id="route-search"
-          class="input"
-          type="search"
-          placeholder="Search — for example games, view, or /api/apps"
-          autocomplete="off"
-          spellcheck="false"
-          bind:value={query}
-        />
-      </div>
-      <div class="selection">
-        <div class="row">
-          <Button size="sm" disabled={busy || shownKeys.length === 0 || shownChosen === shownKeys.length} onclick={selectShown}>Select all shown</Button>
-          <Button size="sm" variant="ghost" disabled={busy || !chosen.size} onclick={() => chosen.clear()}>Clear selection</Button>
-        </div>
-        <span class="muted">“Select all shown” only selects the paths the search shows.</span>
-      </div>
-      {#each grouped as group (group.name)}
-        <section aria-label={group.name}>
-          <h3 class="group-title">{group.name}</h3>
-          <ul class="routes" aria-label={group.name}>
-            {#each group.routes as route (route.path)}
-              {@const risk = routeRisk(route)}
-              {@const sessionOnlyRow = sessionOnlyPath(route.path)}
-              <li class:picked={route.methods.some((method) => chosen.has(key(method, route.path)))}>
-                <span class="path">
-                  <span class="path-label">{scopeLabel(route.path)}</span>
-                  <span class="mono path-raw">{displayPath(route.path)}</span>
-                </span>
+    <div class="toolbar">
+      <div class="search"><SearchField label="Search what a token can do" placeholder="Search permissions" bind:value={query} /></div>
+      <Button size="sm" disabled={busy || shownKeys.length === 0 || shownChosen === shownKeys.length} onclick={selectShown}>
+        {query.trim() ? 'Select all shown' : 'Select all'}
+      </Button>
+    </div>
+    {#each grouped as group (group.name)}
+      {@const picked = chosenIn(group)}
+      <details class="group" open={allOpen}>
+        <summary>
+          <h3>{group.name}</h3>
+          <span class="muted">{picked ? `${picked} chosen` : group.routes.length}</span>
+        </summary>
+        <ul class="routes" aria-label={group.name}>
+          {#each group.routes as route (route.path)}
+            {@const sessionOnlyRow = sessionOnlyPath(route.path)}
+            <li>
+              <span class="path">
+                <span class="path-label">{scopeLabel(route.path)}{#if !sessionOnlyRow && fullControl(route)}{' '}<span class="risk">Full control</span>{/if}</span>
+                <span class="mono path-raw">{displayPath(route.path)}</span>
+              </span>
+              {#if sessionOnlyRow}
+                <span class="muted">Host sign-in only</span>
+              {:else}
                 <span class="methods">
                   {#each route.methods as method (method)}
                     <label class="method">
@@ -198,49 +188,51 @@
                         type="checkbox"
                         aria-label="{method} {displayPath(route.path)}"
                         checked={chosen.has(key(method, route.path))}
-                        disabled={busy || sessionOnlyRow}
+                        disabled={busy}
                         onchange={(event) => toggle(method, route.path, event.currentTarget.checked)}
                       />
-                      <span>{methodWord(method)}</span>
-                      <span class="mono muted method-raw">{method}</span>
+                      <span title={method}>{methodWord(method)}</span>
                     </label>
                   {/each}
                 </span>
-                {#if sessionOnlyRow}
-                  <Badge tone="neutral">Host sign-in only</Badge>
-                {:else}
-                  <Badge tone={risk === 'danger' ? 'danger' : risk === 'change' ? 'warn' : 'neutral'}>{riskText(risk)}</Badge>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {:else}
-        <p class="none muted">No API paths match “{query.trim()}”. Search looks at names, groups, paths and methods.</p>
-      {/each}
-      <div class="footer">
-        <span class="muted count">
-          {#if chosen.size}
-            {chosen.size} {chosen.size === 1 ? 'permission' : 'permissions'} on {scopes.length}
-            {scopes.length === 1 ? 'path' : 'paths'}{dangerCount ? ` · ${dangerCount} full-control` : ''}
-          {:else}
-            No permissions selected
-          {/if}
-        </span>
-        <div class="row">
-          <!-- The ruby fill arrives with the first permission: a faded one reads as broken. -->
-          <Button variant={scopes.length ? 'primary' : 'secondary'} icon="key" {busy} disabled={!scopes.length} onclick={create}>Create token</Button>
-        </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </details>
+    {:else}
+      <p class="none muted">No API paths match “{query.trim()}”. Search looks at names, groups, paths and methods.</p>
+    {/each}
+    <div class="bar">
+      <span class="count" class:muted={!chosen.size}>
+        {#if chosen.size}
+          {chosen.size} {chosen.size === 1 ? 'permission' : 'permissions'} on {scopes.length}
+          {scopes.length === 1 ? 'path' : 'paths'}{#if dangerCount}<span class="risk">, {dangerCount} full-control</span>{/if}
+        {:else}
+          No permissions selected
+        {/if}
+      </span>
+      <div class="row">
+        {#if chosen.size}<Button variant="ghost" disabled={busy} onclick={() => chosen.clear()}>Clear selection</Button>{/if}
+        <!-- The ruby fill arrives with the first permission: a faded one reads as broken. -->
+        <Button variant={scopes.length ? 'primary' : 'secondary'} icon="key" {busy} disabled={!scopes.length} onclick={create}>Create token</Button>
       </div>
     </div>
   {:else}
-    <LoadState error={loadError} what="the API paths" onretry={loadRoutes} />
+    <div class="loading"><LoadState error={loadError} what="the API paths" onretry={loadRoutes} /></div>
   {/if}
 </Panel>
 
 <style>
-  .issued {
+  .issued,
+  .loading {
+    display: grid;
     gap: var(--space-4);
+    padding: var(--inset);
+    font-size: var(--text-sm);
+  }
+  .issued {
+    border-radius: var(--radius-lg);
   }
   .issued:focus-visible {
     outline: var(--focus-width) solid var(--focus);
@@ -248,115 +240,119 @@
   }
   .secret {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    gap: var(--space-2);
   }
   .secret code {
-    flex: 1;
+    flex: 1 1 260px;
     min-width: 0;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
     overflow-wrap: anywhere;
     user-select: all;
-    font-size: var(--text-sm);
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-4) var(--inset);
   }
   .search {
-    position: relative;
-    max-width: 360px;
+    flex: 1 1 240px;
+    min-width: 0;
   }
-  .search .input {
-    padding-left: calc(var(--space-6) - 2px);
-  }
-  .search-icon {
-    position: absolute;
-    left: 9px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    pointer-events: none;
-  }
-  .selection {
-    display: grid;
-    gap: var(--space-2);
+  .group {
+    border-top: 1px solid var(--line);
     font-size: var(--text-sm);
   }
-  .group-title {
-    margin: 0 0 var(--space-2);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink-2);
-  }
-  .routes {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    max-height: 420px;
-    overflow: auto;
-  }
-  .routes li {
+  summary {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
-    padding: calc(var(--space-2) - 1px) var(--space-3);
-    border-bottom: 1px solid var(--line);
+    gap: var(--space-3);
+    padding-inline: var(--inset);
+    min-height: 52px;
   }
-  .routes li:last-child {
-    border-bottom: 0;
-  }
-  .routes li.picked {
+  summary:hover {
     background: var(--sunken);
   }
-  .none {
+  summary:focus-visible {
+    outline-offset: -3px;
+  }
+  h3 {
     font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    letter-spacing: normal;
   }
-  .path {
-    /* Grows to a fixed column on wide screens so the methods line up. */
-    flex: 1 1 auto;
-    max-width: 320px;
-    min-width: 0;
-    display: grid;
-    gap: 1px;
-  }
-  .path-label {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
-    overflow-wrap: anywhere;
-  }
-  .path-raw {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    overflow-wrap: anywhere;
-  }
-  .methods {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-  }
-  .method {
-    display: inline-flex;
-    align-items: center;
-    gap: calc(var(--space-1) + 1px);
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-  .method input {
+  .routes {
     margin: 0;
-    accent-color: var(--accent);
+    padding: 0 var(--inset) var(--space-3);
+    list-style: none;
   }
-  .method-raw {
-    font-size: var(--text-xs);
-  }
-  .footer {
+  .routes li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
+    gap: 0 var(--space-4);
+    min-height: 52px;
+    padding-block: var(--space-1);
+  }
+  .path {
+    display: grid;
+    flex: 1 1 240px;
+    gap: 1px;
+    min-width: 0;
+    line-height: var(--leading-snug);
+  }
+  .path-label {
+    font-weight: var(--weight-medium);
+    overflow-wrap: anywhere;
+  }
+  .path-raw {
+    color: var(--muted);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .risk {
+    color: var(--danger);
+    font-weight: var(--weight-medium);
+  }
+  .path-label .risk {
+    margin-inline-start: var(--space-1);
+    font-size: var(--text-xs);
+  }
+  .methods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-5);
+  }
+  .method {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-height);
+    cursor: pointer;
+  }
+  .none {
+    padding: var(--space-3) var(--inset);
+    font-size: var(--text-sm);
+  }
+  /* The count and the button stay in reach while a long list scrolls. */
+  .bar {
+    position: sticky;
+    bottom: var(--dock-space, 0px);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding: var(--space-3) var(--inset);
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    background: var(--panel);
   }
   .count {
     font-size: var(--text-sm);

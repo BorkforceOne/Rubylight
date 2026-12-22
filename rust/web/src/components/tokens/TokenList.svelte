@@ -1,7 +1,6 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import Button from '../Button.svelte';
-  import EmptyState from '../EmptyState.svelte';
   import LoadState from '../LoadState.svelte';
   import Panel from '../Panel.svelte';
   import { api, type ApiToken } from '../../lib/api';
@@ -48,10 +47,6 @@
   {/if}
   {#if tokens === null}
     <div class="pad"><LoadState {error} what="the tokens" onretry={onchange} /></div>
-  {:else if tokens.length === 0}
-    <EmptyState icon="key" title="No API tokens">
-      <p>Create one below for each script that needs access.</p>
-    </EmptyState>
   {:else}
     <ul>
       {#each tokens as token (token.hash)}
@@ -59,9 +54,7 @@
         {@const open = expanded.has(token.hash)}
         <li>
           <div class="info">
-            <div class="head">
-              <strong>Created {created(token.created_at)}</strong>
-            </div>
+            <strong>Created {created(token.created_at)}</strong>
             <p class="scopes mono">
               {open ? list.join(', ') : list.slice(0, SUMMARY).join(', ')}{#if !open && list.length > SUMMARY}, …{/if}
             </p>
@@ -101,50 +94,41 @@
   }
   li {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: var(--space-4);
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
     padding: var(--space-3) var(--inset);
-    border-bottom: 1px solid var(--line);
+    font-size: var(--text-sm);
   }
-  li:last-child {
-    border-bottom: 0;
+  li + li {
+    border-top: 1px solid var(--line);
   }
   .info {
     display: grid;
-    gap: var(--space-1);
-    min-width: 0;
+    flex: 1 1 260px;
     justify-items: start;
-  }
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-1) var(--space-3);
-    font-size: var(--text-sm);
-  }
-  .head strong {
-    font-weight: var(--weight-semibold);
+    gap: 2px;
+    min-width: 0;
   }
   .scopes {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
-    overflow-wrap: anywhere;
-    line-height: 1.55;
-  }
-  .more {
-    border: 0;
-    background: none;
-    padding: 0;
     color: var(--muted);
     font-size: var(--text-xs);
+    line-height: var(--leading);
+    overflow-wrap: anywhere;
+  }
+  .more {
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--ink-2);
+    font-weight: var(--weight-medium);
     text-decoration: underline;
-    text-underline-offset: 2px;
+    text-underline-offset: 3px;
     cursor: pointer;
   }
   .more:hover {
     color: var(--ink);
   }
-  /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
 </style>

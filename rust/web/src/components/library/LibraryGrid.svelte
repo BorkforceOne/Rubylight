@@ -3,6 +3,7 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
+  import SearchField from '../SearchField.svelte';
   import AppCover from './AppCover.svelte';
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
@@ -243,25 +244,7 @@
 
 <div class="library">
   <div class="toolbar">
-    <div class="search">
-      <label class="visually-hidden" for="{uid}-search">Search games by name</label>
-      <span class="search-icon"><Icon name="search" size={16} /></span>
-      <input
-        id="{uid}-search"
-        class="input"
-        type="search"
-        placeholder="Search by name"
-        autocomplete="off"
-        spellcheck="false"
-        bind:value={query}
-        onkeydown={(event) => {
-          if (event.key === 'Escape' && query) {
-            event.preventDefault();
-            query = '';
-          }
-        }}
-      />
-    </div>
+    <div class="search"><SearchField label="Search games by name" placeholder="Search by name" bind:value={query} /></div>
     <div class="filters">
       {#if filterOptions.length}
         <select class="select source-filter" aria-label="Filter games" bind:value={filter}>
@@ -279,35 +262,6 @@
         </select>
       </div>
     </div>
-    {#if !selecting}
-      <span class="push">
-        <div class="view-switch" role="group" aria-label="Library layout">
-          <button
-            type="button"
-            class="view-btn"
-            class:active={view === 'grid'}
-            aria-pressed={view === 'grid'}
-            aria-label="Cover grid"
-            title="Cover grid"
-            onclick={() => setView('grid')}
-          >
-            <Icon name="library" size={16} />
-          </button>
-          <button
-            type="button"
-            class="view-btn"
-            class:active={view === 'list'}
-            aria-pressed={view === 'list'}
-            aria-label="Compact list"
-            title="Compact list"
-            onclick={() => setView('list')}
-          >
-            <Icon name="menu" size={16} />
-          </button>
-        </div>
-        <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}>Select</Button>
-      </span>
-    {/if}
   </div>
 
   {#if selecting}
@@ -356,6 +310,35 @@
     </p>
     {#if hasActiveView && !selecting && shown.length > 0}
       <button type="button" class="text-action clear-link" onclick={clearFilters}>Clear filters</button>
+    {/if}
+    {#if !selecting}
+      <span class="push">
+        <div class="view-switch" role="group" aria-label="Library layout">
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'grid'}
+            aria-pressed={view === 'grid'}
+            aria-label="Cover grid"
+            title="Cover grid"
+            onclick={() => setView('grid')}
+          >
+            <Icon name="library" size={16} />
+          </button>
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'list'}
+            aria-pressed={view === 'list'}
+            aria-label="Compact list"
+            title="Compact list"
+            onclick={() => setView('list')}
+          >
+            <Icon name="menu" size={16} />
+          </button>
+        </div>
+        <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}>Select</Button>
+      </span>
     {/if}
   </div>
 
@@ -500,21 +483,8 @@
     align-items: center;
   }
   .search {
-    position: relative;
     flex: 1 1 240px;
     min-width: 0;
-  }
-  .search-icon {
-    position: absolute;
-    inset-inline-start: calc(var(--space-3) + 2px);
-    top: 50%;
-    display: grid;
-    transform: translateY(-50%);
-    color: var(--muted);
-    pointer-events: none;
-  }
-  .search .input {
-    padding-inline-start: calc(var(--space-7) - 8px);
   }
   .sort {
     display: flex;
@@ -530,10 +500,8 @@
   .filters { display: contents; }
   .source-filter { flex: 0 1 15rem; }
   @container (max-width: 800px) {
-    .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+    .toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
     .filters {
-      grid-column: 1 / -1;
-      grid-row: 2;
       display: grid;
       grid-auto-flow: column;
       grid-auto-columns: minmax(0, 1fr);
@@ -541,16 +509,6 @@
     }
     .filters:has(.source-filter) .sort label { position: absolute; clip-path: inset(50%); }
     .sort .select { width: 100%; }
-    .toolbar:not(:has(.push)) .search { grid-column: 1 / -1; }
-  }
-  @container (max-width: 520px) {
-    .toolbar .search { grid-column: 1 / -1; grid-row: 1; }
-    .toolbar .push {
-      grid-column: 1 / -1;
-      grid-row: 3;
-      justify-content: space-between;
-      margin-inline-start: 0;
-    }
   }
   @container (max-width: 330px) {
     .filters { grid-auto-flow: row; }
@@ -615,9 +573,8 @@
     min-height: var(--control-height);
     display: flex;
     align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-3);
   }
   .summary {
     display: flex;

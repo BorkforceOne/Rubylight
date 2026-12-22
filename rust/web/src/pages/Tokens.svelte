@@ -21,14 +21,10 @@
 </script>
 
 <div class="page">
-  <PageHeader title="API tokens" subtitle="Give scripts access to selected API paths without sharing your password." />
-  <div class="stack">
-    <p class="notice usage">
-      <span>Scripts send the token with each request: <code>Authorization: Bearer &lt;token&gt;</code></span>
-    </p>
-    <TokenList {tokens} {error} onchange={load} />
-    <CreateToken oncreated={load} />
-  </div>
+  <PageHeader title="API tokens" subtitle="Let a script use parts of Rubylight without your password." />
+  <!-- Nothing to list yet: the page starts with making the first one. -->
+  {#if error || tokens?.length}<TokenList {tokens} {error} onchange={load} />{/if}
+  <CreateToken oncreated={load} />
 </div>
 
 <style>
@@ -36,18 +32,5 @@
     display: grid;
     gap: var(--space-5);
     min-width: 0;
-  }
-  .stack {
-    gap: var(--space-5);
-  }
-  .usage {
-    overflow-wrap: anywhere;
-  }
-  code {
-    padding: 1px var(--space-1-5);
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-xs);
-    background: var(--panel);
-    white-space: normal;
   }
 </style>

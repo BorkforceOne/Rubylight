@@ -65,6 +65,7 @@
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
+  import Panel from '../Panel.svelte';
   import Icon from '../Icon.svelte';
   import Switch from '../settings/Switch.svelte';
   import RomProfilesControl from '../settings/RomProfilesControl.svelte';
@@ -289,18 +290,12 @@
   }
 </script>
 
-<section class="sources-section" aria-labelledby="sources-heading">
-  <header class="section-head">
-    <div class="section-title">
-      <h2 id="sources-heading">Where your games come from</h2>
-      <p class="muted">Games installed with these launchers join your library automatically.</p>
-    </div>
-    <div class="section-actions">
-      <Button size="sm" icon="refresh" busy={syncing} disabled={loading && !catalog} onclick={() => syncAll()}>Sync now</Button>
-    </div>
-  </header>
+<Panel title="Where your games come from" description="Games installed with these launchers join your library automatically." flush>
+  {#snippet actions()}
+    <Button icon="refresh" busy={syncing} disabled={loading && !catalog} onclick={() => syncAll()}>Sync now</Button>
+  {/snippet}
   {#if error}
-    <p class="notice danger" role="alert">Could not read the launchers: {error} <Button size="sm" onclick={load}>Retry</Button></p>
+    <div class="problem"><p class="notice danger" role="alert"><span>Could not read the launchers: {error}</span> <Button size="sm" onclick={load}>Retry</Button></p></div>
   {/if}
   {#if !catalog && loading}
     <ul class="sources" aria-busy="true" aria-label="Launchers">
@@ -315,14 +310,11 @@
         <li class="source" class:off={source.state === 'disabled' || absent}>
           <span class="tile" aria-hidden="true"><LauncherMark source={source.source} /></span>
           <span class="text">
-            <!-- The options link sits by the name so the status line keeps the row's width. -->
-            <span class="name">
-              <strong id="launcher-{source.source}">{source.name}</strong>
-              {#if key}<a class="choose" href={optionsHref(source.source)} use:link aria-label="{source.name} options">Options</a>{/if}
-            </span>
+            <strong id="launcher-{source.source}">{source.name}</strong>
             <span class="state {state.tone}">{#if state.tone === 'warn'}<Icon name="alert" size={14} />{/if}{state.text}</span>
           </span>
           {#if key}
+            {@render options(source.source, source.name)}
             <label
               class="switch-label"
               class:disabled={absent}
@@ -339,7 +331,7 @@
           {:else if source.source === 'rom'}
             <Button size="sm" onclick={openRomProfiles}>Manage profiles</Button>
           {:else}
-            <a class="choose action-link" href={optionsHref(source.source)} use:link>Choose folders</a>
+            <Button size="sm" href={optionsHref(source.source)}>Choose folders</Button>
           {/if}
           {#if saving === key && key}<span class="visually-hidden" role="status">Saving…</span>{/if}
         </li>
@@ -348,10 +340,7 @@
         <li class="source" class:off={!playnite.enabled}>
           <span class="tile" aria-hidden="true"><LauncherMark source="playnite" /></span>
           <span class="text">
-            <span class="name">
-              <strong id="launcher-playnite">Playnite</strong>
-              <a class="choose" href={optionsHref('playnite')} use:link aria-label="Playnite options">Options</a>
-            </span>
+            <strong id="launcher-playnite">Playnite</strong>
             <span class="state {playnite.enabled ? (playnite.installed ? 'ok' : 'warn') : 'muted'}">
               {playniteState}
             </span>
@@ -363,6 +352,7 @@
               </span>
             {/if}
           </span>
+          {@render options('playnite', 'Playnite')}
           <label class="switch-label">
             <span class="visually-hidden">Add games from Playnite</span>
             <Switch checked={playnite.enabled} describedby="launcher-playnite" onchange={(on) => toggle('playnite_enabled', on)} />
@@ -373,7 +363,7 @@
     <p class="foot muted">
       {automatic ? 'Every installed game is added by itself and removed when you uninstall it.' : 'Launchers that do not sync automatically are synced with Sync now.'}
       {#if playnite?.active}While Playnite runs, it adds the games of every launcher.{/if}
-      <span class="links"><a href="/library/import" use:link>Add games</a> · <a href={GAMES_SETTINGS} use:link>All settings › Games</a></span>
+      <a href={GAMES_SETTINGS} use:link>Change this in Settings</a>
     </p>
     {#if removed.length > 0}
       <div class="foot muted removed">
@@ -382,7 +372,11 @@
       </div>
     {/if}
   {/if}
-</section>
+</Panel>
+
+{#snippet options(source: Parameters<typeof optionsHref>[0], name: string)}
+  <a class="options" href={optionsHref(source)} use:link aria-label="{name} options" title="{name} options"><Icon name="settings" size={18} /></a>
+{/snippet}
 
 <Dialog
   bind:open={restoreOpen}
@@ -435,65 +429,34 @@
 </Dialog>
 
 <style>
-  .sources-section {
-    display: grid;
-    gap: var(--space-3);
-    margin-top: var(--space-4);
-    padding-top: var(--space-5);
-    border-top: 1px solid var(--line);
-    min-width: 0;
-  }
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--space-3) var(--space-4);
-  }
-  .section-title {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .section-title h2 {
-    font-size: var(--text-lg);
-    letter-spacing: var(--tracking-tight);
-  }
-  .section-title p {
-    font-size: var(--text-sm);
-  }
-  .section-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+  .problem {
+    padding: var(--space-4) var(--inset) 0;
   }
   .sources {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
-    gap: var(--space-1) var(--space-5);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+    gap: 0 var(--space-7);
     margin: 0;
-    padding: 0;
+    padding: var(--space-2) var(--inset);
     list-style: none;
   }
   .source {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    min-height: 60px;
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--line);
     min-width: 0;
+    min-height: 60px;
+    padding-block: var(--space-2);
   }
   .tile {
-    flex: none;
     display: grid;
+    flex: none;
     place-items: center;
     width: 38px;
     height: 38px;
-    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
-    background: var(--panel);
-    color: var(--ink-2);
+    background: var(--control);
+    color: var(--ink);
   }
   .off .tile {
     background: var(--sunken);
@@ -503,26 +466,21 @@
     color: var(--ink-2);
   }
   .text {
-    flex: 1;
-    min-width: 0;
     display: grid;
+    flex: 1;
     gap: 2px;
+    min-width: 0;
+    line-height: var(--leading-snug);
   }
   .text strong {
     font-weight: var(--weight-semibold);
-  }
-  .name {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 0 var(--space-2);
   }
   .state {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    font-size: var(--text-xs);
     color: var(--muted);
+    font-size: var(--text-xs);
   }
   .state.ok {
     color: var(--ink-2);
@@ -534,6 +492,20 @@
     display: flex;
     margin-top: var(--space-1);
   }
+  .options {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    margin-inline-end: calc(-1 * var(--space-2));
+    border-radius: var(--radius);
+    color: var(--muted);
+  }
+  .options:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
   .switch-label {
     display: inline-flex;
     align-items: center;
@@ -542,34 +514,6 @@
   }
   .switch-label.disabled {
     cursor: not-allowed;
-  }
-  .links {
-    white-space: nowrap;
-  }
-  .choose {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    text-decoration: none;
-    white-space: nowrap;
-    border-radius: var(--radius-xs);
-  }
-  .choose:hover,
-  .choose:focus-visible {
-    color: var(--accent-text);
-    text-decoration: underline;
-  }
-  .action-link,
-  .links a {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
-    color: var(--accent-text);
-    text-decoration: none;
-  }
-  .action-link:hover,
-  .action-link:focus-visible,
-  .links a:hover,
-  .links a:focus-visible {
-    text-decoration: underline;
   }
   .placeholder .tile {
     background: var(--skeleton);
@@ -583,24 +527,16 @@
     background: var(--skeleton);
   }
   .foot {
-    margin-top: var(--space-1);
+    padding: var(--space-3) var(--inset);
+    border-top: 1px solid var(--line);
     font-size: var(--text-sm);
-  }
-  .notice {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    flex-wrap: wrap;
   }
   .removed {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    margin-top: var(--space-1);
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
+    gap: var(--space-2) var(--space-3);
   }
   .pick-all {
     display: flex;
@@ -627,13 +563,6 @@
   }
   .check:hover {
     background: var(--sunken);
-  }
-  .check input {
-    flex: none;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    accent-color: var(--accent);
   }
   .rom-dialog-body {
     max-height: 60vh;

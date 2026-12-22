@@ -544,14 +544,16 @@
   }
   .enter {
     flex: none;
+    background: var(--panel-raised);
   }
   kbd {
     display: inline-block;
     min-width: 1.6em;
     padding: 2px var(--space-1-5);
     border-radius: var(--radius-xs);
-    background: var(--sunken);
+    background: var(--control);
     color: var(--ink-2);
+    font-family: inherit;
     font-size: var(--text-xs);
     line-height: 1.4;
     text-align: center;

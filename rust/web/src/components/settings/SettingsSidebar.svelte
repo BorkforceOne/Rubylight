@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import Icon from '../Icon.svelte';
+  import SearchField from '../SearchField.svelte';
   import type { SettingsTab, TabId } from '../../lib/settings-schema';
 
   let {
@@ -26,19 +26,7 @@
 </script>
 
 <div class="side">
-  <div class="search">
-    <Icon name="search" size={16} />
-    <input
-      class="input"
-      type="search"
-      placeholder="Search settings"
-      aria-label="Search settings"
-      autocomplete="off"
-      spellcheck="false"
-      bind:value={query}
-      oninput={onsearchinput}
-    />
-  </div>
+  <div class="search"><SearchField label="Search settings" bind:value={query} onsearch={onsearchinput} /></div>
 
   <label class="picker">
     <span class="visually-hidden">Settings tab</span>
@@ -98,18 +86,6 @@
   }
   .search {
     max-width: 640px;
-    position: relative;
-    color: var(--muted);
-  }
-  .search :global(svg) {
-    position: absolute;
-    inset-inline-start: var(--space-3);
-    top: 50%;
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-  .search .input {
-    padding-inline-start: calc(var(--space-6) + var(--space-1));
   }
   .picker {
     display: none;
