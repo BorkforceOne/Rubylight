@@ -280,6 +280,11 @@ fn main() {
         })
     };
     if let Some((heading, error)) = &preflight {
+        if args.update {
+            // Not for the refusals below: they would push out the log of the setup that runs.
+            log::line(format!("not updating: {error:#}"));
+            log::keep(&install::profile());
+        }
         std::process::exit(refused(&args, heading, error));
     }
     if !system::elevated() {
@@ -462,6 +467,10 @@ fn main() {
         run_install(&args)
     };
     log::line(format!("exit code {code}"));
+    // A driver repair logs with the host already; an uninstall leaves no console to read it.
+    if !args.repair_drivers && !args.uninstall {
+        log::keep(&install::profile());
+    }
     std::process::exit(code);
 }
 
@@ -679,6 +688,11 @@ fn run_install(args: &Arguments) -> i32 {
     let result = ui::progress(TITLE, "Installing Rubylight", args.quiet, move |progress| {
         install::install(&options, &progress)
     });
+    if let Err(error) = &result {
+        // Before its window, which may stay open: the host may run again, console and all.
+        log::line(format!("error: {error:#}"));
+        log::keep(&install::profile());
+    }
     match result {
         Ok(mut outcome) => {
             if wake_on_lan {
