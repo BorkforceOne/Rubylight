@@ -28,6 +28,11 @@ test('a sentence is one text, with names for its values and tags for its element
   assert.deepEqual(step("export const at = (stream) => `Playing on ${stream.device}`;", 'lib/sample.ts').keys, ['Playing on {device}']);
 });
 
+test('a non-breaking space stays in its text', () => {
+  assert.deepEqual(step('export const size = (n) => `${n}\\u00a0MB of\\nmemory`;', 'lib/sample.ts').keys, ['{n}\u00a0MB of memory']);
+  assert.deepEqual(step('<p>Uses {n}&nbsp;MB of\n    memory.</p>').keys, ['Uses {n}\u00a0MB of memory.']);
+});
+
 test('spaces inside an element are dropped as Svelte drops them', () => {
   assert.match(step('<button>Turn on<span class="visually-hidden"> wake from a device</span></button>').code, /\{__p\.text\.trimStart\(\)\}/);
   assert.match(step('<button>Copy<span>{" "}visible lines</span></button>').code, /\{__p\.text\}/);

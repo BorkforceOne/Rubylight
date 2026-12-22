@@ -12,6 +12,9 @@ import { texts } from './i18n/plugin.mjs';
 const WEB_ROOT = dirname(fileURLToPath(import.meta.url));
 const CACHE_SCHEMA = 'v1';
 
+/** Server-rendered markup without Svelte's hydration comments, which also sit inside a sentence with tags. */
+export const visible = (markup) => markup.replace(/<!--[\s\S]*?-->/g, '');
+
 function sha256(data) {
   return createHash('sha256').update(data).digest('hex');
 }

@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { createTestServer } from './test-server.mjs';
+import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('https://workstation.local/work/');
 globalThis.window = new EventTarget();
@@ -2494,14 +2494,14 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
   assert.match(writableShareHtml, /put them in Projects/);
 
   // Read-only share active + clipboardWrite=false -> picker & dropzone hidden with clear explanation.
-  const readOnlyHtml = render(WorkFilesPanel, {
+  const readOnlyHtml = visible(render(WorkFilesPanel, {
     props: {
       ...baseFilesProps,
       capabilities: baseCaps,
       sharedFolders: [{ id: 2, name: 'Reports', readOnly: true }],
       activeShareId: 2,
     },
-  }).body;
+  }).body);
   assert.doesNotMatch(readOnlyHtml, /Choose files…|class="dropzone"|type="file"/);
   assert.match(readOnlyHtml, /Reports<\/strong> is read-only/);
   assert.match(readOnlyHtml, /Write clipboard permission/);

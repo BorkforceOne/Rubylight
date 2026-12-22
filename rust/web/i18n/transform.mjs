@@ -49,7 +49,8 @@ const SPOKEN = /\p{L}{2,} \p{L}+ \p{L}+ \p{L}{2,}/u;
 const letters = (text) => /\p{L}{2}/u.test(text);
 /** "30 s": seconds are the one unit of a single letter that other languages write differently. */
 const SECONDS = /^\{\w+\} s$/;
-const squash = (text) => text.replace(/\s+/g, ' ');
+/** As HTML does: a written non-breaking space keeps a number and its unit together. */
+const squash = (text) => text.replace(/[\t\n\f\r ]+/g, ' ');
 
 /** Whether a written string is something to read, not an identifier, a path, a colour or a class list. */
 export function isText(text, file = '', property = false) {
