@@ -14,7 +14,7 @@
   } from '../../lib/power';
   import { reason } from './util';
 
-  /** `settings`: the sleep settings, shown above the status (All settings › This PC). */
+  /** `settings`: the sleep settings, shown above the status (Settings › This PC). */
   let { title = 'Wake-on-LAN and sleep', id, settings }: { title?: string; id?: string; settings?: Snippet } = $props();
 
   let power = $state<PowerStatus | null>(null);
