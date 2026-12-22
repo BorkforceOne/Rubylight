@@ -464,6 +464,10 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
+    // The worker runs at Windows' background priority, so a busy test machine can leave it
+    // without processor time for seconds.
+    const WORKER_LIMIT: Duration = Duration::from_secs(30);
+
     let calls = Arc::new(AtomicUsize::new(0));
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<Result<Option<u32>>>();
@@ -487,13 +491,13 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
     // Duplicate cold lookups while in flight do not schedule a second load.
     assert_eq!(cache.cached_at("cal-a.icm", t0).unwrap(), None);
     assert_eq!(
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        started_rx.recv_timeout(WORKER_LIMIT).unwrap(),
         "cal-a.icm"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     release_tx.send(Ok(Some(1200))).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + WORKER_LIMIT;
     while cache.cached_at("cal-a.icm", t0).unwrap() != Some(1200) {
         assert!(
             Instant::now() < deadline,
@@ -521,13 +525,13 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
         Some(1200)
     );
     assert_eq!(
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        started_rx.recv_timeout(WORKER_LIMIT).unwrap(),
         "cal-a.icm"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
     release_tx.send(Ok(Some(1450))).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + WORKER_LIMIT;
     while cache.cached_at("cal-a.icm", Instant::now()).unwrap() != Some(1450) {
         assert!(
             Instant::now() < deadline,
@@ -540,13 +544,13 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
     let stale_t2 = Instant::now() + Duration::from_secs(31);
     assert_eq!(cache.cached_at("cal-a.icm", stale_t2).unwrap(), Some(1450));
     assert_eq!(
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        started_rx.recv_timeout(WORKER_LIMIT).unwrap(),
         "cal-a.icm"
     );
     release_tx
         .send(Err(anyhow::anyhow!("disk offline")))
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + WORKER_LIMIT;
     while cache.is_in_flight("cal-a.icm") {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
