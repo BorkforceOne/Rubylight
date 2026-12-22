@@ -137,6 +137,8 @@ pub(crate) struct Setup {
     checks: AtomicU64,
     /// A check began once more by itself, and none has succeeded since.
     repeated: AtomicBool,
+    /// The check whose child session Windows is still closing, for the first rounds of asking.
+    closing: AtomicU64,
     /// Windows' answer in a test: whether the check's child session is gone.
     #[cfg(test)]
     gone: OnceLock<fn(&Shared) -> bool>,
@@ -154,6 +156,13 @@ impl Setup {
     pub(crate) fn set_busy_for_test(&self, busy: bool) {
         self.busy.store(busy, Ordering::Release);
     }
+}
+
+/// Whether Windows is just closing a check's child session. The note alone doesn't say that: an
+/// open session has one too, and one that Windows never confirms as closed keeps it for hours.
+pub(crate) fn still_closing(h: &Shared) -> bool {
+    let check = h.work_setup.closing.load(Ordering::Acquire);
+    check != 0 && check == h.work_setup.checks.load(Ordering::Acquire)
 }
 
 pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
@@ -411,10 +420,19 @@ fn end_check(
         return;
     };
     report(&h.directory, stopped.now);
-    drop(guard);
-    if cleanup_pending_at(&h.directory) {
-        settle(h, check, &stopped, pause, gone, again);
+    if !cleanup_pending_at(&h.directory) {
+        return;
     }
+    h.work_setup.closing.store(check, Ordering::Release);
+    drop(guard);
+    settle(h, check, &stopped, pause, gone, again);
+    stop_closing(h, check);
+}
+
+/// From here on `check` is over for everybody who asks. A later check's own mark stays.
+fn stop_closing(h: &Shared, check: u64) {
+    let closing = &h.work_setup.closing;
+    let _ = closing.compare_exchange(check, 0, Ordering::AcqRel, Ordering::Acquire);
 }
 
 /// Windows can take longer to close a child session than the check waits for it. Asked only once,
@@ -434,6 +452,9 @@ fn settle(
             && h.work_setup.checks.load(Ordering::Acquire) == check
     };
     for round in 0.. {
+        if round == SOON {
+            stop_closing(h, check);
+        }
         let until = Instant::now() + pause(round);
         while Instant::now() < until && current() {
             std::thread::sleep((pause(round) / 8).min(Duration::from_secs(1)));
@@ -472,11 +493,13 @@ fn settle(
     }
 }
 
+/// The rounds of the first minute. A session that is still there then may stay for hours.
+const SOON: u32 = 10;
 /// Close together at first, for a session that is just signing out, then once a minute.
 fn settle_pause(round: u32) -> Duration {
     Duration::from_secs(match round {
         0..=4 => 2,
-        5..=9 => 10,
+        5..SOON => 10,
         _ => 60,
     })
 }
@@ -1304,6 +1327,45 @@ mod tests {
         check(Ok(()));
         check(measurement_result(Ok(()), false, true));
         assert_eq!(repeats.get(), 2);
+    }
+
+    #[test]
+    fn a_check_goes_on_for_the_first_minute_of_waiting_for_its_session() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let checking = || crate::workstation::games::work_facts(host).checking;
+        leave_note(host);
+        assert!(
+            !checking(),
+            "the note alone, such as that of an open session"
+        );
+        for (gone_at, repeats) in [(2, true), (SOON + 3, false)] {
+            host.work_setup.repeated.store(false, Ordering::Release);
+            leave_note(host);
+            let (guard, check) = begin_check(host);
+            let pc = slow_pc(gone_at);
+            let again = std::cell::Cell::new(None);
+            end_check(
+                host,
+                guard,
+                check,
+                measurement_result(Ok(()), false, false),
+                |round| {
+                    assert_eq!(checking(), round < SOON, "round {round}");
+                    Duration::ZERO
+                },
+                || clear_note(&host.directory, &pc).is_ok(),
+                || again.set(Some(checking())),
+            );
+            assert_eq!(
+                again.get(),
+                Some(repeats),
+                "without a gap before the next check"
+            );
+            assert!(!checking());
+        }
+        host.work_setup.closing.store(1, Ordering::Release);
+        assert!(!checking(), "another check began since");
     }
 
     #[test]
