@@ -861,7 +861,7 @@
           message:
             reply.message ||
             (reply.requires_sign_out
-              ? 'Save open work, sign out of Windows, and sign back in to finish activating this change.'
+              ? 'Save open work, sign out of Windows, and sign in again with your password to finish activating this change.'
               : 'Restart Windows before this change takes effect.'),
           requiresSignOut: Boolean(reply.requires_sign_out),
           requiresRestart: Boolean(reply.requires_restart),
@@ -1324,7 +1324,7 @@
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
       {/if}
       {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in.</p>
+        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>

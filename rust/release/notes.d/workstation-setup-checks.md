@@ -1,3 +1,4 @@
+- If Windows can't sign in to the Workstation session, the message now says what helps: sign out of Windows and sign in again with your password instead of a PIN, face or fingerprint ([#332](https://github.com/RamazanKara/Rubylight/issues/332)).
 - When Workstation can't start, the host log now names the exact step that failed and the Windows error number, including the Remote Desktop control's own disconnect reason ([#332](https://github.com/RamazanKara/Rubylight/issues/332)).
 - After a refused start, **Workstations** sends you to its setup only when something there has to change: no application is approved, an approved one was moved, or another program uses the port. Otherwise it offers a new check.
 - The sound guidance for Workstation names the device it uses, Steam Streaming Speakers. **Isolated microphone** no longer shows as blocked because of the PC's own audio devices, which it doesn't use.

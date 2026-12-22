@@ -1486,7 +1486,7 @@ impl Owner {
             attempt?;
         } else {
             attempt.context(
-                "Automatic child connection failed. Check that Windows child sessions were enabled before the current PC sign-in. Smart card sign-ins require a local Windows prompt.",
+                "Automatic child connection failed. Check that the current PC sign-in used the password, not Windows Hello or a smart card, and that Windows child sessions were enabled before it.",
             )?;
         }
         let child = connected_child(&connection.rdp, parent, before).context(OwnerIdentity)?;
