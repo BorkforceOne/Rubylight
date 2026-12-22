@@ -457,9 +457,11 @@ fn settle(
                 "Windows confirmed the end of the Work check's child session"
             );
             drop(guard);
-            // Once only, or a PC that always closes late would open sessions for ever.
+            // Once only, or a PC that always closes late would open sessions for ever. Never beside
+            // a stream or game that began since: the check captures and encodes too.
             if unchanged
                 && stopped.after.is_none()
+                && crate::power_action::busy_excluding_install(h).is_none()
                 && !h.work_setup.repeated.swap(true, Ordering::AcqRel)
             {
                 again();
@@ -1302,6 +1304,36 @@ mod tests {
         check(Ok(()));
         check(measurement_result(Ok(()), false, true));
         assert_eq!(repeats.get(), 2);
+    }
+
+    #[test]
+    fn a_late_close_repeats_no_check_beside_a_game_that_began_since() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let game = host.apps.read().unwrap()[0].clone();
+        let repeats = std::cell::Cell::new(0);
+        for (playing, repeated) in [(true, 0), (false, 1)] {
+            leave_note(host);
+            let (guard, check) = begin_check(host);
+            end_check(
+                host,
+                guard,
+                check,
+                measurement_result(Ok(()), false, false),
+                |_| Duration::ZERO,
+                || {
+                    *host.current_app.lock().unwrap() = playing.then(|| {
+                        crate::process::RunningApp::with_environment(&game, Default::default())
+                            .unwrap()
+                    });
+                    clear_note(&host.directory, &slow_pc(1)).is_ok()
+                },
+                || repeats.set(repeats.get() + 1),
+            );
+            assert_eq!(repeats.get(), repeated, "playing: {playing}");
+            assert_eq!(readiness(&host.directory), MEASURE);
+            assert!(!host.workstation_busy());
+        }
     }
 
     #[test]
