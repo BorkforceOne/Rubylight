@@ -950,7 +950,7 @@ fn a_server_that_wants_fewer_requests_costs_no_game_its_next_try() {
         let cover = downloaded_cover(&covers, uuid, url, &budget, |url| {
             asked.set(asked.get() + 1);
             crate::steam::note_store(url, Some(status), None);
-            bail!("status {status}")
+            anyhow::bail!("status {status}")
         });
         assert_eq!(cover, None);
         covers

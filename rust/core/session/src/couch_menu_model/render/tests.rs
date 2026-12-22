@@ -90,9 +90,12 @@ const TARGETS: [[u32; 2]; 10] = [
 #[test]
 fn couch_menu_render_is_aligned_and_opaque_but_for_its_corners() {
     for target in TARGETS {
+        // The main page, then the Radeon page.
         let mut run = open(target);
-        for _ in 0..2 {
-            let frame = run.frame();
+        let main = run.frame();
+        run.focus("Radeon settings");
+        run.nav(Nav::Accept);
+        for frame in [main, run.frame()] {
             let [w, h] = frame.size.map(|v| (v / frame.scale) as i32);
             assert_eq!(frame.rgba.len(), (w * h * 4) as usize);
             assert!(frame.origin.iter().chain(&frame.size).all(|v| v % 16 == 0));
@@ -113,8 +116,6 @@ fn couch_menu_render_is_aligned_and_opaque_but_for_its_corners() {
                     }
                 }
             }
-            run.focus("Radeon settings");
-            run.nav(Nav::Accept);
         }
     }
 }

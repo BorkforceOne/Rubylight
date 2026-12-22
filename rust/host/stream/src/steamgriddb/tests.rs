@@ -280,11 +280,14 @@ fn a_cover_the_user_or_a_launcher_set_is_never_replaced() {
         true
     })
     .unwrap();
-    assert!(!assign(
-        &f.host,
-        "late",
-        &f.host.directory.join("covers").join("sgdb_late.png"),
-    ));
+    let late = Wanted {
+        uuid: "late".into(),
+        name: "Late".into(),
+        steam: None,
+    };
+    assert!(!assign(&f.host, &[late], |_| {
+        f.host.directory.join("covers").join("sgdb_late.png")
+    }));
     assert_eq!(image(&f, "late"), "D:/covers/late.png");
 }
 
