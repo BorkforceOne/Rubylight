@@ -7,6 +7,7 @@
 use super::*;
 use crate::overlay::Overlay;
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 /// Textures the panel image rotates through.
 const RING: usize = 3;
@@ -16,6 +17,9 @@ pub(super) const VIEW: usize = 5;
 /// Conversions before the pass is made ahead, so it does not compete with the
 /// stream's first pictures.
 const MAKE_AFTER: u32 = 60;
+/// How long a closed menu keeps its images, up to 52 MB at 4K: who opens it again soon does not
+/// wait for new ones.
+pub(crate) const KEEP_CLOSED: Duration = Duration::from_secs(30);
 
 /// A menu pipeline and the entry it was made for.
 type Made = (&'static [u8], ID3D12RootSignature, ID3D12PipelineState);
@@ -53,6 +57,8 @@ pub(super) struct Menu {
     making: Option<Making>,
     /// Conversions with the menu closed, up to [`MAKE_AFTER`].
     closed: u32,
+    /// Since when the menu is closed.
+    closed_since: Option<Instant>,
     ring: Vec<Image>,
     /// The ring texture holding the panel image, and its revision.
     current: Option<(usize, u64)>,
@@ -86,6 +92,28 @@ impl Menu {
                 let _ = sender.send(make(&device, entry, first, uavs));
             });
         self.making = Some((entry, receiver));
+    }
+    /// While the menu is closed: drops its images after [`KEEP_CLOSED`], once no conversion reads
+    /// them any more. On a thread of its own, as the driver takes its time for that.
+    fn let_go(&mut self, now: Instant, completed: impl Fn(u64) -> bool) {
+        let since = *self.closed_since.get_or_insert(now);
+        if self.ring.is_empty()
+            || now.saturating_duration_since(since) < KEEP_CLOSED
+            || !self.ring.iter().all(|image| completed(image.read))
+            || !self.upload.idle(completed)
+        {
+            return;
+        }
+        self.current = None;
+        self.slot_srv = Default::default();
+        let images = (
+            std::mem::take(&mut self.ring),
+            std::mem::take(&mut self.upload),
+        );
+        // Without a thread they are dropped here.
+        let _ = std::thread::Builder::new()
+            .name("couch-menu-free".into())
+            .spawn(move || drop(images));
     }
     /// `entry`'s pass for an open menu: the one made ahead, waiting for it if
     /// it is not done, else made here.
@@ -269,8 +297,11 @@ impl Converter {
         let Some(overlay) = self.menu.overlay.clone() else {
             self.menu
                 .make_ahead(&self.compute.device, entry, first, uavs);
+            self.menu
+                .let_go(Instant::now(), |fence| self.compute.completed(fence));
             return Ok(None);
         };
+        self.menu.closed_since = None;
         overlay.validate([self.values[2], self.values[3]])?;
         let device = self.compute.device.clone();
         self.menu.made(&device, entry, first, uavs)?;
@@ -584,6 +615,60 @@ mod tests {
         // Once submission succeeds (`menu_submitted`), the texture moves out of COPY_DEST.
         converter.menu_submitted(&retry, 1);
         assert!(!converter.menu.ring[retry.index].in_copy_dest);
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_menu_lets_its_images_go_after_a_while_and_never_while_they_are_read() -> Result<()>
+    {
+        let Ok(_com) = crate::capture::ComGuard::new() else {
+            return Ok(());
+        };
+        let Ok(gpu) = crate::capture::Device::new("") else {
+            return Ok(());
+        };
+        let Ok(compute) = Compute::for_device(&gpu.device) else {
+            return Ok(());
+        };
+        let mut converter = Converter::new(compute, 64, 64, false)?;
+        converter.values[2] = 64;
+        converter.values[3] = 64;
+        let overlay = Overlay {
+            revision: 1,
+            origin: [0, 0],
+            size: [16, 16],
+            scale: 1,
+            rgba: std::sync::Arc::from(vec![255u8; 16 * 16 * 4]),
+        };
+        let (entry, block) = converter.layout.menu_entry(false, 0);
+        let uavs = converter.layout.uav_count();
+        converter.set_overlay(Some(&overlay));
+        let pass = converter
+            .menu_pass(0, entry, 0, uavs, block)?
+            .expect("menu pass prepared");
+        converter.menu.submitting(Some(&pass));
+        converter.menu_submitted(&pass, 7);
+        converter.set_overlay(None);
+        assert!(converter.menu_pass(0, entry, 0, uavs, block)?.is_none());
+        let closed = converter.menu.closed_since.expect("closed");
+        let held = |converter: &Converter| converter.menu.ring.len();
+        converter.menu.let_go(closed + KEEP_CLOSED / 2, |_| true);
+        assert_eq!(held(&converter), 1, "opened again soon it is still there");
+        converter
+            .menu
+            .let_go(closed + KEEP_CLOSED, |fence| fence < 7);
+        assert_eq!(held(&converter), 1, "a conversion still reads it");
+        converter
+            .menu
+            .let_go(closed + KEEP_CLOSED, |fence| fence <= 7);
+        assert_eq!(held(&converter), 0);
+        // The same panel is uploaded again into a new texture.
+        converter.set_overlay(Some(&overlay));
+        let again = converter
+            .menu_pass(0, entry, 0, uavs, block)?
+            .expect("menu pass prepared");
+        assert!(again.copy.as_ref().is_some_and(|(_, _, fresh)| *fresh));
+        assert!(converter.menu.closed_since.is_none());
         Ok(())
     }
 

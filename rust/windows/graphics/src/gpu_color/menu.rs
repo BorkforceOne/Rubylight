@@ -12,6 +12,8 @@ pub(super) struct Menu {
     constants: Option<(ID3D11Buffer, Option<[u32; 12]>)>,
     /// The panel image, its size and revision.
     image: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, [u32; 2], u64)>,
+    /// Since when the menu is closed.
+    closed_since: Option<std::time::Instant>,
     /// Images uploaded and passes run, for the tests.
     pub(super) uploads: u64,
     pub(super) passes: u64,
@@ -45,8 +47,14 @@ impl Menu {
         compute_entry: &'static [u8],
     ) -> Result<Option<Pass>> {
         let Some(overlay) = &self.overlay else {
+            let now = std::time::Instant::now();
+            let since = *self.closed_since.get_or_insert(now);
+            if now.duration_since(since) >= crate::compute::KEEP_MENU_CLOSED {
+                self.image = None;
+            }
             return Ok(None);
         };
+        self.closed_since = None;
         overlay.validate([values[2], values[3]])?;
         let started = std::time::Instant::now();
         let mut made = false;
