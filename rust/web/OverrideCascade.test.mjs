@@ -7,7 +7,7 @@ import { createTestServer } from './test-server.mjs';
 // the game page and the device page write their own layer. Also the game page's cover-lit header.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, lib, Cards, Header, DeviceEditor, DeviceOverrides, AppDraft, studio, allowed;
+let server, render, lib, Cards, Header, DeviceEditor, DeviceOverrides, AppDraft, studio, allowed, steam, SteamAccountSelect;
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
@@ -18,6 +18,8 @@ before(async () => {
   ({ default: DeviceOverrides } = await server.ssrLoadModule('/src/components/library/DeviceOverrides.svelte'));
   ({ AppDraft } = await server.ssrLoadModule('/src/components/library/draft.svelte.ts'));
   studio = await server.ssrLoadModule('/src/components/library/game-studio.ts');
+  steam = await server.ssrLoadModule('/src/lib/steam-accounts.svelte.ts');
+  ({ default: SteamAccountSelect } = await server.ssrLoadModule('/src/components/settings/SteamAccountSelect.svelte'));
   ({ OVERRIDE_ALLOWED: allowed } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts'));
 });
 after(() => server?.close());
@@ -52,8 +54,8 @@ test('every row is a setting the catalog lets a layer override, and the #140 key
   assert.equal(allowed.includes('sunshine_name'), false);
 });
 
-test('a Steam account reads as its name, and one device can leave Steam as it is', async () => {
-  const { steamAccounts, accountLabel } = await server.ssrLoadModule('/src/lib/steam-accounts.svelte.ts');
+test('a Steam account reads as its name, and one device can leave Steam as it is', () => {
+  const { steamAccounts, accountLabel } = steam;
   const account = lib.cascadeSetting('steam_account');
   const accounts = [
     { id: 'steam:76561197960266729', name: 'Mia', login: 'mia_login', remembered: true, signed_in: false },
@@ -77,10 +79,9 @@ test('a Steam account reads as its name, and one device can leave Steam as it is
   }
 });
 
-test('what a crash or an unfinished change left behind is named once, with a way to clear it', async () => {
-  const { steamAccounts, leftText } = await server.ssrLoadModule('/src/lib/steam-accounts.svelte.ts');
-  const { default: Select } = await server.ssrLoadModule('/src/components/settings/SteamAccountSelect.svelte');
-  const draw = props => render(Select, { props: { id: 'x', value: '', onchange: () => {}, ...props } }).body;
+test('what a crash or an unfinished change left behind is named once, with a way to clear it', () => {
+  const { steamAccounts, leftText } = steam;
+  const draw = props => render(SteamAccountSelect, { props: { id: 'x', value: '', onchange: () => {}, ...props } }).body;
   try {
     assert.doesNotMatch(draw({}), /Clear/);
     steamAccounts.left = { change: false, other_users: false, games: 0 };

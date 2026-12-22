@@ -127,8 +127,14 @@ impl Fake {
         }
     }
     /// Somebody at the PC signs in to this account, which Steam then signs in to by itself.
+    /// One the list has lost is in it again after its password was typed.
     fn by_hand(&mut self, id: u64) {
-        let list = self.list.clone().unwrap();
+        let mut list = self.list.clone().unwrap();
+        if find(&accounts(&list).unwrap(), id).is_none() {
+            assert_eq!(id, DAD);
+            let end = list.rfind('}').unwrap();
+            list.insert_str(end, &row(DAD, "dad_login", "Dad", true, ""));
+        }
         let known = accounts(&list).unwrap();
         self.choice.login = find(&known, id).unwrap().login.clone();
         self.list = Some(choose(&list, Some(id)).unwrap());

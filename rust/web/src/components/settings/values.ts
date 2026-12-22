@@ -4,7 +4,6 @@
 // JSON when it can, so a toggle may arrive as true, "true", "enabled" or 1
 // and a number as 20 or "20". Values are normalised for their control before
 // they are shown or compared.
-import { accountText, steamAccounts } from '../../lib/steam-accounts.svelte';
 import type { Config, ConfigValue, Gpu, Metadata, PrepCommand } from '../../lib/api';
 import {
   NATIVE_ENCODERS,
@@ -355,7 +354,7 @@ export function describeDefault(setting: Setting): DefaultText {
       return preset ? word(preset.label) : literal(toText(value), 'Not set');
     }
     case 'steam-account':
-      return literal(accountText(toText(value).trim(), steamAccounts.list), 'Leave Steam as it is');
+      return literal(toText(value), 'Leave Steam as it is');
     case 'display':
     case 'adapter':
       return literal(toText(value), 'Automatic');
