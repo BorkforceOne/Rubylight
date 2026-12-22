@@ -64,9 +64,7 @@ fn every_beat_of_a_steady_slower_game_brings_a_picture() {
         for pacing in [Pacing::Arrival, Pacing::Grid] {
             let name = format!("{rate} on {fps}, {pacing:?}");
             let period = 1000. / f64::from(fps);
-            // At 240 fps 1.5 ms is a third of a period, as 6 ms at 60: there the
-            // rhythm is lost for a picture now and then.
-            let ready = game(10., f64::min(1.5, period / 5.), |_| 1000. / rate);
+            let ready = game(10., 1.5, |_| 1000. / rate);
             let [with, without] = both(fps, pacing, &ready, 10_000.);
             assert_new_ones_go_first(&name, &with, &without);
             // From 31 pictures on.
@@ -122,6 +120,24 @@ fn an_emulator_that_holds_its_rate_gets_them_too() {
         let every = repeats(&with, 1100.) as f64 / new_ones(&with).len() as f64;
         assert!(every > least, "{name}: {every} a picture");
     }
+}
+
+#[test]
+fn a_steady_game_on_a_144_hz_display_never_loses_them() {
+    // Its pictures show at the fourth or the fifth refresh. A single one that
+    // was early or late must not tilt the beat they are measured against.
+    let mut ready = game(60., 2., |_| 1000. / 30.);
+    for at in &mut ready {
+        *at = (*at * 0.144).ceil() / 0.144;
+    }
+    let [with, without] = both(60, Pacing::Arrival, &ready, 60_000.);
+    assert_new_ones_go_first("144 Hz", &with, &without);
+    let late: Encodes = with.into_iter().filter(|(at, _)| *at > 1200.).collect();
+    let alone = |pair: &&[(f64, Option<usize>)]| pair[0].1.is_some() && pair[1].1.is_some();
+    // One in 75 is left out for slow displays: 24 of these 1764, a few more for
+    // pictures that come early in a row.
+    let left_out = late.windows(2).filter(alone).count();
+    assert!((20..40).contains(&left_out), "{left_out}");
 }
 
 #[test]

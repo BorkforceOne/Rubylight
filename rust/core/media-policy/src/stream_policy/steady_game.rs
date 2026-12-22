@@ -59,7 +59,10 @@ impl SteadyGame {
     /// A game on a beat follows a late picture with a short distance, so its
     /// pictures stray from the beat less than the distances between them
     /// differ, also at the refreshes of any PC display. One that runs unevenly
-    /// wanders off. Within this, in periods, any game is on its beat.
+    /// wanders off. Pictures that are early or late independently of each other
+    /// come to half of what their distances do; this is the most, in squares.
+    const ROOM: f64 = 0.8;
+    /// Within this, in periods, any game is on its beat.
     const CLOSE: f64 = 0.15;
     /// The display is taken to be slower than the stream by one part in this
     /// many, which leaves out a repeat every 2.5 seconds at 60 fps. At 59.92 Hz
@@ -134,13 +137,22 @@ impl SteadyGame {
             let middle = mean(values);
             mean(values.map(|value| (value - middle).powi(2)))
         };
-        let drift = mean(off);
+        // The beat is the line that fits all pictures best. One through the
+        // first and the last would tilt with every one of them that is off.
+        let from_middle = |n: usize| n as f64 - (Self::LOOK - 1) as f64 / 2.;
+        let squares: f64 = (0..Self::LOOK).map(|n| from_middle(n).powi(2)).sum();
         let mut at = 0.;
-        let beat = off.map(|off| {
-            at += off - drift;
+        let places = off.map(|off| {
+            at += off;
             at
         });
-        (spread(beat) <= spread(off).max(Self::CLOSE.powi(2))).then_some(every as u32)
+        let tilt = (0..Self::LOOK)
+            .map(|n| from_middle(n) * places[n])
+            .sum::<f64>()
+            / squares;
+        let beat = std::array::from_fn(|n| places[n] - tilt * from_middle(n));
+        (spread(beat) <= (Self::ROOM * spread(off)).max(Self::CLOSE.powi(2)))
+            .then_some(every as u32)
     }
     /// When the latest picture is sent again as of `now`, while the game is
     /// steady: at the next of the stream periods from it to where the next new
