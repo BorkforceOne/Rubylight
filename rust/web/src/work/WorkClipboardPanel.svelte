@@ -1,6 +1,10 @@
 <script lang="ts">
-  import Badge from '../components/Badge.svelte';
-  import Icon from '../components/Icon.svelte';
+  /**
+   * Text and pictures between this device's clipboard and the workstation's. Each move is a press
+   * here: the page never reads this device's clipboard by itself.
+   */
+  import WorkButton from './WorkButton.svelte';
+  import WorkPanel from './WorkPanel.svelte';
   import {
     ALLOWED_CLIPBOARD_IMAGE_MIMES,
     formatTransferBytes,
@@ -81,7 +85,7 @@
     try {
       await onsendtext(text);
       if (!isTokenActive(token, signal)) return;
-      localFeedback = `Sent ${text.length} characters to workstation clipboard.`;
+      localFeedback = `Sent ${text.length} characters.`;
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
       localError = error instanceof Error ? error.message : String(error);
@@ -95,7 +99,7 @@
     localFeedback = '';
     if (!canWrite) return;
     if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
-      localError = 'This browser requires pasting into the box below with Ctrl+V.';
+      localError = 'This browser wants you to paste into the box yourself. Press Ctrl+V there.';
       return;
     }
     const token = attachmentToken;
@@ -107,14 +111,14 @@
         text = await navigator.clipboard.readText();
       } catch {
         if (!isTokenActive(token, signal)) return;
-        localError = 'Browser blocked clipboard read. Paste directly into the text box below instead.';
+        localError = 'The browser did not allow it. Press Ctrl+V in the box instead.';
         return;
       }
       if (!isTokenActive(token, signal)) return;
       draftText = text;
       await onsendtext(text);
       if (!isTokenActive(token, signal)) return;
-      localFeedback = 'Sent browser clipboard text to workstation.';
+      localFeedback = 'Sent.';
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
       localError = error instanceof Error ? error.message : String(error);
@@ -133,7 +137,7 @@
       if (!isTokenActive(token, signal)) return;
       await onsendimage('image/png', bytes);
       if (!isTokenActive(token, signal)) return;
-      localFeedback = `Sent PNG image (${formatTransferBytes(bytes.byteLength)}) to workstation.`;
+      localFeedback = `Sent the picture (${formatTransferBytes(bytes.byteLength)}).`;
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
       localError = error instanceof Error ? error.message : String(error);
@@ -147,7 +151,7 @@
     localFeedback = '';
     if (!canWrite || !canImage) return;
     if (typeof navigator === 'undefined' || typeof navigator.clipboard?.read !== 'function') {
-      localError = 'This browser does not allow direct image clipboard reads. Paste with Ctrl+V in the box or choose an image file.';
+      localError = 'This browser cannot do that. Press Ctrl+V in the box, or choose a picture.';
       return;
     }
     const token = attachmentToken;
@@ -159,7 +163,7 @@
         items = await navigator.clipboard.read();
       } catch {
         if (!isTokenActive(token, signal)) return;
-        localError = 'Browser blocked image clipboard read. Use Ctrl+V inside the paste box or choose an image file.';
+        localError = 'The browser did not allow it. Press Ctrl+V in the box, or choose a picture.';
         return;
       }
       if (!isTokenActive(token, signal)) return;
@@ -173,7 +177,7 @@
         }
       }
       if (!isTokenActive(token, signal)) return;
-      localError = 'No PNG, JPEG or WebP image was found on your local clipboard.';
+      localError = 'There is no PNG, JPEG or WebP picture on your clipboard.';
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
       localError = error instanceof Error ? error.message : String(error);
@@ -247,7 +251,7 @@
     localFeedback = '';
     if (!receivedText) return;
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      localError = 'Select and copy the text box manually in this browser.';
+      localError = 'This browser cannot do that. Select the text and copy it.';
       return;
     }
     const token = attachmentToken;
@@ -255,10 +259,10 @@
     try {
       await navigator.clipboard.writeText(receivedText);
       if (!isTokenActive(token, signal)) return;
-      localFeedback = 'Copied workstation text to local clipboard.';
+      localFeedback = 'Copied to this device.';
     } catch {
       if (!isTokenActive(token, signal)) return;
-      localError = 'Browser blocked clipboard write. Copy directly from the preview box.';
+      localError = 'The browser did not allow it. Select the text and copy it.';
     }
   }
 
@@ -271,7 +275,7 @@
       typeof navigator.clipboard?.write !== 'function' ||
       typeof ClipboardItem === 'undefined'
     ) {
-      localError = 'Direct image copy is unavailable in this browser. Use Save image instead.';
+      localError = 'This browser cannot copy pictures. Save it instead.';
       return;
     }
     const token = attachmentToken;
@@ -284,10 +288,10 @@
       const blob = new Blob([copy.buffer], { type: 'image/png' });
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       if (!isTokenActive(token, signal)) return;
-      localFeedback = 'Copied workstation image to local clipboard.';
+      localFeedback = 'Copied to this device.';
     } catch {
       if (!isTokenActive(token, signal)) return;
-      localError = 'Browser blocked image clipboard write. Use Save image instead.';
+      localError = 'The browser did not allow it. Save the picture instead.';
     }
   }
 
@@ -297,294 +301,126 @@
     anchor.href = receivedImageUrl;
     anchor.download = 'workstation-clipboard.png';
     anchor.click();
-    localFeedback = 'Saved workstation-clipboard.png.';
+    localFeedback = 'Saved as workstation-clipboard.png.';
   }
 </script>
 
-<aside class="clip-panel" aria-labelledby="{uid}-title">
-  <header class="panel-head">
-    <div class="head-copy">
-      <div class="head-row">
-        <h2 id="{uid}-title">Clipboard</h2>
-        {#if canWrite && canRead}
-          <Badge tone="accent">Two-way</Badge>
-        {:else if canWrite}
-          <Badge tone="neutral">Send only</Badge>
-        {:else if canRead}
-          <Badge tone="neutral">Receive only</Badge>
-        {/if}
-      </div>
-      <p class="sub">Explicit gesture only — Rubylight never reads your browser clipboard in the background.</p>
-    </div>
-    <button type="button" class="close-btn" aria-label="Close clipboard panel" onclick={onclose}>
-      <Icon name="x" size={16} />
-    </button>
-  </header>
-
+<WorkPanel title="Clipboard" closeLabel="Close clipboard" lead="Nothing is read or sent until you press a button." {onclose}>
   {#if localError}
-    <div class="notice danger" role="alert">
-      <Icon name="alert" size={16} />
-      <span>{localError}</span>
-    </div>
+    <p class="notice danger" role="alert">{localError}</p>
   {:else if localFeedback || statusMessage}
-    <div class="notice" role="status">
-      <span>{localFeedback || statusMessage}</span>
-    </div>
+    <p class="said" role="status">{localFeedback || statusMessage}</p>
   {/if}
 
   {#if canWrite}
-    <section class="section" aria-labelledby="{uid}-send">
-      <h3 id="{uid}-send">Send to workstation</h3>
-      <label class="visually-hidden" for="{uid}-draft">Text or image to send to workstation</label>
+    <section aria-labelledby="{uid}-send">
+      <h3 id="{uid}-send">To the workstation</h3>
       <textarea
-        id="{uid}-draft"
         class="textarea"
         rows="3"
+        aria-label="Text to send"
         bind:value={draftText}
         onpaste={handleDraftPaste}
-        placeholder={canImage
-          ? 'Type or press Ctrl+V to paste text or an image…'
-          : 'Type or press Ctrl+V to paste text…'}
+        placeholder={canImage ? 'Type, or paste text or a picture' : 'Type, or paste text'}
       ></textarea>
-      <div class="btn-row">
-        <button type="button" class="action-btn primary" disabled={busy || !draftText} onclick={() => void handleSendDraftText()}>
-          <Icon name="copy" size={15} />
-          <span>Send text</span>
-        </button>
+      <div class="buttons">
+        <WorkButton variant="primary" disabled={busy || !draftText} onclick={() => void handleSendDraftText()}>Send text</WorkButton>
         {#if browserCaps.clipboardRead}
-          <button type="button" class="action-btn" disabled={busy} onclick={() => void handlePasteBrowserText()}>
-            <span>Paste browser text</span>
-          </button>
+          <WorkButton disabled={busy} onclick={() => void handlePasteBrowserText()}>Send copied text</WorkButton>
         {/if}
-      </div>
-
-      {#if canImage}
-        <div class="btn-row">
+        {#if canImage}
           {#if browserCaps.clipboardImageRead}
-            <button type="button" class="action-btn" disabled={busy} onclick={() => void handlePasteBrowserImage()}>
-              <Icon name="image" size={15} />
-              <span>Paste image</span>
-            </button>
+            <WorkButton disabled={busy} onclick={() => void handlePasteBrowserImage()}>Send copied picture</WorkButton>
           {/if}
-          <button type="button" class="action-btn" disabled={busy} onclick={() => imageInput?.click()}>
-            <Icon name="upload" size={15} />
-            <span>Choose image…</span>
-          </button>
+          <WorkButton disabled={busy} onclick={() => imageInput?.click()}>Choose picture…</WorkButton>
           <input
             bind:this={imageInput}
             class="visually-hidden"
             type="file"
             accept="image/png,image/jpeg,image/webp"
-            aria-label="Choose image for workstation clipboard"
+            tabindex="-1"
+            aria-label="Picture for the workstation’s clipboard"
             onchange={handleImagePicked}
           />
-        </div>
-      {/if}
+        {/if}
+      </div>
     </section>
   {/if}
 
   {#if canRead}
-    <section class="section" aria-labelledby="{uid}-recv">
-      <h3 id="{uid}-recv">Receive from workstation</h3>
-      <div class="btn-row">
-        <button type="button" class="action-btn" disabled={busy} onclick={() => void handleRequestText()}>
-          <Icon name="copy" size={15} />
-          <span>Get workstation text</span>
-        </button>
+    <section aria-labelledby="{uid}-recv">
+      <h3 id="{uid}-recv">From the workstation</h3>
+      <div class="buttons">
+        <WorkButton disabled={busy} onclick={() => void handleRequestText()}>Get text</WorkButton>
         {#if canImage}
-          <button type="button" class="action-btn" disabled={busy} onclick={() => void handleRequestImage()}>
-            <Icon name="image" size={15} />
-            <span>Get workstation image</span>
-          </button>
+          <WorkButton disabled={busy} onclick={() => void handleRequestImage()}>Get picture</WorkButton>
         {/if}
       </div>
 
       {#if receivedText}
-        <div class="received-box">
-          <div class="received-head">
-            <span>Latest text</span>
-            <button type="button" class="action-btn" onclick={() => void handleCopyReceivedText()}>
-              Copy text
-            </button>
-          </div>
-          <pre class="received-text">{receivedText}</pre>
-        </div>
+        <figure>
+          <pre>{receivedText}</pre>
+          <figcaption>
+            <span class="fact">{receivedText.length} characters</span>
+            <WorkButton variant="ghost" icon="copy" onclick={() => void handleCopyReceivedText()}>Copy text</WorkButton>
+          </figcaption>
+        </figure>
       {/if}
 
       {#if receivedImage && receivedImageUrl}
-        <div class="received-box">
-          <div class="received-head">
-            <span>Latest image ({formatTransferBytes(receivedImage.byteLength)})</span>
-            <div class="btn-row">
-              {#if browserCaps.clipboardImageWrite}
-                <button type="button" class="action-btn" onclick={() => void handleCopyReceivedImage()}>
-                  Copy image
-                </button>
-              {/if}
-              <button type="button" class="action-btn" onclick={handleSaveReceivedImage}>
-                <Icon name="download" size={15} />
-                <span>Save</span>
-              </button>
-            </div>
-          </div>
-          <img class="preview-img" src={receivedImageUrl} alt="Workstation clipboard preview" />
-        </div>
-      {/if}
-
-      {#if !receivedText && !receivedImage}
-        <p class="empty">No clipboard content fetched yet. Click Get workstation text{canImage ? ' or Get workstation image' : ''} when needed.</p>
+        <figure>
+          <img src={receivedImageUrl} alt="On the workstation’s clipboard" />
+          <figcaption>
+            <span class="fact">{formatTransferBytes(receivedImage.byteLength)}</span>
+            {#if browserCaps.clipboardImageWrite}
+              <WorkButton variant="ghost" icon="copy" onclick={() => void handleCopyReceivedImage()}>Copy picture</WorkButton>
+            {/if}
+            <WorkButton variant="ghost" icon="download" onclick={handleSaveReceivedImage}>Save</WorkButton>
+          </figcaption>
+        </figure>
       {/if}
     </section>
   {/if}
-</aside>
+</WorkPanel>
 
 <style>
-  /* Opaque neutral panel with fine divider; strictly no stream-time blur. */
-  .clip-panel {
-    display: grid;
-    gap: var(--space-4);
-    align-content: start;
-    width: min(27rem, 100%);
-    max-height: calc(100dvh - var(--bar-height) - var(--space-6));
-    overflow-y: auto;
-    padding: var(--space-4);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    color: var(--ink);
-    box-shadow: var(--edge), var(--shadow-raised);
-  }
-  .panel-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--line);
-  }
-  .head-copy {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-  .head-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  h2 {
-    font-size: var(--text-md);
-  }
-  .sub {
-    font-size: var(--text-xs);
+  .said {
+    color: var(--ink-2);
     line-height: var(--leading-snug);
-    color: var(--muted);
   }
-  .close-btn {
+  .textarea {
+    font-family: inherit;
+    font-size: var(--text);
+  }
+  figure {
     display: grid;
-    place-items: center;
-    flex: none;
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-sm);
-    background: var(--panel-raised);
-    color: var(--ink);
-    cursor: pointer;
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0;
   }
-  .close-btn:hover {
-    background: var(--sunken);
-  }
-  .section {
-    display: grid;
-    gap: var(--space-2);
-  }
-  .section + .section {
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
-  }
-  h3 {
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .btn-row {
+  figcaption {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-  .action-btn {
-    display: inline-flex;
     align-items: center;
-    justify-content: center;
-    gap: var(--space-1-5);
-    min-height: var(--control-height);
-    padding: var(--space-1-5) var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--panel-raised);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    cursor: pointer;
   }
-  .action-btn:hover:not(:disabled) {
-    background: var(--sunken);
+  figcaption .fact {
+    flex: 1;
   }
-  .action-btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-  }
-  .action-btn.primary:hover:not(:disabled) {
-    background: var(--accent-strong);
-    border-color: var(--accent-strong);
-  }
-  .action-btn:disabled {
-    background: var(--sunken);
-    border-color: var(--line);
-    color: var(--muted);
-    cursor: not-allowed;
-  }
-  .received-box {
-    display: grid;
-    gap: var(--space-2);
+  pre {
+    max-height: 9rem;
+    margin: 0;
     padding: var(--space-3);
+    overflow: auto;
     border-radius: var(--radius);
     background: var(--sunken);
-  }
-  .received-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    color: var(--ink-2);
-  }
-  .received-text {
-    margin: 0;
-    max-height: 140px;
-    overflow: auto;
-    padding: var(--space-2);
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-    font-family: var(--mono);
-    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .preview-img {
+  img {
     display: block;
     max-width: 100%;
-    max-height: 180px;
+    max-height: 12rem;
     object-fit: contain;
-    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
-    background: var(--panel);
-  }
-  .empty {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    line-height: var(--leading-snug);
   }
 </style>

@@ -33,7 +33,6 @@
     menu: 'M4 7h16M4 12h16M4 17h16',
     signout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
     image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
-    // A QR code: three finder squares and data modules on a 24-pixel grid.
     upload: 'M12 16V5M7 10l5-5 5 5M5 20h14',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
     folder: 'M3 6h6l2 2h10v11H3z',
@@ -51,6 +50,11 @@
     // Stream DVR: a saved clip (a film strip) and recording (a ring around a dot).
     film: 'M4 4h16v16H4zM8 4v16M16 4v16M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4',
     record: 'M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+    // The browser desktop's bar.
+    keyboard: 'M3 6h18v12H3zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
+    people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.4a3.5 3.5 0 0 1 0 6.3M18.5 14.6a6.5 6.5 0 0 1 3 5.4',
+    mic: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3',
+    pin: 'M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v6',
   } as const;
   export type IconName = keyof typeof paths;
 </script>

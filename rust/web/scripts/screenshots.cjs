@@ -22,6 +22,8 @@
 // SHOT_STREAM shows the play and guest pages (SHOT_PAGES=/play/ or /guest/#<32 hex digits>) against a fake
 // host (scripts/fake-stream.cjs lists the states); SHOT_PAD=xbox, playstation or nintendo holds that pad,
 // and SHOT_HOLD=Escape holds a key for the second that opens the play dock, after the clicks.
+// SHOT_DESKTOP=live,files shows the browser desktop (/work/) against its own fake host, one picture for each
+// state (scripts/fake-work.cjs lists them). SHOT_PAGES is not used then.
 // SHOT_SETTLE=ms waits once more right before the shot (the stats capsule's second look).
 // SHOT_CLIPS sets the Clips page (SHOT_PAGES=/clips): full (saved clips, replay armed), empty, near-full (quota),
 // recording, off (Instant replay turned off) or pyrowave (a PyroWave stream cannot be clipped).
@@ -39,6 +41,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 const fs = require('node:fs');
 const fakeStream = require('./fake-stream.cjs');
+const fakeWork = require('./fake-work.cjs');
 
 const out = path.resolve(process.argv[2] || 'shots');
 const label = process.argv[3] || 'shot';
@@ -52,7 +55,7 @@ const art = process.env.SHOT_ART
 const artFile = uuid => path.join(__dirname, '..', '..', '..', 'client', 'app', 'src', 'debug', 'assets', 'demo', 'art', `${art[uuid]}.jpg`);
 const auth = process.env.SHOT_AUTH || '';
 if (auth && !['signed-out', 'setup'].includes(auth)) throw new Error(`SHOT_AUTH is signed-out or setup, not ${auth}`);
-const pages = (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setup' }[auth] || '/,/devices,/settings,/help').split(',');
+const pages = process.env.SHOT_DESKTOP ? process.env.SHOT_DESKTOP.split(',').map(fakeWork.address) : (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setup' }[auth] || '/,/devices,/settings,/help').split(',');
 // SHOT_THEMES=dark picks themes; SHOT_FORMS=360,768,1440 picks viewport widths instead of desktop and phone
 // (a width under 900 px is shot as a full page, like the phone).
 const themes = (process.env.SHOT_THEMES || 'light,dark').split(',');
@@ -589,11 +592,14 @@ function layoutFaults() {
   await server.listen();
   const base = `http://127.0.0.1:${server.httpServer.address().port}`;
   const browser = await chromium.launch({ headless: true,
+    // Nobody clicks in the fake desktop, so its sound may start by itself.
+    ...(process.env.SHOT_DESKTOP ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {}),
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
     for (const [form, viewport] of Object.entries(forms)) {
       for (const theme of themes) {
         const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}),
+          ...(process.env.SHOT_DESKTOP && viewport.width < 900 ? { hasTouch: true, isMobile: true } : {}),
           ...({ contrast: { contrast: 'more' }, forced: { forcedColors: 'active' }, still: { reducedMotion: 'reduce' } }[process.env.SHOT_MEDIA] || {}) });
         page.setDefaultTimeout(8000);
         await page.route('**/*', async route => {
@@ -616,12 +622,18 @@ function layoutFaults() {
           return route.fulfill({ json: dynamic(url.pathname) ?? replies[url.pathname] ?? { status: true, available: false, enabled: false } });
         });
         if (process.env.SHOT_STREAM) await page.addInitScript(fakeStream.install, { state: process.env.SHOT_STREAM, pad: process.env.SHOT_PAD || '', stress });
+        if (process.env.SHOT_DESKTOP) await page.addInitScript(fakeWork.install, { stress });
         for (const where of pages) {
           clientLists = 0;
           down = process.env.SHOT_DOWN === 'start';
           await page.goto(base + where);
           if (process.env.SHOT_HANG) await page.waitForTimeout(1500);
           else await page.waitForLoadState('networkidle');
+          if (process.env.SHOT_DESKTOP) {
+            await page.waitForFunction(() => document.documentElement.dataset.shot);
+            const shot = await page.evaluate(() => document.documentElement.dataset.shot);
+            if (shot !== 'ready') throw new Error(shot);
+          }
           await page.waitForTimeout(Number(process.env.SHOT_WAIT || 300));
           for (const edit of (process.env.SHOT_SET || '').split(';').filter(Boolean)) {
             const [, control, to] = edit.match(/^([^=]*)=(.*)$/s);
@@ -666,9 +678,11 @@ function layoutFaults() {
           // SHOT_SCROLL=<selector> brings that element to the top of a desktop shot.
           if (process.env.SHOT_SCROLL) await page.locator(process.env.SHOT_SCROLL).first().evaluate(el => el.scrollIntoView({ block: "start" }));
           if (process.env.SHOT_SETTLE) await page.waitForTimeout(Number(process.env.SHOT_SETTLE));
-          const name = where === '/' ? 'home' : where.slice(1).replace(/#.*$/, '').replace(/[?=&%]+/g, '-').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
+          const desk = where.match(/^\/work\/\?shot=(.+)$/)?.[1];
+          const name = desk ? `work-${desk}` : where === '/' ? 'home' : where.slice(1).replace(/#.*$/, '').replace(/[?=&%]+/g, '-').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
           const file = path.join(out, `${label}-${name}-${theme}-${form}.png`);
-          const full = viewport.width < 900 || !!process.env.SHOT_FULL;
+          // The live desktop is a window's size on every form: it has nothing to scroll.
+          const full = desk ? !(await page.locator('video').count()) : viewport.width < 900 || !!process.env.SHOT_FULL;
           // A window as tall as the page, so what sticks to its bottom edge (the tab bar, a save bar) lands there.
           if (full) {
             const height = await page.evaluate(() => document.documentElement.scrollHeight);

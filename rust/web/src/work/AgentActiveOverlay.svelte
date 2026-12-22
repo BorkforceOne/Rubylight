@@ -22,14 +22,18 @@
   import { untrack } from 'svelte';
 
   /**
-   * Persistent zero-blur AI Agent Active perimeter border and top-center control badge.
-   * Mounted inside `.stream-stage` independently of toolbar auto-hide so human supervisors
-   * always see active autonomous control and can pause or take over in one click.
+   * An AI agent works on this desktop: a border around the picture and one line at the top, with
+   * what stops it. Both stay whatever the bar does, so whoever watches always sees it and can take
+   * over with one press. It stands under the bar while that shows (`--work-bar-space`).
+   *
+   * It imports nothing but Svelte: Web80Features.test.mjs compiles it alone to check that Approve
+   * stays bound to the request it was drawn for.
    */
   let {
     agent = null,
     busy = false,
     takeoverBusy = undefined,
+    height = $bindable(0),
     onpause,
     ontakeover,
     onapprove,
@@ -40,6 +44,8 @@
     busy?: boolean;
     /** Independent busy state for emergency Take over so non-takeover actions never lock it out. */
     takeoverBusy?: boolean;
+    /** What the line at the top takes, for the panels that stand under it. */
+    height?: number;
     onpause?: () => void;
     ontakeover?: () => void;
     onapprove?: (requestId: string) => void;
@@ -64,15 +70,37 @@
   );
   const hotkey = $derived(agent?.hotkey?.trim() || 'Ctrl+Alt+Esc');
   const lastFiveActions = $derived(agent?.recent_actions ? agent.recent_actions.slice(-5) : []);
-  const badgeText = $derived(
+  const title = $derived(
     agent?.killed
-      ? 'AI AGENT STOPPED — Held inputs released'
+      ? 'The AI agent is stopped'
       : agent?.awaiting_approval
-        ? 'AI AGENT REQUESTING APPROVAL'
+        ? 'An AI agent wants to work here'
         : agent?.paused
-          ? `AI AGENT PAUSED — Press ${hotkey} to take over`
-          : `AI AGENT ACTIVE — Press ${hotkey} to take over`,
+          ? 'The AI agent is paused'
+          : 'An AI agent is working',
   );
+  const fact = $derived(
+    agent?.killed
+      ? 'It let go of keyboard and mouse.'
+      : agent?.awaiting_approval
+        ? 'It would use the keyboard and mouse.'
+        : `${hotkey} takes over`,
+  );
+
+  let hud = $state<HTMLDivElement>();
+  $effect(() => {
+    const element = hud;
+    if (!element || typeof ResizeObserver === 'undefined') {
+      height = 0;
+      return;
+    }
+    const watch = new ResizeObserver(() => (height = element.offsetHeight));
+    watch.observe(element);
+    return () => {
+      watch.disconnect();
+      height = 0;
+    };
+  });
 
   function formatTime(ms: number): string {
     if (!Number.isFinite(ms) || ms <= 0) return '–';
@@ -85,9 +113,10 @@
 {#if visible && agent}
   <div class="agent-perimeter" class:paused={isPaused} aria-hidden="true"></div>
 
-  <div class="agent-hud" class:paused={isPaused} role="status" aria-live="polite">
+  <div class="agent-hud" class:paused={isPaused} role="status" aria-live="polite" bind:this={hud}>
     <div class="agent-badge">
-      <span class="agent-label">{badgeText}</span>
+      <span class="agent-dot" class:still={isPaused} aria-hidden="true"></span>
+      <span class="agent-words"><strong>{title}</strong><span>{fact}</span></span>
       <div class="agent-controls">
         {#if agent.awaiting_approval}
           {#if onapprove && pendingRequestId}
@@ -135,7 +164,7 @@
             aria-controls="work-agent-mini-feed"
             onclick={() => (feedOpen = !feedOpen)}
           >
-            {feedOpen ? 'Hide actions' : `Last ${lastFiveActions.length}`}
+            {feedOpen ? 'Hide' : `Last ${lastFiveActions.length} steps`}
           </button>
         {/if}
       </div>
@@ -146,9 +175,8 @@
         {#each lastFiveActions as entry, index (`${entry.timestamp_ms}-${index}`)}
           <li class="agent-feed-row">
             <span class="feed-time num">{formatTime(entry.timestamp_ms)}</span>
-            <strong class="feed-tool">{entry.tool}</strong>
-            <span class="feed-summary">{entry.summary}</span>
-            <span class="feed-outcome">{entry.outcome}</span>
+            <span class="feed-summary">{entry.summary || entry.tool}</span>
+            {#if entry.outcome !== 'ok'}<strong class="feed-outcome">{entry.outcome}</strong>{/if}
           </li>
         {/each}
       </ol>
@@ -157,7 +185,7 @@
 {/if}
 
 <style>
-  /* Fixed 2px inset perimeter border: opaque, zero blur, never captures pointer events. */
+  /* Opaque, unblurred and never in the way of the pointer. */
   .agent-perimeter {
     position: fixed;
     inset: 0;
@@ -169,120 +197,143 @@
   .agent-perimeter.paused {
     border-color: var(--agent-paused-border);
   }
-
-  /* Pinned top-center badge: opaque, zero blur, always interactive independent of toolbar auto-hide. */
   .agent-hud {
+    --fill: var(--agent-active-fill);
+    --rim: var(--agent-active-rim);
+    --words: var(--agent-active-ink);
     position: fixed;
-    top: var(--space-2);
-    left: 50%;
-    transform: translateX(-50%);
+    top: calc(var(--work-bar-space, 0px) + var(--space-3));
+    inset-inline: var(--space-2);
     z-index: var(--z-overlay);
     display: grid;
     justify-items: center;
-    gap: var(--space-1-5);
-    max-width: calc(100vw - var(--space-4));
+    gap: var(--space-2);
     pointer-events: none;
   }
-  .agent-badge {
+  .agent-hud.paused {
+    --fill: var(--agent-paused-fill);
+    --rim: var(--agent-paused-rim);
+    --words: var(--agent-paused-ink);
+  }
+  .agent-badge,
+  .agent-feed {
+    box-sizing: border-box;
+    max-width: 100%;
+    border: 1px solid var(--rim);
+    background: var(--fill);
+    color: var(--words);
     pointer-events: auto;
+  }
+  .agent-badge {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: center;
     gap: var(--space-2) var(--space-3);
-    padding: var(--space-1-5) var(--space-3);
-    border: 2px solid var(--agent-active-rim);
-    border-radius: var(--radius-pill);
-    background: var(--agent-active-fill);
-    color: var(--agent-active-ink);
-    box-shadow: none;
+    padding: var(--space-1-5);
+    padding-inline-start: var(--space-4);
+    border-radius: var(--radius-lg);
   }
-  .agent-hud.paused .agent-badge {
-    border-color: var(--agent-paused-rim);
-    background: var(--agent-paused-fill);
-    color: var(--agent-paused-ink);
+  .agent-dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--rim);
+    animation: agent-beat var(--pulse-duration) ease-in-out infinite;
   }
-  .agent-label {
+  .agent-dot.still {
+    animation: none;
+  }
+  @keyframes agent-beat {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  .agent-words {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-inline-end: var(--space-3);
     font-size: var(--text-xs);
-    font-weight: var(--weight-bold);
-    letter-spacing: var(--tracking-tight);
+    line-height: var(--leading-snug);
+  }
+  .agent-words strong {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
   }
   .agent-controls {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: var(--space-1-5);
   }
   .agent-btn {
     min-height: var(--control-height);
-    padding: var(--space-1) var(--space-3);
-    border: 1px solid var(--agent-active-rim);
-    border-radius: var(--radius-pill);
-    background: var(--agent-active-fill);
-    color: var(--agent-active-ink);
-    font-size: var(--text-xs);
+    padding: var(--space-1) var(--space-4);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--words) 14%, var(--fill));
+    color: var(--words);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     cursor: pointer;
-    box-shadow: none;
   }
-  .agent-hud.paused .agent-btn {
-    border-color: var(--agent-paused-rim);
-    background: var(--agent-paused-fill);
-    color: var(--agent-paused-ink);
+  .agent-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--words) 24%, var(--fill));
   }
   .agent-btn.takeover {
-    background: var(--agent-active-rim);
-    color: var(--agent-active-fill);
-    border-color: var(--agent-active-rim);
+    background: var(--words);
+    color: var(--fill);
   }
-  .agent-hud.paused .agent-btn.takeover {
-    background: var(--agent-paused-rim);
-    color: var(--agent-paused-fill);
-    border-color: var(--agent-paused-rim);
+  .agent-btn.takeover:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--words) 86%, var(--fill));
+  }
+  .agent-btn:disabled {
+    opacity: 0.6;
+    cursor: progress;
   }
   .agent-btn:focus-visible {
-    outline: var(--focus-width) solid var(--agent-active-ink);
+    outline: var(--focus-width) solid var(--words);
     outline-offset: var(--focus-offset);
   }
-  .agent-hud.paused .agent-btn:focus-visible {
-    outline-color: var(--agent-paused-ink);
-  }
   .agent-feed {
-    pointer-events: auto;
-    list-style: none;
-    margin: 0;
-    padding: var(--space-2) var(--space-3);
     display: grid;
-    gap: var(--space-1);
-    width: min(36rem, calc(100vw - var(--space-4)));
-    border: 1px solid var(--agent-active-rim);
-    border-radius: var(--radius);
-    background: var(--agent-active-fill);
-    color: var(--agent-active-ink);
-    font-size: var(--text-xs);
-    box-shadow: none;
-  }
-  .agent-hud.paused .agent-feed {
-    border-color: var(--agent-paused-rim);
-    background: var(--agent-paused-fill);
-    color: var(--agent-paused-ink);
+    gap: var(--space-1-5);
+    width: min(30rem, 100%);
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+    list-style: none;
   }
   .agent-feed-row {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    gap: var(--space-2);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: baseline;
+    gap: var(--space-3);
   }
   .feed-time {
-    font-family: var(--mono);
-  }
-  .feed-tool {
-    font-weight: var(--weight-semibold);
+    font-size: var(--text-xs);
   }
   .feed-summary {
     overflow-wrap: anywhere;
   }
-  .feed-outcome {
-    font-weight: var(--weight-medium);
+  @media (max-width: 599px) {
+    .agent-badge {
+      width: 100%;
+    }
+    .agent-words {
+      flex-basis: 70%;
+      margin-inline-end: 0;
+      padding-block-start: var(--space-1);
+    }
+    .agent-controls {
+      width: 100%;
+    }
+    .agent-btn {
+      flex: 1 1 auto;
+      padding-inline: var(--space-2);
+      white-space: nowrap;
+    }
   }
 </style>
