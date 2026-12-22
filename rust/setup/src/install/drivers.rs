@@ -143,36 +143,49 @@ pub(super) fn run_drivers(
     progress: &Progress,
     notes: &mut Vec<String>,
 ) -> DriversSetUp {
-    let mut restart_needed = false;
-    let mut failed = Vec::new();
-    for (driver, wanted) in [(Driver::Display, display), (Driver::Gamepad, gamepad)] {
-        if !wanted {
-            continue;
-        }
-        let outcome = match driver {
+    let mut set_up = run_driver_steps(
+        install,
+        display,
+        gamepad,
+        notes,
+        |driver, notes| match driver {
             Driver::Display => display_step_outcome(install, progress, notes),
             Driver::Gamepad => gamepad_step_outcome(install, progress, notes),
-        };
-        restart_needed |= outcome.restart;
-        if outcome.failed() {
-            failed.extend(FailedDriver::found(driver, install));
-        }
-    }
-
+        },
+    );
     if usbip {
         let script = install.join("drivers\\usbip\\install.ps1");
         if script.is_file() {
             progress.set("Installing Steam Deck and DualSense USB audio and haptics…");
-            restart_needed |=
+            set_up.restart |=
                 run_driver_script(install, &script, &[], notes, "USB audio and haptics");
         } else {
             notes.push("The USB audio and haptics package is missing. Run the complete Rubylight installer to add it.".into());
         }
     }
-    DriversSetUp {
-        restart: restart_needed,
-        failed,
+    set_up
+}
+/// The wanted drivers' steps, and what they left. A test brings steps of its own: the real ones
+/// depend on the PC's devices and write to its registry.
+pub(super) fn run_driver_steps(
+    install: &Path,
+    display: bool,
+    gamepad: bool,
+    notes: &mut Vec<String>,
+    mut step: impl FnMut(Driver, &mut Vec<String>) -> DriverStepOutcome,
+) -> DriversSetUp {
+    let mut set_up = DriversSetUp::default();
+    for (driver, wanted) in [(Driver::Display, display), (Driver::Gamepad, gamepad)] {
+        if !wanted {
+            continue;
+        }
+        let outcome = step(driver, notes);
+        set_up.restart |= outcome.restart;
+        if outcome.failed() {
+            set_up.failed.extend(FailedDriver::found(driver, install));
+        }
     }
+    set_up
 }
 
 /// Outcome of a single driver installation/repair step.
