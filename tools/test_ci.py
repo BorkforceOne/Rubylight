@@ -2548,6 +2548,32 @@ class NightjarAutomationScripts(unittest.TestCase):
         self.assertIn('--out release-notes.md', publish)
         self.assertTrue((ci.ROOT / 'client/scripts/extract_release_notes.py').is_file())
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with bash')
+    def test_the_release_job_checks_out_everything_its_scripts_read(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = release['jobs']['release']['steps']
+        checkout = next(s for s in steps if s.get('name') == 'Check out release scripts and changelog')
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            for name in checkout['with']['sparse-checkout'].split():
+                source, target = ci.ROOT / 'client' / name, work / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (shutil.copytree if source.is_dir() else shutil.copy)(source, target)
+            scripts = set(re.findall(r'python3 (scripts/\S+)', '\n'.join(s.get('run', '') for s in steps)))
+            self.assertIn('scripts/gen_packages.py', scripts)
+            for script in sorted(scripts):
+                run = subprocess.run([sys.executable, script, '--help'], cwd=work, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, f'{script}: {run.stderr}')
+            # This step may fail without stopping a release, so nobody would see that a file is missing.
+            (work / 'out').mkdir()
+            shutil.copy(ci.ROOT / 'client/scripts/fixtures/SHA256SUMS-8.0.1.txt', work / 'out')
+            step = next(s['run'] for s in steps if s.get('id') == 'packages')
+            run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step], cwd=work, env=dict(os.environ, VERSION='8.0.1'),
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            made = {path.relative_to(work / 'packages').parts[0] for path in (work / 'packages').rglob('*') if path.is_file()}
+        self.assertEqual(made, {'winget', 'scoop', 'chocolatey', 'nixpkgs', 'obtainium'})
+
 
 if __name__ == '__main__':
     unittest.main()
