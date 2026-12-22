@@ -502,3 +502,27 @@ test('a pad the PC had no room for is offered again until it has', () => {
   // Word for word the same: the host takes a different announcement for another pad.
   for (const [, message] of announced) assert.deepEqual(message, gamepad.connectedMessage(pad));
 });
+
+test('two Shift keys held together do not leave one down', () => {
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getStream: () => ({ send: (message) => sent.push([message.code, message.down]), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  const press = (code, down, shiftKey) => {
+    sent.length = 0;
+    controls.key({ code, shiftKey, preventDefault() {} }, down);
+    return [...sent];
+  };
+  press('ShiftLeft', true, true);
+  press('ShiftRight', true, true);
+  // Windows is silent about the first one let go; the browser says no Shift is down any more.
+  assert.deepEqual(press('ShiftRight', false, false), [['ShiftRight', false], ['ShiftLeft', false]]);
+  // Where each key is reported, the other one stays down.
+  press('ShiftLeft', true, true);
+  press('ShiftRight', true, true);
+  assert.deepEqual(press('ShiftRight', false, true), [['ShiftRight', false]]);
+  assert.deepEqual(press('KeyA', true, true), [['KeyA', true]]);
+  assert.deepEqual(press('ShiftLeft', false, false), [['ShiftLeft', false]]);
+});

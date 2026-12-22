@@ -76,6 +76,8 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   const apple = opts.appleKeyboard ?? onApple();
   /** On an Apple keyboard, the keys that went down and were not seen to go up (see `key`). */
   const appleKeys = new Set<string>();
+  /** The Shift keys that are down. */
+  const shifts = new Set<string>();
   /** Mouse buttons currently held on the host, as a `MouseEvent.buttons` mask. */
   let buttons = 0;
   let wheelInput = new Wheel();
@@ -147,6 +149,15 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
       return;
     }
     stream?.send(keyMessage(event.code, down));
+    if (event.code.startsWith('Shift')) {
+      if (down) shifts.add(event.code);
+      else shifts.delete(event.code);
+      // Of two Shift keys held together Windows reports only the last one let go.
+      if (!down && !event.shiftKey) {
+        for (const code of shifts) stream?.send(keyMessage(code, false));
+        shifts.clear();
+      }
+    }
     if (!apple) return;
     // macOS says nothing of a key let go while Command is down, so it goes up with Command.
     if (!down && COMMAND.test(event.code)) {
@@ -229,6 +240,7 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   function resetButtons() {
     buttons = 0;
     appleKeys.clear();
+    shifts.clear();
   }
 
   function reset() {
