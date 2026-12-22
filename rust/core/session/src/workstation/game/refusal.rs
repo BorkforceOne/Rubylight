@@ -1,0 +1,214 @@
+//! Why a background game stays closed or ends, in the words its device
+//! shows. Each one says what to do next where something can be done.
+
+use std::fmt;
+
+/// The game was not started, or its device was not let back in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Workstation Mode is off, or its own checks have not passed.
+    NotReady,
+    WorkOpen,
+    OtherPlayer,
+    OtherGame,
+    Closing,
+    NoExecutable,
+    Launcher,
+    Options,
+    AntiCheat,
+    AlreadyOpen,
+    /// The client can't take this stream: not Nightjar, or no encryption.
+    Client,
+    /// Windows opened no separate session, or its worker did not answer.
+    Session,
+    Picture,
+    Sound,
+    /// This build can't make a pad that one Windows session keeps to itself.
+    NoPrivatePad,
+    /// Another controller is readable from the game's session.
+    PcController,
+    Controllers,
+    Start,
+    NoWindow,
+    Exited,
+    TooSlow,
+    NotAllowed,
+    Cancelled,
+}
+
+impl Refusal {
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::NotReady => {
+                "Background games need Workstation Mode. Turn it on under Workstations in Rubylight’s console and finish its setup."
+            }
+            Self::WorkOpen => "Workstation Mode is in use on this PC. End it, then start the game.",
+            Self::OtherPlayer => {
+                "Another device is playing a background game on this PC. Only one can run at a time."
+            }
+            Self::OtherGame => {
+                "Your last background game is still open. Quit it, then start this one."
+            }
+            Self::Closing => "The last background game is still closing. Try again in a moment.",
+            Self::NoExecutable => {
+                "Background games start from the game’s own .exe. Choose it in this library entry."
+            }
+            Self::Launcher => {
+                "This library entry starts a launcher. Choose the game’s own .exe instead."
+            }
+            Self::Options => {
+                "This library entry starts its game with extra options, which background games don’t support yet."
+            }
+            Self::AntiCheat => {
+                "This game uses anti-cheat, so Rubylight doesn’t run it in the background."
+            }
+            Self::AlreadyOpen => "This game is already open on the PC. Close it there first.",
+            Self::Client => {
+                "Background games need a current version of Nightjar with an encrypted stream. To stream as usual, turn off Stream in the background for this device in Rubylight’s console."
+            }
+            Self::Session => {
+                "Windows could not open a separate session for the game. Sign in at the PC, then check Workstations in Rubylight’s console."
+            }
+            Self::Picture => {
+                "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Workstations in Rubylight’s console."
+            }
+            Self::Sound => {
+                "Rubylight could not confirm that only you hear the game, so it stayed closed. Check the virtual speakers under Workstations in Rubylight’s console."
+            }
+            Self::NoPrivatePad => {
+                "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed."
+            }
+            Self::PcController => {
+                "A controller is connected to the PC, and the game would read it too. Disconnect it there, then start the game again."
+            }
+            Self::Controllers => {
+                "Rubylight could not confirm that only your controller reaches the game, so it stayed closed. Try again."
+            }
+            Self::Start => {
+                "Windows could not start the game. Check the .exe in this library entry."
+            }
+            Self::NoWindow => "The game showed no window, so Rubylight closed it.",
+            Self::Exited => {
+                "The game closed right after it started. It may need its launcher, or allow only one copy on this PC."
+            }
+            Self::TooSlow => "The game took too long to get ready. Try again.",
+            Self::NotAllowed => {
+                "This device may not start games on this PC. Check its permissions in Rubylight’s console."
+            }
+            Self::Cancelled => "The start was cancelled.",
+        }
+    }
+
+    /// Whether a game that already runs may wait for its device's next try.
+    /// Without a controller it only stands still. Without a proven sound
+    /// route or worker it could be heard, or be out of reach.
+    pub(super) const fn spares_the_game(self) -> bool {
+        matches!(
+            self,
+            Self::PcController | Self::Controllers | Self::NotAllowed | Self::Cancelled
+        )
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// Why a stream that was running ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// The device left, or its stream stopped by itself.
+    Left,
+    Quit,
+    GameClosed,
+    /// A controller came, went or changed at the PC.
+    ControllersChanged,
+    SoundLost,
+    SessionLost,
+    PausedTooLong,
+    /// Emergency disconnect, or a withdrawn permission.
+    Interrupted,
+    HostStopping,
+}
+
+impl End {
+    /// What the device is told. `None` where it asked for the end itself.
+    pub const fn text(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Left | Self::Quit => return None,
+            Self::GameClosed => "The game closed.",
+            Self::ControllersChanged => {
+                "A controller or other input device changed at the PC. Your game is paused and still open. Start it again to go on."
+            }
+            Self::SoundLost => {
+                "The PC’s sound devices changed, so Rubylight could no longer keep the game’s sound to you and closed it."
+            }
+            Self::SessionLost => "The game’s Windows session ended, and the game with it.",
+            Self::PausedTooLong => "The game was paused too long, so Rubylight closed it.",
+            Self::Interrupted => "The stream was ended at the PC.",
+            Self::HostStopping => "Rubylight is stopping on the PC, so the game was closed.",
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Refusal; 23] = [
+        Refusal::NotReady,
+        Refusal::WorkOpen,
+        Refusal::OtherPlayer,
+        Refusal::OtherGame,
+        Refusal::Closing,
+        Refusal::NoExecutable,
+        Refusal::Launcher,
+        Refusal::Options,
+        Refusal::AntiCheat,
+        Refusal::AlreadyOpen,
+        Refusal::Client,
+        Refusal::Session,
+        Refusal::Picture,
+        Refusal::Sound,
+        Refusal::NoPrivatePad,
+        Refusal::PcController,
+        Refusal::Controllers,
+        Refusal::Start,
+        Refusal::NoWindow,
+        Refusal::Exited,
+        Refusal::TooSlow,
+        Refusal::NotAllowed,
+        Refusal::Cancelled,
+    ];
+
+    #[test]
+    fn every_refusal_is_a_sentence_of_its_own() {
+        let mut seen = std::collections::BTreeSet::new();
+        for refusal in ALL {
+            let text = refusal.text();
+            assert!(text.ends_with('.') && !text.contains('\''), "{text}");
+            assert!(seen.insert(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_game_waits_only_where_it_can_be_neither_heard_nor_lost() {
+        for refusal in ALL {
+            assert_eq!(
+                refusal.spares_the_game(),
+                matches!(
+                    refusal,
+                    Refusal::PcController
+                        | Refusal::Controllers
+                        | Refusal::NotAllowed
+                        | Refusal::Cancelled
+                ),
+                "{refusal:?}"
+            );
+        }
+    }
+}
