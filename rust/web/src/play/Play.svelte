@@ -16,6 +16,7 @@
   import PlayPairCard from './PlayPairCard.svelte';
   import PlayReplaceCard from './PlayReplaceCard.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
+  import PlayTypeText from './PlayTypeText.svelte';
   import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
@@ -68,6 +69,8 @@
   let choice = $state.raw<Choice | null>(null);
   let status = $state('');
   let menu = $state(false);
+  /** The menu shows the field for text instead of the dock. */
+  let typing = $state(false);
   let userMuted = $state(false);
   let autoMuted = $state(false);
   let volume = $state(1);
@@ -684,6 +687,7 @@
 
   async function openMenu() {
     clearTimeout(closeMenuTimer);
+    typing = false;
     exitPointerLock();
     stream?.releaseAll();
     surfaceInput.resetButtons();
@@ -880,7 +884,7 @@
       return;
     }
     const action = keyAction(event);
-    if (!action) return;
+    if (!action || (event.target instanceof HTMLTextAreaElement && (event.isComposing || action === 'left' || action === 'right'))) return;
     event.preventDefault();
     // Holding Back opened the menu; its repeats must not close it again.
     if (action === 'back' && event.repeat) return;
@@ -1131,7 +1135,9 @@
         <span aria-hidden="true"></span>
       </button>
     {/if}
-    {#if menu}
+    {#if menu && typing}
+      <PlayTypeText bind:box={menuBox} send={(message) => stream?.send(message)} onclose={closeMenu} />
+    {:else if menu}
       <PlayDock
         bind:box={menuBox}
         title={playing}
@@ -1163,6 +1169,7 @@
         onpointerlock={togglePointerLock}
         onmute={toggleMute}
         onstats={toggleStats}
+        ontype={phase === 'stream' ? () => (typing = true) : undefined}
         ondisconnect={disconnect}
         onquit={quit}
       />

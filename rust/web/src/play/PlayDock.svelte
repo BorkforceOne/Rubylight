@@ -44,6 +44,7 @@
     onpointerlock,
     onmute,
     onstats,
+    ontype,
     ondisconnect,
     onquit,
   }: {
@@ -94,6 +95,8 @@
     onpointerlock?: () => void;
     onmute: () => void;
     onstats: () => void;
+    /** Opens the field for text; none where the page cannot send any. */
+    ontype?: () => void;
     ondisconnect: () => void;
     onquit: () => void;
   } = $props();
@@ -206,6 +209,12 @@
       {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}
       {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
       {@render toggle('stats', 'Stats', stats, onstats)}
+      {#if ontype}
+        <button class="control" data-nav onclick={ontype}>
+          <Icon name="keyboard" />
+          <span class="label">Type text</span>
+        </button>
+      {/if}
     </div>
     {#if showPictureRow || onvolume}
       <div class="lines">

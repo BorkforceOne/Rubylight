@@ -4,6 +4,7 @@
 
 export type InputMessage =
   | { v: 1; type: 'key'; code: string; down: boolean }
+  | { v: 1; type: 'text'; text: string }
   | { v: 1; type: 'mouse-move'; dx: number; dy: number }
   | { v: 1; type: 'mouse-position'; x: number; y: number }
   | { v: 1; type: 'mouse-button'; button: number; down: boolean }

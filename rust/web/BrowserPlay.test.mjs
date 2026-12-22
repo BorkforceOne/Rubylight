@@ -16,10 +16,13 @@ const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
 const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
 const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts');
 const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
+const typed = await server.ssrLoadModule('/src/lib/webrtc/type-text.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
 const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
+const { default: TypeText } = await server.ssrLoadModule('/src/play/PlayTypeText.svelte');
+const { default: Dock } = await server.ssrLoadModule('/src/play/PlayDock.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
 const { render } = await server.ssrLoadModule('svelte/server');
 
@@ -606,4 +609,41 @@ test('a game that is in the way quits only after the player agreed', async (t) =
   assert.match(body, /Unsaved progress may be lost/);
   // The focus goes to the first button, which must not be the one that quits a game.
   assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit and start</);
+});
+
+test('typed and pasted text reaches the PC in order, in parts the host takes', (t) => {
+  const text = (value) => ({ v: 1, type: 'text', text: value });
+  const press = (code) => [key(code, true), key(code, false)];
+  assert.deepEqual(typed.textMessages('Grüße\tan\r\nalle\n'), [text('Grüße'), ...press('Tab'), text('an'), ...press('Enter'), text('alle'), ...press('Enter')]);
+  assert.deepEqual(typed.textMessages('a\u0000\u001b[31mb\u007f'), [text('a[31mb')], 'control characters press nothing');
+  assert.deepEqual(typed.textMessages(''), []);
+  // The host counts characters, not UTF-16 units, and refuses a 33rd.
+  const smile = String.fromCodePoint(0x1f600);
+  assert.deepEqual(typed.textMessages(smile.repeat(33)), [text(smile.repeat(32)), text(smile)]);
+  const rust = readFileSync(new URL('../core/session/src/webrtc/input.rs', import.meta.url), 'utf8');
+  assert.match(rust, new RegExp(`MAX_TEXT_CHARS: usize = ${typed.MAX_TEXT_CHARS};`));
+
+  // A long text goes in parts, and a key pressed meanwhile waits for its turn.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const queue = new typed.TextQueue((message) => sent.push(message));
+  queue.text('x'.repeat(typed.MAX_TYPED_CHARS));
+  queue.key('Enter');
+  assert.ok(sent.length < 64, `${sent.length} at once`);
+  pass(t, 1000);
+  assert.equal(sent.filter((message) => message.type === 'text').map((message) => message.text).join('').length, typed.MAX_TYPED_CHARS);
+  assert.deepEqual(sent.slice(-2), press('Enter'));
+});
+
+test('the field for text is offered where it can send, and every part of it can be reached', () => {
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch' };
+  assert.match(render(Dock, { props: { ...dock, ontype() {} } }).body, /data-nav[^>]*>(?:(?!<\/button>)[\s\S])*>Type text</);
+  assert.doesNotMatch(render(Dock, { props: dock }).body, /Type text/, 'not before the stream runs');
+  const body = render(TypeText, { props: { send() {}, onclose() {} } }).body;
+  assert.match(body, /<textarea data-nav[^>]*aria-label="Text for the PC"/);
+  for (const label of ['Send', 'Enter', 'Backspace', 'Back to game']) assert.match(body, new RegExp(`data-nav[^>]*>${label}<`));
+  // A guest gets it only with an invite for the keyboard, and the game no keys while it is open.
+  const page = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  assert.match(page, /\{#if typing\}<Button icon="keyboard" onclick=\{write\}>Type text</);
+  assert.match(page, /isActive: \(\) => phase === 'streaming' && typing && !writing/);
 });

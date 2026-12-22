@@ -8,6 +8,7 @@
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
+  import PlayTypeText from '../play/PlayTypeText.svelte';
   import { onTv } from '../play/play-input-source';
   import { clampVolume } from '../play/play-picture';
   import { copyText } from '../lib/clipboard';
@@ -49,6 +50,8 @@
   let stats = $state.raw<StreamStats | null>(null);
   let diagCopied = $state(false);
   let diagTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The field for text on the PC is open. */
+  let writing = $state(false);
   let fullscreen = $state(false);
   let barShown = $state(true);
   let barHeight = $state(0);
@@ -74,7 +77,7 @@
   const surfaceRect = new CachedRect();
   const playerRect = new CachedRect();
   const surfaceInput = createSurfaceInput({
-    isActive: () => phase === 'streaming' && typing,
+    isActive: () => phase === 'streaming' && typing && !writing,
     getSurface: () => surface,
     getVideo: () => video,
     getStream: () => stream,
@@ -278,6 +281,7 @@
     stream = null;
     joined = null;
     stats = null;
+    writing = false;
     paused = false;
     if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
     if (video) video.srcObject = null;
@@ -327,6 +331,18 @@
         .catch(() => {});
     }
     surface?.focus();
+  }
+
+  function write() {
+    exitPointerLock();
+    writing = true;
+    barHeld = false;
+    barShown = false;
+  }
+
+  function wrote() {
+    writing = false;
+    void tick().then(() => surface?.focus());
   }
 
   function toggleMute() {
@@ -438,9 +454,9 @@
   const pressed = (mask: number) => surfaceInput.pressed(mask);
   const wheel = (event: WheelEvent) => surfaceInput.wheel(event);
 
-  /** Shows the bar, and hides it again after a while unless the pointer or the focus is on it. */
+  /** Shows the bar, but not over the field for text, and hides it again after a while unless the pointer or the focus is on it. */
   function wake() {
-    barShown = true;
+    barShown = !writing;
     clearTimeout(barTimer);
     barTimer = setTimeout(() => (barShown = barHeld), BAR_MS);
   }
@@ -637,6 +653,7 @@
           <Button variant="primary" icon="play" onclick={() => video?.srcObject instanceof MediaStream && play(video.srcObject)}>Play</Button>
         </div>
       {/if}
+      {#if writing}<PlayTypeText send={(message) => stream?.send(message)} onclose={wrote} />{/if}
       {#if statsOn && phase === 'streaming'}
         <div class="stats-layer" class:below-bar={barShown || paused} style:--guest-bar-h="{barHeight}px">
           <PlayStatsCapsule {stats} codec={codecLabel} oncopy={copyDiagnostics} />
@@ -668,6 +685,7 @@
               {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
             </Button>
           {/if}
+          {#if typing}<Button icon="keyboard" onclick={write}>Type text</Button>{/if}
           {#if typeof player?.requestFullscreen === 'function'}
             <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
           {/if}

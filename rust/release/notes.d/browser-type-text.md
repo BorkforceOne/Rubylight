@@ -1,0 +1,1 @@
+- **Type on the PC from a phone or TV browser.** Browser play had no way to enter text without a keyboard, not even to sign in to a launcher. The stream menu and, for guests with keyboard and mouse, the bar now have **Type text**: a field that brings up the device's own keyboard and also takes pasted text.
