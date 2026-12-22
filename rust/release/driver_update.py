@@ -765,7 +765,7 @@ class Saved:
     """What a person saved through the console, and whether it is all still there."""
 
     def __init__(self, test, old):
-        self.check, self.user, self.password = test.check, 'test', secrets.token_urlsafe(16)
+        self.check, self.user, self.password = test.check, 'test', secrets.token_hex(16)
         # Without a sunshine.conf these versions save in a portable copy's profile; fresh() judges the candidate.
         said = run([str(INSTALL / 'butterpollo.exe'), '--creds', self.user, self.password], cwd=INSTALL).stdout.strip()
         # The first account, as a person creates it in the browser.
@@ -1105,7 +1105,7 @@ def fresh(test):
         test.input('After a fresh installation')
     with step('--creds sets the sign-in'):
         # Before any setting is saved, as after forgetting what was typed in the browser.
-        password, saved = secrets.token_urlsafe(16), (PROFILE / 'sunshine.conf').is_file()
+        password, saved = secrets.token_hex(16), (PROFILE / 'sunshine.conf').is_file()
         said = run([str(INSTALL / 'butterpollo.exe'), '--creds', 'test', password], cwd=INSTALL).stdout.strip()
         check("--creds saves in the installed host's profile", str(PROFILE).lower() in said.lower(),
               f'{said} (a sunshine.conf was there: {saved})')
