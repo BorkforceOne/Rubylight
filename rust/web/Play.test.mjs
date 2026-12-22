@@ -455,7 +455,7 @@ test('the dock offers Lock mouse when pointer lock is supported on non-touch inp
   };
 
   let body = render(Dock, { props: base }).body;
-  const lock = (pressed) => new RegExp(`<button class="control[^"]*" data-nav aria-pressed="${pressed}"[^>]*>(?:(?!</button>)[\\s\\S])*>Lock mouse<`);
+  const lock = (pressed) => new RegExp(`<button class="control[^"]*" data-nav[^>]* aria-pressed="${pressed}"[^>]*>(?:(?!</button>)[\\s\\S])*>Lock mouse<`);
   assert.match(body, lock(false));
   const controls = body.match(/<button class="control[^"]*"[^>]*>/g) ?? [];
   assert.equal(controls.length, 7);
