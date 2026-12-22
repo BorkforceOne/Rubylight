@@ -14,6 +14,9 @@ pub struct Sessions<P = (), A = ()> {
     pub pending: BTreeMap<String, Launch<P, A>>,
     pub active: BTreeMap<String, Arc<Session<P, A>>>,
     pub teardown: BTreeMap<String, Instant>,
+    /// Since when each stream told to stop has been seen in `active`: its thread has not begun
+    /// its teardown yet ([`Sessions::reap_stuck_teardown`]).
+    stopping: BTreeMap<String, Instant>,
     /// Told when a launch is queued or a stream starts ([`Sessions::with_waker`]).
     waker: Option<Arc<dyn Fn() + Send + Sync>>,
     idle_watch: Option<Arc<()>>,
@@ -34,6 +37,7 @@ impl<P, A> Default for Sessions<P, A> {
             pending: BTreeMap::new(),
             active: BTreeMap::new(),
             teardown: BTreeMap::new(),
+            stopping: BTreeMap::new(),
             waker: None,
             idle_watch: None,
         }
@@ -177,7 +181,9 @@ impl<P, A> Sessions<P, A> {
         self.teardown
             .insert(session.launch.id.clone(), Instant::now());
     }
-    /// Forget teardowns older than `max_age` and return their session ids.
+    /// Forget teardowns older than `max_age` and return their session ids. A stream told to stop
+    /// whose thread does not get as far as its teardown, stuck in a driver call, counts too, from
+    /// when this first saw it stopping.
     ///
     /// A teardown normally leaves this map when its stream thread finishes
     /// (`stream/video/teardown.rs`); one wedged forever would otherwise
@@ -187,14 +193,23 @@ impl<P, A> Sessions<P, A> {
     /// resources until it ends or the host restarts, and its later
     /// removal is a no-op. The caller stops the session's app and logs.
     pub fn reap_stuck_teardown(&mut self, max_age: Duration, now: Instant) -> Vec<String> {
+        let stopping = |id: &String| self.active.get(id).is_some_and(|s| s.stopping());
+        self.stopping.retain(|id, _| stopping(id));
+        for (id, session) in &self.active {
+            if session.stopping() && !self.stopping.contains_key(id) {
+                self.stopping.insert(id.clone(), now);
+            }
+        }
         let stuck: Vec<String> = self
             .teardown
             .iter()
+            .chain(&self.stopping)
             .filter(|(_, since)| now.duration_since(**since) > max_age)
             .map(|(id, _)| id.clone())
             .collect();
         for id in &stuck {
             self.teardown.remove(id);
+            self.active.remove(id);
             tracing::error!(
                 session = %id,
                 max_age_seconds = max_age.as_secs(),
@@ -546,6 +561,34 @@ mod tests {
         assert!(!sessions.teardown.contains_key("stuck"));
         assert!(sessions.teardown.contains_key("fresh"));
         assert!(sessions.owns_capture(), "the fresh teardown still counts");
+    }
+
+    #[test]
+    fn a_stream_stuck_before_its_teardown_does_not_block_launches_for_good() {
+        let mut sessions = Sessions::<(), ()>::default();
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let start = |sessions: &mut Sessions<(), ()>, id: &str| {
+            let session = Session::new(test_launch(id, id, peer), Negotiated::default());
+            sessions.active.insert(id.into(), session.clone());
+            session
+        };
+        let stuck = start(&mut sessions, "stuck");
+        start(&mut sessions, "streaming");
+        let bound = Duration::from_secs(60);
+        let now = Instant::now();
+        // However long a stream runs: its time counts from when it was told to stop.
+        assert!(sessions.reap_stuck_teardown(bound, now).is_empty());
+        stuck.stop();
+        let told = now + bound * 60;
+        assert!(sessions.reap_stuck_teardown(bound, told).is_empty());
+        assert!(sessions.reap_stuck_teardown(bound, told + bound).is_empty());
+        let after = told + bound + Duration::from_secs(1);
+        assert_eq!(sessions.reap_stuck_teardown(bound, after), ["stuck"]);
+        assert!(sessions.active.contains_key("streaming"));
+        assert!(!sessions.active.contains_key("stuck"));
+        // Should its thread go on after all, launches wait for its teardown again.
+        sessions.begin_teardown(&stuck);
+        assert!(sessions.teardown.contains_key("stuck"));
     }
 
     #[test]
