@@ -1563,6 +1563,28 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         # The AltStore source is for iPhone and iPad only.
         self.assertNotIn('tvos', next(s['run'] for s in steps if 'gen_ios_source.py' in s.get('run', '')))
 
+    def test_release_notes_do_not_promise_an_optional_file(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        preflight = '\n'.join(s.get('run', '') for s in release['jobs']['preflight']['steps'])
+        required, optional = (re.findall(r'f?"([^"\s]+\.[a-z][\w.]*)"', preflight.split(f'{name} = {{', 1)[1].split('\n}\n', 1)[0])
+                              for name in ('required_files', 'optional_files'))
+        self.assertIn('nightjar-decky.zip', optional)
+        # A note may shorten a name to what follows the version, if no required file ends the same way.
+        names = {name.replace('{version}', '<version>') for name in optional}
+        tails = {name.split('{version}')[1].lstrip('-_') for name in optional if '{version}' in name}
+        names |= {tail for tail in tails if not any(name.endswith(tail) for name in required)}
+        self.assertIn('arm-webos44.ipk', names)
+        self.assertNotIn('arm64.ipa', names)
+
+        def promises(text):
+            return [line for line in text.splitlines() if any(name in line for name in names)
+                    and not re.search(r'when the release (has one|includes it)', line)]
+
+        self.assertTrue(promises('- The plugin is now a download, `nightjar-decky.zip`.'))
+        self.assertFalse(promises('- The plugin is `nightjar-decky.zip`, when the release includes it.'))
+        for note in sorted((ci.ROOT / 'client/notes.d').glob('*.md')):
+            self.assertEqual(promises(note.read_text(encoding='utf-8')), [], note.name)
+
     def test_optional_decky_plugin_is_built_from_the_lockfile_and_survives_promotion(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         jobs = release['jobs']
@@ -1583,6 +1605,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         runs = '\n'.join(s.get('run', '') for s in steps)
         self.assertIn('"decky-release": ["decky-plugin"]', runs)
         self.assertIn('("decky-release", "decky-plugin", [', runs)
+        self.assertEqual(runs.count('LG webOS .ipk; Decky plugin ZIP) are not signed'), 2)
         # One fixed name: Decky users type releases/latest/download/nightjar-decky.zip.
         self.assertIn('cp decky-plugin/nightjar-decky.zip out/', next(s['run'] for s in steps if s.get('id') == 'publish'))
 
