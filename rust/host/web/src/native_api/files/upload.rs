@@ -72,7 +72,23 @@ pub(in crate::native_api) async fn upload(
 }
 
 fn refused_upload(c: &Connection, failure: &Failure) {
+    // Anyone on the network can send an upload without being paired: one line in ten seconds.
+    static STRANGERS: std::sync::Mutex<butterpollo_stream::network::Throttle> =
+        std::sync::Mutex::new(butterpollo_stream::network::Throttle::new());
+    let more = if failure.code == ErrorCode::NotPaired {
+        let Some(more) = STRANGERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .allow()
+        else {
+            return;
+        };
+        more
+    } else {
+        0
+    };
     tracing::warn!(
+        more,
         "File transfer refused an upload from {}: {}",
         c.peer.ip(),
         failure.message

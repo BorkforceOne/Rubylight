@@ -738,6 +738,27 @@ async fn login_and_first_password_fail_closed_without_the_anonymous_csrf_cookie(
 
 /// Anyone on the network reaches these routes, and JSON takes many times its size in memory.
 #[tokio::test]
+async fn a_browser_on_another_network_is_told_what_decides() {
+    use axum::{Extension, body::Body, http::Request};
+    use tower::ServiceExt;
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    for path in ["/", "/api/auth/status"] {
+        let connection = butterpollo_stream::tls::Connection {
+            peer: "203.0.113.9:50000".parse().unwrap(),
+            ..f.connection(true)
+        };
+        let response = router(f.host.clone())
+            .layer(Extension(connection))
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let refused = crate::test_support::value(response, StatusCode::FORBIDDEN).await;
+        let message = refused["error"].as_str().unwrap();
+        assert!(message.contains("Web console access"), "{path}: {message}");
+    }
+}
+
+#[tokio::test]
 async fn a_request_before_sign_in_sends_only_a_small_body() {
     let f = butterpollo_stream::state::test_support::Fixture::new();
     signed_up(&f);

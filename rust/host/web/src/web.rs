@@ -159,8 +159,16 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
         && butterpollo_stream::network::peer_reach(connection.peer)
             > butterpollo_stream::network::web_reach(&h.config.read().unwrap())
     {
-        tracing::info!(peer = %connection.peer, "web interface request from outside the allowed network refused");
-        return error(StatusCode::FORBIDDEN, "Forbidden");
+        // An open port takes the internet's scans: one line in ten seconds.
+        static REFUSED: std::sync::Mutex<butterpollo_stream::network::Throttle> =
+            std::sync::Mutex::new(butterpollo_stream::network::Throttle::new());
+        if let Some(more) = REFUSED.lock().unwrap().allow() {
+            tracing::info!(peer = %connection.peer, more, "web interface request from outside the allowed network refused");
+        }
+        return error(
+            StatusCode::FORBIDDEN,
+            "The Rubylight console does not answer this network. Open it on the PC, where Web console access in Settings decides which networks may.",
+        );
     }
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
