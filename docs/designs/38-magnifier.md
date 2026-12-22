@@ -64,9 +64,11 @@ If a renderer gives up mid-stream (too slow, lost surface) and Direct takes over
 
 ### Desktop
 
+Not built yet: Android comes first, and the geometry and gestures are shared already. "First" is what the desktop's first version covers.
+
 | Path | Magnifier | Why |
 | --- | --- | --- |
-| SDL's renderer drawing the video texture (Direct3D 11, SDL GPU on Vulkan and Metal, OpenGL) | First version | `SDL_SetRenderClipRect` and the same draw into the enlarged rectangle, after any upscaler, enhancer or LUT |
+| SDL's renderer drawing the video texture (Direct3D 11, SDL GPU on Vulkan and Metal, OpenGL) | First | `SDL_SetRenderClipRect` and the same draw into the enlarged rectangle, after any upscaler, enhancer or LUT |
 | Direct plane passes into the back buffer (`planes_gpu`, `direct_planes`, `direct`) | Through the texture while open | They draw one texel to one pixel only. An open lens takes the path a scaled picture already takes, one conversion pass more |
 | Linux "video only" PQ window target | Through SDL while open | SDL's own draws are dropped there |
 | Packed 4:4:4 drawn without a texture (Windows) | Later | Its pass owns the back buffer and takes no clip |
@@ -83,9 +85,9 @@ If a renderer gives up mid-stream (too slow, lost surface) and Direct takes over
 - **Frame Warp**: the lens uses the shift its picture is drawn with. Redraws between pictures draw both.
 - **Picture-in-picture**: the lens is hidden and returns with the other overlays.
 - **Screenshots**: the lens is left out. The renderer drops it for the capture and draws it again after.
-- **Statistics overlay**: unchanged and above the lens. GPU time includes the second draw.
+- **Statistics overlay**: unchanged, and readable over the lens, whose view is empty between its border and buttons. GPU time includes the second draw.
 - **Local cursor**: stays at its true position. Inside the lens it is not enlarged and points at the unenlarged picture, because clicks there do not go through the lens.
-- **On-screen controls**: the lens is above them, so a touch on it never presses a button underneath. A press that began on a control stays with it.
+- **On-screen controls**: the lens is above them, so a touch on it never presses a button underneath. A keyboard opened later covers it. A press that began on a control stays with it.
 
 ## 6. Cost
 
