@@ -173,7 +173,8 @@ impl<D: Device> UsbPad<D> {
     pub(super) fn port(&self) -> u32 {
         self.port
     }
-    /// Whether usbip-win2 still has the device. Nothing brings a broken connection back.
+    /// Whether usbip-win2 has the device. When the connection breaks, it frees the hub port at
+    /// once and tries to attach the device again about half a minute later.
     pub(super) fn linked(&self) -> bool {
         self.export.as_ref().is_none_or(|export| export.imported())
     }
@@ -185,15 +186,33 @@ impl<D: Device> Drop for UsbPad<D> {
             drop(self.export.take());
             return;
         }
-        let port = self.port.to_string();
-        if let Err(error) = usbip(&self.exe, &["detach", "--port", &port]) {
-            tracing::warn!(error = format!("{error:#}"), "USB controller detach failed");
-        }
-        // Closing the server would otherwise leave the driver trying to
-        // attach the controller again.
-        drop(self.export.take());
-        let _ = stop(&self.exe, &self.tcp, BUS_ID);
+        let linked = self.linked();
+        let export = self.export.take();
+        unplug(
+            self.port,
+            &self.tcp,
+            linked,
+            || drop(export),
+            |args| usbip(&self.exe, args),
+        );
     }
+}
+/// Takes a pad off its hub port, `close`s its server and stops the driver attaching it again.
+/// Unless it is `linked`, the driver freed the port already and another device may be on it.
+fn unplug(
+    port: u32,
+    tcp: &str,
+    linked: bool,
+    close: impl FnOnce(),
+    mut run: impl FnMut(&[&str]) -> Result<String>,
+) {
+    if linked && let Err(error) = run(&["detach", "--port", &port.to_string()]) {
+        tracing::warn!(error = format!("{error:#}"), "USB controller detach failed");
+    }
+    close();
+    // Closing the server would otherwise leave the driver trying to
+    // attach the controller again.
+    let _ = run(&stop_args(tcp, BUS_ID));
 }
 
 #[cfg(test)]
@@ -260,19 +279,19 @@ fn detached(result: Result<String>, listed: impl FnOnce() -> Result<String>) -> 
 
 /// Stops the driver attaching `busid` from loopback port `tcp` again.
 fn stop(exe: &Path, tcp: &str, busid: &str) -> Result<String> {
-    usbip(
-        exe,
-        &[
-            "--tcp-port",
-            tcp,
-            "attach",
-            "--remote",
-            "127.0.0.1",
-            "--bus-id",
-            busid,
-            "--stop",
-        ],
-    )
+    usbip(exe, &stop_args(tcp, busid))
+}
+fn stop_args<'a>(tcp: &'a str, busid: &'a str) -> [&'a str; 8] {
+    [
+        "--tcp-port",
+        tcp,
+        "attach",
+        "--remote",
+        "127.0.0.1",
+        "--bus-id",
+        busid,
+        "--stop",
+    ]
 }
 
 /// usbip-win2 for USB forwarding: attaches a client's device that the host relays on a
@@ -368,6 +387,28 @@ mod tests {
             ))
             .is_ok()
         );
+    }
+
+    /// The driver freed the port of a pad whose connection broke, and the next device got it.
+    #[test]
+    fn a_pad_whose_connection_broke_leaves_its_old_port_alone() {
+        let calls = |linked: bool| {
+            let log = std::cell::RefCell::new(Vec::new());
+            unplug(
+                3,
+                "4711",
+                linked,
+                || log.borrow_mut().push("close".to_owned()),
+                |args| {
+                    log.borrow_mut().push(args.join(" "));
+                    Ok(String::new())
+                },
+            );
+            log.into_inner()
+        };
+        let stop = format!("--tcp-port 4711 attach --remote 127.0.0.1 --bus-id {BUS_ID} --stop");
+        assert_eq!(calls(true), ["detach --port 3", "close", stop.as_str()]);
+        assert_eq!(calls(false), ["close", stop.as_str()]);
     }
 
     /// usbip-win2's own words for an empty port, which [`detached`] reads.
