@@ -402,6 +402,14 @@ impl Media {
                     let mut override_fail: Option<(String, Instant)> = None;
                     let mut reset_backend = false;
                     loop {
+                        // A foldable's display changes its size: nothing opens until that is
+                        // over, and the display missing meanwhile does not count.
+                        if let Some(screens) = worker_targets.changing() {
+                            screens.fence().park(deadline, || {
+                                worker_stop.load(Ordering::Acquire) || worker.check().is_err()
+                            });
+                            missing_since = None;
+                        }
                         worker.check()?;
                         anyhow::ensure!(
                             Instant::now() < deadline,
@@ -608,6 +616,7 @@ impl Media {
                     );
                     if Instant::now() >= check_target
                         || target_watch.revision(&worker_targets) != target_rev
+                        || target_watch.changing()
                     {
                         check_target = Instant::now() + Duration::from_millis(100);
                         worker_targets.prune();
@@ -701,7 +710,9 @@ impl Media {
                         // Back from the primary display once the stream's returns.
                         let returned = on_primary
                             && butterpollo_win_graphics::capture::display_present(&next.0);
-                        let restart = worker.take_device_restart()?;
+                        // A foldable's display is about to change its size: the capture goes
+                        // first, and opens again when `reopen` finds that over.
+                        let restart = worker.take_device_restart()? || target_watch.changing();
                         // The app's window found, minimised or restored on the same display
                         // and not recreated: the new target opens on the capture's own device
                         // and the encoder keeps going. A device problem, another display or

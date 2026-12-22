@@ -82,6 +82,8 @@ pub struct Launch<P = (), A = ()> {
     /// at once, a started one with its stream's session. RTSP's snapshots
     /// never keep it.
     pub held: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// Where the time to this launch's first picture goes, for the host's log.
+    pub timeline: Arc<butterpollo_media_policy::launch_timeline::Timeline>,
 }
 /// One player's place in a Nucleus Co-op session (see `crate::nucleus::coop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +124,7 @@ impl<P, A> Clone for Launch<P, A> {
             nucleus: self.nucleus,
             isolated: self.isolated,
             held: self.held.clone(),
+            timeline: self.timeline.clone(),
         }
     }
 }

@@ -4,12 +4,16 @@
 mod files;
 
 use files::{
-    profile_note, remove_leftover_folders, remove_package_with, remove_profile, untrusted_siblings,
+    LAYERS, profile_note, remove_leftover_folders, remove_package_with, remove_profile,
+    untrusted_siblings,
 };
-pub(crate) use files::{remove_earlier_folder, remove_layers, remove_stale_layers};
+pub(crate) use files::{
+    remove_earlier_folder, remove_half_replaced, remove_layers, remove_stale_layers,
+};
 
 use crate::{
     detect::{self, UNINSTALL},
+    host_service,
     install::{
         FIREWALL_RULE, LEGACY_FIREWALL_RULE, OWN_PROCESSES, legacy_start_menu_link, profile,
         start_menu_link,
@@ -115,6 +119,8 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     system::firewall_remove(LEGACY_FIREWALL_RULE);
     crate::install::untrust_console();
     remove_layers(&install);
+    // Other programs' Vulkan layers are listed there too: only empty keys go.
+    system::delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, "SOFTWARE\\Khronos");
     remove_earlier_folder(&install);
     let mut notes = Vec::new();
 
@@ -279,6 +285,10 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     }
     system::delete_key(HKEY_LOCAL_MACHINE, &format!("{UNINSTALL}\\Butterpollo"));
     detect::forget_service();
+    crate::install::forget_turned_off_told();
+    detect::forget_installed_by();
+    // Drivers that stay keep their records there, and the key with them.
+    system::delete_empty_keys(HKEY_LOCAL_MACHINE, host_service::KEY, host_service::KEY);
     let install_safe = match system::trusted_parents(&install)
         .and_then(|()| system::trusted_tree(&install, &[]))
     {

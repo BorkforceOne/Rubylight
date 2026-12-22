@@ -17,7 +17,7 @@ removes the libvirtualdisplay driver earlier versions used.
 | Hardware ID | `Root\RubylightVDisplay` |
 | UMDF service | `RubylightVDisplay` |
 | Files | `rubylight_vdisplay.inf`, `rubylight_vdisplay.dll`, `rubylight_vdisplay.cat` |
-| Control interface | `{5e240e6b-b196-4295-81c3-533c10000c59}`, IOCTL functions `0xB00`-`0xB0C` |
+| Control interface | `{5e240e6b-b196-4295-81c3-533c10000c59}`, IOCTL functions `0xB00`-`0xB0F` |
 
 None of these collide with libvirtualdisplay (Vibepollo) or punktfunk, so an old
 installation of either does not stand in its way.
@@ -43,6 +43,9 @@ ring, which works like this:
 1. The host creates the display with `IOCTL_ADD` and
    keeps it alive with `IOCTL_HEARTBEAT` every second. A monitor belongs to the process that
    created it and departs when that process closes its handles or goes silent for 10 s.
+   A driver with `CAP_ADD_PAIR` also takes `IOCTL_ADD_PAIR` (`0xB0F`): the same request with a
+   second size, so the monitor lists both screens of a foldable and Windows can change between
+   them without a new monitor.
 2. The capture backend `idd-push` creates four `SHARED_NTHANDLE | SHARED_KEYEDMUTEX` textures
    on the GPU that renders the monitor, a one-page header section and an event, duplicates
    them into the driver's WUDFHost (its pid comes with the ADD reply) and hands them over

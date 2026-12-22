@@ -19,10 +19,12 @@ mod device_recovery;
 pub mod dvr;
 #[cfg(test)]
 mod encoder_tests;
+pub mod first_picture;
 pub(crate) mod frame_warp;
 mod frame_warp_prior;
 mod game_audio;
 mod hdr;
+pub(crate) mod hdr_picture;
 mod input_only_video;
 mod instance_audio;
 mod keyboard_layout;
@@ -1192,6 +1194,10 @@ impl Media {
         // driver's session.
         let total = started.elapsed();
         let conversion = created.conversion_setup();
+        s.launch.timeline.took("encoder", started, total);
+        if let Some(conversion) = conversion {
+            s.launch.timeline.took("conversion", started, conversion);
+        }
         tracing::info!(
             encoder = created.backend(),
             total_ms = total.as_millis() as u64,

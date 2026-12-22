@@ -1,0 +1,1 @@
+- **The console's settings search knows the words people use.** Typing "dummy plug", "turn off monitor", "black bars" or "copy paste" finds the right setting, and it says by which word it was found.

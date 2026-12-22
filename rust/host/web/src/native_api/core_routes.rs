@@ -11,25 +11,26 @@ use axum::{
 };
 use butterpollo_session::{
     native::{self, LAUNCH, LIST, VIEW},
-    state::App,
+    state::{App, Client},
 };
 use butterpollo_stream::{
-    couch_menu as stream_couch_menu, library, mic, nucleus, state::Shared, tls::Connection,
-    usb_forward,
+    couch_menu as stream_couch_menu, game_updates, invites, library, mic, nucleus, state::Shared,
+    tls::Connection, usb_forward,
 };
 use rubylight_native_api as native_api;
 use rubylight_native_api::error::ErrorCode;
 use std::{path::Path, sync::PoisonError, time::UNIX_EPOCH};
 
 pub(super) async fn library(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
-    require(&caller(&h, &c)?, LIST, "List apps")?;
-    let library = tokio::task::spawn_blocking(move || library_of(&h))
+    let client = caller(&h, &c)?;
+    require(&client, LIST, "List apps")?;
+    let library = tokio::task::spawn_blocking(move || library_of(&h, &client))
         .await
         .map_err(|error| Failure::internal("read the library", error))?;
     Ok(json(StatusCode::OK, &library))
 }
 
-fn library_of(h: &Shared) -> native_api::library::Library {
+fn library_of(h: &Shared, client: &Client) -> native_api::library::Library {
     h.reload_apps();
     let mut apps = h
         .apps
@@ -52,15 +53,19 @@ fn library_of(h: &Shared) -> native_api::library::Library {
     if let Some(scan) = &scan {
         library::tell_collections_cut(&apps, scan);
     }
+    let visible = invites::visible_apps(h, client);
+    apps.retain(|app| visible(app.id()));
     // The same directory `/appasset` serves covers and hero art from.
     let assets = h.assets.parent().unwrap_or(&h.assets);
-    native::library_with_artwork(
+    let mut library = native::library_with_artwork(
         &apps,
         scan.as_ref(),
         current,
         |app| cover_fingerprint(app, assets),
         |app| hero_fingerprint(app, assets),
-    )
+    );
+    game_updates::add(h, &mut library);
+    library
 }
 
 fn file_fingerprint(path: &Path) -> String {
@@ -309,7 +314,7 @@ mod library_tests {
         let mut other = App::desktop();
         other.name = "Another game".into();
         *f.host.apps.write().unwrap() = vec![other, app];
-        let marked: Vec<u32> = library_of(&f.host)
+        let marked: Vec<u32> = library_of(&f.host, &f.client(u32::MAX))
             .games
             .iter()
             .filter(|game| game.running)

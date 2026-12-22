@@ -118,6 +118,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <PairingPakeVersion>1</PairingPakeVersion>\
              <SessionCiphers>7</SessionCiphers>\
              <LtrAckVersion>1</LtrAckVersion>\
+             <InputRepeatVersion>1</InputRepeatVersion>\
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
              <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
@@ -196,6 +197,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <PairingPakeVersion>1</PairingPakeVersion>\
              <SessionCiphers>7</SessionCiphers>\
              <LtrAckVersion>1</LtrAckVersion>\
+             <InputRepeatVersion>1</InputRepeatVersion>\
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
              <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\

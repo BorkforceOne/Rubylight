@@ -44,6 +44,7 @@ fn launch(role: butterpollo_session::session::Role) -> crate::state::Launch {
         rtsp_encrypted: true,
         rtsp_counter: Default::default(),
         rtsp_received: Default::default(),
+        timeline: Default::default(),
         preparation: Default::default(),
         limiter_policy: Default::default(),
         vrr_requested: false,
@@ -282,6 +283,7 @@ fn disabling_automatic_updates_cancels_an_automatic_queue_only() {
         );
     }
     assert!(!status(h)["install_supported"].as_bool().unwrap());
+    assert!(status(h)["installed_by"].is_null(), "nobody's package");
     assert_eq!(status(h)["update_check_interval"], 3600);
     h.config
         .write()

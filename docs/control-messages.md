@@ -144,7 +144,7 @@ A payload that is shorter, has another version or has a value outside these limi
 - **A request for the current size and rate changes nothing**, and withdraws a request still waiting.
 - **The switch happens between frames.** The encoder is recreated at the new size and rate, and its first frame is a keyframe whose sequence header (SPS/PPS for H.264 and HEVC, the sequence header OBU for AV1) carries the new size. Frames already encoded at the old size can still arrive before it. Frame numbers continue without a gap.
 - **Pacing follows the new rate.** A phase lock (`0x5530`) is released at a rate change and locks again from the client's next reports.
-- **The PC's display keeps its mode.** The picture is scaled to the new size on the GPU, keeping its aspect ratio, with black bars where the shapes differ. Absolute mouse, touch and pen positions follow the new size. The display's refresh rate and a game's frame limit stay as they were set when the stream started, so a frame rate above the display's refresh repeats pictures.
+- **The PC's display keeps its mode**, unless a foldable then asks for its other screen (`0x555E`). The picture is scaled to the new size on the GPU, keeping its aspect ratio, with black bars where the shapes differ. Absolute mouse, touch and pen positions follow the new size. The display's refresh rate and a game's frame limit stay as they were set when the stream started, so a frame rate above the display's refresh repeats pictures.
 - **Everything else stays as negotiated**: codec, HDR, chroma, bitrate and audio. To change the bitrate as well, use the client's usual bitrate request.
 
 The host does not reply. It keeps the old size when:
@@ -230,6 +230,8 @@ The second line appears only when the host offers something, and stock clients i
 | `0x554B` | Quick Suspend | `quick_suspend::ClientRequest`, `quick_suspend::HostState` | both | while `quick_suspend` is `manual` (not the default) | `QuickSuspendVersion` |
 | `0x5559` | Motion cover | `motion_cover::Request`, `motion_cover::Moves` | both | on a stream whose launch sent `rlMotionCover=1` | `MotionCoverVersion` |
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
+| `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
+| `0x555E` | Screen change | `screen_change::Request`, `screen_change::Outcome` | both | on a stream whose launch named both screens (`rlScreenChange=1`, `rlOtherScreen`) and whose own virtual display lists both sizes | `ScreenChangeVersion` |
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
@@ -412,6 +414,72 @@ Phases `5` to `8` lift the curtain for good. The host looks at the PC every 250 
 
 A client lifts the curtain on any of those phases, and by itself when the state stops coming for 10 s once pictures arrive; the stream runs underneath the curtain the whole time.
 
+### 0x5554 numbered input
+
+Continuous input (sticks, pointer, touch moves) can leave ENet and travel as single UDP datagrams (`a=x-rl-direct-input:1`, `direct_input.rs`). On its own such a datagram must not overtake a button that was lost, so the host refuses it until ENet has sent the button again. A client that asked for numbered input avoids that wait: each datagram repeats every event the host has not confirmed.
+
+- An *event* (button, key, click, wheel, text, a stick or trigger back to neutral, a trigger pulled to 128 or let go below 96, arrival, a finger down or up) gets the next number of its ENet channel, from 1. It is sent reliably as `0x5554` kind 1 instead of `0x0206`, and stands at the front of every direct datagram until it is confirmed.
+- A *state* (held sticks and triggers, pointer position, a finger's move) carries how many events of its channel came before it. The host applies it only after exactly those, only from the newest datagram, and each report once, however often it is repeated. Motion sensors are sent once and not repeated.
+- Relative mouse movement is a running total, so a lost datagram loses no movement and a click lands where the pointer was.
+- On these channels everything is numbered while direct input runs, also a finger's move that had to wait behind an event. Screen touch, pen and the laptop touchpad stay in `0x0206`.
+
+A datagram of this kind has header flag `0x02` (`FLAG_REPEAT`) and up to 1024 bytes of plaintext: the number of events `u8`, the events, then the states up to the end. An event or state is one entry:
+
+| Offset | Type | Field | Rule |
+| --- | --- | --- | --- |
+| 0 | u8 | length | the bytes after this one |
+| 1 | u8 | channel | the ENet channel, below `0x30` |
+| 2 | u32 | number | an event's number, or the events before a state |
+| 6 | u8 | flags and report | bit 0: the mouse total follows. Bits 1 to 7: which report a state is, counted from 1 to 127 and then from 1 again, the same in each repeat; 0 for an event, a sensor reading and the total alone |
+| 7 | i32, i32 | mouse total | only with bit 0; x and y, wrapping |
+| .. | bytes | packet | the `NV_INPUT_*` packet as in `0x0206`; may be empty only for a state that is the total alone |
+
+The control message starts with `0 version u8 = 1`, `1 kind u8`:
+
+| Kind | Direction | Delivery | Body |
+| --- | --- | --- | --- |
+| 1 EVENT | client to host | reliable, on the event's own channel | one entry |
+| 2 CONFIRMED | host to client | unreliable | `2 reserved u16`, `4 seq u32`: the highest direct datagram the host applied completely; it stands for all before it |
+
+The host applies an event once, whichever copy comes first: from a datagram only the next number, from ENet any higher one. It confirms new events at once and states every 8 ms, and never a datagram that a newer one overtook. Without a confirmation the client repeats events after 4 ms and states after 8 ms, more slowly while the host stays silent. A controller button that comes back within 1 ms, because press and release arrived together, is held for 17 ms so that a game sees it. Sticks and the analog way of a trigger don't wait for that.
+
+A client uses this only when serverinfo has `InputRepeatVersion`, it sent `rlInputRepeat=1`, and `DESCRIBE` lists both `0x5554` and `a=x-rl-direct-input:1`. All others keep `0x0206` and single-packet datagrams.
+
+### 0x555E screen change (12 bytes)
+
+A foldable that switches between its two screens during a stream asks the host to give its virtual display the other screen's size (`client/protocol/core/src/screen_change.rs`). `0x5532` stays the message for the picture; this one is for the PC's display, and both sizes are named before the stream starts, so Windows sees one mode change and nothing it did not know.
+
+The client launches with `mode` at the screen in use (panel A) and sends `rlScreenChange=1` with `rlOtherScreen=WIDTHxHEIGHT` for the other one (panel B) with `/launch` or `/resume`, to a host with `ScreenChangeVersion`. Both sizes are even, 320-7680 by 256-4320, both wide or both tall, and of different shapes. A pair that does not fit never fails the launch: the stream goes on as any other. `0x555e` in that stream's `DESCRIBE` is the host's yes. It is there only when the display is this stream's own virtual display, the driver made it with both sizes, and nothing else decides the size: not on a physical, shared or joined display, for a guest, a co-op player, a browser, a background stream or a second screen, nor with a fixed, remembered or device resolution, a render scale, a turned display, a forced output or an app window. Without it, neither side sends `0x555E`.
+
+Every message is 12 bytes, reliable and encrypted:
+
+| Offset | Type | Field | Value |
+| --- | --- | --- | --- |
+| 0 | u8 | version | `1` |
+| 1 | u8 | kind | `1` select and `2` cancel (client to host), `3` result (host to client) |
+| 2 | u8 | panel | `0` A, `1` B, `255` none |
+| 3 | u8 | reason | in a result, below; otherwise 0 |
+| 4 | u32 | sequence | the client's, from 1 and rising within the stream; a result repeats it |
+| 8 | u16, u16 | width, height | in a select the size of the picture the client shows now; in a result the display's size as Windows has it, 0 with panel `255` |
+
+**Order.** The client changes the picture first (`0x5532`), waits until it shows the new size, and then selects the panel. The host compares the size in the select with the picture it codes, and refuses when they differ or the shape is not the panel's. A newer request replaces an older one. A cancel drops every earlier request, and a change that is under way goes back.
+
+**Results.** Each request gets one, a cancel too. Asked again with the same bytes, a finished request gets the same result again. The result says what the display shows; it is never a reason to resize the decoder.
+
+| Reason | Meaning |
+| --- | --- |
+| `0` | the display has the panel's size, now or already |
+| `1`, `2` | cancelled; replaced by a later request |
+| `3`, `4` | the display is not this stream's to change; another stream took or joined it |
+| `5` | not now: the display is being set up or recovered, the lock screen or a launch curtain is up, or the game is suspended |
+| `6` | the picture does not have the size the client reported |
+| `7`, `8`, `9` | Windows does not list the size at the display's refresh rate; the way back could not be saved; Windows refused the size |
+| `10`, `11` | no picture of the new size, or no keyframe from it, within 2 seconds |
+| `12` | the earlier size could not be confirmed either; the stream makes no further change |
+| `13` | another display would have to move, or HDR, scale or layout changed along |
+
+After any reason but `0` the stream goes on with the picture scaled to fit. The host changes the size at most once a second, never at another refresh rate, and writes the way back to its recovery journal first. The capture closes for the change and the first new picture is a keyframe. Positions of touches, pen and mouse are dropped until the display has its size; keys, relative movement and controllers go on.
+
 ### 0x5547 transport feedback (20 bytes and the entries)
 
 Per-packet arrival times of the video stream, for the host's congestion control ([configuration](configuration.md#adapt-to-network-congestion)). The client sends them only to a host that lists `0x5547` in `a=x-rl-control`, unreliable and unsequenced, about every 50 ms while video arrives, and drops a report rather than queue it behind a backlog.
@@ -470,10 +538,14 @@ Each is absent until the host offers it.
 | `DESCRIBE` | `a=x-rl-video.hdrFormats:{bits}` | the formats this stream can carry, with the same offer flags (128: HLG on PyroWave; 64: Dolby Vision 8.1 can be full range) |
 | `ANNOUNCE` | `x-rl-video[0].hdrFormat:{bit}` | one format; 0 or absent is Moonlight's HDR (PQ). It needs HDR on; Dolby Vision 8.1 and 8.4 need HEVC, 10.1 needs AV1, and HLG needs HEVC or AV1, or PyroWave when flag 128 was offered. An offer flag is never a format. A Dolby Vision stream is limited range (the host clears the full-range bit of `encoderCscMode`), except 8.1 asked for full range with the row below, and every frame carries an RPU, except while the stream has fallen back to SDR, or for a whole stream that is 4:4:4 or 10-bit SDR. A client must keep frames without one from a Dolby Vision decoder |
 | `ANNOUNCE` | `x-rl-video[0].dolbyVisionFullRange:1` | the Dolby Vision 8.1 stream is full range, and its RPUs carry the full-range YCbCr-to-RGB matrix and offsets (`bl_video_full_range_flag` stays 0). Only with flag 64 offered, `hdrFormat:4`, HEVC, HDR and the full-range bit of `encoderCscMode`; anything else is refused |
+| `DESCRIBE` | `a=x-rl-video.packed444Hdr10Plus:1` | a 10-bit packed 4:4:4 stream can carry HDR10+. Only with a 10-bit packed mode offered, `hdr_dynamic_metadata` on, no `rlHdrDynamic=0`, and an AMF or NVENC encoder |
+| `ANNOUNCE` | `x-rl-video[0].packed444Hdr10Plus:1` | every HDR frame of this 10-bit packed stream carries the HDR10+ of the picture before it was packed, as a T.35 prefix SEI (HEVC) or metadata OBU (AV1). The client takes it out before its decoder, whose output is sample data, and applies it to the unpacked picture. Without the offer or with any other stream it is refused; absent leaves the stream at static HDR10 |
 | serverinfo | `MaxVideoPacket` | the largest video packet this host can accept, in bytes: 8192, a multiple of 16. This is the capability; the per-stream `DESCRIBE` value is what the host accepts for that stream. Absent or 0 without jumbo packets |
 | `DESCRIBE` | `a=x-rl-max-packet-size:{bytes}` | the largest video packet this stream's path carries: the interface MTU Windows routes to the client through (only when the client is on-link, with no gateway), less the 64 bytes of RTP, UDP and IPv6 headers, rounded down to 16. It is a client's packet size including its 32-byte encryption header, so an encrypted client announces 32 less. 0 or absent on a path of 1500 bytes or less; only a path above 1500 offers a jumbo size |
 | `ANNOUNCE` | `x-nv-video[0].packetSize:{bytes}` | Moonlight's video packet size. Above 1400 it must be a multiple of 16, and the host accepts it only up to what that stream offered, refusing anything larger with 400 naming the attribute; the packetizer, its FEC, and the host's PyroWave UDP probe (`packetsize`, up to 8192) carry it |
 | serverinfo | `AudioCodecs` | audio codecs as bits: 1 Opus (always set), 2 PCM, 4 AC-3, 8 E-AC-3 |
+| serverinfo over HTTPS | `Keep-Alive: timeout={seconds}` header | the host keeps an idle HTTPS connection open this long, so a client may send the requests of a launch over one connection. A client that asks for `Connection: close`, as Moonlight does, gets it |
+| `DESCRIBE` | `a=x-rl-rtsp-parallel:1` | the host takes a launch's `SETUP` requests together, each on its own connection and answered in any order. `ANNOUNCE` follows all of them. A client that ignores the line sends them one after the other, as Moonlight does |
 | `DESCRIBE` | `a=x-rl-audio.codecs:{bits}` | the codecs of this stream |
 | `ANNOUNCE` | `x-rl-audio.codec:{bit}` | one codec; 0, 1 or absent is Opus |
 | serverinfo | `AudioLayouts` | 15 (stereo, 5.1, 7.1 and 7.1.4), sent only with 7.1.4 |
@@ -484,6 +556,7 @@ Each is absent until the host offers it.
 | serverinfo | `HdrDynamicControl` | `1`: the host reads `rlHdrDynamic` |
 | serverinfo | `DisplayScaleVersion` | the host reads `rlDisplayScale` |
 | serverinfo | `SecondScreenVersion` | the host reads `rlSecondScreen` |
+| serverinfo | `ScreenChangeVersion` | `1`: the installed virtual display driver makes a display with a second size, so a launch may name a foldable's two screens for `0x555E` |
 | serverinfo | `RustHostInternetPlayVersion` | paired only: `1` while `internet_play` is on (else `0`): the host serves `GET /internet-play/v1` on the paired port and answers hole punches ([Play over the internet](internet-play.md)) |
 | serverinfo | `ExternalIP` | paired only: the router's public IPv4 address, while `upnp` or `internet_play` is on and the host knows it (Moonlight's remote address) |
 | serverinfo | `QuickSuspendVersion` | `1` while `quick_suspend` is `manual`: the host takes `0x554B` and serves `/api/native/v1/session/suspend` and `/session/resume` (feature `session.quick_suspend`) |
@@ -495,6 +568,7 @@ Each is absent until the host offers it.
 | serverinfo | `StreamDvrVersion` | `1`: the host keeps instant-replay clips and takes `0x554A` (listed in `a=x-rl-control`); the native API lists `stream.dvr`. Whether the replay buffer runs is in `0x554A`'s host state and `GET /api/native/v1/dvr` |
 | every HTTPS request | `rlSecondScreen` | `1` marks a request of a paired device's second screen (Nightjar's Dual screen mode). On `/launch` and `/resume` it starts or resumes that screen's stream, which the host keeps beside the device's first stream as a device of its own under the same pairing, and lays the two displays out as the user left them. The second screen always has a display of its own: a virtual display beside the first screen's, also when it resumes the game the first screen plays (it never joins the game's display), or, when the device's streams show physical displays, the PC's other monitor (the same one only when there is no other). The second screen's process sends it on every other request too (`/bitrate`, `/api/abr/capabilities`, `/api/network-path`, `/api/hardware-metrics`, `/actions/clipboard`, the native API), so each reaches its own stream; without it a request is the device's first screen's. Permissions, the enabled switch and the device's settings are the device's for both screens, except the resolution and scale kept from a stream, which each screen keeps for itself; a second screen takes no Nucleus Co-op seat. Unpairing or turning the device off ends both and releases what both held. Any other value is the device itself |
 | `/launch` | `rlDisplayScale` | the Windows scale (text and interface size) of the stream's virtual display in percent, one of 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450 or 500; anything else is refused. Sent with or without `virtualDisplay=1`, since the host may make a virtual display of its own; ignored for a stream on a physical display. It comes before the device, app and host `dd_virtual_display_scale`, is lowered, with a warning, to the largest the display's resolution allows, and a scale Windows refuses is a warning, not a failed stream. `scaleFactor` is the render size, not this |
+| `/launch`, `/resume` | `rlScreenChange`, `rlOtherScreen` | `1` and the size of a foldable's other screen, `WIDTHxHEIGHT`, for `0x555E`. Send them only with `ScreenChangeVersion`; a pair the host cannot use changes nothing about the launch |
 | `/launch`, `/resume` | `rlFecPercentage` | `host` or absent keeps the host's settings, `auto` follows the `0x5539` reports, 0-255 fixes the share; anything else is refused |
 | `/launch` | `rlRtxHdr`, `rlRtxVideo` | `1` turns RTX HDR or RTX Video enhancement on for this stream and `0` off, over the app's setting; anything else or absent follows the app. Send each only when its `NvidiaEnhancements` bit is set |
 | `/launch`, `/resume` | `rlHdrDynamic` | `0` leaves HDR10+ and HDR Vivid metadata out of this stream, over `hdr_dynamic_metadata`; `1` or absent keeps the host's setting; anything else is refused. Dolby Vision RPUs still carry per-frame values. Send it only with `HdrDynamicControl` |

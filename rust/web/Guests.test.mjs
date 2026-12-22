@@ -430,9 +430,12 @@ test('the guest build is its own: base /guest/, its own entry, nothing of the co
   assert.match(config, /base: '\/guest\/'/);
   assert.match(config, /dist\/guest/);
   const html = readFileSync(new URL('./guest/index.html', import.meta.url), 'utf8');
-  assert.match(html, /src\/guest\/main\.ts/);
-  const page = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
-  assert.doesNotMatch(page, /lib\/api|lib\/session|router/);
+  // The entry loads the page's language, then the page.
+  assert.match(html, /src\/guest\/boot\.ts/);
+  assert.match(readFileSync(new URL('./src/guest/boot.ts', import.meta.url), 'utf8'), /import\('\.\/main'\)/);
+  for (const file of ['./src/guest/Guest.svelte', './src/guest/boot.ts', './src/lib/start.ts', './src/lib/i18n.ts']) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), 'utf8'), /lib\/api|lib\/session|router/, file);
+  }
   const scripts = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).scripts;
   assert.match(scripts.build, /vite build && vite build --config vite\.guest\.config\.ts/);
 });

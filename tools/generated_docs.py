@@ -83,6 +83,7 @@ def load_catalog(root=ROOT):
     data = tomllib.loads((root / SETTINGS_TOML).read_text(encoding='utf-8'))
     by_key = {entry['key']: entry for entry in data['setting']}
     data['_by_key'] = by_key
+    data['_search_filler'] = tomllib.loads((root / NIGHTJAR_SETTINGS_TOML).read_text(encoding='utf-8'))['search']['filler']
     validate_docs_sections(data)
     return data
 
@@ -249,6 +250,16 @@ def render_rust_catalog(cat, _existing):
     for key in rust['restart_order']:
         assert by_key[key].get('restart'), f'{key} in restart_order but restart is false'
         lines.append(f'    {rs_str(key)},')
+    lines.extend([
+        '];',
+        '',
+        '/// What the host starts with when one of [`RESTART_KEYS`] is not set, as `sunshine.conf` would spell it.',
+        'pub(super) const RESTART_DEFAULTS: &[(&str, &str)] = &[',
+    ])
+    for key in rust['restart_order']:
+        default = by_key[key]['default']
+        default = str(default).lower() if isinstance(default, bool) else str(default)
+        lines.append(f'    ({rs_str(key)}, {rs_str(default)}),')
     lines.extend([
         '];',
         '',
@@ -765,6 +776,35 @@ def render_web_overrides(cat, _existing):
     return '\n'.join(lines)
 
 
+def render_web_search(cat, _existing):
+    used = {}
+    lines = [
+        '// Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.',
+        '',
+        "/** Words a settings search ignores as long as another word is left (the same as Nightjar's). */",
+        'export const SEARCH_FILLER: readonly string[] = [',
+        *(f'  {ts_str(word)},' for word in cat['_search_filler']),
+        '];',
+        '',
+        '/** What people type for a setting (`search`), by its key. */',
+        'export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {',
+    ]
+    for s in cat['setting']:
+        if 'search' not in s:
+            continue
+        key, words = s['key'], s['search']
+        if not 1 <= len(words) <= 6 or len(words) != len(set(words)):
+            raise ValueError(f'{key}: search holds 1 to 6 different words')
+        for word in words:
+            if not re.fullmatch(r'[a-z0-9.]+(?: [a-z0-9.]+)*', word):
+                raise ValueError(f'{key}: search word {word!r} is not plain lower case')
+            used.setdefault(word, []).append(key)
+            if len(used[word]) > 4:
+                raise ValueError(f'search word {word!r} is on more than 4 settings: {used[word]}')
+        lines.append(f"  {key}: [{', '.join(map(ts_str, words))}],")
+    return '\n'.join([*lines, '};', ''])
+
+
 def _render_control_ts(ctrl, used_rules, uses_presets):
     parts = [f'kind: {ts_str(ctrl["kind"])}']
     if 'options_ref' in ctrl:
@@ -987,6 +1027,8 @@ DOCS = [
     Doc('rust/web/src/lib/schema/rules.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_rules),
     Doc('rust/web/src/lib/schema/tiers.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_tiers),
     Doc('rust/web/src/lib/schema/overrides.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_overrides),
+    Doc('rust/web/src/lib/schema/search.gen.ts', inputs=(*HOST_SETTINGS_INPUTS, NIGHTJAR_SETTINGS_TOML),
+        render=render_web_search),
     Doc('rust/web/src/lib/schema/basics_core.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('basics_core')),
     Doc('rust/web/src/lib/schema/basics_io.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('basics_io')),
     Doc('rust/web/src/lib/schema/video_stream.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('video_stream')),

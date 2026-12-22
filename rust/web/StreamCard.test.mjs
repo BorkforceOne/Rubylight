@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createTestServer } from './test-server.mjs';
+import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
@@ -13,9 +13,9 @@ const stream = {
   pyrowave_minimum_kbps: null, pyrowave_recommended_kbps: null,
   uptime_seconds: 1, performance: { sample_frames: 0, history: [] }, warnings: [],
 };
-const html = (changes = {}) => render(StreamCard, {
+const html = (changes = {}) => visible(render(StreamCard, {
   props: { stream: { ...stream, ...changes }, ondisconnect: () => {} },
-}).body;
+}).body);
 
 test('stream card renders the backend and actionable warnings as escaped text', () => {
   const result = html({ warnings: [

@@ -85,6 +85,8 @@ pub struct Client {
     pub text_notices: Notices,
     /// Rate change answers (0x553C) the host sent.
     pub rate_answers: Notices,
+    /// Screen change results (0x555E) the host sent.
+    pub screen_results: Notices,
     /// Clipboard sync frames (0x5508) the host sent.
     pub clipboard: Notices,
     /// Launch curtain states (0x5548) the host sent.
@@ -130,6 +132,7 @@ impl Client {
         let hdr_modes = Notices::default();
         let text_notices = Notices::default();
         let rate_answers = Notices::default();
+        let screen_results = Notices::default();
         let clipboard = Notices::default();
         let curtain = Notices::default();
         let party_audio = Notices::default();
@@ -173,6 +176,7 @@ impl Client {
         let worker_hdr_modes = hdr_modes.clone();
         let worker_text_notices = text_notices.clone();
         let worker_rate_answers = rate_answers.clone();
+        let worker_screen_results = screen_results.clone();
         let worker_clipboard = clipboard.clone();
         let worker_curtain = curtain.clone();
         let worker_party_audio = party_audio.clone();
@@ -213,6 +217,12 @@ impl Client {
                         }
                         if kind == butterpollo_input_policy::text_input::TEXT_INPUT_MESSAGE_TYPE {
                             worker_text_notices
+                                .lock()
+                                .unwrap()
+                                .push((Instant::now(), payload.clone()));
+                        }
+                        if kind == rubylight_protocol::screen_change::SCREEN_CHANGE_MESSAGE_TYPE {
+                            worker_screen_results
                                 .lock()
                                 .unwrap()
                                 .push((Instant::now(), payload.clone()));
@@ -344,6 +354,7 @@ impl Client {
             hdr_modes,
             text_notices,
             rate_answers,
+            screen_results,
             clipboard,
             curtain,
             party_audio,

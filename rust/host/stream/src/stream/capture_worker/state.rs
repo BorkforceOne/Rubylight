@@ -105,6 +105,7 @@ pub(super) struct TargetWatch {
     primary: Weak<crate::display_session::Ready>,
     target_rev: Option<(Arc<AtomicU64>, u64)>,
     override_weak: Weak<crate::display_session::MonitorOverride>,
+    screens: Option<Arc<crate::display_session::ScreenSlot>>,
 }
 
 struct TargetsState {
@@ -132,6 +133,7 @@ impl Targets {
             primary: Weak::new(),
             target_rev: None,
             override_weak: Weak::new(),
+            screens: None,
         };
         watch.refresh(self);
         watch
@@ -182,6 +184,17 @@ impl Targets {
             state.attached.iter().find_map(Weak::upgrade)
         };
         live.map_or(0, |ready| ready.target_revision())
+    }
+
+    /// The live display's screens while a change of its size keeps the capture closed.
+    pub(super) fn changing(&self) -> Option<Arc<crate::display_session::ScreenSlot>> {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let ready = state.attached.iter().find_map(Weak::upgrade);
+        // Its last owner may just have left, and dropping it must not hold the lock.
+        drop(state);
+        ready
+            .map(|ready| ready.screens().clone())
+            .filter(|screens| screens.fence().is_closed())
     }
 
     pub(super) fn capture_target_with_override(&self) -> ((String, u64), bool) {
@@ -254,6 +267,13 @@ impl TargetWatch {
         self.refresh(targets)
     }
 
+    /// Whether the display as last looked up needs the capture closed.
+    pub(super) fn changing(&self) -> bool {
+        self.screens
+            .as_ref()
+            .is_some_and(|screens| screens.fence().is_closed())
+    }
+
     pub(super) fn refresh(&mut self, targets: &Targets) -> u64 {
         let (attach_rev, live) = {
             let mut state = targets.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -268,6 +288,7 @@ impl TargetWatch {
             self.primary = Weak::new();
             self.target_rev = None;
             self.override_weak = Weak::new();
+            self.screens = None;
             return 0;
         };
         let (atom, snapshot, ov_weak) = ready.target_revision_watch();
@@ -276,6 +297,7 @@ impl TargetWatch {
         self.primary = Arc::downgrade(&ready);
         self.target_rev = Some((atom, snapshot));
         self.override_weak = ov_weak;
+        self.screens = Some(ready.screens().clone());
         rev
     }
 }

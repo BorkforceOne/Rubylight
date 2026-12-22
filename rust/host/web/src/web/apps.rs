@@ -65,6 +65,11 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             app.extra.remove(butterpollo_session::library::SYNCED_BY);
             app.extra.remove(butterpollo_session::native::NOT_INSTALLED);
             app.extra.remove(LAST_PLAYED);
+            app.extra.remove(butterpollo_session::card_hdr::VIEW);
+            butterpollo_session::card_hdr::keep(
+                next.iter().find(|a| a.extra.get("uuid") == Some(&uuid)),
+                &mut app,
+            );
             if let Some(sync) = next
                 .iter()
                 .find(|a| a.extra.get("uuid") == Some(&uuid))
@@ -99,6 +104,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
             json!({"status":true,"uuid":uuid})
         }
+        ("POST", "/api/apps/hdr-display") => crate::card_hdr::console(h, data)?,
         ("POST", "/api/apps/delete") => {
             // One app by `uuid`, or the console's selection by `uuids`, in one save.
             let ids: Vec<&str> = match data.get("uuids") {
@@ -732,12 +738,15 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
     let scan = butterpollo_stream::library::installed(h);
     let apps = h.apps.read().unwrap();
     let mut values = Vec::with_capacity(apps.len());
+    // Asked of Windows only when a game in the library needs it.
+    let mut screens = None;
     for app in apps.iter() {
         let mut value = serde_json::to_value(app)?;
         if let Some(fields) = value.as_object_mut() {
             for (key, _) in legacy_cleanup::RECORDS {
                 fields.remove(key);
             }
+            fields.remove(butterpollo_session::card_hdr::BEFORE);
         }
         if scan
             .as_ref()
@@ -753,6 +762,13 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
             .filter(|at| *at > 0)
         {
             value[LAST_PLAYED] = json!(at);
+        }
+        if butterpollo_session::native::card_hdr_game(app).is_some() {
+            let screens = screens.get_or_insert_with(crate::card_hdr::screens);
+            if let Some(plan) = butterpollo_session::card_hdr::plan(app, screens) {
+                value[butterpollo_session::card_hdr::VIEW] =
+                    butterpollo_session::card_hdr::view(app, &plan);
+            }
         }
         values.push(value);
     }

@@ -137,12 +137,14 @@ Add `pub const RUBYLIGHT_71_CONTROL_IDS: RangeInclusive<u16> = 0x5550..=0x555F;`
 | `0x5551` | `recovery_anchor::RECOVERY_ANCHOR_MESSAGE_TYPE` | W1/W4 recovery gate | Host → Client | Reliable | `{frame_index: u32, kind: u8}`: IDR, acknowledged-LTR anchor, intra-refresh wave start, intra-refresh wave close. Lets the client's recovery gate lift only on a proven anchor. |
 | `0x5552` | `display_disturbance::DISPLAY_DISTURBANCE_MESSAGE_TYPE` | W2 display immunity | Host → Client | Reliable | `{phase: u8 (disturbed, recovering, recovered, failed), cause: u8, hold_ms: u16}`: the PC's display changed under the stream; the client holds the last picture and shows a quiet notice instead of a black frame. |
 | `0x5553` | `pad_audio::PAD_AUDIO_MESSAGE_TYPE` | W3 DualSense pad audio | Host → Client | Unreliable | `{slot: u8, seq: u16, opus}`: four-channel 48 kHz Opus (speaker pair, haptic voice-coil pair) for one controller slot. Beside, not replacing, `0x5601` haptics and `0x5602` speaker PCM. |
-| `0x5554` | *(Free — Automatic mouse mode shipped via §9 `CursorShapeVersion` 3)* | — | — | — | Kept free. |
+| `0x5554` *(in code)* | `input_repeat::INPUT_REPEAT_MESSAGE_TYPE` | Numbered input | Bidirectional | Reliable to the host, unreliable to the client | Kind 1: one input event with its number, in place of `0x0206`. Kind 2: `{seq: u32}`, the highest direct-UDP input datagram the host applied. See [control messages](../control-messages.md#0x5554-numbered-input). |
 | `0x5555` | `copilot::COPILOT_MESSAGE_TYPE` | W3 co-pilot | Bidirectional | Reliable | Join, leave and state of a co-pilot: a second device's controller merged into an existing player slot. |
 | `0x5556` | `access::ACCESS_UPDATE_MESSAGE_TYPE` | W5 expiring access | Host → Client | Reliable | `{remaining_s: u32 (0 = permanent), grants: u32, warning: u8 (none, five_minutes, one_minute, ended)}`. |
 | `0x5557` | `glass_clock::GLASS_CLOCK_MESSAGE_TYPE` | W4 glass clock | Client → Host | Unreliable, 1 Hz | Client on-glass present samples (p50/p95 decode-to-glass, unshown count, estimate flag) so host statistics show the whole path. |
+| `0x5558`, `0x555A..=0x555D` | *(Held for designs in work)* | Headroom | — | — | Keep unused in the range test until their designs land. |
 | `0x5559` *(in code)* | `motion_cover::MOTION_COVER_MESSAGE_TYPE` | Motion cover | Bidirectional | Request reliable, moves unreliable | One camera move (a homography, 16 bytes) per picture, the last six with every frame, so a client that lost pictures keeps the last whole one moving. |
-| `0x5558`, `0x555A..=0x555F` | *(no message yet)* | Headroom | — | — | `ids.rs::tests::rubylight_71_ids_stay_in_their_range` names the ids in use. |
+| `0x555E` | `screen_change::SCREEN_CHANGE_MESSAGE_TYPE` | [37 · Fold display](37-fold-display.md) | Bidirectional | Reliable, ordered | Select a predeclared panel, cancel or return the result. Desktop only. No change to `0x5532`. |
+| `0x555F` | *(Free for future reservations)* | Headroom | — | — | Keep unused in the range test. |
 
 ### 10.2 Video Header Bits & Input Magics
 
@@ -164,6 +166,7 @@ All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`
 | W1 SPAKE2 pairing | `PairingPakeVersion` *(in code)* | `1` | *(none)* | HTTPS routes in §10.5 |
 | W1 ChaCha20-Poly1305 / AEAD audio | `SessionCiphers` *(in code)* | mask: `1` AES-128-GCM (implied), `2` ChaCha20-Poly1305, `4` AEAD audio and microphone | `a=x-rl-cipher:<mask>` | ANNOUNCE `x-rl-cipher.choice:<one bit>`, `x-rl-audio.aead:1`. ChaCha key: HKDF-SHA256(ikm = `rikey`, salt = `rikeyid` big-endian, info = `"rubylight chacha20-poly1305 v1"`), 32 bytes |
 | W1 acked long-term references | `LtrAckVersion` *(in code)* | `1` | *(stock `0x0350`)* | Launch `rlLtrAck=1` |
+| Numbered input | `InputRepeatVersion` *(in code)* | `1` | `a=x-rl-control:0x5554` | Launch `rlInputRepeat=1` |
 | W1/W4 recovery anchors | `RecoveryAnchorVersion` | `1` | `a=x-rl-control:0x5551` | Launch `rlRecoveryAnchor=1` |
 | W2 display immunity notice | `DisplayNoticeVersion` | `1` | `a=x-rl-control:0x5552` | Launch `rlDisplayNotice=1` |
 | W2 physical display size (EDID DPI) | `DisplayPhysicalSizeVersion` | `1` | *(none)* | Launch `rlDisplayMm=<w>x<h>` (millimetres, each `50..=3000`; anything else is refused at launch) |
@@ -175,6 +178,9 @@ All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`
 | W5 expiring access | *(via native `session.access`)* | — | `a=x-rl-control:0x5556` | Launch `rlAccessNotice=1` |
 | Motion cover | `MotionCoverVersion` *(in code)* | `1` | `a=x-rl-control:0x5559` *(in code)* | Launch `rlMotionCover=1` *(in code)* |
 | W5 Request Access | `RequestAccessVersion` | `1` | *(none)* | HTTPS routes in §10.5 |
+| [37 · Fold display](37-fold-display.md) · `Feature::ScreenChange` / `SCREEN_CHANGE` | `ScreenChangeVersion` | `1` | Add `0x555E` to `a=x-rl-control` only for an accepted launch | Launch or resume `rlScreenChange=1` and `rlOtherScreen=<w>x<h>` in stream orientation. No ANNOUNCE change. |
+
+Design 37 also reserves private display driver `CAP_ADD_PAIR = 1 << 7` and `IOCTL_ADD_PAIR = ctl_code(0xB0F)` for one alternate size at monitor arrival. Keep the existing ADD layout and both protocol versions unchanged. No input magic, native API feature or route.
 
 ### 10.4 Native API v1 Features & Routes (`client/protocol/native-api/src/`, `rust/host/web/src/native_api/`)
 
@@ -222,6 +228,7 @@ Added in lockstep to `client/protocol/policy/src/http/capabilities/types.rs` (`F
 | W1 | `ChaChaCipher` / `CHACHA_CIPHER` | `SessionCiphers & 2` |
 | W1 | `AeadAudio` / `AEAD_AUDIO` | `SessionCiphers & 4` |
 | W1 | `AckedLtr` / `ACKED_LTR` | `LtrAckVersion >= 1` |
+| Numbered input | `InputRepeat` / `INPUT_REPEAT` | `InputRepeatVersion >= 1` |
 | W1/W4 | `RecoveryAnchor` / `RECOVERY_ANCHOR` | `RecoveryAnchorVersion >= 1` |
 | W2 | `DisplayNotice` / `DISPLAY_NOTICE` | `DisplayNoticeVersion >= 1` |
 | W2 | `DisplayPhysicalSize` / `DISPLAY_PHYSICAL_SIZE` | `DisplayPhysicalSizeVersion >= 1` |
@@ -410,11 +417,13 @@ The affirmative response starts with the existing 80-byte reply prefix and exten
 
 The receiver can subscribe before the first frame. Preserve the active presentation until the replacement passes authentication and the pending reservation is still current. Only a presented frame can authorize focused input. A failed reply retires the undelivered subscription and keeps its revision floor. A viewer disconnect withdraws only that viewer.
 
+A request that finds no window waits up to one second, because an app often closes its splash window just before it opens the main one. The host looks again every 50 ms. If there is still no window, it refuses the request with the ordinary authenticated reply. After three refusals in a row it answers at once. A refusal ends only that request: the connection, sound, clipboard, input channel and file transfers stay. Nightjar then says that no window is open and asks again every second. Hosts up to 8.0.2 close the connection instead, which Nightjar treats as any lost connection.
+
 #### The end of a window
 
 Reserve `RWVE` version 1 as the last payload of a track inside its `RWVD` record. It is 40 bytes: ASCII `RWVE`, version 1, three zero bytes and HMAC-SHA256 with the track's RWVS key over `Rubylight.Workstation.VideoEnd.v1\0`, those eight bytes and the little-endian u64 window and incarnation.
 
-The host sends it when it stops a window because it closed, changed its size or can't be captured or encoded. It sends it only to a member whose current video request set bit 1 of byte 6, and Nightjar sets that bit only for a host with the `window_end` capability. The payload names no reason. Nightjar keeps the last picture and asks for a new layout, at first at once and then after 1 to 30 seconds. A closed window is missing from that layout. If a window comes back and stops again, Nightjar tells the player.
+The host sends it when it stops a window because it closed, changed its size or can't be captured or encoded. It sends it only to a member whose current video request set bit 1 of byte 6, and Nightjar sets that bit only for a host with the `window_end` capability. The payload names no reason. Nightjar keeps the last picture and asks for a new layout, at first at once and then after 1 to 30 seconds. If it was the only window, Nightjar first waits 250 ms. A closed window is missing from that layout. If a window comes back and stops again, Nightjar tells the player.
 
 Every video packet has at least 64 bytes, and a receiver refuses a shorter payload before it reads it. A Nightjar that doesn't know `RWVE` therefore drops it without losing the connection.
 

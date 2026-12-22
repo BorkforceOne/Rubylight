@@ -21,6 +21,7 @@ impl SessionThread<'_> {
             pyrowave_sender,
             webrtc_sender,
             keyframe_loss_memory,
+            wifi_pace_memory,
             timing_record,
             #[cfg(any(test, feature = "test-support"))]
             fixture_preparation,
@@ -72,6 +73,7 @@ impl SessionThread<'_> {
         }
         // A failed stream must not count as a healthy fast-rate probe.
         drop(keyframe_loss_memory);
+        drop(wifi_pace_memory);
         // A panic on the session thread may have poisoned what the teardown takes; it
         // must still finish, so its own locks recover.
         h.sessions.lock().unwrap_or_else(PoisonError::into_inner).begin_teardown(&s);

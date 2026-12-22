@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lower } from '../../lib/i18n';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
   import { commandRow, type CommandRow } from './device';
@@ -28,7 +29,7 @@
       <button
         type="button"
         class="remove"
-        aria-label="Remove {label.toLowerCase()} command {index + 1}"
+        aria-label="Remove {lower(label)} command {index + 1}"
         title="Remove"
         onclick={() => rows.splice(index, 1)}
       >

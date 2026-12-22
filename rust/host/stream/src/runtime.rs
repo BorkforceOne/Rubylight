@@ -525,15 +525,21 @@ const BUSY_TICK: Duration = Duration::from_millis(100);
 /// How long an idle loop sleeps when no timer names a moment: any real rest
 /// runs to the earliest of its jobs' deadlines, however far that is.
 const IDLE_TICK: Duration = Duration::from_secs(1);
+/// Whether housekeeping has something to look after: an app, its audio, a kept display, or the
+/// watch over the PC's keyboard and mouse that such a display left behind.
+pub(crate) fn keeps_house(h: &Shared) -> bool {
+    h.current_app.lock().unwrap().is_some()
+        || h.app_audio.lock().unwrap().is_some()
+        || !h.app_display.lock().unwrap().is_empty()
+        || h.lost_connections.watching()
+}
 /// Whether nothing the loop follows every [`BUSY_TICK`] goes on: no launch, stream, teardown or
-/// remote monitor, no app, app audio or kept display, a session machine that rests idle, and no
+/// remote monitor, nothing [`keeps_house`] names, a session machine that rests idle, and no
 /// update queued. Then only the loop's timers and `Host::wake_maintenance` have work for it. A
 /// session machine still settling, or locked by an action, is followed every tick as before.
-fn idle(h: &Shared) -> bool {
+pub(crate) fn idle(h: &Shared) -> bool {
     !h.sessions.lock().unwrap().owns_capture()
-        && h.current_app.lock().unwrap().is_none()
-        && h.app_audio.lock().unwrap().is_none()
-        && h.app_display.lock().unwrap().is_empty()
+        && !keeps_house(h)
         && h.monitors.lock().unwrap().is_empty()
         && !h.curtain.up()
         && !matches!(
@@ -723,11 +729,7 @@ pub async fn maintain(
             if !expired.is_empty() {
                 tokio::task::spawn_blocking(move || drop(expired));
             }
-            if housekeeping.as_ref().is_none_or(|task| task.is_finished())
-                && (h.current_app.lock().unwrap().is_some()
-                    || h.app_audio.lock().unwrap().is_some()
-                    || !h.app_display.lock().unwrap().is_empty())
-            {
+            if housekeeping.as_ref().is_none_or(|task| task.is_finished()) && keeps_house(&h) {
                 let h = h.clone();
                 housekeeping = Some(tokio::task::spawn_blocking(move || {
                     // Before the lock: it asks Windows, and a launch must not wait for that.

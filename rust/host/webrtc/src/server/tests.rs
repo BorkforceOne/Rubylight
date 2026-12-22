@@ -484,6 +484,76 @@ fn capabilities_are_sent_again_when_the_probe_or_the_rate_setting_changes() {
     assert!(refresh(&mut state).is_empty());
 }
 
+/// The page hears what its device may do, and again when the console changes that.
+#[test]
+fn a_page_hears_what_its_device_may_do() {
+    use butterpollo_input_policy::input::CONTROLLER_PERMISSION;
+    use butterpollo_session::state::{
+        LATER_DEVICE_PERMISSION, LAUNCH_APPS, PLAY_DEVICE_PERMISSION,
+    };
+    let f = Fixture::new();
+    let h = f.host.clone();
+    let clients = crate::WebRtcRuntime::for_host(&h).clients;
+    let peer = Peer {
+        address: ([192, 168, 1, 9], 5000).into(),
+        local: ([192, 168, 1, 2], 8000).into(),
+        this_pc: false,
+        opened: Opened::PlainApp,
+    };
+    let Registered {
+        id,
+        closed: _closed,
+    } = clients.open(peer.address.ip()).unwrap();
+    let mut state = Connection::new(h.clone(), clients.clone(), Limits::default(), peer, id);
+    let device = clients.console_device(&h, "owner").unwrap();
+    state.client = Some(Authenticated {
+        client_id: device.webrtc().unwrap().0.to_owned(),
+        name: device.name.clone(),
+    });
+    let access = |messages: &[ServerMessage]| match messages.last() {
+        Some(ServerMessage::Capabilities(body)) => body.extensions.access.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let all = Access {
+        launch: true,
+        keyboard: true,
+        mouse: true,
+        controllers: true,
+    };
+    let permit = |perm: u32| {
+        let mut paired = h.paired.write().unwrap();
+        let client = paired.clients.iter_mut().find(|c| c.uuid == device.uuid);
+        client.unwrap().perm = perm;
+    };
+    permit(PLAY_DEVICE_PERMISSION);
+    let mut out = Vec::new();
+    state.startup(&mut out);
+    assert_eq!(access(&out), all);
+    let mut refresh = || {
+        let mut out = Vec::new();
+        state.refresh_capabilities(&mut out);
+        out
+    };
+    assert!(refresh().is_empty(), "nothing changed");
+    permit(LATER_DEVICE_PERMISSION);
+    let watching = access(&refresh());
+    let none = Access {
+        launch: false,
+        keyboard: false,
+        mouse: false,
+        controllers: false,
+    };
+    assert_eq!(watching, none);
+    assert!(refresh().is_empty(), "sent once");
+    permit(LATER_DEVICE_PERMISSION | LAUNCH_APPS | CONTROLLER_PERMISSION);
+    let controllers = Access {
+        launch: true,
+        controllers: true,
+        ..none
+    };
+    assert_eq!(access(&refresh()), controllers);
+}
+
 /// The host's AMF throughput caps gate the frame rates it lists and accepts.
 #[test]
 fn the_offer_follows_the_amf_throughput() {

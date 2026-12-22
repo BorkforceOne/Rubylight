@@ -304,6 +304,10 @@ pub struct Session<P = (), A = ()> {
     /// Bitrate and rate changes for a client that launched with `rlRateChange=1` (0x553C):
     /// their switches and answers, sent by the control loop. Take after `reconfigure`.
     pub rate_changes: butterpollo_media_policy::rate_change::RateChanges,
+    /// A foldable's screens (0x555E): requests from the control loop, the picture and its
+    /// keyframe from the video loop, and answers from the display's worker. Shared with the
+    /// display while the stream shows it; takes nothing unless the stream negotiated it.
+    pub screen_changes: Arc<butterpollo_media_policy::screen_change::ScreenChanges>,
     pub stats: Stats,
     /// The stream doctor's session-only remedies (`native::doctor`), which end with the stream.
     pub doctor: std::sync::Mutex<crate::native::doctor::Trials>,
@@ -393,6 +397,8 @@ pub struct Session<P = (), A = ()> {
     /// Opt-in Wi-Fi radio keep-awake gap-fill interval in ms (0 = off, 2..=10 = active),
     /// initialized from RTSP ANNOUNCE and live-toggleable by Stream Doctor.
     wifi_keepawake_ms: AtomicU16,
+    /// The player has the game's picture read as HDR10 ([`Self::reads_hdr10`]).
+    reads_hdr10: AtomicBool,
     /// Wakes the active video/PyroWave transport thread immediately when `wifi_keepawake_ms`
     /// transitions from 0 to active mid-stream.
     keepawake_wake: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -504,6 +510,7 @@ impl<P, A> Session<P, A> {
             applied_mode: AtomicU64::new(applied_mode),
             chacha20_key,
             rate_changes: Default::default(),
+            screen_changes: Default::default(),
             stats: Stats::default(),
             doctor: Default::default(),
             started,
@@ -546,6 +553,7 @@ impl<P, A> Session<P, A> {
             audio_redundancy_active: AtomicBool::new(audio_redundancy_active),
             audio_redundancy_sent_packets: AtomicU64::new(0),
             wifi_keepawake_ms: AtomicU16::new(wifi_keepawake_ms),
+            reads_hdr10: AtomicBool::new(false),
             keepawake_wake: std::sync::Mutex::new(None),
         })
     }

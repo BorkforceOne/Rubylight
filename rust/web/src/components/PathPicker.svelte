@@ -32,7 +32,9 @@
   /** The folder last asked for, so Retry asks again for the same place. */
   let lastPath = '';
 
-  const what = $derived(kind === 'directory' ? 'folder' : kind === 'executable' ? 'program' : 'file');
+  const choose = $derived(
+    kind === 'directory' ? 'Choose a folder on the host' : kind === 'executable' ? 'Choose a program on the host' : 'Choose a file on the host',
+  );
   const atDrives = $derived(listing !== null && listing.path === '');
 
   async function load(path: string, fallBackToDrives = false) {
@@ -101,7 +103,7 @@
       class="browser"
       id="{uid}-browser"
       role="group"
-      aria-label="Choose a {what} on the host"
+      aria-label={choose}
       {@attach closeOnEscape}
     >
       <div class="bar">
@@ -136,7 +138,7 @@
             <Button size="sm" icon="refresh" disabled={loading} onclick={() => void load(lastPath, true)}>Retry</Button>
           </div>
         {:else if listing && listing.entries.length === 0}
-          <p class="muted state">{kind === 'directory' ? 'No folders here.' : `No folders or ${what}s here.`}</p>
+          <p class="muted state">{kind === 'directory' ? 'No folders here.' : kind === 'executable' ? 'No folders or programs here.' : 'No folders or files here.'}</p>
         {/if}
       </div>
       {#if !error && listing && listing.entries.length > 0}
@@ -148,7 +150,7 @@
                   <Icon name={atDrives ? 'drive' : entry.type === 'directory' ? 'folder' : 'file'} size={16} />
                 </span>
                 <span class="name">{entry.name}</span>
-                {#if entry.type === 'file'}<span class="visually-hidden">Use this {what}</span>{/if}
+                {#if entry.type === 'file'}<span class="visually-hidden">{kind === 'executable' ? 'Use this program' : 'Use this file'}</span>{/if}
               </button>
             </li>
           {/each}

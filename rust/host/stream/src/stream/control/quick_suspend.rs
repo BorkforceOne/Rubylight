@@ -172,7 +172,7 @@ pub(super) fn request(
         return;
     };
     let on = crate::extensions::quick_suspend(&config);
-    let op = permitted(on, request.op, || h.quick_suspend.suspended());
+    let op = permitted(on, request.op, || h.quick_suspend.suspended_now());
     if op != request.op {
         tracing::debug!("Quick Suspend request while it is off");
     }
@@ -235,7 +235,7 @@ pub(super) fn send(
         let on = p
             .config(h, s)
             .is_ok_and(|config| crate::extensions::quick_suspend(&config));
-        let op = permitted(on, op, || h.quick_suspend.suspended());
+        let op = permitted(on, op, || h.quick_suspend.suspended_now());
         let ids = waited.into_iter().map(|(id, _)| id).collect();
         run(h, control_wake, &mut p.quick_suspend, s, op, ids);
     }

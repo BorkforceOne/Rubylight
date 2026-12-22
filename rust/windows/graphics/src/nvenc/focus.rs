@@ -245,7 +245,7 @@ impl Encoder {
     fn open_session(&self, stream: &Negotiated, tuning: &Tuning) -> Result<Session> {
         let runtime = Runtime::load()?;
         let (device, fence) = directx_device(self.compute.as_deref(), &self.gpu)?;
-        Session::open(
+        let mut session = Session::open(
             runtime,
             device,
             _NV_ENC_DEVICE_TYPE_NV_ENC_DEVICE_TYPE_DIRECTX,
@@ -254,7 +254,9 @@ impl Encoder {
             stream,
             self.config.chroma_packing,
             tuning,
-        )
+        )?;
+        session.watch_device(lost::probe(self.compute.as_deref(), &self.gpu));
+        Ok(session)
     }
     /// [`Self::probe_focus`] once the stream session is closed: the probe
     /// session is left in its place.
@@ -266,10 +268,10 @@ impl Encoder {
         use crate::amf::focus::Probe;
         let session = match self.open_session(stream, tuning) {
             Ok(session) if session.block_stats => session,
-            Ok(_) => {
+            Ok(session) => {
                 return Ok(Probe::unsupported(
                     Reason::CodecUnsupported,
-                    "this NVENC driver returns no block QP statistics (API 12.1, NVIDIA driver 531.61 or newer), so ROI cannot be verified",
+                    no_block_stats(session.api),
                 ));
             }
             Err(error) => {
@@ -373,5 +375,16 @@ pub(super) fn probe_verdict(
         qp_delta,
         control_delta,
         feedback_grid: grids.first().map(|grid| (grid.width, grid.height)),
+    }
+}
+
+/// Why the probe has no block QP statistics to read: a driver too old for
+/// them, or a GPU that has none under any driver (an RTX 2070 SUPER reports
+/// `NV_ENC_CAPS_OUTPUT_BLOCK_STATS` 0 on driver 621.24).
+pub(super) fn no_block_stats(api: ApiVersion) -> &'static str {
+    if api.block_stats() {
+        "this NVIDIA GPU's NVENC reports no block QP statistics, so ROI cannot be verified"
+    } else {
+        "this NVENC driver returns no block QP statistics (API 12.1, NVIDIA driver 531.61 or newer), so ROI cannot be verified"
     }
 }

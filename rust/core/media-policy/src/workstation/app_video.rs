@@ -365,6 +365,8 @@ pub struct AppVideo {
     #[serde(default, skip_serializing_if = "is_false")]
     dolby_vision_full_range: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    packed_hdr10_plus: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     sdr_tone_map: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     yuv444: bool,
@@ -418,6 +420,7 @@ impl AppVideo {
             sdr_10bit: self.sdr_10bit,
             hdr_format: self.hdr_format,
             dolby_vision_full_range: self.dolby_vision_full_range,
+            packed_hdr10_plus: self.packed_hdr10_plus,
             sdr_tone_map: self.sdr_tone_map,
             yuv444: self.yuv444,
             chroma_packing: self.chroma_packing,
@@ -479,6 +482,7 @@ impl AppVideo {
             sdr_10bit: negotiated.sdr_10bit,
             hdr_format: negotiated.hdr_format,
             dolby_vision_full_range: negotiated.dolby_vision_full_range,
+            packed_hdr10_plus: negotiated.packed_hdr10_plus,
             sdr_tone_map,
             yuv444: negotiated.yuv444,
             chroma_packing: negotiated.chroma_packing,
@@ -558,6 +562,10 @@ impl AppVideo {
                 "dolby_vision_full_range requires full-range HEVC Dolby Vision 8.1"
             );
         }
+        ensure!(
+            !self.packed_hdr10_plus || (self.chroma_packing != 0 && negotiated.ten_bit()),
+            "packed_hdr10_plus requires 10-bit packed 4:4:4"
+        );
         if self.yuv444 {
             if let Some(reason) = nvenc::sdk_444_refusal(self.codec.as_u8()) {
                 bail!("unsupported native 4:4:4 codec: {reason}");

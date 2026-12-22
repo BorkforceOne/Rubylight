@@ -40,6 +40,7 @@ pub(super) fn catalog() -> Vec<auth::Scope> {
         ("/api/apps/close", &["POST"][..]),
         ("/api/apps/launch", &["POST"][..]),
         ("/api/apps/reorder", &["POST"][..]),
+        ("/api/apps/hdr-display", &["POST"][..]),
         ("/api/clients/list", &["GET"][..]),
         ("/api/clients/update", &["POST"][..]),
         ("/api/clients/unpair", &["POST"][..]),

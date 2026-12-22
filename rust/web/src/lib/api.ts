@@ -1,6 +1,7 @@
 // Typed client for the Rubylight admin API (/api on the console port).
 // Sessions live in HttpOnly cookies; writes carry the session's CSRF token.
 import { polled } from './format';
+import { hostWords } from './i18n';
 import type {
   ApiToken,
   App,
@@ -263,7 +264,7 @@ async function json<T>(method: Method, path: string, body?: unknown, timeout = R
   const { response, text } = await send(method, path, body, timeout);
   let parsed: unknown = undefined;
   try {
-    parsed = text ? JSON.parse(text) : undefined;
+    parsed = text ? hostWords(JSON.parse(text)) : undefined;
   } catch {
     // Some errors are plain text.
   }
@@ -318,7 +319,7 @@ async function binary(path: string, body: BodyInit, contentType: string, timeout
   }
   let message = text || `${response.status} ${response.statusText}`;
   try {
-    message = (JSON.parse(text) as { error?: string }).error ?? message;
+    message = hostWords(JSON.parse(text) as { error?: string }).error ?? message;
   } catch {
     // Some errors are plain text.
   }
@@ -334,7 +335,7 @@ async function workstationsJson<T>(
   const { response, text } = await send(method, path, body, timeout);
   let parsed: unknown = undefined;
   try {
-    parsed = text ? parseWorkstationsJson(text) : undefined;
+    parsed = text ? hostWords(parseWorkstationsJson(text)) : undefined;
   } catch {
     // Some errors are plain text.
   }
@@ -420,6 +421,8 @@ export const api = {
         SLOW_TIMEOUT_MS,
       ),
     reorder: (order: string[]) => post<Ok>('/api/apps/reorder', { order }),
+    /** Has a game that offers HDR only on a real HDR display play on this PC's, or not any more. */
+    hdrDisplay: (uuid: string, action: 'play' | 'undo' | 'hdr10' | 'windows') => post<Ok>('/api/apps/hdr-display', { uuid, action }),
     launch: (uuid: string) => post<Ok>('/api/apps/launch', { uuid }, SLOW_TIMEOUT_MS),
     close: () => post<Ok>('/api/apps/close', {}, SLOW_TIMEOUT_MS),
     coverUrl: (uuid: string, version = '') => `/api/apps/${encodeURIComponent(uuid)}/cover${version ? `?v=${version}` : ''}`,
@@ -621,7 +624,7 @@ export const api = {
       binary('/api/backup/export', JSON.stringify({ secrets }), 'application/json', ACTION_TIMEOUT_MS),
     /** Checks an archive and keeps it on the host for `restore`. */
     inspect: async (file: Blob) =>
-      JSON.parse(await (await binary('/api/backup/inspect', file, 'application/zip', SLOW_TIMEOUT_MS)).text()) as BackupInspection,
+      hostWords(JSON.parse(await (await binary('/api/backup/inspect', file, 'application/zip', SLOW_TIMEOUT_MS)).text()) as BackupInspection),
     /** Saves the current settings, applies the checked archive and restarts the host. */
     restore: (token: string) => post<Ok & { saved?: string }>('/api/backup/restore', { token }, ACTION_TIMEOUT_MS),
   },

@@ -1,0 +1,1 @@
+- **HDR10+ with packed 4:4:4.** HDR streams with full chroma packed into HEVC or AV1 now carry HDR10+ scene data for devices that ask for it (nightjar#315). Other devices get the same stream as before.

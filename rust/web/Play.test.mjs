@@ -19,7 +19,7 @@ const part = async (name) => (await server.ssrLoadModule(`/src/play/${name}.svel
 const [Dock, GlyphBar, LaunchCurtain, Library, PairCard, StatsCapsule] = await Promise.all(
   ['PlayDock', 'PlayGlyphBar', 'PlayLaunchCurtain', 'PlayLibrary', 'PlayPairCard', 'PlayStatsCapsule'].map(part),
 );
-const PLAY_FILES = ['Play', 'PlayDock', 'PlayErrorCard', 'PlayGlyphBar', 'PlayLaunchCurtain', 'PlayLibrary', 'PlayPairCard', 'PlayReplaceCard', 'PlayStatsCapsule', 'PlayTypeText']
+const PLAY_FILES = ['Play', 'PlayDock', 'PlayErrorCard', 'PlayGlyphBar', 'PlayLaunchCurtain', 'PlayLibrary', 'PlayPairCard', 'PlayReplaceCard', 'PlayScreenPad', 'PlayStatsCapsule', 'PlayTypeText']
   .map((name) => `./src/play/${name}.svelte`)
   .concat('./src/play/play-input-source.ts');
 
@@ -221,8 +221,10 @@ test('the play build is its own: base /play/, its own entry, nothing of the cons
   assert.match(config, /base: '\/play\/'/);
   assert.match(config, /dist\/play/);
   const html = readFileSync(new URL('./play/index.html', import.meta.url), 'utf8');
-  assert.match(html, /src\/play\/main\.ts/);
-  for (const file of [...PLAY_FILES, './src/lib/webrtc/play.ts', './src/lib/webrtc/stats.ts']) {
+  // The entry loads the page's language, then the page.
+  assert.match(html, /src\/play\/boot\.ts/);
+  assert.match(readFileSync(new URL('./src/play/boot.ts', import.meta.url), 'utf8'), /import\('\.\/main'\)/);
+  for (const file of [...PLAY_FILES, './src/play/boot.ts', './src/lib/start.ts', './src/lib/i18n.ts', './src/lib/webrtc/play.ts', './src/lib/webrtc/stats.ts']) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /lib\/api|lib\/session|router|csrf/i, file);
   }
@@ -525,7 +527,7 @@ test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepa
 
   // Active poll followed by idle poll (menu open / tab hidden / blur) keeps controller identity and neutralizes state.
   const makeChannel = () => ({ readyState: 'open', sent: [], send(data) { this.sent.push(JSON.parse(data)); } });
-  const stream = new play.PlayStream({ onclose: null, closeReason: '' });
+  const stream = new play.PlayStream({ on: () => () => {}, onclose: null, closeReason: '' });
   const [control, gamepads] = [makeChannel(), makeChannel()];
   Object.assign(stream, { control, pad: gamepads });
 
@@ -549,7 +551,7 @@ test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepa
   assert.equal(gamepads.sent[1].rightStickY, 0);
 
   // First-ever poll being idle (e.g., blurred/menu before any active poll) must also announce cleanly without throwing.
-  const cold = new play.PlayStream({ onclose: null, closeReason: '' });
+  const cold = new play.PlayStream({ on: () => () => {}, onclose: null, closeReason: '' });
   const [coldControl, coldPads] = [makeChannel(), makeChannel()];
   Object.assign(cold, { control: coldControl, pad: coldPads });
   cold.pollPads([new WebIdlGamepad({ index: 1, pressed: [0], vibrationActuator: null })], 0, true);
@@ -605,7 +607,7 @@ test('Play.svelte keeps gamepad input neutral while window is unfocused-but-visi
     vibrationActuator: null,
   });
   const [control, gamepads] = [makeChannel(), makeChannel()];
-  const stream = new play.PlayStream({ onclose: null, closeReason: '' });
+  const stream = new play.PlayStream({ on: () => () => {}, onclose: null, closeReason: '' });
   Object.assign(stream, { control, pad: gamepads });
   const pad0 = makePad(0, [0]);
   const pad1 = makePad(1, [1]);

@@ -17,8 +17,10 @@
     differs,
     compact = false,
     place = '',
+    also,
     showKey = false,
     inactive = false,
+    awaitsRestart = false,
     unavailable,
     reason,
     missing = false,
@@ -50,10 +52,14 @@
     compact?: boolean;
     /** In a list of results: the section it is in, which tells apart settings of the same name. */
     place?: string;
+    /** The words people use that found it, where its own texts lack them. */
+    also?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
     inactive?: boolean;
+    /** Saved, but the host still runs with the value it started with. */
+    awaitsRestart?: boolean;
     /** What this host lacks to run it (Setting.hostGated), as its tag: the row explains, and has no control. */
     unavailable?: string;
     /** Why, when the host knows (Setting.hostReason): shown in place of the setting's inactiveHint. */
@@ -138,13 +144,19 @@
         </span>
         {#if place && place !== setting.label}<span class="tag">{place}</span>{/if}
         {#if unavailable}<span class="tag" data-unavailable>{unavailable}</span>{/if}
-        {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
+        {#if setting.restart}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
             aria-label="Reset to default for {setting.label}" onclick={onreset} use:returnFocus={toControl}>Reset</button>
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
+      {#if also}<p class="also">Also: {also}</p>{/if}
+      {#if setting.restart && (marked || resetting)}
+        <p class="restart" data-restart>Save it, then restart Rubylight: until then the old value stays in use.</p>
+      {:else if awaitsRestart}
+        <p class="restart" data-restart>Saved, but not in use yet: restart Rubylight.</p>
+      {/if}
       {#if inactive}
         <p class="dependency">{reason ?? setting.inactiveHint ?? 'This has no effect with the current settings on this PC.'}</p>
       {/if}
@@ -242,7 +254,7 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 332px);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, var(--setting-control, 332px));
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
@@ -250,7 +262,7 @@
   }
   .compact .layout {
     padding-block: var(--space-4);
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, var(--setting-control-compact, 36%));
   }
   /* A switch needs no column of its own, so its words get the room. */
   .switch-row .layout { grid-template-columns: minmax(0, 1fr) auto; }
@@ -333,6 +345,12 @@
     max-width: 68ch;
     text-wrap: pretty;
   }
+  .restart {
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+  .also,
   .dependency {
     margin-top: 2px;
     max-width: 68ch;

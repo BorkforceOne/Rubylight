@@ -435,7 +435,7 @@ fn resume_with_rev_rejects_unauthorized_caller_concurrent_with_suspend() {
         by: owner.name.clone(),
         generation: String::new(),
     });
-    let _ = f.host.quick_suspend.changed();
+    let _ = f.host.quick_suspend.changed(&slot);
     drop(slot);
 
     let (status, _) = worker.join().unwrap();
@@ -464,6 +464,47 @@ fn resume_with_rev_rejects_unauthorized_caller_concurrent_with_suspend() {
     let resumed = resume_with(&f.host, Who::Device(&owner), &mut Fake { fails: false });
     assert_ne!(resumed.state, State::Refused);
     assert!(!f.host.quick_suspend.suspended());
+}
+
+/// The control loop asks on every pass, and carries every device's input.
+#[test]
+fn input_does_not_wait_for_a_suspend_or_resume_in_progress() {
+    use crate::state::test_support::returns_while_locked;
+
+    let f = Fixture::new();
+    let tracker = &f.host.quick_suspend;
+    let now = || returns_while_locked(&tracker.suspended, || tracker.suspended_now());
+    assert!(!now());
+    tracker.set_suspended_for_test("Arena");
+    assert!(now());
+    tracker.clear_suspended_for_test();
+    assert!(!now());
+}
+
+/// The threads that carry input ask [`Tracker::suspended_now`]: [`Tracker::suspended`] would hold
+/// up every device's input until the game is suspended or resumed.
+#[test]
+fn the_input_threads_ask_without_waiting() {
+    for (file, source) in [
+        (
+            "stream/control/haptics.rs",
+            include_str!("../stream/control/haptics.rs"),
+        ),
+        (
+            "stream/control/event_loop.rs",
+            include_str!("../stream/control/event_loop.rs"),
+        ),
+        (
+            "stream/control/quick_suspend.rs",
+            include_str!("../stream/control/quick_suspend.rs"),
+        ),
+        (
+            "webrtc/src/input/sink.rs",
+            include_str!("../../../webrtc/src/input/sink.rs"),
+        ),
+    ] {
+        assert!(!source.contains("quick_suspend.suspended()"), "{file}");
+    }
 }
 
 #[test]

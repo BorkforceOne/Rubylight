@@ -10,6 +10,7 @@
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
   import SettingRow from '../components/settings/SettingRow.svelte';
+  import LanguageRow from '../components/settings/LanguageRow.svelte';
   import DisclosureMeta from '../components/settings/DisclosureMeta.svelte';
   import Essentials from '../components/settings/Essentials.svelte';
   import SettingsContentsTrack from '../components/settings/SettingsContentsTrack.svelte';
@@ -28,11 +29,11 @@
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
   import { reason } from '../components/maintenance/util';
   import { essentialSettings } from '../components/settings/essentials';
-  import { matchesWords, searchWords } from '../components/settings/search';
+  import { foundAs, matchesWords, searchWords } from '../components/settings/search';
   import * as page from '../components/settings/settings-page';
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
-    foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
+    awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
     virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
@@ -40,7 +41,7 @@
   import { match, navigate, query as queryParam, route } from '../lib/router.svelte';
   import { refreshMetadata, session } from '../lib/session.svelte';
   import {
-    GAME_SOURCES, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
+    GAME_SOURCES, categoriesOf, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
     tabLayout, tabOf, topicGroup, type LayoutGroup, type SettingsTab,
   } from '../lib/settings-schema';
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
@@ -115,6 +116,8 @@
   let saveError = $state('');
   let saved = $state(false);
   let restarting = $state(false);
+  /** Saved settings the host still runs without, by key. */
+  let awaiting = $state<string[]>([]);
   let latestLoad = 0;
 
   let showKeys = $state(page.readShowKeys());
@@ -372,9 +375,10 @@
     // A load that started before a save must not put the old values back.
     const id = ++latestLoad;
     try {
-      const config = settingsOnly(await api.config.get());
+      const answer = await api.config.get();
       if (id !== latestLoad) return;
-      stored = config;
+      stored = settingsOnly(answer);
+      awaiting = awaitingRestart(answer);
       loadError = '';
     } catch (error) {
       if (id === latestLoad) loadError = error instanceof Error ? error.message : String(error);
@@ -488,6 +492,7 @@
     try {
       await api.host.restart();
       saved = false;
+      awaiting = [];
       notify('Rubylight is restarting. This console reconnects when it is back.', 'info', 8000);
     } catch (error) {
       failed('Restart failed', error);
@@ -505,6 +510,7 @@
 {#snippet row(setting: Setting, inactive: boolean, compact = false)}
   {@const model = page.buildRowModel(setting, defaults, edits, config, changes, invalid, values, { edit, reset, setInvalid })}
   {@const part = model.part}
+  {#if setting.key === 'locale'}<LanguageRow />{/if}
   <SettingRow
     {setting}
     {compact}
@@ -520,8 +526,10 @@
     daily={model.daily}
     {hasCoverApiKey}
     place={browsingResults ? placeOf(setting).group : ''}
+    also={searching ? foundAs(setting, categoriesOf(setting), words) : undefined}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
+    awaitsRestart={awaiting.includes(setting.key)}
     unavailable={inactive ? setting.hostGated?.(values) : undefined}
     reason={inactive ? setting.hostReason?.(values) : undefined}
     missing={missing(setting)}

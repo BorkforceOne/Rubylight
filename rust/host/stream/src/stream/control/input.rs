@@ -162,7 +162,7 @@ pub(super) fn handle_input_packet(
             }
             // Motion and buttons for emulators (`enable_dsu_server`).
             crate::dsu::observe(&p.id, &event);
-            if !queue_input(&mut p.inputs, event) {
+            if !p.queue(event) {
                 // Warnings::set logs it as well.
                 s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
                 s.stop();
@@ -306,6 +306,7 @@ pub(super) fn follow_session(h: &Shared, p: &mut ControlPeer, s: &Session) {
         // So does the stream's size, which the client can change (0x5532).
         let mode = s.stream_mode();
         i.set_stream_size(mode.width, mode.height);
+        i.hold_positions(s.screen_changes.holds_input());
         // And keys the device's keyboard layout (0x553E).
         if let Some(layout) = p.keyboard_layout.take() {
             i.set_keyboard_layout(layout);

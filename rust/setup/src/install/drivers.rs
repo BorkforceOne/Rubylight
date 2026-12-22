@@ -1,7 +1,7 @@
 //! Virtual display, gamepad and USBip driver setup; their repair is in
 //! `driver_repair`.
 use super::{driver_repair::Driver, profile};
-use crate::{detect, log::line, system, ui::Progress};
+use crate::{detect, host_service, log::line, system, ui::Progress};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -154,6 +154,14 @@ pub(super) fn without_told(notes: &[String], told: impl Fn(Driver) -> bool) -> V
                 .any(|driver| **note == turned_off_text(driver) && told(driver))
         })
         .collect()
+}
+/// Rubylight is uninstalled, and its drivers may stay: the next installation
+/// says again that a device is turned off. A key that held only that goes too.
+pub(crate) fn forget_turned_off_told() {
+    for driver in Driver::ALL {
+        forget_told(driver);
+        system::delete_empty_keys(HKEY_LOCAL_MACHINE, state_key(driver), host_service::KEY);
+    }
 }
 /// The device of `driver` is on (or gone): turned off again later, that is news.
 fn forget_told(driver: Driver) {

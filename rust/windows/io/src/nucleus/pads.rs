@@ -175,9 +175,11 @@ impl Pads for SessionPads {
 ///
 /// [`Policy::session_pad`]: butterpollo_input_policy::input_policy::Policy::session_pad
 pub fn virtual_pads(
-    policy: butterpollo_input_policy::input_policy::Policy,
+    mut policy: butterpollo_input_policy::input_policy::Policy,
     warnings: Arc<Warnings>,
 ) -> Result<SessionPads> {
+    // The session's game finds its players by XInput alone.
+    policy.stand_in_past_xinput = false;
     let thread = GamepadThread::new(policy.session_pad, policy, warnings.clone())
         .context("start the virtual controllers for the co-op helper")?;
     Ok(session_pads(thread, warnings))

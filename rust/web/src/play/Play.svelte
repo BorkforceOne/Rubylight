@@ -15,10 +15,11 @@
   import PlayLibrary from './PlayLibrary.svelte';
   import PlayPairCard from './PlayPairCard.svelte';
   import PlayReplaceCard from './PlayReplaceCard.svelte';
+  import PlayScreenPad from './PlayScreenPad.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import PlayTypeText from './PlayTypeText.svelte';
   import { loadRecent, recentFirst, savePlayed } from './play-library';
-  import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
+  import { activePad, firstSource, hints, keySource, onTv, padFamily, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
     applySetVolume,
@@ -31,10 +32,12 @@
     isEffectivelyMuted,
     loadSavedBitrate,
     loadSavedChoice,
+    loadSavedVolume,
     rateOptionsFor,
     resolveStartAudioState,
     saveBitrate,
     saveChoice,
+    saveVolume,
     showAutoplayMutedBanner,
     sizeId,
     sizeOptionsFor,
@@ -42,10 +45,13 @@
     VOLUME_STEP,
   } from './play-picture';
   import { copyText } from '../lib/clipboard';
+  import { sourceText } from '../lib/i18n';
+  import { droppedControls, HOW_TO_PLAY, MAY_NOT_START, UNKNOWN_ACCESS } from '../lib/webrtc/access';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, inTheWay, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, chordMessages, cropPadding, exitPointerLock, lockKeyboard, requestPointerLock, shownSize } from '../lib/webrtc/input';
+  import { savedScreenPad, saveScreenPad } from '../lib/webrtc/screen-pad';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -55,6 +61,7 @@
   type Phase = 'connecting' | 'pair' | 'library' | 'starting' | 'stream' | 'error';
   /** Whether the stats capsule shows: this browser's choice, never a host setting. */
   const STATS_KEY = 'rubylight.play.stats';
+  const NINTENDO_KEY = 'rubylight.play.nintendo';
   const STATS_MS = 1000;
 
   let phase = $state<Phase>('connecting');
@@ -78,8 +85,8 @@
   let typing = $state(false);
   let userMuted = $state(false);
   let autoMuted = $state(false);
-  let volume = $state(1);
-  let lastNonZeroVolume = 1;
+  let volume = $state(loadSavedVolume());
+  let lastNonZeroVolume = loadSavedVolume();
   let host = $state('');
   /** The game that plays, for the dock and live codec switch. */
   let playing = $state('');
@@ -93,7 +100,14 @@
   let pointerLockPref = $state(false);
   let pointerLockNotice = $state('');
   let trackpad = $state(savedTrackpad());
-  let statsOn = $state(savedStats());
+  let screenPad = $state(savedScreenPad());
+  /** What the PC lets this device do now, and what it did when the stream started: the host keeps that for the whole stream. */
+  let access = $state.raw(UNKNOWN_ACCESS);
+  let streamAccess = $state.raw(UNKNOWN_ACCESS);
+  let canTouch = $state(false);
+  let statsOn = $state(savedFlag(STATS_KEY));
+  /** Nintendo pads press the letter printed on the button, not the one in its place on an Xbox pad. */
+  let nintendoLayout = $state(savedFlag(NINTENDO_KEY));
   let stats = $state.raw<StreamStats | null>(null);
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
   /** What the page was last used with: the glyph bar draws that input's buttons. */
@@ -227,9 +241,9 @@
     return loadSavedChoice();
   }
 
-  function savedStats(): boolean {
+  function savedFlag(key: string): boolean {
     try {
-      return localStorage.getItem(STATS_KEY) === '1';
+      return localStorage.getItem(key) === '1';
     } catch {
       return false;
     }
@@ -333,7 +347,14 @@
     stream = opened;
     host = opened.gatewayName;
     opened.onended = (reason, closed) => ended(opened, reason, closed);
+    access = opened.access;
+    opened.onaccess = (now) => {
+      if (stream !== opened) return;
+      access = now;
+      if (notice === HOW_TO_PLAY) notice = '';
+    };
     opened.oncursor = (data) => cursor.apply(data);
+    opened.flipsFaces = (id) => nintendoLayout && padFamily(id) === 'nintendo';
     opened.onmuted = () => {
       if (!userMuted && volume > 0) {
         autoMuted = true;
@@ -484,8 +505,10 @@
     await renegotiate();
   }
 
-  async function start(app: AppEntry, fullscreen = true, gesture = false, replace = false) {
-    if (!stream || !choice || !video) return;
+  async function start(app: AppEntry, fullscreen = true, gesture = false, quits?: string) {
+    if (!stream || !choice || !video || !access.launch) return;
+    streamAccess = access;
+    if (!access.mouse) pointerLockPref = false;
     libraryRun++;
     const current = (attempt = {});
     replacing = null;
@@ -521,13 +544,13 @@
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
     try {
-      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), replace);
+      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), { quits });
     } catch (error) {
       if (gone || attempt !== current || phase !== 'starting') return;
       console.error('The stream did not start:', error);
       leaveFullscreen();
       if (stream?.closed) return failed(error);
-      notice = `${app.title} did not start: ${errorText(error)}`;
+      notice = error instanceof SignallingError && sourceText(error.message) === MAY_NOT_START ? HOW_TO_PLAY : `${app.title} did not start: ${errorText(error)}`;
       return library({ app, error });
     }
     if (attempt !== current) return;
@@ -577,6 +600,11 @@
     saveTrackpad(trackpad);
   }
 
+  function toggleScreenPad() {
+    screenPad = !screenPad;
+    saveScreenPad(screenPad);
+  }
+
   function syncAudio() {
     if (!video) return;
     video.volume = volume;
@@ -589,6 +617,7 @@
     autoMuted = updated.autoMuted;
     volume = updated.volume;
     lastNonZeroVolume = updated.lastNonZeroVolume;
+    saveVolume(volume);
     syncAudio();
   }
 
@@ -623,6 +652,15 @@
       return true;
     } catch {
       return false;
+    }
+  }
+
+  function toggleNintendo() {
+    nintendoLayout = !nintendoLayout;
+    try {
+      localStorage.setItem(NINTENDO_KEY, nintendoLayout ? '1' : '0');
+    } catch {
+      // Not remembered; see savedFlag().
     }
   }
 
@@ -969,6 +1007,7 @@
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+    canTouch = navigator.maxTouchPoints > 0;
     source = firstSource(agent, matchMedia('(pointer: coarse)').matches);
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
@@ -1069,9 +1108,9 @@
     {:else if phase === 'pair'}
       <PlayPairCard {pin} {name} error={pairError} onretry={pair} />
     {:else if phase === 'library' && replacing}
-      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, true)} />
+      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, replacing.running.id)} />
     {:else if phase === 'library'}
-      <PlayLibrary {apps} {covers} {loading} onstart={(app, gesture) => start(app, true, gesture)} />
+      <PlayLibrary {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
       <PlayErrorCard {message} onretry={connect} />
     {/if}
@@ -1115,7 +1154,7 @@
         />
       {/if}
     </div>
-    {#if surfaceFocused}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+    {#if surfaceFocused && source !== 'touch'}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
     {#if phase === 'starting' || status}
       <PlayLaunchCurtain title={playing} cover={playingApp ? covers[playingApp.id] : ''} {host} {picture} {status} curtain={phase === 'starting'} />
     {/if}
@@ -1129,6 +1168,9 @@
         <p class="sound" role="status">Mouse lock is on. Click the picture to lock; press Esc to release.</p>
       {/if}
       {#if statsOn}<PlayStatsCapsule {stats} codec={picture} oncopy={copyDiagnostics} />{/if}
+    {/if}
+    {#if phase === 'stream' && screenPad && canTouch && streamAccess.controllers}
+      <PlayScreenPad send={(pad) => stream?.sendScreenPad(pad, performance.now())} paused={menu} />
     {/if}
     {#if live && !menu}
       <!-- The pointer's way to the dock (during launch too); a key or a pad holds Back or Select instead. -->
@@ -1159,8 +1201,9 @@
         {fullscreen}
         {canFullscreen}
         pointerLock={pointerLockPref}
-        {canPointerLock}
+        canPointerLock={canPointerLock && streamAccess.mouse}
         {trackpad}
+        {screenPad}
         {source}
         onresume={closeMenu}
         oncodec={switchCodec}
@@ -1172,11 +1215,15 @@
         onvolume={setVolume}
         onfullscreen={toggleFullscreen}
         onpointerlock={togglePointerLock}
-        ontrackpad={toggleTrackpad}
+        ontrackpad={streamAccess.mouse ? toggleTrackpad : undefined}
+        onscreenpad={streamAccess.controllers ? toggleScreenPad : undefined}
+        {nintendoLayout}
+        onnintendo={streamAccess.controllers ? toggleNintendo : undefined}
+        dropped={droppedControls(streamAccess)}
         onmute={toggleMute}
         onstats={toggleStats}
-        ontype={phase === 'stream' ? () => (typing = true) : undefined}
-        onchord={phase === 'stream' ? pressChord : undefined}
+        ontype={phase === 'stream' && streamAccess.keyboard ? () => (typing = true) : undefined}
+        onchord={phase === 'stream' && streamAccess.keyboard ? pressChord : undefined}
         ondisconnect={disconnect}
         onquit={quit}
       />

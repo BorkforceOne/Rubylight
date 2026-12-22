@@ -11,7 +11,9 @@ mod routes;
 
 pub use identity::edid_refresh;
 use identity::monitor_id;
-pub(super) use identity::{Route, is_physical_monitor, is_rubylight_monitor, is_virtual_monitor};
+pub(super) use identity::{
+    Route, is_physical_monitor, is_rubylight_monitor, is_virtual_monitor, monitor_edid,
+};
 pub(super) use routes::activate_target;
 #[cfg(test)]
 use routes::{
@@ -489,8 +491,12 @@ impl Topology {
     pub(crate) fn basic_monitors(&self) -> Vec<Monitor> {
         self.monitors_filtered(false, false)
     }
-    /// Connected monitors only (`targetAvailable`) without colour queries, filtering out
-    /// disconnected cached routes returned by [`Self::query_all`].
+    /// Connected monitors only (`targetAvailable`), filtering out disconnected
+    /// cached routes returned by [`Self::query_all`].
+    pub(crate) fn available_monitors(&self) -> Vec<Monitor> {
+        self.monitors_filtered(true, true)
+    }
+    /// [`Self::available_monitors`] without colour queries.
     pub(crate) fn available_basic_monitors(&self) -> Vec<Monitor> {
         self.monitors_filtered(true, false)
     }

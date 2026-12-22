@@ -298,6 +298,23 @@ pub(super) fn physical_scale(client: &butterpollo_session::state::Client) -> i64
     own.integer(KEY, 0)
 }
 
+/// The percentages the client and the app render the stream's size at.
+pub(super) fn render_scales(
+    launch: &crate::state::Launch,
+    app: Option<&butterpollo_session::state::App>,
+) -> (i64, i64) {
+    let app = app
+        .and_then(|a| a.extra.get("scale-factor"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(100);
+    let client = launch
+        .options
+        .get("scaleFactor")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
+    (client, app)
+}
+
 /// The size a stream's own virtual display is made at: `size` in the shape
 /// `dd_rotation_option` gives it. It is made in that shape rather than turned.
 pub(super) fn virtual_display_size(

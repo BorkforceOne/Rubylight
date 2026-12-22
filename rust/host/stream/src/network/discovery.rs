@@ -413,6 +413,17 @@ pub struct Discovery {
     reloader: Arc<Mutex<Reloader<MdnsBackend>>>,
 }
 
+/// The PC's name as the one DNS label an mDNS service instance has: 63 bytes at most, cut at a
+/// character. The daemon leaves out every record with a longer label and reports nothing, so a
+/// PC named in 32 Cyrillic or 22 Chinese characters was never found. Clients read the whole
+/// name from `/serverinfo`.
+fn instance_label(name: &str) -> String {
+    const MAX_LABEL_BYTES: usize = 63;
+    rubylight_protocol::launch_curtain::clip(name, MAX_LABEL_BYTES)
+        .trim_end()
+        .to_owned()
+}
+
 impl Discovery {
     pub fn start(config: &Config, bind: IpAddr) -> Result<Option<Self>> {
         if !config.boolean("enable_discovery", true) || bind.is_loopback() {
@@ -423,7 +434,7 @@ impl Discovery {
             "{}.local.",
             hostname.trim_end_matches('.').to_ascii_lowercase()
         );
-        let instance = super::host_name(config);
+        let instance = instance_label(&super::host_name(config));
         let spec = DiscoverySpec {
             bind,
             only_v6: !super::listens_ipv4(bind),
@@ -563,6 +574,22 @@ mod tests {
 
     fn ips(list: &[&str]) -> Option<Vec<IpAddr>> {
         Some(list.iter().map(|s| s.parse().unwrap()).collect())
+    }
+
+    #[test]
+    fn a_long_name_is_cut_to_one_dns_label_at_a_character() {
+        for name in ["PC", "Dr. Smith's PC", &"a".repeat(63), &"я".repeat(31)] {
+            assert_eq!(instance_label(name), *name);
+        }
+        assert_eq!(instance_label(&"a".repeat(64)), "a".repeat(63));
+        // 32 letters are 64 bytes; the 63rd is the middle of the last one.
+        assert_eq!(instance_label(&"я".repeat(32)), "я".repeat(31));
+        assert_eq!(instance_label(&"电".repeat(22)), "电".repeat(21));
+        assert_eq!(instance_label(&"🎮".repeat(50)), "🎮".repeat(15));
+        assert_eq!(
+            instance_label(&format!("{} b", "a".repeat(62))),
+            "a".repeat(62)
+        );
     }
 
     #[test]

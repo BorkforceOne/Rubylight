@@ -90,7 +90,7 @@ function Get-Refusal {
     }
 }
 # What Windows remembers of XInput pads. They exist only while the host has them plugged in, so a
-# record that stays behind must not fail the removal.
+# record that stays behind must fail neither the removal nor an update.
 function Remove-PadRecords {
     Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object InstanceId -Like 'SWD\RubylightXInput\*' |
         ForEach-Object { & pnputil /remove-device $_.InstanceId | Out-Host }
@@ -124,6 +124,8 @@ function Install-Package {
 
     $catalog = Join-Path $Package 'rubylight_vgamepad.cat'
     $status = (Get-AuthenticodeSignature -LiteralPath $catalog).Status
+    # The signer's root is not on this PC: Windows fetches it when it first needs it, which takes the internet.
+    if ($status -eq 'UnknownError') { throw 'Windows could not check who signed the driver. If this PC is offline, connect it to the internet, then run the Rubylight installer again.' }
     if ($status -notin 'NotSigned', 'Valid') { throw "$catalog has a signature Windows rejects ($status)" }
     $refusal = if ($status -eq 'NotSigned') { Get-Refusal }
     if ($refusal) {
@@ -252,6 +254,9 @@ function Install-Package {
     }
     if ($publisherAdded) { Set-ItemProperty $state PublisherAdded $publisherAdded }
     Remove-ItemProperty $state Problem -ErrorAction SilentlyContinue
+    # Windows keeps a pad's device with its driver after the pad is gone, and the pad that comes back
+    # gets that one, not the best one. One that a running host has plugged in goes too: the host brings it back.
+    if ($before | Where-Object { $_ -ne $ours }) { Remove-PadRecords }
     foreach ($other in @(Get-Packages | Where-Object { $_ -ne $ours })) { pnputil /delete-driver $other | Out-Null }
     if ($previous -and $previous -ne $signer.Thumbprint) { Remove-Trust $previous }
 }

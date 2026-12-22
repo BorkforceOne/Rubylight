@@ -9,10 +9,14 @@ use crate::capture::{GpuImage, Image};
 use anyhow::{Context, Result};
 use butterpollo_media_policy::{WarningSink, encoder_focus, recorded_warnings, rtsp::Negotiated};
 
+mod rehearsal;
 mod types;
+pub use rehearsal::Rehearsed;
 #[cfg(test)]
 use types::require_encoding_among;
-pub use types::{Encoded, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot};
+pub use types::{
+    Encoded, NotOnThisGpu, SharedDevice, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot,
+};
 use types::{
     amf_failed, attach_warnings, backend, nvenc_failed, qsv_failed, require_encoding_gpu,
     retries_on_graphics,
@@ -614,15 +618,25 @@ impl Encoder {
         display: &str,
         tuning: &butterpollo_config::config::Config,
     ) -> Result<Self> {
+        Self::new_checking(config, display, tuning, &mut SharedDevice::default())
+    }
+    /// [`Self::new_options`] for a check that opens one encoder after another: `shared` hands an
+    /// Intel GPU's device on to the next, with the shaders its driver translated ([`SharedDevice`]).
+    pub fn new_checking(
+        config: &Negotiated,
+        display: &str,
+        tuning: &butterpollo_config::config::Config,
+        shared: &mut SharedDevice,
+    ) -> Result<Self> {
         // The GPU the encoding adapter setting names, as capture opens it;
         // the display's own GPU only when nothing is set. A Radeon beside
         // another card that drives the monitor must probe on the Radeon.
-        let device = crate::capture::Device::for_probe(
+        let device = shared.open(|| crate::capture::Device::for_probe(
             display,
             tuning.get("adapter_name", ""),
             tuning.get("adapter_pnp_id", ""),
             tuning.get("capture", "auto"),
-        )
+        ))
         .context("the encoder could not open the configured GPU. If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry. Otherwise check the adapter setting")?;
         require_encoding_gpu(&device)?;
         if config.codec == 3 {

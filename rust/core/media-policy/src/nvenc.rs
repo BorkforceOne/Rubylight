@@ -1,5 +1,5 @@
 //! Reviewed NVENC driver versions and bounded reference recovery.
-use crate::rtsp::Negotiated;
+use crate::{codec_level::Level, rtsp::Negotiated};
 use anyhow::Result;
 use butterpollo_config::config::{Config, unquote};
 use std::collections::VecDeque;
@@ -130,6 +130,21 @@ pub fn sdk_444_refusal(codec: u8) -> Option<&'static str> {
         ),
         _ => Some("NVENC encodes 4:4:4 in H.264 and HEVC only"),
     }
+}
+
+/// The level `NV_ENC_CAPS_LEVEL_MAX` answers with, by `NV_ENC_LEVEL`
+/// (`nvEncodeAPI.h`): ten times the level for H.264, thirty times it for HEVC
+/// and an index from 2.0 for AV1. None for an answer below level 4.0, which no
+/// GPU with NVENC means: drivers older than API 11 gave HEVC's level times ten.
+pub fn reported_level(codec: u8, value: i32) -> Option<Level> {
+    let value = u8::try_from(value).ok()?;
+    let level = match codec {
+        0 => Level(value / 10, value % 10),
+        1 => Level(value / 30, value % 30 / 3),
+        2 => Level(2 + value / 4, value % 4),
+        _ => return None,
+    };
+    (level >= Level(4, 0)).then_some(level)
 }
 
 /// The input a native 4:4:4 session reads, chosen as LizardByte Sunshine

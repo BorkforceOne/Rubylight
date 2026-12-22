@@ -20,7 +20,7 @@ use axum::{
 };
 use butterpollo_session::webrtc::guests::{InviteError, Permission};
 use butterpollo_stream::{
-    internet_play,
+    internet_play, network,
     state::Shared,
     web_sessions,
     webrtc_bridge::{GuestRoomError, GuestRoomRequest, MAX_GUESTS},
@@ -149,7 +149,9 @@ pub(super) fn handle(
             let stopped = h.webrtc_service().is_some_and(|svc| svc.guests_stop_room());
             Json(json!({ "stopped": stopped })).into_response()
         }
-        ("GET", "/api/guests/addresses") => Json(json!({"addresses": addresses()})).into_response(),
+        ("GET", "/api/guests/addresses") => {
+            Json(json!({"addresses": addresses(h)})).into_response()
+        }
         // The invite dialog's "On the internet": what the router did with the guest ports, and
         // the address a link should carry. POST asks for the ports first (for a while, before
         // a link is made), GET reads the answer.
@@ -288,11 +290,16 @@ fn valid_address(address: &str) -> bool {
 
 /// This PC's LAN addresses, for a link made on a console opened at `localhost`, which no guest
 /// can open. Empty, and logged, when Windows does not list them.
-fn addresses() -> Vec<String> {
-    butterpollo_win_io::net::lan_addresses().unwrap_or_else(|error| {
-        tracing::warn!(error = %format!("{error:#}"), "the LAN addresses for a guest link could not be read");
-        Vec::new()
-    })
+fn addresses(h: &Shared) -> Vec<String> {
+    let config = h.config.read().unwrap().clone();
+    network::device_addresses(&config)
+        .unwrap_or_else(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "the LAN addresses for a guest link could not be read");
+            Vec::new()
+        })
+        .iter()
+        .map(network::url_host)
+        .collect()
 }
 
 /// The signed-in console user making a guest-room request: session cookie first, then the

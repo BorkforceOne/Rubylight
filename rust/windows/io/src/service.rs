@@ -5,6 +5,7 @@
 //! Here: the names both sides share, and putting back what Nucleus Co-op left.
 
 use anyhow::Result;
+use butterpollo_session::installed_by::{self, PackageManager};
 
 /// The service's name in a normal installation, as in
 /// rust/service/src/supervisor.rs.
@@ -17,15 +18,50 @@ pub fn name() -> &'static str {
     host_service::service_named(
         crate::steam::registry_string(HKEY_LOCAL_MACHINE, host_service::KEY, host_service::VALUE)
             .as_deref(),
-        |service| {
-            crate::steam::registry_string(
-                HKEY_LOCAL_MACHINE,
-                &host_service::service_key(service),
-                host_service::IMAGE_PATH,
-            )
-            .map(|image| host_service::image_program(&image))
-        },
+        program,
     )
+}
+/// What a service runs, as Windows has it registered.
+fn program(service: &str) -> Option<std::path::PathBuf> {
+    use butterpollo_session::host_service;
+    crate::steam::registry_string(
+        windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+        &host_service::service_key(service),
+        host_service::IMAGE_PATH,
+    )
+    .map(|image| host_service::image_program(&image))
+}
+/// Whether the Rubylight in `package` is the installed one, which keeps its
+/// settings in the service's profile, and not a portable copy: Windows starts
+/// the service from there, or setup put its uninstaller there.
+pub fn installed_in(package: &std::path::Path) -> bool {
+    installed_with(package, program(name()).as_deref())
+}
+fn installed_with(package: &std::path::Path, service: Option<&std::path::Path>) -> bool {
+    let runs_here = service.is_some_and(|service| {
+        butterpollo_session::host_service::our_service(service)
+            && service
+                .parent()
+                .and_then(|folder| std::fs::canonicalize(folder).ok())
+                .zip(std::fs::canonicalize(package).ok())
+                .is_some_and(|(service, package)| service == package)
+    });
+    runs_here || package.join("uninstall.exe").is_file()
+}
+/// The package manager that installed this copy. `installed`: it runs from the installation setup
+/// recorded; a portable copy may only be Scoop's, whatever else is on the PC.
+pub fn package_manager(installed: bool) -> Option<PackageManager> {
+    use butterpollo_session::host_service;
+    if installed {
+        return crate::steam::registry_string(
+            windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+            host_service::KEY,
+            installed_by::VALUE,
+        )
+        .and_then(|name| PackageManager::parse(&name));
+    }
+    let program = std::env::current_exe().ok()?;
+    installed_by::scoop(program.parent()?).then_some(PackageManager::Scoop)
 }
 /// The exit code with which the host asks the service to start it again at
 /// once, as in rust/service/src/supervisor.rs.
@@ -147,6 +183,26 @@ fn nucleus_settings_left(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_portable_copy_is_not_the_installed_one() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = root.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        };
+        let (installed, portable) = (folder("Rubylight"), folder("Portable"));
+        let service = installed.join("butterpollo-service.exe");
+        assert!(super::installed_with(&installed, Some(&service)));
+        assert!(!super::installed_with(&portable, Some(&service)));
+        assert!(!super::installed_with(&portable, None));
+        // Another host's service in the same folder says nothing.
+        let other = installed.join("sunshinesvc.exe");
+        assert!(!super::installed_with(&installed, Some(&other)));
+        // Setup is registering the service again.
+        std::fs::write(installed.join("uninstall.exe"), "").unwrap();
+        assert!(super::installed_with(&installed, None));
+    }
     /// A side-by-side installation's launcher must not query or start
     /// `ApolloService`, which is the other host's there.
     #[test]

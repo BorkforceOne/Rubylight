@@ -560,7 +560,7 @@
       "uk": "Будь-яка тривалість",
       "vi": "Mọi độ dài",
       "zh": "全部时长",
-      "zh_TW": "全部時長"
+      "zh_TW": "不限時長"
     },
     "Any network": {
       "de": "Jedes Netzwerk",
@@ -612,14 +612,14 @@
     },
     "Applies next stream": {
       "de": "Gilt ab dem nächsten Stream",
-      "es": "Se aplica en el próximo stream",
+      "es": "Se aplica en la próxima transmisión",
       "fr": "S'applique au prochain stream",
       "it": "Si applica dal prossimo stream",
       "ja": "次のストリームから適用",
       "ko": "다음 스트림부터 적용",
-      "pl": "Zadziała od następnego streamu",
+      "pl": "Zadziała od następnego strumienia",
       "pt_BR": "Vale a partir da próxima transmissão",
-      "ru": "Действует со следующего стрима",
+      "ru": "Действует со следующей трансляции",
       "tr": "Sonraki yayında geçerli olur",
       "uk": "Діє з наступного стриму",
       "vi": "Áp dụng từ lần stream sau",
@@ -654,7 +654,7 @@
       "ru": "Обложки и сведения об играх",
       "tr": "Kapaklar ve oyun bilgileri",
       "uk": "Обкладинки та відомості про ігри",
-      "vi": "Ảnh bìa và thông tin game",
+      "vi": "Ảnh bìa và thông tin trò chơi",
       "zh": "封面与游戏信息",
       "zh_TW": "封面與遊戲資訊"
     },
@@ -752,7 +752,7 @@
       "it": "Bitrate automatico",
       "ja": "自動ビットレート",
       "ko": "자동 비트레이트",
-      "pl": "Automatyczna przepływność",
+      "pl": "Automatyczna szybkość transmisji",
       "pt_BR": "Taxa de bits automática",
       "ru": "Автоматический битрейт",
       "tr": "Otomatik bit hızı",
@@ -817,7 +817,7 @@
       "zh_TW": "返回"
     },
     "Back button": {
-      "de": "Zurücktaste",
+      "de": "Back-Taste",
       "es": "Botón Atrás",
       "fr": "Bouton Retour",
       "it": "Pulsante Indietro",
@@ -828,7 +828,7 @@
       "ru": "Кнопка «Назад»",
       "tr": "Geri düğmesi",
       "uk": "Кнопка «Назад»",
-      "vi": "Nút Quay lại",
+      "vi": "Nút Back",
       "zh": "返回键",
       "zh_TW": "返回鍵"
     },
@@ -1290,7 +1290,7 @@
       "ru": "Синхронизация буфера обмена",
       "tr": "Pano eşitleme",
       "uk": "Синхронізація буфера обміну",
-      "vi": "Đồng bộ bộ nhớ tạm",
+      "vi": "Đồng bộ bảng nhớ tạm",
       "zh": "剪贴板同步",
       "zh_TW": "剪貼簿同步"
     },
@@ -1394,7 +1394,7 @@
       "tr": "Koleksiyon",
       "uk": "Колекція",
       "vi": "Bộ sưu tập",
-      "zh": "收藏夹",
+      "zh": "合集",
       "zh_TW": "收藏集"
     },
     "Compact": {
@@ -1475,7 +1475,7 @@
       "uk": "Підключати як",
       "vi": "Kết nối dưới dạng",
       "zh": "连接为",
-      "zh_TW": "連線為"
+      "zh_TW": "模擬為"
     },
     "Connect to your PC": {
       "de": "Mit deinem PC verbinden",
@@ -1491,7 +1491,7 @@
       "uk": "Підключення до ПК",
       "vi": "Kết nối với PC của bạn",
       "zh": "连接到你的电脑",
-      "zh_TW": "連線至你的電腦"
+      "zh_TW": "連線到你的電腦"
     },
     "Connection": {
       "de": "Verbindung",
@@ -1642,7 +1642,7 @@
       "uk": "Миша з контролера",
       "vi": "Chuột bằng tay cầm",
       "zh": "手柄鼠标",
-      "zh_TW": "手把滑鼠"
+      "zh_TW": "控制器滑鼠"
     },
     "Controller, keyboard and mouse": {
       "de": "Controller, Tastatur und Maus",
@@ -1665,14 +1665,14 @@
       "es": "Mandos",
       "fr": "Manettes",
       "it": "Controller",
-      "ja": "コントローラ",
+      "ja": "コントローラー",
       "ko": "컨트롤러",
       "pl": "Kontrolery",
       "pt_BR": "Controles",
       "ru": "Контроллеры",
       "tr": "Kumandalar",
       "uk": "Контролери",
-      "vi": "Tay cầm điều khiển",
+      "vi": "Tay cầm",
       "zh": "手柄",
       "zh_TW": "控制器"
     },
@@ -1968,7 +1968,7 @@
       "ja": "拒否",
       "ko": "거부",
       "pl": "Odmów",
-      "pt_BR": "Negar",
+      "pt_BR": "Recusar",
       "ru": "Отклонить",
       "tr": "Reddet",
       "uk": "Відхилити",
@@ -2376,7 +2376,7 @@
       "de": "Verzögerung der Bild-Callbacks",
       "es": "Retraso de callback de fotograma",
       "fr": "Retard des rappels d’image",
-      "it": "Ritardo dei callback dei frame",
+      "it": "Ritardo dei callback dei fotogrammi",
       "ja": "フレーム コールバックの遅延",
       "ko": "프레임 콜백 지연",
       "pl": "Opóźnienie wywołania klatki",
@@ -2392,7 +2392,7 @@
       "de": "Abstand der Bild-Callbacks",
       "es": "Intervalo de callback de fotograma",
       "fr": "Intervalle des rappels d’image",
-      "it": "Intervallo dei callback dei frame",
+      "it": "Intervallo dei callback dei fotogrammi",
       "ja": "フレーム コールバック間隔",
       "ko": "프레임 콜백 간격",
       "pl": "Odstęp wywołań klatek",
@@ -2434,7 +2434,7 @@
       "uk": "Рівномірність кадрів",
       "vi": "Nhịp độ khung hình",
       "zh": "帧速调节",
-      "zh_TW": "影格調步"
+      "zh_TW": "影格節奏"
     },
     "Frame rate": {
       "de": "Bildrate",
@@ -2450,7 +2450,7 @@
       "uk": "Частота кадрів",
       "vi": "Tốc độ khung hình",
       "zh": "帧率",
-      "zh_TW": "畫面更新率"
+      "zh_TW": "影格率"
     },
     "Frames waiting for the decoder": {
       "de": "Auf den Decoder wartende Frames",
@@ -2558,9 +2558,9 @@
       "pl": "Pobierz schowek",
       "pt_BR": "Receber texto",
       "ru": "Получить буфер",
-      "tr": "Pano al",
+      "tr": "Panoyu al",
       "uk": "Отримати буфер",
-      "vi": "Nhận bảng nhớ",
+      "vi": "Nhận bảng nhớ tạm",
       "zh": "获取剪贴板",
       "zh_TW": "取得剪貼簿"
     },
@@ -2741,7 +2741,7 @@
       "pl": "Dźwięk przestrzenny na słuchawkach",
       "pt_BR": "Surround para fones",
       "ru": "Объёмный звук в наушниках",
-      "tr": "Kulaklık surround",
+      "tr": "Kulaklıkta çevresel ses",
       "uk": "Обʼємний звук у навушниках",
       "vi": "Âm thanh vòm cho tai nghe",
       "zh": "耳机环绕声",
@@ -2912,7 +2912,7 @@
       "uk": "На повному екрані",
       "vi": "Khi toàn màn hình",
       "zh": "全屏时",
-      "zh_TW": "全屏時"
+      "zh_TW": "全螢幕時"
     },
     "Input dispatch age": {
       "de": "Alter bei Eingabeverarbeitung",
@@ -2941,7 +2941,7 @@
       "pt_BR": "Somente entrada",
       "ru": "Только ввод",
       "tr": "Yalnızca Giriş",
-      "uk": "Input-only",
+      "uk": "Лише введення",
       "vi": "Chỉ đầu vào",
       "zh": "仅输入",
       "zh_TW": "僅限輸入"
@@ -3103,7 +3103,7 @@
       "fr": "Rejoindre",
       "it": "Unisciti",
       "ja": "参加",
-      "ko": "참여",
+      "ko": "참가",
       "pl": "Dołącz",
       "pt_BR": "Entrar",
       "ru": "Присоединиться",
@@ -3252,10 +3252,10 @@
       "pt_BR": "Jogado por último",
       "ru": "Последний запуск",
       "tr": "Son oynama",
-      "uk": "Остання гра",
+      "uk": "Останній запуск",
       "vi": "Chơi lần cuối",
       "zh": "最近游玩",
-      "zh_TW": "最近遊玩"
+      "zh_TW": "最近玩過"
     },
     "Latency CSV saved.": {
       "de": "Latenz-CSV gespeichert.",
@@ -3298,7 +3298,7 @@
       "ko": "레이아웃",
       "pl": "Układ",
       "pt_BR": "Layout",
-      "ru": "Раскладка",
+      "ru": "Расположение",
       "tr": "Düzen",
       "uk": "Розкладка",
       "vi": "Bố cục",
@@ -3383,7 +3383,7 @@
       "uk": "Тривалість",
       "vi": "Độ dài",
       "zh": "时长",
-      "zh_TW": "時長"
+      "zh_TW": "遊戲長度"
     },
     "Let in": {
       "de": "Reinlassen",
@@ -3534,7 +3534,7 @@
       "uk": "Low Latency Mode",
       "vi": "Low Latency Mode",
       "zh": "Low Latency Mode",
-      "zh_TW": "Low Latency Mode"
+      "zh_TW": "低延遲模式"
     },
     "Lower bitrate": {
       "de": "Bitrate senken",
@@ -3613,7 +3613,7 @@
       "tr": "Ana ayarlar",
       "uk": "Основні налаштування",
       "vi": "Cài đặt chính",
-      "zh": "主要设置",
+      "zh": "主设置",
       "zh_TW": "主要設定"
     },
     "Making an invite…": {
@@ -3646,20 +3646,20 @@
       "uk": "Максимальна частота кадрів",
       "vi": "Tốc độ khung hình tối đa",
       "zh": "最大帧率",
-      "zh_TW": "最大畫面更新率"
+      "zh_TW": "最高影格率"
     },
     "Maximum FPS": {
       "de": "Maximale FPS",
       "es": "FPS máximos",
-      "fr": "i/s maximales",
+      "fr": "FPS maximum",
       "it": "FPS massimi",
       "ja": "最大 FPS",
       "ko": "최대 FPS",
-      "pl": "Maksymalna liczba kl./s",
+      "pl": "Maksymalne FPS",
       "pt_BR": "FPS máximo",
-      "ru": "Максимум кадр/с",
+      "ru": "Максимум FPS",
       "tr": "En yüksek FPS",
-      "uk": "Максимум кадр/с",
+      "uk": "Максимум FPS",
       "vi": "FPS tối đa",
       "zh": "最高 FPS",
       "zh_TW": "最高 FPS"
@@ -3763,15 +3763,15 @@
     "Minimum FPS": {
       "de": "Minimale FPS",
       "es": "FPS mínimos",
-      "fr": "i/s minimales",
+      "fr": "FPS minimum",
       "it": "FPS minimi",
       "ja": "最小 FPS",
       "ko": "최소 FPS",
-      "pl": "Minimalna liczba kl./s",
+      "pl": "Minimalne FPS",
       "pt_BR": "FPS mínimo",
-      "ru": "Минимум кадр/с",
+      "ru": "Минимум FPS",
       "tr": "En düşük FPS",
-      "uk": "Мінімум кадр/с",
+      "uk": "Мінімум FPS",
       "vi": "FPS tối thiểu",
       "zh": "最低 FPS",
       "zh_TW": "最低 FPS"
@@ -4227,7 +4227,7 @@
       "es": "Abrir en el navegador",
       "fr": "Ouvrir dans le navigateur",
       "it": "Apri nel browser",
-      "ja": "ブラウザで開く",
+      "ja": "ブラウザーで開く",
       "ko": "브라우저에서 열기",
       "pl": "Otwórz w przeglądarce",
       "pt_BR": "Abrir no navegador",
@@ -4344,7 +4344,7 @@
     "Other apps": {
       "de": "Andere Apps",
       "es": "Otras apps",
-      "fr": "Autres applis",
+      "fr": "Autres applications",
       "it": "Altre app",
       "ja": "その他のアプリ",
       "ko": "기타 앱",
@@ -4362,10 +4362,10 @@
       "es": "Otras direcciones de activación",
       "fr": "Autres adresses de réveil",
       "it": "Altri indirizzi di riattivazione",
-      "ja": "その他の起動用アドレス",
+      "ja": "その他のウェイク用アドレス",
       "ko": "다른 깨우기 주소",
       "pl": "Inne adresy wybudzania",
-      "pt_BR": "Outros endereços para ligar",
+      "pt_BR": "Outros endereços para despertar",
       "ru": "Другие адреса для пробуждения",
       "tr": "Diğer uyandırma adresleri",
       "uk": "Інші адреси для пробудження",
@@ -4431,11 +4431,11 @@
       "pl": "Polecenia PC",
       "pt_BR": "Comandos do PC",
       "ru": "Команды ПК",
-      "tr": "PC komutları",
+      "tr": "Bilgisayar komutları",
       "uk": "Команди ПК",
       "vi": "Lệnh PC",
-      "zh": "PC 命令",
-      "zh_TW": "PC 指令"
+      "zh": "电脑命令",
+      "zh_TW": "電腦指令"
     },
     "PC display scaling": {
       "de": "Display-Skalierung am PC",
@@ -4448,7 +4448,7 @@
       "pt_BR": "Escala da tela do PC",
       "ru": "Масштаб экрана ПК",
       "tr": "Bilgisayar ekran ölçeği",
-      "uk": "Масштаб екрана ПК",
+      "uk": "Масштаб дисплея ПК",
       "vi": "Tỷ lệ hiển thị trên PC",
       "zh": "电脑显示缩放",
       "zh_TW": "電腦顯示縮放"
@@ -4467,7 +4467,7 @@
       "uk": "Роздільність рендерингу на ПК",
       "vi": "Độ phân giải kết xuất trên PC",
       "zh": "电脑渲染分辨率",
-      "zh_TW": "電腦轉譯解析度"
+      "zh_TW": "電腦算繪解析度"
     },
     "PC settings": {
       "de": "PC-Einstellungen",
@@ -4487,7 +4487,7 @@
     },
     "PCs": {
       "de": "PCs",
-      "es": "PCs",
+      "es": "PC",
       "fr": "PC",
       "it": "PC",
       "ja": "PC",
@@ -4543,7 +4543,7 @@
       "pl": "Ustawienie komputera",
       "pt_BR": "Configuração do PC",
       "ru": "Настройка ПК",
-      "tr": "PC ayarı",
+      "tr": "Bilgisayar ayarı",
       "uk": "Налаштування ПК",
       "vi": "Cài đặt của PC",
       "zh": "电脑的设置",
@@ -4622,17 +4622,17 @@
     },
     "Pair another device": {
       "de": "Weiteres Gerät koppeln",
-      "es": "Emparejar otro dispositivo",
+      "es": "Vincular otro dispositivo",
       "fr": "Associer un autre appareil",
-      "it": "Associa un altro dispositivo",
+      "it": "Accoppia un altro dispositivo",
       "ja": "別のデバイスをペアリング",
       "ko": "다른 기기 페어링",
       "pl": "Sparuj inne urządzenie",
       "pt_BR": "Parear outro dispositivo",
       "ru": "Подключить другое устройство",
-      "tr": "Başka bir cihaz eşle",
+      "tr": "Başka bir cihaz eşleştir",
       "uk": "Під’єднати інший пристрій",
-      "vi": "Ghép nối thiết bị khác",
+      "vi": "Ghép đôi thiết bị khác",
       "zh": "配对其他设备",
       "zh_TW": "配對其他裝置"
     },
@@ -4818,7 +4818,7 @@
       "fr": "Préréglages",
       "it": "Preset",
       "ja": "プリセット",
-      "ko": "사전 설정",
+      "ko": "프리셋",
       "pl": "Profile",
       "pt_BR": "Predefinições",
       "ru": "Пресеты",
@@ -5120,7 +5120,7 @@
       "de": "Das aufzeichnen",
       "es": "Grabar eso",
       "fr": "Enregistrer ça",
-      "it": "Registra quello",
+      "it": "Registra gli ultimi istanti",
       "ja": "直前を録画",
       "ko": "방금 장면 녹화",
       "pl": "Nagraj to",
@@ -5194,7 +5194,7 @@
       "it": "Rilasciare o catturare l’input",
       "ja": "入力の解放またはキャプチャ",
       "ko": "입력 해제 또는 캡처",
-      "pl": "Zwalnianie lub przechwytywanie wejścia",
+      "pl": "Zwolnij lub przechwyć sterowanie",
       "pt_BR": "Liberar ou capturar a entrada",
       "ru": "Освободить или захватить ввод",
       "tr": "Girişi bırakma veya yakalama",
@@ -5535,7 +5535,7 @@
       "uk": "Триває",
       "vi": "Đang chạy",
       "zh": "进行中",
-      "zh_TW": "進行中"
+      "zh_TW": "執行中"
     },
     "Save": {
       "bg": "Запазване",
@@ -5649,7 +5649,7 @@
     },
     "Searching for PCs…": {
       "de": "Suche nach PCs…",
-      "es": "Buscando PCs…",
+      "es": "Buscando PC…",
       "fr": "Recherche de PC…",
       "it": "Ricerca dei PC…",
       "ja": "PC を検索しています…",
@@ -5681,7 +5681,7 @@
     },
     "Selected PCs": {
       "de": "Ausgewählte PCs",
-      "es": "PCs seleccionados",
+      "es": "PC seleccionados",
       "fr": "PC sélectionnés",
       "it": "PC selezionati",
       "ja": "選択した PC",
@@ -5705,9 +5705,9 @@
       "pl": "Wyślij schowek",
       "pt_BR": "Enviar texto",
       "ru": "Отправить буфер",
-      "tr": "Pano gönder",
+      "tr": "Panoyu gönder",
       "uk": "Надіслати буфер",
-      "vi": "Gửi bảng nhớ",
+      "vi": "Gửi bảng nhớ tạm",
       "zh": "发送剪贴板",
       "zh_TW": "傳送剪貼簿"
     },
@@ -5899,7 +5899,7 @@
       "ru": "Показать рабочий стол",
       "tr": "Masaüstünü göster",
       "uk": "Показати робочий стіл",
-      "vi": "Hiển thị màn hình nền",
+      "vi": "Hiện màn hình nền",
       "zh": "显示桌面",
       "zh_TW": "顯示桌面"
     },
@@ -5969,13 +5969,13 @@
     },
     "Smoothest": {
       "de": "Am gleichmäßigsten",
-      "es": "Lo más suave",
+      "es": "Máxima fluidez",
       "fr": "Le plus fluide",
       "it": "Il più fluido",
       "ja": "最も滑らか",
       "ko": "가장 부드럽게",
       "pl": "Najpłynniej",
-      "pt_BR": "Mais suave",
+      "pt_BR": "Mais fluido",
       "ru": "Максимально плавно",
       "tr": "En akıcı",
       "uk": "Максимально плавно",
@@ -6141,12 +6141,12 @@
       "it": "All’avvio di qualsiasi stream",
       "ja": "ストリームを開始するとき",
       "ko": "스트림을 시작할 때",
-      "pl": "Przy uruchamianiu każdego streamu",
+      "pl": "Przy uruchamianiu każdego strumienia",
       "pt_BR": "Ao iniciar qualquer transmissão",
       "ru": "При запуске любой трансляции",
       "tr": "Herhangi bir yayın başlatılırken",
       "uk": "Під час запуску будь-якої трансляції",
-      "vi": "Khi bắt đầu bất kỳ luồng phát nào",
+      "vi": "Khi bắt đầu bất kỳ stream nào",
       "zh": "开始任何串流时",
       "zh_TW": "開始任何串流時"
     },
@@ -6299,14 +6299,14 @@
       "es": "Transmitir aquí también",
       "fr": "Diffuser aussi ici",
       "it": "Trasmetti anche qui",
-      "ja": "ここでも配信",
+      "ja": "ここでもストリーミング",
       "ko": "여기서도 스트리밍",
-      "pl": "Przesyłaj także tutaj",
+      "pl": "Strumieniuj także tutaj",
       "pt_BR": "Transmitir aqui também",
       "ru": "Транслировать и здесь",
       "tr": "Burada da yayınla",
       "uk": "Транслювати і тут",
-      "vi": "Cũng phát tại đây",
+      "vi": "Stream cả ở đây",
       "zh": "也在此串流",
       "zh_TW": "也在此串流"
     },
@@ -6317,12 +6317,12 @@
       "it": "Scorciatoie dello stream",
       "ja": "ストリームのショートカットキー",
       "ko": "스트림 단축키",
-      "pl": "Skróty transmisji",
+      "pl": "Skróty strumienia",
       "pt_BR": "Atalhos da transmissão",
       "ru": "Горячие клавиши трансляции",
       "tr": "Yayın kısayolları",
       "uk": "Гарячі клавіші трансляції",
-      "vi": "Phím tắt luồng",
+      "vi": "Phím tắt stream",
       "zh": "串流快捷键",
       "zh_TW": "串流快速鍵"
     },
@@ -6345,7 +6345,7 @@
     "Stream settings": {
       "de": "Stream-Einstellungen",
       "es": "Ajustes de transmisión",
-      "fr": "Paramètres du flux",
+      "fr": "Paramètres du stream",
       "it": "Impostazioni dello stream",
       "ja": "ストリーム設定",
       "ko": "스트림 설정",
@@ -6354,23 +6354,23 @@
       "ru": "Настройки трансляции",
       "tr": "Yayın ayarları",
       "uk": "Налаштування трансляції",
-      "vi": "Cài đặt luồng",
+      "vi": "Cài đặt stream",
       "zh": "串流设置",
       "zh_TW": "串流設定"
     },
     "Stream smoothness": {
       "de": "Stream-Flüssigkeit",
       "es": "Fluidez de la transmisión",
-      "fr": "Fluidité du flux",
+      "fr": "Fluidité du stream",
       "it": "Fluidità dello streaming",
       "ja": "ストリームの滑らかさ",
       "ko": "스트림 부드러움",
-      "pl": "Płynność transmisji",
-      "pt_BR": "Suavidade da transmissão",
+      "pl": "Płynność strumienia",
+      "pt_BR": "Fluidez da transmissão",
       "ru": "Плавность трансляции",
       "tr": "Yayın akıcılığı",
       "uk": "Плавність трансляції",
-      "vi": "Độ mượt của luồng",
+      "vi": "Độ mượt của stream",
       "zh": "串流流畅度",
       "zh_TW": "串流流暢度"
     },
@@ -6414,7 +6414,7 @@
       "ja": "ストリーミングがカクつきます",
       "ko": "스트리밍이 끊깁니다",
       "pl": "Strumień będzie się zacinał",
-      "pt_BR": "A transmissão vai travar",
+      "pt_BR": "A transmissão vai engasgar",
       "ru": "Трансляция будет дёргаться",
       "tr": "Yayın takılacak",
       "uk": "Трансляція смикатиметься",
@@ -6507,7 +6507,7 @@
       "es": "Recuperar teclado",
       "fr": "Reprendre le clavier",
       "it": "Riprendi la tastiera",
-      "ja": "キーボードを戻す",
+      "ja": "キーボードを取り戻す",
       "ko": "키보드 되찾기",
       "pl": "Odbierz klawiaturę",
       "pt_BR": "Retomar teclado",
@@ -6561,7 +6561,7 @@
       "pt_BR": "Testar este PC",
       "ru": "Проверить ПК",
       "tr": "Bu bilgisayarı test et",
-      "uk": "Перевірити ПК",
+      "uk": "Перевірити цей ПК",
       "vi": "Kiểm tra PC này",
       "zh": "测试此电脑",
       "zh_TW": "測試這部電腦"
@@ -6580,7 +6580,7 @@
       "uk": "Якість фільтрації текстур",
       "vi": "Chất lượng lọc kết cấu",
       "zh": "纹理过滤质量",
-      "zh_TW": "材質過濾品質"
+      "zh_TW": "紋理過濾品質"
     },
     "The PC could not be reached.": {
       "de": "Der PC war nicht erreichbar.",
@@ -6714,8 +6714,8 @@
       "tr": "Bu bir dakikaya kadar sürebilir.",
       "uk": "Це може тривати до хвилини.",
       "vi": "Việc này có thể mất đến một phút.",
-      "zh": "这可能需要最多一分钟。",
-      "zh_TW": "這可能需要最多一分鐘。"
+      "zh": "最多可能需要一分钟。",
+      "zh_TW": "最多可能需要一分鐘。"
     },
     "This combination is for typing.": {
       "de": "Diese Kombination dient zum Schreiben.",
@@ -6728,7 +6728,7 @@
       "pt_BR": "Esta combinação é usada para digitar.",
       "ru": "Это сочетание нужно для набора текста.",
       "tr": "Bu kombinasyon yazmak için kullanılır.",
-      "uk": "Це поєднання потрібне для набору тексту.",
+      "uk": "Ця комбінація потрібна для набору тексту.",
       "vi": "Tổ hợp này dùng để gõ chữ.",
       "zh": "此组合用于打字。",
       "zh_TW": "此組合用於打字。"
@@ -6812,7 +6812,7 @@
       "ja": "クリア時間",
       "ko": "클리어 시간",
       "pl": "Czas ukończenia",
-      "pt_BR": "Tempo de jogo",
+      "pt_BR": "Tempo para zerar",
       "ru": "Время прохождения",
       "tr": "Bitirme süresi",
       "uk": "Час проходження",
@@ -6953,7 +6953,7 @@
       "es": "Guía de solución de problemas",
       "fr": "Guide de dépannage",
       "it": "Guida alla risoluzione",
-      "ja": "トラブルシューティング",
+      "ja": "トラブルシューティングガイド",
       "ko": "문제 해결 가이드",
       "pl": "Rozwiązywanie problemów",
       "pt_BR": "Guia de solução de problemas",
@@ -7073,11 +7073,11 @@
       "tr": "Bit hızı denemesini geri al",
       "uk": "Скасувати пробний бітрейт",
       "vi": "Hoàn tác thử tốc độ bit",
-      "zh": "撤消码率试验",
+      "zh": "撤销码率试验",
       "zh_TW": "復原位元速率試用"
     },
     "Unpair": {
-      "de": "Kopplung aufheben",
+      "de": "Entkoppeln",
       "es": "Desvincular",
       "fr": "Dissocier",
       "it": "Disaccoppia",
@@ -7388,7 +7388,7 @@
       "ja": "ストリームがカクついた原因は？",
       "ko": "스트림이 왜 끊겼나요?",
       "pl": "Dlaczego strumień się przycinał?",
-      "pt_BR": "Por que minha transmissão travou?",
+      "pt_BR": "Por que minha transmissão engasgou?",
       "ru": "Почему трансляция подтормаживала?",
       "tr": "Yayınım neden takıldı?",
       "uk": "Чому трансляція смикалася?",
@@ -7423,7 +7423,7 @@
       "pt_BR": "O Windows reserva esta combinação.",
       "ru": "Это сочетание занято Windows.",
       "tr": "Bu kombinasyon Windows'a ayrılmıştır.",
-      "uk": "Це сполучення зайняте Windows.",
+      "uk": "Цю комбінацію використовує Windows.",
       "vi": "Windows giữ tổ hợp này.",
       "zh": "此组合由 Windows 保留。",
       "zh_TW": "此組合由 Windows 保留。"
@@ -7535,7 +7535,7 @@
       "pt_BR": "está com o teclado",
       "ru": "у него клавиатура",
       "tr": "klavye onda",
-      "uk": "має клавіатуру",
+      "uk": "керує клавіатурою",
       "vi": "đang giữ bàn phím",
       "zh": "正在使用键盘",
       "zh_TW": "正在使用鍵盤"

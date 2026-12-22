@@ -24,6 +24,7 @@ The package has a second device, `Rubylight\XInputPad` (`driver/src/xinput.rs`, 
 - The host creates one software device per pad with `SwDeviceCreate`, up to XInput's four, each with its own container ID and its own WUDFHost. Nothing exists while no such pad is plugged in.
 - The host opens a private interface (reference string `host`), which only SYSTEM and elevated administrators get, and plugs the pad in. Only then does the XInput interface appear. When the host's handle closes, the pad is gone.
 - A pad can belong to one Windows session. The driver then reads the session from each program's token when it opens the pad, and refuses a handle that was passed to another process. Rubylight doesn't use this yet.
+- 128 programs' handles fit on a pad, 16 of one process. Eight processes of the signed-in user can take them all, and games then don't get the pad until one closes. They gain nothing by it, and that user could stop the game as well, so there is no limit per user.
 - `xinputhid` must never stand in this device's `UpperFilters`: it would bring the focus rule back.
 
 ## Building and packaging
@@ -35,6 +36,17 @@ Requires the MSVC Rust toolchain (`rust-toolchain.toml`), Visual Studio C++ x64 
 ```
 
 `-TestSign` signs the package with a throwaway test certificate under `target\signing` without adding anything to Windows certificate stores.
+
+### Testing the XInput pad with the driver
+
+Two ignored tests in `rust/windows/io/src/input/xinput_pad_driver_tests.rs` read real pads through every XInput library. They need the driver and administrator rights, and they plug controllers in, so run them on a PC that is thrown away afterwards, never on one with an installed Rubylight. With the package that `rust/build.ps1 -Package` lays out (its `drivers\rubylight-gamepad` holds `install-local.ps1` and `nefconc.exe`):
+
+```powershell
+& "$package\drivers\rubylight-gamepad\install-local.ps1"
+python tools\dev.py cargo -- test --locked -p butterpollo-win-io --lib four_pads_reach_games -- --ignored --nocapture
+```
+
+`a_held_pad_comes_back_after_its_driver_was_replaced` holds a pad for `RUBYLIGHT_HOLD_PAD_SECONDS`. Start it, install a package with another version meanwhile (`build-package.ps1 -Version`), and it says how long the pad was away. It fails if the pad was never gone, so nothing was replaced. No automatic check runs these two tests, so run both by hand before a release that changes the driver or its host side. They don't show that a pad works without focus; that takes a game with another window in front.
 
 ## Local installation
 

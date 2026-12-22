@@ -329,6 +329,10 @@ impl InlineSender {
         if !output.is_empty() {
             ctx.s.launch.warnings.clear("encoder_recovery");
             source.device_recovered(&source.warnings);
+            // The first keyframe of a desktop that changed its size.
+            if ctx.s.screen_changes.awaits_keyframe() && output.iter().any(|unit| unit.idr) {
+                ctx.s.screen_changes.keyframe();
+            }
         }
         if let Some(sender) = ctx.pyrowave_sender {
             crate::stream::dvr::tap_video(ctx.s, &output);

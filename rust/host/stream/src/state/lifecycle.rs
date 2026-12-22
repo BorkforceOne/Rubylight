@@ -532,6 +532,7 @@ impl Host {
     }
 
     fn reap_expired_displays(&self) {
+        self.follow_lost_connections(Instant::now());
         // A stream that moved to another device, which runs now, gives its display up at once.
         let moved = self.moves.displays_to_release();
         {
@@ -842,6 +843,7 @@ impl Host {
             apps_path,
             aliases_path,
             aliases: Mutex::new(aliases),
+            started_config: config.clone(),
             config: RwLock::new(config),
             config_snapshot: Mutex::new(None),
             config_version: std::sync::atomic::AtomicU64::new(0),
@@ -882,6 +884,7 @@ impl Host {
             packed_modes: std::sync::atomic::AtomicU8::new(0),
             nvidia_enhancements: std::sync::atomic::AtomicU8::new(0),
             vdisplay_hardware_cursor: std::sync::atomic::AtomicBool::new(false),
+            vdisplay_second_size: std::sync::atomic::AtomicBool::new(false),
             nvidia_enhancement_errors: Mutex::new(Vec::new()),
             packed_publish: Mutex::new(()),
             packed_probe_pending: std::sync::atomic::AtomicU8::new(0),
@@ -926,6 +929,7 @@ impl Host {
             desktop_sound: Default::default(),
             retry_until: Mutex::new(None),
             app_display: Mutex::new(BTreeMap::new()),
+            lost_connections: Default::default(),
             monitor_targets: Mutex::new(HashMap::new()),
             monitor_overrides: Mutex::new(HashMap::new()),
             monitors: Mutex::new(BTreeMap::new()),
@@ -939,6 +943,7 @@ impl Host {
             client_agents: Mutex::new(BTreeMap::new()),
             last_failures: Mutex::new(BTreeMap::new()),
             probed_encoder: Mutex::new(""),
+            rehearsal_note: Default::default(),
             codec_missing: Mutex::new(Vec::new()),
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),

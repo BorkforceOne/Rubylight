@@ -11,6 +11,8 @@ pub const CONTROLLER_PERMISSION: u32 = 1 << 8;
 /// The device permission for keyboard and text input, and for its keyboard following the
 /// host's text fields (0x553B).
 pub const KEYBOARD_PERMISSION: u32 = 1 << 12;
+/// The permission for mouse input.
+pub const MOUSE_PERMISSION: u32 = 1 << 11;
 
 pub fn required_permission(input: &Input) -> u32 {
     match input {
@@ -21,7 +23,7 @@ pub fn required_permission(input: &Input) -> u32 {
         | Input::Absolute { .. }
         | Input::MouseButton { .. }
         | Input::Scroll { .. }
-        | Input::Touchpad { .. } => 1 << 11,
+        | Input::Touchpad { .. } => MOUSE_PERMISSION,
         _ => CONTROLLER_PERMISSION,
     }
 }

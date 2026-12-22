@@ -140,12 +140,18 @@ struct Child {
     interrupted: AtomicBool,
     stopped: AtomicBool,
     multi_video: AtomicBool,
+    /// The windows that are open, if not both.
+    open_windows: std::sync::Mutex<Option<Vec<u64>>>,
+    /// How often the list of windows still fails.
+    failing_lists: AtomicU64,
     pause_second_encode: Arc<std::sync::Mutex<Option<WorkerPause>>>,
     resume_on_bind: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
     only_second_window: AtomicBool,
     fail_first_window: Arc<AtomicBool>,
     refuse_second_window: AtomicBool,
     refuse_opens: AtomicU64,
+    /// How many windows were opened for streaming so far.
+    opened: AtomicU64,
     input_target: Arc<InputTargetState>,
     file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
@@ -170,6 +176,10 @@ impl Child {
                 left.checked_sub(1)
             })
             .is_ok()
+    }
+
+    fn show_only(&self, windows: &[u64]) {
+        *self.open_windows.lock().unwrap() = Some(windows.to_vec());
     }
 
     /// Someone copies `text` in the workstation.
@@ -443,16 +453,21 @@ impl worker::Services for Child {
         if !self.multi_video.load(Ordering::SeqCst) {
             return Ok(vec![]);
         }
-        Ok(vec![
-            host::supervisor::Application {
-                id: 42,
-                reopen: None,
-            },
-            host::supervisor::Application {
-                id: 44,
-                reopen: None,
-            },
-        ])
+        let fails = self
+            .failing_lists
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        if fails {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
+        let open = self.open_windows.lock().unwrap().clone();
+        Ok(open
+            .unwrap_or_else(|| vec![42, 44])
+            .into_iter()
+            .map(|id| host::supervisor::Application { id, reopen: None })
+            .collect())
     }
 
     fn emit(
@@ -529,6 +544,7 @@ impl worker::Services for Child {
         {
             return None;
         }
+        self.opened.fetch_add(1, Ordering::SeqCst);
         struct RecordingEndpoint {
             app_id: u64,
             held: HeldKeys,
@@ -1489,21 +1505,34 @@ fn scratch() -> std::fs::File {
 }
 impl Connection {
     fn other(&mut self) -> Vec<u8> {
-        let Some(Event::Other(bytes)) = self
-            .channels
-            .receive(
-                &mut self.windows,
-                None,
-                |_, _| panic!("unexpected clipboard"),
-                true,
-            )
-            .unwrap()
-        else {
-            panic!("expected a file record")
-        };
-        bytes
+        loop {
+            let Some(Event::Other(bytes)) = self
+                .channels
+                .receive(
+                    &mut self.windows,
+                    None,
+                    |_, _| panic!("unexpected clipboard"),
+                    true,
+                )
+                .unwrap()
+            else {
+                panic!("expected a file record")
+            };
+            if !bytes.starts_with(b"RWVD") {
+                return bytes;
+            }
+        }
     }
     fn transfer(&mut self, file: nightjar_core::work_files::File, policy: u64) {
+        let started = self.start_transfer(file, policy);
+        self.finish_transfer(file.direction, started);
+    }
+
+    fn start_transfer(
+        &mut self,
+        file: nightjar_core::work_files::File,
+        policy: u64,
+    ) -> nightjar_core::work_files::Transfer {
         use nightjar_core::work_files::{Direction, Pending};
         let mut handle = scratch();
         if file.direction == Direction::Upload {
@@ -1516,11 +1545,18 @@ impl Connection {
             .begin_direct_file(&mut self.windows, pending, policy)
             .unwrap();
         let reply = self.other();
-        let mut tx = self
-            .channels
+        self.channels
             .finish_direct_file(&mut self.windows, pending, &reply)
-            .unwrap();
-        match file.direction {
+            .unwrap()
+    }
+
+    fn finish_transfer(
+        &mut self,
+        direction: nightjar_core::work_files::Direction,
+        mut tx: nightjar_core::work_files::Transfer,
+    ) {
+        use nightjar_core::work_files::Direction;
+        match direction {
             Direction::Download => {
                 let data = self.other();
                 let ack = tx.download(self.windows.session(), &data).unwrap();
@@ -2111,6 +2147,14 @@ fn subscribe(
     live: &mut Connection,
     revision: u64,
 ) -> (nightjar_core::work_video::Video, Vec<SurfaceKey>) {
+    ask_for_windows(live, revision).unwrap()
+}
+
+/// Like [`subscribe`], for a request that the host may refuse.
+fn ask_for_windows(
+    live: &mut Connection,
+    revision: u64,
+) -> Result<(nightjar_core::work_video::Video, Vec<SurfaceKey>), nightjar_core::work_video::Error> {
     let (negotiation, request) =
         nightjar_core::work_video::Pending::new(&mut live.windows, live.stamp, revision)
             .unwrap()
@@ -2123,59 +2167,82 @@ fn subscribe(
             .unwrap();
     live.channels.transport().send(&request).unwrap();
     let reply = loop {
-        let record = live.channels.transport().receive().unwrap();
+        let record = live
+            .channels
+            .transport()
+            .receive()
+            .expect("the Work connection stays open");
         if record.starts_with(b"RWBN") {
             break record;
         }
     };
-    let (video, _) = negotiation
-        .accept(
-            &mut live.windows,
-            live.channels.transport().binding().unwrap(),
-            &reply,
-        )
-        .unwrap();
+    let (video, _) = negotiation.accept(
+        &mut live.windows,
+        live.channels.transport().binding().unwrap(),
+        &reply,
+    )?;
     let surfaces = &live.windows.snapshot().unwrap().surfaces;
-    (video, surfaces.iter().map(|surface| surface.key).collect())
+    Ok((video, surfaces.iter().map(|surface| surface.key).collect()))
 }
 
-/// Nightjar's side of one subscription to both synthetic windows.
-struct TwoWindows {
+/// Nightjar's side of one subscription to `N` synthetic windows.
+struct Windows<const N: usize> {
     live: Connection,
     video: nightjar_core::work_video::Video,
-    keys: [SurfaceKey; 2],
-    frames: [usize; 2],
+    keys: [SurfaceKey; N],
+    frames: [usize; N],
     ended: Vec<SurfaceKey>,
     now_us: u64,
 }
 
-impl TwoWindows {
+type TwoWindows = Windows<2>;
+
+impl<const N: usize> Windows<N> {
     async fn subscribed(work: &Work) -> Result<Self> {
         work.child.multi_video.store(true, Ordering::SeqCst);
         let ticket = work.attach(1, SessionAction::Start {});
         let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
         live.channels
             .set_capabilities(work.client.workstation_status()?.capabilities);
+        Ok(Self::shown_on(live).await)
+    }
+
+    async fn shown_on(mut live: Connection) -> Self {
         let (video, keys) = subscribe(&mut live, 2);
-        let keys = keys.try_into().expect("both windows are open");
+        let keys = keys.try_into().expect("every window is open");
         let mut windows = Self {
             live,
             video,
             keys,
-            frames: [0; 2],
+            frames: [0; N],
             ended: vec![],
             now_us: 1_000,
         };
+        windows.show_pictures().await;
+        windows
+    }
+
+    /// Ask again, as Nightjar does after the host stopped a window.
+    fn renew(&mut self, revision: u64) -> Result<(), nightjar_core::work_video::Error> {
+        let (video, keys) = ask_for_windows(&mut self.live, revision)?;
+        self.video = video;
+        self.keys = keys.try_into().expect("every window is open");
+        self.ended.clear();
+        Ok(())
+    }
+
+    /// Wait for new pictures in every window.
+    async fn show_pictures(&mut self) {
+        self.frames = [0; N];
         until(
-            "both windows show a picture",
+            "every window shows a picture",
             Duration::from_secs(10),
             || {
-                windows.event();
-                windows.frames.iter().all(|&frames| frames > 0)
+                self.event();
+                self.frames.iter().all(|&frames| frames > 0)
             },
         )
         .await;
-        Ok(windows)
     }
 
     /// Present waiting pictures and return the first other event, if any.
@@ -2258,6 +2325,155 @@ async fn nightjar_hears_that_a_window_ended_and_can_get_it_back() -> Result<()> 
     work.child.fail_first_window.store(false, Ordering::SeqCst);
     let (_, keys) = subscribe(&mut windows.live, 3);
     assert_eq!(keys.len(), 2);
+    Ok(())
+}
+
+/// Nightjar with one window, half an upload done and a shared clipboard. All of it has to
+/// outlast the window.
+struct OneWindow {
+    work: Work,
+    windows: Windows<1>,
+    upload: nightjar_core::work_files::Transfer,
+}
+
+impl OneWindow {
+    async fn new() -> Result<Self> {
+        use nightjar_core::work_files::{Direction, File};
+        let work = Work::new().await?;
+        work.child.show_only(&[42]);
+        work.child.multi_video.store(true, Ordering::SeqCst);
+        let ticket = work.attach(1, SessionAction::Start {});
+        let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+        live.channels
+            .set_capabilities(work.client.workstation_status()?.capabilities);
+        let file = File {
+            direction: Direction::Upload,
+            share: 7,
+            source: 12,
+            version: 18,
+            destination: 13,
+            size: 3,
+            sha256: abc_digest(),
+        };
+        let upload = live.start_transfer(file, 9);
+        let mut windows = Windows::shown_on(live).await;
+        windows.live.request_clipboard();
+        until("clipboard bound", Duration::from_secs(10), || {
+            matches!(
+                windows.event(),
+                Some(Event::Bound(route)) if route.service() == Service::Clipboard
+            )
+        })
+        .await;
+        Ok(Self {
+            work,
+            windows,
+            upload,
+        })
+    }
+
+    /// The only window closes or is minimized, and Nightjar hears of it.
+    async fn window_goes_away(&mut self) {
+        let child = &self.work.child;
+        child.show_only(&[]);
+        child.fail_first_window.store(true, Ordering::SeqCst);
+        let windows = &mut self.windows;
+        until("the end of the window", Duration::from_secs(5), || {
+            assert!(windows.event().is_none());
+            windows.ended == windows.keys
+        })
+        .await;
+        child.fail_first_window.store(false, Ordering::SeqCst);
+    }
+
+    /// The upload ends well and a new copy still arrives.
+    async fn everything_else_goes_on(mut self) {
+        let live = &mut self.windows.live;
+        live.finish_transfer(nightjar_core::work_files::Direction::Upload, self.upload);
+        assert!(self.work.child.uploaded.load(Ordering::SeqCst));
+        self.work.child.copy_in_work("still shared".into());
+        let mut copied = false;
+        until("the copy", Duration::from_secs(5), || {
+            let apply = |expected: Revision, item| {
+                copied = matches!(
+                    item,
+                    nightjar_core::work_clipboard::Item::Text(ref text) if text == "still shared"
+                );
+                Ok(Revision::new(expected.get() + 1).unwrap())
+            };
+            live.channels
+                .receive(&mut live.windows, Some(Revision::MIN), apply, false)
+                .expect("the Work connection stays open");
+            copied
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_goes_on_without_a_window_until_the_next_one_opens() -> Result<()> {
+    use nightjar_core::work_video::Error::Denied;
+    // The next one is another program's, or the same one that was only minimized.
+    for next in [44, 42] {
+        let mut session = OneWindow::new().await?;
+        session.window_goes_away().await;
+        let polls = &session.work.child.clipboard_polls;
+        let before = polls.load(Ordering::SeqCst);
+        assert_eq!(session.windows.renew(3).unwrap_err(), Denied);
+        assert!(
+            polls.load(Ordering::SeqCst) >= before + 5,
+            "the clipboard is looked after while the host waits for a window"
+        );
+        for revision in 4..8 {
+            assert_eq!(session.windows.renew(revision).unwrap_err(), Denied);
+        }
+        session.work.child.show_only(&[next]);
+        session.windows.renew(8).unwrap();
+        session.windows.show_pictures().await;
+        session.everything_else_goes_on().await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Result<()> {
+    let mut session = OneWindow::new().await?;
+    session.window_goes_away().await;
+    let child = session.work.child.clone();
+    let opens = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        child.show_only(&[42]);
+    });
+    session.windows.renew(3).unwrap();
+    opens.join().unwrap();
+    session.windows.show_pictures().await;
+    session.everything_else_goes_on().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_list_that_fails_leaves_the_open_windows_alone() -> Result<()> {
+    let mut session = OneWindow::new().await?;
+    let opened = &session.work.child.opened;
+    let before = opened.load(Ordering::SeqCst);
+    let failing = &session.work.child.failing_lists;
+    failing.store(1, Ordering::SeqCst);
+    session.windows.renew(3).unwrap();
+    let same = "the same window goes on";
+    assert_eq!(opened.load(Ordering::SeqCst), before, "{same}");
+    session.windows.show_pictures().await;
+
+    // For longer than the host waits: only the request is refused.
+    failing.store(u64::MAX, Ordering::SeqCst);
+    assert_eq!(
+        session.windows.renew(4).unwrap_err(),
+        nightjar_core::work_video::Error::Denied
+    );
+    failing.store(0, Ordering::SeqCst);
+    session.windows.renew(5).unwrap();
+    assert_eq!(opened.load(Ordering::SeqCst), before, "{same}");
+    session.windows.show_pictures().await;
+    session.everything_else_goes_on().await;
     Ok(())
 }
 
@@ -2476,9 +2692,12 @@ async fn keys_typed_right_before_a_window_switch_still_arrive() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
+    use host::presentation::feed::input::Event as Delivered;
     let work = Work::new().await?;
     let mut windows = TwoWindows::subscribed(&work).await?;
     let mut input = None;
+    // The host numbers its windows at random. The first key held shows whose window it is.
+    let mut apps = [None; 2];
     for switch in 0..30u16 {
         let key = windows.keys[usize::from(switch % 2)];
         if let Some(old) = input.take() {
@@ -2512,11 +2731,18 @@ async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
             .dispatch(&mut live.windows, input.as_ref().unwrap(), press)
             .unwrap();
         if switch % 3 != 0 {
+            let mut app = 0;
             until("the key is held", Duration::from_secs(5), || {
                 windows.event();
-                *held.lock().unwrap() == [(key.window.raw(), code)]
+                match held.lock().unwrap()[..] {
+                    [(holder, pressed)] if pressed == code => app = holder,
+                    _ => return false,
+                }
+                true
             })
             .await;
+            let known = *apps[usize::from(switch % 2)].get_or_insert(app);
+            assert_eq!(known, app, "switch {switch} typed into the other window");
         }
     }
     windows
@@ -2527,9 +2753,18 @@ async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
     until("the last key is let go", Duration::from_secs(5), || {
         windows.event();
         work.child.held_keys.lock().unwrap().is_empty()
-            && work.child.delivered_input.lock().unwrap().len() == 30
+            && work
+                .child
+                .delivered_input
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, Delivered::Key { down: true, .. }))
+                .count()
+                == 30
     })
     .await;
+    assert!(apps[0].is_some() && apps[1].is_some() && apps[0] != apps[1]);
     Ok(())
 }
 
