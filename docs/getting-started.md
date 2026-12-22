@@ -101,7 +101,7 @@ Leave **Settings → Picture → Capture → Capture method** on **Automatic**. 
 4. Set the client to **1920×1080 at 60 FPS** with HDR off. Use H.264, or HEVC if the device decodes it in hardware.
 5. Launch **Desktop** on the device. Check that windows move smoothly, sound plays and input reaches the PC.
 
-![The Devices page: what a new device may do (Play games, Watch only or Everything) above the list of paired devices, each with its access level.](media/showcase/console-devices.webp)
+![Pairing on the Devices page, with a field for the PIN of a waiting TV and a sample QR code for Nightjar.](media/showcase/console-devices.webp)
 
 **Home** in the console now shows the device, the stream's format and its health. Select **Stream details** for graphs and timing. Try a higher resolution or frame rate, then enable HDR if the client and streamed display support it. With Nightjar, try [Frame Warp](frame-warp.md) to see camera turns on the device's next screen refresh.
 

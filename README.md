@@ -23,7 +23,7 @@
   <a href="rust/RELEASE_NOTES.md">Release notes</a>
 </p>
 <p align="center">
-  <a href="https://ramazankara.github.io/Rubylight/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight 8.0 Live Command Stage streaming Redline at 120 fps with Privacy Curtain, an active Workstation session, and AI Agent Active controls alongside Nightjar on Android."></a><br>
+  <a href="https://ramazankara.github.io/Rubylight/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight’s Home while Redline streams to a phone at 120 fps, next to the same game’s page in Nightjar on a phone."></a><br>
   <sub><b>DEMO</b> · Rubylight 8.0 Console and Nightjar for Android · Sample library and simulated readings</sub>
 </p>
 
@@ -43,7 +43,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-workstations-dark.webp">
-    <img src="docs/media/readme/console-workstations-light.webp" width="920" alt="Workstations shows guided setup and provisioning (port 55421, approved apps and shared folders), 4 passed PC checks, and per-device Work access.">
+    <img src="docs/media/readme/console-workstations-light.webp" width="920" alt="The Workstations page, with a PC that is ready, 4 passed checks and the Work access of three devices.">
   </picture>
 </p>
 
@@ -54,11 +54,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-access-dark.webp">
-    <img src="docs/media/readme/console-access-light.webp" width="49%" alt="Edit access for a laptop, with separate switches for viewing, control, internet access, clipboard, files, audio, and shell access.">
+    <img src="docs/media/readme/console-access-light.webp" width="49%" alt="The Work access of a laptop, with switches for viewing, control, internet access and approval at the PC.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-active-dark.webp">
-    <img src="docs/media/readme/console-active-light.webp" width="49%" alt="Active Work session with a laptop in control, a tablet viewing Editor, live telemetry, and Emergency disconnect.">
+    <img src="docs/media/readme/console-active-light.webp" width="49%" alt="A running Work session with a laptop in control, a tablet watching, live measurements and the Emergency disconnect button.">
   </picture>
 </p>
 
@@ -76,7 +76,7 @@ The ordinary **Desktop** entry shares your current Windows session. Native Work 
   <a href="docs/media/readme/mcp-workstation-demo.mp4"><picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-mcp-active-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-mcp-active-dark.webp">
-    <img src="docs/media/readme/mcp-workstation-demo.webp" width="920" alt="Demo of the Rubylight 8.0 Console MCP lifecycle: live Bridge setup card with Ctrl+Alt+Esc registered, incoming AI Agent Requesting Approval, human clicking Approve, expanding the 5-row redacted audit feed, and clicking Take over to engage the amber emergency stop.">
+    <img src="docs/media/readme/mcp-workstation-demo.webp" width="920" alt="A short film in which an AI assistant asks to use the PC, someone approves it, its actions are listed, and Take over stops it.">
   </picture></a><br>
   <sub><b>DEMO</b> · <a href="docs/media/readme/mcp-workstation-demo.mp4">Watch the Host Console MCP approval &amp; takeover demo (MP4)</a> · Sample Workstation session</sub>
 </p>
@@ -84,11 +84,11 @@ The ordinary **Desktop** entry shares your current Windows session. Native Work 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-mcp-settings-dark.webp">
-    <img src="docs/media/readme/console-mcp-settings-light.webp" width="49%" alt="Rubylight Console MCP computer use settings with live Connect an MCP client setup card, Bridge ready pill, 1-click JSON config, rubylight-mcp --doctor command, and Ctrl+Alt+Esc Registered status.">
+    <img src="docs/media/readme/console-mcp-settings-light.webp" width="49%" alt="The MCP computer use settings, with the configuration to copy, the check command and the registered takeover hotkey.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-mcp-active-dark.webp">
-    <img src="docs/media/readme/console-mcp-active-light.webp" width="49%" alt="Rubylight Console Workstations active session panel showing AI Agent Active, Ctrl+Alt+Esc takeover hint, Pause agent, Take over, and the expanded 5-row redacted action feed.">
+    <img src="docs/media/readme/console-mcp-active-light.webp" width="49%" alt="A Work session with an AI agent active, its last five actions, and the Pause agent and Take over buttons.">
   </picture>
 </p>
 <p align="center">
@@ -153,19 +153,19 @@ The **Rubylight 8.0 Studio Console** keeps **Home**, **Games**, **Workstations**
   <a href="docs/media/readme/console-tour.mp4"><picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-stream-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-stream-dark.webp">
-    <img src="docs/media/readme/console-tour.webp" width="920" alt="Tour of Rubylight 8.0 Console: Live Command Stage with Privacy Curtain and Stream Details sparklines, Ashen Crown per-game overrides, everyday settings with interactive monitor layout preview, QR device pairing, Display Topology Visualizer, and DVR Clips.">
+    <img src="docs/media/readme/console-tour.webp" width="920" alt="A short film through the console, from the live stream and its details to one game’s settings, the main settings, pairing, the displays and saved clips.">
   </picture></a><br>
   <sub><b>DEMO</b> · <a href="docs/media/readme/console-tour.mp4">Watch the full 8.0 Console tour (MP4)</a> · Sample library and simulated readings</sub>
 </p>
 
 ### Live Telemetry Sparklines &amp; Physical Privacy Curtain
 
-When a stream is live, **Home** becomes your real-time telemetry stage. Blank or poster-cover your physical monitors with one click using **Privacy curtain** (`Off · Blank · Poster · Dismiss`), and expand **Stream details** to inspect live **Network RTT**, **Bitrate**, **Host frame time** sparklines, and the exact **Present to sent** pipeline breakdown. Android’s **Keep Wi-Fi awake** option coordinates bidirectionally with the host’s Stream Doctor to cut wireless power-save jitter. If anything ever hiccups, click **Copy diagnostics** on the spot.
+When a stream is live, **Home** becomes your real-time telemetry stage. Blank or poster-cover your physical monitors with one click using **Privacy curtain** (`Off · Blank · Poster · Dismiss`), and expand **Stream details** to inspect live charts of the network round trip, bitrate and host processing, and the exact **Present to sent** pipeline breakdown. Android’s **Keep Wi-Fi awake** option coordinates bidirectionally with the host’s Stream Doctor to cut wireless power-save jitter. If anything ever hiccups, click **Copy diagnostics** on the spot.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-details-dark.webp">
-    <img src="docs/media/readme/console-details-light.webp" width="920" alt="Live Command Stage with Privacy Curtain toggle and expanded Stream details showing 2560x1440 120 fps HDR AV1 AMD AMF Direct driver push pills, Network RTT, Bitrate, and Host Frame Time sparklines, and the Pipeline timeline.">
+    <img src="docs/media/readme/console-details-light.webp" width="920" alt="Redline streaming to a phone, with charts of the network round trip, bitrate and host processing and a bar that shows where the time goes on the PC.">
   </picture>
 </p>
 <p align="center">
@@ -193,11 +193,11 @@ Create virtual displays automatically matched to every phone, handheld, laptop, 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-displays-dark.webp">
-    <img src="docs/media/readme/console-displays-light.webp" width="49%" alt="Interactive Display Topology Visualizer showing Desk monitor 2560x1440 165 Hz HDR, portrait Side monitor, and Rubylight virtual display 2560x1600 120 Hz HDR with Matches current saved layout status.">
+    <img src="docs/media/readme/console-displays-light.webp" width="49%" alt="Two monitors and a virtual display drawn to scale where Windows puts them, with the saved layout below.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-settings-dark.webp">
-    <img src="docs/media/readme/console-settings-light.webp" width="49%" alt="Blanket host defaults showing Stream preset, Automatic per-device virtual display, and the interactive monitor layout visualizer with PC on, Cursor isolated, and Stream primary controls.">
+    <img src="docs/media/readme/console-settings-light.webp" width="49%" alt="The Essentials in Settings, with the stream preset, the virtual display, the monitors while streaming, sound and pairing.">
   </picture>
 </p>
 
@@ -210,11 +210,11 @@ Import your library automatically from **Steam** (with optional stream-scoped Bi
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-games-dark.webp">
-    <img src="docs/media/readme/console-games-light.webp" width="49%" alt="Cover-lit Games library listing 14 titles across launchers and marking Ashen Crown with 2 custom overrides.">
+    <img src="docs/media/readme/console-games-light.webp" width="49%" alt="The Games page, a wall of covers with the launcher under each game and two custom settings on Ashen Crown.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-game-dark.webp">
-    <img src="docs/media/readme/console-game-light.webp" width="49%" alt="Cover-lit Per-Game Override Studio for Ashen Crown showing inherited defaults and custom maximum bitrate with Reset to inherited.">
+    <img src="docs/media/readme/console-game-light.webp" width="49%" alt="Ashen Crown’s page, with its cover and a maximum bitrate of its own that Reset to inherited removes.">
   </picture>
 </p>
 
@@ -229,8 +229,8 @@ Import your library automatically from **Steam** (with optional stream-scoped Bi
 No app required on a borrowed laptop, TV browser, or friend’s computer. Pair any WebRTC browser with **`/play`** for full-screen H.264, HEVC, or AV1 streaming with an opaque **Play Dock** (live codec, resolution, and frame-rate switching, 1-click **Recommended** quality reset, stream volume, and **Copy diagnostics**). Or send a time-limited **`/guest`** link so a friend can watch or jump in with controller, keyboard, and mouse — complete with a live FPS / Mbps / RTT stats capsule.
 
 <p align="center">
-  <img src="docs/media/readme/browser-play.webp" width="49%" alt="Browser /play Play Dock over Redline showing AV1, HEVC, H.264 switcher, 720p to 4K resolutions, 60 and 120 fps toggles, Recommended reset, volume slider, and Copy diagnostics.">
-  <img src="docs/media/readme/browser-guest.webp" width="49%" alt="Browser /guest live stream showing Sam joined with Controller, keyboard and mouse permission, AV1 1080p60 floating toolbar, and live FPS, Mbps, and RTT stats capsule.">
+  <img src="docs/media/readme/browser-play.webp" width="49%" alt="The stream menu in the browser player over Redline, with sound, resolution, frame rate and codec.">
+  <img src="docs/media/readme/browser-guest.webp" width="49%" alt="A guest named Sam playing Redline in a browser, with the controls and the stream’s figures at the top.">
 </p>
 <p align="center">
   <sub><b>DEMO</b> · Built-in WebRTC <code>/play</code> Play Dock (left) and time-limited <code>/guest</code> invite stream (right)</sub>
@@ -248,7 +248,7 @@ No app required on a borrowed laptop, TV browser, or friend’s computer. Pair a
   <img src="docs/media/readme/couch-menu.webp" width="49%" alt="Rubylight 8.0 Host-Drawn Couch Menu over Redline showing GPU temperature, power, 2560x1440 120 Hz telemetry, Radeon settings, Stream preset, Night mode, Headphone surround toggle, and gamepad keycap hints.">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-clips-dark.webp">
-    <img src="docs/media/readme/console-clips-light.webp" width="49%" alt="Clips page showing armed 120-second Instant Replay buffer, Save clip, Start recording, and saved AV1 and HEVC HDR MP4 clips.">
+    <img src="docs/media/readme/console-clips-light.webp" width="49%" alt="The Clips page, with a replay buffer of 120 seconds ready to save and five saved clips.">
   </picture>
 </p>
 <p align="center">
@@ -261,11 +261,11 @@ No app required on a borrowed laptop, TV browser, or friend’s computer. Pair a
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-coop-dark.webp">
-    <img src="docs/media/readme/console-coop-light.webp" width="49%" alt="Live 4-player Co-op card on Turbo Critters with Living room TV, Steam Deck, and Laptop playing and 1 free slot.">
+    <img src="docs/media/readme/console-coop-light.webp" width="49%" alt="A co-op game with three devices playing, one free slot and a button that lets a tablet join.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-sessions-dark.webp">
-    <img src="docs/media/readme/console-sessions-light.webp" width="49%" alt="Sessions history showing 4K120 HDR AV1, 1440p120 PyroWave, and handheld HEVC sessions with frame rate, bitrate, and packet loss.">
+    <img src="docs/media/readme/console-sessions-light.webp" width="49%" alt="The Sessions page, a list of past streams with their length, picture, frame rate, bitrate and how they ended.">
   </picture>
 </p>
 
@@ -309,11 +309,11 @@ Keep your existing Moonlight client. Rubylight speaks the standard Moonlight pro
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-devices-dark.webp">
-    <img src="docs/media/readme/console-devices-light.webp" width="49%" alt="Devices with a demonstration QR pattern, guided 3-step pairing progress bar, and PIN request for a phone.">
+    <img src="docs/media/readme/console-devices-light.webp" width="49%" alt="The Devices page while a TV pairs, with a field for its PIN and a sample QR code for Nightjar.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-home-dark.webp">
-    <img src="docs/media/readme/console-home-light.webp" width="49%" alt="Home reporting Ready to play, Workstations ready with Open Work button, and the cover-lit Games shelf.">
+    <img src="docs/media/readme/console-home-light.webp" width="49%" alt="Home when nothing streams, with Ready to play, the last game’s cover and a shelf of games.">
   </picture>
 </p>
 
