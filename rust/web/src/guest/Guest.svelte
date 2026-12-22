@@ -18,6 +18,7 @@
   import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
+  import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
 
   type Phase = 'name' | 'joining' | 'waiting' | 'streaming' | 'ended';
 
@@ -72,6 +73,8 @@
   let canPointerLock = $state(false);
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
+  let canTouch = $state(false);
+  let trackpad = $state(savedTrackpad());
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
   const videoRect = new CachedRect();
   const surfaceRect = new CachedRect();
@@ -83,6 +86,7 @@
     getStream: () => stream,
     getVideoRect: () => videoRect,
     getTargetSize: () => joined,
+    getTrackpad: () => trackpad,
     getPointerLockPref: () => pointerLockPref,
     setPointerLockPref: (v) => (pointerLockPref = v),
     getPointerLocked: () => pointerLocked,
@@ -333,6 +337,12 @@
     surface?.focus();
   }
 
+  function toggleTrackpad() {
+    trackpad = !trackpad;
+    saveTrackpad(trackpad);
+    surface?.focus();
+  }
+
   function write() {
     exitPointerLock();
     writing = true;
@@ -531,6 +541,7 @@
     const xbox = navigator as Navigator & { gamepadInputEmulation?: string };
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+    canTouch = navigator.maxTouchPoints > 0;
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
   });
@@ -685,6 +696,7 @@
               {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
             </Button>
           {/if}
+          {#if typing && canTouch}<Button icon="trackpad" pressed={trackpad} onclick={toggleTrackpad}>Trackpad</Button>{/if}
           {#if typing}<Button icon="keyboard" onclick={write}>Type text</Button>{/if}
           {#if typeof player?.requestFullscreen === 'function'}
             <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>

@@ -46,6 +46,7 @@
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
+  import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
   import { RefusedError, SignallingError } from '../lib/webrtc/signalling';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
@@ -97,6 +98,7 @@
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
   let pointerLockNotice = $state('');
+  let trackpad = $state(savedTrackpad());
   let statsOn = $state(savedStats());
   let stats = $state.raw<StreamStats | null>(null);
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
@@ -137,6 +139,7 @@
     getStream: () => stream,
     getVideoRect: () => videoRect,
     getTargetSize: () => choice,
+    getTrackpad: () => trackpad,
     getPointerLockPref: () => pointerLockPref,
     setPointerLockPref: (v) => (pointerLockPref = v),
     getPointerLocked: () => pointerLocked,
@@ -591,6 +594,11 @@
     pointerLockPref = !pointerLockPref;
     pointerLockNotice = '';
     if (!pointerLockPref) exitPointerLock();
+  }
+
+  function toggleTrackpad() {
+    trackpad = !trackpad;
+    saveTrackpad(trackpad);
   }
 
   function syncAudio() {
@@ -1178,6 +1186,7 @@
         {canFullscreen}
         pointerLock={pointerLockPref}
         {canPointerLock}
+        {trackpad}
         {source}
         onresume={closeMenu}
         oncodec={switchCodec}
@@ -1189,6 +1198,7 @@
         onvolume={setVolume}
         onfullscreen={toggleFullscreen}
         onpointerlock={togglePointerLock}
+        ontrackpad={toggleTrackpad}
         onmute={toggleMute}
         onstats={toggleStats}
         ontype={phase === 'stream' ? () => (typing = true) : undefined}

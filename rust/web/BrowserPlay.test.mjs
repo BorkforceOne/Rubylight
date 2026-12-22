@@ -17,6 +17,7 @@ const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
 const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts');
 const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
 const typed = await server.ssrLoadModule('/src/lib/webrtc/type-text.ts');
+const touchpad = await server.ssrLoadModule('/src/lib/webrtc/trackpad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
@@ -682,4 +683,104 @@ test('the player’s bitrate is what the host is asked for, and automatic follow
   const body = render(Dock, { props: { ...dock, bitrates: shown, bitrate: 30000, onbitrate() {} } }).body;
   assert.match(body, /aria-label="Bitrate"/);
   assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30 Mbps</);
+});
+
+test('a finger on the trackpad moves, clicks, right-clicks, scrolls and drags', () => {
+  const did = [];
+  const pad = new touchpad.Trackpad({
+    move: (dx, dy) => did.push(['move', dx, dy]),
+    scroll: (dx, dy) => did.push(['scroll', dx, dy]),
+    button: (button, down) => did.push([down ? 'down' : 'up', button]),
+  });
+  const done = () => did.splice(0);
+
+  pad.down(1, 100, 100, 0);
+  pad.move(1, 100.4, 100, 100);
+  assert.deepEqual(done(), [], 'less than a pixel is kept');
+  pad.move(1, 101.2, 98, 200);
+  assert.deepEqual(done(), [['move', 1, -2]]);
+  pad.up(1, 1000);
+  assert.deepEqual(done(), [], 'a slow touch is no tap');
+
+  pad.down(2, 100, 100, 2000);
+  pad.up(2, 2100);
+  assert.deepEqual(done(), [['down', 0], ['up', 0]]);
+  // Down again at once: a drag, which a second finger neither ends nor turns into scrolling.
+  pad.down(3, 110, 100, 2300);
+  pad.move(3, 140, 100, 2310);
+  pad.down(4, 300, 300, 2320);
+  pad.move(4, 300, 360, 2330);
+  pad.up(4, 2340);
+  assert.deepEqual(done(), [['down', 0], ['move', 72, 0]]);
+  pad.up(3, 2400);
+  assert.deepEqual(done(), [['up', 0]]);
+
+  pad.down(5, 100, 100, 5000, true);
+  pad.down(6, 200, 100, 5010);
+  pad.up(5, 5100);
+  pad.move(6, 205, 100, 5110);
+  pad.up(6, 5120);
+  assert.deepEqual(done(), [['down', 2], ['up', 2]], 'two fingers right-click, and the last one lifted moves nothing');
+
+  pad.down(7, 100, 100, 6000);
+  pad.down(8, 200, 100, 6000);
+  pad.move(7, 100, 130, 6020);
+  pad.move(8, 200, 130, 6020);
+  pad.up(7, 6100);
+  pad.up(8, 6100);
+  assert.deepEqual(done(), [['scroll', -0, -120], ['scroll', -0, -120]], 'the page follows the fingers, and no click comes after');
+
+  // The browser takes the finger away in a drag: the button goes up, and nothing is clicked.
+  pad.down(9, 0, 0, 7000);
+  pad.up(9, 7010);
+  pad.down(9, 0, 0, 7100);
+  pad.cancel();
+  pad.up(9, 7110);
+  assert.deepEqual(done(), [['down', 0], ['up', 0], ['down', 0], ['up', 0]]);
+  // A finger lifted unseen does not make the next one the second.
+  pad.down(10, 0, 0, 8000, true);
+  pad.down(11, 0, 0, 9000, true);
+  pad.up(11, 9010);
+  assert.deepEqual(done(), [['down', 0], ['up', 0]]);
+});
+
+test('fingers are a trackpad only where the player turned it on, and never the mouse’s place', (t) => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const surface = { focus() {}, setPointerCapture() {} };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
+  t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
+  const sent = [];
+  let on = true;
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    getTargetSize: () => null,
+    getTrackpad: () => on,
+    getPointerLocked: () => false,
+    getPointerLockPref: () => false,
+    getStream: () => ({ send: (message) => message && sent.push(message), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  const at = (type, clientX, timeStamp, pointerType = 'touch') =>
+    controls.pointer({ type, pointerType, pointerId: 1, isPrimary: true, clientX, clientY: 0, buttons: type === 'pointerup' ? 0 : 1, timeStamp, preventDefault() {} });
+  at('pointerdown', 100, 0);
+  at('pointerup', 100, 50);
+  at('pointerdown', 100, 100);
+  at('pointermove', 110, 200);
+  controls.pressed(0);
+  assert.deepEqual(sent.splice(0).map(({ type, dx, down }) => [type, dx ?? down]), [
+    ['mouse-button', true], ['mouse-button', false], ['mouse-button', true], ['mouse-move', 10], ['mouse-button', false],
+  ]);
+  // A pen keeps its place, and so does a finger once it is off again.
+  at('pointerdown', 500, 1000, 'pen');
+  at('pointerup', 500, 1050, 'pen');
+  on = false;
+  at('pointerdown', 500, 2000);
+  assert.deepEqual(sent.map((message) => message.type), ['mouse-position', 'mouse-button', 'mouse-position', 'mouse-button', 'mouse-position', 'mouse-button']);
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, ontrackpad() {} };
+  assert.match(render(Dock, { props: { ...dock, source: 'touch' } }).body, />Trackpad</);
+  assert.doesNotMatch(render(Dock, { props: { ...dock, source: 'mouse' } }).body, />Trackpad</);
 });

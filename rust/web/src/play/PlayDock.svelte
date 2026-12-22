@@ -33,6 +33,7 @@
     canFullscreen,
     pointerLock = false,
     canPointerLock = false,
+    trackpad = false,
     source,
     box = $bindable(),
     onresume,
@@ -45,6 +46,7 @@
     onvolume,
     onfullscreen,
     onpointerlock,
+    ontrackpad,
     onmute,
     onstats,
     ontype,
@@ -87,6 +89,8 @@
     pointerLock?: boolean;
     /** False where the browser has no Pointer Lock API. */
     canPointerLock?: boolean;
+    /** Whether a finger on the picture works as on a touchpad. */
+    trackpad?: boolean;
     /** The input in the player's hands, for the hints under the controls. */
     source: InputSource;
     /** The dock's element, for the page's focus moves. */
@@ -101,6 +105,7 @@
     onvolume?: (value: number) => void;
     onfullscreen: () => void;
     onpointerlock?: () => void;
+    ontrackpad?: () => void;
     onmute: () => void;
     onstats: () => void;
     /** Opens the field for text; none where the page cannot send any. */
@@ -216,6 +221,7 @@
     <div class="controls">
       {#if canFullscreen}{@render toggle('fullscreen', 'Full screen', fullscreen, onfullscreen)}{/if}
       {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}
+      {#if source === 'touch' && ontrackpad}{@render toggle('trackpad', 'Trackpad', trackpad, ontrackpad)}{/if}
       {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
       {@render toggle('stats', 'Stats', stats, onstats)}
       {#if ontype}
