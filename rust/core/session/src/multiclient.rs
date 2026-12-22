@@ -111,8 +111,8 @@ pub struct Guest {
     pub since: u64,
     /// Unix seconds its time ends; none lasts until the game ends.
     pub expires: Option<u64>,
-    /// The launch id of its stream while it streams.
-    pub launch: Option<String>,
+    /// The launch ids of its streams while it streams: one for each screen of the device.
+    pub launches: Vec<String>,
 }
 
 impl Guest {
@@ -310,7 +310,7 @@ impl Guests {
             let ended = self
                 .guests
                 .drain(..)
-                .filter_map(|g| g.launch)
+                .flat_map(|g| g.launches)
                 .chain(self.expired_launches.drain(..))
                 .collect();
             self.requests.clear();
@@ -329,9 +329,7 @@ impl Guests {
                 let mut kept = Vec::with_capacity(self.guests.len());
                 for guest in self.guests.drain(..) {
                     if guest.device == owner {
-                        if let Some(launch) = guest.launch {
-                            ended.push(launch);
-                        }
+                        ended.extend(guest.launches);
                     } else {
                         kept.push(guest);
                     }
@@ -425,9 +423,7 @@ impl Guests {
         let mut kept = Vec::with_capacity(self.guests.len() + 1);
         for existing in self.guests.drain(..) {
             if existing.device == device {
-                if let Some(launch) = existing.launch {
-                    self.expired_launches.push(launch);
-                }
+                self.expired_launches.extend(existing.launches);
             } else {
                 kept.push(existing);
             }
@@ -439,7 +435,7 @@ impl Guests {
             permission,
             since: now,
             expires,
-            launch: None,
+            launches: Vec::new(),
         });
         self.guests = kept;
         self.changed();
@@ -574,7 +570,7 @@ impl Guests {
         true
     }
 
-    /// Guest `id`'s stream started as launch `launch`.
+    /// A stream of guest `id` started as launch `launch`, beside the one on its other screen.
     pub fn joined(&mut self, id: u32, launch: &str) -> bool {
         if self.game.is_none() {
             return false;
@@ -582,7 +578,9 @@ impl Guests {
         let Some(guest) = self.guests.iter_mut().find(|g| g.id == id) else {
             return false;
         };
-        guest.launch = Some(launch.to_owned());
+        if !guest.launches.iter().any(|l| l == launch) {
+            guest.launches.push(launch.to_owned());
+        }
         self.changed();
         true
     }
@@ -591,10 +589,9 @@ impl Guests {
     pub fn left(&mut self, launch: &str) {
         let mut changed = false;
         for guest in &mut self.guests {
-            if guest.launch.as_deref() == Some(launch) {
-                guest.launch = None;
-                changed = true;
-            }
+            let before = guest.launches.len();
+            guest.launches.retain(|l| l != launch);
+            changed |= guest.launches.len() != before;
         }
         if changed {
             self.changed();
@@ -628,9 +625,9 @@ impl Guests {
         Some(request.id)
     }
 
-    /// Ends guest `id`'s stream and its place: a new join from that device goes through the
-    /// join policy again. Returns the launch to stop, or [`NoSuchGuest`].
-    pub fn kick(&mut self, id: u32) -> Result<Option<String>, NoSuchGuest> {
+    /// Ends guest `id`'s streams and its place: a new join from that device goes through the
+    /// join policy again. Returns the launches to stop, or [`NoSuchGuest`].
+    pub fn kick(&mut self, id: u32) -> Result<Vec<String>, NoSuchGuest> {
         let index = self
             .guests
             .iter()
@@ -638,17 +635,17 @@ impl Guests {
             .ok_or(NoSuchGuest)?;
         let guest = self.guests.remove(index);
         self.changed();
-        Ok(guest.launch)
+        Ok(guest.launches)
     }
 
-    /// Ends guest `id`'s stream and place, and refuses that device for the rest of this game. A
+    /// Ends guest `id`'s streams and place, and refuses that device for the rest of this game. A
     /// waiting request by that id is turned down, and its device refused the same way.
-    pub fn revoke(&mut self, id: u32) -> Result<Option<String>, NoSuchGuest> {
+    pub fn revoke(&mut self, id: u32) -> Result<Vec<String>, NoSuchGuest> {
         if let Some(index) = self.guests.iter().position(|g| g.id == id) {
             let guest = self.guests.remove(index);
             self.revoked.push(guest.device);
             self.changed();
-            return Ok(guest.launch);
+            return Ok(guest.launches);
         }
         if let Some(request) = self
             .requests
@@ -660,7 +657,7 @@ impl Guests {
             request.answered = Some(Instant::now());
             self.revoked.push(device);
             self.changed();
-            return Ok(None);
+            return Ok(Vec::new());
         }
         Err(NoSuchGuest)
     }
@@ -671,8 +668,8 @@ impl Guests {
     }
 
     /// Removes any guest places and denies any waiting join requests for `device` (when the
-    /// device is unpaired or disabled). Returns `(guest_id, launch)` pairs for removed guests.
-    pub fn remove_device(&mut self, device: &str) -> Vec<(u32, Option<String>)> {
+    /// device is unpaired or disabled). Returns `(guest_id, launches)` pairs for removed guests.
+    pub fn remove_device(&mut self, device: &str) -> Vec<(u32, Vec<String>)> {
         let mut changed = false;
         let now = Instant::now();
         for req in &mut self.requests {
@@ -686,7 +683,7 @@ impl Guests {
         let mut kept = Vec::with_capacity(self.guests.len());
         for guest in self.guests.drain(..) {
             if guest.device == device {
-                removed.push((guest.id, guest.launch));
+                removed.push((guest.id, guest.launches));
                 changed = true;
             } else {
                 kept.push(guest);
@@ -700,7 +697,7 @@ impl Guests {
     }
 
     /// Removes all guest places and denies all waiting join requests (on unpair-all).
-    pub fn remove_all(&mut self) -> Vec<(u32, Option<String>)> {
+    pub fn remove_all(&mut self) -> Vec<(u32, Vec<String>)> {
         let mut changed = false;
         let now = Instant::now();
         for req in &mut self.requests {
@@ -713,7 +710,7 @@ impl Guests {
         let removed: Vec<_> = self
             .guests
             .drain(..)
-            .map(|guest| (guest.id, guest.launch))
+            .map(|guest| (guest.id, guest.launches))
             .collect();
         if !removed.is_empty() {
             changed = true;
@@ -743,7 +740,7 @@ impl Guests {
         self.guests = live;
         if !expired.is_empty() {
             self.expired_launches
-                .extend(expired.into_iter().filter_map(|g| g.launch));
+                .extend(expired.into_iter().flat_map(|g| g.launches));
             self.changed();
         }
     }
@@ -758,7 +755,7 @@ impl Guests {
     /// Whether any guest streams now: input from streams is checked against guest permissions and
     /// the keyboard and mouse holder only then.
     pub fn streaming(&self) -> bool {
-        self.guests.iter().any(|g| g.launch.is_some())
+        self.guests.iter().any(|g| !g.launches.is_empty())
     }
 }
 

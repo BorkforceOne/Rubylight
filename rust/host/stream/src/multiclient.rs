@@ -126,9 +126,9 @@ pub struct DeviceGuests {
     local: Mutex<Option<butterpollo_win_io::local_input::Watch>>,
     /// Whether the watcher failed to start, so the log says it once.
     local_failed: AtomicBool,
-    /// Each guest's controllers in the pool (`controller_sessions::key` of its launch), to
-    /// unplug when it may no longer play.
-    pads: Mutex<std::collections::BTreeMap<u32, String>>,
+    /// Each guest's controllers in the pool (`controller_sessions::key` of its launches, one for
+    /// each screen), to unplug when it may no longer play.
+    pads: Mutex<BTreeMap<u32, BTreeSet<String>>>,
     /// Latest waiter ticket per pending join request id so retried HTTP requests supersede
     /// abandoned blocking threads instead of racing on `Guests::outcome`.
     waiters: Mutex<std::collections::HashMap<u32, u64>>,
@@ -275,44 +275,43 @@ pub(crate) fn sweep(h: &Shared) {
         let gone: Vec<(u32, String)> = state
             .guests()
             .iter()
-            .filter_map(|g| Some((g.id, g.launch.clone()?)))
+            .flat_map(|g| g.launches.iter().map(|launch| (g.id, launch.clone())))
             .filter(|(_, launch)| !live.contains(launch))
             .collect();
         for (_, launch) in &gone {
             state.left(launch);
             tracing::info!(launch = %launch, "a guest's stream ended");
         }
-        // A view-only guest's controllers, or those of a guest that is gone (kicked, revoked,
-        // its time or game over), are evicted with its stream. A guest promoted to game owner
-        // via Continue Here keeps its controller key untouched so the new owner's pads are never
-        // unplugged. A guest that may play and lost its connection keeps its place, its pads
-        // parked like any device's.
+        // A view-only guest's controllers once no screen of it streams, or those of a guest that
+        // is gone (kicked, revoked, its time or game over), are evicted with its stream. A guest
+        // promoted to game owner via Continue Here keeps its controller keys untouched so the new
+        // owner's pads are never unplugged. A guest that may play and lost its connection keeps
+        // its place, its pads parked like any device's.
         // Collect pad keys under lock and evict outside `guests.state` (blocking up to 2 s).
-        let owner_pad_prefix = game
+        let pad_owner = game
             .as_ref()
-            .filter(|(_, owner)| !owner.is_empty())
-            .map(|(_, owner)| format!("{owner}:"));
+            .map(|(_, owner)| owner.as_str())
+            .filter(|owner| !owner.is_empty());
         let unplug_pads: Vec<(u32, String)> = {
             let mut pads = locked(&guests.pads);
             let unplug: Vec<u32> = gone
                 .iter()
                 .map(|(id, _)| *id)
                 .chain(pads.keys().copied().filter(|id| state.get(*id).is_none()))
-                .filter(|id| !state.get(*id).is_some_and(|g| g.permission.gamepads()))
+                .filter(|id| {
+                    state
+                        .get(*id)
+                        .is_none_or(|g| g.launches.is_empty() && !g.permission.gamepads())
+                })
                 .collect();
             unplug
                 .into_iter()
-                .filter_map(|id| {
-                    let key = pads.remove(&id)?;
-                    // A guest promoted to the running game's owner keeps its controller session.
-                    if owner_pad_prefix
-                        .as_deref()
-                        .is_some_and(|prefix| key.starts_with(prefix))
-                    {
-                        return None;
-                    }
-                    Some((id, key))
+                .flat_map(|id| {
+                    let keys = pads.remove(&id).unwrap_or_default();
+                    keys.into_iter().map(move |key| (id, key))
                 })
+                // A guest promoted to the running game's owner keeps its controller session.
+                .filter(|(_, key)| !pad_owner.is_some_and(|owner| pads_of(key, owner)))
                 .collect()
         };
         let streaming = state.streaming();
@@ -322,13 +321,13 @@ pub(crate) fn sweep(h: &Shared) {
         let live_guests: BTreeSet<u32> = state
             .guests()
             .iter()
-            .filter(|g| g.launch.is_some())
+            .filter(|g| !g.launches.is_empty())
             .map(|g| g.id)
             .collect();
         let keyboard_mouse: BTreeSet<u32> = state
             .guests()
             .iter()
-            .filter(|g| g.launch.is_some() && g.permission.keyboard_mouse())
+            .filter(|g| !g.launches.is_empty() && g.permission.keyboard_mouse())
             .map(|g| g.id)
             .collect();
         (
@@ -370,6 +369,12 @@ pub(crate) fn sweep(h: &Shared) {
         );
     }
     crate::stream::party_audio::sync_slots_with_live(h, &live_streams);
+}
+
+/// Whether the pool's controllers under `key` are `device`'s, on either of its screens.
+fn pads_of(key: &str, device: &str) -> bool {
+    key.rsplit_once(':')
+        .is_some_and(|(client, _)| device_uuid(client) == device)
 }
 
 /// Watches the PC's own keyboard and mouse while a guest may hold them, and only then.
@@ -419,12 +424,17 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
 /// Keeps why `device`'s guest place ended for its `/serverinfo`. A guest whose connection was lost
 /// has no stream that could say it, and its Nightjar asks before it reconnects by itself. A stream
 /// the device runs as no guest, such as Remote Input, goes on: the reason would not be its own.
+/// One that is ending, or a launch its client never took, is no such stream.
 fn keep_reason(h: &Host, device: &str, ended: Ended) {
     let others =
         |launch: &Launch| launch.guest().is_none() && device_uuid(&launch.client.uuid) == device;
     let runs_another = {
         let sessions = locked(&h.sessions);
-        sessions.pending.values().any(others) || sessions.active.values().any(|s| others(&s.launch))
+        sessions.pending.values().any(|p| p.live() && others(p))
+            || sessions
+                .active
+                .values()
+                .any(|s| !s.stopping() && others(&s.launch))
     };
     if !runs_another {
         h.record_launch_failure(device, ended.message());
@@ -676,9 +686,12 @@ impl DeviceGuests {
             if let Some((_, owner)) = &game
                 && !owner.is_empty()
             {
-                let prefix = format!("{owner}:");
-                locked(&self.pads)
-                    .retain(|gid, key| state.get(*gid).is_some() || !key.starts_with(&prefix));
+                locked(&self.pads).retain(|gid, keys| {
+                    if state.get(*gid).is_none() {
+                        keys.retain(|key| !pads_of(key, owner));
+                    }
+                    !keys.is_empty()
+                });
             }
             let live = state.get(id).is_some_and(|g| !g.expired(now));
             (ended, expired, live)
@@ -690,9 +703,10 @@ impl DeviceGuests {
         live
     }
 
-    /// Removes and evicts any controller slot recorded for guest `id`.
+    /// Removes and evicts every controller slot recorded for guest `id`.
     pub(crate) fn unplug_guest_pad(&self, h: &Host, id: u32) {
-        if let Some(key) = locked(&self.pads).remove(&id) {
+        let keys = locked(&self.pads).remove(&id).unwrap_or_default();
+        for key in keys {
             h.controller_sessions.evict(&key);
         }
     }
@@ -707,7 +721,10 @@ impl DeviceGuests {
             && state.joined(id, &launch.id);
         drop(state);
         if valid {
-            locked(&self.pads).insert(id, crate::controller_sessions::key(launch));
+            locked(&self.pads)
+                .entry(id)
+                .or_default()
+                .insert(crate::controller_sessions::key(launch));
             self.streaming.store(true, Ordering::Release);
             self.wake_sweeper();
             true
@@ -940,7 +957,7 @@ impl DeviceGuests {
                     device: g.device.clone(),
                     name: g.name.clone(),
                     permission: g.permission,
-                    streaming: g.launch.is_some(),
+                    streaming: !g.launches.is_empty(),
                     since: g.since,
                     expires: g.expires,
                 })
@@ -992,7 +1009,7 @@ impl DeviceGuests {
     }
 
     pub fn kick(&self, h: &Host, id: u32) -> Result<(), ActionError> {
-        let (device, launch) = {
+        let (device, launches) = {
             let mut state = locked(&self.state);
             let device = state.get(id).map(|guest| guest.device.clone());
             (device, state.kick(id).map_err(|_| ActionError::NotFound)?)
@@ -1002,8 +1019,8 @@ impl DeviceGuests {
         if let Some(device) = device {
             keep_reason(h, &device, Ended::Kicked);
         }
-        if let Some(launch) = launch {
-            end_stream(h, &launch, Ended::Kicked);
+        for launch in &launches {
+            end_stream(h, launch, Ended::Kicked);
         }
         let still_streaming = locked(&self.state).streaming();
         self.streaming.store(still_streaming, Ordering::Release);
@@ -1012,7 +1029,7 @@ impl DeviceGuests {
     }
 
     pub fn revoke(&self, h: &Host, id: u32) -> Result<(), ActionError> {
-        let (device, launch) = {
+        let (device, launches) = {
             let mut state = locked(&self.state);
             let device = state.get(id).map(|guest| guest.device.clone());
             (device, state.revoke(id).map_err(|_| ActionError::NotFound)?)
@@ -1023,8 +1040,8 @@ impl DeviceGuests {
         if let Some(device) = device {
             keep_reason(h, &device, Ended::Revoked);
         }
-        if let Some(launch) = launch {
-            end_stream(h, &launch, Ended::Revoked);
+        for launch in &launches {
+            end_stream(h, launch, Ended::Revoked);
         }
         let still_streaming = locked(&self.state).streaming();
         self.streaming.store(still_streaming, Ordering::Release);
@@ -1047,10 +1064,11 @@ impl DeviceGuests {
         }
         // View only: its controllers leave the PC now; another permission plugs them in again
         // with the guest's next controller input.
-        if !permission.gamepads()
-            && let Some(key) = locked(&self.pads).get(&id).cloned()
-        {
-            h.controller_sessions.unplug(&key);
+        if !permission.gamepads() {
+            let keys = locked(&self.pads).get(&id).cloned().unwrap_or_default();
+            for key in &keys {
+                h.controller_sessions.unplug(key);
+            }
         }
         self.wake_sweeper();
         tracing::info!(
@@ -1067,7 +1085,7 @@ impl DeviceGuests {
             Some(id) => {
                 let state = locked(&self.state);
                 let guest = state.get(id).ok_or(ActionError::NotFound)?;
-                if !guest.permission.keyboard_mouse() || guest.launch.is_none() {
+                if !guest.permission.keyboard_mouse() || guest.launches.is_empty() {
                     return Err(ActionError::Invalid);
                 }
                 Source::Guest(id)
@@ -1102,7 +1120,7 @@ impl DeviceGuests {
         self.finish_removed(h, removed);
     }
 
-    fn finish_removed(&self, h: &Host, removed: Vec<(u32, Option<String>)>) {
+    fn finish_removed(&self, h: &Host, removed: Vec<(u32, Vec<String>)>) {
         self.answered.notify_all();
         if !removed.is_empty() {
             let mut kbm = locked(&self.kbm);
@@ -1110,9 +1128,9 @@ impl DeviceGuests {
                 kbm.forget(id);
             }
             drop(kbm);
-            for (id, launch) in removed {
-                if let Some(launch) = launch {
-                    end_stream(h, &launch, Ended::Revoked);
+            for (id, launches) in removed {
+                for launch in &launches {
+                    end_stream(h, launch, Ended::Revoked);
                 }
                 self.unplug_guest_pad(h, id);
             }

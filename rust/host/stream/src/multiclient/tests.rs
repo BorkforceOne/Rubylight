@@ -114,7 +114,7 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
     // A stream it runs as no guest goes on, and reconnects when its connection is lost.
     let mut client = f.client(0);
     client.uuid = "kicked".into();
-    let _remote_input = f.session(client, Role::InputOnly);
+    let remote_input = f.session(client.clone(), Role::InputOnly);
     f.host.clear_failure("kicked");
     let kicked = join("kicked", false);
     guests.kick(&f.host, kicked).unwrap();
@@ -125,6 +125,98 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
     };
     over.end(&f.host);
     assert_eq!(f.host.last_failure("kicked"), None);
+
+    // The same for one that is about to start.
+    remote_input.stop();
+    let starting = f.launch(client, Role::InputOnly);
+    let id = starting.id.clone();
+    drop(f.host.sessions.lock().unwrap().queue(starting).unwrap());
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(f.host.last_failure("kicked"), None);
+
+    // One that is ending, or whose client never came, does not go on: the reason stays.
+    {
+        let mut sessions = f.host.sessions.lock().unwrap();
+        let abandoned = sessions.pending.get_mut(&id).unwrap();
+        abandoned.created -= butterpollo_session::session::LAUNCH_WAIT;
+    }
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(
+        f.host.last_failure("kicked").as_deref(),
+        Some(policy::KICKED)
+    );
+    drop(f.host.sessions.lock().unwrap().pending.remove(&id));
+}
+
+/// Dual screen mode: the second screen streams beside the first, in the same guest place.
+#[test]
+fn a_guests_streams_end_on_both_screens() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let ways: [(&str, &dyn Fn(u32)); 4] = [
+        (policy::KICKED, &|id| guests.kick(&f.host, id).unwrap()),
+        (policy::REVOKED, &|id| guests.revoke(&f.host, id).unwrap()),
+        (policy::EXPIRED, &|_| {
+            let end = unix_now() + policy::MIN_LIFETIME.as_secs() + 1;
+            let over = Expired::take(&mut locked(&guests.state), end);
+            over.end(&f.host);
+        }),
+        (policy::REVOKED, &|_| {
+            guests.remove_device(&f.host, "guest-device");
+        }),
+    ];
+    for (reason, end) in ways {
+        for starting in [false, true] {
+            let mut client = f.client(0);
+            client.uuid = "guest-device".into();
+            let id = {
+                let mut state = locked(&guests.state);
+                let _ = state.follow_game(None);
+                let _ = state.follow_game(Some(("game", "parity-device")));
+                let asked = Instant::now();
+                let Admission::Waiting { id } = state.admit(
+                    "guest-device",
+                    "Guest",
+                    JoinPolicy::Ask,
+                    Permission::Controller,
+                    unix_now(),
+                    asked,
+                ) else {
+                    panic!("expected the guest to wait");
+                };
+                let stay = Some(policy::MIN_LIFETIME);
+                assert!(state.approve(id, Permission::Controller, stay, unix_now()));
+                id
+            };
+            let [first, second] = [client.clone(), client.second_screen()].map(|client| {
+                let mut launch = f.launch(client, Role::Stream);
+                launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+                let canceled = f.host.sessions.lock().unwrap().queue(launch.clone());
+                assert!(canceled.unwrap().is_empty(), "the screens stream together");
+                assert!(guests.joined(id, &launch));
+                launch
+            });
+            assert_eq!(locked(&guests.pads)[&id].len(), 2);
+            let start = |launch: &Launch| {
+                let mut sessions = f.host.sessions.lock().unwrap();
+                sessions.start(launch.clone(), Default::default()).unwrap()
+            };
+            let mut streams = vec![start(&first)];
+            if !starting {
+                streams.push(start(&second));
+            }
+            end(id);
+            for stream in &streams {
+                assert!(stream.stopping(), "{reason}, starting: {starting}");
+                assert_eq!(stream.failure().as_deref(), Some(reason));
+            }
+            let mut sessions = f.host.sessions.lock().unwrap();
+            assert!(sessions.pending.is_empty(), "{reason}: it still starts");
+            sessions.active.clear();
+        }
+    }
 }
 
 #[test]
