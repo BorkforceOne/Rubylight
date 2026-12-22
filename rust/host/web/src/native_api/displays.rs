@@ -275,7 +275,7 @@ pub async fn switch(
     request: Request,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Launch applications")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let bytes = read_body(request).await?;
     let req: SwitchDisplayRequest = serde_json::from_slice(&bytes).map_err(|error| {
         Failure::new(
@@ -294,7 +294,7 @@ pub async fn switch(
     let response = tokio::task::spawn_blocking(move || {
         // Re-check live caller permissions after reading the body so revocation applies immediately.
         let client = caller(&h, &c)?;
-        require(&client, LAUNCH, "Launch applications")?;
+        require(&client, LAUNCH, "Launch apps")?;
         let (any_live, own) = own_stream(&h, &client);
         if !any_live {
             return Err(Failure::new(

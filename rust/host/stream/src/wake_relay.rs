@@ -233,7 +233,7 @@ pub fn reconcile_paired(h: &Host, rotate_epoch: bool) -> Result<()> {
     Ok(())
 }
 
-/// `GET /wake/relay`: the relays, and for a caller with Launch applications the keys it asks
+/// `GET /wake/relay`: the relays, and for a caller with Launch apps the keys it asks
 /// them with.
 pub fn info(h: &Host, client: &Client) -> Result<WakeRelayInfo, Refused> {
     let launch = client.allows(LAUNCH_APPS);

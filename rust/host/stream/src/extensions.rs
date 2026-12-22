@@ -450,7 +450,7 @@ pub fn quick_suspend(config: &Config) -> bool {
 }
 
 /// The away wake relay: `wake.relay`, while the setting and Play over the internet are on.
-/// Reading a device's keys needs Launch applications, enrolling as a relay Host control.
+/// Reading a device's keys needs Launch apps, enrolling as a relay Host control.
 fn wake_relay_feature(config: &Config) -> Vec<&'static str> {
     if crate::wake_relay::offered(config) {
         vec![feature::WAKE_RELAY]
