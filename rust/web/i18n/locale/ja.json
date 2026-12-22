@@ -4971,7 +4971,7 @@
 "Transfers": "転送",
 "Tray": "トレイ",
 "Treats the app as running until every process it launched exits.": "アプリが起動したすべてのプロセスが終了するまで、アプリを実行中として扱います。",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "この PC のグラフィックカードでテスト用のストリームをいくつか試し、結果を書き出します。30 秒ほどかかります。先にゲームを閉じてください。どこにも送信されません。レポートを読んで、どうするかを決めてください。",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "この PC のグラフィックカードでテスト用のストリームをいくつか試し、結果を書き出します。1 分ほどかかります。先にゲームを閉じてください。どこにも送信されません。レポートを読んで、どうするかを決めてください。",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "設定したコントローラーの組み合わせ、キーボードショートカット、または左上隅の長押しで開きます。ゲームが同じボタンの組み合わせを使う場合はオフにしてください。",
 "Troubleshoot": "トラブルシューティング",
 "Trusted web origins": "信頼するウェブオリジン",

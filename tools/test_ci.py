@@ -131,6 +131,34 @@ class Filters(unittest.TestCase):
                     for name in ('ios-deps.sh', *shared, *(ios_only if 'key: ios-' in line else ())):
                         self.assertIn(name, line, f'{wf_path}: {line}')
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the script with stand-ins for its tools')
+    def test_the_mac_media_libraries_answer_with_their_folder_alone_also_when_they_are_built(self):
+        # nightjar-macos.yml takes the folder from the script's output. Only a run without the cache builds here.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            tools = {name: 'echo "$0 $*"; echo progress >&2' for name in
+                     ('cmake', 'meson', 'ninja', 'pkg-config', 'make', 'patch', 'curl', 'clang')}
+            tools['shasum'] = 'cat >/dev/null; case "$*" in *--check*) ;; *) echo 0123456789abcdef ;; esac'
+            tools['tar'] = """echo unpacking
+while [ "$1" != -C ]; do shift; done
+for name in LICENSE.txt LICENSE.md COPYING COPYING.LGPLv2.1; do : > "$2/$name"; done
+printf '#!/bin/sh\necho configuring\n' > "$2/configure"
+chmod +x "$2"/configure"""
+            (tmp / 'bin').mkdir()
+            for name, body in tools.items():
+                (tmp / 'bin' / name).write_text(f'#!/bin/sh\n{body}\n', encoding='utf-8')
+                (tmp / 'bin' / name).chmod(0o755)
+            env = {**os.environ, 'PATH': f'{tmp / "bin"}{os.pathsep}{os.environ["PATH"]}', 'JOBS': '1'}
+            env.pop('NIGHTJAR_PYROWAVE_METAL', None)
+            script = ci.ROOT / 'client/protocol/desktop-media/macos-deps.sh'
+            run = lambda: subprocess.run(['bash', str(script), str(tmp / 'cache'), 'arm64'], env=env,
+                                         capture_output=True, text=True, check=True)
+            built, kept = run(), run()
+            self.assertIn('configuring', built.stderr)
+            self.assertEqual(kept.stderr, '')
+            for answer in (built, kept):
+                self.assertTrue((pathlib.Path(answer.stdout.removesuffix('\n')) / '.complete').is_file(), answer.stdout)
+
     def test_a_nightjar_release_shares_its_apple_library_caches(self):
         # Only a pull request, a manual run of ios.yml or macos.yml, and an earlier dry run fill these in
         # the nightjar repository. One key per library set lets release-apple.yml use what any of them built.
@@ -713,15 +741,16 @@ class Watch(unittest.TestCase):
         none = dict(name='DMG', conclusion='cancelled', steps=[])
         built = dict(name='gate', conclusion='success', steps=[{}])
 
-        def watch(lists, *jobs, name='Nightjar macOS'):
+        def watch(lists, *jobs, name='Nightjar macOS', heads=lambda: 'abc'):
             calls = []
 
             def gh(*args, check=True):
+                self.assertFalse(check and args[:2] == ('run', 'rerun'), 'a refused restart ends no wait')
                 calls.append(args)
                 if args[:2] == ('run', 'list'):
                     return (lists.pop(0) if len(lists) > 1 else lists[0]).replace('Nightjar macOS', name)
                 return json.dumps(dict(jobs=jobs)) if args[:2] == ('run', 'view') else ''
-            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
+            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', side_effect=lambda _: heads()), \
                     mock.patch.object(ci, 'branch_files', return_value=[]), mock.patch.object(ci.time, 'sleep'), \
                     contextlib.redirect_stdout(io.StringIO()):
                 code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--digest-lines', '0'])
@@ -732,6 +761,8 @@ class Watch(unittest.TestCase):
         self.assertEqual(watch([failed], none, dict(none, conclusion='failure', steps=[{}])), (1, 0))
         self.assertEqual(watch([failed], built, dict(none, steps=[{}])), (1, 0), 'stopped while it ran')
         self.assertEqual(watch([failed], built, none, name='Nightjar Windows'), (1, 0))
+        moved = iter(['abc', 'def'])
+        self.assertEqual(watch([failed], built, none, heads=lambda: next(moved)), (1, 0), "a newer commit's Macs go on")
 
     def test_a_question_outlives_a_short_outage_and_a_start_is_never_repeated(self):
         def answers(*items):

@@ -79,6 +79,28 @@ test('a Steam account reads as its name, and one device can leave Steam as it is
   }
 });
 
+test('the accounts are read again each time their control opens, once for all that open together', async () => {
+  const { steamAccounts, readSteamAccounts } = steam;
+  assert.match(source('settings/SteamAccountSelect.svelte'), /onMount\(\(\) => void readSteamAccounts\(\)\)/);
+  const { fetch } = globalThis;
+  let asked = 0;
+  globalThis.fetch = async url => {
+    assert.match(String(url), /\/api\/steam\/accounts$/);
+    asked += 1;
+    return Response.json({ status: true, accounts: [], problem: `answer ${asked}`, left: null });
+  };
+  try {
+    await Promise.all([readSteamAccounts(), readSteamAccounts()]);
+    assert.equal(asked, 1);
+    await readSteamAccounts();
+    assert.equal(asked, 2);
+    assert.equal(steamAccounts.problem, 'answer 2');
+  } finally {
+    globalThis.fetch = fetch;
+    Object.assign(steamAccounts, { list: null, problem: '', left: null });
+  }
+});
+
 test('what a crash or an unfinished change left behind is named once, with a way to clear it', () => {
   const { steamAccounts, leftText } = steam;
   const draw = props => render(SteamAccountSelect, { props: { id: 'x', value: '', onchange: () => {}, ...props } }).body;

@@ -14,14 +14,22 @@ impl Drop for Capture {
     }
 }
 
-/// A thread that makes the couch menu's step in a slow driver, until the sender is dropped.
-fn busy_menu_thread() -> std::sync::mpsc::Sender<()> {
+/// A thread that makes the couch menu's step in a slow driver until this is dropped, which waits
+/// for its end. A test holds [`first_picture::alone`] meanwhile.
+struct Busy(Option<std::sync::mpsc::Sender<()>>);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0 = None;
+        ahead::wait_side_gone(Duration::from_secs(30), &|| false);
+    }
+}
+fn busy_menu_thread() -> Busy {
     let (go_on, slow) = std::sync::mpsc::channel::<()>();
     let work = move || {
         let _ = slow.recv();
     };
     ahead::on_the_side("slow-driver", work).unwrap();
-    go_on
+    Busy(Some(go_on))
 }
 
 #[test]
@@ -30,6 +38,7 @@ fn a_change_of_size_or_hdr_does_not_wait_for_the_menus_thread() {
     let waits = |kind, gpu_lost, stop: &dyn Fn() -> bool| {
         waited_for_the_old_device(kind, gpu_lost, deadline, stop)
     };
+    let _alone = first_picture::alone();
     let _busy = busy_menu_thread();
     for kind in ["wgc", "idd-push", "amd"] {
         assert!(!waits(kind, false, &|| panic!("{kind} waits")));
@@ -40,6 +49,7 @@ fn a_change_of_size_or_hdr_does_not_wait_for_the_menus_thread() {
 
 #[test]
 fn a_lost_gpu_and_desktop_duplication_wait_for_the_menus_thread() {
+    let _alone = first_picture::alone();
     let deadline = Instant::now() + Duration::from_secs(30);
     for (kind, gpu_lost) in [
         ("wgc", true),
@@ -75,6 +85,7 @@ fn a_foldable_changes_its_size_while_the_menus_thread_is_busy() {
     // The display worker gives the capture one second to go and two for the new picture.
     const PARK: Duration = Duration::from_millis(1000);
     let deadline = Instant::now() + Duration::from_secs(30);
+    let _alone = first_picture::alone();
     let busy = busy_menu_thread();
     let reopen = |fence: Arc<Fence>, gpu_lost, waiting: std::sync::mpsc::Sender<()>| {
         thread::spawn(move || {

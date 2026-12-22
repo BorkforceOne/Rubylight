@@ -1094,7 +1094,7 @@ fn refresh_limiter_warnings_with(
                 .values()
                 .filter(|session| {
                     session.launch.role != Role::InputOnly
-                        && session.launch.nucleus.is_none()
+                        && !session.launch.runs_apart()
                         && !session.stopping()
                 })
                 .map(|session| session.launch.clone())
@@ -1102,7 +1102,7 @@ fn refresh_limiter_warnings_with(
                     sessions
                         .pending
                         .values()
-                        .filter(|launch| launch.role != Role::InputOnly && launch.nucleus.is_none())
+                        .filter(|launch| launch.role != Role::InputOnly && !launch.runs_apart())
                         .cloned(),
                 )
                 .collect()

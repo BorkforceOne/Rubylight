@@ -4958,7 +4958,7 @@
 "Transfers": "Transfery",
 "Tray": "Zasobnik",
 "Treats the app as running until every process it launched exits.": "Uznaje aplikację za uruchomioną, dopóki nie zakończą się wszystkie procesy, które uruchomiła.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Wypróbowuje kilka sztucznych strumieni na karcie graficznej tego komputera i zapisuje, jak poszło. Trwa to około pół minuty. Najpierw zamknij gry. Nic nie jest nigdzie wysyłane: czytasz raport i decydujesz.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Wypróbowuje kilka sztucznych strumieni na karcie graficznej tego komputera i zapisuje, jak poszło. Trwa to około minuty. Najpierw zamknij gry. Nic nie jest nigdzie wysyłane: czytasz raport i decydujesz.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Otwiera się skonfigurowaną kombinacją na kontrolerze, skrótem klawiszowym lub przytrzymaniem lewego górnego rogu. Wyłącz, jeśli gra używa tej samej kombinacji.",
 "Troubleshoot": "Rozwiązywanie problemów",
 "Trusted web origins": "Zaufane źródła WWW",

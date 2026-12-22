@@ -4975,7 +4975,7 @@
 "Transfers": "傳輸",
 "Tray": "系統匣",
 "Treats the app as running until every process it launched exits.": "在應用程式啟動的所有處理程序都結束前，視為仍在執行。",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "在這台電腦的顯示卡上試跑幾個模擬串流，並記錄結果。大約需要半分鐘。請先關閉遊戲。不會向任何地方傳送內容：由你閱讀報告並決定。",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "在這台電腦的顯示卡上試跑幾個模擬串流，並記錄結果。大約需要一分鐘。請先關閉遊戲。不會向任何地方傳送內容：由你閱讀報告並決定。",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "以設定的控制器按鈕組合、鍵盤快速鍵或按住左上角開啟。如果遊戲使用相同的按鈕組合，請關閉。",
 "Troubleshoot": "疑難排解",
 "Trusted web origins": "信任的網頁來源",

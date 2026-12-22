@@ -1,6 +1,6 @@
 /**
- * The accounts Steam remembers on the PC, for the controls that choose one. Read once, when the
- * first such control shows; the names stay in this page.
+ * The accounts Steam remembers on the PC, for the controls that choose one. Read whenever such a
+ * control opens, which also lets the host try an expired sign-in again; the names stay in this page.
  */
 import { api, type SteamAccount, type SteamAccounts, type SteamLeft } from './api';
 import { errorMessage } from './errors';
@@ -15,15 +15,17 @@ export const steamAccounts = $state<{ list: SteamAccount[] | null; problem: stri
 });
 let reading: Promise<void> | null = null;
 
-export function readSteamAccounts(again = false): Promise<void> {
-  if (reading && !again) return reading;
-  reading = api.steam
+/** Controls that open together share one request. */
+export function readSteamAccounts(): Promise<void> {
+  reading ??= api.steam
     .accounts()
     .then(take)
     .catch((error: unknown) => {
       steamAccounts.list = null;
       steamAccounts.left = null;
       steamAccounts.problem = `The Steam accounts could not be read: ${errorMessage(error)}`;
+    })
+    .finally(() => {
       reading = null;
     });
   return reading;
