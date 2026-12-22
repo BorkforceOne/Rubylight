@@ -594,7 +594,7 @@ test('Wake-on-LAN changes apply in one click, exactly as listed, and a stale lis
   });
   await page.goto(base + '/settings/pc');
   const panel = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Sleep and wake', exact: true }) });
-  await panel.getByText(/A wake setting of the wired adapter aa:bb:cc:dd:ee:01 is off/).waitFor();
+  await panel.getByText(/A wake setting of the wired adapter is off/).waitFor();
   await panel.getByText('Sleeps in 12 min if nothing changes (counted from the last use of this console).', { exact: true }).waitFor();
   await panel.getByText(/Fast Startup is on: Shut down hibernates the PC/).waitFor();
   // The sleep settings sit above the wake status they go with.

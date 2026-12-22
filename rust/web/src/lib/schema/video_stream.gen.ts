@@ -234,6 +234,7 @@ export const settings: Setting[] = [
     group: 'Bitrate and network',
     control: { kind: 'number', min: 0, step: 1, unit: 'Kbps' },
     default: 0,
+    defaultText: 'No limit',
   },
   {
     key: 'fec_percentage',

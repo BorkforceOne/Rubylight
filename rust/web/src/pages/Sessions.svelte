@@ -250,7 +250,7 @@
             {@const tone = reasonTone(entry.end_reason)}
             <tr>
               <td class="session"><GameLabel name={entry.app || 'No game'} {apps}>{entry.device_name || 'Unknown device'}</GameLabel></td>
-              <td class="num" data-label="Ended">{ago(entry.ended_unix_ms / 1000)}<span class="sub">{when(entry.ended_unix_ms / 1000)}</span></td>
+              <td class="num" data-label="Ended"><span class="ago">{ago(entry.ended_unix_ms / 1000)}</span><span class="sub">{when(entry.ended_unix_ms / 1000)}</span></td>
               <td class="num" data-label="Length">{durationText(entry)}</td>
               <td class="num" data-label="Picture">{pictureText(entry)}<span class="sub">{formatText(entry)}</span></td>
               <td class="num" data-label="Frame rate">
@@ -287,6 +287,13 @@
 </div>
 
 <style>
+  /* On its own in a cell, "yesterday" starts with a capital. */
+  .ago {
+    display: inline-block;
+  }
+  .ago::first-letter {
+    text-transform: uppercase;
+  }
   .page {
     display: grid;
     gap: var(--space-5);
@@ -375,7 +382,7 @@
     text-transform: uppercase;
   }
   /* In a stacked row an open reason takes the whole line. */
-  @container (max-width: 860px) {
+  @container (max-width: 980px) {
     .ended:has(details[open]) {
       grid-column: 1 / -1;
     }

@@ -185,7 +185,7 @@
           {#if session.telemetry?.throttled}
             Throttled · {session.telemetry.throttle_reason || 'Contention detected'}
           {:else}
-            CPU, GPU, VRAM, RAM and bandwidth
+            {telemetryRows.map((row) => row.label).join(', ')}
           {/if}
         </span>
       </summary>

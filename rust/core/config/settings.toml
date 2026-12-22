@@ -2569,6 +2569,7 @@ key = "max_bitrate"
 part = "video_stream"
 type = "int"
 default = 0
+default_text = "No limit"
 override_allowed = true
 category = "video"
 group = "Bitrate and network"

@@ -355,7 +355,7 @@
               Scan QR code
             </button>
             <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
-              Use PIN{#if asking && selected !== 'pin'} <span class="count">{session.pending.length}</span>{/if}
+              Use PIN{#if asking && selected !== 'pin'}{' '}<span class="count">{session.pending.length}</span>{/if}
             </button>
           </div>
           {@render pinWay()}
