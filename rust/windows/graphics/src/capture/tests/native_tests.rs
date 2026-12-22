@@ -75,6 +75,8 @@ fn pointer_only_snapshots_reuse_pixels_and_missed_desktop_updates_invalidate_the
     let first = pool
         .desktop_snapshot(&gpu, &first_source.texture, &mut cached, true)?
         .unwrap();
+    // The capture keeps what it published for the pointer's next move.
+    cached = Some(std::sync::Arc::new(first.clone()));
     let pointer = pool
         .desktop_snapshot(&gpu, &second_source.texture, &mut cached, false)?
         .unwrap();
