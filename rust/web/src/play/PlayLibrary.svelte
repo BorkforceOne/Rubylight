@@ -109,7 +109,7 @@
     min-height: max(44px, 2.4em);
     margin: 0;
     padding: 0.3em 0.9em;
-    padding-inline-start: calc(0.8em + 28px);
+    padding-inline-start: 2.6em;
     border: 0;
     border-radius: var(--radius);
     background: var(--media-control);
