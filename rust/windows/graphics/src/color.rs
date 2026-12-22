@@ -216,15 +216,38 @@ pub(crate) fn pointer_srgb_scaled(linear: f32, white_scale: f32) -> f32 {
         1.055 * value.powf(1. / 2.4) - 0.055
     }
 }
-pub(crate) fn pointer_read(bytes: &[u8], pixel: Pixel) -> [f32; 3] {
-    if pixel == Pixel::RgbaF16 {
+/// The HDR10 code Windows composed as sRGB at `white_scale` (its SDR brightness over 80 nits)
+/// into the scRGB value `linear`; color.hlsl's `composed_codes`.
+pub(crate) fn composed_code(linear: f32, white_scale: f32) -> f32 {
+    pointer_srgb_scaled(linear, white_scale)
+}
+/// What Windows composes for the code `signal` of a picture it takes for sRGB, the inverse of
+/// [`composed_code`].
+fn compose_code(signal: f32, white_scale: f32) -> f32 {
+    let signal = signal.clamp(0., 1.);
+    let linear = if signal <= 0.04045 {
+        signal / 12.92
+    } else {
+        ((signal + 0.055) / 1.055).powf(2.4)
+    };
+    linear * white_scale
+}
+pub(crate) fn pointer_read(bytes: &[u8], pixel: Pixel, white_scale: f32) -> [f32; 3] {
+    let halves = || -> [f32; 3] {
         std::array::from_fn(|i| {
             half::f16::from_le_bytes(bytes[i * 2..i * 2 + 2].try_into().unwrap()).to_f32()
         })
+    };
+    if pixel == Pixel::RgbaF16 {
+        halves()
     } else {
-        let packed = u32::from_le_bytes(bytes.try_into().unwrap());
-        let depq = depq_table();
-        let rgb: [f32; 3] = std::array::from_fn(|i| depq[((packed >> (i * 10)) & 1023) as usize]);
+        let rgb: [f32; 3] = if pixel == Pixel::RgbaF16Pq {
+            halves().map(|linear| depq(composed_code(linear, white_scale)) * 125.)
+        } else {
+            let packed = u32::from_le_bytes(bytes.try_into().unwrap());
+            let depq = depq_table();
+            std::array::from_fn(|i| depq[((packed >> (i * 10)) & 1023) as usize])
+        };
         [
             1.660491 * rgb[0] - 0.587641 * rgb[1] - 0.072850 * rgb[2],
             -0.124550 * rgb[0] + 1.1329 * rgb[1] - 0.008349 * rgb[2],
@@ -232,7 +255,7 @@ pub(crate) fn pointer_read(bytes: &[u8], pixel: Pixel) -> [f32; 3] {
         ]
     }
 }
-pub(crate) fn pointer_write(bytes: &mut [u8], pixel: Pixel, rgb: [f32; 3]) {
+pub(crate) fn pointer_write(bytes: &mut [u8], pixel: Pixel, rgb: [f32; 3], white_scale: f32) {
     if pixel == Pixel::RgbaF16 {
         for i in 0..3 {
             bytes[i * 2..i * 2 + 2].copy_from_slice(&half::f16::from_f32(rgb[i]).to_le_bytes());
@@ -243,6 +266,14 @@ pub(crate) fn pointer_write(bytes: &mut [u8], pixel: Pixel, rgb: [f32; 3]) {
             0.069097 * rgb[0] + 0.919540 * rgb[1] + 0.011362 * rgb[2],
             0.016391 * rgb[0] + 0.088013 * rgb[1] + 0.895595 * rgb[2],
         ];
+        if pixel == Pixel::RgbaF16Pq {
+            for (i, value) in rgb.into_iter().enumerate() {
+                let composed = compose_code(pq(value * 80.), white_scale);
+                bytes[i * 2..i * 2 + 2]
+                    .copy_from_slice(&half::f16::from_f32(composed).to_le_bytes());
+            }
+            return;
+        }
         let mut packed = u32::from_le_bytes(bytes.try_into().unwrap()) & 0xc0000000;
         for (i, value) in rgb.into_iter().enumerate() {
             packed |= ((pq(value * 80.).clamp(0., 1.) * 1023.).round() as u32) << (i * 10);
@@ -305,6 +336,15 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
             .ok()
     })
     .as_ref()
+}
+/// An [`Pixel::RgbaF16Pq`] pixel's HDR10 codes, 0 to 1.
+#[inline]
+fn composed_codes(bytes: &[u8], offset: usize, half: &[f32], white_scale: f32) -> [f32; 3] {
+    std::array::from_fn(|channel| {
+        let at = offset + channel * 2;
+        let linear = half[u16::from_le_bytes([bytes[at], bytes[at + 1]]) as usize];
+        composed_code(linear, white_scale)
+    })
 }
 #[inline]
 fn sample<const FORMAT: u8>(
@@ -434,7 +474,7 @@ impl AxisTaps {
 
 #[inline]
 fn encode_linear<const FORMAT: u8>(rgb: [f32; 3], luminance: [f32; 2], pq: &[u16]) -> [u16; 3] {
-    if FORMAT == 2 {
+    if FORMAT >= 2 {
         // Resizing an HDR10 PQ capture averages linear BT.2020 light
         // (`depq_table`) before re-encoding PQ, matching `color.hlsl`.
         rgb.map(|value| code(value, pq))
@@ -485,7 +525,9 @@ fn convert<const FORMAT: u8>(
     out: &mut [u8],
 ) {
     let stride = width as usize * 8;
-    let pixel_bytes = if FORMAT == 1 { 8 } else { 4 };
+    let pixel_bytes = if FORMAT == 1 || FORMAT == 3 { 8 } else { 4 };
+    // Windows' SDR brightness, at which it composed a picture it took for sRGB.
+    let white_scale = luminance[0] / 80.;
     let half = half_table();
     let srgb = srgb_table();
     let depq = depq_table();
@@ -505,6 +547,9 @@ fn convert<const FORMAT: u8>(
                         (((value >> 10) & 1023) as f32 / 1023. * 65535. + 0.5) as u16,
                         (((value >> 20) & 1023) as f32 / 1023. * 65535. + 0.5) as u16,
                     ]
+                } else if FORMAT == 3 {
+                    composed_codes(&image.bytes, offset, half, white_scale)
+                        .map(|code| (code * 65535. + 0.5) as u16)
                 } else {
                     let linear = sample::<FORMAT>(&image.bytes, offset, half, srgb, depq);
                     encode_linear::<FORMAT>(linear, luminance, pq)
@@ -530,7 +575,12 @@ fn convert<const FORMAT: u8>(
             for &(row_off, wy) in row_taps {
                 let mut row_rgb = [0.0_f32; 3];
                 for &(col_off, wx) in col_taps {
-                    let px = sample::<FORMAT>(&image.bytes, row_off + col_off, half, srgb, depq);
+                    let px = if FORMAT == 3 {
+                        composed_codes(&image.bytes, row_off + col_off, half, white_scale)
+                            .map(|code| self::depq(code) * 125.)
+                    } else {
+                        sample::<FORMAT>(&image.bytes, row_off + col_off, half, srgb, depq)
+                    };
                     row_rgb[0] += px[0] * wx;
                     row_rgb[1] += px[1] * wx;
                     row_rgb[2] += px[2] * wx;
@@ -566,6 +616,7 @@ pub fn hdr_rgba_scaled_luminance(
         Pixel::Bgra8 => convert::<0>(image, width, height, luminance, out),
         Pixel::RgbaF16 => convert::<1>(image, width, height, luminance, out),
         Pixel::Rgba10Pq => convert::<2>(image, width, height, luminance, out),
+        Pixel::RgbaF16Pq => convert::<3>(image, width, height, luminance, out),
     }
 }
 /// scRGB patches and their BT.709 codes, from Foundation Sunshine's tests:
@@ -1155,8 +1206,8 @@ mod tests {
             assert!((white - scale).abs() < 1e-5, "{white_nits}: {white}");
             assert!((pointer_srgb_scaled(white, scale) - 1.0).abs() < 1e-5);
             let mut pq_bytes = [0u8; 4];
-            pointer_write(&mut pq_bytes, Pixel::Rgba10Pq, [white; 3]);
-            let read_back = pointer_read(&pq_bytes, Pixel::Rgba10Pq);
+            pointer_write(&mut pq_bytes, Pixel::Rgba10Pq, [white; 3], 1.);
+            let read_back = pointer_read(&pq_bytes, Pixel::Rgba10Pq, 1.);
             for c in read_back {
                 assert!(
                     (c - scale).abs() < 0.05,
@@ -1164,5 +1215,84 @@ mod tests {
                 );
             }
         }
+    }
+    /// A game's 10-bit HDR10 picture as Windows hands it over when the game named no colour
+    /// space: every code taken for sRGB and composed at `white_nits` into FP16 scRGB.
+    fn composed(codes: &[[u16; 3]], width: u32, height: u32, white_nits: f32) -> Image {
+        let mut bytes = Vec::with_capacity(codes.len() * 8);
+        for rgb in codes {
+            for code in rgb {
+                let value = compose_code(f32::from(*code) / 1023., white_nits / 80.);
+                bytes.extend_from_slice(&half::f16::from_f32(value).to_le_bytes());
+            }
+            bytes.extend_from_slice(&half::f16::ONE.to_le_bytes());
+        }
+        Image {
+            width,
+            height,
+            stride: width as usize * 8,
+            bytes,
+            captured: Instant::now(),
+            pixel: Pixel::RgbaF16Pq,
+        }
+    }
+    #[test]
+    fn a_composed_hdr10_picture_gives_back_every_code_at_any_windows_brightness() {
+        let codes: Vec<[u16; 3]> = (0..1024u16)
+            .map(|code| [code, 1023 - code, (code * 7) % 1024])
+            .collect();
+        for white in [80., 100., 203., 240., 480., 1000.] {
+            let image = composed(&codes, 1024, 1, white);
+            let mut output = Vec::new();
+            hdr_rgba_scaled_luminance(&image, 1024, 1, [white, 1.], &mut output);
+            for (x, wanted) in codes.iter().enumerate() {
+                for (channel, wanted) in wanted.iter().enumerate() {
+                    let at = x * 8 + channel * 2;
+                    let got = u16::from_le_bytes([output[at], output[at + 1]]);
+                    let got = (f32::from(got) / 65535. * 1023.).round() as u16;
+                    assert_eq!(got, *wanted, "{white} nits, pixel {x}, channel {channel}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_composed_hdr10_picture_shrinks_in_light_as_a_captured_one_does() {
+        let codes = [[520u16, 300, 100], [769, 769, 769], [0, 0, 0], [600, 200, 640]];
+        let mut packed = Vec::new();
+        for [r, g, b] in codes.map(|rgb| rgb.map(u32::from)) {
+            packed.extend_from_slice(&(r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes());
+        }
+        let captured = Image {
+            width: 2,
+            height: 2,
+            stride: 8,
+            bytes: packed,
+            captured: Instant::now(),
+            pixel: Pixel::Rgba10Pq,
+        };
+        let (mut wanted, mut got) = (Vec::new(), Vec::new());
+        hdr_rgba_scaled_luminance(&captured, 1, 1, [240., 1.], &mut wanted);
+        hdr_rgba_scaled_luminance(&composed(&codes, 2, 2, 240.), 1, 1, [240., 1.], &mut got);
+        for channel in 0..3 {
+            let code = |bytes: &[u8]| {
+                f32::from(u16::from_le_bytes([bytes[channel * 2], bytes[channel * 2 + 1]]))
+                    / 65535.
+                    * 1023.
+            };
+            let (wanted, got) = (code(&wanted), code(&got));
+            assert!((wanted - got).abs() < 1., "channel {channel}: {got}, wanted {wanted}");
+        }
+    }
+    #[test]
+    fn a_pointer_on_a_composed_hdr10_picture_keeps_its_own_brightness() {
+        // The white pointer at 240 nits, drawn over a picture Windows composed at 240 nits, must
+        // read as 240 nits of light, not as code 1.0 (10000 nits).
+        let mut bytes = [0u8; 8];
+        pointer_write(&mut bytes, Pixel::RgbaF16Pq, [3.; 3], 3.);
+        for light in pointer_read(&bytes, Pixel::RgbaF16Pq, 3.) {
+            assert!((light - 3.).abs() < 0.02, "{light}");
+        }
+        let raw = half::f16::from_le_bytes([bytes[0], bytes[1]]).to_f32();
+        assert!(raw < 1.1, "stored as the composed code: {raw}");
     }
 }

@@ -69,6 +69,9 @@ float3 hlg(float3 light) {
 // AlkaidLab/foundation-sunshine, commit 9d761ba, PR #1387). Copyright (c)
 // Foundation Sunshine authors, GPL-3.0. `color::method_b` is the CPU reference.
 // A PQ capture enters as scRGB too (`load`).
+// HDR10 sources: a PQ capture (2), and an FP16 one whose HDR10 codes Windows took for sRGB
+// (3, `Pixel::RgbaF16Pq`), which `load_pixel` turns back into those codes.
+bool pq_source() { return pixel >= 2; }
 bool tone_mapped() { return hdr == 0 && pixel != 0 && toneMap != 0 && sdrDesktop == 0; }
 // BT.2100 LMS matrix composed with the linear primary conversions.
 static const float3x3 rec709ToLms = {
@@ -164,7 +167,7 @@ float pointer_white_scale() {
 float3 pointer_srgb(float3 rgb) {
     float scale = max(pointer_white_scale(), 1e-6);
     if (pixel == 1 || (pixel == 0 && hdr != 0)) return saturate(gamma(rgb / scale));
-    if (pixel == 2) {
+    if (pq_source()) {
         float3 r = depq(rgb) * 125.0 / scale;
         return saturate(gamma(gamut709(r)));
     }
@@ -173,30 +176,37 @@ float3 pointer_srgb(float3 rgb) {
 float3 pointer_source(float3 rgb) {
     float scale = pointer_white_scale();
     if (pixel == 1 || (pixel == 0 && hdr != 0)) return srgb_linear(rgb) * scale;
-    if (pixel == 2) return pq(gamut2020(srgb_linear(rgb)) * scale / 125.0);
+    if (pq_source()) return pq(gamut2020(srgb_linear(rgb)) * scale / 125.0);
     return rgb;
 }
-// When resizing an HDR10 PQ capture (`pixel == 2 && hdr != 0`), `sample_source`
+// When resizing an HDR10 PQ capture (`pq_source() && hdr != 0`), `sample_source`
 // loads linear BT.2020 light (`depq(rgb)`, 0..1 = 0..10000 nits) so resizing
 // interpolates linear light instead of nonlinear PQ codes. At 1:1 native size
 // (and in `hdr_stats_cs`), PQ codes pass through without a `depq -> pq` trip.
-bool pq_resized() { return pixel == 2 && hdr != 0 && any(sourceSize != targetSize); }
+bool pq_resized() { return pq_source() && hdr != 0 && any(sourceSize != targetSize); }
 float3 pq_light(float3 rgb) {
     if (pq_resized()) return rgb;
     return depq(rgb);
+}
+// Windows composes a picture without a colour space as sRGB at its SDR brightness
+// (`sdrWhiteScale`), so a game's PQ code c arrives as srgb_linear(c) * sdrWhiteScale.
+// The inverse gives c back. `color::composed_codes` is the CPU reference.
+float3 composed_codes(float3 rgb) {
+    return saturate(gamma(max(rgb, 0) / max(sdrWhiteScale, 0.000001)));
 }
 float3 load_pixel(int2 p, bool linearize_pq) {
     p = clamp(p, int2(0, 0), int2(sourceSize) - 1);
     float3 rgb = source.Load(int3(p, 0)).rgb;
     // Guard FP16 scRGB against non-finite pixels (NaN/+Inf/-Inf from games) before
     // resizing, tone mapping, or HDR dynamic-peak statistics.
-    if (pixel == 1) {
+    if (pixel == 1 || pixel == 3) {
         rgb = float3(
             isfinite(rgb.r) ? clamp(rgb.r, -65504.0, 65504.0) : 0.0,
             isfinite(rgb.g) ? clamp(rgb.g, -65504.0, 65504.0) : 0.0,
             isfinite(rgb.b) ? clamp(rgb.b, -65504.0, 65504.0) : 0.0
         );
     }
+    if (pixel == 3) rgb = composed_codes(rgb);
     // Convert/scale desktop pixels into output linear light before pointer
     // compositing so cursor luminance uses its own white-nits scale instead of
     // being double-scaled by `hdrScale`, and so BGRA8->HDR honors per-cursor
@@ -213,7 +223,7 @@ float3 load_pixel(int2 p, bool linearize_pq) {
             uint3 bits = uint3(round(saturate(pointer_srgb(rgb)) * 255)) ^ uint3(round(c.rgb * 255));
             rgb = pointer_source(float3(bits) / 255);
         } else if (c.a > 0.0) {
-            if (pixel == 2) {
+            if (pq_source()) {
                 rgb = pq(lerp(depq(rgb), gamut2020(srgb_linear(c.rgb)) * pointer_white_scale() / 125.0, c.a));
             } else {
                 rgb = lerp(rgb, pointer_source(c.rgb), c.a);
@@ -223,7 +233,7 @@ float3 load_pixel(int2 p, bool linearize_pq) {
     // Linearize PQ captures once: tone-mapped SDR streams become scRGB
     // (`gamut709(depq(rgb) * 125)`), while resized HDR streams average linear
     // BT.2020 light (`depq(rgb)`, 0..1 = 0..10000 nits) instead of PQ codes.
-    if (pixel == 2 && (tone_mapped() || (linearize_pq && hdr != 0))) {
+    if (pq_source() && (tone_mapped() || (linearize_pq && hdr != 0))) {
         rgb = depq(rgb);
         if (tone_mapped()) rgb = gamut709(rgb * 125.0);
     }
@@ -338,10 +348,10 @@ float3 nonlinear(float2 target) {
     }
     if (hdr == 2) {
         float3 light = gamut2020(rgb);
-        if (pixel == 2) light = max(pq_light(rgb), 0) * 125.0;
+        if (pq_source()) light = max(pq_light(rgb), 0) * 125.0;
         return hlg(light);
     }
-    if (pixel == 2) {
+    if (pq_source()) {
         if (pq_resized()) return pq(rgb);
         return rgb;
     }
@@ -422,10 +432,10 @@ float3 menu_capture_chroma(float2 target) {
     float3 rgb = sample_source(target);
     [branch] if (hdr == 0) return sdr_signal(rgb);
     [branch] if (hdr == 2) {
-        if (pixel == 2) return max(pq_light(rgb), 0) * 125.0;
+        if (pq_source()) return max(pq_light(rgb), 0) * 125.0;
         return max(gamut2020(rgb), 0);
     }
-    [branch] if (pixel == 2) return saturate(pq_light(rgb));
+    [branch] if (pq_source()) return saturate(pq_light(rgb));
     return saturate(gamut2020(rgb) / 125.0);
 }
 float3 chroma_sample_at(float2 target, bool menu) {
@@ -461,11 +471,11 @@ float3 menu_capture_pixel_and_light(float2 target, out float3 light) {
         return light;
     }
     [branch] if (hdr == 2) {
-        if (pixel == 2) light = max(pq_light(rgb), 0) * 125.0;
+        if (pq_source()) light = max(pq_light(rgb), 0) * 125.0;
         else light = max(gamut2020(rgb), 0);
         return hlg(light);
     }
-    [branch] if (pixel == 2) {
+    [branch] if (pq_source()) {
         if (pq_resized()) {
             light = saturate(rgb);
             return pq(light);
@@ -959,7 +969,7 @@ void hdr_stats_cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
     if (all(id.xy < statsGrid)) {
         float3 rgb = load(int2((2 * id.xy + 1) * sourceSize / (2 * statsGrid)));
         float peak;
-        if (pixel != 2) {
+        if (!pq_source()) {
             // `pq1` is monotonic, so PQ(maxRGB) needs one scalar evaluation instead of three.
             float3 lin = gamut2020(rgb) / 125.0;
             peak = pq1(max(lin.r, max(lin.g, lin.b)));

@@ -152,7 +152,7 @@ pub(crate) fn source(pixel: Pixel) -> Source {
     match pixel {
         Pixel::Bgra8 => Source::Sdr,
         Pixel::RgbaF16 => Source::ScRgb,
-        Pixel::Rgba10Pq => Source::Pq10,
+        Pixel::Rgba10Pq | Pixel::RgbaF16Pq => Source::Pq10,
     }
 }
 

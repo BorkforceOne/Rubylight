@@ -128,7 +128,7 @@ impl RepeatKey {
             acquired: image.acquired,
             origin: image.origin,
             luminance: [luminance[0].to_bits(), luminance[1].to_bits()],
-            display_in_hdr: image.gpu.display_in_hdr(),
+            display_in_hdr: image.in_hdr(),
             hdr_max_nits: crate::gpu_color::source_max_nits(tone_mapped, image),
             surface_width: coded.width,
             surface_height: coded.height,
