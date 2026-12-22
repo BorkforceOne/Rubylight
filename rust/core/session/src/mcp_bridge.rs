@@ -3240,21 +3240,27 @@ pub fn build_hotkey_sequence(keys: &[String]) -> Result<Vec<(u16, bool)>, McpIpc
     Ok(seq)
 }
 
+/// The `[[setting]]` blocks of `rust/core/config/settings.toml`.
+fn catalogue_blocks() -> impl Iterator<Item = &'static str> {
+    const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
+    SETTINGS_TOML.split("[[setting]]").skip(1)
+}
+
+/// The text value of `field` in a block of the catalogue.
+fn catalogue_field(block: &'static str, field: &str) -> Option<&'static str> {
+    block.lines().find_map(|raw| {
+        let value = raw.trim().strip_prefix(field)?.strip_prefix(" = \"")?;
+        value.strip_suffix('"')
+    })
+}
+
 /// Canonical set of host setting keys declared in `rust/core/config/settings.toml`.
 pub fn known_config_keys() -> &'static BTreeSet<&'static str> {
     static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
-        let mut keys = BTreeSet::new();
-        for block in SETTINGS_TOML.split("[[setting]]").skip(1) {
-            if let Some(key) = block
-                .lines()
-                .find_map(|raw| raw.trim().strip_prefix("key = \"")?.strip_suffix('"'))
-            {
-                keys.insert(key);
-            }
-        }
-        keys
+        catalogue_blocks()
+            .filter_map(|block| catalogue_field(block, "key"))
+            .collect()
     })
 }
 
@@ -3279,20 +3285,59 @@ pub fn is_dev_config_mcp_guard_key(key: &str) -> bool {
     key.trim().to_ascii_lowercase().starts_with("mcp_")
 }
 
-/// Settings that name a command or program the host runs. `dev_config` needs no human
-/// approval, so an agent must not be able to start programs through it.
-fn is_dev_config_program_key(key: &str) -> bool {
-    matches!(
-        key,
-        "global_prep_cmd"
-            | "global_state_cmd"
-            | "server_cmd"
-            | "lossless_scaling_path"
-            | "nucleus_path"
-            | "rtss_install_path"
-            // Its old name, which a patch may still use.
-            | "rtss_path"
-    )
+/// The settings `dev_config` may change: how a stream looks, sounds and feels. It asks no
+/// human, so everything else stays with the console: programs, files, sign-in, pairing, the
+/// network, the library and what a new setting may bring.
+///
+/// Switches, choices and numbers can't name a program or a file, so those of the categories
+/// below are in by themselves. Text needs its name in the list.
+fn dev_config_keys() -> &'static BTreeSet<&'static str> {
+    const CATEGORIES: [&str; 7] = [
+        "audio",
+        "display",
+        "encoders",
+        "frame-limiting",
+        "hdr",
+        "input",
+        "video",
+    ];
+    const ALSO: [&str; 12] = [
+        "adapter_name",
+        "adapter_pnp_id",
+        "audio_sink",
+        "dd_manual_resolution",
+        "fallback_mode",
+        "frame_pacing_predictive",
+        "max_stream_resolution",
+        "min_log_level",
+        "output_name",
+        "packet_pacing",
+        "video_send_thread",
+        "virtual_sink",
+    ];
+    // They install drivers, open the PC to the network or to USB devices, or record.
+    const NOT: [&str; 5] = [
+        "dsu_server_lan",
+        "dvr_enabled",
+        "enable_dsu_server",
+        "install_steam_audio_drivers",
+        "usb_forwarding",
+    ];
+    static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        catalogue_blocks()
+            .filter(|block| {
+                let within = |field, names: &[&str]| {
+                    catalogue_field(block, field).is_some_and(|value| names.contains(&value))
+                };
+                within("key", &ALSO)
+                    || (within("category", &CATEGORIES)
+                        && within("type", &["bool", "enum", "float", "int"])
+                        && !within("key", &NOT))
+            })
+            .filter_map(|block| catalogue_field(block, "key"))
+            .collect()
+    })
 }
 
 /// Serializes `config` to JSON after stripping secret and webhook keys.
@@ -3379,16 +3424,18 @@ pub fn dev_config_validate_and_patch(
                 format!("configuration key {key:?} cannot be modified via dev_config"),
             ));
         }
-        if is_dev_config_program_key(key) {
-            return Err(McpIpcError::new(
-                McpErrorCode::Invalid,
-                format!("{key:?} makes the host run a program and can only be set in the console"),
-            ));
-        }
         if !is_known_config_key(key) {
             return Err(McpIpcError::new(
                 McpErrorCode::Invalid,
                 format!("unknown configuration key: {key:?}"),
+            ));
+        }
+        if !dev_config_keys().contains(key.as_str()) {
+            return Err(McpIpcError::new(
+                McpErrorCode::Invalid,
+                format!(
+                    "{key:?} can only be changed in the console; dev_config changes settings of the stream"
+                ),
             ));
         }
     }
@@ -6104,7 +6151,7 @@ mod tests {
             McpErrorCode::Invalid
         );
 
-        // Settings that run programs stay with the human.
+        // Programs, files, sign-in and access stay with the human.
         for key in [
             "global_prep_cmd",
             "global_state_cmd",
@@ -6113,12 +6160,34 @@ mod tests {
             "nucleus_path",
             "rtss_install_path",
             "rtss_path",
+            "library_rom_profiles",
+            "library_local_folders",
+            "file_apps",
+            "file_state",
+            "credentials_file",
+            "cert",
+            "pkey",
+            "log_path",
+            "dvr_directory",
+            "file_transfer_dir",
+            "shared_folders",
+            "origin_web_ui_allowed",
+            "csrf_allowed_origins",
+            "enable_pairing",
+            "guest_permission",
+            "install_steam_audio_drivers",
         ] {
             assert!(is_known_config_key(key), "{key} was renamed");
             let err =
                 dev_config_validate_and_patch(&patched, Some(&serde_json::json!({ key: "" })))
                     .unwrap_err();
-            assert!(err.message.contains("run a program"), "{key}");
+            assert_eq!(err.code, McpErrorCode::Invalid, "{key}");
+            assert!(
+                err.message.contains("in the console")
+                    || err.message.contains("cannot be modified"),
+                "{key}: {}",
+                err.message
+            );
         }
 
         // Switch profile between workstation and gaming.
@@ -6432,6 +6501,51 @@ mod tests {
         let released = disp.on_connection_disconnect(1, 40);
         assert_eq!(released.buttons, vec![MouseButton::Left]);
         assert_eq!(disp.lock_guard().held_buttons_count(), 0);
+    }
+
+    #[test]
+    fn dev_config_only_changes_settings_of_the_stream() {
+        let allowed = dev_config_keys();
+        for key in [
+            "stream_preset",
+            "encoder",
+            "fec_percentage",
+            "max_bitrate",
+            "key_repeat_frequency",
+            "output_name",
+            "min_log_level",
+            "video_send_thread",
+        ] {
+            assert!(allowed.contains(key), "{key}");
+        }
+        // A new text setting is out until somebody has looked at what it can name.
+        let text: BTreeSet<&str> = catalogue_blocks()
+            .filter(|block| {
+                !matches!(
+                    catalogue_field(block, "type"),
+                    Some("bool" | "enum" | "float" | "int")
+                )
+            })
+            .filter_map(|block| catalogue_field(block, "key"))
+            .filter(|key| allowed.contains(key))
+            .collect();
+        assert_eq!(
+            text,
+            BTreeSet::from([
+                "adapter_name",
+                "adapter_pnp_id",
+                "audio_sink",
+                "dd_manual_resolution",
+                "fallback_mode",
+                "max_stream_resolution",
+                "output_name",
+                "packet_pacing",
+                "virtual_sink",
+            ])
+        );
+        assert!(allowed.iter().all(|key| {
+            !is_dev_config_mcp_guard_key(key) && !is_dev_config_restricted_key(key)
+        }));
     }
 
     #[test]
