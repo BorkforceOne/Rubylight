@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the pictures and short films of both READMEs from real captures.
+"""Builds the pictures and short films of the console in the README, the guides and the website from real captures.
 
-    python docs/media/build_readme_media.py <captures> [console] [browser] [guides] [showcase] [cover] [couch] [mcp-demo] [nightjar] [mcp]
+    python docs/media/build_readme_media.py <captures> [console] [browser] [guides] [showcase] [cover] [couch] [mcp-demo]
 
 <captures> holds what the capture steps wrote:
 
@@ -10,14 +10,13 @@
     console/tour/frame-*.jpg, frames.txt     node docs/media/capture_readme.cjs <captures>/console tour
     console/mcp-demo/frame-*.jpg, frames.txt node docs/media/capture_readme.cjs <captures>/console mcp-demo
     couch/readme.png                         RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch cargo test ...
-    android/                                 Android JVM previews with NIGHTJAR_PREVIEW_OUTPUT=<captures>/android
-    desktop/                                 NIGHTJAR_SHOTS=<captures>/desktop, desktop-ui screenshot tests
 
-Everything shown is a demo: the console runs against made-up answers (no host, no token, no address), Nightjar
-plays its bundled sample scene with a made-up library. Nothing here is a measurement.
+Everything shown is a demo: the console runs against made-up answers (no host, no token, no address) and
+the couch menu stands over a drawn scene. Nothing here is a measurement. Nightjar's pictures come from
+client/scripts/demo/pictures.py; the first picture takes its phone from there, so run that one first.
 
-Outputs: docs/media/readme/ and docs/media/showcase/ (Rubylight) and client/docs/assets/readme/ (Nightjar), below
-README_OUT when it is set, for a trial that leaves the repository's pictures alone. Needs Pillow and FFmpeg.
+Outputs: docs/media/readme/ and docs/media/showcase/, below README_OUT when it is set, for a trial that leaves the
+repository's pictures alone. Needs Pillow and FFmpeg.
 """
 import os
 import re
@@ -31,7 +30,6 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get('README_OUT', REPO)).resolve()
 HOST_OUT = OUT / 'docs/media/readme'
 GUIDE_OUT = OUT / 'docs/media/showcase'
-NIGHTJAR_OUT = OUT / 'client/docs/assets/readme'
 REDLINE = REPO / 'client/site/assets/redline.webp'
 FONT = REPO / 'client/site/assets/Figtree-700.ttf'
 
@@ -61,33 +59,6 @@ GUIDE_STILLS = {
     'guide-coop-ready': ('coop-ready.png', (1440, 900)),
     'guide-coop-home': ('coop-home.png', (1440, 619)),
 }
-
-NIGHTJAR_STILLS = {
-    'desktop-home': 'desktop/games.png',
-    'desktop-work': 'desktop/work-attached.png',
-    'desktop-game': 'desktop/game-1280x800.png',
-    'desktop-pcs': 'desktop/pcs.png',
-    'desktop-settings': 'desktop/settings-1280x800.png',
-    'desktop-controls': 'desktop/settings-section-3-1280x800.png',
-    'desktop-center': 'desktop/control_center.png',
-    'tv-home': 'android/hero/tv.png',
-    'tablet-home': 'android/hero/tablet.png',
-    'handheld-home': 'android/hero/handheld.png',
-    'handheld-light': 'android/hero/day.png',
-    'phone-home': 'android/hero/home-phone-running.png',
-    'phone-game': 'android/game_detail.png',
-    'phone-settings': 'android/settings.png',
-    'phone-work': 'android/work/phone-fixture-workspace.png',
-    'control-center': 'android/hero/control-center.png',
-}
-
-# Use captures of the actual pages throughout. Keep their aspect ratios when switching devices.
-NIGHTJAR_FILM = [
-    'desktop-home', 'desktop-work', 'desktop-pcs', 'desktop-settings', 'desktop-controls',
-    'desktop-center', 'tablet-home', 'tv-home', 'handheld-home', 'control-center',
-]
-HOLD = 2.65
-CROSSFADE = 0.32
 
 
 def ffmpeg(*args):
@@ -294,55 +265,6 @@ def mcp_demo(captures):
         )
 
 
-def nightjar(captures):
-    for name, source in NIGHTJAR_STILLS.items():
-        still(captures / source, NIGHTJAR_OUT / f'{name}.webp')
-
-    inputs, filters = [], []
-    previous = 'v0'
-    for i, name in enumerate(NIGHTJAR_FILM):
-        inputs += ['-loop', '1', '-framerate', '24', '-t', str(HOLD), '-i', captures / NIGHTJAR_STILLS[name]]
-        filters.append(f'[{i}:v]scale=1440:900:force_original_aspect_ratio=decrease:flags=lanczos,'
-                       f'pad=1440:900:(ow-iw)/2:(oh-ih)/2:color=0x090a0d,setsar=1,format=yuv420p[v{i}]')
-        if i:
-            offset = i * (HOLD - CROSSFADE)
-            filters.append(f'[{previous}][v{i}]xfade=transition=fade:duration={CROSSFADE}:offset={offset:.3f}[x{i}]')
-            previous = f'x{i}'
-    film = NIGHTJAR_OUT / 'nightjar-tour.mp4'
-    ffmpeg(*inputs, '-filter_complex_threads', 3, '-filter_complex', ';'.join(filters), '-map', f'[{previous}]',
-           '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 17, '-movflags', '+faststart', '-an', film)
-    print(f'{film.relative_to(OUT)}  {film.stat().st_size // 1024} KB  {duration(film):.1f} s')
-    animated(film, NIGHTJAR_OUT / 'nightjar-tour.webp', 1000, 10, 68)
-
-
-def mcp(captures):
-    """Encodes the flagship MCP Remote Computer Use stills, MP4, and dark/light animated WebPs."""
-    for name in ('mcp-settings', 'mcp-active'):
-        for theme, border in CONSOLE_BORDERS.items():
-            still(captures / f'console/stills/{name}-{theme}.png', HOST_OUT / f'console-{name}-{theme}.webp',
-                  border=border)
-
-    for theme in ('dark', 'light'):
-        for state in ('active', 'paused'):
-            still(captures / f'desktop/desktop-mcp-{state}-{theme}.png',
-                  NIGHTJAR_OUT / f'desktop-mcp-{state}-{theme}.webp', width=1280)
-            still(captures / f'android/work/android-mcp-{state}-{theme}.png',
-                  NIGHTJAR_OUT / f'android-mcp-{state}-{theme}.webp', width=1600)
-
-    film_dark = NIGHTJAR_OUT / 'mcp-takeover.mp4'
-    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'desktop/mcp-seq/dark/frames.txt',
-           '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 18,
-           '-movflags', '+faststart', '-an', film_dark)
-    print(f'{film_dark.relative_to(OUT)}  {film_dark.stat().st_size // 1024} KB  {duration(film_dark):.1f} s')
-    animated(film_dark, NIGHTJAR_OUT / 'mcp-takeover.webp', 960, 12, 62)
-
-    film_light_tmp = captures / 'desktop/mcp-takeover-light.mp4'
-    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'desktop/mcp-seq/light/frames.txt',
-           '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 18,
-           '-movflags', '+faststart', '-an', film_light_tmp)
-    animated(film_light_tmp, NIGHTJAR_OUT / 'mcp-takeover-light.webp', 960, 12, 62)
-
-
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -362,10 +284,6 @@ def main():
         couch(captures)
     if 'mcp-demo' in parts:
         mcp_demo(captures)
-    if 'nightjar' in parts:
-        nightjar(captures)
-    if 'mcp' in parts:
-        mcp(captures)
 
 
 if __name__ == '__main__':
