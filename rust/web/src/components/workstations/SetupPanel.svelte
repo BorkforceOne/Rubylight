@@ -672,7 +672,7 @@
             </div>
           </div>
 
-          <div>
+          <div class="import">
             <Button size="sm" variant="ghost" icon="library" expanded={libraryOpen} controls="{uid}-library-import" disabled={locked} onclick={() => void toggleLibraryImport()}>
               {libraryOpen ? 'Close Games & Apps' : 'Import from Games & Apps'}
             </Button>
@@ -878,7 +878,7 @@
 
         <div class="cta-row">
           <div class="cta-primary">
-            {#if saved.enabled}
+            {#if saved.enabled && (hasAnyEdits || canRetryBlockedVerification || saving)}
               <Button
                 variant="primary"
                 icon={canRetryBlockedVerification ? 'refresh' : undefined}
@@ -888,8 +888,9 @@
               >
                 {canRetryBlockedVerification ? 'Retry verification' : 'Save changes'}
               </Button>
-            {:else}
-              <Button variant="primary" disabled={!canEnableOrSave} busy={saving} onclick={handleEnableOrSave}>
+            {:else if !saved.enabled}
+              <!-- A repair comes first: it is the page's one ruby until then. -->
+              <Button variant={repairFirst ? 'secondary' : 'primary'} disabled={!canEnableOrSave} busy={saving} onclick={handleEnableOrSave}>
                 Enable &amp; verify Workstation Mode
               </Button>
               {#if dirty}
@@ -1159,6 +1160,10 @@
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius);
     background: var(--sunken);
+  }
+  /* Its icon lines up with the fields above it. */
+  .import {
+    margin-inline-start: calc(-1 * var(--space-3) - 2px);
   }
   .import-head {
     display: flex;

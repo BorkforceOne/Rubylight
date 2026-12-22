@@ -2347,7 +2347,7 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
   assert.match(readinessHtml, /Turn off clipboard history and sync/);
   assert.match(readinessHtml, /Review repair/);
 
-  // Ready with no unsaved edits: Save changes stays disabled.
+  // Ready with no unsaved edits: nothing to save, so no button for it.
   const readyHtml = render(SetupPanel, {
     props: {
       saved,
@@ -2360,9 +2360,6 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
       onreset: () => {},
     },
   }).body;
-  assert.match(
-    readyHtml,
-    /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Save changes/,
-  );
-  assert.doesNotMatch(readyHtml, /Retry verification/);
+  assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
+  assert.match(readyHtml, /Turn off Workstation Mode/);
 });
