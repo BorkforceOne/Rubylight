@@ -2,7 +2,7 @@
 //! after idle (`docs/wake-and-audio-design.md`, A.3 to A.5). Everything
 //! Windows answers goes through [`PowerSystem`], which tests replace with a
 //! fake.
-use crate::state::Host;
+use crate::{session_control::locked, state::Host};
 use anyhow::{Context, Result};
 #[cfg(test)]
 use butterpollo_session::wake::idle;
@@ -227,10 +227,6 @@ impl Default for Wake {
             revision: Mutex::new((0, 0)),
         }
     }
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Wake {

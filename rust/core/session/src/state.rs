@@ -59,6 +59,13 @@ fn in_use(error: &anyhow::Error, path: &Path) -> bool {
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_write(path, &serde_json::to_vec_pretty(value)?)
 }
+/// Delete `path`; one that is already gone is fine.
+pub fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
 fn default_permission() -> u32 {
     FIRST_DEVICE_PERMISSION
 }

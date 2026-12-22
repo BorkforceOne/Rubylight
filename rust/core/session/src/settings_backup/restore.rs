@@ -547,14 +547,7 @@ impl TxWriter {
 
     fn remove(&mut self, path: &Path) -> Result<()> {
         self.snapshot(path)?;
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("removing {}", path.display()));
-            }
-        }
-        Ok(())
+        crate::state::remove_if_there(path).with_context(|| format!("removing {}", path.display()))
     }
 
     fn read(&self, path: &Path) -> Result<Option<Vec<u8>>> {
@@ -570,13 +563,11 @@ impl TxWriter {
                         errors.push(format!("rolling back {}: {error:#}", path.display()));
                     }
                 }
-                None => match std::fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
+                None => {
+                    if let Err(error) = crate::state::remove_if_there(&path) {
                         errors.push(format!("rolling back {}: {error}", path.display()));
                     }
-                },
+                }
             }
         }
         if !errors.is_empty() {

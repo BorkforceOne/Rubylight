@@ -274,10 +274,7 @@ impl LeaseRecord {
             return;
         }
         let result = if leases.is_empty() {
-            match std::fs::remove_file(&self.path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-                _ => Ok(()),
-            }
+            butterpollo_session::state::remove_if_there(&self.path).map_err(Into::into)
         } else {
             butterpollo_session::state::write_json(&self.path, &leases)
         };
