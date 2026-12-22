@@ -176,7 +176,7 @@ fn state_of(event: &Input) -> Option<State> {
     if *active == 0 || u32::from(*id) < first {
         return Some(State::default());
     }
-    (u32::from(*id) == first).then(|| State {
+    (u32::from(*id) == first).then_some(State {
         // The low half is XInput's own layout. Paddles, touchpad and share
         // follow above it, and this pad has none.
         buttons: (*buttons & 0xffff) as u16,

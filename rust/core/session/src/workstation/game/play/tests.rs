@@ -362,7 +362,7 @@ fn a_loss_or_a_cancelled_start_during_any_step_never_reaches_the_game() {
             let mut test = Test::new();
             test.pc.borrow_mut().during = Some((step, loss));
             assert!(test.launch(TABLET, GAME, "one").is_err(), "{step:?}");
-            assert_eq!(test.pc.borrow().starts, [], "{step:?}");
+            assert!(test.pc.borrow().starts.is_empty(), "{step:?}");
             test.nothing_left();
         }
     }
@@ -399,7 +399,7 @@ fn evidence_of_another_start_or_session_counts_as_none() {
         let mut test = Test::new();
         test.pc.borrow_mut().forge = Some(forge);
         assert_eq!(test.launch(TABLET, GAME, "one"), Err(Refusal::Picture));
-        assert_eq!(test.pc.borrow().starts, []);
+        assert!(test.pc.borrow().starts.is_empty());
         test.nothing_left();
     }
     let changes: [fn(&mut Pc); 4] = [
@@ -412,7 +412,7 @@ fn evidence_of_another_start_or_session_counts_as_none() {
         let mut test = Test::new();
         change(&mut test.pc.borrow_mut());
         assert!(test.launch(TABLET, GAME, "one").is_err());
-        assert_eq!(test.pc.borrow().starts, []);
+        assert!(test.pc.borrow().starts.is_empty());
         test.nothing_left();
     }
 }
@@ -433,7 +433,7 @@ fn a_slow_start_is_given_up_before_the_game_runs() {
         }),
         Err(Refusal::TooSlow)
     );
-    assert_eq!(test.pc.borrow().starts, []);
+    assert!(test.pc.borrow().starts.is_empty());
     test.nothing_left();
 }
 
@@ -581,7 +581,7 @@ fn a_stop_before_the_start_counts_as_one_during_it() {
         .launch(want(TABLET, GAME), "one", &move || held.holds());
     assert_eq!(start, Err(Refusal::NotAllowed));
     assert!(!since.holds() && test.plays.gate().since().holds());
-    assert_eq!(test.pc.borrow().starts, []);
+    assert!(test.pc.borrow().starts.is_empty());
     test.nothing_left();
 }
 

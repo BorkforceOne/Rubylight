@@ -834,6 +834,7 @@ mod tests {
             port: DEFAULT_WORK_PORT,
             playback: true,
             microphone: true,
+            background_games: true,
             presentation_default: PresentationMode::Desktop,
             applications: vec![
                 ApprovedAppConfig {
