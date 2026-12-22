@@ -46,7 +46,9 @@ pub use butterpollo_stream::session_actions::{
     Action, Failure, permission_required, require, require_host_control, require_view_or_launch,
     session_action,
 };
-use butterpollo_stream::{extensions, network, state::Shared, stream, tls::Connection, updater};
+use butterpollo_stream::{
+    extensions, network, nvhttp, state::Shared, stream, tls::Connection, updater,
+};
 use rubylight_native_api as native_api;
 use rubylight_native_api::{
     capabilities::{Capabilities, HostInfo, Permissions},
@@ -383,12 +385,13 @@ async fn unknown() -> ApiFailure {
 }
 
 /// The paired device behind this connection, as the console has it now; its second screen for a
-/// request of that screen ([`nvhttp::as_requested`]).
+/// request of that screen ([`nvhttp::as_requested`]). A device the PC knows but refuses is told
+/// what to turn on, under the same code: pairing again would not help it.
 pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
     let not_paired = || {
         Failure::new(
             ErrorCode::NotPaired,
-            "This device is not paired with this host, or it is turned off. Pair it first.",
+            "This device is not paired with this host. Pair it first.",
         )
     };
     let der = connection
@@ -396,15 +399,23 @@ pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Fail
         .as_deref()
         .filter(|_| connection.tls)
         .ok_or_else(not_paired)?;
-    h.paired
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .client_by_certificate(der)
+    let state = h.paired.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(client) = state.client_by_certificate(der) {
         // An invited device's time ends here, not at the sweep that unpairs it later.
-        .filter(|client| !butterpollo_stream::invites::invited_expired(client))
-        .cloned()
-        .map(|client| butterpollo_stream::nvhttp::as_requested(client, connection))
-        .ok_or_else(not_paired)
+        if butterpollo_stream::invites::invited_expired(client) {
+            return Err(not_paired());
+        }
+        return Ok(nvhttp::as_requested(client.clone(), connection));
+    }
+    Err(match state.refused_by_certificate(der) {
+        Some(known) if !known.enabled => {
+            Failure::new(ErrorCode::NotPaired, nvhttp::CLIENT_DISABLED)
+                .explained("This device is switched off on the PC", None)
+        }
+        Some(_) => Failure::new(ErrorCode::NotPaired, nvhttp::CLIENT_NOT_PERMITTED)
+            .explained("This device needs a permission", None),
+        None => not_paired(),
+    })
 }
 
 fn validate_json_content_type(request: &Request) -> Result<(), Failure> {
@@ -681,6 +692,68 @@ mod tests {
     use tokio_util::io::ReaderStream;
 
     const LIMIT: usize = 64 * 1024;
+
+    #[test]
+    fn a_switched_off_device_is_told_what_to_turn_on_and_not_to_pair() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let device = butterpollo_crypto::crypto::Identity::generate().unwrap();
+        let connection = Connection {
+            peer: "192.168.1.20:5000".parse().unwrap(),
+            local: "192.168.1.69:47984".parse().unwrap(),
+            certificate: Some(device.der.clone()),
+            tls: true,
+            second_screen: false,
+        };
+        let refused = |connection: &Connection| {
+            let error = caller(&f.host, connection).unwrap_err().into_api_error();
+            assert_eq!(error.code, ErrorCode::NotPaired);
+            [Some(error.message), error.title, error.next_step]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        assert!(refused(&connection).contains("Pair it first"));
+
+        let client = Client {
+            name: "TV".into(),
+            cert: device.certificate.clone(),
+            uuid: "tv".into(),
+            perm: u32::MAX,
+            enabled: false,
+            extra: Default::default(),
+        };
+        let add = |client| {
+            f.host
+                .paired
+                .write()
+                .unwrap()
+                .add(&f.host.paired_path, client)
+                .unwrap();
+        };
+        add(client);
+        let said = refused(&connection);
+        assert!(said.contains("Allow this device to connect"), "{said}");
+        assert!(!said.to_lowercase().contains("pair"), "{said}");
+        // Without TLS nothing proves the certificate, so nothing says it is known.
+        let plain = Connection {
+            tls: false,
+            ..connection.clone()
+        };
+        assert!(refused(&plain).contains("Pair it first"));
+
+        // Switched on but without any permission: pairing again would not help either.
+        let set = |enabled, perm| {
+            let mut state = f.host.paired.write().unwrap();
+            state.clients[0].enabled = enabled;
+            state.clients[0].perm = perm;
+        };
+        set(true, 0);
+        let said = refused(&connection);
+        assert!(!said.to_lowercase().contains("pair"), "{said}");
+        set(true, u32::MAX);
+        assert_eq!(caller(&f.host, &connection).unwrap().uuid, "tv");
+    }
 
     #[tokio::test]
     async fn read_body_limit_accepts_payload_under_limit() {

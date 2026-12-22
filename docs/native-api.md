@@ -988,7 +988,7 @@ Every non-2xx answer has the same body:
 
 | HTTP | `code` | When |
 |---|---|---|
-| 403 | `not_paired` | No TLS client certificate, or the device is unknown or disabled, or was paired from an invite whose time ended |
+| 403 | `not_paired` | No TLS client certificate, or the device is unknown, switched off, has no permission at all, or was paired from an invite whose time ended. `message` says which; only an unknown device is told to pair |
 | 403 | `permission_required` | List, View or Launch missing, or Approve new devices on a `/pairing` route. `message` names the permission, as `authenticated()` does for the Moonlight endpoints |
 | 403 | `host_control_required` | Radeon write or restore, Close game or Install update without host control |
 | 403 | `file_transfer_disabled` / `forbidden` | Files: the host's File transfer setting is off / the device lacks Upload files or Download files |

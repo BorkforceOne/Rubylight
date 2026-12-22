@@ -172,6 +172,9 @@ pub(super) async fn pake_start(
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
         return json_error(StatusCode::FORBIDDEN, pairing::PAIRING_OFF);
     }
+    if switched_off(&h, client_der) {
+        return json_error(StatusCode::FORBIDDEN, CLIENT_DISABLED);
+    }
     let (locked, abandoned) = h.pake_sessions.lock().unwrap().locked_out(peer);
     strike_abandoned_approvals(&h, abandoned);
     if locked {
@@ -267,11 +270,14 @@ pub(super) async fn pake_start(
         guard.notify(&name, connection.peer);
         let response = tokio::time::timeout(SESSION_TTL, receiver).await;
         drop(guard);
-        let Ok(Ok((pin, approved_name, permission, approver))) = response else {
-            return json_error(
-                StatusCode::REQUEST_TIMEOUT,
-                "Nobody entered the PIN on the PC in time, or the pairing was cancelled there. Pair again.",
-            );
+        let (pin, approved_name, permission, approver) = match response {
+            Ok(Ok(approved)) => approved,
+            Ok(Err(_)) => {
+                return json_error(StatusCode::REQUEST_TIMEOUT, pairing::PAIRING_CANCELLED);
+            }
+            Err(_) => {
+                return json_error(StatusCode::REQUEST_TIMEOUT, pairing::PAIRING_TIMED_OUT);
+            }
         };
         (pin, approved_name, permission, None, approver, None)
     };
@@ -698,6 +704,88 @@ mod tests {
         let finished: serde_json::Value = serde_json::from_slice(&finish_body).unwrap();
         assert_eq!(finished["paired"], serde_json::json!(true));
         assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()).0);
+    }
+
+    #[tokio::test]
+    async fn refused_and_cancelled_starts_say_what_the_legacy_handshake_says() {
+        let f = crate::state::test_support::Fixture::new();
+        let client_id = test_client_identity();
+        let client_fp = cert_fingerprint_der(&client_id.der);
+        let host_fp = identity_fingerprint(&f.host.identity);
+        let peer: SocketAddr = "192.168.1.61:55555".parse().unwrap();
+        let start = || {
+            let (_, client_msg) = ClientPairing::begin("1234", &client_fp, &host_fp).unwrap();
+            pake_start(
+                State(f.host.clone()),
+                Extension(test_connection(peer, client_id.der.clone())),
+                Json(StartRequest {
+                    unique_id: "tv".into(),
+                    name: Some("TV".into()),
+                    client_msg_hex: hex::encode(&client_msg),
+                    otp_auth: None,
+                    salt_hex: None,
+                }),
+            )
+        };
+        async fn said(response: Response) -> (StatusCode, String) {
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, body["error"].as_str().unwrap().to_owned())
+        }
+
+        // Someone chooses Cancel on the PC: the waiting PIN goes, and its sender with it.
+        let cancel = async {
+            while f.host.pins.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            f.host.pins.lock().unwrap().clear();
+        };
+        let (cancelled, ()) = tokio::join!(start(), cancel);
+        assert_eq!(
+            said(cancelled).await,
+            (
+                StatusCode::REQUEST_TIMEOUT,
+                pairing::PAIRING_CANCELLED.into()
+            )
+        );
+
+        // The device is known and switched off: nobody is asked for a PIN.
+        let client = Client {
+            name: "TV".into(),
+            cert: client_id.certificate.clone(),
+            uuid: "tv".into(),
+            perm: u32::MAX,
+            enabled: false,
+            extra: Default::default(),
+        };
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .add(&f.host.paired_path, client)
+            .unwrap();
+        let refused = tokio::time::timeout(Duration::from_secs(20), start())
+            .await
+            .expect("the PC asked for a PIN");
+        assert_eq!(
+            said(refused).await,
+            (StatusCode::FORBIDDEN, CLIENT_DISABLED.into())
+        );
+        assert!(f.host.pins.lock().unwrap().is_empty());
+
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("enable_pairing".into(), "false".into());
+        assert_eq!(
+            said(start().await).await,
+            (StatusCode::FORBIDDEN, pairing::PAIRING_OFF.into())
+        );
     }
 
     #[test]

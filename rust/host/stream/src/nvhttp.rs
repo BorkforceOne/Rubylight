@@ -112,9 +112,12 @@ impl std::error::Error for LaunchFailure {}
 pub(crate) const CLIENT_NOT_PAIRED: &str =
     "This PC does not know this device. Pair it again, then start the stream.";
 /// This device's pairing record exists but the PC has it switched off.
-pub(crate) const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.";
+pub const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.";
+/// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
+/// certificate is no secret, so this doesn't say that the PC knows it.
+const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
 /// This device is paired and enabled but lacks the permission this launch needs.
-pub(crate) const CLIENT_NOT_PERMITTED: &str =
+pub const CLIENT_NOT_PERMITTED: &str =
     "Turn on Launch apps for this device in the Rubylight console, under Devices.";
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
 pub(crate) fn wait_for_teardown(
@@ -244,6 +247,15 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
         s,
     )
         .into_response()
+}
+/// Whether the device with this certificate is paired but switched off in the console. Pairing it
+/// again would change nothing: its record is kept as it is.
+fn switched_off(h: &Shared, der: &[u8]) -> bool {
+    let state = h.paired.read().unwrap();
+    state.client_by_certificate(der).is_none()
+        && state
+            .refused_by_certificate(der)
+            .is_some_and(|known| !known.enabled)
 }
 pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Result<Client> {
     if !connection.tls {
