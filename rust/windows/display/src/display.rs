@@ -19,6 +19,7 @@ mod hdr;
 mod hotplug;
 mod modes;
 mod monitor;
+mod real_hdr;
 mod recovery;
 pub mod rubylight_vdd;
 pub mod self_test;
@@ -32,6 +33,7 @@ pub use modes::{
     dpi_scale, highest_refresh, largest_scale, mode, output_scale, scale_percent, set_dpi_scale,
     set_mode, timing_matches, timing_matches_exact, virtual_scale,
 };
+pub use real_hdr::{is_real, screens};
 pub use recovery::{
     DisplayDiagnostics, DisplayStatus, Guard, Retained, Snapshot, apply_layout, baseline_nodes,
     leased_displays, restore_positions, stream_display_rotation,

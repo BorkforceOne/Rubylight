@@ -128,6 +128,29 @@ fn disconnected_user_sessions(host: u32) -> Result<Vec<u32>> {
     };
     Ok(disconnected_desktops(host, &sessions, session_has_user))
 }
+/// Whether this process's session is locked, so that whoever is at the PC has to sign in.
+pub fn session_locked() -> Result<bool> {
+    let session = current_session()?;
+    let mut buffer = PWSTR::null();
+    let mut bytes = 0;
+    // SAFETY: WTS allocates the buffer. Its size and level are checked before the one union
+    // member of level 1 is read, and it is freed once after the value was copied.
+    let flags = unsafe {
+        WTSQuerySessionInformationW(None, session, WTSSessionInfoEx, &mut buffer, &mut bytes)
+            .context("Windows did not say whether the session is locked")?;
+        let info = (!buffer.is_null() && bytes as usize >= size_of::<WTSINFOEXW>())
+            .then(|| buffer.0.cast::<WTSINFOEXW>().read_unaligned())
+            .filter(|info| info.Level == 1)
+            .map(|info| info.Data.WTSInfoExLevel1.SessionFlags as u32);
+        WTSFreeMemory(buffer.0.cast());
+        info
+    };
+    match flags {
+        Some(WTS_SESSIONSTATE_LOCK) => Ok(true),
+        Some(WTS_SESSIONSTATE_UNLOCK) => Ok(false),
+        other => bail!("Windows returned no lock state for the session: {other:?}"),
+    }
+}
 fn session_connection(session: u32) -> Result<(WTS_CONNECTSTATE_CLASS, u16)> {
     let mut buffer = PWSTR::null();
     let mut bytes = 0;

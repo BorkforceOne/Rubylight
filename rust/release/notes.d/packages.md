@@ -1,0 +1,1 @@
+- **Ready for package managers.** Setup has `--replace-host`, says with its exit code why it stopped (another streaming host, a running stream, no graphics card with a video encoder), and remembers which package manager ran it. **Settings → This PC → Updates** then names the command. Such an installation never replaces another streaming host unasked.

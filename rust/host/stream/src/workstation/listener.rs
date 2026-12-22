@@ -1,6 +1,7 @@
 //! Dedicated Work mTLS endpoint. No HTTP, guest, gaming or plaintext
 //! fallback. Frame limits, partial reads, channel sequence and key derivation
 //! belong to the shared Work transport.
+mod layout;
 mod webauthn;
 use super::{
     runtime::{Engine, Live, access_path},
@@ -1676,56 +1677,6 @@ fn session_healthy<D: ChildDesktop>(live: &mut Live<D>, m: &Attachment) -> bool 
             .is_some_and(|s| s.validate_attachment(m).is_ok())
 }
 
-/// How long a changing window may take to settle if there is nothing else to show.
-const WINDOW_SETTLE: Duration = Duration::from_secs(1);
-
-/// The feeds of a new layout with their applications, and why a window is missing.
-type OpenedWindows<S> = (Vec<Feed<S>>, Vec<u64>, Option<Error>);
-
-/// Keep the feeds in `retained` and open the other windows. One that closes or changes
-/// while it is opened is left out, and the next layout tries it again.
-fn open_windows<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
-    engine: &Engine<D>,
-    m: &Attachment,
-    apps: Vec<butterpollo_session::workstation::supervisor::Application>,
-    retained: &mut std::collections::BTreeMap<u64, Feed<S>>,
-    open: &impl Fn(
-        &mut Live<D>,
-        butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Error>,
-) -> Result<OpenedWindows<S>, Error> {
-    let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-    if !live
-        .workstation()
-        .is_some_and(|s| s.validate_attachment(m).is_ok())
-    {
-        return Err(Error::Denied);
-    }
-    let mut feeds = Vec::with_capacity(apps.len());
-    let mut opened = Vec::with_capacity(apps.len());
-    let mut refused = None;
-    for app in apps {
-        let feed = match retained.remove(&app.id) {
-            Some(feed) => Ok(feed),
-            None => open(&mut live, app),
-        };
-        match feed {
-            Ok(feed) => {
-                feeds.push(feed);
-                opened.push(app.id);
-            }
-            Err(error) => {
-                tracing::debug!(app_id = app.id, ?error, "workstation window did not open");
-                if !session_healthy(&mut live, m) {
-                    return Err(error);
-                }
-                refused = Some(error);
-            }
-        }
-    }
-    Ok((feeds, opened, refused))
-}
-
 fn sort_retirement_indices(failed: &mut Vec<usize>) {
     failed.sort_unstable_by(|a, b| b.cmp(a));
     failed.dedup();
@@ -1830,6 +1781,7 @@ fn serve_loop_inner<
     let mut viewer_budget = ViewerBudget::new(Instant::now());
     let mut deferred_input: VecDeque<DeferredInput> = VecDeque::new();
     let mut pending_input_bind = false;
+    let mut layout = layout::LayoutRequest::default();
     let mut transfer = None;
     let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
     let mut first = true;
@@ -1928,8 +1880,8 @@ fn serve_loop_inner<
                         }
                     }
                 }
-                if input_waits(pending_input_bind, &deferred_input) {
-                    // Whatever comes next has to wait for the input before it. The
+                if layout.is_waiting() || input_waits(pending_input_bind, &deferred_input) {
+                    // Whatever comes next has to wait for the input or layout before it. The
                     // checks that normally come before a read still have to run.
                     if let Err(error) = live_ref.check_channels(member) {
                         let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
@@ -2025,6 +1977,9 @@ fn serve_loop_inner<
                     live_ref.recheck_isolation().map_err(|_| Error::Denied)?;
                     check = Instant::now();
                 }
+                if layout.is_waiting() {
+                    break;
+                }
                 let event = socket.receive_if_ready()?.map(Event::Other);
                 (socket, None, event)
             };
@@ -2055,87 +2010,7 @@ fn serve_loop_inner<
                         }
                         deferred_input.clear();
                         pending_input_bind = false;
-                        // Drop engine.live before joining background feed workers.
-                        drop(live.take());
-                        let mut feeds = Vec::with_capacity(workers.len());
-                        let stalled = drain_workers(workers, &mut feeds, ids, audience);
-                        if stalled {
-                            *browser = None;
-                            *browser_feed = None;
-                            *browser_member = None;
-                        }
-                        let (_, mut apps) = engine.windows(&m).ok_or(Error::Denied)?;
-                        if !apps.iter().map(|app| app.id).eq(ids.iter().copied()) {
-                            let mut retained = std::mem::take(ids)
-                                .into_iter()
-                                .zip(std::mem::take(&mut feeds))
-                                .collect::<std::collections::BTreeMap<_, _>>();
-                            let until = Instant::now() + WINDOW_SETTLE;
-                            let opened = loop {
-                                let (open_feeds, opened, refused) =
-                                    open_windows(engine, &m, apps, &mut retained, &open)?;
-                                feeds = open_feeds;
-                                let Some(error) = refused.filter(|_| feeds.is_empty()) else {
-                                    break opened;
-                                };
-                                if Instant::now() >= until {
-                                    return Err(error);
-                                }
-                                butterpollo_win_graphics::timing::wait(Duration::from_millis(50));
-                                apps = engine.windows(&m).ok_or(Error::Denied)?.1;
-                            };
-                            let removed_any = !retained.is_empty();
-                            for mut retired in retained.into_values() {
-                                retired.retire();
-                            }
-                            if removed_any || !senders.is_empty() || stalled {
-                                // A viewer must explicitly subscribe to the new layout.
-                                audience.clear();
-                                *browser = None;
-                                *browser_feed = None;
-                                *browser_member = None;
-                            }
-                            *ids = opened;
-                            if let Some(p) = engine
-                                .publisher
-                                .lock()
-                                .map_err(|_| Error::Unavailable)?
-                                .as_mut()
-                                && p.owner == m
-                            {
-                                p.apps.clone_from(&*ids);
-                            }
-                        } else if stalled {
-                            // A stalled worker was retired and the new layout already matches
-                            // the surviving feeds; drop viewers so they resubscribe cleanly
-                            // to the updated track indices and sync publisher state.
-                            audience.clear();
-                            if let Some(p) = engine
-                                .publisher
-                                .lock()
-                                .map_err(|_| Error::Unavailable)?
-                                .as_mut()
-                                && p.owner == m
-                            {
-                                p.apps.clone_from(&*ids);
-                            }
-                        }
-                        let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
-                        senders = socket
-                            .respond(|tls, r, send| {
-                                video::subscribe_tls_unlocked(
-                                    &*engine.live,
-                                    &m,
-                                    tls,
-                                    r,
-                                    &mut tracks,
-                                    send,
-                                )
-                            })
-                            .map_err(|_| Error::Denied)?;
-                        workers.extend(feeds.drain(..).map(FeedWorker::new));
-                        engine.resources.services.publisher_pinned(&m, ids);
-                        next_feed = 0;
+                        layout.arrived(Instant::now());
                         break;
                     }
                     (Some(b"RWBN"), Some(7 | 8 | 11)) if m.role == Role::Control => {
@@ -2416,6 +2291,71 @@ fn serve_loop_inner<
                 } else {
                     clip_state.sync_link(None);
                 }
+            }
+        }
+        if layout.look_due(Instant::now()) {
+            let socket = if let Some(member) = member.as_mut() {
+                member.transport()
+            } else {
+                viewer.as_mut().ok_or(Error::Stale)?
+            };
+            // The list can fail as a whole while a window closes or changes.
+            let apps = engine.windows(&m).map(|(_, apps)| apps).unwrap_or_default();
+            let mut streams = layout::Streams {
+                workers: &mut *workers,
+                ids: &mut *ids,
+                senders: &mut senders,
+                audience: &mut *audience,
+            };
+            let mut arranged = streams.arrange(engine, &m, &apps, &open)?;
+            if arranged.open {
+                let answer = with_ready_feeds(streams.workers, |feeds| {
+                    let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
+                    socket.respond(|tls, r, send| {
+                        video::subscribe_tls_unlocked(&*engine.live, &m, tls, r, &mut tracks, send)
+                    })
+                });
+                match answer {
+                    Ok(subscribed) => {
+                        *streams.senders = subscribed;
+                        layout.answered();
+                    }
+                    Err(error) => {
+                        tracing::debug!(?error, "workstation layout refused");
+                        layout.refused();
+                        streams.retire_all();
+                        arranged.changed = true;
+                        arranged.viewers_cleared = true;
+                        if !layout::survived(engine, socket, &m) {
+                            return Err(Error::Denied);
+                        }
+                    }
+                }
+                next_feed = 0;
+            } else if layout.found_nothing(Instant::now()) {
+                tracing::debug!("no workstation window is open, layout refused");
+                layout::refuse(socket, &m);
+                if !layout::survived(engine, socket, &m) {
+                    return Err(Error::Denied);
+                }
+            }
+            if arranged.viewers_cleared {
+                *browser = None;
+                *browser_feed = None;
+                *browser_member = None;
+            }
+            if arranged.changed
+                && let Some(p) = engine
+                    .publisher
+                    .lock()
+                    .map_err(|_| Error::Unavailable)?
+                    .as_mut()
+                && p.owner == m
+            {
+                p.apps.clone_from(&*ids);
+            }
+            if arranged.open || arranged.changed {
+                engine.resources.services.publisher_pinned(&m, ids);
             }
         }
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));

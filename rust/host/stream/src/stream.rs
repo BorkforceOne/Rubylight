@@ -24,6 +24,7 @@ pub(crate) mod frame_warp;
 mod frame_warp_prior;
 mod game_audio;
 mod hdr;
+pub(crate) mod hdr_picture;
 mod input_only_video;
 mod instance_audio;
 mod keyboard_layout;

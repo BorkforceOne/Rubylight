@@ -34,6 +34,8 @@ pub(super) struct LinkCfg {
     /// Airtime stall: capacity 0 for the last `stall_ms` of every `stall_every_ms`.
     pub stall_every_ms: u64,
     pub stall_ms: u64,
+    /// More airtime stalls, `(from_ms, to_ms)`, ascending and apart.
+    pub stalls: Vec<(u64, u64)>,
     /// Foreign constant-rate traffic sharing the bottleneck.
     pub cross_kbps: u32,
 }
@@ -52,6 +54,7 @@ impl Default for LinkCfg {
             burst_loss_ppm: 0,
             stall_every_ms: 0,
             stall_ms: 0,
+            stalls: vec![],
             cross_kbps: 0,
         }
     }
@@ -116,6 +119,15 @@ impl Link {
 
     /// The end of the stall `t_us` falls in, if it does.
     fn stall_end_us(&self, t_us: u64) -> Option<u64> {
+        let after = self
+            .cfg
+            .stalls
+            .partition_point(|&(from, _)| from * 1_000 <= t_us);
+        if let Some(&(_, to)) = after.checked_sub(1).and_then(|i| self.cfg.stalls.get(i))
+            && t_us < to * 1_000
+        {
+            return Some(to * 1_000);
+        }
         let every = self.cfg.stall_every_ms * 1_000;
         if every == 0 || self.cfg.stall_ms == 0 {
             return None;
@@ -127,6 +139,12 @@ impl Link {
     /// How long a packet offered now would wait, µs: the queue delay.
     pub(super) fn queue_us(&self, now_us: u64) -> u64 {
         self.busy_until_us.saturating_sub(now_us)
+    }
+
+    /// How long a packet offered now would wait, µs, a stall included.
+    pub(super) fn wait_us(&self, now_us: u64) -> u64 {
+        let start = self.busy_until_us.max(now_us);
+        self.stall_end_us(start).unwrap_or(start) - now_us
     }
 
     /// Offer one packet of `bytes` at `t_us`. Offers must come in time order.
@@ -211,6 +229,26 @@ mod tests {
             2,
         );
         assert_eq!(link.offer(950_000, 1_000), Fate::Arrived(1_001_000));
+    }
+
+    #[test]
+    fn listed_stalls_hold_packets_until_they_end() {
+        let mut link = Link::new(
+            LinkCfg {
+                capacity: vec![(0, 8_000)],
+                buffer_ms: 200,
+                base_delay_ms: 0,
+                stalls: vec![(100, 130), (320, 350)],
+                ..LinkCfg::default()
+            },
+            2,
+        );
+        assert_eq!(link.offer(99_000, 1_000), Fate::Arrived(100_000));
+        assert_eq!(link.wait_us(110_000), 20_000);
+        assert_eq!(link.offer(110_000, 1_000), Fate::Arrived(131_000));
+        assert_eq!(link.offer(130_000, 1_000), Fate::Arrived(132_000));
+        assert_eq!(link.wait_us(200_000), 0);
+        assert_eq!(link.offer(349_999, 1_000), Fate::Arrived(351_000));
     }
 
     #[test]

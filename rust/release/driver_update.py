@@ -1,7 +1,7 @@
 """Proves the update from published releases with their drivers, and the removal, on a GitHub runner.
 
-usage: driver_update.py update --candidate DIR --old rubylight-setup-<version>.exe [--signed]
-       driver_update.py fresh --candidate DIR [--signed]
+usage: driver_update.py update --candidate DIR --old rubylight-setup-<version>.exe [--signed] [--without-xinput]
+       driver_update.py fresh --candidate DIR [--signed] [--without-xinput]
        driver_update.py needed
        driver_update.py passed COMMIT
 
@@ -35,7 +35,9 @@ What a runner cannot show, and this never claims:
 - Windows 10 and 11 themselves. The runner is Windows Server 2025, the same build as Windows 11
   24H2, without Smart App Control.
 - Setup's windows: every run is quiet, so what a person sees and answers is not covered.
-- XInput. The runner's Windows has no driver for it, so the controller is read as raw input.
+- XInput, on a Windows without its files, as GitHub's Windows Server 2025 was in December 2026. The
+  controller is still read as raw input, but the run fails for it: that games see the controller is
+  not shown. `--without-xinput`, for a run by hand, lists it as not tested instead.
 - The console's own download of an update: setup is started as the host starts it, not by it.
 - A real power cut. Setup is killed and the service started again; Windows itself does not restart.
 
@@ -72,6 +74,8 @@ EXPECTED_SETUP_LOG = (
     # taskkill's own answer about a program that does not run.
     r'^ERROR: The process "[^"]+" not found\.$',
 )
+# Without these Windows itself has no XInput for a HID controller.
+XINPUT_FILES = (r'C:\Windows\INF\xinputhid.inf', r'C:\Windows\System32\xinput1_4.dll')
 # A push runs this when one of these changed since the last push that passed it.
 WATCHED = (
     'rust/setup/', 'rust/service/', 'rust/service.ps1', 'rust/drivers/', 'rust/windows/io/src/input.rs',
@@ -208,11 +212,16 @@ class Report:
         print(f"{'PASS' if passed else 'FAIL'} {name}{f': {detail}' if detail else ''}", flush=True)
         return bool(passed)
 
+    def not_tested(self, name, why):
+        """A check left out on purpose: neither passed nor failed, and never quiet."""
+        self.rows.append((name, None, f'NOT TESTED: {why}'))
+        print(f'::warning::NOT TESTED {name}: {why}', flush=True)
+
     @contextlib.contextmanager
     def step(self, name, needed=False):
         """Everything in it is one part of the run: an error there is one failed check, and the rest goes on
         unless the step is `needed`; a warning in a log never stops the run."""
-        failures = lambda: sum(not passed and not name.endswith('log is clean') for name, passed, _ in self.rows)
+        failures = lambda: sum(passed is False and not name.endswith('log is clean') for name, passed, _ in self.rows)
         started, failed = time.monotonic(), failures()
         print(f'::group::{name}', flush=True)
         try:
@@ -228,17 +237,17 @@ class Report:
             raise Stop(name)
 
     def finish(self):
-        failed = [row for row in self.rows if not row[1]]
+        failed = [row for row in self.rows if row[1] is False]
         cell = lambda text: text.replace('|', '\\|').replace('\n', ' ')
         table = ['| | Check | |', '|---|---|---|'] + [
-            f"| {'✅' if passed else '❌'} | {cell(name)} | {cell(detail)} |" for name, passed, detail in self.rows]
+            f"| {'⚠️' if passed is None else '✅' if passed else '❌'} | {cell(name)} | {cell(detail)} |" for name, passed, detail in self.rows]
         (self.folder / 'result.md').write_text('\n'.join(table) + '\n', encoding='utf-8')
         if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(summary, 'a', encoding='utf-8') as out:
                 out.write('\n'.join(table) + '\n')
         for name, _, detail in failed:
             print(f'::error::{name}: {detail}'.replace('\n', ' '), flush=True)
-        return 1 if failed or not self.rows else 0
+        return 1 if failed or not any(passed for _, passed, _ in self.rows) else 0
 
 
 # Windows.
@@ -530,8 +539,9 @@ class Device:
 # What an installation must be.
 
 class Test:
-    def __init__(self, report, candidate, signed=False):
+    def __init__(self, report, candidate, signed=False, without_xinput=False):
         self.report, self.check, self.step, self.signed = report, report.check, report.step, signed
+        self.without_xinput = without_xinput
         [self.setup], [package] = candidate.glob('*setup-*.exe'), candidate.glob('*.zip')
         with zipfile.ZipFile(package) as archive:
             archive.extractall(report.folder.parent / 'package')
@@ -589,6 +599,17 @@ class Test:
             with self.step(f'{label}: {check.__name__.replace("_", " ")}'):
                 check(self, label)
 
+    def xinput(self, label):
+        """Whether the probe can read the controller through XInput too. If not, that alone fails."""
+        missing = [path for path in XINPUT_FILES if not os.path.isfile(path)]
+        if missing:
+            name, why = f'{label}: XInput shows the controller to games', f"this Windows lacks {' and '.join(missing)}"
+            if self.without_xinput:
+                self.report.not_tested(name, why)
+            else:
+                self.check(name, False, f'not tested, {why}')
+        return not missing
+
     def input(self, label, *options):
         """Reads the input of all four virtual devices back, as another program."""
         if not self.probe:
@@ -596,10 +617,7 @@ class Test:
             self.check(f'{label}: controller, keyboard, mouse and touchpad arrive', False,
                        'not tested, there is no installed_driver_probe.exe beside the candidate')
             return
-        # Without these two files Windows itself has no XInput for a HID controller.
-        xinput = all(map(os.path.isfile, (r'C:\Windows\INF\xinputhid.inf', r'C:\Windows\System32\xinput1_4.dll')))
-        if not xinput:
-            print('::notice::this Windows has no XInput driver; the controller is read through raw input only')
+        xinput = self.xinput(label)
         command = [str(self.probe), '--gamepad', SETTINGS['gamepad'], *(['--xinput'] if xinput else []), *options]
         lines, output = queue.Queue(), []
         errors = open(self.report.folder / f'probe-{re.sub(r"[^a-z0-9]+", "-", label.lower())}.log', 'w', encoding='utf-8')
@@ -1006,8 +1024,9 @@ def changed_since(base, commit):
 
 def passing(query):
     """The commits of Rubylight Windows' newest runs that passed this test."""
+    # A pull request brings its own workflow, whose jobs could have any name.
     runs = api(f'actions/workflows/rust-windows.yml/runs?status=success&{query}',
-               '.workflow_runs[] | {id, sha: .head_sha} | tojson')
+               '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {id, sha: .head_sha} | tojson')
     for found in runs[:20]:
         if tested(api(f"actions/runs/{found['id']}/jobs", '.jobs[] | {name, conclusion} | tojson')):
             yield found['sha']
@@ -1048,6 +1067,7 @@ def main():
     parser.add_argument('--candidate', type=pathlib.Path)
     parser.add_argument('--old', type=pathlib.Path)
     parser.add_argument('--signed', action='store_true')
+    parser.add_argument('--without-xinput', action='store_true')
     args = parser.parse_args()
     # A runner's pipe is not UTF-8, and a driver's or Windows' text must not end the run.
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -1071,7 +1091,7 @@ def main():
     try:
         with report.step('This runner', needed=True):
             print(run(['cmd', '/c', 'ver']).stdout, run(['query', 'session'], ok=None).stdout)
-            test = Test(report, args.candidate.resolve(), args.signed)
+            test = Test(report, args.candidate.resolve(), args.signed, args.without_xinput)
             print(f'candidate {test.version} in {test.setup.name}, drivers {test.driver_versions}')
             if args.signed:
                 catalogs = [(test.package / inf).with_suffix('.cat') for inf in INFS.values()]

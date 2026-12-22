@@ -79,6 +79,18 @@ impl XInput {
     }
 }
 
+/// Waits until the slot's pad has started, as the gamepad thread's polls do.
+fn started(pads: &mut Client, slot: u32) -> Result<()> {
+    wait_until(Instant::now() + 2 * START_TIMEOUT, || {
+        match pads.place(slot) {
+            Ok(Place::Ready(_)) => Some(Ok(())),
+            Ok(Place::Starting(_)) => None,
+            Err(error) => Some(Err(error)),
+        }
+    })
+    .with_context(|| format!("slot {slot} still starts"))?
+}
+
 #[test]
 #[ignore = "plugs four pads on the installed gamepad driver; for a throw-away PC without controllers"]
 fn four_pads_reach_games_through_every_xinput_library() -> Result<()> {
@@ -90,6 +102,7 @@ fn four_pads_reach_games_through_every_xinput_library() -> Result<()> {
     for slot in 0..4 {
         let asked = Instant::now();
         pads.plug(slot)?;
+        started(&mut pads, slot)?;
         let plugged = asked.elapsed();
         let now = main.settle(slot as usize + 1)?;
         println!("pad {slot}: plugged in {plugged:?}, players {now:?}");
@@ -199,10 +212,11 @@ fn four_pads_reach_games_through_every_xinput_library() -> Result<()> {
     );
 
     // The second leaves: the others stay who they were, and its place is free again.
-    pads.unplug(1)?;
+    pads.unplug(1);
     let left = main.settle(3)?;
     ensure!(!left.contains(&players[1]), "the wrong pad left: {left:?}");
     pads.plug(1)?;
+    started(&mut pads, 1)?;
     main.settle(4)?;
     pads.submit(1, 0x1000, 0, 0, &[0; 4])?;
     wait_until(Instant::now() + NOTICE, || {
@@ -231,6 +245,7 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
     );
     let mut pads = Client::open(None);
     pads.plug(0)?;
+    started(&mut pads, 0)?;
     xinput.settle(1)?;
     println!("holding a pad for {seconds} s");
     let until = Instant::now() + Duration::from_secs(seconds);
@@ -239,14 +254,17 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
     while Instant::now() < until {
         turn = turn.wrapping_add(1);
         if let Err(error) = pads.submit(0, 0, turn, 0, &[0; 4]) {
-            let since = *lost.get_or_insert_with(|| {
+            if lost.is_none() {
                 println!("the pad is gone: {error:#}");
-                Instant::now()
-            });
-            if pads.plug(0).is_ok() {
-                println!("the pad is back after {:?}", since.elapsed());
-                lost = None;
+                lost = Some(Instant::now());
             }
+            // Refused for a while after a failed start.
+            let _ = pads.plug(0);
+        } else if let Some(since) = lost
+            && matches!(pads.place(0), Ok(Place::Ready(_)))
+        {
+            println!("the pad is back after {:?}", since.elapsed());
+            lost = None;
         }
         std::thread::sleep(Duration::from_millis(100));
     }

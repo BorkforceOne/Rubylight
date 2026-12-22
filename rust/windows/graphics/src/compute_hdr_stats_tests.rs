@@ -291,7 +291,7 @@ fn pixel_pq(image: &Image, x: u32, y: u32) -> f32 {
             let word = u32::from_le_bytes(image.bytes[at..at + 4].try_into().unwrap());
             (word & 1023) as f32 / 1023.
         }
-        Pixel::Bgra8 => unreachable!("an SDR source"),
+        Pixel::Bgra8 | Pixel::RgbaF16Pq => unreachable!("not a source of these tests"),
     }
 }
 /// The CPU's own samples at the pass's cell centres: the histogram and extremes.

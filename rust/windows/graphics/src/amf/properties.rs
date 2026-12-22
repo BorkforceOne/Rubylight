@@ -502,13 +502,12 @@ impl Encoder {
         options: &butterpollo_config::config::Config,
     ) -> Option<Box<dynamic::Dynamic>> {
         let wanted = dynamic::wanted(&self.config, options)?;
-        let packed = self.config.chroma_packing != 0;
-        if self.compute.is_none() && !packed {
+        let measures = wanted.packed != Some(dynamic::Packed::Static);
+        if self.compute.is_none() && measures {
             self.graphics_stats = Some(Box::new(crate::gpu_color::HdrStats::new(&self._device)));
         }
         let dynamic = dynamic::start(
             wanted,
-            packed,
             stats(
                 self.compute.as_deref_mut(),
                 self.graphics_stats.as_deref_mut(),

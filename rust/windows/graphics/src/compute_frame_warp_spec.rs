@@ -119,7 +119,8 @@ pub(super) fn constants(
     let grid = pass.hud.map_or((0, 0), |hud| hud.grid);
     let pixel = match pixel {
         Pixel::Bgra8 => 0,
-        Pixel::RgbaF16 => 1,
+        // HDR10 codes Windows composed as sRGB still grow with the light, all this pass needs.
+        Pixel::RgbaF16 | Pixel::RgbaF16Pq => 1,
         Pixel::Rgba10Pq => 2,
     };
     let layout = layout.copied().unwrap_or(Layout {
