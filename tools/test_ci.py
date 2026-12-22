@@ -120,8 +120,9 @@ class Filters(unittest.TestCase):
                     self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
                     self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
 
-    def test_a_nightjar_release_restores_the_apple_libraries_main_built(self):
-        # A release only restores these caches, so a key main never writes means a cold build.
+    def test_a_nightjar_release_shares_its_apple_library_caches(self):
+        # Only a pull request, a manual run of ios.yml or macos.yml, and an earlier dry run fill these in
+        # the nightjar repository. One key per library set lets the release use what any of them built.
         def media_keys(name):
             workflow = yaml.safe_load((ci.ROOT / f'client/.github/workflows/{name}.yml').read_text(encoding='utf-8'))
             steps = [step for job in workflow['jobs'].values() for step in job.get('steps', [])]
@@ -490,7 +491,7 @@ class Filters(unittest.TestCase):
             desktop_steps = wf['jobs']['desktop']['steps']
             first = next(s for s in desktop_steps if s.get('name') in ('Test the desktop client', 'Test and lint the desktop client'))
             # Clippy covers the workspace in one of the jobs.
-            self.assertIn('cargo clippy --workspace --all-targets --locked -- -D warnings',
+            self.assertIn('cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings',
                           '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps']), wf_path)
             pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
@@ -1642,7 +1643,6 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertIn('"tvos-release"', preflight.split('optional_files = {', 1)[1].split('all_known_files =', 1)[0])
         runs = '\n'.join(s.get('run', '') for s in steps)
         self.assertIn('"tvos-release": ["tvos"]', runs)
-        self.assertEqual(runs.count('iOS/iPadOS and Apple TV .ipa with an ad-hoc signature'), 2)
         self.assertRegex(runs, r'\("tvos-release", "tvos", \[\n\s+f"nightjar-tvos-\{version\}-arm64\.ipa",\n\s+\], False\)')
         publish = next(s['run'] for s in steps if s.get('id') == 'publish')
         self.assertIn('ipa="tvos/nightjar-tvos-${VERSION}-arm64.ipa"', publish)
@@ -1691,7 +1691,6 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         runs = '\n'.join(s.get('run', '') for s in steps)
         self.assertIn('"decky-release": ["decky-plugin"]', runs)
         self.assertIn('("decky-release", "decky-plugin", [', runs)
-        self.assertEqual(runs.count('LG webOS .ipk; Decky plugin ZIP) are not signed'), 2)
         # One fixed name: Decky users type releases/latest/download/nightjar-decky.zip.
         self.assertIn('cp decky-plugin/nightjar-decky.zip out/', next(s['run'] for s in steps if s.get('id') == 'publish'))
 
@@ -2053,6 +2052,66 @@ class NightjarAutomationScripts(unittest.TestCase):
             self.assertEqual(len(comments), 1)
             self.assertIn('<!-- device-results-bot -->', comments[0]['body'])
             self.assertIn('/actions/runs/777', comments[0]['body'])
+
+    @unittest.skipUnless(sys.platform == 'linux', "runs the publish step's own script")
+    def test_the_signing_note_names_only_files_the_release_has(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        script = next(s['run'] for s in release['jobs']['release']['steps'] if s.get('id') == 'publish')
+        script = script.split('(cd out && sha256sum', 1)[0]
+        optional = {
+            'macOS universal .dmg': 'desktop/nightjar-desktop-9.9.9-macos-universal.dmg',
+            'iOS/iPadOS .ipa': 'ios/nightjar-ios-9.9.9-arm64.ipa',
+            'Apple TV .ipa': 'tvos/nightjar-tvos-9.9.9-arm64.ipa',
+            'Decky plugin ZIP': 'decky-plugin/nightjar-decky.zip',
+        }
+
+        def note(signed, *missing):
+            with tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td)
+                files = ['desktop/nightjar-desktop-9.9.9-linux-x86_64.deb', 'android/nightjar.apk', 'webos/a_arm.ipk',
+                         'flatpak-meta/nightjar.flatpakref', 'nightjar-source.json', 'app/build.gradle']
+                for file in files + [path for name, path in optional.items() if name not in missing]:
+                    (root / file).parent.mkdir(parents=True, exist_ok=True)
+                    (root / file).write_text('x', encoding='utf-8')
+                stub = root / 'bin/python3'
+                stub.parent.mkdir()
+                stub.write_text('#!/bin/sh\nwhile [ "$1" != --signing-note ]; do shift; done\nprintf %s "$2" > note\n', encoding='utf-8')
+                stub.chmod(0o755)
+                subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script], cwd=root, check=True,
+                               env={**os.environ, 'PATH': f'{stub.parent}:{os.environ["PATH"]}', 'VERSION': '9.9.9',
+                                    'WINDOWS_SIGNED': signed}, capture_output=True, text=True, timeout=30)
+                return (root / 'note').read_text(encoding='utf-8')
+
+        full = note('true')
+        self.assertIn('the other packages (Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg, '
+                      'iOS/iPadOS .ipa, Apple TV .ipa with an ad-hoc signature, not notarized; LG webOS .ipk; '
+                      'Decky plugin ZIP) are not signed.', full)
+        self.assertIn('signed by Ramazan Kara (Certum', full)
+        for name in optional:
+            with self.subTest(missing=name):
+                text = note('true', name)
+                self.assertNotIn(name, text)
+                self.assertEqual([n for n in optional if n in text], [n for n in optional if n != name])
+        bare = note('false', *optional)
+        self.assertNotIn('ad-hoc', bare)
+        self.assertNotIn('Certum', bare)
+        self.assertIn('the desktop, iOS/iPadOS and TV packages (Windows installer and zip; Linux .deb, .rpm, AppImage, Flatpak and tar.gz; LG webOS .ipk) are not signed.', bare)
+
+    def test_a_rerun_replaces_what_the_release_job_uploaded(self):
+        jobs = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']
+        for job, artifact in (('release', 'release-provenance'), ('pages-repos', 'homebrew-cask')):
+            upload = next(s for s in jobs[job]['steps'] if s.get('with', {}).get('name') == artifact
+                          and s['uses'].startswith('actions/upload-artifact@'))
+            self.assertIs(upload['with'].get('overwrite'), True, artifact)
+
+    def test_the_decky_plugin_is_built_before_release_day(self):
+        def commands(path):
+            steps = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))['jobs']['decky']['steps']
+            runs = '\n'.join(s.get('run', '') for s in steps)
+            node = next(s['with']['node-version'] for s in steps if s.get('uses', '').startswith('actions/setup-node@'))
+            return node, [c for c in runs.splitlines() if c.startswith('npm ')]
+
+        self.assertEqual(commands('.github/workflows/developer-tools.yml'), commands('client/.github/workflows/release.yml'))
 
     def test_release_extracts_full_release_notes_with_play_fallback(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
