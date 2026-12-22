@@ -3,23 +3,24 @@
 //! A game asks for the controller's state once a frame. When the network loses a press for longer
 //! than the player holds the button, press and release reach the host together, and a state that
 //! lasts no time is never seen. Here such a release waits until the press has lasted a frame, and
-//! a second press until the release before it has. Sticks don't wait, and nothing that comes a
-//! normal time after the last change is touched.
+//! a second press until the release before it has. Sticks and a trigger's way between its ends
+//! don't wait, and nothing that comes a millisecond or more after the last change is touched.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use rubylight_protocol::input_repeat::trigger_pulled;
+
 use crate::input::Input;
 
-/// A button that changes back sooner than this came late over the network: no finger is that
-/// quick. Keys use the same limit.
-const TOO_SHORT: Duration = Duration::from_millis(5);
+/// A button that changes back within this came with the change before it, out of one datagram or
+/// one burst after a gap. Controllers report every millisecond at most, so on a good connection
+/// nothing is ever this quick.
+const TOGETHER: Duration = Duration::from_millis(1);
 /// How long a button stays as it is then: a frame at 60 fps.
 pub const TAP_HOLD: Duration = Duration::from_millis(17);
 /// States that may wait for one controller. A burst of more goes faster.
 const MAX_WAITING: usize = 6;
-/// From here a trigger counts as pressed.
-const TRIGGER_PRESSED: u8 = 128;
 const CONTROLLERS: usize = 16;
 
 /// One controller's state, as [`Input::Controller`] without its number.
@@ -28,6 +29,8 @@ struct State {
     active: u16,
     buttons: u32,
     triggers: [u8; 2],
+    /// Which triggers count as pressed ([`trigger_pulled`]).
+    pulled: [bool; 2],
     sticks: [i16; 4],
 }
 
@@ -45,15 +48,25 @@ impl State {
 
     /// What is pressed: the buttons, and the triggers above them.
     fn pressed(&self) -> u64 {
-        let trigger = |side: usize| u64::from(self.triggers[side] >= TRIGGER_PRESSED);
-        u64::from(self.buttons) | (trigger(0) << 32) | (trigger(1) << 33)
+        u64::from(self.buttons)
+            | (u64::from(self.pulled[0]) << 32)
+            | (u64::from(self.pulled[1]) << 33)
     }
 
-    /// The same buttons and triggers, so only the newest sticks matter.
+    /// The same is pressed, so only the newest sticks and triggers matter.
     fn same_buttons(&self, other: &Self) -> bool {
-        self.active == other.active
-            && self.buttons == other.buttons
-            && self.triggers == other.triggers
+        self.active == other.active && self.pressed() == other.pressed()
+    }
+
+    /// Takes over what need not wait: the sticks, and a trigger that is pulled in both or in
+    /// neither.
+    fn follow(&mut self, newest: &Self) {
+        self.sticks = newest.sticks;
+        for side in 0..2 {
+            if self.pulled[side] == newest.pulled[side] {
+                self.triggers[side] = newest.triggers[side];
+            }
+        }
     }
 }
 
@@ -69,14 +82,19 @@ struct Pad {
 }
 
 impl Pad {
+    /// What the client sent last.
+    fn newest(&self) -> Option<&State> {
+        self.waiting.back().or(self.shown.as_ref())
+    }
+
     fn show(&mut self, state: State, now: Instant) {
         let before = self.shown.map_or(0, |shown| shown.pressed());
         let changed = state.pressed() ^ before;
         if changed != 0 {
-            // Buttons that changed a moment ago still count: several can come in one burst.
+            // Several buttons can come in one burst, and all of them count.
             let recent = self
                 .changed
-                .filter(|(_, at)| now.saturating_duration_since(*at) < TOO_SHORT)
+                .filter(|(_, at)| now.saturating_duration_since(*at) < TOGETHER)
                 .map_or(0, |(buttons, _)| buttons);
             self.changed = Some((changed | recent, now));
         }
@@ -87,8 +105,7 @@ impl Pad {
     fn is_too_soon(&self, state: &State, now: Instant) -> bool {
         let shown = self.shown.map_or(0, |shown| shown.pressed());
         self.changed.is_some_and(|(buttons, at)| {
-            (state.pressed() ^ shown) & buttons != 0
-                && now.saturating_duration_since(at) < TOO_SHORT
+            (state.pressed() ^ shown) & buttons != 0 && now.saturating_duration_since(at) < TOGETHER
         })
     }
 }
@@ -102,7 +119,7 @@ pub struct PadTaps {
 impl PadTaps {
     /// Passes `event` on to `out`, now or from [`Self::due`] later.
     pub fn push(&mut self, event: Input, now: Instant, mut out: impl FnMut(Input)) {
-        let (id, state) = match event {
+        let (id, mut state) = match event {
             Input::Controller {
                 id,
                 active,
@@ -116,6 +133,7 @@ impl PadTaps {
                     active,
                     buttons,
                     triggers: [left_trigger, right_trigger],
+                    pulled: [false; 2],
                     sticks,
                 },
             ),
@@ -130,6 +148,9 @@ impl PadTaps {
             _ => return out(event),
         };
         let pad = &mut self.pads[usize::from(id)];
+        let before = pad.newest().map_or([false; 2], |newest| newest.pulled);
+        state.pulled =
+            std::array::from_fn(|side| trigger_pulled(state.triggers[side], before[side]));
         let leaves = state.active & (1 << id) == 0;
         if leaves {
             pad.waiting.clear();
@@ -153,9 +174,8 @@ impl PadTaps {
             pad.show(first, now);
             pad.due = Some(now + TAP_HOLD);
         }
-        // The sticks don't wait.
         if let Some(shown) = &mut pad.shown {
-            shown.sticks = state.sticks;
+            shown.follow(&state);
             out(shown.event(id));
         }
     }
@@ -166,13 +186,12 @@ impl PadTaps {
             if pad.due.is_none_or(|due| now < due) {
                 continue;
             }
-            let Some(mut state) = pad.waiting.pop_front() else {
+            let newest = pad.waiting.back().copied();
+            let (Some(mut state), Some(newest)) = (pad.waiting.pop_front(), newest) else {
                 pad.due = None;
                 continue;
             };
-            if let Some(shown) = &pad.shown {
-                state.sticks = shown.sticks;
-            }
+            state.follow(&newest);
             pad.show(state, now);
             pad.due = (!pad.waiting.is_empty()).then(|| now + TAP_HOLD);
             out(state.event(id as u16));
@@ -223,14 +242,15 @@ mod tests {
     }
 
     #[test]
-    fn a_normal_press_is_not_touched() {
+    fn on_a_good_connection_nothing_waits() {
         let (mut taps, t0) = (PadTaps::default(), Instant::now());
         for (at, event) in [
             (0, pad(1, 0, 0)),
+            (1, pad(1, 0, 500)),
+            (2, pad(0, 0, 500)),
             (3, pad(1, 0, 500)),
-            (5, pad(0, 0, 500)),
-            (6, pad(2, 0, 500)),
-            (40, pad(0, 0, 0)),
+            (4, pad(3, 0, 500)),
+            (5, pad(0, 0, 0)),
         ] {
             assert_eq!(push(&mut taps, t0 + ms(at), event.clone()), [event]);
             assert_eq!(taps.next_due(), None);
@@ -263,6 +283,49 @@ mod tests {
             assert_eq!(taps.next_due(), Some(at));
             assert_eq!(due(&mut taps, at), [pad(0, trigger, 0)]);
         }
+        assert_eq!(taps.next_due(), None);
+    }
+
+    /// A throttle held near half pull jitters by a step or two, and other buttons must not wait
+    /// for it, however fast the reports come.
+    #[test]
+    fn a_trigger_held_halfway_delays_no_button() {
+        for spacing in [0, 1250, 4000] {
+            let (mut taps, t0) = (PadTaps::default(), Instant::now());
+            let mut at = t0;
+            for n in 0..400_u32 {
+                at += Duration::from_micros(spacing);
+                // Held for a while, then swept slowly up and down, always one step unsteady.
+                let sweep = if n < 200 {
+                    128
+                } else {
+                    98 + n.abs_diff(300) as u8 % 61
+                };
+                let trigger = sweep - (n % 2) as u8;
+                let button = u32::from(n % 10 >= 5);
+                let event = pad(button, trigger, 0);
+                if spacing == 0 {
+                    // One burst: the button does wait there, the trigger never.
+                    let out = push(&mut taps, at, pad(1, trigger, 0));
+                    assert_eq!(out, [pad(1, trigger, 0)], "report {n}");
+                } else {
+                    assert_eq!(push(&mut taps, at, event.clone()), [event], "report {n}");
+                }
+                assert_eq!(taps.next_due(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_triggers_way_goes_on_while_a_tap_is_shown() {
+        let (mut taps, t0) = (PadTaps::default(), Instant::now());
+        push(&mut taps, t0, pad(1, 40, 0));
+        assert_eq!(push(&mut taps, t0, pad(0, 40, 0)), [pad(1, 40, 0)]);
+        assert_eq!(push(&mut taps, t0 + ms(4), pad(0, 60, 0)), [pad(1, 60, 0)]);
+        // The pull itself keeps its place behind the release.
+        assert_eq!(push(&mut taps, t0 + ms(8), pad(0, 200, 0)), [pad(1, 60, 0)]);
+        assert_eq!(due(&mut taps, t0 + TAP_HOLD), [pad(0, 60, 0)]);
+        assert_eq!(due(&mut taps, t0 + TAP_HOLD * 2), [pad(0, 200, 0)]);
         assert_eq!(taps.next_due(), None);
     }
 
