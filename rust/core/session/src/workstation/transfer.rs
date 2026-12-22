@@ -620,21 +620,7 @@ impl TransferEngine {
             TransferDirection::ReadFromWorkspace,
             sink,
         )?;
-        if let Err(err) = verify_source_state(source, &spec) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = sink
-            .verify_destination(spec.share, spec.destination, spec.file_version)
-            .map_err(map_storage_error)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = verify_staged_offset(sink, request.id, expected_offset) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
+        self.verify_unchanged(request.id, &spec, expected_offset, Some(&*source), sink)?;
 
         let mut buf = zeroize::Zeroizing::new(vec![0u8; request.size]);
         let read_result = source
@@ -683,17 +669,7 @@ impl TransferEngine {
             TransferDirection::WriteToWorkspace,
             sink,
         )?;
-        if let Err(err) = sink
-            .verify_destination(spec.share, spec.destination, spec.file_version)
-            .map_err(map_storage_error)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = verify_staged_offset(sink, request.id, expected_offset) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
+        self.verify_unchanged(request.id, &spec, expected_offset, None::<&NoSource>, sink)?;
 
         let mut buf = zeroize::Zeroizing::new(vec![0u8; request.size]);
         if read_exact_bounded(reader, &mut buf).is_err() {
