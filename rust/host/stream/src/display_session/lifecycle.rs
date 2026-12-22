@@ -626,6 +626,17 @@ impl Ready {
         &self.screens
     }
 
+    /// Ends the display's own thread, so that a test can carry out a change in its place.
+    #[cfg(test)]
+    pub(super) fn end_worker(&self) {
+        let worker = self.worker.as_ref().unwrap();
+        self.stop.store(true, Ordering::Release);
+        while !worker.is_finished() {
+            worker.thread().unpark();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// The two screens `launch` names, when this display can change between them and shows the
     /// first one now.
     pub(super) fn screens_for(&self, launch: &Launch) -> Option<[(u32, u32); 2]> {
@@ -1036,7 +1047,8 @@ impl Ready {
         generation: u64,
         requested: Option<bool>,
     ) -> Result<Option<bool>> {
-        let mut prepared = self._state.lock().unwrap();
+        // A screen change checks that only the size changed, and would go back over this.
+        let mut prepared = self.settled_state();
         if self.live_hdr_gen.load(Ordering::Acquire) != generation {
             return Ok(None);
         }

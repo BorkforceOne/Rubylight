@@ -214,3 +214,36 @@ fn a_display_that_is_not_the_streams_own_is_left_alone() {
         "nobody answers an ended stream"
     );
 }
+
+/// HDR switched in the middle of a change would look like the display's own drift, and the way
+/// back could not be proven either.
+#[test]
+fn a_change_of_hdr_waits_for_the_change_of_size() {
+    let fixture = Fixture::new();
+    let preparation = foldable(&fixture, Some([COVER, INNER]));
+    let display = preparation.display.clone();
+    display.end_worker();
+    let slot = display.screens().clone();
+    let changes = opened();
+    slot.attach(changes.clone());
+    let settled = Arc::new(AtomicBool::new(false));
+    let (started, running) = std::sync::mpsc::channel();
+    let worker = thread::spawn({
+        let (slot, settled) = (slot.clone(), settled.clone());
+        move || {
+            slot.run(|_, _| {
+                started.send(()).unwrap();
+                thread::sleep(Duration::from_millis(50));
+                settled.store(true, Ordering::Release);
+                None
+            })
+        }
+    });
+    running.recv().unwrap();
+    let generation = display.next_live_hdr_gen();
+    let switched = display.switch_hdr_live(generation, Some(true));
+    assert!(settled.load(Ordering::Acquire), "in the middle of a change");
+    assert!(matches!(switched, Ok(Some(false))));
+    worker.join().unwrap();
+    slot.detach(&changes);
+}
