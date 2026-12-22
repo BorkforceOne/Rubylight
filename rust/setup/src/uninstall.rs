@@ -7,7 +7,9 @@ use files::{
     LAYERS, profile_note, remove_leftover_folders, remove_package_with, remove_profile,
     untrusted_siblings,
 };
-pub(crate) use files::{remove_earlier_folder, remove_layers, remove_stale_layers};
+pub(crate) use files::{
+    remove_earlier_folder, remove_half_replaced, remove_layers, remove_stale_layers,
+};
 
 use crate::{
     detect::{self, UNINSTALL},

@@ -324,9 +324,50 @@ pub(super) fn remove_leftover_folders(install: &Path, touched: &BTreeSet<PathBuf
         }
     }
     remove_staging(&install.join(STAGING), &mut system::remove_file_later);
+    remove_half_replaced(install, touched, &mut system::remove_file_later);
     // Deepest first, so a parent is empty by the time it comes up.
     for folder in folders.iter().rev() {
         let _ = std::fs::remove_dir(folder);
+    }
+}
+/// Hand to `remove` what a replacement of package files (`update_files`) that
+/// was cut off left in `install` and in `folders` inside it: the new file only
+/// half written, or the old one moved aside and never deleted. No manifest
+/// lists them. A link is not followed and stays.
+pub(crate) fn remove_half_replaced(
+    install: &Path,
+    folders: &BTreeSet<PathBuf>,
+    remove: &mut dyn FnMut(&Path),
+) {
+    let ours = |name: &str| {
+        let id = name
+            .strip_prefix(".butterpollo-new-")
+            .or_else(|| name.strip_prefix(".butterpollo-old-"));
+        id.is_some_and(|id| {
+            id.contains('-') && id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-')
+        })
+    };
+    for folder in std::iter::once(install).chain(folders.iter().map(PathBuf::as_path)) {
+        // Every step from `install` down must be a real folder.
+        let real = folder
+            .ancestors()
+            .take_while(|step| *step != install)
+            .all(|step| {
+                std::fs::symlink_metadata(step)
+                    .is_ok_and(|meta| meta.is_dir() && !is_reparse_point(&meta))
+            });
+        if !real || !folder.starts_with(install) {
+            continue;
+        }
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if ours(&entry.file_name().to_string_lossy())
+                && std::fs::symlink_metadata(&path)
+                    .is_ok_and(|meta| meta.is_file() && !is_reparse_point(&meta))
+            {
+                remove(&path);
+            }
+        }
     }
 }
 /// Setup's staging folder in the install folder: packages being installed,
