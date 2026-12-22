@@ -5043,7 +5043,7 @@
 "Transfers": "Передавання",
 "Tray": "Область сповіщень",
 "Treats the app as running until every process it launched exits.": "Застосунок вважається запущеним, доки не завершаться всі процеси, які він запустив.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Пробує на відеокарті цього ПК кілька пробних трансляцій і записує, як вони пройшли. Це триватиме близько пів хвилини. Спершу закрийте ігри. Нікуди нічого не надсилається: ви читаєте звіт і вирішуєте самі.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Пробує на відеокарті цього ПК кілька пробних трансляцій і записує, як вони пройшли. Це триватиме близько хвилини. Спершу закрийте ігри. Нікуди нічого не надсилається: ви читаєте звіт і вирішуєте самі.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Відкривається заданою комбінацією на контролері, комбінацією клавіш або утримуванням лівого верхнього кута. Вимкніть, якщо гра використовує ту саму комбінацію.",
 "Troubleshoot": "Усунення проблем",
 "Trusted web origins": "Довірені джерела",

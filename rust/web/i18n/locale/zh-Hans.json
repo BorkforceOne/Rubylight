@@ -4970,7 +4970,7 @@
 "Transfers": "传输",
 "Tray": "托盘",
 "Treats the app as running until every process it launched exits.": "在应用启动的所有进程都退出之前，将其视为正在运行。",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "在这台电脑的显卡上试跑几个模拟串流，并记录结果。大约需要半分钟。请先关闭游戏。不会向任何地方发送内容：由你阅读报告并决定。",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "在这台电脑的显卡上试跑几个模拟串流，并记录结果。大约需要一分钟。请先关闭游戏。不会向任何地方发送内容：由你阅读报告并决定。",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "由配置的手柄组合键、键盘快捷键或按住左上角触发。如果游戏使用相同的按键组合，请关闭。",
 "Troubleshoot": "故障排查",
 "Trusted web origins": "受信任的网页来源",

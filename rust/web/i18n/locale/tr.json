@@ -5042,7 +5042,7 @@
 "Transfers": "Aktarımlar",
 "Tray": "Tepsi",
 "Treats the app as running until every process it launched exits.": "Başlattığı tüm işlemler kapanana kadar uygulamayı çalışıyor sayar.",
-"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Bu bilgisayarın ekran kartında birkaç deneme yayını çalıştırır ve sonucu yazar. Yaklaşık yarım dakika sürer. Önce oyunları kapatın. Hiçbir yere bir şey gönderilmez: raporu okur ve kararı siz verirsiniz.",
+"Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.": "Bu bilgisayarın ekran kartında birkaç deneme yayını çalıştırır ve sonucu yazar. Yaklaşık bir dakika sürer. Önce oyunları kapatın. Hiçbir yere bir şey gönderilmez: raporu okur ve kararı siz verirsiniz.",
 "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo.": "Ayarlanan kumanda düğmesi birleşimiyle, klavye kısayoluyla veya sol üst köşe basılı tutularak açılır. Bir oyun aynı düğme birleşimini kullanıyorsa kapatın.",
 "Troubleshoot": "Sorun giderme",
 "Trusted web origins": "Güvenilen web kaynakları",
