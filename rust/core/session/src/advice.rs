@@ -55,7 +55,7 @@ pub struct Measured {
     /// app and in the device's settings. The entry has the encoder's share of it.
     pub set_kbps: u32,
     /// Seconds in which the device reported a picture it could not repair. `None` when it reported
-    /// nothing at all, which is not the same as no loss.
+    /// nothing and never said that it would, which is not the same as no loss.
     pub lost_seconds: Option<u32>,
     /// A mark of the device's settings when the stream started.
     pub settings: String,
@@ -192,7 +192,7 @@ pub fn target(finding: &Finding) -> Option<(u32, u32)> {
 }
 
 /// Whether most streams since the change were fine, so that "it did not help" would be wrong.
-/// A device reports only what needed repair: its clean streams are unmeasured, and the check
+/// The clean streams of an app that did not announce its reports are unmeasured, and the check
 /// judges by the others alone.
 pub fn helped_after_all(finding: &Finding) -> bool {
     finding.missed && finding.now.troubled * 2 < finding.now.streams

@@ -22,6 +22,11 @@ impl Tv {
 
     /// Half an hour that ended `days_ago`, with `lost` seconds of lost pictures.
     fn stream(&self, days_ago: u64, lost: Option<u32>) {
+        self.stream_of(days_ago, lost, 0);
+    }
+
+    /// [`Self::stream`] of an app with these `moonlight_features`.
+    fn stream_of(&self, days_ago: u64, lost: Option<u32>, moonlight_features: u32) {
         let h = &self.f.host;
         let client = clients(h)
             .into_iter()
@@ -29,6 +34,7 @@ impl Tv {
             .unwrap();
         let config = Negotiated {
             configured_bitrate_kbps: 80_000,
+            moonlight_features,
             ..Negotiated::default()
         };
         let session = Session::new(self.f.launch(client, Role::Stream), config);
@@ -70,6 +76,14 @@ impl Tv {
             self.stream(days_ago + evening, Some(90));
         }
         view(&self.f.host).tip.unwrap()
+    }
+
+    /// Moves the answer five days back: four evenings judge a change, and none is in the future.
+    fn answered_five_days_ago(&self) {
+        let mut tips = lock(&self.f.host.stream_tips.tips);
+        let mut saved = serde_json::to_value(&*tips).unwrap();
+        saved["book"]["trial"]["started"] = json!(now() - 5 * DAY);
+        *tips = Tips::parse(&serde_json::to_vec(&saved).unwrap());
     }
 
     fn set(&self, limit: Value) {
@@ -148,13 +162,7 @@ fn a_change_that_did_not_help_offers_the_way_back() {
     let h = &tv.f.host;
     let tip = tv.tip_since(6);
     answer(h, &tip.id, Answer::Accept).unwrap();
-    // The answer was five days ago: four evenings judge a change, and none is in the future.
-    {
-        let mut tips = lock(&h.stream_tips.tips);
-        let mut saved = serde_json::to_value(&*tips).unwrap();
-        saved["book"]["trial"]["started"] = json!(now() - 5 * DAY);
-        *tips = Tips::parse(&serde_json::to_vec(&saved).unwrap());
-    }
+    tv.answered_five_days_ago();
     for days_ago in (0..4).rev() {
         tv.stream(days_ago, Some(120));
     }
@@ -166,6 +174,23 @@ fn a_change_that_did_not_help_offers_the_way_back() {
         View::default()
     );
     assert_eq!(tv.overrides(), None);
+}
+
+#[test]
+fn an_app_that_announced_its_reports_and_sent_none_lost_nothing() {
+    for (features, still_checking) in [(FEC_STATUS_FEATURE, false), (0, true)] {
+        let tv = Tv::new();
+        let tip = tv.tip_since(6);
+        answer(&tv.f.host, &tip.id, Answer::Accept).unwrap();
+        tv.answered_five_days_ago();
+        for days_ago in (0..4).rev() {
+            tv.stream_of(days_ago, None, features);
+        }
+        let tips = lock(&tv.f.host.stream_tips.tips);
+        assert_eq!(tips.book.checking().is_some(), still_checking, "{features}");
+        // The limit helped and stays.
+        assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 55_000})));
+    }
 }
 
 #[test]

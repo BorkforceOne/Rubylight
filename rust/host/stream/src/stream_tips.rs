@@ -12,6 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::{self, Config};
+use butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE;
 use butterpollo_session::{
     advice::{self as tips, Applied, Measured, SETTING, Tips},
     device_overrides,
@@ -269,10 +270,11 @@ pub fn ended(h: &Shared, session: &Session, entry: &Entry) {
     let limit = u32::try_from(config.integer(SETTING, 0)).unwrap_or(0);
     let measured = Measured {
         set_kbps: if limit > 0 { asked.min(limit) } else { asked },
-        // Without one report there is nothing to count: that is not "no loss".
-        lost_seconds: entry
-            .loss_percent
-            .map(|_| lost.map_or(0, |(_, seconds)| seconds)),
+        // An app that announced its reports sends one for every picture it repaired or lost, so
+        // its silence means none. Without that, no report says nothing.
+        lost_seconds: (entry.loss_percent.is_some()
+            || session.config.moonlight_features & FEC_STATUS_FEATURE != 0)
+            .then(|| lost.map_or(0, |(_, seconds)| seconds)),
         settings: settings_mark(&config),
         own_settings,
         internet: crate::network::reach(launch.peer) == crate::network::Reach::Wan,
