@@ -711,27 +711,11 @@ static HOST: OnceLock<Worker> = OnceLock::new();
 
 /// Start the host's worker once, behind the helper-process backend for Radeon or NVAPI for
 /// NVIDIA, and begin the startup recovery of `directory`'s journal of that driver. Returns at
-/// once; the recovery runs on the worker.
-pub fn start_host(
-    directory: &Path,
-    driver: super::Driver,
-) -> Result<&'static Worker, BackendError> {
-    start_host_impl(directory, driver, None)
-}
-
-/// [`start_host`] with a host-supplied user-session launcher (for SYSTEM hosts).
+/// once; the recovery runs on the worker. A SYSTEM host starts the helper through `launcher`.
 pub fn start_host_with(
     directory: &Path,
     driver: super::Driver,
     launcher: Arc<dyn crate::user_helper::UserLauncher>,
-) -> Result<&'static Worker, BackendError> {
-    start_host_impl(directory, driver, Some(launcher))
-}
-
-fn start_host_impl(
-    directory: &Path,
-    driver: super::Driver,
-    launcher: Option<Arc<dyn crate::user_helper::UserLauncher>>,
 ) -> Result<&'static Worker, BackendError> {
     if let Some(worker) = HOST.get() {
         return Ok(worker);
@@ -753,19 +737,10 @@ fn start_host_impl(
         );
     }
     let journal = directory.join(driver.journal_file());
-    let user_sid: Box<dyn Fn() -> Option<String> + Send + 'static> = match &launcher {
-        Some(launcher) => {
-            let launcher = launcher.clone();
-            Box::new(move || launcher.user_sid())
-        }
-        None => Box::new(|| crate::process_info::own_sid().ok()),
-    };
     let worker = match driver {
         super::Driver::Radeon => {
-            let backend = match launcher {
-                Some(launcher) => HelperBackend::host_with(launcher)?,
-                None => HelperBackend::host()?,
-            };
+            let backend = HelperBackend::host_with(launcher.clone())?;
+            let user_sid = Box::new(move || launcher.user_sid());
             Worker::start_with_user(backend, journal, Timing::default(), user_sid)
         }
         super::Driver::Nvidia => Worker::start_machine(
@@ -777,7 +752,7 @@ fn start_host_impl(
     Ok(HOST.get_or_init(|| worker))
 }
 
-/// The host's worker, once `start_host` has run.
+/// The host's worker, once [`start_host_with`] has run.
 pub fn host() -> Option<&'static Worker> {
     HOST.get()
 }

@@ -547,33 +547,6 @@ pub(crate) fn create_folder(path: &Path, sddl: &str) -> std::io::Result<()> {
         unsafe { CreateDirectoryW(PCWSTR(name.as_ptr()), Some(attributes)) }.map_err(io_error)
     })
 }
-/// Create the new file `path` as [`create_folder_administrators_readable`]
-/// does, open for writing alone: nothing else can open it while it is open.
-/// AlreadyExists when anything has its name, a link too, which is never
-/// followed.
-pub fn create_file_administrators_readable(path: &Path) -> std::io::Result<std::fs::File> {
-    use windows::Win32::Storage::FileSystem::{
-        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_MODE,
-    };
-    let name = wide(path.as_os_str()).map_err(std::io::Error::other)?;
-    with_attributes(USERS_READ, |attributes| {
-        // SAFETY: as above; the handle is new, and the File alone owns it.
-        unsafe {
-            let handle = CreateFileW(
-                PCWSTR(name.as_ptr()),
-                GENERIC_WRITE.0,
-                FILE_SHARE_MODE(0),
-                Some(attributes),
-                CREATE_NEW,
-                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-                None,
-            )
-            .map_err(io_error)?;
-            Ok(std::fs::File::from_raw_handle(handle.0))
-        }
-    })
-}
 /// `create` with the security attributes `sddl` describes.
 fn with_attributes<T>(
     sddl: &str,
