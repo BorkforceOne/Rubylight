@@ -1,5 +1,6 @@
 // The settings the Rust host reads, with its real defaults. Each part file
 // covers some categories.
+import { sourceText } from './i18n';
 import type { Category, CategoryId, Schema, Setting } from './settings-types';
 import { settings as basics } from './schema/basics';
 import { settings as video } from './schema/video';
@@ -170,7 +171,7 @@ export function groupRank(tab: TabId, name: string): number {
 /** The id of a group's section on its tab, for links such as /settings/pc#updates. */
 export function groupAnchor(name: string): string {
   return (
-    name
+    sourceText(name)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'settings'
@@ -286,7 +287,7 @@ export function movedAnchor(tab: TabId, anchor: string): { tab: TabId; anchor: s
       if (tier === 'always-on' || tier === 'diagnostic') return false;
       const group = topicGroup(setting);
       const label = tabLabel(topicTab(setting));
-      return groupAnchor(group ? `${label} › ${group}` : label) === anchor;
+      return (group ? `${groupAnchor(label)}-${groupAnchor(group)}` : groupAnchor(label)) === anchor;
     });
     if (home) return { tab: topicTab(home), anchor: groupAnchor(topicGroup(home) || tabLabel(topicTab(home))) };
   }

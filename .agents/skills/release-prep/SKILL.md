@@ -10,6 +10,7 @@ description: Prepare or audit releases, notes, signing, hardware validation, tag
 ## Prepare and audit
 
 - Check `rust/release/service_inputs.py` for current inputs. On change, bump `rust/service/Cargo.toml` and run `python3 rust/release/service_inputs.py --update`. Otherwise preserve verified binary reuse via `previous_service.py`.
+- In `rust/web/` run `npm run texts prune` and `npm run texts check`, then `npm run texts missing` for what the console still shows in English.
 - From root run `python3 tools/release_prep.py <version>` (preview with `--dry-run`, optional `--nightjar-code <int>`). Reuse the same `--manifest <path>` after interruption. Check host and Android bumps, notes, credits, review packet and static gates. Polish both drafts and rerun with `--audit-only`.
 - Use `rust/release/notes.d/` and `client/notes.d/` fragments. In each `RELEASE_NOTES.md` start `## New in <version>` with 1–2 sentences, up to six highlights if applicable and symptom-first fixes (group if >4). Host subsections use `####`, Nightjar uses `##` or `###`. Collapse technical detail under `<details><summary>Under the hood</summary>`. Omit internal-only work, port credits, “Experimental” and unmeasured claims.
 - Verify [Git authorship and above-fold thanks](../merge-pr/SKILL.md) for all outside contributions since the previous tag. Check Nightjar PRs separately. Use full cross-repo URLs. Get independent read-only review of `<prev-tag>..<sha>` via `review-packet.json`, attribution and both release notes. Resolve findings.

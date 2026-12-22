@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { createTestServer } from './test-server.mjs';
+import { hostTexts, sentences } from './i18n/host.mjs';
+import { LANGUAGES, flaws, pluralForms, readLocale, textId } from './i18n/locale.mjs';
+import { languageFile } from './i18n/plugin.mjs';
+import { everything } from './i18n/texts.mjs';
+import { transform } from './i18n/transform.mjs';
+
+const server = await createTestServer();
+const { render } = await server.ssrLoadModule('svelte/server');
+const i18n = await server.ssrLoadModule('/src/lib/i18n.ts');
+
+/** The keys a source gives, and its code after the build step. */
+const step = (source, file = 'pages/Sample.svelte') => {
+  const { code, messages } = transform(source, { file, runtime: './i18n' });
+  return { code, keys: messages.map(({ key }) => key) };
+};
+const say = (english, translation) => ({ texts: { [textId(english)]: translation }, host: [] });
+const inEnglish = () => i18n.useLanguage('en', null);
+
+test('a sentence is one text, with names for its values and tags for its elements', () => {
+  assert.deepEqual(step('<p>Loading {what}…</p>').keys, ['Loading {what}…']);
+  assert.deepEqual(step('<p>Add them in <a href="/settings">Settings, Network</a>.</p>').keys, ['Add them in <a>Settings, Network</a>.']);
+  assert.deepEqual(step('<p>Ends in <b class="num">{left}</b>. Works once.</p>').keys, ['Ends in <left/>. Works once.']);
+  assert.deepEqual(step('<button title="Remove {device.name}">x</button>').keys, ['Remove {name}']);
+  assert.deepEqual(step("export const at = (stream) => `Playing on ${stream.device}`;", 'lib/sample.ts').keys, ['Playing on {device}']);
+});
+
+test('spaces inside an element are dropped as Svelte drops them', () => {
+  assert.match(step('<button>Turn on<span class="visually-hidden"> wake from a device</span></button>').code, /\{__p\.text\.trimStart\(\)\}/);
+  assert.match(step('<button>Copy<span>{" "}visible lines</span></button>').code, /\{__p\.text\}/);
+});
+
+test('a count and its noun are one text with a singular and a plural', () => {
+  const plural = '{games} game added. || {games} games added.';
+  assert.deepEqual(step("<p>{games.length} {games.length === 1 ? 'game' : 'games'} added.</p>").keys, [plural]);
+  assert.deepEqual(step("export const say = (games) => `${games} ${games !== 1 ? 'games' : 'game'} added.`;", 'lib/sample.ts').keys, [plural]);
+  // A choice that is no count gives whole sentences, never halves.
+  assert.deepEqual(step("export const say = (on) => `The mouse is ${on ? 'locked' : 'free'} now`;", 'lib/sample.ts').keys, ['The mouse is locked now', 'The mouse is free now']);
+});
+
+test('names, identifiers, paths and what a person typed are no texts', () => {
+  assert.deepEqual(step('<h2>{game.name}</h2><code>Rubylight MCP</code>').keys, []);
+  assert.deepEqual(step("export const a = [event.key === 'Enter', state === 'RUNNING', 'C:\\\\Games', 'calc(100% - 2px)', '/api/apps', new Set(['idle'])];", 'lib/sample.ts').keys, []);
+  // The page loader's names must stay as they are in every language.
+  const app = transform(readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8'), { file: 'App.svelte', runtime: './lib/i18n' });
+  assert.match(app.code, /return 'Settings';/);
+  assert.match(app.code, /return 'Overview';/);
+});
+
+test('a comparison follows the translation of its text', () => {
+  const { code } = step("export const wide = (item) => item.name === 'Sleep and wake';", 'lib/sample.ts');
+  assert.match(code, /item\.name === __t\("Sleep and wake"\)/);
+});
+
+test('without a language file everything is the English that was written', () => {
+  inEnglish();
+  assert.equal(i18n.t('Loading {what}…', { what: 'games' }), 'Loading games…');
+  assert.equal(i18n.tn(true, 1, '{n} game || {n} games', { n: 1 }), '1 game');
+  assert.equal(i18n.tn(false, 0, '{n} game || {n} games', { n: 0 }), '0 games');
+  assert.equal(i18n.t('Open##verb'), 'Open');
+  assert.equal(i18n.dec('59.94'), '59.94');
+  assert.equal(i18n.locale(), undefined);
+  assert.equal(i18n.hostText('The PC is full.'), 'The PC is full.');
+});
+
+test('a language file is used text by text, and what it lacks stays English', () => {
+  i18n.useLanguage('de', say('Loading {what}…', '{what} werden geladen…'));
+  try {
+    assert.equal(i18n.t('Loading {what}…', { what: 'Spiele' }), 'Spiele werden geladen…');
+    assert.equal(i18n.t('Not translated yet {what}', { what: 'x' }), 'Not translated yet x');
+    assert.equal(i18n.dec('59.94'), '59,94');
+    // A value never opens a placeholder of its own.
+    assert.equal(i18n.t('Loading {what}…', { what: '{what}' }), '{what} werden geladen…');
+  } finally {
+    inEnglish();
+  }
+});
+
+test('the plural form comes from the language, not from English', () => {
+  i18n.useLanguage('ru', say('{n} game || {n} games', { one: '{n} игра', few: '{n} игры', many: '{n} игр', other: '{n} игры' }));
+  try {
+    const games = (n) => i18n.tn(n === 1, n, '{n} game || {n} games', { n });
+    assert.deepEqual([1, 2, 5, 21].map(games), ['1 игра', '2 игры', '5 игр', '21 игра']);
+  } finally {
+    inEnglish();
+  }
+});
+
+test('elements move with the sentence, and a value cannot bring its own', () => {
+  assert.deepEqual(i18n.rich('In <a>Einstellungen</a> <left/> lang'), [
+    { tag: '', text: 'In ' }, { tag: 'a', text: 'Einstellungen' }, { tag: '', text: ' ' }, { tag: 'left', text: '' }, { tag: '', text: ' lang' },
+  ]);
+  const name = i18n.t('Paired <b>{name}</b>.', { name: i18n.raw('<a>x</a>') });
+  assert.deepEqual(i18n.rich(name).map(({ tag, text }) => [tag, text]), [['', 'Paired '], ['b', '<a>x</a>'], ['', '.']]);
+});
+
+test("the host's messages are found by their sentence, with their values, only in the fields that speak", () => {
+  i18n.useLanguage('de', {
+    texts: { [textId('The game ended.')]: 'Das Spiel ist beendet.', [textId('Control')]: 'Steuerung' },
+    host: [['Saving {file} failed: {why}', '{file} wurde nicht gespeichert: {why}']],
+  });
+  try {
+    assert.equal(i18n.hostText('Saving a.png failed: The game ended.'), 'a.png wurde nicht gespeichert: Das Spiel ist beendet.');
+    const reply = { error: 'The game ended.', name: 'Control', apps: [{ title: 'Control', cmd: 'The game ended.' }], warnings: ['The game ended.'] };
+    assert.deepEqual(i18n.hostWords(reply), {
+      error: 'Das Spiel ist beendet.', name: 'Control', apps: [{ title: 'Control', cmd: 'The game ended.' }], warnings: ['Das Spiel ist beendet.'],
+    });
+    assert.equal(i18n.sourceText('Das Spiel ist beendet.'), 'The game ended.');
+  } finally {
+    inEnglish();
+  }
+});
+
+test('the browser decides the language until somebody chooses one', () => {
+  assert.equal(i18n.browserLanguage(['de-AT', 'en']), 'de');
+  assert.equal(i18n.browserLanguage(['nl', 'pt-PT']), 'pt-BR');
+  assert.equal(i18n.browserLanguage(['zh-TW']), 'zh-Hant');
+  assert.equal(i18n.browserLanguage(['zh-CN']), 'zh-Hans');
+  assert.equal(i18n.browserLanguage(['sv', 'nl']), 'en');
+  assert.deepEqual(i18n.LANGUAGES.map(({ id }) => id).sort(), ['en', ...LANGUAGES].sort());
+});
+
+test('a settings group keeps its address in every language', async () => {
+  const { groupAnchor } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
+  assert.equal(groupAnchor('Sleep and wake'), 'sleep-and-wake');
+  i18n.useLanguage('de', say('Sleep and wake', 'Ruhezustand und Aufwecken'));
+  try {
+    assert.equal(groupAnchor(i18n.t('Sleep and wake')), 'sleep-and-wake');
+  } finally {
+    inEnglish();
+  }
+});
+
+test('a component shows the translation, and an untranslated one the English', async () => {
+  const { default: LoadState } = await server.ssrLoadModule('/src/components/LoadState.svelte');
+  const words = () => render(LoadState, { props: { loading: true, error: '', what: 'the log', onretry() {} } }).body.replace(/<!--.*?-->/g, '');
+  inEnglish();
+  assert.match(words(), /Loading the log…/);
+  i18n.useLanguage('de', say('Loading {what}…', 'Lade {what}…'));
+  try {
+    assert.match(words(), /Lade the log…/);
+  } finally {
+    inEnglish();
+  }
+});
+
+test('sentences are read from Rust without comments, logs and tests', () => {
+  const rust = `// "A comment is no message."
+    bail!("The file {path:?} is too large: {}", size); warn!("Only the log reads this.");
+    #[cfg(test)] mod tests { const A: &str = "A test is no message."; }`;
+  assert.deepEqual(sentences(rust).map(({ key }) => key), ['The file {path} is too large: {value}']);
+  assert.ok(hostTexts().length > 500);
+});
+
+test('every text has a name of its own, the same in the build and on the page', async () => {
+  const { textId: onPage } = await server.ssrLoadModule('/src/lib/text-id.ts');
+  const { all } = everything(); // throws when two texts share a name
+  for (const key of [...all.keys()].slice(0, 200)) assert.equal(textId(key), onPage(key));
+});
+
+test('every translation can be shown: placeholders, tags and plural forms', () => {
+  for (const language of LANGUAGES) {
+    const wrong = Object.entries(readLocale(language)).flatMap(([key, value]) => flaws(language, key, value).map((flaw) => `${language}: ${flaw}: ${key}`));
+    assert.deepEqual(wrong, []);
+  }
+});
+
+test('the check finds a missing placeholder, a lost tag and a missing plural form', () => {
+  assert.deepEqual(flaws('de', 'Loading {what}…', 'Lädt {what}…'), []);
+  assert.equal(flaws('de', 'Loading {what}…', 'Lädt…').length, 1);
+  assert.equal(flaws('de', 'In <a>Settings</a>.', 'In <a>Einstellungen.').length, 1);
+  assert.equal(flaws('ru', '{n} game || {n} games', { one: '{n} игра', other: '{n} игр' }).length, 2);
+  assert.ok(pluralForms('pl').has('few'));
+});
+
+test('a language file holds only what its page uses', () => {
+  const [key] = Object.keys(readLocale('de'));
+  assert.deepEqual(Object.keys(languageFile('de', [key], 'guest').texts).includes(textId(key)), true);
+  assert.ok(Object.keys(languageFile('de', [key], 'guest').texts).length < Object.keys(readLocale('de')).length);
+});

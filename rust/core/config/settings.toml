@@ -693,7 +693,7 @@ default = "en"
 category = "general"
 group = "Name and language"
 label = "Couch menu language"
-description = "Language of the couch menu you open during a stream. This console is in English only."
+description = "Language of the couch menu you open during a stream."
 control = { kind = "select", options_ref = "locales" }
 aliases = { match = "dash" }
 

@@ -1,0 +1,73 @@
+// What the build step cannot know from the code alone.
+
+/** Written strings that look like words but are identifiers: everywhere (`true`) or in files whose path starts so. */
+export const NOT_TEXT = {
+  Rubylight: true,
+  // The page names of App.svelte's loader.
+  Setup: ['App.svelte'],
+  Login: ['App.svelte'],
+  Overview: ['App.svelte'],
+  Library: ['App.svelte'],
+  Stream: ['App.svelte'],
+  Devices: ['App.svelte'],
+  Workstations: ['App.svelte'],
+  Settings: ['App.svelte'],
+  Logs: ['App.svelte'],
+  Help: ['App.svelte'],
+  Troubleshoot: ['App.svelte'],
+  Sessions: ['App.svelte'],
+  Clips: ['App.svelte'],
+  Tokens: ['App.svelte'],
+  Webhooks: ['App.svelte'],
+  // Key names of the browser's keyboard events.
+  Escape: true,
+  Space: ['lib/webrtc/'],
+  Pause: ['lib/webrtc/work.ts'],
+  Tab: ['lib/webrtc/'],
+  Enter: ['lib/webrtc/'],
+  Backspace: ['lib/webrtc/'],
+  Delete: ['lib/webrtc/'],
+  Insert: ['lib/webrtc/'],
+  Home: ['lib/webrtc/'],
+  End: ['lib/webrtc/'],
+  // Names Windows, Steam or a file gives something.
+  'Steam Streaming Speakers': true,
+  'steam streaming speakers': true,
+  'big picture': true,
+  'windows nt': true,
+  'command processor': true,
+  'active setup': true,
+  FramerateLimit: true,
+  'X-CSRF-Token': true,
+  'Content-Type': true,
+  'CSRF token required': true,
+  // The host's own words for a state, compared before they are shown.
+  'waiting for quiet': true,
+  'waiting for local input': true,
+  'waiting for console activity': true,
+  // The words printed on a controller's buttons.
+  View: ['play/play-input-source.ts'],
+  Create: ['play/play-input-source.ts'],
+  // Languages are listed by their own names.
+  English: ['lib/schema/'],
+  'English (UK)': true,
+  'English (US)': true,
+  'Português (Brasil)': true,
+  Deutsch: true,
+  Français: true,
+  Español: true,
+  Italiano: true,
+  Polski: true,
+  Português: true,
+  Magyar: true,
+  Svenska: true,
+  Türkçe: true,
+  Čeština: true,
+  Български: true,
+  Русский: true,
+  Українська: true,
+  'Tiếng Việt': true,
+};
+
+/** One English text with several meanings: key, then sense, then the files it has that meaning in. */
+export const AMBIGUOUS = {};

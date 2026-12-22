@@ -17,7 +17,7 @@ export const settings: Setting[] = [
   {
     key: 'locale',
     label: 'Couch menu language',
-    description: 'Language of the couch menu you open during a stream. This console is in English only.',
+    description: 'Language of the couch menu you open during a stream.',
     category: 'general',
     group: 'Name and language',
     control: { kind: 'select', options: locales },

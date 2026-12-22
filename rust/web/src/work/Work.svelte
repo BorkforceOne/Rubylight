@@ -12,6 +12,7 @@
   import WorkDisplayPanel from './WorkDisplayPanel.svelte';
   import WorkFilesPanel, { type WorkTransferRecord } from './WorkFilesPanel.svelte';
   import WorkToolbar from './WorkToolbar.svelte';
+  import { hostWords } from '../lib/i18n';
   import { neutral } from '../lib/neutral';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { CachedRect, exitPointerLock } from '../lib/webrtc/input';
@@ -2391,7 +2392,7 @@
         return 'stop';
       }
       if (res.ok) {
-        const data = (await res.json()) as unknown;
+        const data = hostWords((await res.json()) as unknown);
         if (!opts.signal.aborted) {
           opts.onData(data);
         }
@@ -2461,7 +2462,7 @@
       if (!res.ok) {
         let message = text || `HTTP ${res.status}`;
         try {
-          const parsed = JSON.parse(text) as { error?: string };
+          const parsed = hostWords(JSON.parse(text) as { error?: string });
           if (parsed.error) message = parsed.error;
         } catch {
           // Keep plain-text error body.
@@ -2472,7 +2473,7 @@
         return {
           applied: true,
           hasPayload: true,
-          payload: text ? (JSON.parse(text) as unknown) : null,
+          payload: text ? hostWords(JSON.parse(text) as unknown) : null,
         };
       } catch {
         // Keep last authoritative state until next poll if response wasn't JSON.
