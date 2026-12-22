@@ -173,6 +173,7 @@
 
   async function run(key: string, action: () => Promise<unknown>, failure: string) {
     if (acting) return;
+    const at = clients?.findIndex((client) => key.endsWith(`:${client.uuid}`)) ?? -1;
     closeMenus();
     busy = key;
     try {
@@ -186,8 +187,18 @@
         await load();
       } finally {
         busy = '';
+        void focusRow(at);
       }
     }
+  }
+  /** The button pressed is gone with its menu or its device: the keyboard goes on at the row in its place. */
+  async function focusRow(at: number) {
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const rows = document.querySelectorAll<HTMLElement>('#paired-devices .device');
+    const row = at < 0 ? undefined : rows[Math.min(at, rows.length - 1)];
+    const target = row?.querySelector<HTMLElement>('.actions button') ?? heading?.querySelector('button') ?? document.querySelector('main');
+    target?.focus({ preventScroll: true });
   }
 
   async function disconnect(client: Client) {

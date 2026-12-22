@@ -698,7 +698,7 @@
   }
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+    grid-template-columns: minmax(0, 1fr) max(240px, 31%);
     gap: var(--space-6) var(--space-5);
   }
   /* Side by side, both surfaces end on one line. */

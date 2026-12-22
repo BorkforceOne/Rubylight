@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { gameOverrides } from './game-overrides';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -40,7 +41,7 @@
     /** An app was started or closed. */
     onstatus: () => void;
     /** Apps were removed: one whose game is not installed, or the selected ones. */
-    onremoved?: () => void;
+    onremoved?: () => void | Promise<void>;
   } = $props();
 
   const uid = $props.id();
@@ -132,6 +133,15 @@
   // The host marks an app `not-installed` when its launcher was read and the game is gone.
   const notInstalled = (app: App) => app['not-installed'] === true;
 
+  /** The button pressed left with its game: the keyboard goes on at the game in its place. */
+  async function focusCard(at: number) {
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const cards = document.querySelectorAll<HTMLElement>('.library .card');
+    const card = cards[Math.max(0, Math.min(at, cards.length - 1))];
+    (card?.querySelector<HTMLElement>('a, input') ?? document.querySelector('main'))?.focus({ preventScroll: true });
+  }
+
   async function remove(app: App) {
     if (!app.uuid) return;
     const name = app.name || 'this game';
@@ -142,14 +152,16 @@
       danger: true,
     });
     if (!ok) return;
+    const at = shown.indexOf(app);
     busy = `remove:${app.uuid}`;
     try {
       await api.apps.remove(app.uuid);
-      onremoved?.();
+      await onremoved?.();
     } catch (error) {
       failed('Removing the game failed', error, 'danger');
     } finally {
       busy = '';
+      void focusCard(at);
     }
   }
 
@@ -173,7 +185,8 @@
     } finally {
       busy = '';
       // Also after a failure: the host may have removed some before it gave up.
-      onremoved?.();
+      await onremoved?.();
+      void focusCard(0);
     }
   }
 
@@ -498,8 +511,8 @@
     width: auto;
   }
   .filters { display: contents; }
-  .source-filter { flex: 0 1 15rem; }
-  @container (max-width: 800px) {
+  .source-filter { flex: 0 1 12rem; }
+  @container (max-width: 650px) {
     .toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
     .filters {
       display: grid;

@@ -775,16 +775,22 @@
     gap: inherit;
     min-width: 0;
   }
-  /* PageHeader's shape: the button on the name's line, the state and its counts under them. */
+  /* PageHeader's shape: the button on the name's line, the state and its counts under them.
+     A name too long for that keeps its line and the button goes below, so no name breaks mid-word. */
   header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: minmax(var(--control-height), auto);
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    column-gap: var(--space-4);
+    justify-content: space-between;
+    gap: 0 var(--space-4);
   }
   .identity { display: contents; }
   .machine {
+    display: grid;
+    align-content: center;
+    min-width: 0;
+    min-height: var(--control-height);
+    overflow-wrap: break-word;
     font-family: var(--font-display);
     font-size: var(--text-2xl);
     font-weight: var(--weight-bold);
@@ -792,8 +798,8 @@
     line-height: var(--leading-tight);
   }
   .state {
-    grid-column: 1 / -1;
-    grid-row: 2;
+    order: 1;
+    flex: 1 0 100%;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -975,6 +981,11 @@
     text-decoration: none;
   }
   .open-work:hover { background: var(--control-hover); }
+  /* Beside the rail on a small window: five covers a name still fits under. */
+  @media (min-width: 861px) and (max-width: 1100px) {
+    .shelf { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .game:nth-child(6) { display: none; }
+  }
   @media (max-width: 860px) {
     .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
     .state { column-gap: var(--space-4); }

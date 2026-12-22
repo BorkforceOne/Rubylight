@@ -47,6 +47,8 @@
   let detailsOpen = $state(false);
   const readings = $derived(single && detailsOpen ? traces(lead) : []);
   const facts = $derived(stageFacts(lead));
+  /** Colour format, encoder and capture: what the line under the name leaves to the details. */
+  const rest = $derived(specPills(lead).slice(facts.length));
   const title = $derived(single && detailsOpen ? stageTitle(streams, game?.name ?? null) : '');
   const appName = $derived(status?.app?.name || status?.appName || game?.name || 'the game');
   const presentToSent = $derived(single && detailsOpen && measured && lead.performance.stages && lead.performance.stages.frames > 0 ? lead.performance.stages.present_to_sent : null);
@@ -178,14 +180,12 @@
       </div>
     {/if}
   </ArtStage>
-  <PrivacyCurtainControl {curtain} {onchange} />
-
   {#if single && detailsOpen}
     <div class="drawer" id={detailsId} role="region" aria-label="Stream details">
       <div class="spec">
         <div>
           <h3>{title}</h3>
-          <p class="format">{specPills(lead).join(' · ')}</p>
+          {#if rest.length}<p class="format">{rest.join(' · ')}</p>{/if}
           <p>
             {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
             {#if !stale && health && health.level !== 'action'}
@@ -265,6 +265,9 @@
       </div>
     </div>
   {/if}
+
+  <!-- After the details, which belong right under the figures that open them. -->
+  <PrivacyCurtainControl {curtain} {onchange} />
 </section>
 
 <style>
@@ -361,6 +364,11 @@
   }
   .spec > div { flex: 1 1 16rem; }
   .spec p { margin-block-start: var(--space-1); color: var(--muted); }
+  /* The button sits on the title's line, its words ending at the surface's inset. */
+  .spec > :global(.button) {
+    margin-block: calc(-1 * (var(--space-2) + 3px));
+    margin-inline-end: calc(-1 * (var(--space-3) + 3px));
+  }
   .rows .spec { align-items: center; }
   .metrics {
     display: grid;
