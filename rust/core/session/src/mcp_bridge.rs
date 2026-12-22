@@ -1275,10 +1275,13 @@ impl HostMcpDispatcher {
             } else {
                 None
             };
-            if disabled || detached.is_some() {
+            let epoch = guard.preempt_epoch();
+            let held = guard.update_config(config);
+            // The guard ended the lease: an action already on its way stops too.
+            if detached.is_some() || guard.preempt_epoch() != epoch {
                 self.bump_human_epoch();
             }
-            (guard.update_config(config), detached)
+            (held, detached)
         };
         if !held.is_empty() {
             self.backend.release_held(&held);
@@ -4662,6 +4665,29 @@ mod tests {
         let released = dispatcher.sweep_watchdog(5_200);
         assert_eq!(released.buttons, vec![MouseButton::Middle]);
         assert_eq!(backend.state().released.len(), 1);
+    }
+
+    #[test]
+    fn requiring_approval_stops_typing_that_is_already_on_its_way() {
+        let backend = FakeBackend::new();
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            enabled_cfg(false, 10),
+            backend.clone(),
+            false,
+        ));
+        assert!(
+            dispatcher
+                .handle_request(request_control_req(1, None), 100)
+                .ok
+        );
+        let settings = Arc::clone(&dispatcher);
+        backend.state().on_before_text = Some(Box::new(move |_| {
+            let _ = settings.update_config(enabled_cfg(true, 10));
+        }));
+        let typed = dispatcher.handle_request(type_req(2, "secret"), 110);
+        assert_eq!(typed.error.unwrap().code, McpErrorCode::Preempted);
+        assert!(backend.state().injected_text.is_empty());
+        assert_eq!(dispatcher.hud_snapshot(120).state, AgentState::Idle);
     }
 
     #[test]
