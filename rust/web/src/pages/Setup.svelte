@@ -84,7 +84,7 @@
   {:else}
     <header>
       <h1>Set up Rubylight</h1>
-      <p>Make an account for this console. Then pair a device and play.</p>
+      <p>Choose a username and password for this PC. Then pair a device and play.</p>
     </header>
     <form onsubmit={submit} novalidate>
       <Field label="Username" id="new-username" error={usernameError || undefined}>

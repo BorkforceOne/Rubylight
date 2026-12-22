@@ -1428,7 +1428,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Play together: Background game mode | `background_mode` | `workstation` (Workstation) | Workstation blocks the game if Windows isolation checks fail. Choose Co-op helper to use the helper for supported background games. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
 | Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers. |
-| Play together: Guest join behavior | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
+| Play together: When another device joins the running game | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
 | Play together: Default guest permissions | `guest_permission` | `controller` (Controller only) | Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows. |
 | Lossless Scaling: Lossless Scaling path | `lossless_scaling_path` | empty | Path to LosslessScaling.exe or its install folder. Leave empty to auto-detect in Steam and standard locations. |
 | Commands around every app: Global prep commands | `global_prep_cmd` | none | Commands run before any app starts (do) and after it exits (undo). If a do command fails, the app will not launch. |
@@ -1464,7 +1464,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| **Pairing: Allow new pairings** | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
+| **Pairing: Allow pairing** | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
 | Pairing: Full-screen pairing PIN prompt | `pairing_pin_popup` | `false` | Show a full-screen PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or gamepad. |
 | Discovery and internet: Automatic port forwarding | `upnp` | `false` | Forward streaming ports automatically through UPnP, PCP, or NAT-PMP for remote play. [Play over the internet](#play-over-the-internet) |
 | Discovery and internet: Play over the internet | `internet_play` | `false` | Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet) |

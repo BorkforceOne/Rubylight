@@ -23,7 +23,7 @@ fn failure(refused: Refused) -> Failure {
         ),
         Refused::Off => Failure::new(
             ErrorCode::Forbidden,
-            "Away wake relay is off on this PC. Turn it on with Play over the internet in the Rubylight console.",
+            "Remote wake relay is off on this PC. Turn it on with Play over the internet in the Rubylight console.",
         ),
         Refused::Relay(Refusal::NotOnLan) => Failure::new(
             ErrorCode::Forbidden,

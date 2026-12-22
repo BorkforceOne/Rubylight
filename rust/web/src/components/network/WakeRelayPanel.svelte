@@ -128,7 +128,7 @@
 
 <Panel
   id="away-wake-relay"
-  title="Away wake relay"
+  title="Remote wake relay"
   level={3}
   description="Always-on devices on this network that wake this PC for your devices when they are away."
   flush
@@ -148,7 +148,7 @@
       <div class="pad"><LoadState error={loadError} what="the wake relays" stale onretry={load} /></div>
     {/if}
     {#if !status.enabled}
-      <p class="pad off muted">Off. Turn on Play over the internet, then Away wake relay, under Discovery and internet above.</p>
+      <p class="pad off muted">Off. Turn on Play over the internet, then Remote wake relay, under Discovery and internet above.</p>
     {/if}
     {#if relays.length}
       <ul>

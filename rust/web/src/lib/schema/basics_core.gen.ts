@@ -26,7 +26,7 @@ export const settings: Setting[] = [
   },
   {
     key: 'enable_pairing',
-    label: 'Allow new pairings',
+    label: 'Allow pairing',
     description: 'Allow new devices to pair with this PC. Already paired devices continue working when turned off.',
     category: 'network',
     group: 'Pairing',

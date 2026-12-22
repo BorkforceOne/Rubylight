@@ -704,7 +704,7 @@ default = true
 tier = "home"
 category = "network"
 group = "Pairing"
-label = "Allow new pairings"
+label = "Allow pairing"
 description = "Allow new devices to pair with this PC. Already paired devices continue working when turned off."
 control = { kind = "toggle" }
 
@@ -4508,10 +4508,10 @@ type = "enum"
 default = "off"
 category = "library"
 group = "Play together"
-label = "Guest join behavior"
-description = "Controls what happens when another paired device joins your active game. Ask player lets you approve each guest; Off joins normally."
-details = "Ask player gives 45 seconds to approve on the active device or web console before refusing. Guests share video and audio with their own controller and permissions."
-control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask player" }, { value = "allow", label = "Allow automatically" }] }
+label = "When another device joins the running game"
+description = "Ask the player lets you approve each guest during the game. Off lets paired devices join as usual."
+details = "The player has 45 seconds to answer on their device or in this console, then the guest is refused. Guests share video and audio with their own controller and permissions."
+control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask the player" }, { value = "allow", label = "Let in without asking" }] }
 caution_when = { when = { str_trim_eq = "guest_join", default = "", value = "allow" }, message = "Other paired devices can join your active game as guests without asking." }
 doc_summary = "Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`)."
 

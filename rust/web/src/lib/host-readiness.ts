@@ -56,7 +56,7 @@ function encoder(meta: Metadata): Check {
       ...base, tone: 'danger', state: 'Retrying', blocking: true,
       headline: 'The video encoder can’t start',
       text: 'The video encoder could not start. Rubylight keeps retrying.',
-      help: 'Check the selected encoder and graphics adapter in Encoder settings. If they are correct, update or reinstall the graphics driver.',
+      help: 'Check Video encoder and Graphics card in Encoder settings: Automatic suits most PCs. If both are right, update or reinstall the graphics driver.',
       detail: warning.message,
     };
   }
@@ -77,7 +77,7 @@ function encoder(meta: Metadata): Check {
       blocking: true,
       headline: 'No video encoder',
       text: 'No video encoder available. Rubylight keeps retrying.',
-      help: 'Check the selected encoder and graphics adapter in Encoder settings, then check the graphics driver.',
+      help: 'Check Video encoder and Graphics card in Encoder settings: Automatic suits most PCs. If both are right, update or reinstall the graphics driver.',
     };
   }
   const full = yuv444(status.yuv444);
@@ -130,7 +130,7 @@ function virtualDisplay(meta: Metadata): Check {
       text: "It's turned on, but the driver can't be opened.",
       ...(monitor
         ? { fix: setting('Stream a monitor instead', { virtual_display_mode: 'disabled' }, 'Streams use a monitor.') }
-        : { help: 'Check that the Rubylight service is running, or turn off the virtual display to use a monitor.' }),
+        : { help: 'Turn on a monitor to stream it instead, or restart this PC in case its display driver is still being installed. PC details says more.' }),
       detail,
     };
   }
@@ -147,7 +147,7 @@ function audio(meta: Metadata): Check {
   }
   const sinks = meta.audio_sinks ?? [];
   if (!sinks.length) {
-    return { ...base, tone: 'warn', state: 'No output', headline: 'No sound on streams', text: 'No audio output was found on this PC.' };
+    return { ...base, tone: 'warn', state: 'No output', headline: 'No sound on streams', text: 'No audio output was found on this PC. Turn on a speaker, headphones or a screen with sound.' };
   }
   const fallback = sinks.find((sink) => sink.default);
   const name = fallback ? fallback.name || fallback.description : '';
@@ -165,7 +165,7 @@ function capture(meta: Metadata): Check {
   const status = meta.capture_status;
   const backend = status.configured_backend || 'auto';
   const method = backend === 'auto'
-    ? 'Uses direct driver push on Rubylight virtual displays and Windows Graphics Capture on other displays, with Desktop Duplication when Windows Graphics Capture cannot see a fullscreen app.'
+    ? 'Rubylight picks the capture method by itself.'
     : backend === 'idd-push'
       ? `Prefers ${CAPTURE[backend]} on Rubylight virtual displays, with Windows capture as fallback.`
       : `Uses ${CAPTURE[backend] ?? 'the configured capture method'}.`;
@@ -238,7 +238,7 @@ const WARNING_TITLES: Record<string, string> = {
 
 /** Where a warning's setting is. */
 const WARNING_LINKS: Record<string, { href: string; settings: string }> = {
-  webrtc_server: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC port' },
+  webrtc_server: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC signaling port' },
 };
 
 /** The host's warnings beyond the checks: each shown until it's dismissed. */

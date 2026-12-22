@@ -344,8 +344,8 @@
               </div>
               {#if client.network_loss_routes?.length}
                 <p class="network-memory muted">
-                  Recent video loss: future streams at {[...new Set(client.network_loss_routes.map((route) => route.address))].join(', ')} start with smaller packet bursts.
-                  Expires within 24 hours; the normal rate is tested every second stream.
+                  This device recently lost video at {[...new Set(client.network_loss_routes.map((route) => route.address))].join(', ')}, so streams there start more gently.
+                  This ends within 24 hours. After changing the network, use Reset network history under More.
                 </p>
               {/if}
               <ClientAgent {client} />

@@ -307,16 +307,16 @@
     {#if !bare}
       <p class="next">
         {#if !device.enabled}
-          This device is disabled. Check its settings below.
+          This device is switched off. Turn on Allow this device to connect in its settings below.
         {:else if device.perm & PERM.LAUNCH_APPS}
           Pick a game on the device to start playing.
         {:else}
-          This device can’t start games. Check its access below.
+          This device can’t start games. To let it, choose Play games in its settings below.
         {/if}
       </p>
     {/if}
     <div class="next-actions">
-      {#if !bare}<Button href="/" icon="gamepad">Game streaming on Home</Button>{/if}
+      {#if !bare}<Button href="/" icon="gamepad">Go to Home</Button>{/if}
       <Button onclick={pairAnother}>Pair another device</Button>
     </div>
   </section>
