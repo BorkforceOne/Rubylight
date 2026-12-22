@@ -113,7 +113,7 @@ pub(super) async fn continue_here(
     tokio::task::spawn_blocking(move || {
         // The permission checks use the device as the console has it now.
         let client = caller(&h, &c)?;
-        require(&client, VIEW, "View apps")?;
+        require(&client, VIEW, "View streams")?;
         require(&client, LAUNCH, "Launch apps")?;
         h.continue_here(&client)?;
         Ok(json(
