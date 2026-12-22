@@ -523,7 +523,7 @@ impl DeviceGuests {
         if invited.is_some_and(|guest| guest.ended(unix_now())) {
             return Err(Refusal::Revoked);
         }
-        if join_policy == JoinPolicy::Off || !join.plain || !join.joins_game {
+        if !join.plain || !join.joins_game {
             return Ok(Gate::NotGuest);
         }
         let device = device_uuid(&join.client.uuid);
@@ -546,14 +546,17 @@ impl DeviceGuests {
             let mut state = locked(&self.state);
             let ended = state.follow_game(Some((&generation, &owner)));
             let expired = Expired::take(&mut state, now);
-            let admission = state.admit(
-                device,
-                &name,
-                join_policy,
-                invited.map_or_else(|| policy::default_permission(&config), |g| g.permission),
-                now,
-                Instant::now(),
-            );
+            // The setting decides for a device this game does not know yet.
+            let admission = (join_policy != JoinPolicy::Off || state.knows(device)).then(|| {
+                state.admit(
+                    device,
+                    &name,
+                    join_policy,
+                    invited.map_or_else(|| policy::default_permission(&config), |g| g.permission),
+                    now,
+                    Instant::now(),
+                )
+            });
             (admission, ended, expired)
         };
         for launch in &ended {
@@ -561,6 +564,9 @@ impl DeviceGuests {
         }
         expired.end(h);
         self.wake_sweeper();
+        let Some(admission) = admission else {
+            return Ok(Gate::NotGuest);
+        };
         let id = match admission {
             Admission::Granted { id, permission } => {
                 tracing::info!(client = %join.client.name, guest = id, permission = permission.as_str(), "device joins as a guest");
@@ -744,13 +750,13 @@ impl DeviceGuests {
         } else {
             JoinPolicy::from_config(&h.config_snapshot())
         };
-        if join_policy == JoinPolicy::Off {
-            return false;
-        }
-        let Some((_, owner)) = running_game(h) else {
+        let Some((generation, owner)) = running_game(h) else {
             return invited.is_some();
         };
         let device = device_uuid(&client.uuid);
+        if join_policy == JoinPolicy::Off && !locked(&self.state).knows_in(&generation, device) {
+            return false;
+        }
         owner != device && !h.claimed_by(device)
     }
 

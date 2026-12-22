@@ -249,6 +249,24 @@ fn a_guest_place_remembers_the_stream_of_every_screen() {
 }
 
 #[test]
+fn a_game_knows_its_guests_and_blocks_until_it_ends() {
+    let start = Instant::now();
+    let mut guests = playing();
+    let id = ask(&mut guests, "phone", start);
+    assert!(!guests.knows("phone"), "it only asks");
+    assert!(guests.approve(id, Permission::View, None, NOW));
+    assert!(guests.knows("phone") && !guests.knows("tablet"));
+    guests.kick(id).unwrap();
+    assert!(!guests.knows("phone"));
+    let id = ask(&mut guests, "phone", start);
+    guests.revoke(id).unwrap();
+    assert!(guests.knows_in("game-1", "phone"));
+    assert!(!guests.knows_in("game-2", "phone"));
+    let _ = guests.follow_game(Some(("game-2", "owner")));
+    assert!(!guests.knows("phone"));
+}
+
+#[test]
 fn a_guests_time_runs_out() {
     let start = Instant::now();
     let mut guests = playing();

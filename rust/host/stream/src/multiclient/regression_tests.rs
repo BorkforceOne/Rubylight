@@ -347,6 +347,90 @@ fn gate_does_not_let_third_device_bypass_via_continue_here_claim() {
     );
 }
 
+/// A game with guests let in, whose player then turns guests off. Returns what a join of the
+/// device named "phone" becomes.
+fn joins_after_guests_went_off(
+    before: impl Fn(&crate::state::test_support::Fixture, u32),
+) -> [Result<Gate, Refusal>; 2] {
+    let f = crate::state::test_support::Fixture::new();
+    let set = |key: &str, value: &str| {
+        let mut config = f.host.config.write().unwrap();
+        config.values.insert(key.into(), value.into());
+    };
+    set(policy::JOIN_SETTING, "allow");
+    set(policy::PERMISSION_SETTING, "view");
+    let app = serde_json::from_value(serde_json::json!({"name": "Desktop"})).unwrap();
+    let mut running = crate::process::launch(&f.host, &app, &Default::default()).unwrap();
+    running.owner = "owner".into();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let mut phone = f.client(u32::MAX);
+    phone.uuid = "phone".into();
+    let guests = &f.host.device_guests;
+    let gate = || {
+        let gate = guests.gate(
+            &f.host,
+            &Join {
+                client: &phone,
+                joins_game: true,
+                plain: true,
+            },
+        );
+        let guest = gate != Ok(Gate::NotGuest);
+        assert_eq!(guests.requires_guest_gate(&f.host, &phone), guest);
+        gate
+    };
+    let Ok(Gate::Guest { id, .. }) = gate() else {
+        panic!("expected the phone to be let in");
+    };
+    before(&f, id);
+    set(policy::JOIN_SETTING, "off");
+    set(policy::PERMISSION_SETTING, "controller-keyboard-mouse");
+    let same_game = gate();
+    // Another game knows nothing of the phone.
+    let mut other = f.host.current_app.lock().unwrap();
+    other.as_mut().unwrap().generation = "another-game".into();
+    drop(other);
+    [same_game, gate()]
+}
+
+#[test]
+fn a_block_lasts_until_the_game_ends() {
+    let block = |f: &crate::state::test_support::Fixture, id| {
+        f.host.device_guests.revoke(&f.host, id).unwrap();
+    };
+    assert_eq!(
+        joins_after_guests_went_off(block),
+        [Err(Refusal::Revoked), Ok(Gate::NotGuest)]
+    );
+}
+
+#[test]
+fn a_guest_keeps_its_place_and_permission_until_the_game_ends() {
+    let [same_game, other_game] = joins_after_guests_went_off(|_, _| {});
+    assert!(
+        matches!(
+            same_game,
+            Ok(Gate::Guest {
+                permission: Permission::View,
+                ..
+            })
+        ),
+        "{same_game:?}"
+    );
+    assert_eq!(other_game, Ok(Gate::NotGuest));
+}
+
+#[test]
+fn a_guest_removed_without_a_block_is_no_guest_any_more() {
+    let kick = |f: &crate::state::test_support::Fixture, id| {
+        f.host.device_guests.kick(&f.host, id).unwrap();
+    };
+    assert_eq!(
+        joins_after_guests_went_off(kick),
+        [Ok(Gate::NotGuest), Ok(Gate::NotGuest)]
+    );
+}
+
 #[test]
 fn another_start_ends_the_join_the_device_waits_for() {
     let f = crate::state::test_support::Fixture::new();
