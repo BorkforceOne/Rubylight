@@ -234,6 +234,9 @@ const WARNING_TITLES: Record<string, string> = {
   codec_support: 'Codecs missing',
   firewall_blocked: 'Windows Firewall blocks Rubylight',
   webrtc_server: 'Browser streaming can’t start',
+  update_failed: 'The automatic update failed',
+  service_restart_limit: 'Rubylight had stopped',
+  guest_port: 'Guest links don’t work',
 };
 
 /** Where a warning's setting is. */

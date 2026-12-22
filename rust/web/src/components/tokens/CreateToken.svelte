@@ -192,7 +192,7 @@
                 <span class="mono path-raw">{displayPath(route.path)}</span>
               </span>
               {#if sessionOnlyRow}
-                <span class="muted">Host sign-in only</span>
+                <span class="muted">Console sign-in only</span>
               {:else}
                 <span class="methods">
                   {#each route.methods as method (method)}
