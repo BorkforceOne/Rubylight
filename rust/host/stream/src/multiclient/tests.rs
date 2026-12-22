@@ -38,6 +38,41 @@ fn joined_rejects_unknown_or_ended_guests_without_recording_pads() {
     assert!(guests.streaming.load(Ordering::Acquire));
 }
 
+/// The place ends while the second screen starts: the first screen's controllers are still
+/// listed, so that they are unplugged.
+#[test]
+fn a_refused_second_screen_leaves_the_first_ones_controllers_listed() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let mut client = f.client(0);
+    client.uuid = "guest-device".into();
+    let Admission::Granted { id, .. } = ({
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        state.admit(
+            "guest-device",
+            "Guest",
+            JoinPolicy::Allow,
+            Permission::Controller,
+            unix_now(),
+            Instant::now(),
+        )
+    }) else {
+        panic!("expected guest to be admitted");
+    };
+    let [first, second] = [client.clone(), client.second_screen()].map(|client| {
+        let mut launch = f.launch(client, Role::Stream);
+        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        launch
+    });
+    assert!(guests.joined(id, &first));
+    guests.kick(&f.host, id).unwrap();
+    assert!(!guests.joined(id, &second));
+    assert!(locked(&guests.pads)[&id].contains(&crate::controller_sessions::key(&first)));
+    guests.unplug_guest_pad(&f.host, id);
+    assert!(locked(&guests.pads).is_empty());
+}
+
 /// A guest whose connection was lost keeps its place without a stream; its Nightjar asks why the
 /// stream ended before it reconnects by itself.
 #[test]

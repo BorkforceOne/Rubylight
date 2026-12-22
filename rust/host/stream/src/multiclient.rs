@@ -735,7 +735,6 @@ impl DeviceGuests {
             self.wake_sweeper();
             true
         } else {
-            locked(&self.pads).remove(&id);
             false
         }
     }
