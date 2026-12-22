@@ -714,7 +714,15 @@ impl VhfKeyboardSlot {
         inner.generation == generation && inner.handle.is_some() && inner.users > 0
     }
 
-    fn finish_readiness(&self, generation: u64, outcome: ReadinessOutcome, started: Instant) {
+    /// Records whether Windows took up the keyboard opened as `generation`. Returns whether to open
+    /// it once more: it was lost under the sessions that use it, and Windows was not ready for it
+    /// yet. A first open that fails so stays on `SendInput` (#269).
+    fn finish_readiness(
+        &self,
+        generation: u64,
+        outcome: ReadinessOutcome,
+        started: Instant,
+    ) -> bool {
         match outcome {
             ReadinessOutcome::Ready => {
                 let mut inner = self.inner.lock().unwrap();
@@ -726,22 +734,23 @@ impl VhfKeyboardSlot {
                         "first-party VHF virtual keyboard ready"
                     );
                 }
+                false
             }
-            ReadinessOutcome::Cancelled => {}
+            ReadinessOutcome::Cancelled => false,
             ReadinessOutcome::Failed {
                 restart_required,
                 problem,
             } => {
-                let handle = {
+                let (handle, lost) = {
                     let mut inner = self.inner.lock().unwrap();
                     if inner.generation != generation {
-                        return;
+                        return false;
                     }
                     self.ready.store(false, Ordering::Release);
                     inner.verified = false;
                     inner.failed_at = Some(Instant::now());
                     inner.generation = inner.generation.wrapping_add(1);
-                    inner.handle.take()
+                    (inner.handle.take(), inner.reopened > 0)
                 };
                 if let Some(handle) = handle {
                     close_vhid_handle(handle, VhidChildKind::Keyboard.close_ioctl());
@@ -754,18 +763,19 @@ impl VhfKeyboardSlot {
                     "VHF virtual keyboard child did not start in Windows; falling back to SendInput"
                 );
                 maybe_recover_failed_parent(restart_required);
+                lost && !restart_required
             }
             ReadinessOutcome::TimedOut => {
-                let handle = {
+                let (handle, lost) = {
                     let mut inner = self.inner.lock().unwrap();
                     if inner.generation != generation {
-                        return;
+                        return false;
                     }
                     self.ready.store(false, Ordering::Release);
                     inner.verified = false;
                     inner.failed_at = Some(Instant::now());
                     inner.generation = inner.generation.wrapping_add(1);
-                    inner.handle.take()
+                    (inner.handle.take(), inner.reopened > 0)
                 };
                 if let Some(handle) = handle {
                     close_vhid_handle(handle, VhidChildKind::Keyboard.close_ioctl());
@@ -776,6 +786,7 @@ impl VhfKeyboardSlot {
                     "VHF virtual keyboard child did not attach to Windows input in time; falling back to SendInput"
                 );
                 maybe_recover_failed_parent(false);
+                lost
             }
         }
     }
@@ -862,7 +873,9 @@ impl VhfKeyboardSlot {
                             || probe_vhid_child(VhidChildKind::Keyboard),
                             std::thread::sleep,
                         );
-                        self.finish_readiness(generation, outcome, started);
+                        if self.finish_readiness(generation, outcome, started) {
+                            self.reopen_after_loss();
+                        }
                     })
                 {
                     tracing::warn!(%error, "VHF virtual keyboard readiness verifier did not start; falling back to SendInput");
@@ -1062,7 +1075,15 @@ impl VhfMouseSlot {
         inner.generation == generation && inner.handle.is_some() && inner.users > 0
     }
 
-    fn finish_readiness(&self, generation: u64, outcome: ReadinessOutcome, started: Instant) {
+    /// Records whether Windows took up the mouse opened as `generation`. Returns whether to open
+    /// it once more: it was lost under the sessions that use it, and Windows was not ready for it
+    /// yet. A first open that fails so stays on `SendInput` (#269).
+    fn finish_readiness(
+        &self,
+        generation: u64,
+        outcome: ReadinessOutcome,
+        started: Instant,
+    ) -> bool {
         match outcome {
             ReadinessOutcome::Ready => {
                 let mut inner = self.inner.lock().unwrap();
@@ -1074,22 +1095,23 @@ impl VhfMouseSlot {
                         "first-party VHF virtual mouse ready"
                     );
                 }
+                false
             }
-            ReadinessOutcome::Cancelled => {}
+            ReadinessOutcome::Cancelled => false,
             ReadinessOutcome::Failed {
                 restart_required,
                 problem,
             } => {
-                let handle = {
+                let (handle, lost) = {
                     let mut inner = self.inner.lock().unwrap();
                     if inner.generation != generation {
-                        return;
+                        return false;
                     }
                     self.ready.store(false, Ordering::Release);
                     inner.verified = false;
                     inner.failed_at = Some(Instant::now());
                     inner.generation = inner.generation.wrapping_add(1);
-                    inner.handle.take()
+                    (inner.handle.take(), inner.reopened > 0)
                 };
                 if let Some(handle) = handle {
                     close_vhid_handle(handle, VhidChildKind::Mouse.close_ioctl());
@@ -1102,18 +1124,19 @@ impl VhfMouseSlot {
                     "VHF virtual mouse child did not start in Windows; falling back to SendInput"
                 );
                 maybe_recover_failed_parent(restart_required);
+                lost && !restart_required
             }
             ReadinessOutcome::TimedOut => {
-                let handle = {
+                let (handle, lost) = {
                     let mut inner = self.inner.lock().unwrap();
                     if inner.generation != generation {
-                        return;
+                        return false;
                     }
                     self.ready.store(false, Ordering::Release);
                     inner.verified = false;
                     inner.failed_at = Some(Instant::now());
                     inner.generation = inner.generation.wrapping_add(1);
-                    inner.handle.take()
+                    (inner.handle.take(), inner.reopened > 0)
                 };
                 if let Some(handle) = handle {
                     close_vhid_handle(handle, VhidChildKind::Mouse.close_ioctl());
@@ -1124,6 +1147,7 @@ impl VhfMouseSlot {
                     "VHF virtual mouse child did not attach to Windows input in time; falling back to SendInput"
                 );
                 maybe_recover_failed_parent(false);
+                lost
             }
         }
     }
@@ -1214,7 +1238,9 @@ impl VhfMouseSlot {
                             || probe_vhid_child(VhidChildKind::Mouse),
                             std::thread::sleep,
                         );
-                        self.finish_readiness(generation, outcome, started);
+                        if self.finish_readiness(generation, outcome, started) {
+                            self.reopen_after_loss();
+                        }
                     })
                 {
                     let msg =
@@ -2006,7 +2032,10 @@ mod tests {
         let started = Instant::now();
 
         // Timeout on active generation keeps `ready == false`, sets `failed_at`, and bumps generation.
-        slot.finish_readiness(1, ReadinessOutcome::TimedOut, started);
+        assert!(
+            !slot.finish_readiness(1, ReadinessOutcome::TimedOut, started),
+            "a first open is not tried again"
+        );
         assert!(!slot.ready());
         {
             let inner = slot.inner.lock().unwrap();
@@ -2016,21 +2045,69 @@ mod tests {
         }
 
         // A stale readiness callback from generation 1 cannot flip `ready` or overwrite state.
-        slot.finish_readiness(1, ReadinessOutcome::Ready, started);
+        assert!(!slot.finish_readiness(1, ReadinessOutcome::Ready, started));
         assert!(!slot.ready());
         assert!(!slot.inner.lock().unwrap().verified);
 
         // Failed readiness from active generation 2 keeps `ready == false` and advances generation.
-        slot.finish_readiness(
+        assert!(!slot.finish_readiness(
             2,
             ReadinessOutcome::Failed {
                 restart_required: true,
                 problem: CM_PROB_NEED_RESTART.0,
             },
             started,
-        );
+        ));
         assert!(!slot.ready());
         assert_eq!(slot.inner.lock().unwrap().generation, 3);
+    }
+
+    /// Just after a wake or a driver restart Windows may need longer than one wait to take the
+    /// reopened device up. It stayed off for the rest of the session.
+    #[test]
+    fn a_reopened_device_windows_is_not_ready_for_is_opened_once_more() {
+        let failed = |restart_required| ReadinessOutcome::Failed {
+            restart_required,
+            problem: CM_PROB_NEED_RESTART.0,
+        };
+        let again = |reopened: u8, outcome: fn(bool) -> ReadinessOutcome, restart: bool| {
+            let keyboard = VhfKeyboardSlot {
+                inner: Mutex::new(KeyboardInner {
+                    users: 1,
+                    handle: None,
+                    failed_at: None,
+                    verified: false,
+                    generation: 1,
+                    reopening: false,
+                    reopened,
+                }),
+                ready: AtomicBool::new(false),
+            };
+            let mouse = VhfMouseSlot {
+                inner: Mutex::new(MouseInner {
+                    users: 1,
+                    handle: None,
+                    failed_at: None,
+                    verified: false,
+                    generation: 1,
+                    reopening: false,
+                    reopened,
+                }),
+                ready: AtomicBool::new(false),
+            };
+            let started = Instant::now();
+            let asked = keyboard.finish_readiness(1, outcome(restart), started);
+            assert_eq!(asked, mouse.finish_readiness(1, outcome(restart), started));
+            asked
+        };
+        let timed_out: fn(bool) -> ReadinessOutcome = |_| ReadinessOutcome::TimedOut;
+        assert!(again(1, timed_out, false));
+        assert!(again(1, failed, false));
+        assert!(!again(1, failed, true), "Windows has to restart first");
+        assert!(!again(1, |_| ReadinessOutcome::Ready, false));
+        assert!(!again(1, |_| ReadinessOutcome::Cancelled, false));
+        assert!(!again(0, timed_out, false), "a first open");
+        assert!(!again(0, failed, false), "a first open");
     }
 
     /// The driver restarted, or the PC slept, under a session: the device came back only with
