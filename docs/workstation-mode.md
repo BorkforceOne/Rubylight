@@ -18,7 +18,7 @@ Rubylight checks every requirement locally before opening the Workstation listen
 - **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access.
 - **Dedicated free TCP port:** choose an unused port outside Rubylight's streaming range (`47984–48010` by default). The guided setup defaults to **`55421`**.
 
-Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Workstation stays off and **Workstations** in the console explains what needs attention.
+Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Workstation stays off and **Workstations** in the console explains what needs attention. If Windows closes that empty session later than expected, Rubylight keeps asking until it is gone. Until then the PC counts as busy, so an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
 
 ## Guided setup in the console
 
