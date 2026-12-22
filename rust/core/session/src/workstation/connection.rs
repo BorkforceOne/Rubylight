@@ -884,9 +884,11 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
                     }
                 }
                 Link::Clipboard(link) => {
+                    // A paste held for another try has arrived too.
                     let delivered = destination.is_some_and(|expected| {
                         self.paste_clipboard(&member.owner, link, expected, &record)
                             .is_ok()
+                            || self.held_paste(&member.owner, link).is_some()
                     });
                     if delivered {
                         ChannelEvent::Received(route)
@@ -1392,7 +1394,7 @@ mod tests {
             &mut self,
             _: &ProviderSession,
             _: Revision,
-            _: Item,
+            _: &mut Item,
             _: &dyn Fn() -> bool,
         ) -> Result<Result<Revision, ClipboardError>, ProviderError> {
             Ok(Err(ClipboardError::Denied))

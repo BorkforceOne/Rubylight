@@ -40,12 +40,13 @@ const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONTROL_BURST: usize = 16;
 const MAX_DEFERRED_INPUT: usize = 64;
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(25);
-/// How long to wait before each new try to read a copy that was refused, as
-/// happens while another program has the clipboard open.
-const COPY_RETRY: [Duration; 3] = [
+/// How long to wait before each new try to read or write a copy that was refused,
+/// as happens while another program has the clipboard open.
+const COPY_RETRY: [Duration; 4] = [
     Duration::from_millis(50),
     Duration::from_millis(200),
     Duration::from_millis(800),
+    Duration::from_millis(2000),
 ];
 const LISTENER_POLL_MAX: Duration = Duration::from_millis(50);
 /// Cumulative wall-clock budget for writing all `RWVD` records of one picture
@@ -984,14 +985,32 @@ struct ClipboardLoopState<L = clipboard::Link> {
     last_clip_poll: Option<Instant>,
     cached_destination: Option<clipboard::Revision>,
     refused: Option<RefusedCopy>,
+    /// The same for a copy from the client that couldn't be put on the clipboard.
+    refused_paste: Option<RefusedCopy>,
 }
 
-/// A copy the worker refused to read. `due` is taken by the try it allows, so
+/// A copy the worker refused to read or write. `due` is taken by the try it allows, so
 /// only another refusal can lead to one more.
 struct RefusedCopy {
     revision: clipboard::Revision,
     tries: usize,
     due: Option<Instant>,
+}
+
+impl RefusedCopy {
+    fn note(slot: &mut Option<Self>, at: Instant, revision: clipboard::Revision) -> bool {
+        let tries = slot
+            .as_ref()
+            .filter(|refused| refused.revision == revision)
+            .map_or(0, |refused| refused.tries);
+        let due = COPY_RETRY.get(tries).map(|wait| at + *wait);
+        *slot = Some(Self {
+            revision,
+            tries: tries + 1,
+            due,
+        });
+        due.is_some()
+    }
 }
 
 impl<L> Default for ClipboardLoopState<L> {
@@ -1002,6 +1021,7 @@ impl<L> Default for ClipboardLoopState<L> {
             last_clip_poll: None,
             cached_destination: None,
             refused: None,
+            refused_paste: None,
         }
     }
 }
@@ -1013,6 +1033,7 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
             self.cached_destination = None;
             self.last_clip_poll = None;
             self.refused = None;
+            self.refused_paste = None;
             if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
                 self.copy_pending = None;
             }
@@ -1062,16 +1083,21 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
     }
 
     fn copy_refused(&mut self, at: Instant, revision: clipboard::Revision) {
-        let tries = self
-            .refused
-            .as_ref()
-            .filter(|refused| refused.revision == revision)
-            .map_or(0, |refused| refused.tries);
-        self.refused = Some(RefusedCopy {
-            revision,
-            tries: tries + 1,
-            due: COPY_RETRY.get(tries).map(|wait| at + *wait),
-        });
+        RefusedCopy::note(&mut self.refused, at, revision);
+    }
+
+    // The host holds the paste. Until it is written, anything newer than the
+    // clipboard it was meant for is a local copy that replaces it. False when
+    // there is no try left.
+    fn paste_refused(&mut self, at: Instant, expected: clipboard::Revision) -> bool {
+        self.cached_destination = Some(expected);
+        RefusedCopy::note(&mut self.refused_paste, at, expected)
+    }
+
+    fn paste_due(&mut self, at: Instant) -> bool {
+        self.refused_paste
+            .as_mut()
+            .is_some_and(|refused| refused.due.take_if(|due| at >= *due).is_some())
     }
 
     fn has_pending_copy(&self) -> bool {
@@ -1986,6 +2012,12 @@ fn serve_loop_inner<
                     _ => None,
                 };
                 clip_state.on_event(clip_event, clip);
+                if clip_event == Some(ClipboardEvent::Received)
+                    && let Some(link) = clip
+                    && let Some(expected) = live_ref.held_paste(&m, link)
+                {
+                    clip_state.paste_refused(Instant::now(), expected);
+                }
                 (member.transport(), clip, event)
             } else {
                 let socket = viewer.as_mut().ok_or(Error::Stale)?;
@@ -2318,12 +2350,30 @@ fn serve_loop_inner<
                         {
                             return Err(Error::Stale);
                         }
-                        if let Some((revision, format)) = status {
+                        if status.is_some() && clip_state.paste_due(Instant::now()) {
+                            let pasted = live_guard.retry_paste(&m, link);
+                            let now = Instant::now();
+                            if let Ok(applied) = pasted {
+                                clip_state.cached_destination = Some(applied);
+                                clip_state.refused_paste = None;
+                                clip_state.note_poll_attempt(now);
+                            } else if let Some(expected) = live_guard.held_paste(&m, link) {
+                                clip_state.note_poll_attempt(now);
+                                if !clip_state.paste_refused(now, expected) {
+                                    // Nightjar has to learn that this copy didn't arrive.
+                                    live_guard.stop_channel(member, &route)?;
+                                    clip_state.on_event(Some(ClipboardEvent::Stopped), None);
+                                }
+                            } else {
+                                // A newer local copy won. The next look offers it.
+                                clip_state.refused_paste = None;
+                            }
+                        } else if let Some((revision, format)) = status {
                             if let Some(format) =
                                 clip_state.sampled(Instant::now(), revision, format)
                                 && live_guard.can_offer_clipboard(&m, link, format)
                             {
-                                let available = if format == clipboard::Format::Files {
+                                let staged = if format == clipboard::Format::Files {
                                     let policy = live_guard.share_policy().map(|p| p.0);
                                     drop(live_guard);
                                     let prepared =
@@ -2335,7 +2385,9 @@ fn serve_loop_inner<
                                 } else {
                                     true
                                 };
-                                if available && member.clipboard_link() == Some(link) {
+                                if !staged {
+                                    clip_state.copy_refused(Instant::now(), revision);
+                                } else if member.clipboard_link() == Some(link) {
                                     let sent = if route.interleaved() {
                                         live_guard.queue_clipboard(member, &route, revision, format)
                                     } else {
@@ -3116,6 +3168,33 @@ mod tests {
             now += COPY_RETRY[0];
             assert_eq!(state.sampled(now, copied, text), None);
         }
+    }
+
+    #[test]
+    fn a_refused_paste_is_tried_again_and_a_newer_local_copy_goes_out() {
+        let text = Some(clipboard::Format::Text);
+        let old = clipboard::Revision::new(1).unwrap();
+        let newer = clipboard::Revision::new(2).unwrap();
+        let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+        state.on_event(Some(ClipboardEvent::Bound), Some(1));
+        let mut now = Instant::now();
+        assert!(!state.paste_due(now));
+        state.on_event(Some(ClipboardEvent::Received), Some(1));
+        for wait in COPY_RETRY {
+            assert!(state.paste_refused(now, old));
+            assert!(!state.paste_due(now + wait - Duration::from_millis(1)));
+            // What the clipboard held before the paste is never sent back.
+            assert_eq!(state.sampled(now, old, text), None);
+            now += wait;
+            assert!(state.paste_due(now));
+            assert!(!state.paste_due(now), "each try is taken once");
+        }
+        assert!(!state.paste_refused(now, old), "no try is left");
+        assert_eq!(state.sampled(now, newer, text), text);
+
+        // The next copy from the client gets all its tries.
+        state.on_event(Some(ClipboardEvent::Received), Some(1));
+        assert!(state.paste_refused(now, newer));
     }
 
     #[test]

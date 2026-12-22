@@ -151,7 +151,33 @@ struct Child {
     clip_revision: AtomicU64,
     clipboard_polls: AtomicU64,
     pasted_text: std::sync::Mutex<Vec<String>>,
+    /// Text on the workstation's clipboard, once a test uses it.
+    copied_text: std::sync::Mutex<Option<String>>,
+    /// How often another program still keeps the clipboard from being opened.
+    clipboard_busy: AtomicU64,
     delivered_input: Arc<std::sync::Mutex<Vec<host::presentation::feed::input::Event>>>,
+    /// Keys down in any window. A window lets go of its keys when its input closes.
+    held_keys: HeldKeys,
+}
+
+/// The window and code of each held key.
+type HeldKeys = Arc<std::sync::Mutex<Vec<(u64, u16)>>>;
+
+impl Child {
+    fn clipboard_is_busy(&self) -> bool {
+        self.clipboard_busy
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+    }
+
+    /// Someone copies `text` in the workstation.
+    fn copy_in_work(&self, text: String) {
+        *self.copied_text.lock().unwrap() = Some(text);
+        self.clip_revision.fetch_max(1, Ordering::SeqCst);
+        self.clip_revision.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl Recovery for Child {
@@ -361,15 +387,37 @@ impl worker::Services for Child {
         self.uploaded.store(true, Ordering::SeqCst);
         Ok(())
     }
+    fn copy(
+        &self,
+        _: &ProviderSession,
+        revision: Revision,
+        format: host::provider::clipboard::Format,
+        allowed: &dyn Fn() -> bool,
+    ) -> worker::Result<
+        std::result::Result<host::provider::clipboard::Item, host::provider::clipboard::Error>,
+    > {
+        assert!(allowed());
+        assert_eq!(format, host::provider::clipboard::Format::Text);
+        let text = self.copied_text.lock().unwrap().clone();
+        if self.clipboard_is_busy() || self.clip_revision.load(Ordering::SeqCst) != revision.get() {
+            return Ok(Err(host::provider::clipboard::Error::Conflict));
+        }
+        Ok(Ok(nightjar_core::work_clipboard::Item::Text(text.unwrap())))
+    }
     fn paste(
         &self,
         _: &ProviderSession,
         revision: Revision,
-        item: host::provider::clipboard::Item,
+        item: &mut host::provider::clipboard::Item,
         allowed: &dyn Fn() -> bool,
     ) -> worker::Result<std::result::Result<Revision, host::provider::clipboard::Error>> {
         assert!(allowed());
-        match &item {
+        if self.clipboard_is_busy()
+            || self.clip_revision.load(Ordering::SeqCst).max(1) != revision.get()
+        {
+            return Ok(Err(host::provider::clipboard::Error::Conflict));
+        }
+        match &*item {
             nightjar_core::work_clipboard::Item::Image {
                 width: 128,
                 height: 256,
@@ -433,7 +481,9 @@ impl worker::Services for Child {
         _: &host::Attachment,
     ) -> Option<(Revision, Option<host::provider::clipboard::Format>)> {
         self.clipboard_polls.fetch_add(1, Ordering::SeqCst);
-        None
+        self.copied_text.lock().unwrap().as_ref()?;
+        let revision = Revision::new(self.clip_revision.load(Ordering::SeqCst))?;
+        Some((revision, Some(host::provider::clipboard::Format::Text)))
     }
 
     fn test_input_bind_deferred(&self) {
@@ -480,8 +530,16 @@ impl worker::Services for Child {
             return None;
         }
         struct RecordingEndpoint {
+            app_id: u64,
+            held: HeldKeys,
             delivered: Arc<std::sync::Mutex<Vec<InputEvent>>>,
             target: Arc<InputTargetState>,
+        }
+        impl Drop for RecordingEndpoint {
+            fn drop(&mut self) {
+                let mut held = self.held.lock().unwrap();
+                held.retain(|(app, _)| *app != self.app_id);
+            }
         }
         impl Endpoint for RecordingEndpoint {
             fn recheck_input(&mut self) -> Result<bool, ProviderError> {
@@ -489,6 +547,14 @@ impl worker::Services for Child {
                 Ok(!self.target.lost.load(Ordering::SeqCst))
             }
             fn deliver(&mut self, event: InputEvent) -> Result<bool, ProviderError> {
+                if let InputEvent::Key { code, down } = event {
+                    let key = (self.app_id, code);
+                    let mut held = self.held.lock().unwrap();
+                    held.retain(|other| *other != key);
+                    if down {
+                        held.push(key);
+                    }
+                }
                 self.delivered.lock().unwrap().push(event);
                 Ok(true)
             }
@@ -502,6 +568,7 @@ impl worker::Services for Child {
             slow_encode: Duration,
             pause_second_encode: Arc<std::sync::Mutex<Option<WorkerPause>>>,
             fail: Option<Arc<AtomicBool>>,
+            held: HeldKeys,
             delivered: Arc<std::sync::Mutex<Vec<InputEvent>>>,
             input_target: Arc<InputTargetState>,
             last_frame: std::time::Instant,
@@ -537,6 +604,8 @@ impl worker::Services for Child {
             }
             fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>, ProviderError> {
                 Ok(Some(Box::new(RecordingEndpoint {
+                    app_id: self.app_id,
+                    held: self.held.clone(),
                     delivered: self.delivered.clone(),
                     target: self.input_target.clone(),
                 })))
@@ -612,6 +681,7 @@ impl worker::Services for Child {
                 Duration::ZERO
             },
             fail: (app_id == 42).then(|| self.fail_first_window.clone()),
+            held: self.held_keys.clone(),
             delivered: self.delivered_input.clone(),
             input_target: self.input_target.clone(),
             last_frame: std::time::Instant::now() - Duration::from_secs(1),
@@ -2399,6 +2469,175 @@ async fn keys_typed_right_before_a_window_switch_still_arrive() -> Result<()> {
             ]
         ),
         "{delivered:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
+    let work = Work::new().await?;
+    let mut windows = TwoWindows::subscribed(&work).await?;
+    let mut input = None;
+    for switch in 0..30u16 {
+        let key = windows.keys[usize::from(switch % 2)];
+        if let Some(old) = input.take() {
+            windows
+                .live
+                .channels
+                .stop(&mut windows.live.windows, &old)
+                .unwrap();
+        }
+        windows.live.windows.focus_surface(key).unwrap();
+        windows
+            .live
+            .channels
+            .begin_input(&mut windows.live.windows, key)
+            .unwrap();
+        until("input bound", Duration::from_secs(10), || {
+            if let Some(Event::Bound(route)) = windows.event() {
+                input = Some(route);
+            }
+            input.is_some()
+        })
+        .await;
+        let held = &work.child.held_keys;
+        assert!(held.lock().unwrap().is_empty(), "switch {switch}");
+
+        // Hold a key. In every third window it is still on its way when the focus moves.
+        let code = 4 + switch % 20;
+        let live = &mut windows.live;
+        let press = live.windows.queue_key(code.into(), true).unwrap();
+        live.channels
+            .dispatch(&mut live.windows, input.as_ref().unwrap(), press)
+            .unwrap();
+        if switch % 3 != 0 {
+            until("the key is held", Duration::from_secs(5), || {
+                windows.event();
+                *held.lock().unwrap() == [(key.window.raw(), code)]
+            })
+            .await;
+        }
+    }
+    windows
+        .live
+        .channels
+        .stop(&mut windows.live.windows, &input.unwrap())
+        .unwrap();
+    until("the last key is let go", Duration::from_secs(5), || {
+        windows.event();
+        work.child.held_keys.lock().unwrap().is_empty()
+            && work.child.delivered_input.lock().unwrap().len() == 30
+    })
+    .await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_hundred_copies_in_both_directions_all_arrive() -> Result<()> {
+    use nightjar_core::work_clipboard::{Format, Item};
+    let work = Work::new().await?;
+    let access = work.access();
+    let device = access
+        .devices
+        .iter()
+        .find(|d| d.name == "Nightjar")
+        .unwrap();
+    work.manage(Management::Grant {
+        expected_revision: access.revision,
+        id: device.id.clone(),
+        grant: Grant {
+            clipboard_read: true,
+            clipboard_write: true,
+            ..device.grant
+        },
+    });
+    // What was copied before the two are connected stays where it is.
+    work.child.copy_in_work("from before".into());
+    let ticket = work.attach(1, SessionAction::Start {});
+    let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+    live.channels
+        .set_capabilities(work.client.workstation_status()?.capabilities);
+    // Nightjar's own clipboard: its revision and the last text from the workstation.
+    let mut local = Revision::MIN;
+    let mut received = Vec::new();
+    let both = Access {
+        read: true,
+        write: true,
+        ..Default::default()
+    };
+    live.channels
+        .begin_interleaved_clipboard(&mut live.windows, both, local)
+        .unwrap();
+    let mut route = None;
+    let step = |live: &mut Connection, local: &mut Revision, received: &mut Vec<String>| {
+        let apply = |expected: Revision, item: Item| {
+            let Item::Text(text) = &item else {
+                panic!("expected text");
+            };
+            received.push(text.clone());
+            Ok(Revision::new(expected.get() + 1).unwrap())
+        };
+        match live
+            .channels
+            .receive(&mut live.windows, Some(*local), apply, false)
+            .expect("the Work connection stays open")
+        {
+            Some(Event::Bound(bound)) => return Some(bound),
+            Some(Event::Received(_)) => *local = Revision::new(local.get() + 1).unwrap(),
+            Some(_) => panic!("the clipboard stays shared"),
+            None => {}
+        }
+        None
+    };
+    until("clipboard bound", Duration::from_secs(10), || {
+        route = route.take().or(step(&mut live, &mut local, &mut received));
+        route.is_some()
+    })
+    .await;
+    let route = route.unwrap();
+    for i in 0..200u64 {
+        // Another program has the clipboard open during every fifth copy, and longer
+        // during every fiftieth.
+        let busy = if i % 50 == 49 {
+            3
+        } else {
+            u64::from(i % 5 == 4)
+        };
+        work.child.clipboard_busy.store(busy, Ordering::SeqCst);
+        let copy = format!("copy {i}");
+        // Runs of the same direction and changes of direction both occur.
+        if i / 3 % 2 == 0 {
+            work.child.copy_in_work(copy.clone());
+            until(&copy, Duration::from_secs(5), || {
+                step(&mut live, &mut local, &mut received);
+                received.last() == Some(&copy)
+            })
+            .await;
+        } else {
+            local = Revision::new(local.get() + 1).unwrap();
+            live.channels
+                .queue_copy(&mut live.windows, &route, local, Format::Text, |_, _| {
+                    Ok(Item::Text(copy.clone()))
+                })
+                .unwrap();
+            until(&copy, Duration::from_secs(5), || {
+                if live.channels.clipboard_copy_pending(&route) {
+                    live.channels
+                        .flush_clipboard(&mut live.windows, &route)
+                        .unwrap();
+                }
+                step(&mut live, &mut local, &mut received);
+                work.child.pasted_text.lock().unwrap().last() == Some(&copy)
+            })
+            .await;
+        }
+    }
+    // Each one arrived once, and nothing was sent back.
+    let pasted = work.child.pasted_text.lock().unwrap();
+    assert_eq!(
+        received.len() + pasted.len(),
+        200,
+        "{received:?} {pasted:?}"
     );
     Ok(())
 }
