@@ -199,6 +199,16 @@ pub(crate) const ON_SCREEN: Rect = Rect {
     width: 1280,
     height: 720,
 };
+/// One game with one window on the PC's monitor.
+fn one_game() -> Fake {
+    fake(
+        vec![process(20, 10, 110, "Game.exe")],
+        vec![window(2, 20, ON_SCREEN)],
+    )
+}
+fn root(pid: u32, started: u64) -> Option<Identity> {
+    Some(Identity { pid, started })
+}
 const SIZES: [(u32, u32); 2] = [(1920, 1080), (1280, 720)];
 
 fn keeper(players: usize) -> Keeper {
@@ -250,19 +260,7 @@ fn instances_take_their_folders_slot_and_keep_their_children() {
     let job = BTreeSet::from([10, 20, 21, 30]);
     let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
     assert_eq!(pass.windows, [Some(3), Some(2)]);
-    assert_eq!(
-        pass.roots,
-        [
-            Some(Identity {
-                pid: 30,
-                started: 120
-            }),
-            Some(Identity {
-                pid: 20,
-                started: 110
-            })
-        ]
-    );
+    assert_eq!(pass.roots, [root(30, 120), root(20, 110)]);
     assert_eq!(desktop.unthrottled, BTreeSet::from([20, 21, 30]));
     // The session stops these, never the PC user's own copy.
     assert_eq!(
@@ -323,10 +321,7 @@ fn a_closed_window_is_replaced_and_an_exited_instance_reported() {
     let mut keeper = keeper(1);
     let mut desktop = Fake {
         obey: true,
-        ..fake(
-            vec![process(20, 10, 110, "Game.exe")],
-            vec![window(2, 20, ON_SCREEN)],
-        )
+        ..one_game()
     };
     let job = BTreeSet::from([20]);
     assert_eq!(
@@ -375,116 +370,78 @@ fn a_launcher_that_exits_leaves_the_game_as_the_instance() {
     );
     let job = BTreeSet::from([20, 21]);
     let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    assert_eq!(
-        pass.roots,
-        [Some(Identity {
-            pid: 20,
-            started: 110
-        })]
-    );
+    assert_eq!(pass.roots, [root(20, 110)]);
     desktop.processes.remove(0);
     let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
     assert!(pass.gone.is_empty());
-    assert_eq!(
-        pass.roots,
-        [Some(Identity {
-            pid: 21,
-            started: 111
-        })]
-    );
+    assert_eq!(pass.roots, [root(21, 111)]);
     assert_eq!(pass.windows, [Some(2)]);
 }
 
 #[test]
 fn a_reused_pid_is_not_the_instance() {
-    let mut keeper = keeper(1);
-    let mut desktop = fake(vec![process(20, 10, 110, "Game.exe")], Vec::new());
-    let job = BTreeSet::from([20]);
-    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
     // The instance exited and Windows gave its pid to an unrelated process.
-    desktop.processes = vec![process(20, 3, 500, "Other.exe")];
-    assert_eq!(keeper.pass(&mut desktop, &job, &SIZES).unwrap().gone, [0]);
+    let other = vec![process(20, 3, 500, "Other.exe")];
+    let pass = after_the_root_exits(keeper(1), "Game.exe", other, Vec::new());
+    assert_eq!(pass.gone, [0]);
+}
+
+/// One pass with process 20 as the instance, then one with `processes` and `windows` instead.
+fn after_the_root_exits(
+    mut keeper: Keeper,
+    name: &str,
+    processes: Vec<Process>,
+    windows: Vec<Window>,
+) -> Pass {
+    let mut desktop = fake(vec![process(20, 10, 110, name)], Vec::new());
+    let job = BTreeSet::from([20]);
+    let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(pass.roots, [root(20, 110)]);
+    desktop.processes = processes;
+    desktop.windows = windows;
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap()
 }
 
 #[test]
 fn a_root_that_spawns_children_and_exits_within_one_pass_promotes_its_descendant() {
-    // 1. Direct child spawned and root exits before the next pass (< 250ms).
-    let mut keeper = Keeper::new(
-        1,
-        &["Stub.exe".into(), "Game.exe".into()],
-        r"C:\N\content",
-        100,
-    );
-    let mut desktop = fake(vec![process(20, 10, 110, "Stub.exe")], Vec::new());
-    let job = BTreeSet::from([20]);
-    let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    assert_eq!(
-        pass.roots,
-        [Some(Identity {
-            pid: 20,
-            started: 110
-        })]
-    );
-    // Within one pass: Stub (20) spawns Child (21) and exits.
-    desktop.processes = vec![process(21, 20, 111, "Helper.exe")];
-    desktop.windows = vec![window(7, 21, ON_SCREEN)];
-    let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    assert!(pass.gone.is_empty());
-    assert_eq!(
-        pass.roots,
-        [Some(Identity {
-            pid: 21,
-            started: 111
-        })]
-    );
-    assert_eq!(pass.windows, [Some(7)]);
-
-    // 2. Multi-hop spawn within one pass: root P (20) -> launcher C (21) -> game G (22), P exits.
-    let mut keeper = Keeper::new(
-        1,
-        &["Stub.exe".into(), "Game.exe".into()],
-        r"C:\N\content",
-        100,
-    );
-    let mut desktop = fake(vec![process(20, 10, 110, "Stub.exe")], Vec::new());
-    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    desktop.processes = vec![
-        process(21, 20, 111, "Launcher.exe"),
-        process(22, 21, 112, "Game.exe"),
-    ];
-    desktop.windows = vec![window(9, 22, ON_SCREEN)];
-    let pass = keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    assert!(pass.gone.is_empty());
-    assert_eq!(
-        pass.roots,
-        [Some(Identity {
-            pid: 22,
-            started: 112
-        })]
-    );
-    assert_eq!(pass.windows, [Some(9)]);
-
-    // 3. PID-reuse guards:
-    // (a) An unrelated older process whose parent PID happened to be 20 (started < parent.started).
-    let mut keeper = keeper_single();
-    let mut desktop = fake(vec![process(20, 10, 110, "Game.exe")], Vec::new());
-    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    desktop.processes = vec![process(50, 20, 90, "UnrelatedOlder.exe")];
-    assert_eq!(keeper.pass(&mut desktop, &job, &SIZES).unwrap().gone, [0]);
-
-    // (b) A newer process reusing PID 20 and spawning its own child is not promoted.
-    let mut keeper = keeper_single();
-    let mut desktop = fake(vec![process(20, 10, 110, "Game.exe")], Vec::new());
-    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
-    desktop.processes = vec![
-        process(20, 3, 200, "Other.exe"),
-        process(60, 20, 201, "OtherChild.exe"),
-    ];
-    assert_eq!(keeper.pass(&mut desktop, &job, &SIZES).unwrap().gone, [0]);
-}
-
-fn keeper_single() -> Keeper {
-    keeper(1)
+    let names: [String; 2] = ["Stub.exe".into(), "Game.exe".into()];
+    for (processes, windows, heir, shown) in [
+        // The stub starts a child and exits before the next pass (< 250ms).
+        (
+            vec![process(21, 20, 111, "Helper.exe")],
+            vec![window(7, 21, ON_SCREEN)],
+            root(21, 111),
+            7,
+        ),
+        // The stub starts a launcher, the launcher the game, and only the stub exits.
+        (
+            vec![
+                process(21, 20, 111, "Launcher.exe"),
+                process(22, 21, 112, "Game.exe"),
+            ],
+            vec![window(9, 22, ON_SCREEN)],
+            root(22, 112),
+            9,
+        ),
+    ] {
+        let keeper = Keeper::new(1, &names, r"C:\N\content", 100);
+        let pass = after_the_root_exits(keeper, "Stub.exe", processes, windows);
+        assert!(pass.gone.is_empty());
+        assert_eq!(pass.roots, [heir]);
+        assert_eq!(pass.windows, [Some(shown)]);
+    }
+    for processes in [
+        // An unrelated process older than the root, whose parent's pid happened to be 20.
+        vec![process(50, 20, 90, "UnrelatedOlder.exe")],
+        // A newer process with the pid 20 and a child of its own.
+        vec![
+            process(20, 3, 200, "Other.exe"),
+            process(60, 20, 201, "OtherChild.exe"),
+        ],
+    ] {
+        let pass = after_the_root_exits(keeper(1), "Game.exe", processes, Vec::new());
+        assert_eq!(pass.gone, [0]);
+    }
 }
 
 /// #56: a borderless fullscreen game kept returning to the PC's monitor,
@@ -492,10 +449,7 @@ fn keeper_single() -> Keeper {
 #[test]
 fn a_window_that_keeps_returning_to_a_monitor_is_put_back_less_often_never_left() {
     let mut keeper = keeper(1);
-    let mut desktop = fake(
-        vec![process(20, 10, 110, "Game.exe")],
-        vec![window(2, 20, ON_SCREEN)],
-    );
+    let mut desktop = one_game();
     let job = BTreeSet::from([20]);
     let mut stuck = Vec::new();
     for _ in 0..TRIES + 2 * BACKOFF {
@@ -544,10 +498,7 @@ fn a_window_that_minimises_itself_is_kept_and_restored() {
     let mut keeper = keeper(1);
     let mut desktop = Fake {
         obey: true,
-        ..fake(
-            vec![process(20, 10, 110, "Game.exe")],
-            vec![window(2, 20, ON_SCREEN)],
-        )
+        ..one_game()
     };
     let job = BTreeSet::from([20]);
     keeper.pass(&mut desktop, &job, &SIZES).unwrap();
@@ -640,10 +591,7 @@ fn a_framed_window_loses_its_frame_then_takes_its_place() {
 #[test]
 fn a_stream_too_large_to_park_is_an_error() {
     let mut keeper = keeper(1);
-    let mut desktop = fake(
-        vec![process(20, 10, 110, "Game.exe")],
-        vec![window(2, 20, ON_SCREEN)],
-    );
+    let mut desktop = one_game();
     let error = keeper
         .pass(&mut desktop, &BTreeSet::from([20]), &[(40000, 1080)])
         .unwrap_err()
