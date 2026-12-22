@@ -1,12 +1,12 @@
 //! Native API core routes: library listing, live session state/actions, couch menu, and USB/IP tunnel upgrade.
 use super::{
-    Action, Failure, Reply, caller, expect_empty_body, json, read_body, require,
+    Action, Failure, Reply, caller, expect_empty_body, json, json_unless_known, read_body, require,
     require_view_or_launch, session_action,
 };
 use axum::{
     Extension,
     extract::{Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
 use butterpollo_session::{
@@ -21,12 +21,16 @@ use rubylight_native_api as native_api;
 use rubylight_native_api::error::ErrorCode;
 use std::{path::Path, sync::PoisonError, time::UNIX_EPOCH};
 
-pub(super) async fn library(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
+/// Clients read the library every half minute, and it seldom changed: see [`json_unless_known`].
+pub(super) async fn library(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    headers: HeaderMap,
+) -> Reply {
     require(&caller(&h, &c)?, LIST, "List apps")?;
-    let library = tokio::task::spawn_blocking(move || library_of(&h))
+    tokio::task::spawn_blocking(move || json_unless_known(&headers, &library_of(&h)))
         .await
-        .map_err(|error| Failure::internal("read the library", error))?;
-    Ok(json(StatusCode::OK, &library))
+        .map_err(|error| Failure::internal("read the library", error).into())
 }
 
 fn library_of(h: &Shared) -> native_api::library::Library {
