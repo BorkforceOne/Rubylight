@@ -13,7 +13,7 @@ pub const PICTURES: usize = 120;
 pub const HALF_RATE_AT: usize = 60;
 /// This picture is asked to be a keyframe, as after a loss that nothing else repairs.
 pub const KEYFRAME_AT: usize = 30;
-/// Before this picture the two before it are reported lost.
+/// From this picture on the one before it is reported lost, until the encoder repairs that.
 pub const LOSS_AT: usize = 95;
 /// Pictures left out of each half's rate, so that the encoder settles first.
 const SETTLE: usize = 15;
@@ -94,7 +94,7 @@ pub struct Measured {
     pub sizes: Vec<u32>,
     /// Whether the picture asked for as a keyframe was one.
     pub keyframe: Option<bool>,
-    /// Whether two lost pictures were repaired without a keyframe; `None` where the encoder
+    /// Whether a lost picture was repaired without a keyframe; `None` where the encoder
     /// offers no such repair.
     pub repaired: Option<bool>,
     /// The colours are converted beside the game's queue, as intended.
@@ -113,7 +113,7 @@ impl Measured {
     }
 
     /// The rate in kbit/s before and after the bitrate was halved.
-    fn rates(&self, fps: u32) -> Option<(u64, u64)> {
+    pub fn rates(&self, fps: u32) -> Option<(u64, u64)> {
         let rate = |sizes: &[u32]| {
             let bytes: u64 = sizes.iter().map(|size| u64::from(*size)).sum();
             bytes * 8 * u64::from(fps) / 1000 / sizes.len().max(1) as u64

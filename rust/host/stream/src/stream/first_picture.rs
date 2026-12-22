@@ -130,6 +130,16 @@ pub fn sent(session: &Session) {
     }
 }
 
+/// For the tests that make older devices or count on there being none: [`ahead`] keeps one list for
+/// the whole process, so only one of them runs at a time.
+#[cfg(test)]
+pub(super) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +157,7 @@ mod tests {
 
     #[test]
     fn a_launch_waits_for_older_devices_only_while_there_are_any() {
+        let _alone = alone();
         // A normal start neither waits nor mentions it, nor looks at the displays.
         assert_eq!(waited(true, false), (true, String::new()));
         let fixture = Fixture::new();
@@ -164,6 +175,7 @@ mod tests {
 
     #[test]
     fn a_launch_stopped_while_it_waits_makes_no_display() {
+        let _alone = alone();
         let _older = ahead::early();
         assert!(!waited(true, true).0);
     }
