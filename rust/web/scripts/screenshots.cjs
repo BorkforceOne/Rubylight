@@ -17,12 +17,15 @@
 // Each gives Skybound a last-played time and the home art as its cover. SHOT_WAIT=ms waits before each shot.
 // For matched live sessions, SHOT_COVER=/path/to/local.png overrides the fixture's cover.
 // SHOT_GAME, SHOT_DEVICE and SHOT_HOST set the game, streaming device and PC names.
+// SHOT_ART=1 gives most games their own demo cover (client/app/src/debug/assets/demo/art); the rest keep a generated one.
 // SHOT_STREAM shows the play and guest pages (SHOT_PAGES=/play/ or /guest/#<32 hex digits>) against a fake
 // host (scripts/fake-stream.cjs lists the states); SHOT_PAD=xbox, playstation or nintendo holds that pad,
 // and SHOT_HOLD=Escape holds a key for the second that opens the play dock, after the clicks.
 // SHOT_SETTLE=ms waits once more right before the shot (the stats capsule's second look).
 // SHOT_CLIPS sets the Clips page (SHOT_PAGES=/clips): full (saved clips, replay armed), empty, near-full (quota),
 // recording, off (Instant replay turned off) or pyrowave (a PyroWave stream cannot be clipped).
+// SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), ready, or live
+// (a session with a controller, a viewer and measurements).
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming) gives the live stage a Stream Doctor finding; SHOT_RELAY=on or off fills
 // the away wake relay panel (SHOT_PAGES=/settings/network).
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -36,6 +39,10 @@ const cover = process.env.SHOT_COVER ? path.resolve(process.env.SHOT_COVER) : pa
 if (process.env.SHOT_COVER && (!/\.(?:jpe?g|png|webp)$/i.test(cover) || !fs.existsSync(cover))) {
   throw new Error('SHOT_COVER must point to a local JPEG, PNG or WebP file.');
 }
+const art = process.env.SHOT_ART
+  ? { desktop: 1, 'steam-620': 10, frostline: 16, tidebreaker: 30, hollow: 18, courier: 24, jade: 20 }
+  : {};
+const artFile = uuid => path.join(__dirname, '..', '..', '..', 'client', 'app', 'src', 'debug', 'assets', 'demo', 'art', `${art[uuid]}.jpg`);
 const auth = process.env.SHOT_AUTH || '';
 if (auth && !['signed-out', 'setup'].includes(auth)) throw new Error(`SHOT_AUTH is signed-out or setup, not ${auth}`);
 const pages = (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setup' }[auth] || '/,/devices,/settings,/help').split(',');
@@ -57,6 +64,22 @@ const metadata = {
   gpus: [{ name: 'AMD Radeon RX 7900 XT', vendor: 0x1002, dedicated_memory: 20 << 30, luid: [1, 0], pnp_id: null }],
   virtual_display: { capable: true, ready: true }, audio_enabled: true, features: {},
 };
+/** The USB/IP driver check: healthy, or `SHOT_USB=repair` with something to put right. */
+function usbDoctor(state) {
+  const repair = state === 'repair';
+  return {
+    status: repair ? 'needs_repair' : 'healthy',
+    summary: repair ? '1 USB/IP issue found.' : 'USB/IP driver and virtual hub are healthy.',
+    can_repair: repair, repair_blocked_reason: null,
+    findings: [repair
+      ? { code: 'legacy_vhci_leftovers', severity: 'error', title: 'Stale legacy USB/IP filter or service detected', detail: 'Found legacy USB/IP leftovers (usbip_vhci (service)).', fixable: true }
+      : { code: 'healthy', severity: 'ok', title: 'USB/IP driver stack is healthy', detail: 'usbip-win2 (0.9.8.1) is ready.', fixable: false }],
+    plan: { clean_legacy_leftovers: repair, enable_ude_service: false, restart_vhci_devnode: false, run_installer: false },
+    probe: { installed_version: '0.9.8.1', expected_version: '0.9.8.1', client_exe_present: true, client_exe_path: 'C:\\Program Files\\USBip\\usbip.exe',
+      ude_service: { present: true, running: true, state: 'running' }, legacy_vhci_leftovers: repair ? ['usbip_vhci (service)'] : [], vhci_devnodes: [] },
+  };
+}
+
 const replies = {
   '/api/auth/status': {
     status: true, credentials_configured: auth !== 'setup', authenticated: !auth,
@@ -132,6 +155,7 @@ const replies = {
     { path: '/api/clients/list', methods: ['GET'] }, { path: '/api/logs/tail', methods: ['GET'] },
   ] },
   '/api/usb': { status: true, devices: [] },
+  '/api/usb/doctor': { status: true, diagnosis: usbDoctor(process.env.SHOT_USB) },
   '/api/webhooks': { status: true, max: 8, error: null,
     events: ['pairing.paired', 'pairing.unpaired', 'app.started', 'app.stopped', 'session.started', 'session.ended'],
     hooks: [{ url: 'https://home.example/hooks/rubylight', events: ['app.started', 'app.stopped'],
@@ -252,6 +276,7 @@ if (home || sessionsState === 'live') {
   const skybound = replies['/api/apps'].apps.find(app => app.uuid === 'steam-620');
   Object.assign(skybound, { 'image-path': 'covers/skybound.png', 'last-played': Math.floor(Date.now() / 1000) - 2 * 86400 });
 }
+for (const app of replies['/api/apps'].apps) if (art[app.uuid]) app['image-path'] = `covers/${app.uuid}.jpg`;
 if (home.startsWith('fresh') || home === 'paired-now') {
   Object.assign(metadata, { paired_devices: 0, enable_pairing: home !== 'fresh-off' });
   replies['/api/clients/list'] = { clients: [] };
@@ -271,6 +296,70 @@ if (replies['/api/config'].mcp_computer_use_enabled) {
     active: false, paused: false, awaiting_approval: false, killed: false,
     hotkey: 'Ctrl+Alt+Esc', takeover_hotkey_registered: true, cooldown_remaining_ms: 0, recent_actions: [],
   };
+}
+const work = process.env.SHOT_WORK || '';
+if (work && !['setup', 'ready', 'live'].includes(work)) throw new Error(`SHOT_WORK is setup, ready or live, not ${work}`);
+if (work) {
+  const status = replies['/api/workstations'];
+  const done = work !== 'setup';
+  const minutes = count => Date.now() - count * 60_000;
+  Object.assign(status, {
+    enabled: done,
+    setup_state: done ? 'ready' : 'unconfigured',
+    capabilities: { security_key: true, wheel_input: true, pen_input: false, clipboard_image: true, files_download: true,
+      multi_app: true, microphone: false, desktop_presentation: false },
+    provisioning: { enabled: done, port: 55421, playback: done, microphone: false, presentation_default: 'apps',
+      applications: [{ id: 1, name: 'Visual Studio Code', path: 'C:\\Program Files\\VS Code\\Code.exe' },
+        { id: 2, name: 'Blender', path: 'C:\\Program Files\\Blender Foundation\\Blender\\blender.exe' }],
+      shared_folders: [{ id: 1, name: 'Projects', path: 'C:\\Users\\Alex\\Projects', read_only: true }] },
+    checks: [
+      { id: 'windows', state: 'pass', title: 'Windows Pro/Enterprise', detail: 'Windows 11 Pro, build 26100.' },
+      { id: 'console', state: 'pass', title: 'Local sign-in', detail: 'Rubylight is running in the active physical session.' },
+      done ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled.' }
+        : { id: 'provider', state: 'blocked', title: 'Child sessions', detail: 'Windows child sessions are disabled.',
+          repair: { id: 'enable_child_sessions', label: 'Enable child sessions', summary: 'Enables native Windows child-session support.',
+            requires_elevation: true, requires_sign_out: true, automated: true } },
+      { id: 'rdp', state: 'pass', title: 'Loopback RDP', detail: 'Local TermService listener passed checks.' },
+      { id: 'encoder', state: 'pass', title: 'Hardware encoder', detail: 'AMD AMF passed the host codec probe.' },
+      { id: 'playback', state: done ? 'pass' : 'pending', title: 'Audio routes', detail: 'Dedicated virtual output ready for verification.' },
+      { id: 'clipboard', state: done ? 'pass' : 'pending', title: 'Clipboard privacy', detail: 'Checks that clipboard history and cloud sync are off.' },
+    ],
+  });
+  if (done) {
+    const none = status.access.devices[0].grant;
+    status.access.idle_policy = { mode: 'idle_timeout', timeout_minutes: 30, disconnect_on_lock: true };
+    status.access.devices = [
+      { id: 'a'.repeat(64), name: 'Work laptop', enabled: true, grant: { ...none, view: true, control: true, clipboard_read: true, files_read: true, require_approval: true } },
+      { id: 'b'.repeat(64), name: 'Pixel 9', enabled: true, grant: { ...none, view: true, wan: true } },
+      { id: 'c'.repeat(64), name: 'Living room TV', enabled: true, grant: none },
+    ];
+    status.access.activity = [
+      { at_ms: minutes(4), kind: 'started', device: 'Work laptop', path: 'lan' },
+      { at_ms: minutes(26), kind: 'viewer_joined', device: 'Pixel 9', path: 'wan' },
+      { at_ms: minutes(90), kind: 'declined', device: 'Pixel 9', path: 'wan' },
+    ];
+  }
+  if (work === 'live') {
+    status.session = {
+      generation: 7, phase: 'active', started_at_ms: minutes(42), presentation: 'apps', presentation_label: 'Visual Studio Code and Blender',
+      controller: { id: 'v1', name: 'Work laptop', role: 'controller', path: 'lan', connected_at_ms: minutes(41) },
+      viewers: [{ id: 'v2', name: 'Pixel 9', role: 'viewer', path: 'wan', presentation: 'single_app', presentation_label: 'Blender' }],
+      affected_apps: ['Code.exe', 'blender.exe'],
+      telemetry: {
+        cpu: { value: 24, unit: '%', scope: 'workstation session', limit: 60 }, gpu: { value: 18, unit: '%', scope: 'workstation encoder' },
+        vram: { value: 1.4, unit: 'GiB', scope: 'workstation surfaces' }, ram: { value: 2048, unit: 'MiB', scope: 'workstation processes' },
+        bandwidth: { value: 18.5, unit: 'Mbps', scope: 'workstation stream', limit: 40 },
+        throttled: true, throttle_reason: 'Local game active on physical display',
+      },
+    };
+    status.processes = [
+      { pid: 4120, name: 'Code.exe', title: 'main.rs - Visual Studio Code', start_time_ms: minutes(41), cpu_percent: 6.2, memory_mib: 812 },
+      { pid: 5532, name: 'blender.exe', title: 'Blender', start_time_ms: minutes(20), cpu_percent: 12.8, memory_mib: 1480 },
+      { pid: 960, name: 'explorer.exe', start_time_ms: minutes(42), cpu_percent: 0.3, memory_mib: 96, protected: true },
+    ];
+    status.displays = [{ id: 'd1', label: 'Workstation display', width: 2560, height: 1440, refresh_hz: 60, scale_percent: 125, orientation: 'landscape', primary: true, virtual: true }];
+    status.peripherals = [{ id: 'p1', kind: 'playback', label: 'Workstation speakers', device_id: 'a'.repeat(64), device_name: 'Work laptop', active: true, direction: 'output' }];
+  }
 }
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming): the last 30 seconds had late pictures, as Stream Doctor reports them.
 if (process.env.SHOT_DOCTOR === 'late') {
@@ -436,6 +525,8 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
               name: metadata.host_name, expires_in_seconds: 180 } });
           }
           if (route.request().method() !== 'GET') return route.fulfill({ json: { status: true } });
+          const owner = url.pathname.match(/^\/api\/apps\/([^/]+)\/cover$/)?.[1];
+          if (art[owner] && !process.env.SHOT_COVER) return route.fulfill({ path: artFile(owner) });
           if ((home || sessionsState === 'live') && url.pathname === '/api/apps/steam-620/cover') {
             return route.fulfill({ path: cover });
           }
@@ -474,7 +565,15 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
           if (process.env.SHOT_SETTLE) await page.waitForTimeout(Number(process.env.SHOT_SETTLE));
           const name = where === '/' ? 'home' : where.slice(1).replace(/[?#].*$/, '').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
           const file = path.join(out, `${label}-${name}-${theme}-${form}.png`);
-          await page.screenshot({ path: file, fullPage: viewport.width < 900 || !!process.env.SHOT_FULL });
+          const full = viewport.width < 900 || !!process.env.SHOT_FULL;
+          // A window as tall as the page, so what sticks to its bottom edge (the tab bar, a save bar) lands there.
+          if (full) {
+            const height = await page.evaluate(() => document.documentElement.scrollHeight);
+            await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, height) });
+            await page.waitForTimeout(150);
+          }
+          await page.screenshot({ path: file });
+          if (full) await page.setViewportSize(viewport);
           console.log(file);
         }
         await page.close();
