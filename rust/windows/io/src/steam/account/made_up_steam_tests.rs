@@ -6,7 +6,8 @@ use super::*;
 use butterpollo_session::steam::accounts::{
     accounts, number as account_number,
     switch::{
-        Choice, Launch, Look, Note, Pc, Ready, Refusal, Returned, STEP, for_launch, put_back,
+        Blocked, Choice, Launch, Look, Note, Pc, Ready, Refusal, Returned, STEP, for_launch,
+        put_back,
     },
 };
 use std::{
@@ -179,7 +180,7 @@ impl Steam {
     fn is_as_it_was(&self) -> bool {
         self.file() == LIST && automatic_in(&self.key) == "dad_login" && self.note.is_none()
     }
-    fn launch(&mut self, wanted: u64) -> Result<Launch, Refusal> {
+    fn launch(&mut self, wanted: u64) -> Result<Launch, Blocked> {
         let waits = self.note.clone();
         for_launch(self, Some(wanted), waits)
     }

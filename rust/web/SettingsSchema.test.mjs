@@ -1178,7 +1178,7 @@ test('a Steam account is off by default, chosen from the PC\'s own and set per d
   assert.equal(account.control.kind, 'steam-account');
   assert.deepEqual([account.category, account.group], ['library', 'App behavior']);
   const back = shipped.get('steam_account_return');
-  assert.equal(back.default, false);
+  assert.equal(back.default, true);
   assert.equal(back.control.kind, 'toggle');
 });
 

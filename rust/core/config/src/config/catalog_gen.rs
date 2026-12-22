@@ -883,9 +883,9 @@ impl Config {
     pub fn steam_big_picture(&self) -> bool {
         self.boolean("steam_big_picture", false)
     }
-    /// Whether the Steam account from before a device's own comes back after the stream (`steam_account_return`, off by default).
+    /// Whether the Steam account from before a device's own comes back after the stream (`steam_account_return`, on by default).
     pub fn steam_account_return(&self) -> bool {
-        self.boolean("steam_account_return", false)
+        self.boolean("steam_account_return", true)
     }
     /// Stylus barrel roll, 0x5500000B (on by default).
     pub fn pen_barrel_roll(&self) -> bool {

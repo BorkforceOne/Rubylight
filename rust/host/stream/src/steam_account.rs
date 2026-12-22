@@ -380,8 +380,8 @@ pub fn before_launch(
             keep(why);
         }
         Err(why) => {
-            tracing::warn!(?why, ms, "Steam is still in another device's account");
-            bail!(why.refused());
+            tracing::warn!(?why, ms, "Steam is not back in the account it had");
+            bail!(why.text());
         }
     }
     Ok(())

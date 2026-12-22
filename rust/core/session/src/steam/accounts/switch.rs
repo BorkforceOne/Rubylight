@@ -166,12 +166,49 @@ impl Refusal {
             self.why()
         )
     }
-    /// For the device whose game does not start: Steam is still in another device's account.
-    pub fn refused(self) -> String {
-        format!(
-            "The game was not started: Steam on the PC is not back in its usual account yet. {} Try again in a few minutes.",
-            self.why()
-        )
+}
+
+/// Why a launch was refused: Steam could not be brought back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blocked {
+    pub why: Refusal,
+    /// Steam is in the account of another device, and not halfway to this one's.
+    pub other_device: bool,
+}
+
+impl Blocked {
+    /// For the device: whose turn it is and what to do. It may not see the other account, so
+    /// neither that one nor its device is named.
+    pub fn text(self) -> String {
+        let whose = if self.other_device {
+            "Steam on the PC still uses the account of the device that played before, and that one goes first."
+        } else {
+            "Steam on the PC stopped halfway through the change to this device's account."
+        };
+        let then = match self.why {
+            Refusal::GameRuns => "Its game is still running. Close that game, then try again.",
+            Refusal::Downloading => {
+                "Steam is downloading. Wait until it is done or pause it on the PC, then try again."
+            }
+            Refusal::InUse => {
+                "Someone is using Steam on the PC right now. Try again when they are done."
+            }
+            Refusal::Busy => "Steam is starting or updating itself. Try again in a few minutes.",
+            Refusal::StaysOpen => {
+                "Steam did not close when asked. Close it on the PC, then try again."
+            }
+            Refusal::Stopped => "Try again in a moment.",
+            Refusal::NotInstalled
+            | Refusal::ListUnreadable
+            | Refusal::Unknown
+            | Refusal::NeedsPassword
+            | Refusal::WaitsForSignIn
+            | Refusal::OtherAccount
+            | Refusal::NotWritten => {
+                "Open Steam on the PC and sign in to the account that is usually used there, then try again."
+            }
+        };
+        format!("The game was not started. {whose} {then}")
     }
 }
 
@@ -262,7 +299,7 @@ pub fn for_launch(
     pc: &mut impl Pc,
     wanted: Option<u64>,
     waits: Option<Note>,
-) -> Result<Launch, Refusal> {
+) -> Result<Launch, Blocked> {
     let end = pc.clock().saturating_add(LAUNCH);
     let mut stands = waits.clone();
     let earlier = waits.as_ref().map(|note| note.to);
@@ -277,7 +314,11 @@ pub fn for_launch(
         // Steam was not touched, and nobody's change stands.
         return Ok(why.map_or(Launch::Ready(Ready::Already), Launch::Kept));
     };
-    let returned = back_by(pc, &note, end)?;
+    let blocked = |why, to| Blocked {
+        why,
+        other_device: wanted != Some(to),
+    };
+    let returned = back_by(pc, &note, end).map_err(|why| blocked(why, note.to))?;
     // Did Steam take it? The game's own start then also reaches a Steam that is up.
     let wait = if returned == Returned::Done && note.ran {
         SETTLE
@@ -303,7 +344,7 @@ pub fn for_launch(
                 failed: true,
                 ..note
             }));
-            return Err(why.unwrap_or(Refusal::OtherAccount));
+            return Err(blocked(Refusal::OtherAccount, to));
         }
     }
     Ok(match (why, returned) {

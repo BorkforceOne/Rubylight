@@ -87,7 +87,7 @@ export const settings: Setting[] = [
     category: 'library',
     group: 'App behavior',
     control: { kind: 'toggle' },
-    default: false,
+    default: true,
   },
   {
     key: 'steam_enabled',

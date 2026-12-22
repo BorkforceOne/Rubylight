@@ -164,7 +164,11 @@ fn play(pc: &mut Fake, id: u64) -> Result<Ready, Refusal> {
 fn launch(pc: &mut Fake, wanted: Option<u64>) -> Result<Launch, Refusal> {
     let waits = pc.note.clone();
     let from = pc.ms;
-    let result = for_launch(pc, wanted, waits);
+    let result = for_launch(pc, wanted, waits).map_err(|blocked| {
+        let to = pc.note.as_ref().map(|note| note.to);
+        assert_eq!(blocked.other_device, to != wanted);
+        blocked.why
+    });
     assert!(pc.ms - from <= 106_000, "a device gives up after 120 s");
     result
 }
@@ -515,9 +519,20 @@ fn the_note_and_the_refusals_name_nobody() {
     assert!(!text.contains("login"));
     let texts: std::collections::BTreeSet<String> = Refusal::ALL
         .iter()
-        .flat_map(|why| [why.kept(), why.refused()])
+        .map(|why| why.kept())
+        .chain(Refusal::ALL.iter().flat_map(|why| {
+            [true, false].map(|other_device| {
+                let text = Blocked {
+                    why: *why,
+                    other_device,
+                }
+                .text();
+                assert_eq!(text.contains("goes first"), other_device);
+                assert!(text.contains("ry again"), "what to do: {text}");
+                text
+            })
+        }))
         .collect();
-    assert_eq!(texts.len(), 2 * Refusal::ALL.len());
     for text in &texts {
         // As the launch reply takes it: a longer one would be dropped.
         assert_eq!(crate::launch_warning::message(text).as_ref(), Some(text));
