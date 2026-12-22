@@ -13,8 +13,8 @@ use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
     frame_warp_v2, gamepad_override, hdr, hdr_calibration, keyboard_layout, launch_curtain,
-    party_audio, pen, pipeline_rates, quick_suspend, rate_change, session_cipher, stream_dvr,
-    text_input, transport_feedback, usb, video_packet, wifi_keepawake,
+    motion_cover, party_audio, pen, pipeline_rates, quick_suspend, rate_change, session_cipher,
+    stream_dvr, text_input, transport_feedback, usb, video_packet, wifi_keepawake,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -101,6 +101,11 @@ pub struct Offered {
     /// host lists no `FrameWarpVersion`: it takes no version 1 request, so a client from before
     /// Frame Warp 2 sees no Frame Warp.
     pub frame_warp: bool,
+    /// `MotionCoverVersion`: a launch may ask with `rlMotionCover=1`. A serverinfo element only.
+    pub motion_cover: bool,
+    /// Motion cover (0x5559), how each picture moved, in the DESCRIBE of a stream whose launch
+    /// asked with `rlMotionCover=1`.
+    pub motion_cover_stream: bool,
     /// `ControllerIdentityVersion`: controller identity packets (0x55000080)
     /// and the C button flag.
     pub controller_identity: bool,
@@ -187,6 +192,8 @@ impl Offered {
         display_scale: false,
         second_screen: false,
         frame_warp: false,
+        motion_cover: false,
+        motion_cover_stream: false,
         controller_identity: false,
         rate_change: false,
         clipboard_sync: false,
@@ -281,6 +288,12 @@ impl Offered {
             fields.push((
                 frame_warp_v2::SERVERINFO_FIELD,
                 frame_warp_v2::SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        if self.motion_cover {
+            fields.push((
+                motion_cover::SERVERINFO_FIELD,
+                motion_cover::SERVERINFO_VERSION.to_string(),
             ));
         }
         if self.controller_identity {
@@ -468,6 +481,10 @@ impl Offered {
             (
                 self.frame_warp,
                 frame_warp_v2::FRAME_WARP_V2_META_MESSAGE_TYPE,
+            ),
+            (
+                self.motion_cover_stream,
+                motion_cover::MOTION_COVER_MESSAGE_TYPE,
             ),
             (
                 self.transport_feedback,

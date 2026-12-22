@@ -108,6 +108,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <DisplayScaleVersion>1</DisplayScaleVersion>\
              <SecondScreenVersion>1</SecondScreenVersion>\
              <FrameWarpProtocol>2</FrameWarpProtocol>\
+             <MotionCoverVersion>1</MotionCoverVersion>\
              <ControllerIdentityVersion>1</ControllerIdentityVersion>\
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
@@ -185,6 +186,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <DisplayScaleVersion>1</DisplayScaleVersion>\
              <SecondScreenVersion>1</SecondScreenVersion>\
              <FrameWarpProtocol>2</FrameWarpProtocol>\
+             <MotionCoverVersion>1</MotionCoverVersion>\
              <ControllerIdentityVersion>1</ControllerIdentityVersion>\
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\

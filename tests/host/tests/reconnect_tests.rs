@@ -138,5 +138,7 @@ mod join_resume_tests;
 mod media_and_launch_tests;
 #[path = "reconnect_tests/monitor_switch_tests.rs"]
 mod monitor_switch_tests;
+#[path = "reconnect_tests/motion_cover_tests.rs"]
+mod motion_cover_tests;
 #[path = "reconnect_tests/rtsp_lifecycle_tests.rs"]
 mod rtsp_lifecycle_tests;

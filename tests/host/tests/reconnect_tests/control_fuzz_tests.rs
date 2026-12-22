@@ -57,6 +57,7 @@ fn messages() -> impl Strategy<Value = Vec<Message>> {
             client_cursor::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
             display_caps::DISPLAY_CAPS_MESSAGE_TYPE,
             frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE,
+            rubylight_protocol::motion_cover::MOTION_COVER_MESSAGE_TYPE,
             congestion::TRANSPORT_FEEDBACK_MESSAGE_TYPE,
         ]),
         1 => any::<u16>(),

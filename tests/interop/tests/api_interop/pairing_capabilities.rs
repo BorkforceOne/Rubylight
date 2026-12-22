@@ -255,6 +255,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PenBarrelRollVersion", Reading::Read),
     ("SecondScreenVersion", Reading::Read),
     ("FrameWarpProtocol", Reading::Read),
+    ("MotionCoverVersion", Reading::Read),
     ("ControllerIdentityVersion", Reading::Read),
     ("StreamDvrVersion", Reading::Read),
     ("HdrDynamicControl", Reading::Read),

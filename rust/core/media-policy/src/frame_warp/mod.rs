@@ -19,6 +19,7 @@
 
 pub mod calibrate;
 pub mod confidence;
+pub mod cover;
 pub mod gyro;
 pub mod history;
 pub mod lens;
@@ -648,6 +649,19 @@ pub struct Measured {
     scene: Option<Scene>,
 }
 
+impl Measured {
+    /// The shift since the previous thumbnail.
+    pub fn motion(&self) -> Option<&Motion> {
+        self.shift.as_ref().map(|(_, motion)| motion)
+    }
+
+    /// Whether the picture cut to another scene since the previous thumbnail.
+    pub fn cut(&self) -> bool {
+        self.scene
+            .is_some_and(|scene| scene.cut(self.motion().map(|motion| motion.confidence)))
+    }
+}
+
 /// The frame-warp worker's side of the motion measurement, kept outside the host's lock: the
 /// previous thumbnail, the HUD's thumbnail pixels and the estimate's buffers.
 #[derive(Debug, Default)]
@@ -667,6 +681,15 @@ pub struct Measurer {
     /// `hud` and `still` together, while both mark something.
     both: Option<Vec<bool>>,
     scratch: Scratch,
+}
+
+/// The thumbnail pixels a measurement leaves out: the HUD's, as far as it is known.
+fn left_out<'a>(
+    both: &'a Option<Vec<bool>>,
+    still: &'a Still,
+    hud: &'a Option<Vec<bool>>,
+) -> Option<&'a [bool]> {
+    both.as_deref().or(still.mask()).or(hud.as_deref())
 }
 
 impl Measurer {
@@ -694,11 +717,7 @@ impl Measurer {
             .as_ref()
             .filter(|previous| thumbnail.at_us > previous.at_us)
             .and_then(|previous| {
-                let left_out = self
-                    .both
-                    .as_deref()
-                    .or(self.still.mask())
-                    .or(self.hud.as_deref());
+                let left_out = left_out(&self.both, &self.still, &self.hud);
                 let motion = estimate_with(previous, thumbnail, left_out, &mut self.scratch)?;
                 if self.still.observe(previous, thumbnail, &motion) {
                     self.both = both(self.hud.as_deref(), self.still.mask());
@@ -712,6 +731,25 @@ impl Measurer {
             resets: self.previous_resets,
             scene,
         }
+    }
+
+    /// How `thumbnail`, just [measured](Self::measure), follows from the one before it, and when
+    /// that one was captured.
+    pub fn cover_step(
+        &self,
+        thumbnail: &Thumbnail,
+        measured: &Measured,
+    ) -> Option<(u64, rubylight_protocol::motion_cover::Step)> {
+        let previous = self
+            .previous
+            .as_ref()
+            .filter(|previous| thumbnail.at_us > previous.at_us)?;
+        let known = cover::Known {
+            motion: measured.motion(),
+            cut: measured.cut(),
+            hud: left_out(&self.both, &self.still, &self.hud),
+        };
+        Some((previous.at_us, cover::step(previous, thumbnail, known)))
     }
 
     /// After the host took `thumbnail`'s measurement: keeps it for the next one when the host

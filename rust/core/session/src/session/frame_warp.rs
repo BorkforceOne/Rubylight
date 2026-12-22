@@ -30,6 +30,7 @@ use butterpollo_media_policy::frame_warp::{
     hud_pixels, merge_center_reticle, shape,
 };
 
+mod cover;
 mod v2;
 
 /// Wakes the control loop: something is waiting to be sent.
@@ -102,10 +103,16 @@ pub struct Outgoing {
     pub mask: Option<Vec<u8>>,
     pub tags: Vec<Vec<u8>>,
     pub metas: Vec<[u8; META_BYTES]>,
+    /// Motion cover's messages (0x5559), unreliably.
+    pub covers: Vec<Vec<u8>>,
 }
 impl Outgoing {
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.mask.is_none() && self.tags.is_empty() && self.metas.is_empty()
+        self.model.is_none()
+            && self.mask.is_none()
+            && self.tags.is_empty()
+            && self.metas.is_empty()
+            && self.covers.is_empty()
     }
 }
 
@@ -126,6 +133,8 @@ pub struct FrameWarpState {
     /// skips locking `inbox` entirely.
     inbox_pending: AtomicBool,
     outbox: Mutex<Outbox>,
+    /// Motion cover, which runs with Frame Warp or without it.
+    cover: cover::Cover,
     params: Mutex<Params>,
     /// The newest capture time a frame was tagged with: a repeated frame shows it.
     last_capture_us: AtomicU64,
@@ -171,6 +180,7 @@ impl FrameWarpState {
             inbox: Mutex::new(VecDeque::new()),
             inbox_pending: AtomicBool::new(false),
             outbox: Mutex::new(Outbox::default()),
+            cover: cover::Cover::default(),
             params: Mutex::new(params),
             last_capture_us: AtomicU64::new(NONE),
             prior_claimed: AtomicBool::new(false),
@@ -249,7 +259,8 @@ impl FrameWarpState {
     /// queues the tag and wakes the control loop, which makes the message
     /// ([`Self::take_outgoing`]).
     pub fn tag(&self, frame: u32, captured: Option<Instant>) {
-        if !self.enabled() {
+        let (warps, covers) = (self.enabled(), self.cover.on());
+        if !warps && !covers {
             return;
         }
         let capture_us = match captured {
@@ -263,13 +274,19 @@ impl FrameWarpState {
                 us => us,
             },
         };
-        self.queue(Event::Tag { frame, capture_us });
-        self.wake();
+        let covered = covers && self.cover.tag(frame, capture_us);
+        if warps {
+            self.queue(Event::Tag { frame, capture_us });
+        }
+        if warps || covered {
+            self.wake();
+        }
     }
 
     /// The stream's picture size changed (a reconfigure), or where the capture sits in it
     /// ([`FrameWarpHost::set_picture`]).
     pub fn set_picture(&self, picture: (u16, u16), content: (u16, u16, u16, u16)) {
+        self.cover.set_picture(picture, content);
         self.push(Event::Picture(picture, content));
     }
 
@@ -314,11 +331,15 @@ impl FrameWarpState {
         now_us: u64,
     ) -> Learned {
         let measured = measurer.measure(&thumbnail);
+        let covers = self.cover.on();
+        if covers && let Some((from_us, step)) = measurer.cover_step(&thumbnail, &measured) {
+            self.cover.measured((from_us, thumbnail.at_us), step);
+        }
         let (keep, resets, job, learned) = self.with(|host| {
             let keep = host.stage_measured(&measured, now_us);
             (keep, host.resets(), host.fit_job(now_us), host.learned())
         });
-        measurer.keep(thumbnail, keep, resets);
+        measurer.keep(thumbnail, keep || covers, resets);
         let Some(job) = job else {
             return learned;
         };
@@ -349,7 +370,7 @@ impl FrameWarpState {
         learned
     }
 
-    /// Everything waiting to be sent; nothing while Frame Warp is off. Makes the tags of the
+    /// Everything waiting to be sent; of Frame Warp nothing while it is off. Makes the tags of the
     /// frames queued since, unless the worker holds the host (it makes them and wakes the
     /// control loop again).
     pub fn take_outgoing(&self) -> Outgoing {
@@ -363,12 +384,17 @@ impl FrameWarpState {
             // Taken just below: no wake.
             self.hold_quietly(slot, |_| ());
         }
+        let covers = self.cover.take();
         let mut outbox = lock(&self.outbox);
         if !self.enabled() {
             *outbox = Outbox::default();
-            return Outgoing::default();
+            return Outgoing {
+                covers,
+                ..Outgoing::default()
+            };
         }
         Outgoing {
+            covers,
             model: outbox.model.take(),
             mask: outbox.mask.take(),
             tags: outbox.tags.drain(..).collect(),
