@@ -46,6 +46,7 @@ impl std::fmt::Display for XinputPadMissing {
         f.write_str("the installed gamepad driver doesn't have this controller type")
     }
 }
+impl std::error::Error for XinputPadMissing {}
 
 /// What the stream says about a driver that won't open, with what fixes it.
 pub(super) fn unavailable(error: &anyhow::Error) -> String {
