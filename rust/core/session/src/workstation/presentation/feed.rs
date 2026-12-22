@@ -883,6 +883,23 @@ mod tests {
     }
 
     #[test]
+    fn a_fast_retry_keeps_the_poll_rhythm_and_a_slow_one_never_leaves_a_past_deadline() {
+        let now = Instant::now();
+        let after = |us| now + Duration::from_micros(us);
+        for (done, due) in [
+            (0, 1_000),
+            (300, 1_000),
+            (999, 1_000),
+            (1_000, 2_000),
+            (2_500, 3_500),
+        ] {
+            assert_eq!(pacing::retry_due(now, after(done)), Some(after(due)));
+        }
+        // The caller's logical clock may run ahead of the real one.
+        assert_eq!(pacing::retry_due(after(5_000), now), Some(after(6_000)));
+    }
+
+    #[test]
     fn pending_retry_waits_a_full_interval_after_a_slow_poll() {
         struct SlowPoll {
             completed: Option<Instant>,

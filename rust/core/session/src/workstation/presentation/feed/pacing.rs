@@ -211,6 +211,17 @@ impl Pacing {
     }
 }
 
+/// When to poll an unfinished encode again, given the time its last poll was due and returned.
+pub(super) fn retry_due(now: Instant, done: Instant) -> Option<Instant> {
+    const INTERVAL: Duration = Duration::from_millis(1);
+    let due = now.checked_add(INTERVAL)?;
+    if due > done {
+        Some(due)
+    } else {
+        done.checked_add(INTERVAL)
+    }
+}
+
 impl<S: WindowSource> Feed<S> {
     pub fn paced(surface: Surface, source: S, format: StreamFormat) -> Self {
         let mut feed = Self::new(surface, source);
@@ -312,19 +323,10 @@ impl<S: WindowSource> Feed<S> {
         let (state, service_time) = if ready {
             (TickState::Picture, pacing.service)
         } else if self.pending.is_some() {
-            // The first poll stays anchored to submission. A pending re-poll
-            // gets a full interval after the worker returns, even if it was
-            // slow. The caller's logical clock may already be further ahead.
-            let retry_from = if polling {
-                now.max(Instant::now())
-            } else {
-                now
-            };
-            pacing.poll_due = Some(
-                retry_from
-                    .checked_add(Duration::from_millis(1))
-                    .ok_or_else(unavailable)?,
-            );
+            // Polls keep their one millisecond rhythm. Only a poll that outlasted
+            // it moves the next deadline, which would otherwise already be past.
+            let done = if polling { Instant::now() } else { now };
+            pacing.poll_due = Some(retry_due(now, done).ok_or_else(unavailable)?);
             (TickState::Encoding, None)
         } else {
             (TickState::Idle, None)
