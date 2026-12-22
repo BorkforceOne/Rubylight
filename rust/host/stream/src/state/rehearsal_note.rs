@@ -2,7 +2,7 @@
 //! ([`butterpollo_media_policy::rehearsal`]): written before the driver is asked, and put right
 //! when the rehearsal ends or the host stops in the middle of it.
 
-use butterpollo_media_policy::rehearsal::{self, Ended, TRIES};
+use butterpollo_media_policy::rehearsal::{Ended, Unfinished};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -13,7 +13,7 @@ struct Running {
     path: PathBuf,
     key: String,
     /// Rehearsals that did not end before this one.
-    before: u32,
+    before: Unfinished,
     began: Instant,
 }
 
@@ -37,9 +37,9 @@ impl RehearsalNote {
             // There is one, whatever it says.
             Err(_) => Some(String::new()),
         };
-        let before = rehearsal::unfinished(found.as_deref(), key);
-        let allowed = before < TRIES;
-        let note = rehearsal::note(key, if allowed { before + 1 } else { TRIES });
+        let before = Unfinished::read(found.as_deref(), key);
+        let allowed = before.allows_another();
+        let note = if allowed { before.and_one() } else { before }.note(key);
         // Flushed to the disk before the driver is asked, or a blue screen would take it along.
         if found.as_deref() != Some(note.as_str()) {
             butterpollo_session::state::atomic_write(path, note.as_bytes())?;
@@ -57,26 +57,26 @@ impl RehearsalNote {
 
     /// The rehearsal came back. Does nothing once the host stops ([`Self::host_stops`]).
     pub(super) fn end(&self, ended: Ended) {
-        self.settle(|running| ended.unfinished(running.before));
+        self.settle(|running| running.before.after(ended));
     }
 
     /// The host stops in good order. A rehearsal still in the driver, which cannot be interrupted,
     /// ends with the process and is no fault of the driver's.
     pub fn host_stops(&self) {
-        self.settle(|running| rehearsal::after_stop(running.before, running.began.elapsed()));
+        self.settle(|running| running.before.after_stop(running.began.elapsed()));
     }
 
-    fn settle(&self, unfinished: impl FnOnce(&Running) -> u32) {
+    fn settle(&self, unfinished: impl FnOnce(&Running) -> Unfinished) {
         let mut slot = self.running();
         let Some(running) = slot.take() else {
             return;
         };
-        let result = match unfinished(&running) {
-            0 => std::fs::remove_file(&running.path).map_err(Into::into),
-            count => butterpollo_session::state::atomic_write(
-                &running.path,
-                rehearsal::note(&running.key, count).as_bytes(),
-            ),
+        let unfinished = unfinished(&running);
+        let result = if unfinished.is_none() {
+            std::fs::remove_file(&running.path).map_err(Into::into)
+        } else {
+            let note = unfinished.note(&running.key);
+            butterpollo_session::state::atomic_write(&running.path, note.as_bytes())
         };
         if let Err(error) = result {
             tracing::debug!(error = %format!("{error:#}"), "the encoder rehearsal's note stays: it counts as unfinished");
@@ -136,14 +136,27 @@ mod tests {
     }
 
     #[test]
-    fn a_rehearsal_that_ends_well_forgets_the_one_before_it() {
+    fn a_rehearsal_that_ends_well_starts_the_row_again_but_not_the_sum() {
         let (_folder, path) = file();
-        assert!(killed(&path));
-        let note = RehearsalNote::default();
-        assert!(note.begin(&path, KEY).unwrap());
-        note.end(Ended::Encoded);
+        let ends_well = || {
+            let note = RehearsalNote::default();
+            let began = note.begin(&path, KEY).unwrap();
+            note.end(Ended::Encoded);
+            began
+        };
+        assert!(ends_well());
         assert!(!path.exists());
-        // An ordinary stop neither forgets nor counts.
+        for _ in 0..4 {
+            assert!(killed(&path));
+            ends_well();
+        }
+        assert!(!killed(&path));
+    }
+
+    #[test]
+    fn an_ordinary_stop_neither_forgets_nor_counts() {
+        let (_folder, path) = file();
+        let note = RehearsalNote::default();
         assert!(killed(&path));
         assert!(note.begin(&path, KEY).unwrap());
         note.host_stops();

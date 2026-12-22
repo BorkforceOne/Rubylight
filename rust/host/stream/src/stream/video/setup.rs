@@ -207,9 +207,16 @@ impl SessionThread<'_> {
                 drop(previous);
                 match s.launch.nucleus {
                     Some(_) => crate::nucleus::prepare(&h, &s.launch, &s.config, &c, crate::nucleus::WINDOW_WAIT)?,
-                    None => crate::display_session::prepare_stream(
-                        &h, &s.launch, &s.config, &c,
-                    )?,
+                    None => {
+                        let ended = || s.stopping() || h.stop.load(Ordering::Acquire);
+                        match crate::display_session::prepare_stream(
+                            &h, &s.launch, &s.config, &c, &ended,
+                        ) {
+                            // The device left before its display was made.
+                            Err(_) if ended() => return Ok(None),
+                            prepared => prepared?,
+                        }
+                    }
                 }
             }
         });

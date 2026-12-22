@@ -9,7 +9,8 @@
 //! With `--restart` it then prints `READY` and waits for a line on its standard input, before
 //! which the caller ends the driver's process. From then on every key and mouse move must still
 //! arrive (injected, while the devices are gone), all four must come back through the restarted
-//! driver, and the controller must be a new one with no old one left beside it.
+//! driver and still be there a moment later, and the controller must be a new one with no old one
+//! left beside it, which XInput shows again if `--xinput` asks for it.
 //!
 //! It must run in the signed-in console session, where Windows delivers the input of virtual
 //! devices, as an administrator and beside the host's DLLs. It presses F13, moves the mouse and
@@ -56,6 +57,8 @@ const PLUG: Duration = Duration::from_secs(30);
 /// How long the restarted driver may take: the host opens the keyboard and mouse again every
 /// five seconds, for a minute.
 const RETURN: Duration = Duration::from_secs(90);
+/// How long the devices must have been back before they are tried a last time.
+const SETTLED: Duration = Duration::from_secs(3);
 
 /// The device an event came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -589,6 +592,11 @@ impl Device {
             Self::Touchpad => source == Source::Touchpad,
         }
     }
+    /// Whether the device that came back is still the one its event came from. A device that
+    /// died again sends nothing or, as keyboard and mouse, falls back to injected input.
+    fn stayed(self, from: Option<Source>, controller: Option<Source>) -> bool {
+        from.is_some_and(|from| self.is(from)) && (self != Self::Controller || from == controller)
+    }
 }
 
 /// The controller as XInput sees it: pressed and released again on one index.
@@ -621,7 +629,7 @@ fn check_xinput(probe: &mut Probe) -> Result<()> {
 }
 
 /// The driver's process ends while all four devices are in use.
-fn check_restart(probe: &mut Probe, before: Source) -> Result<()> {
+fn check_restart(probe: &mut Probe, before: Source, xinput: bool) -> Result<()> {
     let (sender, gone) = mpsc::channel();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -696,6 +704,20 @@ fn check_restart(probe: &mut Probe, before: Source) -> Result<()> {
         controller.is_some_and(|now| now != before),
         "the controller was not replaced: {before:?}, now {controller:?}"
     );
+    // One event says that a device came back, not that it stays.
+    probe.wait(0, SETTLED, |_| None::<()>)?;
+    for device in Device::ALL {
+        let from = probe.try_once(device)?;
+        ensure!(
+            device.stayed(from, controller),
+            "{device:?}: came back and was gone again {} s later; its event came from {from:?}",
+            SETTLED.as_secs()
+        );
+    }
+    println!("all four are still there {} s later", SETTLED.as_secs());
+    if xinput {
+        check_xinput(probe).context("after the driver's restart")?;
+    }
     Ok(())
 }
 
@@ -734,7 +756,7 @@ fn run(gamepad: &str, restart: bool, xinput: bool) -> Result<()> {
         check_xinput(&mut probe)?;
     }
     if restart {
-        check_restart(&mut probe, controller)?;
+        check_restart(&mut probe, controller, xinput)?;
         let now = gamepads()?;
         ensure!(now.len() == 1, "{} gamepads instead of one", now.len());
     }
@@ -772,5 +794,28 @@ fn main() {
     if let Err(error) = run(&gamepad, restart, xinput) {
         println!("FAILED: {error:#}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_that_came_back_and_died_again_did_not_stay() {
+        let pad = Some(Source::Controller(7));
+        for (device, from) in [
+            (Device::Keyboard, Source::Keyboard),
+            (Device::Mouse, Source::Mouse),
+            (Device::Controller, Source::Controller(7)),
+            (Device::Touchpad, Source::Touchpad),
+        ] {
+            assert!(device.stayed(Some(from), pad), "{device:?}");
+            for gone in [None, Some(Source::Injected), Some(Source::Other)] {
+                assert!(!device.stayed(gone, pad), "{device:?} {gone:?}");
+            }
+        }
+        // Replaced once more in the meantime.
+        assert!(!Device::Controller.stayed(Some(Source::Controller(9)), pad));
     }
 }

@@ -57,7 +57,6 @@ test = true
 [[bin]]
 name = "installed_driver_probe"
 path = "src/installed_driver_probe.rs"
-test = false
 
 [[bin]]
 name = "input_loss_probe"

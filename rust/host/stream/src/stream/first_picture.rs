@@ -12,18 +12,28 @@ use std::time::Duration;
 const OLDER_DEVICES: Duration = Duration::from_secs(20);
 
 /// Waits until no GPU device made ahead of an earlier launch or by the encoder's rehearsal exists
-/// ([`ahead`] says why). Call it before a display arrives, after telling those devices to go. It
-/// costs nothing when there is none.
-pub(crate) fn wait_for_older_devices(h: &Shared, launch: &Launch) {
-    older_devices(launch, OLDER_DEVICES, &|| h.launch_stopped());
+/// ([`ahead`] says why). Call it before a display can arrive, after telling those devices to go.
+/// Without any it costs nothing, and `arrives`, whether one really will, is not even asked. An
+/// error means that `stop` ended the wait: nobody needs the display any more.
+pub(crate) fn wait_for_older_devices(
+    launch: &Launch,
+    arrives: impl FnOnce() -> bool,
+    stop: &dyn Fn() -> bool,
+) -> anyhow::Result<()> {
+    older_devices(launch, OLDER_DEVICES, arrives, stop)
 }
 
-fn older_devices(launch: &Launch, limit: Duration, stop: &dyn Fn() -> bool) {
+fn older_devices(
+    launch: &Launch,
+    limit: Duration,
+    arrives: impl FnOnce() -> bool,
+    stop: &dyn Fn() -> bool,
+) -> anyhow::Result<()> {
+    if !ahead::any() || !arrives() {
+        return Ok(());
+    }
     let began = std::time::Instant::now();
     let waited = ahead::wait_gone(limit, stop);
-    if waited.took.is_zero() && !waited.gave_up {
-        return;
-    }
     launch
         .timeline
         .took("older gpu devices", began, waited.took);
@@ -38,7 +48,11 @@ fn older_devices(launch: &Launch, limit: Duration, stop: &dyn Fn() -> bool) {
             waited_ms,
             "waited for GPU devices older than this stream's display"
         );
+        if stop() {
+            anyhow::bail!(crate::process::LAUNCH_STOPPED);
+        }
     }
+    Ok(())
 }
 
 /// Makes the GPU devices the stream will capture and encode with, while the launch goes on to the
@@ -122,22 +136,36 @@ mod tests {
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
 
+    /// Whether the wait let the launch go on, and the steps its timing line has afterwards.
+    fn waited(arrives: bool, stop: bool) -> (bool, String) {
+        let fixture = Fixture::new();
+        let launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        let limit = Duration::from_millis(60);
+        let went_on = older_devices(&launch, limit, || arrives, &|| stop).is_ok();
+        (went_on, launch.timeline.finish().unwrap().1)
+    }
+
     #[test]
     fn a_launch_waits_for_older_devices_only_while_there_are_any() {
+        // A normal start neither waits nor mentions it, nor looks at the displays.
+        assert_eq!(waited(true, false), (true, String::new()));
         let fixture = Fixture::new();
-        let limit = Duration::from_millis(60);
-        let steps = |stop: bool| {
-            let launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
-            older_devices(&launch, limit, &|| stop);
-            launch.timeline.finish().unwrap().1
-        };
-        // A normal start neither waits nor mentions it.
-        assert_eq!(steps(false), "");
+        let launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        wait_for_older_devices(&launch, || unreachable!(), &|| false).unwrap();
+
         let _hangs = ahead::early();
-        assert!(steps(true).contains("older gpu devices"));
-        assert!(steps(false).contains("older gpu devices"));
+        // A display that is on already does not arrive.
+        assert_eq!(waited(false, false), (true, String::new()));
+        let (went_on, steps) = waited(true, false);
+        assert!(went_on && steps.contains("older gpu devices"), "{steps}");
         // The same driver call holds up no second launch.
-        assert_eq!(steps(false), "");
+        assert_eq!(waited(true, false), (true, String::new()));
+    }
+
+    #[test]
+    fn a_launch_stopped_while_it_waits_makes_no_display() {
+        let _older = ahead::early();
+        assert!(!waited(true, true).0);
     }
 
     #[test]
