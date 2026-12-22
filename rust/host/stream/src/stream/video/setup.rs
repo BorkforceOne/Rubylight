@@ -172,13 +172,13 @@ impl SessionThread<'_> {
     }
 
     /// The display to stream: the launch's, retimed or prepared again for the negotiated
-    /// mode, and kept for the device's reconnect.
+    /// mode, and kept for the device's reconnect. None when the device left before it was made.
     #[rustfmt::skip]
     pub(super) fn prepare_display(
         &self,
         c: &Config,
         stream_preparation: &mut Option<crate::display_session::StreamPreparation>,
-    ) -> Result<StreamDisplay> {
+    ) -> Result<Option<StreamDisplay>> {
         let SessionThread { h, s, .. } = *self;
         let initial = s
             .launch
@@ -292,7 +292,7 @@ impl SessionThread<'_> {
         }
         let output = prepared.output();
         *s.output.write().unwrap() = output.clone();
-        Ok(StreamDisplay { output, prepared })
+        Ok(Some(StreamDisplay { output, prepared }))
     }
 
     /// The app's window in place of the display (`capture_window = window`), looked for before

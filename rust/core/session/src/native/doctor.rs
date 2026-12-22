@@ -14,7 +14,7 @@ use rubylight_native_api::doctor::{
 };
 use rubylight_native_api::error::ErrorCode;
 
-use crate::{card_hdr::Before, session::Warning};
+use crate::session::Warning;
 use butterpollo_media_policy::hdr_picture::Screen;
 
 /// The session warnings a player on the couch notices, with the problem each one is. Only
@@ -228,7 +228,6 @@ pub struct DisplayTrial {
     /// The game's `uuid`, and the display it plays on.
     pub app: String,
     pub screen: Screen,
-    pub before: Before,
 }
 
 /// A stream's trials. It lives in the session, so they end with the stream.
@@ -307,13 +306,12 @@ impl Trials {
         }
     }
 
-    pub fn applied_display(&mut self, app: String, screen: Screen, before: Before) -> String {
+    pub fn applied_display(&mut self, app: String, screen: Screen) -> String {
         let id = self.next_id();
         self.display = Some(DisplayTrial {
             id: id.clone(),
             app,
             screen,
-            before,
         });
         id
     }

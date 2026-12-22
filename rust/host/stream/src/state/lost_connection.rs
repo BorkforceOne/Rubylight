@@ -12,7 +12,7 @@
 
 use super::*;
 use butterpollo_config::config::LOST_CONNECTION_HOLD;
-use butterpollo_session::session::Role;
+use butterpollo_session::{session::Role, state::device_uuid};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// On a display: whether its device's connection was lost, and since when.
@@ -144,6 +144,11 @@ impl LostConnections {
     pub(crate) fn use_pc(&self, pc: Arc<dyn Pc>) {
         *locked(&self.pc) = pc;
     }
+    /// Whether the PC's keyboard and mouse are still watched. A display that went another way than
+    /// by its wait's end leaves that to the next housekeeping.
+    pub(crate) fn watching(&self) -> bool {
+        locked(&self.watch).is_some()
+    }
     /// Why no display waits any longer, whatever its device does.
     fn over(&self, pc: &dyn Pc) -> Option<&'static str> {
         match pc.locked() {
@@ -191,7 +196,8 @@ impl Host {
     }
 
     /// A stream of `launch` runs on `display`: that display waits no longer, and neither do those
-    /// of devices it takes over from. A guest joins and takes over from nobody.
+    /// of devices it takes over from. A guest joins and takes over from nobody, and a device's two
+    /// screens drop out together and come back one after the other.
     pub(crate) fn stream_took_display(
         &self,
         launch: &Launch,
@@ -202,7 +208,7 @@ impl Host {
             return;
         }
         for (device, (lease, _)) in locked(&self.app_display).iter() {
-            if *device != launch.client.uuid {
+            if device_uuid(device) != device_uuid(&launch.client.uuid) {
                 self.end_wait(device, lease, "another device streams now");
             }
         }

@@ -66,6 +66,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             app.extra.remove(butterpollo_session::native::NOT_INSTALLED);
             app.extra.remove(LAST_PLAYED);
             app.extra.remove(butterpollo_session::card_hdr::VIEW);
+            butterpollo_session::card_hdr::keep(
+                next.iter().find(|a| a.extra.get("uuid") == Some(&uuid)),
+                &mut app,
+            );
             if let Some(sync) = next
                 .iter()
                 .find(|a| a.extra.get("uuid") == Some(&uuid))
@@ -742,6 +746,7 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
             for (key, _) in legacy_cleanup::RECORDS {
                 fields.remove(key);
             }
+            fields.remove(butterpollo_session::card_hdr::BEFORE);
         }
         if scan
             .as_ref()

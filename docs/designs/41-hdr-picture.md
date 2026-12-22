@@ -25,7 +25,8 @@ Rubylight changes nothing inside a game: no injection, no replaced driver librar
 Windows composes a picture without a color space as sRGB, with white at its **SDR content brightness** `W`, into FP16 scRGB: `value = srgb_to_linear(code) * W / 80`. The inverse gives the PQ code back. The worst rounding error of FP16 is 0.19 of a 10-bit code for `W` from 80 to 1000 nits (calculated over all 1024 codes), so no code is lost.
 
 - `Pixel::RgbaF16Pq` labels such a texture: the same texture, no copy. `color.hlsl` turns the values back into codes where it loads a pixel (`composed_codes`), and from there on they go the way of a capture Windows labels HDR10: PQ, HLG, and tone mapping for an SDR stream. The encoder's HDR metadata is the display's, as before. The client sees an ordinary HDR10 stream.
-- It needs FP16, which a display with Windows HDR on gives. With Windows HDR off the desktop has 8 bits and the codes are gone, so nothing is relabeled then. `dd_hdr_option` turns Windows HDR on for an HDR stream and back afterwards.
+- It needs FP16, which a display with Windows HDR on gives. With Windows HDR off the desktop has 8 bits and the codes are gone, so nothing is relabeled then, whatever format the capture has. `dd_hdr_option` turns Windows HDR on for an HDR stream and back afterwards.
+- Only a real display is read this way. The choice is saved for the game, so it also meets a device that asks for a virtual display and a stream that moved on after the HDR monitor was unplugged; the game's picture there is ordinary. While Windows does not say what the display is, nothing is relabeled.
 - Only the game's own fullscreen window in front is read this way. The desktop's or a launcher's white would become 10000 nits.
 
 ## The choice
@@ -42,7 +43,7 @@ In a simulation of made-up pictures, HDR10 with peaks from 600 to 4000 nits was 
 ## On the PC and the device
 
 - **Console.** The library page of such a game says what to do on this PC. With a real HDR display: **Play it on** that display (`display-output`, `virtual-display-mode` = `disabled`, `dd-configuration-option` = `ensure_active`), with **Undo**. Without one: what to connect.
-- **Reading the picture as HDR10 is a second click**, on the same card. On the first start on the real display HDR is still off in the game, and its ordinary picture read as HDR10 would be far too bright. Undo takes both back.
+- **Reading the picture as HDR10 is a second click**, on the same card. On the first start on the real display HDR is still off in the game, and its ordinary picture read as HDR10 would be far too bright. Undo takes both back: the settings from before the click are saved with the game (`hdr-display-before`) and put back exactly. Settings the player chose by hand, before or since, are never removed.
 - **Nightjar.** Stream Doctor's answer carries the problems `hdr_needs_real_display` and `hdr_picture_unlabelled` and the remedies `hdr_display` and `hdr10_picture` ([Native API](../native-api.md)). Older apps read them as unknown and show nothing. `hdr10_picture` lasts for the stream; `hdr_display` is saved and needs **Host control**.
 
 ## Not proven yet
