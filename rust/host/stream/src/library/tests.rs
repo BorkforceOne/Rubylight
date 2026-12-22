@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::test_support::Fixture;
+use anyhow::bail;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 

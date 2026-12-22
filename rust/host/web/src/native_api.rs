@@ -812,6 +812,7 @@ mod tests {
                     last_played: None,
                     playtime_minutes: None,
                     collections: Vec::new(),
+                    update: None,
                 })
                 .collect(),
         };
