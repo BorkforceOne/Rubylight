@@ -313,7 +313,8 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
         api(&f, &friends, "GET", "/session").await.status,
         StatusCode::OK
     );
-    assert!(moonlight("/applist").await.text().contains("<App>"));
+    let listed = moonlight("/applist").await.text();
+    assert!(listed.contains("status_code=\"200\""), "{listed}");
     assert!(pair_status().await);
 
     // Its time ends: nothing answers it any more, and the sweep removes it.
@@ -336,16 +337,148 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
     }
     for path in ["/applist", "/appasset?appid=1"] {
         let refused = moonlight(path).await.text();
-        assert!(
-            refused.contains("status_code=\"401\"") && !refused.contains("<App>"),
-            "{path}: {refused}"
-        );
+        assert!(refused.contains("status_code=\"401\""), "{path}: {refused}");
     }
     assert!(!pair_status().await);
     butterpollo_stream::invites::sweep(&f.host);
     assert!(saved(&f, "Friend").is_none());
     let saved = butterpollo_session::state::PairedState::load(&f.host.paired_path).unwrap();
     assert!(saved.clients.iter().all(|c| c.name != "Friend"));
+}
+
+/// What Nightjar 8.0.1 reads of a PC: the game in `/serverinfo`, the ids in `/applist`, and the
+/// ids in `/library` with what runs. Its Home reads the library again only when the first changes.
+async fn read_as_8_0_1(f: &Fixture, device: &Connection) -> (u32, Vec<u32>, Vec<(u32, bool)>) {
+    let ask = |path: &'static str| send(f, true, device, "GET", path, None, vec![]);
+    let ids = |text: &str, tag: &str| -> Vec<u32> {
+        text.split(&format!("<{tag}>"))
+            .skip(1)
+            .map(|rest| rest.split('<').next().unwrap().parse().unwrap())
+            .collect()
+    };
+    let info = ask("/serverinfo?uniqueid=0123456789ABCDEF").await.text();
+    let list = ask("/applist?uniqueid=0123456789ABCDEF").await.text();
+    assert!(list.contains("status_code=\"200\""), "{list}");
+    let library: Library =
+        serde_json::from_slice(&api(f, device, "GET", "/library").await.body).unwrap();
+    let games = library.games.iter().map(|game| (game.app_id, game.running));
+    (
+        ids(&info, "currentgame")[0],
+        ids(&list, "ID"),
+        games.collect(),
+    )
+}
+
+/// Whether the PC sends `device` a cover for app `id`, by either of its ways.
+async fn covers(f: &Fixture, device: &Connection, id: u32) -> (bool, bool) {
+    let path = format!("/appasset?appid={id}&AssetType=2&AssetIdx=0");
+    let classic = send(f, true, device, "GET", &path, None, vec![]).await;
+    let hub = api(f, device, "GET", &format!("/hub/covers/{id}")).await;
+    (
+        classic.status == StatusCode::OK,
+        hub.status == StatusCode::OK,
+    )
+}
+
+#[tokio::test]
+async fn an_invited_device_sees_only_the_game_being_played_and_joins_it_as_8_0_1_asks() {
+    let s = Setup::new();
+    let cover = s.host().directory.join("cover.png");
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x03\x08\x06\0\0\0\0\0\0\0";
+    std::fs::write(&cover, png).unwrap();
+    let app = |name: &str| -> App {
+        let image = cover.to_string_lossy();
+        serde_json::from_value(json!({"name": name, "image-path": image})).unwrap()
+    };
+    *s.host().apps.write().unwrap() = vec![app("Desktop"), app("Dota 2"), app("Portal 2")];
+    let ids: Vec<u32> = s.host().apps.read().unwrap().iter().map(App::id).collect();
+    let (desktop, dota, portal) = (ids[0], ids[1], ids[2]);
+    let created = console_invite(&s.f, None);
+    let (identity, result) = redeem(&s.f, &created.link, "Friend").await;
+    result.unwrap();
+    let friend = Connection {
+        certificate: Some(identity.der.clone()),
+        ..s.f.connection(true)
+    };
+    let play = |index: usize| {
+        let app = s.host().apps.read().unwrap()[index].clone();
+        let mut running =
+            butterpollo_stream::process::RunningApp::with_environment(&app, Default::default())
+                .unwrap();
+        running.owner = s.client.uuid.clone();
+        *s.host().current_app.lock().unwrap() = Some(running);
+    };
+
+    // Nothing is played.
+    assert_eq!(read_as_8_0_1(&s.f, &friend).await, (0, vec![], vec![]));
+    assert_eq!(covers(&s.f, &friend, dota).await, (false, false));
+
+    // The desktop only while that is what runs, then each game, always under its usual id.
+    let _owner = s.streaming();
+    for (index, id) in [(0, desktop), (1, dota), (2, portal)] {
+        play(index);
+        assert_eq!(
+            read_as_8_0_1(&s.f, &friend).await,
+            (id, vec![id], vec![(id, true)])
+        );
+    }
+    assert_eq!(covers(&s.f, &friend, portal).await, (true, true));
+    assert_eq!(covers(&s.f, &friend, dota).await, (false, false));
+    let hub = api(&s.f, &friend, "GET", "/hub/snapshot").await;
+    let hub: rubylight_native_api::hub::HubSnapshot = serde_json::from_slice(&hub.body).unwrap();
+    let shown: Vec<u32> = hub.covers.iter().map(|cover| cover.app_id).collect();
+    assert_eq!(shown, [portal]);
+
+    // The player's own device goes on seeing everything.
+    let (playing, _, library) = read_as_8_0_1(&s.f, &s.connection).await;
+    assert_eq!(playing, portal);
+    assert_eq!(library, [(desktop, false), (dota, false), (portal, true)]);
+    assert_eq!(covers(&s.f, &s.connection, dota).await, (true, true));
+
+    // 8.0.1 resumes the game `/serverinfo` names, and launches it when it read that before the
+    // game started. Both get past the player's answer; these requests only lack the stream key.
+    s.host()
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("guest_join".into(), "allow".into());
+    for (verb, id, answer) in [
+        ("resume", portal, "missing stream key"),
+        ("launch", portal, "missing stream key"),
+        (
+            "launch",
+            dota,
+            butterpollo_session::multiclient::INVITED_JOINS_ONLY,
+        ),
+    ] {
+        let path = format!("/{verb}?uniqueid=0123456789ABCDEF&appid={id}");
+        let reply = send(&s.f, true, &friend, "GET", &path, None, vec![]).await;
+        assert!(reply.text().contains(answer), "{path}: {}", reply.text());
+    }
+
+    // A new name gives the app another id while its game runs.
+    let mut renamed = app("Portal 2 (co-op)");
+    renamed.aliases = vec![portal];
+    let id = renamed.id();
+    assert_ne!(id, portal);
+    s.host().apps.write().unwrap()[2] = renamed;
+    assert_eq!(
+        read_as_8_0_1(&s.f, &friend).await,
+        (id, vec![id], vec![(id, true)])
+    );
+
+    // A game in the background is nobody's to join, and after the last one the list is empty.
+    s.host()
+        .current_app
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .background = true;
+    assert_eq!(read_as_8_0_1(&s.f, &friend).await, (0, vec![], vec![]));
+    *s.host().current_app.lock().unwrap() = None;
+    assert_eq!(read_as_8_0_1(&s.f, &friend).await, (0, vec![], vec![]));
 }
 
 #[tokio::test]

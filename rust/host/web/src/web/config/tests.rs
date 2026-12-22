@@ -401,6 +401,11 @@ fn a_saved_setting_the_host_still_runs_without_is_named_until_it_is_taken_back()
     assert!(!saved.values.contains_key("restart_pending"));
     save(json!({"hevc_mode": null, "nvenc_latency_over_power": null}));
     assert_eq!(pending(), json!([]));
+    // A default saved as such changes nothing.
+    save(json!({"hevc_mode": "0", "nvenc_latency_over_power": true, "address_family": "ipv4"}));
+    let saved = Config::load(&fixture.host.config_path).unwrap();
+    assert!(saved.values.contains_key("nvenc_latency_over_power"));
+    assert_eq!(pending(), json!([]));
 }
 
 /// The restart list names each setting once, by the name a save is compared

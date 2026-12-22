@@ -412,11 +412,13 @@ The affirmative response starts with the existing 80-byte reply prefix and exten
 
 The receiver can subscribe before the first frame. Preserve the active presentation until the replacement passes authentication and the pending reservation is still current. Only a presented frame can authorize focused input. A failed reply retires the undelivered subscription and keeps its revision floor. A viewer disconnect withdraws only that viewer.
 
+A request that finds no window waits up to one second, because an app often closes its splash window just before it opens the main one. The host looks again every 50 ms. If there is still no window, it refuses the request with the ordinary authenticated reply. After three refusals in a row it answers at once. A refusal ends only that request: the connection, sound, clipboard, input channel and file transfers stay. Nightjar then says that no window is open and asks again every second. Hosts up to 8.0.2 close the connection instead, which Nightjar treats as any lost connection.
+
 #### The end of a window
 
 Reserve `RWVE` version 1 as the last payload of a track inside its `RWVD` record. It is 40 bytes: ASCII `RWVE`, version 1, three zero bytes and HMAC-SHA256 with the track's RWVS key over `Rubylight.Workstation.VideoEnd.v1\0`, those eight bytes and the little-endian u64 window and incarnation.
 
-The host sends it when it stops a window because it closed, changed its size or can't be captured or encoded. It sends it only to a member whose current video request set bit 1 of byte 6, and Nightjar sets that bit only for a host with the `window_end` capability. The payload names no reason. Nightjar keeps the last picture and asks for a new layout, at first at once and then after 1 to 30 seconds. A closed window is missing from that layout. If a window comes back and stops again, Nightjar tells the player.
+The host sends it when it stops a window because it closed, changed its size or can't be captured or encoded. It sends it only to a member whose current video request set bit 1 of byte 6, and Nightjar sets that bit only for a host with the `window_end` capability. The payload names no reason. Nightjar keeps the last picture and asks for a new layout, at first at once and then after 1 to 30 seconds. If it was the only window, Nightjar first waits 250 ms. A closed window is missing from that layout. If a window comes back and stops again, Nightjar tells the player.
 
 Every video packet has at least 64 bytes, and a receiver refuses a shorter payload before it reads it. A Nightjar that doesn't know `RWVE` therefore drops it without losing the connection.
 

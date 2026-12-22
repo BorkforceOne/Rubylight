@@ -11,7 +11,7 @@ fn path_parts(path: &str) -> Option<(&str, &str)> {
     Some((hardware, instance))
 }
 
-fn monitor_edid(path: &str) -> Vec<u8> {
+pub(in super::super) fn monitor_edid(path: &str) -> Vec<u8> {
     let Some((hardware, instance)) = path_parts(path) else {
         return Vec::new();
     };

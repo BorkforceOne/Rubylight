@@ -322,8 +322,8 @@ impl Host {
     /// Makes a stream's encoder once, right after the startup probe, so that the driver has
     /// loaded and compiled what the first stream needs before anyone presses Play
     /// ([`butterpollo_win_graphics::encoder::Encoder::rehearse`]). Never beside a launch or a
-    /// stream, which would wait for the driver behind it, and never again with a driver that did
-    /// not end it well ([`butterpollo_media_policy::rehearsal`]).
+    /// stream, which would wait for the driver behind it, and never again with a driver that failed
+    /// in it or kept not ending it ([`butterpollo_media_policy::rehearsal`]).
     fn rehearse_encoder(&self, config: &Config, flags: u32) {
         use butterpollo_media_policy::rehearsal::{self, Ended};
         use butterpollo_win_graphics::device_loss::DeviceLost;
@@ -344,29 +344,22 @@ impl Host {
             system.gpu_driver.as_deref().unwrap_or_default()
         );
         let path = self.directory.join("encoder-rehearsal.txt");
-        let note = rehearsal::note(&key);
-        let found = match std::fs::read(&path) {
-            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            // There is one, whatever it says.
-            Err(_) => Some(String::new()),
-        };
-        let allowed = rehearsal::allowed(found.as_deref(), &key);
-        // Flushed to the disk before the driver is asked, or a blue screen would take it along.
-        if found.as_deref() != Some(note.as_str())
-            && let Err(error) = butterpollo_session::state::atomic_write(&path, note.as_bytes())
-        {
-            tracing::debug!(error = %format!("{error:#}"), "no encoder rehearsal: its note could not be written");
-            return;
+        match self.rehearsal_note.begin(&path, &key) {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    %key,
+                    "encoder rehearsals did not end well with this graphics driver; they stay off until the driver or Rubylight is updated"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::debug!(error = %format!("{error:#}"), "no encoder rehearsal: its note could not be written");
+                return;
+            }
         }
-        if !allowed {
-            tracing::warn!(
-                %key,
-                "an encoder rehearsal did not end well with this graphics driver; it stays off until the driver or Rubylight is updated"
-            );
-            return;
-        }
-        let mut keep = false;
+        // Until one ended, it proved nothing.
+        let mut last = Ended::Stopped;
         for (codec, hdr) in rehearsal::streams(flags) {
             if stop() {
                 tracing::debug!("the encoder rehearsal leaves the GPU to a stream");
@@ -408,8 +401,8 @@ impl Host {
                     tracing::debug!(error = %format!("{error:#}"), codec, hdr, "encoder rehearsal failed");
                 }
             }
-            keep = ended.keeps_note();
-            if keep {
+            last = ended;
+            if matches!(ended, Ended::NoPicture | Ended::DeviceLost) {
                 tracing::warn!(
                     ?ended,
                     codec,
@@ -422,9 +415,7 @@ impl Host {
                 break;
             }
         }
-        if !keep && let Err(error) = std::fs::remove_file(&path) {
-            tracing::debug!(%error, "the encoder rehearsal's note stays: the next start skips the rehearsal");
-        }
+        self.rehearsal_note.end(last);
     }
 
     /// The encoder focus check's verdict for a codec and bit depth.

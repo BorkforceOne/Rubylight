@@ -128,6 +128,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'rtx_video_scale',
   'hdr_dynamic_metadata',
   'hdr_sdr_tone_map',
+  'hdr_picture',
   'keyboard_follows_focus',
   'text_input_surrounding_text',
   'keyboard_layout',

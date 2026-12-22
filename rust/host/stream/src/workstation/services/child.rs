@@ -152,8 +152,21 @@ impl WindowOffers {
     }
     pub(in crate::workstation) fn processes(&mut self, w: &WorkerIdentity) -> Result<Vec<Process>> {
         self.prune_exited();
-        let mut result = vec![];
         let mut prior = std::mem::take(&mut self.extra);
+        let result = self.list_processes(w, &mut prior);
+        if result.is_err() {
+            // A window that closes during the look fails it. The others keep their IDs and
+            // go on streaming.
+            self.extra.append(&mut prior);
+        }
+        result
+    }
+    fn list_processes(
+        &mut self,
+        w: &WorkerIdentity,
+        prior: &mut std::collections::BTreeMap<u64, super::super::SurfaceSlot>,
+    ) -> Result<Vec<Process>> {
+        let mut result = vec![];
         for (&app, approval) in &self.approved {
             if !approval.withdrawn.get()
                 && let Some(running) = self.running.target(app)

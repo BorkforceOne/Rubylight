@@ -277,7 +277,7 @@ fn a_failed_statistics_pass_turns_dynamic_metadata_off_loudly() {
 fn a_stream_without_the_statistics_pass_says_why_it_carries_static_hdr10_only() {
     let shown = |stats: Option<&mut FakeStats>| {
         let warnings = butterpollo_media_policy::RecordedWarnings::default();
-        let dynamic = start(Wanted::t35(Codec::Hevc), false, stats, &warnings);
+        let dynamic = start(Wanted::t35(Codec::Hevc), stats, &warnings);
         assert!(dynamic.is_none());
         let shown = warnings.snapshot();
         assert_eq!(shown.len(), 1);
@@ -307,32 +307,101 @@ fn a_stream_without_the_statistics_pass_says_why_it_carries_static_hdr10_only() 
     let mut stats = FakeStats::default();
     for codec in [Codec::Av1, Codec::Hevc] {
         let warnings = butterpollo_media_policy::RecordedWarnings::default();
-        let dynamic = start(Wanted::t35(codec), false, Some(&mut stats), &warnings);
+        let dynamic = start(Wanted::t35(codec), Some(&mut stats), &warnings);
         assert!(dynamic.is_some_and(|dynamic| dynamic.measuring));
         assert!(warnings.snapshot().is_empty());
     }
     assert_eq!(stats.enables, 2);
 }
 
+/// A packed 4:4:4 stream's `Wanted`.
+fn packed(codec: Codec, packed: Packed) -> Wanted {
+    Wanted {
+        packed: Some(packed),
+        ..Wanted::t35(codec)
+    }
+}
+
 #[test]
-fn packed_444_runs_no_statistics_pass_for_dynamic_metadata() {
+fn packed_444_runs_no_statistics_pass_for_a_client_that_did_not_ask() {
     // Its bitstream says SDR and the device unpacks it in its own
-    // shader, with the control channel's HDR10 metadata: no decoder
-    // would read HDR10+ or HDR Vivid, so the GPU never measures for it.
+    // shader, with the control channel's HDR10 metadata. An older client
+    // would hand HDR10+ to its decoder, so it gets none.
     let warnings = butterpollo_media_policy::RecordedWarnings::default();
     let mut stats = FakeStats::default();
     for codec in [Codec::Hevc, Codec::Av1] {
-        assert!(start(Wanted::t35(codec), true, Some(&mut stats), &warnings).is_none());
+        let wanted = packed(codec, Packed::Static);
+        assert!(start(wanted, Some(&mut stats), &warnings).is_none());
     }
     assert_eq!(stats.enables, 0);
     assert!(warnings.snapshot().is_empty());
 }
 
 #[test]
+fn packed_444_carries_the_hdr10_plus_of_the_same_scene_in_420() {
+    let warnings = butterpollo_media_policy::RecordedWarnings::default();
+    for (codec, frame) in [
+        (Codec::Hevc, keyframe()),
+        // A temporal delimiter, a sequence header and a frame OBU.
+        (
+            Codec::Av1,
+            vec![0x12, 0x00, 0x0A, 0x01, 0x55, 0x32, 0x02, 0x10, 0x20],
+        ),
+    ] {
+        let carried = |wanted: Wanted| {
+            let mut stats = FakeStats {
+                readout: Some(readout(7, 120, 640)),
+                ..Default::default()
+            };
+            let mut slot = start(wanted, Some(&mut stats), &warnings);
+            let before = output(slot.as_deref_mut(), Unit::Whole, frame.clone(), None, true).0;
+            sample(&mut slot, Some(&mut stats), &warnings);
+            let after = output(slot.as_deref_mut(), Unit::Whole, frame.clone(), None, true).0;
+            [before, after]
+        };
+        let plain = carried(Wanted::t35(codec));
+        let packed = carried(packed(codec, Packed::Hdr10Plus));
+        let at = insert_offset(codec, &frame).unwrap();
+        for (plain, packed) in plain.iter().zip(&packed) {
+            let units = &packed[at..packed.len() - (frame.len() - at)];
+            assert!(!units.is_empty());
+            assert_eq!(&packed[..at], &frame[..at]);
+            assert_eq!(&packed[at + units.len()..], &frame[at..]);
+            // HDR10+ comes first in 4:2:0; packed leaves out only HDR Vivid.
+            assert_eq!(&plain[at..at + units.len()], units, "{codec:?}");
+            if codec == Codec::Av1 {
+                assert_eq!(plain, packed);
+            }
+        }
+        assert_ne!(packed[0], packed[1], "the stand-in, then the measurement");
+    }
+    assert!(warnings.snapshot().is_empty());
+}
+
+#[test]
+fn a_packed_stream_that_loses_its_statistics_says_so_without_hdr_vivid() {
+    let warnings = butterpollo_media_policy::RecordedWarnings::default();
+    let mut stats = FakeStats {
+        fail_at: Some(1),
+        ..Default::default()
+    };
+    let mut slot = start(
+        packed(Codec::Hevc, Packed::Hdr10Plus),
+        Some(&mut stats),
+        &warnings,
+    );
+    sample(&mut slot, Some(&mut stats), &warnings);
+    assert!(slot.is_none());
+    let shown = warnings.snapshot();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].code, "hdr_dynamic_metadata");
+    assert!(shown[0].message.starts_with("HDR10+ is off for the rest"));
+}
+
+#[test]
 fn packed_444_streams_ask_with_their_own_config_not_the_coded_one() {
     // amf.rs codes a packed stream as SDR; `wanted` gets the stream's
-    // config, so an HDR packed stream reaches `start` and says why it
-    // carries no dynamic metadata.
+    // config, so an HDR packed stream reaches `start`.
     let mut config = butterpollo_media_policy::rtsp::Negotiated {
         codec: 1,
         hdr: true,
@@ -340,9 +409,21 @@ fn packed_444_streams_ask_with_their_own_config_not_the_coded_one() {
         ..Default::default()
     };
     let on = butterpollo_config::config::Config::default();
-    assert_eq!(wanted(&config, &on), Some(Wanted::t35(Codec::Hevc)));
+    let of = |how| Some(packed(Codec::Hevc, how));
+    assert_eq!(wanted(&config, &on), of(Packed::Static));
+    config.packed_hdr10_plus = true;
+    assert_eq!(wanted(&config, &on), of(Packed::Hdr10Plus));
+    let off = butterpollo_config::config::Config::parse("hdr_dynamic_metadata = false\n").unwrap();
+    assert_eq!(wanted(&config, &off), None);
+    config.sdr_10bit = true;
+    assert_eq!(wanted(&config, &on), None, "10-bit SDR");
+    config.sdr_10bit = false;
     config.hdr = false;
     assert_eq!(wanted(&config, &on), None);
+    // The flag means nothing on a stream that is not packed.
+    config.hdr = true;
+    config.chroma_packing = 0;
+    assert_eq!(wanted(&config, &on), Some(Wanted::t35(Codec::Hevc)));
 }
 
 mod dolby_vision_tests;

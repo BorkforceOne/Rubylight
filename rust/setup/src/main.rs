@@ -7,7 +7,7 @@
 //! rubylight-setup.exe [--quiet] [--install-dir <folder>] [--no-gamepad-driver]
 //!                       [--no-display-driver] [--usbip-driver | --no-usbip-driver]
 //!                       [--wake-on-lan | --no-wake-on-lan] [--no-start] [--end-streams]
-//!                       [--side-by-side]
+//!                       [--side-by-side | --replace-host] [--installed-by winget|chocolatey]
 //! rubylight-setup.exe --uninstall [--quiet] [--factory-reset] [--remove-drivers]
 //! rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now]
 //!                       (the service runs it without --now)
@@ -19,6 +19,7 @@
 #[path = "../../core/session/src/acl.rs"]
 mod acl;
 mod detect;
+mod exit;
 // Shared with butterpollo-media-policy, which uses more of this module.
 #[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
 #[path = "../../core/media-policy/src/encoder_gpu.rs"]
@@ -28,6 +29,9 @@ mod gpu;
 #[path = "../../core/session/src/host_service.rs"]
 mod host_service;
 mod install;
+#[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
+#[path = "../../core/session/src/installed_by.rs"]
+mod installed_by;
 mod libvirtualdisplay;
 mod libvirtualgamepad;
 mod log;
@@ -84,6 +88,11 @@ struct Arguments {
     end_streams: bool,
     /// Keep other hosts and install alongside them.
     side_by_side: bool,
+    /// Replace other hosts: the answer a package manager's quiet setup needs, since it never
+    /// removes a program nobody mentioned.
+    replace_host: bool,
+    /// The package manager that runs this setup.
+    installed_by: Option<installed_by::PackageManager>,
     factory_reset: bool,
     remove_drivers: bool,
     /// The service found a driver missing: set it up again.
@@ -135,6 +144,14 @@ fn parse_arguments(mut args: impl Iterator<Item = String>) -> Result<Arguments, 
             "--no-start" => parsed.no_start = true,
             "--end-streams" => parsed.end_streams = true,
             "--side-by-side" => parsed.side_by_side = true,
+            "--replace-host" => parsed.replace_host = true,
+            "--installed-by" => {
+                let name = args.next().ok_or("--installed-by needs a name")?;
+                parsed.installed_by =
+                    Some(installed_by::PackageManager::parse(&name).ok_or_else(|| {
+                        format!("unknown package manager {name}: use winget or chocolatey")
+                    })?);
+            }
             "--factory-reset" => parsed.factory_reset = true,
             "--remove-drivers" => parsed.remove_drivers = true,
             "--repair-drivers" => parsed.repair_drivers = true,
@@ -164,6 +181,14 @@ fn parse_arguments(mut args: impl Iterator<Item = String>) -> Result<Arguments, 
     {
         return Err("--side-by-side only applies when installing; every other run follows how Rubylight was installed".into());
     }
+    if parsed.side_by_side && parsed.replace_host {
+        return Err("choose either --side-by-side or --replace-host".into());
+    }
+    if (parsed.replace_host || parsed.installed_by.is_some())
+        && (parsed.uninstall || parsed.update || parsed.repair_drivers || parsed.repair)
+    {
+        return Err("--replace-host and --installed-by only apply when installing".into());
+    }
     if parsed.repair && (parsed.uninstall || parsed.update || parsed.repair_drivers) {
         return Err("--repair runs on its own".into());
     }
@@ -175,7 +200,7 @@ fn parse_arguments(mut args: impl Iterator<Item = String>) -> Result<Arguments, 
     }
     Ok(parsed)
 }
-const USAGE: &str = "rubylight-setup.exe [--quiet] [--install-dir <folder>] [--no-gamepad-driver] [--no-display-driver] [--usbip-driver | --no-usbip-driver] [--wake-on-lan | --no-wake-on-lan] [--no-start] [--end-streams] [--side-by-side]\n\
+const USAGE: &str = "rubylight-setup.exe [--quiet] [--install-dir <folder>] [--no-gamepad-driver] [--no-display-driver] [--usbip-driver | --no-usbip-driver] [--wake-on-lan | --no-wake-on-lan] [--no-start] [--end-streams] [--side-by-side | --replace-host] [--installed-by winget|chocolatey]\n\
 rubylight-setup.exe --uninstall [--quiet] [--factory-reset] [--remove-drivers]\n\
 rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now]\n\
 rubylight-setup.exe --repair [--quiet]\n\n\
@@ -185,8 +210,9 @@ A quiet setup refuses to install while Rubylight is streaming; --end-streams end
 --usbip-driver installs the bundled Steam Deck and DualSense USB audio and haptics driver. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
 --wake-on-lan turns on the wake settings of the wired network adapters, so a client can wake this PC from sleep. It is optional, off by default, and its choice is kept for updates. --no-wake-on-lan leaves the adapters as they are.\n\n\
 By default setup uninstalls Vibepollo, Apollo and Sunshine and imports their settings. --side-by-side keeps them instead: Rubylight installs alongside with its own service (RubylightService), its own ports and new settings, and clients add this PC with the port setup reports. Updates, repairs and uninstalling keep to that. Without another host on this PC it installs the same way, so another host can follow. An installed Rubylight that runs as ApolloService is refused: uninstall it first. Setup does not turn a side-by-side installation into a replacing one; uninstall it and delete its settings first.\n\n\
+--installed-by is for the packages of winget and Chocolatey. Setup remembers the name, so Rubylight can say which command updates it, and removing the package also removes Rubylight's drivers. Such a quiet setup never replaces another streaming host by itself: it stops with exit code 4 until --side-by-side or --replace-host says what to do.\n\n\
 Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with its NVENC video encoder or an Intel GPU with its Quick Sync video encoder; setup explains and stops on any other PC.\n\n\
-Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed.";
+Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 4 another streaming host is installed, 5 Rubylight is streaming, 6 no graphics card with a video encoder, 1 failed.";
 
 fn main() {
     let started = SystemTime::now();
@@ -528,8 +554,11 @@ fn run_install(args: &Arguments) -> i32 {
     let mut end_streams = args.end_streams;
     let mut side_by_side = match found.side_by_side(args.side_by_side) {
         Ok(side_by_side) => side_by_side,
-        Err(error) => return failed(args.quiet, "Rubylight could not be installed", &error),
+        Err(error) => return not_installed(args, &error),
     };
+    if let Some(hosts) = unanswered_host(args, &found) {
+        return not_installed(args, &exit::other_host(&hosts));
+    }
     // Sampled for the dialogs below and re-probed before installing (see
     // the re-probe after them); both stay false in a quiet run.
     let mut streaming = false;
@@ -539,6 +568,7 @@ fn run_install(args: &Arguments) -> i32 {
     let mut apply_wake = true;
     if !args.quiet {
         if !args.side_by_side
+            && !args.replace_host
             && found.current().is_none()
             && let Some(hosts) = detect::host_choice(&found)
         {
@@ -696,6 +726,7 @@ fn run_install(args: &Arguments) -> i32 {
         start: !args.no_start,
         end_streams,
         side_by_side,
+        installed_by: args.installed_by,
     };
     let result = ui::progress(TITLE, "Installing Rubylight", args.quiet, move |progress| {
         install::install(&options, &progress)
@@ -772,8 +803,22 @@ fn run_install(args: &Arguments) -> i32 {
             if outcome.restart_needed { 3010 } else { 0 }
         }
         // install() has started again what it stopped.
-        Err(error) => failed(args.quiet, "Rubylight could not be installed", &error),
+        Err(error) => not_installed(args, &error),
     }
+}
+/// The other streaming hosts a package manager's quiet setup would remove without anyone having
+/// said so. The setup window asks; a quiet run by hand is documented to replace them.
+fn unanswered_host(args: &Arguments, found: &detect::Found) -> Option<String> {
+    let answered = !args.quiet || args.side_by_side || args.replace_host;
+    if answered || args.installed_by.is_none() || found.current().is_some() {
+        return None;
+    }
+    let hosts = found.other_hosts();
+    (!hosts.is_empty()).then(|| detect::in_words(&hosts))
+}
+fn not_installed(args: &Arguments, error: &anyhow::Error) -> i32 {
+    failed(args.quiet, "Rubylight could not be installed", error);
+    exit::code(error)
 }
 fn run_uninstall(args: &Arguments) -> i32 {
     let mut options = uninstall::Options {
@@ -854,7 +899,8 @@ fn refused(args: &Arguments, heading: &str, error: &anyhow::Error) -> i32 {
     if args.update {
         update::record_refusal(&install::profile(), None, error);
     }
-    failed(args.quiet, heading, error)
+    failed(args.quiet, heading, error);
+    exit::code(error)
 }
 fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     log::line(format!("error: {error:#}"));
@@ -1005,6 +1051,35 @@ mod tests {
         assert!(USAGE.contains("[--side-by-side]"));
         assert!(USAGE.contains("RubylightService"));
         assert!(USAGE.contains("uninstalls Vibepollo"));
+    }
+    #[test]
+    fn a_package_manager_names_itself_and_never_replaces_a_host_unasked() {
+        use installed_by::PackageManager;
+        let winget = parse(&["--quiet", "--installed-by", "winget"]).unwrap();
+        assert_eq!(winget.installed_by, Some(PackageManager::Winget));
+        for wrong in [
+            &["--installed-by"][..],
+            &["--installed-by", "apt"],
+            &["--installed-by", "winget", "--uninstall"],
+            &["--replace-host", "--update"],
+            &["--replace-host", "--side-by-side"],
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong:?}");
+        }
+        let nobody = detect::Found::default();
+        let sunshine = detect::Found {
+            other_services: vec!["SunshineService"],
+            ..Default::default()
+        };
+        let asked = |args: &[&str], found| unanswered_host(&parse(args).unwrap(), found).is_some();
+        let quiet = ["--quiet", "--installed-by", "chocolatey"];
+        assert!(asked(&quiet, &sunshine));
+        assert!(!asked(&quiet, &nobody));
+        for answer in ["--side-by-side", "--replace-host"] {
+            assert!(!asked(&[&quiet[..], &[answer]].concat(), &sunshine));
+        }
+        assert!(!asked(&["--quiet"], &sunshine), "a quiet run by hand");
+        assert!(!asked(&quiet[1..], &sunshine), "the window asks");
     }
     #[test]
     fn repair_drivers_names_both_drivers_unless_told_which() {

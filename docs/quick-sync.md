@@ -20,7 +20,7 @@ The current implementation uses hardware encoding with system-memory input. It c
 
 ## A slow first picture
 
-Quick Sync's colour conversion is a D3D11 shader that Intel's driver translates for the GPU. On a UHD 620 this took over ten seconds, again for every stream, and clients give up after ten seconds without a picture. The host therefore has the driver translate it while it still answers the launch, for which clients wait longer, and one device and its shader serve all the codecs of the startup check. The host log has the line `colour conversion made ready before the client connects` with the time of each call, the driver version and whether the driver keeps translated shaders. `Quick Sync's first colour conversion was slow` means that a stream still had to wait for it.
+Quick Sync's colour conversion is a D3D11 shader that Intel's driver translates for the GPU. On a UHD 620 this took over ten seconds, again for every stream, and clients give up after ten seconds without a picture. The host therefore has the driver translate it while it still answers the launch, for which clients wait longer, and one device and its shader serve all the codecs of the startup check. The host log has the line `colour conversion made ready before the client connects` with the time of each call, the driver version and whether the driver keeps translated shaders. `Quick Sync's first colour conversion was slow` means that a stream still had to wait for it. A launch is held for at most 25 seconds. After that the stream starts anyway, and the log says that the driver still prepares the conversion.
 
 ## Verify the Windows encoder
 
