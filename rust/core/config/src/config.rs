@@ -55,6 +55,11 @@ pub use values::{
     refused, unquote,
 };
 
+/// How long a display waits for a device whose connection was lost, unless the user chose how
+/// long displays stay. As long as Nightjar tries to come back
+/// (`WINDOW_MS` in `client/protocol/policy/src/recovery.rs`).
+pub const LOST_CONNECTION_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Default global panic kill-switch hotkey for MCP computer use.
 pub const DEFAULT_MCP_PANIC_HOTKEY: &str = "Ctrl+Alt+Esc";
 
@@ -499,6 +504,21 @@ impl Config {
                 .max(0);
             (seconds != 0).then(|| std::time::Duration::from_secs(seconds as u64))
         }
+    }
+    /// [`Self::display_disconnect_delay`] for a device whose connection was lost: at least
+    /// [`LOST_CONNECTION_HOLD`], so that it finds its game's display when it comes back. A
+    /// `dd_config_revert_delay` someone chose stays as it is.
+    pub fn display_lost_delay(&self, exclusive: bool) -> Option<std::time::Duration> {
+        let delay = self.display_disconnect_delay(exclusive)?;
+        let chosen = self
+            .values
+            .get("dd_config_revert_delay")
+            .is_some_and(|value| !value.trim().is_empty());
+        Some(if chosen {
+            delay
+        } else {
+            delay.max(LOST_CONNECTION_HOLD)
+        })
     }
     /// Packet pacing: `auto` (the default: adaptive pacing for a client that
     /// reports a Wi-Fi or cellular route on H.264, HEVC and AV1), `always`

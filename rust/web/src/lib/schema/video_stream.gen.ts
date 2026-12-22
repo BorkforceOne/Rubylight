@@ -251,7 +251,7 @@ export const settings: Setting[] = [
     key: 'fec_percentage',
     label: 'Error correction (FEC)',
     description: 'Extra recovery data sent to repair lost network packets. Higher values handle packet loss better but reduce video quality at the same bitrate.',
-    details: "Percentage of each frame's video packets sent as recovery data instead of picture. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share.",
+    details: "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share.",
     category: 'video',
     group: 'Bitrate and network',
     control: { kind: 'number', min: 0, max: 80, step: 1, unit: '%' },

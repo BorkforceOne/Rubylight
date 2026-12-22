@@ -217,6 +217,9 @@ impl SessionThread<'_> {
         if s.launch.nucleus.is_none() {
             crate::display_session::record_game_display(&h, &s.launch, &prepared);
         }
+        if s.launch.role == Role::Stream && s.launch.nucleus.is_none() && !s.stopping() {
+            h.stream_took_display(&s.launch, &prepared);
+        }
         // A game window is no display to keep for the device.
         if s.launch.role == Role::Stream
             && s.launch.nucleus.is_none()
