@@ -458,10 +458,10 @@ fn settle(
             );
             drop(guard);
             // Once only, or a PC that always closes late would open sessions for ever. Never beside
-            // a stream or game that began since: the check captures and encodes too.
+            // a stream or game that starts or runs by now: the check captures and encodes too.
             if unchanged
                 && stopped.after.is_none()
-                && crate::power_action::busy_excluding_install(h).is_none()
+                && crate::power_action::idle(h).is_some()
                 && !h.work_setup.repeated.swap(true, Ordering::AcqRel)
             {
                 again();
@@ -1307,12 +1307,14 @@ mod tests {
     }
 
     #[test]
-    fn a_late_close_repeats_no_check_beside_a_game_that_began_since() {
+    fn a_late_close_repeats_no_check_beside_a_game_that_starts_or_runs() {
         let fixture = crate::state::test_support::Fixture::new();
         let host = &fixture.host;
         let game = host.apps.read().unwrap()[0].clone();
         let repeats = std::cell::Cell::new(0);
-        for (playing, repeated) in [(true, 0), (false, 1)] {
+        for (now, repeated) in [("starts", 0), ("runs", 0), ("ended", 1)] {
+            // A launch holds this while it prepares, before anything counts as running.
+            let _launch = (now == "starts").then(|| host.launch_transition.lock().unwrap());
             leave_note(host);
             let (guard, check) = begin_check(host);
             end_check(
@@ -1322,7 +1324,7 @@ mod tests {
                 measurement_result(Ok(()), false, false),
                 |_| Duration::ZERO,
                 || {
-                    *host.current_app.lock().unwrap() = playing.then(|| {
+                    *host.current_app.lock().unwrap() = (now == "runs").then(|| {
                         crate::process::RunningApp::with_environment(&game, Default::default())
                             .unwrap()
                     });
@@ -1330,7 +1332,7 @@ mod tests {
                 },
                 || repeats.set(repeats.get() + 1),
             );
-            assert_eq!(repeats.get(), repeated, "playing: {playing}");
+            assert_eq!(repeats.get(), repeated, "a game {now}");
             assert_eq!(readiness(&host.directory), MEASURE);
             assert!(!host.workstation_busy());
         }
