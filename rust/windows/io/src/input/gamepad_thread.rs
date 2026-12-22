@@ -54,7 +54,7 @@ const BACKOFF: [Duration; 4] = [
 const REOPEN: Duration = Duration::from_secs(1);
 const LOST_LIMIT: usize = 3;
 const STOP_LIMIT: usize = 4;
-const LOST_SPAN: Duration = Duration::from_secs(60);
+pub(super) const LOST_SPAN: Duration = Duration::from_secs(60);
 /// The warning for a driver that keeps refusing the pads' handle.
 const DRIVER_LOST: &str = "input_gamepad_driver";
 /// Events waiting for a stalled driver beyond this many are dropped.

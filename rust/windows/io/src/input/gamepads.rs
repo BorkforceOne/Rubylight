@@ -100,9 +100,9 @@ pub struct Gamepads {
     /// that was ([`Gamepads::replace_unlinked_usb_pads`]).
     usb_unlinked: BTreeSet<u16>,
     usb_checked_at: Option<Instant>,
-    /// Controllers whose USB/IP pad was attached again after its connection broke. The next
-    /// break counts as a failed attach until they arrive again.
-    usb_replugged: BTreeSet<u16>,
+    /// When a controller's USB/IP pad last lost its connection. It is attached again, but a loss
+    /// soon after another counts as a failed attach until the controller arrives again.
+    usb_lost_at: BTreeMap<u16, Instant>,
     /// Controllers that lost their pad so, whose client is still to be told to stop rumbling.
     usb_stopped: Vec<u16>,
     /// The battery state and percentage each controller's client last reported. Clients report
@@ -332,7 +332,7 @@ impl Gamepads {
             switch2_failed: BTreeSet::new(),
             usb_unlinked: BTreeSet::new(),
             usb_checked_at: None,
-            usb_replugged: BTreeSet::new(),
+            usb_lost_at: BTreeMap::new(),
             usb_stopped: Vec::new(),
             batteries: BTreeMap::new(),
             identities: BTreeMap::new(),
@@ -381,7 +381,7 @@ impl Gamepads {
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
         self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
         self.switch2_failed.retain(|i| active & (1 << *i) != 0);
-        self.usb_replugged.retain(|i| active & (1 << *i) != 0);
+        self.usb_lost_at.retain(|i, _| active & (1 << *i) != 0);
         self.usb_stopped.retain(|i| active & (1 << *i) != 0);
         self.retain_attaching_active(active);
         self.pending_motion_requests
@@ -633,7 +633,7 @@ impl Gamepads {
                 // Switch 2 Pro Controller again, and asks again whether Steam runs.
                 self.deck_failed.remove(&id);
                 self.switch2_failed.remove(&id);
-                self.usb_replugged.remove(&id);
+                self.usb_lost_at.remove(&id);
                 // An arrival replayed on pads opened after the driver refused
                 // the last ones' handle keeps their answer: Steam starting
                 // meanwhile must not make the pad a Steam Controller (#138).

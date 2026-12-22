@@ -813,7 +813,7 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
 }
 
 /// Its connection to usbip-win2 breaks mid-stream: Windows unplugged the pad, and the controller
-/// did nothing until it arrived again.
+/// did nothing until the driver attached it again half a minute later.
 #[test]
 fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -872,15 +872,28 @@ fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
     assert_eq!(asked.load(Ordering::SeqCst), 1, "asked to attach it again");
     pads.finish_attaches().unwrap();
 
-    // Attached again, and lost again: like a failed attach until the controller arrives again.
-    pads.deck_failed.clear();
-    pads.retire_vhf_for_usbip(0);
-    pads.decks.insert(0, unlinked());
-    pads.replace_unlinked_usb_pads(check(2)).unwrap();
-    pads.replace_unlinked_usb_pads(check(3)).unwrap();
-    assert!(!pads.decks.contains_key(&0));
-    assert!(pads.deck_failed.contains(&0) && pads.active.contains_key(&0));
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    let lose_again = |pads: &mut Gamepads, at: u32| {
+        pads.deck_failed.clear();
+        pads.retire_vhf_for_usbip(0);
+        pads.decks.insert(0, unlinked());
+        pads.replace_unlinked_usb_pads(check(at - 1)).unwrap();
+        pads.replace_unlinked_usb_pads(check(at)).unwrap();
+        assert!(!pads.decks.contains_key(&0) && pads.active.contains_key(&0));
+    };
+    // Attached again, and lost again much later: that is no reason to give it up.
+    let span = super::super::gamepad_thread::LOST_SPAN.as_secs() as u32;
+    lose_again(&mut pads, 1 + span);
+    assert!(pads.deck_failed.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !pads.attach_ready() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "attached again as before");
+    pads.finish_attaches().unwrap();
+    // Soon after: like a failed attach until the controller arrives again.
+    lose_again(&mut pads, 2 * span);
+    assert!(pads.deck_failed.contains(&0));
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
     assert!(pads.decks.contains_key(&1), "a linked pad is left alone");
     pads.wait_detach(None);
 }
