@@ -58,6 +58,7 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
         "tools/nightjar_notes.py",
         "client/app/build.gradle",
         "client/notes.d/README.md",
+        "client/protocol/desktop/packaging/linux/io.github.ramazankara.nightjar.metainfo.xml",
         "client/scripts/extract_release_notes.py",
     ]
     # Copy all rust/service files so service_inputs.digest matches inputs.txt cleanly.
@@ -202,6 +203,10 @@ class ReleasePrepUnitTests(unittest.TestCase):
         self.assertEqual(
             release_prep.read_gradle_version(self.root),
             (self.next_ver, self.cur_code + 1),
+        )
+        metainfo = next(self.root.glob("client/protocol/desktop/packaging/linux/*.metainfo.xml"))
+        self.assertEqual(
+            metainfo.read_text(encoding="utf-8").count(f'<release version="{self.next_ver}"'), 1
         )
         # Fragments consumed.
         self.assertEqual(
