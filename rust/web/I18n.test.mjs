@@ -53,6 +53,10 @@ test('a count and its noun are one text with a singular and a plural', () => {
   assert.deepEqual(step("export const say = (on) => `The mouse is ${on ? 'locked' : 'free'} now`;", 'lib/sample.ts').keys, ['The mouse is locked now', 'The mouse is free now']);
 });
 
+test('the ids a switch is described by are no text', () => {
+  assert.deepEqual(step('<Switch label="Games in the background" describedby="{uid}-games-hint {uid}-games-limits" />').keys, ['Games in the background']);
+});
+
 test('a unit is a text however short, and a comparison with it follows', () => {
   assert.deepEqual(step("export const a = { unit: 's' }; export const b = (metric) => metric.unit === 'GiB';", 'lib/sample.ts').keys, ['s']);
   assert.match(step("export const b = (metric) => metric.unit === 'GiB';", 'lib/sample.ts').code, /=== __t\("GiB"\)/);
