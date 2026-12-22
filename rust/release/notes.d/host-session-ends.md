@@ -4,5 +4,5 @@
 - **Your PC's speakers come back after Desktop.** Disconnecting from Desktop left the PC silent until the session ended. It now gets its own speakers back within a few seconds, unless a program is playing sound: then the virtual speakers stay until that program closes, so a game you started by hand still has its sound when you reconnect.
 - **RTX HDR can be switched during a stream.** Turning **RTX HDR** on or off now changes the streamed display between SDR and HDR right away. Before, nothing happened until the next connection. It also works on a Remote Monitor now.
 - **A stream stuck in a graphics driver no longer blocks every later one.** After a minute the PC gives up waiting for it, instead of answering "still closing" until the host was restarted.
-- **RTSS gets your own frame limit back even if it was busy when the stream ended.** Rubylight asks again until RTSS confirms. Before, games on the PC could keep the stream's limit until the next stream.
+- **RTSS gets your own frame limit back even if it was busy when the stream ended.** Rubylight asks again until RTSS confirms or you close it. Before, games on the PC could keep the stream's limit until the next stream.
 - **A Remote Monitor follows a changed resolution.** Opening it again after changing the resolution, refresh rate or HDR was refused until you disconnected it first.

@@ -628,6 +628,46 @@ mod restore_retry_tests {
         state.lock().unwrap().users = 1;
         assert!(retry_restore_once(&state, 3, untouched));
     }
+
+    #[test]
+    fn a_retry_does_not_start_an_rtss_the_user_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        // Installed, but in a folder anyone can write to: starting it is refused.
+        let root = directory.path().join("rtss");
+        std::fs::create_dir_all(root.join("Profiles")).unwrap();
+        for file in ["RTSS.exe", "RTSSHooks64.dll"] {
+            std::fs::write(root.join(file), b"MZ").unwrap();
+        }
+        std::fs::write(root.join("Profiles/Global"), "[Framerate]\nLimit=60\n").unwrap();
+        assert!(rtss::available(&root) && !rtss::running(&root));
+        let limit = |fps: u32| BTreeMap::from([("Limit".to_string(), Some(fps))]);
+        let journal = Journal {
+            version: 1,
+            rtss: Some(RtssChange {
+                root: root.clone(),
+                before: limit(120),
+                applied: limit(60),
+                disabled: false,
+                stood_down: None,
+                clamped: None,
+                previous_clamped: None,
+            }),
+            nvidia: Vec::new(),
+        };
+        butterpollo_session::state::write_json(&path(directory.path()), &journal).unwrap();
+        let state = Mutex::new(State::default());
+        let retry = |start_closed| {
+            retry_restore_once(&state, 0, |process| {
+                restore_with(directory.path(), process, false, start_closed)
+            })
+        };
+        assert!(!retry(true), "it was not started");
+        assert!(load(directory.path()).unwrap().rtss.is_some());
+        assert!(retry(false));
+        assert!(load(directory.path()).unwrap().rtss.is_none());
+        let profile = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
+        assert_eq!(profile.get("Limit"), Some(&Some(120)));
+    }
 }
 
 mod sign_in_tests {

@@ -315,6 +315,16 @@ fn restore(
     owned: &mut Option<(PathBuf, crate::process::Process)>,
     force_stop_owned: bool,
 ) -> Result<()> {
+    restore_with(directory, owned, force_stop_owned, true)
+}
+/// [`restore`]. Without `start_closed`, an RTSS that does not run is left closed: it reads the
+/// restored profile from disk when it starts again.
+fn restore_with(
+    directory: &Path,
+    owned: &mut Option<(PathBuf, crate::process::Process)>,
+    force_stop_owned: bool,
+    start_closed: bool,
+) -> Result<()> {
     let mut journal = load(directory)?;
     if let Some(change) = journal.rtss.as_ref() {
         let missing_dir = rtss::is_local_path(&change.root)
@@ -365,6 +375,8 @@ fn restore(
             if !keep_owned {
                 owned.take();
             }
+        } else if !start_closed && !rtss::running(&change.root) {
+            tracing::debug!("RTSS was closed; its profile has the user's frame limit back");
         } else if rtss::available(&change.root) {
             let _process = rtss::start(&change.root)?;
             restore_live_rtss(&change.root, change.disabled, &restore)?;
@@ -777,6 +789,7 @@ impl Drop for Lease {
         let restored = restore(&directory, &mut process, false);
         let mut guard = state().lock().unwrap();
         if !restore_ended(&mut guard, process, restored) {
+            tracing::warn!(error = %guard.message, "frame limiter restoration remains pending");
             retry_restore(directory, guard.lease_gen);
         }
     }
@@ -795,15 +808,14 @@ fn restore_ended(state: &mut State, process: ManagedProcess, restored: Result<()
         }
         Err(error) => {
             state.message = format!("{error:#}");
-            tracing::warn!(error = %state.message, "frame limiter restoration remains pending");
             false
         }
     }
 }
 
 /// RTSS did not confirm the user's frame limit when the last stream ended, so games on the PC may
-/// still run at the stream's. Ask again, less and less often, until it does or a stream takes the
-/// limiter over.
+/// still run at the stream's. Ask again, less and less often, until it does, the user has closed it
+/// or a stream takes the limiter over.
 fn retry_restore(directory: PathBuf, lease_gen: u64) {
     const FIRST: std::time::Duration = std::time::Duration::from_secs(5);
     const LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
@@ -816,7 +828,7 @@ fn retry_restore(directory: PathBuf, lease_gen: u64) {
                 wait = (wait * 2).min(LONGEST);
                 let _op = rtss_op().lock().unwrap();
                 if retry_restore_once(state(), lease_gen, |process| {
-                    restore(&directory, process, false)
+                    restore_with(&directory, process, false, false)
                 }) {
                     return;
                 }
@@ -841,9 +853,12 @@ fn retry_restore_once(
         state.process.take()
     };
     let restored = restore(&mut process);
-    let ended = restore_ended(&mut state.lock().unwrap(), process, restored);
+    let mut state = state.lock().unwrap();
+    let ended = restore_ended(&mut state, process, restored);
     if ended {
         tracing::info!("RTSS has the user's frame limit back");
+    } else {
+        tracing::debug!(error = %state.message, "frame limiter restoration still pending");
     }
     ended
 }
