@@ -371,7 +371,7 @@ fn rumble(seen: &mut u32, feedback: Feedback) -> Option<(u16, Vec<u8>)> {
 }
 
 /// The driver's side of a pad that runs.
-trait Device: Send {
+pub(super) trait Device: Send {
     fn submit(&self, next: Submit) -> Result<()>;
     fn feedback(&self) -> Result<Feedback>;
 }
