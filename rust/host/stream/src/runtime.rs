@@ -58,10 +58,13 @@ fn application_finished_with(
     // Asked even with a stream: that one closes the window of the device that came back.
     let awaited = h.game_awaited(streaming);
     let connected = streaming || awaited || h.quick_suspend.suspended();
+    // A device that reconnects ends its old stream before the new one starts. Its launch, prepared
+    // and waiting for it to connect, says it has not left; one that never connects expires.
+    let arriving = !connected && h.sessions.lock().unwrap().has_stream_session();
     let (scan_for, watch_target, adopted_target) = {
         let mut current = h.current_app.lock().unwrap();
         let app = current.as_mut()?;
-        if app.connection_state(connected) {
+        if !arriving && app.connection_state(connected) {
             return Some(AppStop::Paused);
         }
         (

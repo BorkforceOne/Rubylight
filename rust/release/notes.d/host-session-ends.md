@@ -1,0 +1,1 @@
+- **Close on disconnect no longer closes a game you are reconnecting to.** When a device reconnected before the PC had noticed its old stream was gone, the PC could close the game between the two streams.
