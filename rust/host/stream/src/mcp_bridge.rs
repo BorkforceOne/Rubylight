@@ -189,6 +189,42 @@ pub const AGENT_SENDINPUT_EXTRA_INFO: usize = 0x524C_4D43;
 /// Win32 `RI_KEY_TERMSRV_SET_LED` / `RI_KEY_TERMSRV_SHADOW` bits (non-physical sync flags).
 const RAW_KEY_SYNTHETIC_FLAGS_MASK: u16 = 0x0008 | 0x0010;
 
+/// Releases of keys and buttons that Windows didn't take. While a UAC prompt or the lock
+/// screen is up, `SendInput` reaches nothing, and what the agent had pressed would stay
+/// pressed on the desktop underneath.
+#[cfg(any(windows, test))]
+struct UnsentReleases<T>(Mutex<Vec<T>>);
+
+#[cfg(any(windows, test))]
+impl<T: Copy> UnsentReleases<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+
+    /// Sends `releases` with `send`, which returns how many went out, and keeps the rest.
+    fn send(&self, releases: &[T], send: impl FnOnce(&[T]) -> u32) -> u32 {
+        let mut unsent = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sent = send(releases);
+        unsent.extend(releases.iter().skip(sent as usize));
+        sent
+    }
+
+    /// Tries again to send what was kept.
+    fn retry(&self, send: impl FnOnce(&[T]) -> u32) {
+        let mut unsent = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !unsent.is_empty() {
+            let sent = (send(&unsent) as usize).min(unsent.len());
+            unsent.drain(..sent);
+        }
+    }
+}
+
 /// Portable summary of a Win32 `WM_INPUT` raw-input packet used to decide
 /// whether real physical human input arrived and must preempt the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2849,6 +2885,8 @@ impl StreamMcpBridge {
                     };
                     let now = unix_time_ms();
                     let _ = live.dispatcher.sweep_watchdog(now);
+                    #[cfg(windows)]
+                    windows_input::retry_unsent_releases();
                     live.backend.mark_watchdog_sweep();
                     let cfg = live.dispatcher.config();
                     if cfg.enabled && live.server_running.load(Ordering::Acquire) {
@@ -3962,6 +4000,7 @@ mod windows_input {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     #[allow(dead_code, reason = "Win32 INPUT union FFI layout")]
     union InputUnion {
         mi: MouseInput,
@@ -3970,6 +4009,7 @@ mod windows_input {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Input {
         r#type: u32,
         u: InputUnion,
@@ -4088,6 +4128,18 @@ mod windows_input {
         }
     }
 
+    static UNSENT_RELEASES: super::UnsentReleases<Input> = super::UnsentReleases::new();
+
+    /// Releases keys and buttons. What Windows doesn't take now goes out with a later
+    /// [`retry_unsent_releases`].
+    fn release_raw(inputs: &[Input]) -> u32 {
+        UNSENT_RELEASES.send(inputs, send_raw)
+    }
+
+    pub(super) fn retry_unsent_releases() {
+        UNSENT_RELEASES.retry(send_raw);
+    }
+
     fn send_all(inputs: &[Input], context: &str) -> Result<(), McpIpcError> {
         let expected = inputs.len() as u32;
         let sent = send_raw(inputs);
@@ -4116,7 +4168,7 @@ mod windows_input {
             if sent == 1 {
                 // Button down succeeded while up failed: release best-effort to avoid stuck button.
                 let up = [mouse_button_input(button, false)];
-                let _ = send_raw(&up);
+                let _ = release_raw(&up);
             }
             return Err(McpIpcError::new(
                 McpErrorCode::Internal,
@@ -4156,6 +4208,8 @@ mod windows_input {
         monitor: DesktopRect,
         mut pre_step_check: impl FnMut() -> Result<(), McpIpcError>,
     ) -> Result<(), McpIpcError> {
+        // An old release must not lift what this action presses.
+        retry_unsent_releases();
         let virtual_screen = virtual_screen_rect()?;
         let start = match (req.x, req.y) {
             (Some(x), Some(y)) => Some(map_logical_to_virtual_desktop(
@@ -4242,7 +4296,7 @@ mod windows_input {
                 if let Err(err) = pre_step_check() {
                     // Release pressed button immediately without moving cursor on preemption.
                     let up = [mouse_button_input(button, false)];
-                    let _ = send_raw(&up);
+                    let _ = release_raw(&up);
                     return Err(err);
                 }
                 let end_pair = [mouse_move_abs(ex, ey), mouse_button_input(button, false)];
@@ -4252,7 +4306,7 @@ mod windows_input {
                     let err = unsafe { GetLastError() };
                     // Always attempt to release the pressed button so drag never leaves it stuck.
                     let up = [mouse_button_input(button, false)];
-                    let _ = send_raw(&up);
+                    let _ = release_raw(&up);
                     return Err(McpIpcError::new(
                         McpErrorCode::Internal,
                         format!(
@@ -4328,7 +4382,7 @@ mod windows_input {
                         })
                         .collect();
                     if !cleanup.is_empty() {
-                        let _ = send_raw(&cleanup);
+                        let _ = release_raw(&cleanup);
                     }
                     return Err(McpIpcError::new(
                         McpErrorCode::Internal,
@@ -4343,6 +4397,7 @@ mod windows_input {
     }
 
     pub(super) fn send_hotkey(keys: &[String]) -> Result<(), McpIpcError> {
+        retry_unsent_releases();
         let vks = build_hotkey_vks(keys)?;
         let downs: Vec<Input> = vks.iter().map(|&vk| key_vk_input(vk, true)).collect();
         let sent_down = send_raw(&downs);
@@ -4355,7 +4410,7 @@ mod windows_input {
                 .map(|&vk| key_vk_input(vk, false))
                 .collect();
             if !rollback.is_empty() {
-                let _ = send_raw(&rollback);
+                let _ = release_raw(&rollback);
             }
             return Err(McpIpcError::new(
                 McpErrorCode::Internal,
@@ -4375,9 +4430,7 @@ mod windows_input {
         if sent_up < ups.len() as u32 {
             // SAFETY: `GetLastError` reads thread-local error state.
             let err = unsafe { GetLastError() };
-            for remaining in &ups[sent_up as usize..] {
-                let _ = send_raw(std::slice::from_ref(remaining));
-            }
+            let _ = release_raw(&ups[sent_up as usize..]);
             return Err(McpIpcError::new(
                 McpErrorCode::Internal,
                 format!(
@@ -4409,7 +4462,7 @@ mod windows_input {
             return (0, 0, unmapped_keys);
         }
         let expected = inputs.len() as u32;
-        let sent = send_raw(&inputs);
+        let sent = release_raw(&inputs);
         (sent, expected, unmapped_keys)
     }
 }
@@ -5296,6 +5349,24 @@ mod tests {
     use rubylight_native_api::mcp_ipc::{
         AgentControlAction, IPC_PROTOCOL_VERSION, McpIpcRequest, McpOp, McpProfile,
     };
+
+    #[test]
+    fn a_release_windows_did_not_take_is_sent_again() {
+        let unsent = UnsentReleases::new();
+        // Behind the lock screen nothing goes out, then everything does.
+        assert_eq!(unsent.send(&["left", "shift"], |_| 0), 0);
+        unsent.retry(|_| 0);
+        assert_eq!(unsent.send(&["right"], |_| 1), 1);
+        unsent.retry(|releases| {
+            assert_eq!(releases, ["left", "shift"]);
+            1
+        });
+        unsent.retry(|releases| {
+            assert_eq!(releases, ["shift"]);
+            1
+        });
+        unsent.retry(|_| panic!("nothing is left"));
+    }
 
     #[test]
     fn spectator_isolated_is_false_without_verified_isolated_lease_and_true_only_when_verified() {
