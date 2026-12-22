@@ -441,16 +441,22 @@ impl DetailFec {
             self.interval = elapsed;
             return Ok((0, 0));
         }
-        // The codec's own records when the packetizer has them from the
-        // framing pass; a picture that arrives without its framing is parsed.
+        // A framed picture already has its records. For unframed moving
+        // pictures sample while validating, without materializing the list.
+        // Once the scene settles, keep the parsed list for both passes.
         let parsed;
-        let records: &[Record] = match records {
-            Some(records) => records,
+        let records = match records {
+            None if self.seen.is_empty() && frame.len() >= 8 => None,
             None => {
                 parsed = self::records(frame)?;
-                &parsed
+                Some(&*parsed)
             }
+            records => records,
         };
+        let count = records.map_or_else(
+            || (super::word(frame, 4) & 0x00ff_ffff) as usize,
+            <[Record]>::len,
+        );
         let update_interval = |interval: &mut f64| {
             *interval = if *interval > 0. {
                 *interval * 0.8 + elapsed * 0.2
@@ -458,32 +464,36 @@ impl DetailFec {
                 elapsed
             };
         };
-        let mut sampled = false;
-        if records.len() > SAMPLE_THRESHOLD {
-            sampled = true;
-            let desired_mask = ((records.len() / SAMPLE_TARGET)
-                .max(1)
-                .next_power_of_two()
-                .min(256)
-                - 1) as u32;
-            if desired_mask != self.sample_mask {
-                self.sample_mask = desired_mask;
-                self.sample_seen.clear();
-            }
-            let mask = self.sample_mask;
+        let sampled = count > SAMPLE_THRESHOLD;
+        if sampled {
+            let mask = ((count / SAMPLE_TARGET).max(1).next_power_of_two().min(256) - 1) as u32;
             self.sample_building.clear();
             let (mut sample_total, mut sample_unchanged) = (0usize, 0usize);
-            for r in records {
-                if !is_sampled(r.index, mask) {
-                    continue;
-                }
+            let mut sample = |r: Record| {
                 let hash = record_hash(&frame[r.offset..r.offset + r.size]);
-                if self.sample_seen.get(&r.index) == Some(&(hash, r.size)) {
+                // Only commit a new mask and sample after validating the whole frame.
+                if self.sample_mask == mask
+                    && self.sample_seen.get(&r.index) == Some(&(hash, r.size))
+                {
                     sample_unchanged += r.size;
                 }
                 sample_total += r.size;
                 self.sample_building.insert(r.index, (hash, r.size));
+            };
+            if let Some(records) = records {
+                for r in records {
+                    if is_sampled(r.index, mask) {
+                        sample(*r);
+                    }
+                }
+            } else {
+                super::visit_records(&mut super::Payload::Bytes(frame).reader(), |r| {
+                    if is_sampled(r.index, mask) {
+                        sample(r);
+                    }
+                })?;
             }
+            self.sample_mask = mask;
             std::mem::swap(&mut self.sample_seen, &mut self.sample_building);
             if sample_total > 0 && sample_unchanged * 4 < sample_total * 3 {
                 self.seen.clear();
@@ -491,7 +501,16 @@ impl DetailFec {
                 self.stable = 0.;
                 return Ok((0, 0));
             }
-        } else {
+        }
+        let full;
+        let records = match records {
+            Some(records) => records,
+            None => {
+                full = self::records(frame)?;
+                &full
+            }
+        };
+        if !sampled {
             self.sample_seen.clear();
         }
         let mut total = 0usize;

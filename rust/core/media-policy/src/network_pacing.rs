@@ -1,6 +1,9 @@
 //! Bound packet bursts without accumulating a catch-up burst after a late send.
 use std::time::{Duration, Instant};
 
+mod recv_burst;
+pub use recv_burst::{RecvBurst, recv_burst_limit_bytes, recv_burst_suits};
+
 /// Whether to pace as a Wi-Fi route: the host's own route is wireless, or the
 /// client says its route to the host is (`x-rl-video[0].clientWireless:1`).
 /// The host cannot see a client behind an access point; absent means unknown.

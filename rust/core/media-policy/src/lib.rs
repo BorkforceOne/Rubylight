@@ -129,6 +129,7 @@ pub mod adaptive_pacing;
 pub mod app_window;
 pub mod arrival_gaps;
 pub mod audio;
+pub mod audio_burst;
 pub mod audio_cadence;
 pub mod audio_defaults;
 pub mod audio_dsp;

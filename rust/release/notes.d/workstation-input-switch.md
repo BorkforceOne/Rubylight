@@ -1,0 +1,1 @@
+- **Keyboard and mouse follow you between Workstation apps.** Switching to another app window while its picture was updating could leave typing and clicks without effect until you clicked the window again. Input now connects to the window you switched to.

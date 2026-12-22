@@ -93,14 +93,9 @@ pub(crate) fn video_track(
     if !idr.idr {
         return Err(MuxError::NotKeyframe);
     }
-    let sets = ParamSets::from_frame(info.codec, &idr.data);
-    let params = if sets.is_complete(info.codec) {
-        sets
-    } else if let Some(fallback) = fallback.filter(|p| p.is_complete(info.codec)) {
-        fallback.clone()
-    } else {
-        return Err(MuxError::MissingParameterSets);
-    };
+    let params = ParamSets::for_keyframe(info.codec, &idr.data, fallback)
+        .ok_or(MuxError::MissingParameterSets)?
+        .into_owned();
     let hdr = info.hdr.as_ref();
     let (sample_entry, width, height, depth) = match info.codec {
         VideoCodec::H264 => {
@@ -192,31 +187,95 @@ pub(crate) fn init_segment(
     (b.buf, mehd)
 }
 
-/// Exact byte length that [`write_sample`] writes for one access unit.
-pub(crate) fn sample_len(codec: VideoCodec, data: &[u8]) -> usize {
+/// A run owns its immutable frames, so offsets found while sizing remain valid
+/// until the writer consumes it. Limit scratch for heavily sliced input. Rare
+/// unsized/noncanonical AV1 OBUs also use the streaming normalizer.
+#[derive(Debug)]
+enum VideoPart {
+    Bytes {
+        frame: usize,
+        range: std::ops::Range<usize>,
+    },
+    Repack(usize),
+}
+
+fn keep_obu(kind: u8) -> bool {
+    !matches!(
+        kind,
+        av1::OBU_TEMPORAL_DELIMITER | av1::OBU_TILE_LIST | av1::OBU_PADDING
+    )
+}
+
+fn plan_sample(codec: VideoCodec, frame: usize, data: &[u8], parts: &mut Vec<VideoPart>) -> usize {
+    const MAX_PARTS: usize = 64;
+    let mark = parts.len();
+    let mut repack = false;
+    let mut size = 0;
     match codec {
         VideoCodec::H264 | VideoCodec::Hevc => {
-            let mut len = 0usize;
-            for unit in nal::units(data) {
-                if keep_nal(codec, unit) {
-                    len += 4 + unit.len();
+            for unit in nal::units(data).filter(|unit| keep_nal(codec, unit)) {
+                size += 4 + unit.len();
+                if parts.len() - mark == MAX_PARTS {
+                    repack = true;
+                    continue;
                 }
+                let start = unit.as_ptr().addr() - data.as_ptr().addr();
+                parts.push(VideoPart::Bytes {
+                    frame,
+                    range: start..start + unit.len(),
+                });
             }
-            len
         }
         VideoCodec::Av1 => {
-            let mut len = 0usize;
-            for obu in av1::obus(data) {
-                if !matches!(
-                    obu.kind,
-                    av1::OBU_TEMPORAL_DELIMITER | av1::OBU_TILE_LIST | av1::OBU_PADDING
-                ) {
-                    len += obu.sized_len();
+            for obu in av1::obus(data).filter(|obu| keep_obu(obu.kind)) {
+                let len = obu.sized_len();
+                size += len;
+                let Some(std::ops::Range { start, end }) = obu.sized_range(data) else {
+                    repack = true;
+                    continue;
+                };
+                if let Some(VideoPart::Bytes { range, .. }) = parts[mark..].last_mut()
+                    && range.end == start
+                {
+                    // A typical AV1 sample is one contiguous run after the delimiter.
+                    range.end = end;
+                } else if parts.len() - mark < MAX_PARTS {
+                    parts.push(VideoPart::Bytes {
+                        frame,
+                        range: start..end,
+                    });
+                } else {
+                    repack = true;
                 }
             }
-            len
         }
     }
+    if repack {
+        parts.truncate(mark);
+        parts.push(VideoPart::Repack(frame));
+    }
+    size
+}
+
+fn write_video<W: Write>(
+    codec: VideoCodec,
+    frames: &[VideoFrame],
+    parts: &[VideoPart],
+    out: &mut W,
+) -> io::Result<()> {
+    for part in parts {
+        match part {
+            VideoPart::Repack(frame) => write_sample(codec, &frames[*frame].data, out)?,
+            VideoPart::Bytes { frame, range } => {
+                let bytes = &frames[*frame].data[range.clone()];
+                if codec != VideoCodec::Av1 {
+                    out.write_all(&(bytes.len() as u32).to_be_bytes())?;
+                }
+                out.write_all(bytes)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Streams one access unit as an MP4 sample directly into `out`.
@@ -237,10 +296,7 @@ pub(crate) fn write_sample<W: Write>(
         }
         VideoCodec::Av1 => {
             for obu in av1::obus(data) {
-                if !matches!(
-                    obu.kind,
-                    av1::OBU_TEMPORAL_DELIMITER | av1::OBU_TILE_LIST | av1::OBU_PADDING
-                ) {
+                if keep_obu(obu.kind) {
                     obu.write_sized_to(out)?;
                 }
             }
@@ -410,13 +466,15 @@ fn video_sample_meta(
     codec: VideoCodec,
     frames: &[VideoFrame],
     durations: &[u32],
-) -> (Vec<SampleMeta>, u64) {
+) -> (Vec<SampleMeta>, u64, Vec<VideoPart>) {
+    let mut parts = Vec::with_capacity(frames.len().min(durations.len()));
     let mut payload_len = 0u64;
     let samples = frames
         .iter()
         .zip(durations)
-        .map(|(frame, &duration)| {
-            let size = sample_len(codec, &frame.data);
+        .enumerate()
+        .map(|(index, (frame, &duration))| {
+            let size = plan_sample(codec, index, &frame.data, &mut parts);
             payload_len += size as u64;
             SampleMeta {
                 size: clamp_u32(size as u64),
@@ -425,7 +483,7 @@ fn video_sample_meta(
             }
         })
         .collect();
-    (samples, payload_len)
+    (samples, payload_len, parts)
 }
 
 /// Computes `SampleMeta` and exact total payload byte length for one audio run without
@@ -455,7 +513,7 @@ pub struct Fragment {
     header: Vec<u8>,
     codec: VideoCodec,
     video_frames: Vec<VideoFrame>,
-    video_count: usize,
+    video_parts: Vec<VideoPart>,
     audio_packets: Vec<AudioPacket>,
     audio_count: usize,
     byte_len: u64,
@@ -479,9 +537,7 @@ impl Fragment {
             return Ok(0);
         }
         out.write_all(&self.header)?;
-        for frame in self.video_frames.iter().take(self.video_count) {
-            write_sample(self.codec, &frame.data, out)?;
-        }
+        write_video(self.codec, &self.video_frames, &self.video_parts, out)?;
         for packet in self.audio_packets.iter().take(self.audio_count) {
             out.write_all(&packet.data)?;
         }
@@ -504,9 +560,9 @@ pub(crate) fn prepare_fragment(
     video: (u64, Vec<VideoFrame>, &[u32]),
     audio: (u64, Vec<AudioPacket>, &[u32]),
 ) -> Fragment {
-    let (video_samples, video_payload_len) = video_sample_meta(codec, &video.1, video.2);
+    let (video_samples, video_payload_len, video_parts) =
+        video_sample_meta(codec, &video.1, video.2);
     let (audio_samples, audio_payload_len) = audio_sample_meta(&audio.1, audio.2);
-    let video_count = video_samples.len();
     let audio_count = audio_samples.len();
     let header = boxes::fragment_header(
         sequence,
@@ -532,7 +588,7 @@ pub(crate) fn prepare_fragment(
         header,
         codec,
         video_frames: video.1,
-        video_count,
+        video_parts,
         audio_packets: audio.1,
         audio_count,
         byte_len,
@@ -548,9 +604,9 @@ pub fn mux_fragment_into<W: Write>(
     video: (u64, &[VideoFrame], &[u32]),
     audio: (u64, &[AudioPacket], &[u32]),
 ) -> io::Result<u64> {
-    let (video_samples, video_payload_len) = video_sample_meta(codec, video.1, video.2);
+    let (video_samples, video_payload_len, video_parts) =
+        video_sample_meta(codec, video.1, video.2);
     let (audio_samples, audio_payload_len) = audio_sample_meta(audio.1, audio.2);
-    let video_count = video_samples.len();
     let audio_count = audio_samples.len();
     boxes::write_fragment(
         out,
@@ -572,12 +628,7 @@ pub fn mux_fragment_into<W: Write>(
             },
         ],
         |run_index, writer| match run_index {
-            0 => {
-                for frame in video.1.iter().take(video_count) {
-                    write_sample(codec, &frame.data, writer)?;
-                }
-                Ok(())
-            }
+            0 => write_video(codec, video.1, &video_parts, writer),
             1 => {
                 for packet in audio.1.iter().take(audio_count) {
                     writer.write_all(&packet.data)?;

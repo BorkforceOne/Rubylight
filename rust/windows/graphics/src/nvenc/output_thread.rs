@@ -311,7 +311,9 @@ fn process_job(
             if job.submitted.elapsed() > COMPLETION_TIMEOUT {
                 bail!("NVENC output lock timed out");
             }
-            std::thread::sleep(LOCK_BUSY_PAUSE);
+            // The thread-local waitable timer preserves the sub-millisecond
+            // retry interval on Windows without spinning or holding the job lock.
+            crate::timing::wait(LOCK_BUSY_PAUSE);
             continue;
         }
         // Never call `nvEncGetLastErrorString(raw)` off the session thread:

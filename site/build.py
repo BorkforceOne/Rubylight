@@ -64,7 +64,10 @@ PAGES = sorted(
 )
 # Files copied as they are when a page or the landing page links them.
 MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp4"}
-STATIC = ["tokens.css", "style.css", "favicon.svg", "redline.webp", "og.png", "gallery.js"]
+STATIC = [
+    "tokens.css", "style.css", "favicon.svg", "redline.webp", "og.png", "gallery.js",
+    "robots.txt", "llms.txt",
+]
 # Share Nightjar's local typefaces and ship their license with the files.
 FONTS = ["Figtree-400.ttf", "Figtree-600.ttf", "Figtree-700.ttf", "Figtree-OFL.txt"]
 # The documentation pages' topic navigation.

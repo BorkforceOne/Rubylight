@@ -11,7 +11,7 @@ async fn applist_permissions_placeholder_and_hdr_xml_match_moonlight() {
     assert_eq!(field(app, "IsHdrSupported"), "0");
     assert_eq!(
         field(app, "AppTitle"),
-        "Permission denied - enable \"List applications\" for this device in the host's Web UI"
+        "Turn on \"List apps\" for this device in the Rubylight console"
     );
     assert_eq!(denied.children.len(), 1);
     f.host.paired.write().unwrap().clients[0].perm = 1 << 24;
@@ -329,13 +329,16 @@ async fn an_unavailable_encoder_does_not_queue_a_launch_or_start_an_app() {
     assert_eq!(root.attributes["status_code"], "503");
     let message = &root.attributes["status_message"];
     assert!(message.contains("No video encoder is ready"), "{message}");
-    assert!(message.contains("AMD Radeon GPU"), "{message}");
-    assert!(message.contains("NVIDIA GPU and its NVENC"), "{message}");
-    assert!(message.contains("update the graphics driver"), "{message}");
-    assert!(
-        message.contains("Intel GPU and its Quick Sync"),
-        "{message}"
-    );
+    // The step comes first, then what Rubylight needs.
+    for text in [
+        "Sign in at the PC",
+        "update the graphics driver",
+        "AMD (AMF)",
+        "NVIDIA (NVENC)",
+        "Intel (Quick Sync)",
+    ] {
+        assert!(message.contains(text), "{text}: {message}");
+    }
     assert!(!message.contains("/releases/tag/v2.6.0"), "{message}");
     assert!(f.host.sessions.lock().unwrap().pending.is_empty());
     assert!(f.host.current_app.lock().unwrap().is_none());
@@ -587,6 +590,49 @@ async fn launch_failures_preserve_the_actionable_cause() {
         root.attributes["status_message"],
         "application could not start: executable was not found"
     );
+    // A failure Help & diagnostics knows leads with what to do.
+    let error = anyhow::anyhow!("virtual display driver is missing").context("display failed");
+    let root = document(launch_response(Err(error), 1, "gamesession", false, false)).await;
+    let message = &root.attributes["status_message"];
+    assert!(
+        message
+            .starts_with("The virtual display driver is missing or out of date. Restart Windows"),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("Details: display failed: virtual display driver is missing"),
+        "{message}"
+    );
+    // This version makes that error, so its advice is not to update.
+    let error = anyhow::anyhow!("virtual display did not become active before the deadline");
+    let root = document(launch_response(Err(error), 1, "gamesession", false, false)).await;
+    let message = &root.attributes["status_message"];
+    assert!(
+        message.starts_with("The virtual display did not switch on. Start the stream again."),
+        "{message}"
+    );
+}
+
+/// A device the PC switched off, or took every permission from, is told where to change that
+/// instead of being sent to pair again.
+#[tokio::test]
+async fn a_device_the_pc_refuses_is_told_what_to_turn_on() {
+    let f = Fixture::new();
+    f.client(1 << 26);
+    let refusal = |f: &Fixture| {
+        authenticated(&f.host, &f.connection(true), 1 << 26)
+            .unwrap_err()
+            .to_string()
+    };
+    f.host.paired.write().unwrap().clients[0].enabled = false;
+    assert!(refusal(&f).contains("turn on Allow this device to connect"));
+    f.host.paired.write().unwrap().clients[0].enabled = true;
+    f.host.paired.write().unwrap().clients[0].perm = 1 << 24;
+    assert!(refusal(&f).contains("Turn on Launch apps"));
+    f.host.paired.write().unwrap().clients[0].perm = 0;
+    assert!(refusal(&f).contains("Turn on Launch apps"));
+    f.host.paired.write().unwrap().clients.clear();
+    assert!(refusal(&f).contains("Pair it again"));
 }
 
 #[tokio::test]

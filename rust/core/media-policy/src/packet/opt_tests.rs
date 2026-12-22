@@ -995,3 +995,83 @@ fn conventional_slab_apis_validate_parameters_before_planning() {
         assert_eq!(err.to_string(), "invalid packetizer parameters");
     }
 }
+
+#[test]
+fn streamed_slab_matches_recycled_blocks_at_each_slice_and_on_abandonment() {
+    for (key, chacha_key) in [
+        (None, None),
+        (Some([0x11; 16]), None),
+        (Some([0x11; 16]), Some([0x77; 32])),
+    ] {
+        for (pieces, fail) in [
+            (&[33usize][..], false),
+            (&[0, 3, 10, 5000], false),
+            (&[9021, 5087, 7129, 1981], false),
+            (&[9021, 5087, 7129, 1981], true),
+        ] {
+            let options = FrameOptions {
+                extra_flags: 1,
+                chacha_key,
+                capture_start_us: Some(987_654_321),
+            };
+            let mut original = wire_packetizer(512, key);
+            original.frame = u32::MAX;
+            let mut contiguous = original.clone();
+            let open = |p: &VideoPacketizer| {
+                p.streamed_in_with_options(
+                    Vec::new(),
+                    90_000,
+                    321,
+                    3,
+                    pieces.len(),
+                    32_000,
+                    options,
+                )
+                .unwrap()
+            };
+            let mut a = open(&original);
+            let mut b = open(&contiguous);
+            let mut old = PacketBlock::new();
+            let mut slab = dirty_slab(128, slab_stride(&original));
+            for (index, &len) in pieces.iter().enumerate() {
+                let piece = codec_payload(1, len);
+                let last = index + 1 == pieces.len();
+                let mut expected = Vec::new();
+                let mut actual = Vec::new();
+                let ra = a.push(
+                    &mut original,
+                    piece.clone(),
+                    last,
+                    &mut old,
+                    |packets, meta| {
+                        expected.push((meta, packets.to_vec()));
+                        if fail {
+                            anyhow::bail!("stop");
+                        }
+                        Ok(())
+                    },
+                );
+                let rb = b.push_slab(&mut contiguous, piece, last, &mut slab, |packets, meta| {
+                    actual.push((meta, packets.to_vec_packets()));
+                    if fail {
+                        anyhow::bail!("stop");
+                    }
+                    Ok(())
+                });
+                assert_eq!(ra.is_err(), rb.is_err());
+                assert_eq!(actual, expected);
+                assert_eq!(contiguous.sequence, original.sequence);
+                assert_eq!(contiguous.frame, original.frame);
+                assert_eq!(contiguous.iv_counter, original.iv_counter);
+                assert_eq!(a.blocks_built(), b.blocks_built());
+                if ra.is_err() {
+                    assert!(fail);
+                    break;
+                }
+            }
+            assert_eq!(b.is_done(), !fail);
+            assert_eq!(b.early_blocks(), a.early_blocks());
+            assert_eq!(b.take_pieces(), a.take_pieces());
+        }
+    }
+}

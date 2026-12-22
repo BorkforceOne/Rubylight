@@ -45,6 +45,26 @@ const LISTENER_POLL_MAX: Duration = Duration::from_millis(50);
 /// so a slow/stalled peer cannot renew a fresh 15 s socket timeout per fragment.
 const VIDEO_PICTURE_SEND_BUDGET: Duration = Duration::from_secs(2);
 
+// Keep the existing ceiling for stop, join and approval checks. A pending
+// encoder poll or fractional frame deadline can be due sooner.
+fn feed_wait(now: Instant, deadlines: impl IntoIterator<Item = Instant>) -> Duration {
+    deadlines
+        .into_iter()
+        .fold(Duration::from_millis(4), |wait, due| {
+            wait.min(due.saturating_duration_since(now))
+        })
+}
+
+fn wait_for_feeds<S: WindowSource>(feeds: &[Feed<S>]) {
+    let wait = feed_wait(
+        Instant::now(),
+        feeds.iter().filter_map(|feed| feed.next_tick().ok()),
+    );
+    if !wait.is_zero() {
+        butterpollo_win_graphics::timing::wait(wait);
+    }
+}
+
 fn listener_poll_timeout_ms(now: Instant, next_tick: Instant) -> i32 {
     let remaining = next_tick
         .saturating_duration_since(now)
@@ -677,7 +697,7 @@ where
                         Ok(false) => {}
                         Err(_) => break BrowserExit::Failed,
                     }
-                    butterpollo_win_graphics::timing::wait(Duration::from_millis(4));
+                    wait_for_feeds(std::slice::from_ref(&feed));
                 };
                 let finish = {
                     // Signalling also holds this lock. A new join either
@@ -1807,6 +1827,8 @@ fn serve_loop_inner<
                     }
                     Some(ChannelPoll::DeferredInputBind) => {
                         pending_input_bind = true;
+                        #[cfg(feature = "test-support")]
+                        engine.resources.services.test_input_bind_deferred();
                         drained = true;
                         first = false;
                         engine.activity(&m);
@@ -2241,35 +2263,6 @@ fn serve_loop_inner<
                 );
             },
         );
-        if pending_input_bind
-            && !workers.iter().any(FeedWorker::is_advancing)
-            && tick.failed.is_empty()
-            && !h.stop.load(Ordering::Acquire)
-            && !h.restart.load(Ordering::Acquire)
-            && !h.work_access.disconnect_pending()
-        {
-            if let Some(member) = member.as_mut() {
-                let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                if !live
-                    .workstation()
-                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                {
-                    keys.stop(member.transport(), CancelReason::Disconnected)?;
-                    return Err(Error::Denied);
-                }
-                let mut targets = Vec::with_capacity(senders.len().min(workers.len()));
-                for (sender, worker) in senders.iter_mut().zip(workers.iter_mut()) {
-                    if let Some(feed) = worker.feed_mut() {
-                        targets.push((sender, feed));
-                    }
-                }
-                if let Err(error) = live.complete_deferred_input_bind(member, &mut targets) {
-                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
-                    return Err(error);
-                }
-            }
-            pending_input_bind = false;
-        }
         if tick.completed.is_empty()
             && tick.failed.is_empty()
             && !workers.iter().any(FeedWorker::is_advancing)
@@ -2493,6 +2486,36 @@ fn serve_loop_inner<
                 last_retired % workers.len()
             };
             video_work = true;
+        }
+        // Input may only bind to a picture this viewer has received. The sync above
+        // can finish a newer one, so bind once it is sent and failed tracks are gone.
+        if pending_input_bind
+            && !workers.iter().any(FeedWorker::is_advancing)
+            && !h.stop.load(Ordering::Acquire)
+            && !h.restart.load(Ordering::Acquire)
+            && !h.work_access.disconnect_pending()
+        {
+            if let Some(member) = member.as_mut() {
+                let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                if !live
+                    .workstation()
+                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                    return Err(Error::Denied);
+                }
+                let mut targets = Vec::with_capacity(senders.len().min(workers.len()));
+                for (sender, worker) in senders.iter_mut().zip(workers.iter_mut()) {
+                    if let Some(feed) = worker.feed_mut() {
+                        targets.push((sender, feed));
+                    }
+                }
+                if let Err(error) = live.complete_deferred_input_bind(member, &mut targets) {
+                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                    return Err(error);
+                }
+            }
+            pending_input_bind = false;
         }
         // Start background advance on ready workers without blocking the loop.
         // Only pause `start_advance` while an unsubscribed viewer is due for a
@@ -3193,6 +3216,17 @@ mod tests {
         assert!(!should_clear_deferred_input(Some((10, 2)), (10, 3)));
         assert!(!should_clear_deferred_input(Some((10, 2)), (20, 2)));
         assert!(!should_clear_deferred_input(None, (10, 2)));
+    }
+
+    #[test]
+    fn feed_wait_preserves_earliest_deadline_and_stop_poll_ceiling() {
+        let now = Instant::now();
+        let soon = now + Duration::from_micros(713);
+        let later = now + Duration::from_millis(16);
+        assert_eq!(feed_wait(now, []), Duration::from_millis(4));
+        assert_eq!(feed_wait(now, [later]), Duration::from_millis(4));
+        assert_eq!(feed_wait(now, [later, soon]), Duration::from_micros(713));
+        assert_eq!(feed_wait(soon, [now, later]), Duration::ZERO);
     }
 
     #[test]

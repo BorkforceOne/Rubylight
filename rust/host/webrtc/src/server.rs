@@ -78,7 +78,7 @@ const MAX_SOCKETS: usize = 128;
 const MAX_ARTWORK: u64 = 4 * 1024 * 1024;
 /// How often the connection looks for a changed encoder probe.
 const PROBE_CHECK: Duration = Duration::from_secs(5);
-/// "List applications", the permission bit GameStream's `applist` needs.
+/// "List apps", the permission bit GameStream's `applist` needs.
 const LIST_APPS: u32 = 1 << 24;
 
 /// How long a connection has to finish its HTTP request and upgrade.

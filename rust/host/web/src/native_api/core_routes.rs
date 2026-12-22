@@ -22,7 +22,7 @@ use rubylight_native_api::error::ErrorCode;
 use std::{path::Path, sync::PoisonError, time::UNIX_EPOCH};
 
 pub(super) async fn library(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
-    require(&caller(&h, &c)?, LIST, "List applications")?;
+    require(&caller(&h, &c)?, LIST, "List apps")?;
     let library = tokio::task::spawn_blocking(move || library_of(&h))
         .await
         .map_err(|error| Failure::internal("read the library", error))?;
@@ -113,8 +113,8 @@ pub(super) async fn continue_here(
     tokio::task::spawn_blocking(move || {
         // The permission checks use the device as the console has it now.
         let client = caller(&h, &c)?;
-        require(&client, VIEW, "View apps")?;
-        require(&client, LAUNCH, "Launch applications")?;
+        require(&client, VIEW, "View streams")?;
+        require(&client, LAUNCH, "Launch apps")?;
         h.continue_here(&client)?;
         Ok(json(
             StatusCode::OK,

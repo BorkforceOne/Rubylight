@@ -170,7 +170,7 @@ pub(super) fn validate_streaming_session(
         return Ok(());
     }
     bail!(
-        "The host Windows session is disconnected or changing. Retry in a moment. After using RDP, use Maintenance > Windows session > Return to console, or sign in at the PC."
+        "The host Windows session is disconnected or changing. Retry in a moment. After using Remote Desktop, open Troubleshoot in the Rubylight console and choose Return to console, or sign in at the PC."
     )
 }
 
@@ -317,7 +317,7 @@ pub(super) fn reattach_blocker(
             "This host runs in the PC's console session, which is at the Windows sign-in screen. Return to console only moves a host that was started inside a Remote Desktop session. Sign in through Moonlight or at the PC. If your desktop is in a disconnected Remote Desktop session, Windows reconnects it after sign-in, which ends that stream; then reconnect Moonlight.",
         )
     } else if session == console && protocol == 0 {
-        Some("Rubylight already runs on the physical console.")
+        Some("Devices see the PC's own screen. Nothing to put right here.")
     } else if console == u32::MAX || console == 0 || session == 0 || session == console {
         Some(
             "The physical console is changing or unavailable. Retry after Windows finishes switching sessions.",
@@ -395,11 +395,9 @@ pub fn console_recovery() -> Result<ConsoleRecovery> {
         session_id: session,
         console_session_id: console,
         can_reattach: reason.is_none(),
-        reason: reason.unwrap_or(if same_disconnected_user {
-            "Return this RDP desktop to the PC's physical console. Its disconnected session belongs to the same Windows user. The desktop becomes visible at the PC and its RDP connection disconnects."
-        } else {
-            "Return this RDP desktop to the PC's unoccupied physical console. The desktop becomes visible at the PC and its RDP connection disconnects."
-        }).into(),
+        reason: reason
+            .unwrap_or("Your desktop is in Remote Desktop. Return it to the PC's own screen so devices can stream it. Remote Desktop disconnects.")
+            .into(),
     })
 }
 

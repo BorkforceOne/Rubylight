@@ -31,6 +31,8 @@ export const session = $state({
    * "Cannot connect" over the page, which keeps its unsaved edits, until the host answers.
    */
   reconnecting: false,
+  /** `error` is only the browser's own words for "no answer" ("Failed to fetch"), which tell nobody anything. */
+  unanswered: false,
   /** What plays now, for the shell's live badge; null until the host said, and when it could not. */
   live: null as LiveState | null,
 });
@@ -71,6 +73,7 @@ export async function checkSession() {
   } catch (error) {
     if (!current()) return;
     session.error = message(error);
+    session.unanswered = unreachable(error);
     // A signed-in console keeps its page under the notice; it is back when the host answers.
     if (session.state === 'signed-in' && unreachable(error)) session.reconnecting = true;
     else session.state = 'unavailable';

@@ -276,7 +276,7 @@ impl Loopback {
                     resampler,
                     output_rate: output_rate.max(1),
                     identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
-                    matrix,
+                    matrix: matrix.into_iter().flatten().collect(),
                     input: vec![0.; f.nChannels as usize],
                     output: vec![0.; output_channels],
                     trimmed: 0,
@@ -370,7 +370,7 @@ impl Loopback {
                     resampler,
                     output_rate: output_rate.max(1),
                     identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
-                    matrix,
+                    matrix: matrix.into_iter().flatten().collect(),
                     input: vec![0.; 2],
                     output: vec![0.; output_channels],
                     trimmed: 0,
@@ -531,7 +531,8 @@ struct CaptureSamples {
     float: bool,
     resampler: butterpollo_media_policy::audio::Resampler,
     output_rate: u32,
-    matrix: Vec<Vec<f32>>,
+    /// Contiguous output rows, each containing one gain per input channel.
+    matrix: Vec<f32>,
     /// Whether the matrix only copies each channel to its own output, decided
     /// once here rather than per sample: such a capture queues its converted
     /// samples without the mix, and they are clamped already.
@@ -576,14 +577,14 @@ impl CaptureSamples {
             // Converted samples are already clamped and match output channels 1:1.
             self.trimmed += self.resampler.push_slice_clamped(&self.input) as u64;
         } else {
-            let out_channels = self.matrix.len();
+            let out_channels = self.matrix.len() / self.channels;
             self.output.resize(count * out_channels, 0.);
             for (src, dst) in self
                 .input
                 .chunks_exact(self.channels)
                 .zip(self.output.chunks_exact_mut(out_channels))
             {
-                for (dest, row) in dst.iter_mut().zip(&self.matrix) {
+                for (dest, row) in dst.iter_mut().zip(self.matrix.chunks_exact(self.channels)) {
                     let mixed: f32 = src.iter().zip(row).map(|(v, gain)| v * gain).sum();
                     *dest = clamp_sample(mixed);
                 }

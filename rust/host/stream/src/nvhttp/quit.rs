@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Also said while a device that pressed Continue here is about to take the game.
+const QUIT_REFUSED: &str =
+    "This game belongs to another device. Quit it there or on the PC, or try again in a moment.";
+
 /// Whether `client` may not terminate the running app: remote sessions are active and the client
 /// does not own the game. The `cancel` request answers this with a 403.
 pub fn terminate_refused(h: &Shared, client: &str) -> bool {
@@ -249,11 +253,7 @@ fn cancel_app(h: Shared, connection: Connection) -> Response {
         && remote_game(&h).is_some()
         && terminate_refused(&h, &client.uuid)
     {
-        return xml(
-            403,
-            &[("cancel", "0".into())],
-            Some("Only the game owner may cancel while remote sessions are active".into()),
-        );
+        return xml(403, &[("cancel", "0".into())], Some(QUIT_REFUSED.into()));
     }
     // A Quit during the device's own launch stops that launch instead of waiting for it.
     h.stop_launch(|device| same_device(device, &client.uuid));
@@ -265,11 +265,7 @@ fn cancel_app(h: Shared, connection: Connection) -> Response {
         return xml(200, &[("cancel", "1".into())], None);
     }
     if terminate_refused(&h, &client.uuid) {
-        return xml(
-            403,
-            &[("cancel", "0".into())],
-            Some("Only the game owner may cancel while remote sessions are active".into()),
-        );
+        return xml(403, &[("cancel", "0".into())], Some(QUIT_REFUSED.into()));
     }
     // While the stream a move waited for still runs: see `Host::stop_app`.
     h.settle_move();

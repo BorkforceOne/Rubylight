@@ -62,7 +62,7 @@ export const settings: Setting[] = [
   {
     key: 'audio_sink',
     label: 'Audio output device',
-    description: 'Windows playback device to capture when PC audio stays active or no virtual speakers are used. Leave empty for the Windows default.',
+    description: 'Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows.',
     details: 'If the selected device is unavailable, the stream sends silence, reports the reason, and retries automatically.',
     category: 'audio',
     group: 'Audio devices',
@@ -74,7 +74,7 @@ export const settings: Setting[] = [
   {
     key: 'virtual_sink',
     label: 'Virtual audio device',
-    description: 'Virtual speakers set as the Windows default during a stream so your PC stays silent. Leave empty to use Steam Streaming Speakers.',
+    description: 'Virtual speakers set as the Windows default during a stream so your PC stays silent. Automatic uses Steam Streaming Speakers.',
     details: 'When specified, this device is always captured even if a client keeps PC audio on. If unavailable, the stream sends silence and retries.',
     category: 'audio',
     group: 'Audio devices',
@@ -139,12 +139,12 @@ export const settings: Setting[] = [
     group: 'Virtual speakers',
     control: { kind: 'toggle' },
     default: true,
-    inactiveHint: 'Enable Stream audio or Client microphone to use this setting.',
+    inactiveHint: 'Enable Stream audio or Device microphone to use this setting.',
     visibleWhen: (values) => streamsAudio(values) || on(values, 'stream_mic', true),
   },
   {
     key: 'stream_mic',
-    label: 'Client microphone',
+    label: 'Device microphone',
     description: 'Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there.',
     details: 'Sets Steam Streaming Microphone as the Windows default input while active and restores your previous mic afterward. Apps with a fixed input must select Default or Steam Streaming Microphone.',
     category: 'audio',

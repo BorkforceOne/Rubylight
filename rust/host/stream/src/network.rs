@@ -368,7 +368,7 @@ pub fn encryption_mode(config: &Config, peer: SocketAddr) -> u32 {
 
 /// The warning for a stream to `peer` whose video and audio are not both encrypted
 /// (`encryption`, the negotiated flags: 2 video, 4 audio) under `mode`, the encryption the peer's
-/// network gets. Only When the device supports it (1) warns: Off is the user's choice and
+/// network gets. Only Optional (when supported) (1) warns: Off is the user's choice and
 /// Required refuses such a stream. The local network, Tailscale included, is not the internet,
 /// and a path through Play over the internet is sealed with the device's own keys.
 pub fn unencrypted_internet_warning(

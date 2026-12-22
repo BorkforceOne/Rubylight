@@ -4,6 +4,7 @@ mod sliced;
 mod whole;
 
 use super::super::*;
+use butterpollo_media_policy::packet::PacketSlab;
 
 /// Borrowed context for sending encoded frames from the session loop.
 pub(super) struct SendContext<'a> {
@@ -35,7 +36,7 @@ pub(in super::super) struct InlineSender {
     pub(super) present_stamper: Option<butterpollo_win_graphics::present_timing::Stamper>,
     pub(super) last_stamp: Instant,
     pub(super) batch: butterpollo_win_io::net::Batch,
-    pub(super) packets: Vec<Vec<u8>>,
+    pub(super) packets: PacketSlab,
     pub(super) trace_send: bool,
     pub(super) network_pacer: butterpollo_media_policy::network_pacing::Pacer,
     pub(super) link: Option<butterpollo_win_io::net::Link>,
@@ -185,7 +186,7 @@ impl InlineSender {
             present_stamper,
             last_stamp: start,
             batch,
-            packets: Vec::new(),
+            packets: PacketSlab::new(),
             trace_send,
             network_pacer: butterpollo_media_policy::network_pacing::Pacer::new(Instant::now()),
             link: None,
@@ -259,7 +260,9 @@ impl InlineSender {
                 }
             }
         };
-        let crate::video_send::recovery::Pace { bps, needed, safe } = if recovery_frame {
+        let crate::video_send::recovery::Pace {
+            bps, needed, safe, ..
+        } = if recovery_frame {
             crate::video_send::recovery::recovery_pace_with(
                 ctx.s,
                 self.pacing_config,
@@ -605,26 +608,27 @@ pub(super) fn link_sent(
 
 /// Records only the packets that actually reached the socket (identified by
 /// `sent_mask` for congestion tracking at pre-send `send_at`, and `sent_count`
-/// clamped to `packets.len()` for network pacing at post-send `finished`),
+/// clamped to the batch size for network pacing at post-send `finished`),
 /// matching `video_send::transport`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_inline_sent(
     session: &Session,
     pacer: &mut butterpollo_media_policy::network_pacing::Pacer,
-    packets: &[Vec<u8>],
+    (packets, stride): (&[u8], usize),
     (sent_bytes, sent_count, sent_mask): (usize, usize, u64),
     peer: SocketAddr,
     bps: u64,
     send_at: Instant,
     finished: Instant,
 ) {
-    let sent = sent_count.min(packets.len());
+    let count = packets.len() / stride;
+    let sent = sent_count.min(count);
     let ipv6 = crate::video_send::peer_is_ipv6(peer.ip());
     let wire_overhead = crate::video_send::peer_wire_overhead(ipv6, peer);
     if sent_mask != 0
         && let Some(ledger) = session.transport_ledger_for(peer)
     {
-        ledger.record_mask(packets, sent_mask, wire_overhead, send_at);
+        ledger.record_slab_mask(packets, stride, count, sent_mask, wire_overhead, send_at);
     }
     let extra =
         wire_overhead.saturating_sub(butterpollo_media_policy::network_pacing::overhead(ipv6));
@@ -643,6 +647,15 @@ mod tests {
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
 
+    fn test_packets(count: usize) -> Vec<u8> {
+        let mut bytes = vec![0; 1024 * count];
+        for (index, packet) in bytes.as_chunks_mut::<1024>().0.iter_mut().enumerate() {
+            packet[0] = 0x80;
+            packet[2..4].copy_from_slice(&((index + 1) as u16).to_be_bytes());
+        }
+        bytes
+    }
+
     #[test]
     fn partial_batch_send_records_only_packets_that_reached_the_socket() {
         let f = Fixture::new();
@@ -651,21 +664,14 @@ mod tests {
         let now = Instant::now();
         let mut pacer = butterpollo_media_policy::network_pacing::Pacer::new(now);
         // Construct 4 synthetic RTP-like packets with sequence numbers 1..=4.
-        let packets: Vec<Vec<u8>> = (1u16..=4)
-            .map(|seq| {
-                let mut p = vec![0u8; 1024];
-                p[0] = 0x80;
-                p[2..4].copy_from_slice(&seq.to_be_bytes());
-                p
-            })
-            .collect();
+        let packets = test_packets(4);
         let peer = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 47998);
         // Simulate an interior drop where packets 0 and 2 left the socket (mask 0b0101),
         // while packets 1 and 3 were dropped.
         record_inline_sent(
             &session,
             &mut pacer,
-            &packets,
+            (&packets, 1024),
             (2048, 2, 0b0101),
             peer,
             80_000_000,
@@ -691,7 +697,7 @@ mod tests {
         record_inline_sent(
             &session,
             &mut pacer,
-            &packets,
+            (&packets, 1024),
             (0, 0, 0),
             peer,
             80_000_000,
@@ -708,19 +714,12 @@ mod tests {
         session.transport_sent.enable(false);
         let now = Instant::now();
         let mut pacer = butterpollo_media_policy::network_pacing::Pacer::new(now);
-        let packets: Vec<Vec<u8>> = (1u16..=2)
-            .map(|seq| {
-                let mut p = vec![0u8; 1024];
-                p[0] = 0x80;
-                p[2..4].copy_from_slice(&seq.to_be_bytes());
-                p
-            })
-            .collect();
+        let packets = test_packets(2);
         let tunnel_peer: SocketAddr = "127.77.1.2:47998".parse().unwrap();
         record_inline_sent(
             &session,
             &mut pacer,
-            &packets,
+            (&packets, 1024),
             (2048, 2, 0b11),
             tunnel_peer,
             80_000_000,

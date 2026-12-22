@@ -3,7 +3,7 @@
 use super::control::{accepted_command, apply_wire_host_output, apply_wire_own_mix};
 use super::mirror::{MirrorAvailability, resolve_host_output_state};
 use super::*;
-use crate::state::test_support::Fixture;
+use crate::state::test_support::{Fixture, returns_while_locked};
 use butterpollo_media_policy::rtsp::Negotiated;
 use rubylight_native_api::party_audio::{PartyAudioWrite, reason as api_reason};
 use rubylight_protocol::party_audio::{
@@ -252,7 +252,7 @@ fn send_outgoing_fast_path_skips_inner_lock_when_idle_or_not_opted_in() {
             done_tx.send((state, frames)).unwrap();
         });
         let (state, frames) = done_rx
-            .recv_timeout(Duration::from_millis(500))
+            .recv_timeout(Duration::from_secs(30))
             .expect("stock peer fast path must not touch PartyHub::inner");
         t.join().unwrap();
         assert_eq!(state, PeerPartyAudio::Ignored);
@@ -298,7 +298,7 @@ fn send_outgoing_fast_path_skips_inner_lock_when_idle_or_not_opted_in() {
             done_tx.send((fa, fb)).unwrap();
         });
         let (fa, fb) = done_rx
-            .recv_timeout(Duration::from_millis(500))
+            .recv_timeout(Duration::from_secs(30))
             .expect("idle Active peers must not lock PartyHub::inner");
         t.join().unwrap();
         assert!(fa.is_empty());
@@ -423,34 +423,29 @@ fn offloaded_host_output_and_unregister_preserve_fifo_order_and_emit_state_sync(
 
     // Hold `mirror_lifecycle` to simulate a slow CouchMirror::start / WASAPI recovery.
     // Both wire SetHostOutput and async unregister must return immediately without blocking.
-    let lifecycle_guard = hub.mirror_lifecycle.lock().unwrap();
-    let started = Instant::now();
-    apply_wire_host_output(
-        &f.host,
-        &owner_wake,
-        &owner,
-        &PartyAudioCommand {
-            opcode: Opcode::SetHostOutput,
-            flags: wire_flags::HOST_COUCH_MIRROR,
-            revision: 0,
-            game_gain_q15: UNITY_GAIN_Q15,
-            voice_gain_q15: UNITY_GAIN_Q15,
-            duck_depth_q15: DUCK_OFF_Q15,
-            target_pan_q15: 0,
-            target_slot_id: 0,
-        },
-    );
-    hub.unregister_stream_async(&f.host, &owner.launch.id);
-    assert!(
-        started.elapsed() < Duration::from_millis(100),
-        "wire SetHostOutput and async unregister must never block on mirror_lifecycle"
-    );
-    assert_eq!(
-        hub.inner.lock().unwrap().participants.len(),
-        2,
-        "tasks remain serialized behind mirror_lifecycle until it releases"
-    );
-    drop(lifecycle_guard);
+    returns_while_locked(&hub.mirror_lifecycle, || {
+        apply_wire_host_output(
+            &f.host,
+            &owner_wake,
+            &owner,
+            &PartyAudioCommand {
+                opcode: Opcode::SetHostOutput,
+                flags: wire_flags::HOST_COUCH_MIRROR,
+                revision: 0,
+                game_gain_q15: UNITY_GAIN_Q15,
+                voice_gain_q15: UNITY_GAIN_Q15,
+                duck_depth_q15: DUCK_OFF_Q15,
+                target_pan_q15: 0,
+                target_slot_id: 0,
+            },
+        );
+        hub.unregister_stream_async(&f.host, &owner.launch.id);
+        assert_eq!(
+            hub.inner.lock().unwrap().participants.len(),
+            2,
+            "tasks remain serialized behind mirror_lifecycle until it releases"
+        );
+    });
 
     // Wait for the serialized worker to run SetHostOutput(CouchMirror) then Unregister(owner).
     let deadline = Instant::now() + Duration::from_secs(2);

@@ -62,6 +62,7 @@ impl Slot {
                             // `enqueue` or `wake_transport` either ran before this check or sets
                             // `ready_signal` after we release the lock.
                             let _ = self.ready_signal.reset();
+                            state.timed_wait = true;
                             drop(state);
                             let _ = idle_timer.until_or_signals(
                                 deadline,
@@ -69,6 +70,7 @@ impl Slot {
                                 Some(&self.stop_signal),
                             );
                             state = self.state.lock().unwrap();
+                            state.timed_wait = false;
                             state.wake_idle = false;
                             break;
                         }
@@ -106,9 +108,7 @@ impl Slot {
                 continue;
             };
             idle_wait = send(Some(&frame))?;
-            // Declared before the guard, so it drops after the lock is released.
-            let mut spill = Vec::new();
-            let slabs = {
+            {
                 let mut state = self.state.lock().unwrap();
                 state.transmitting = false;
                 state.transmitting_frame = None;
@@ -120,14 +120,9 @@ impl Slot {
                     state.transmitting_keyframe = false;
                     state.transmitting_remaining = None;
                 }
-                let slabs = frame.blocks.recycle(&mut state, &mut spill);
                 self.changed.notify_all();
-                slabs
-            };
-            drop(spill);
-            if let Some(slabs) = slabs {
-                self.recycle_slabs(slabs);
             }
+            self.recycle_slabs(frame.blocks);
         }
     }
 
@@ -183,73 +178,6 @@ impl Slot {
     }
 }
 
-/// One batch's packets for the sender: per-packet buffers (streamed slices
-/// and legacy block tests) or a contiguous slab range (conventional whole
-/// frames, early blocks and GF(2^16) frames).
-#[derive(Clone, Copy)]
-enum Chunk<'a> {
-    Packets(&'a [Vec<u8>]),
-    Slab {
-        bytes: &'a [u8],
-        stride: usize,
-        count: usize,
-    },
-}
-
-impl Chunk<'_> {
-    fn packets(self) -> usize {
-        match self {
-            Self::Packets(packets) => packets.len(),
-            Self::Slab { count, .. } => count,
-        }
-    }
-
-    fn payload_bytes(self) -> usize {
-        match self {
-            Self::Packets(packets) => packets.iter().map(Vec::len).sum(),
-            Self::Slab { bytes, .. } => bytes.len(),
-        }
-    }
-
-    fn to_packets(self) -> Vec<Vec<u8>> {
-        match self {
-            Self::Packets(packets) => packets.to_vec(),
-            Self::Slab {
-                bytes,
-                stride,
-                count,
-            } => (0..count)
-                .map(|index| bytes[index * stride..(index + 1) * stride].to_vec())
-                .collect(),
-        }
-    }
-}
-
-impl PreparedBlocks {
-    /// How many of the next `remaining` packets at `offset` in block `block`
-    /// fit one batch under `limit`.
-    fn batch_count(&self, block: usize, offset: usize, remaining: usize, limit: usize) -> usize {
-        match self {
-            Self::Blocks(blocks) => Batch::count(&blocks[block][offset..offset + remaining], limit),
-            Self::Slabs(slabs) => Batch::slab_count(remaining, slabs[block].stride(), limit),
-        }
-    }
-
-    fn chunk(&self, block: usize, offset: usize, count: usize) -> Chunk<'_> {
-        match self {
-            Self::Blocks(blocks) => Chunk::Packets(&blocks[block][offset..offset + count]),
-            Self::Slabs(slabs) => {
-                let slab = &slabs[block];
-                Chunk::Slab {
-                    bytes: slab.range_bytes(offset, count),
-                    stride: slab.stride(),
-                    count,
-                }
-            }
-        }
-    }
-}
-
 /// What the paced sender keeps of the frame it is sending. A streamed frame
 /// arrives as one part per FEC block and this lives from its first part to
 /// its last; a whole frame is a single part.
@@ -259,6 +187,8 @@ struct Sending {
     /// When the first part was ready, which the send queue is counted from.
     prepared: Instant,
     bps: u64,
+    /// The small-buffer cap this picture skips, while it leaves at the route's pace.
+    capped_bps: Option<u64>,
     packets: usize,
     frame_bytes: usize,
     wire_bytes: usize,
@@ -317,6 +247,8 @@ struct Transport<'a> {
     timer: Timer,
     batch: Batch,
     pacer: network_pacing::Pacer,
+    /// Which pictures skip the pace cap of a client with a small receive buffer.
+    recv_burst: network_pacing::RecvBurst,
     link: Option<Link>,
     /// The route, looked up off this thread.
     watch: Arc<LinkWatch>,
@@ -329,7 +261,7 @@ struct Transport<'a> {
     stall: Option<AdapterStall>,
     /// `BUTTERPOLLO_TEST_SEND_JITTER`: Wi-Fi stalls hold the batches sent
     /// during them, as an access point would.
-    jitter: Option<JitterLine<(SocketAddr, Vec<Vec<u8>>)>>,
+    jitter: Option<JitterLine<(SocketAddr, Vec<u8>, usize)>>,
     send_drop: Option<SendDrop>,
     send_loss: SendLossRecovery,
     batch_kb: usize,
@@ -363,7 +295,10 @@ impl Transport<'_> {
             peer,
             route,
         );
-        let recovery::Pace { bps, needed, safe } = if frame.idr || frame.after_invalidation {
+        let recovery_frame = frame.idr || frame.after_invalidation;
+        let recovery::Pace {
+            bps, needed, safe, ..
+        } = if recovery_frame {
             recovery::recovery_pace_with(
                 s,
                 self.pacing_config,
@@ -376,13 +311,33 @@ impl Transport<'_> {
             steady
         };
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
-        let bps = s.keyframe_loss_bps(bps, safe, frame.wire_frame, frame.idr);
+        let burst_bps = steady.burst_bps.filter(|_| {
+            !recovery_frame
+                && frame.planned_frame.is_some_and(|(_, wire)| {
+                    self.recv_burst.admit(dequeued, &self.pacer, wire as u64)
+                })
+        });
+        let capped_bps = burst_bps.map(|_| bps);
+        if burst_bps.is_none() {
+            self.recv_burst.hold(&mut self.pacer);
+        }
+        // The loss guard judges the rate this picture really leaves at. If a loss slowed the
+        // stream in between, the cap applies as well.
+        let bps = match s.keyframe_loss_bps(
+            burst_bps.unwrap_or(bps),
+            safe,
+            frame.wire_frame,
+            frame.idr,
+        ) {
+            slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(bps),
+            chosen => chosen,
+        };
         if Instant::now() >= self.link_due {
             crate::video_send::check_route_mtu(s, s.config.packet_size, self.watch.mtu(peer));
             recovery::report_selected_pacing(
                 s,
                 route,
-                bps,
+                capped_bps.unwrap_or(bps),
                 needed,
                 configured_kbps,
                 &mut self.reported_pacing,
@@ -414,6 +369,7 @@ impl Transport<'_> {
             dequeued,
             prepared: frame.prepared,
             bps,
+            capped_bps,
             packets: 0,
             frame_bytes: 0,
             wire_bytes: 0,
@@ -447,29 +403,34 @@ impl Transport<'_> {
 
     /// One batch to the socket, or to the test stall, outage or loss in its
     /// place. A held batch counts as sent. Returns `(bytes, sent_packets, sent_mask)`.
-    fn send_chunk(&mut self, chunk: Chunk<'_>, peer: SocketAddr) -> Result<(usize, usize, u64)> {
-        self.release_held()?;
-        let elapsed = Instant::now().saturating_duration_since(self.start);
-        if let Some(line) = self.jitter.as_mut()
-            && line.holds(elapsed)
-        {
-            let count = chunk.packets();
-            line.hold((peer, chunk.to_packets()));
-            return Ok((chunk.payload_bytes(), count, recovery::full_mask(count)));
+    fn send_chunk(
+        &mut self,
+        bytes: &[u8],
+        stride: usize,
+        peer: SocketAddr,
+    ) -> Result<(usize, usize, u64)> {
+        if self.jitter.is_some() {
+            self.release_held()?;
+            if let Some(line) = self.jitter.as_mut()
+                && line.holds(self.start.elapsed())
+            {
+                let count = bytes.len() / stride;
+                line.hold((peer, bytes.to_vec(), stride));
+                return Ok((bytes.len(), count, recovery::full_mask(count)));
+            }
         }
-        self.socket_chunk(chunk, peer)
+        self.socket_chunk(bytes, stride, peer)
     }
 
     /// The batches a test stall held, once it is over: in order and unpaced,
     /// as the access point's burst.
     fn release_held(&mut self) -> Result<()> {
-        let elapsed = Instant::now().saturating_duration_since(self.start);
         let Some(line) = self.jitter.as_mut() else {
             return Ok(());
         };
-        let held: Vec<_> = line.release(elapsed).collect();
-        for (peer, packets) in held {
-            self.socket_batch(&packets, peer)?;
+        let held: Vec<_> = line.release(self.start.elapsed()).collect();
+        for (peer, bytes, stride) in held {
+            self.socket_chunk(&bytes, stride, peer)?;
         }
         Ok(())
     }
@@ -525,74 +486,22 @@ impl Transport<'_> {
             .is_some_and(|line| line.release_at().is_some())
     }
 
-    /// One batch of per-packet buffers to the socket, or to the test outage
-    /// or loss in its place (used for batches a stall released).
-    fn socket_batch(
+    /// One contiguous batch, including any test outage or simulated loss.
+    fn socket_chunk(
         &mut self,
-        packets: &[Vec<u8>],
+        bytes: &[u8],
+        stride: usize,
         peer: SocketAddr,
     ) -> Result<(usize, usize, u64)> {
-        self.socket_chunk(Chunk::Packets(packets), peer)
-    }
-
-    /// One batch to the socket, or to the test outage or loss in its place.
-    fn socket_chunk(&mut self, chunk: Chunk<'_>, peer: SocketAddr) -> Result<(usize, usize, u64)> {
-        Ok(
-            match self
-                .outage
-                .filter(|outage| outage.active(self.start, Instant::now()))
-            {
-                Some(outage) if outage.in_air() => (
-                    chunk.payload_bytes(),
-                    chunk.packets(),
-                    recovery::full_mask(chunk.packets()),
-                ),
-                Some(_) => {
-                    self.batch.refuse(chunk.packets());
-                    (0, 0, 0)
-                }
-                None => match self.send_drop.as_mut() {
-                    Some(drop) => match chunk {
-                        Chunk::Packets(packets) => recovery::send_lossy_masked(
-                            &mut self.batch,
-                            &self.socket,
-                            packets,
-                            peer,
-                            drop,
-                        )?,
-                        Chunk::Slab { .. } => {
-                            let packets = chunk.to_packets();
-                            recovery::send_lossy_masked(
-                                &mut self.batch,
-                                &self.socket,
-                                &packets,
-                                peer,
-                                drop,
-                            )?
-                        }
-                    },
-                    None => match chunk {
-                        Chunk::Packets(packets) => {
-                            let bytes = self.batch.send(&self.socket, packets, peer)?;
-                            (
-                                bytes,
-                                self.batch.sent_packets(),
-                                self.batch.last_sent_mask(),
-                            )
-                        }
-                        Chunk::Slab {
-                            bytes,
-                            stride,
-                            count,
-                        } => {
-                            let sent =
-                                self.batch
-                                    .send_slab(&self.socket, bytes, stride, count, peer)?;
-                            (sent, self.batch.sent_packets(), self.batch.last_sent_mask())
-                        }
-                    },
-                },
-            },
+        recovery::send_slab_masked(
+            &mut self.batch,
+            &self.socket,
+            bytes,
+            stride,
+            peer,
+            self.outage
+                .filter(|outage| outage.active(self.start, Instant::now())),
+            self.send_drop.as_mut(),
         )
     }
 
@@ -622,7 +531,12 @@ impl Transport<'_> {
             period,
         );
         let part_packets: usize = frame.counts.iter().sum();
-        let part_bytes = frame.blocks.used_bytes(frame.counts.as_slice());
+        let part_bytes: usize = frame
+            .blocks
+            .iter()
+            .zip(&frame.counts)
+            .map(|(slab, &count)| count * slab.stride())
+            .sum();
         let part_wire = part_bytes + part_packets * wire_overhead;
         cur.packets += part_packets;
         cur.frame_bytes += part_bytes;
@@ -657,9 +571,8 @@ impl Transport<'_> {
                 self.pacing_config.manual_pacing_kbps,
             )
         });
-        let block_total = frame.blocks.len().min(frame.counts.len());
-        'blocks: for block_index in 0..block_total {
-            let block_count = frame.counts[block_index];
+        'blocks: for (slab, &block_count) in frame.blocks.iter().zip(&frame.counts) {
+            let stride = slab.stride();
             let mut offset = 0usize;
             while offset < block_count && !cur.given_up {
                 if self.shared.stop.load(Ordering::Acquire)
@@ -685,13 +598,10 @@ impl Transport<'_> {
                     cur.pacing_wait += after_wait.saturating_duration_since(send_started);
                     send_started = after_wait;
                 }
-                let count =
-                    frame
-                        .blocks
-                        .batch_count(block_index, offset, block_count - offset, budget);
-                let chunk = frame.blocks.chunk(block_index, offset, count);
+                let count = Batch::slab_count(block_count - offset, stride, budget);
+                let chunk = slab.range_bytes(offset, count);
                 let batch_wire_bytes = if frame.idr {
-                    chunk.payload_bytes() + count * wire_overhead
+                    chunk.len() + count * wire_overhead
                 } else {
                     0
                 };
@@ -699,7 +609,7 @@ impl Transport<'_> {
                 let full_until = self
                     .stall
                     .as_mut()
-                    .and_then(|stall| stall.full_until(chunk.payload_bytes(), send_started));
+                    .and_then(|stall| stall.full_until(chunk.len(), send_started));
                 let (send_at, bytes, sent_packets, sent_mask) = match full_until {
                     // The stalled adapter's socket is full: wait for room as a
                     // refused send does, then send if the stall is over.
@@ -711,7 +621,8 @@ impl Transport<'_> {
                         }
                         if Instant::now() >= end {
                             let send_at = Instant::now();
-                            let (bytes, sent_packets, sent_mask) = self.send_chunk(chunk, peer)?;
+                            let (bytes, sent_packets, sent_mask) =
+                                self.send_chunk(chunk, stride, peer)?;
                             (send_at, bytes, sent_packets, sent_mask)
                         } else {
                             self.batch.refuse(count);
@@ -719,30 +630,22 @@ impl Transport<'_> {
                         }
                     }
                     None => {
-                        let (bytes, sent_packets, sent_mask) = self.send_chunk(chunk, peer)?;
+                        let (bytes, sent_packets, sent_mask) =
+                            self.send_chunk(chunk, stride, peer)?;
                         (send_started, bytes, sent_packets, sent_mask)
                     }
                 };
                 if sent_mask != 0
                     && let Some(ledger) = s.transport_ledger_for(peer)
                 {
-                    match chunk {
-                        Chunk::Packets(packets) => {
-                            ledger.record_mask(packets, sent_mask, wire_overhead, send_at)
-                        }
-                        Chunk::Slab {
-                            bytes,
-                            stride,
-                            count,
-                        } => ledger.record_slab_mask(
-                            bytes,
-                            stride,
-                            count,
-                            sent_mask,
-                            wire_overhead,
-                            send_at,
-                        ),
-                    }
+                    ledger.record_slab_mask(
+                        chunk,
+                        stride,
+                        count,
+                        sent_mask,
+                        wire_overhead,
+                        send_at,
+                    );
                 }
                 let finished = Instant::now();
                 if sent_packets > 0 {
@@ -756,18 +659,16 @@ impl Transport<'_> {
                 offset += count;
                 cur.sent_packets += count;
                 cur.sent_bytes += bytes;
-                self.pacer.sent(
-                    finished,
-                    bytes
-                        + if tunnelled {
-                            sent_packets * super::TUNNEL_OVERHEAD
-                        } else {
-                            0
-                        },
-                    sent_packets,
-                    ipv6,
-                    bps,
-                );
+                let paced_bytes = bytes
+                    + if tunnelled {
+                        sent_packets * super::TUNNEL_OVERHEAD
+                    } else {
+                        0
+                    };
+                self.pacer
+                    .sent(finished, paced_bytes, sent_packets, ipv6, bps);
+                self.recv_burst
+                    .sent(finished, paced_bytes, sent_packets, ipv6, cur.capped_bps);
                 if frame.idr {
                     cur.remaining_wire_bytes =
                         cur.remaining_wire_bytes.saturating_sub(batch_wire_bytes);
@@ -1043,6 +944,7 @@ pub(super) fn run_with(
     let batch_kb = 64;
     let pacing_config = recovery::PacingConfig::from_config(&c, false);
     let outage = SendOutage::from_env();
+    let recv_burst = network_pacing::RecvBurst::new(s.config.client_recv_buf_kib, pacing_due);
     let mut transport = Transport {
         shared,
         socket,
@@ -1054,6 +956,7 @@ pub(super) fn run_with(
         timer: Timer::new()?,
         batch,
         pacer: network_pacing::Pacer::new(pacing_due),
+        recv_burst,
         link: None,
         watch,
         link_due: Instant::now(),
@@ -1095,4 +998,54 @@ impl Slot {
             })
         })
     }
+}
+
+#[test]
+fn only_timed_waits_arm_the_ready_event_and_wake_without_a_frame() {
+    let slot = Slot {
+        state: Mutex::new(super::tests::empty_state()),
+        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
+        slabs: SlabPool::default(),
+        changed: Condvar::new(),
+        ready_changed: Condvar::new(),
+        ready_signal: Signal::new().unwrap(),
+        stop: AtomicBool::new(false),
+        stop_signal: Signal::new().unwrap(),
+        stream_id: "idle-wait".into(),
+    };
+    let timer = Timer::new().unwrap();
+    slot.wake_transport();
+    assert!(
+        !timer
+            .until_or_signal(
+                Instant::now() + Duration::from_millis(2),
+                &slot.ready_signal
+            )
+            .unwrap()
+    );
+    // The pending wake takes us from Park to a timed wait. Wake the second
+    // time as soon as the slot lock is released, even before the OS wait.
+    let mut calls = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while !slot.state.lock().unwrap().timed_wait {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            slot.wake_transport();
+        });
+        slot.transmit_with_idle(&timer, |frame| {
+            assert!(frame.is_none());
+            assert!(!slot.state.lock().unwrap().timed_wait);
+            calls += 1;
+            if calls == 2 {
+                assert!(Instant::now() < deadline, "timed wait missed the wake");
+                slot.stop();
+            }
+            Ok(IdleWait::Until(deadline))
+        })
+        .unwrap();
+    });
+    assert_eq!(calls, 2);
 }

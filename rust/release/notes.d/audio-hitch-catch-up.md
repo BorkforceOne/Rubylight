@@ -1,0 +1,1 @@
+- **Quicker sound recovery after a hitch.** When the PC delivers its sound late for a moment, the host now sends the late part right away instead of spacing it out again, so your device has less missing sound to cover up. Normal playback and its delay stay the same.

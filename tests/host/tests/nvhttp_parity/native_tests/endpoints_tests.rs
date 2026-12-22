@@ -313,7 +313,7 @@ async fn a_missing_permission_is_403_and_names_what_to_turn_on() {
         reply.json()["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("List applications")
+            .contains("List apps")
     );
     // The session is readable by any paired device.
     assert_eq!(s.get("/session").await.status, StatusCode::OK);

@@ -68,22 +68,12 @@ impl<'a> Iterator for Units<'a> {
 /// The next `00 00 01` at or after `from`: where it begins (a preceding zero byte makes
 /// it a four-byte code) and its length.
 fn start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
-    let mut at = from;
-    while at + 2 < data.len() {
-        let third = data[at + 2];
-        if third > 1 {
-            at += 3;
-        } else if third == 1 && data[at] == 0 && data[at + 1] == 0 {
-            return Some(if at > from && data[at - 1] == 0 {
-                (at - 1, 4)
-            } else {
-                (at, 3)
-            });
-        } else {
-            at += 1;
-        }
-    }
-    None
+    let at = from + memchr::memmem::find(data.get(from..)?, &[0, 0, 1])?;
+    Some(if at > from && data[at - 1] == 0 {
+        (at - 1, 4)
+    } else {
+        (at, 3)
+    })
 }
 
 /// A NAL unit's payload with the emulation-prevention `03` of each `00 00 03` removed.

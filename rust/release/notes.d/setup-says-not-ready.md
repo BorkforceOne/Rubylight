@@ -1,0 +1,1 @@
+- **Setup says when Rubylight did not start.** The last screen names the reason and what to try instead of offering a console that can't open. When an installation, update, repair or removal fails, **Open setup log** is one click away. If the Rubylight service is disabled, opening Rubylight says how to start it.

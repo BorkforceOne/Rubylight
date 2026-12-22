@@ -2,6 +2,15 @@
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All
 rights reserved.
 
+Modifications to ported code on 2026-12-21
+
+RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
+updated the PyroWave CPU and GPU paths, the Moonlight-X Vulkan frame pacer
+and HDR metadata queue, AMD RCAS and Qualcomm SGSR sampling, the Foundation
+Sunshine HDR10+ and RTX Video paths, the Dolby Vision writer, Moonlight video
+receive and FEC, Punktfunk GF(2^16) and PCM, and controller report handling.
+The component notices and license texts below still apply.
+
 PyroWave
 
 Windows builds with PyroWave support ship libpyrowave-shared-1.dll, built from
@@ -494,8 +503,9 @@ its header comment. The landed parts, by Punktfunk source and the Rubylight file
 land in:
 
 - GF(2^16) video FEC (crates/core/punktfunk-core/src/fec/gf16.rs and fec/mod.rs):
-  client/protocol/core/src/fec_gf16.rs, client/protocol/client/src/fec_gf16.rs and
-  rust/core/media-policy/src/fec_gf16.rs. The GF(2^16) arithmetic is the
+  client/protocol/core/src/fec_gf16.rs, client/protocol/client/src/fec_gf16.rs,
+  client/protocol/wire/src/fec.rs (shared cached encoder and decoder, adapted 2026-12-21)
+  and rust/core/media-policy/src/fec_gf16.rs. The GF(2^16) arithmetic is the
   reed-solomon-simd crate 3.1 (MIT, Anders Trier Olesen; a port of Christopher A.
   Taylor's Leopard-RS, BSD-3-Clause), a dependency recorded in rust-dependencies.json.
   Punktfunk's vendored fec-rs (BSD-2-Clause, Hans Gaiser) is not used.
@@ -679,6 +689,10 @@ dav1d's C ABI, pinned in client/protocol/desktop-media/Cargo.toml and used only 
 has no AV1 software decoder to open. Copyright (c) 2018-2019, VideoLAN and dav1d authors;
 Copyright (c) 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group.
 BSD 2-Clause; the full license text is third-party/licenses/rav1d-COPYING.txt.
+On 2026-12-22 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight)
+vendored the 1.1.0 production sources in client/protocol/vendor/rav1d. The portable
+CDEF filter borrows only the top and bottom pixels it uses at the left picture edge. On
+iPhone, iPad and Apple TV its functions keep no C names, so FFmpeg runs the dav1d linked beside it.
 
 libde265
 
@@ -731,7 +745,8 @@ These components ship with their license texts beside them:
 - AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): text in
   client/app/src/main/assets/NOTICE-FSR1.txt.
 - Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors):
-  text in client/app/src/main/assets/Figtree-OFL.txt.
+  text in client/app/src/main/assets/Figtree-OFL.txt and, for the web console and the browser
+  players, in rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them.
 - dav1d (BSD-2-Clause), linked by the desktop FFmpeg builds: its COPYING is copied into
   desktop packages as licenses-dav1d/COPYING by
   client/protocol/desktop-media/ffmpeg-decode-only.sh, and as licenses/dav1d/COPYING by

@@ -833,6 +833,68 @@ fn small_client_recv_buf_caps_wired_and_adaptive_pacing_while_large_buf_is_untou
     }
 }
 
+#[test]
+fn only_the_small_buffer_cap_may_be_skipped_by_a_burst() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let packetizer = pacing_packetizer();
+    let period = Duration::from_nanos(16_666_667);
+    let peer: SocketAddr = "192.0.2.9:47998".parse().unwrap();
+    let route = Link {
+        bps: 1_000_000_000,
+        wireless: false,
+        ..Default::default()
+    };
+    let stream = |recv_buf_kib: u32, bitrate_kbps: u32, settings: &str| {
+        let s = Session::new(
+            fixture.launch(fixture.client(0), Role::Stream),
+            butterpollo_media_policy::rtsp::Negotiated {
+                codec: 1,
+                bitrate_kbps,
+                client_recv_buf_kib: recv_buf_kib,
+                ..Default::default()
+            },
+        );
+        s.bitrate
+            .store(bitrate_kbps, std::sync::atomic::Ordering::Release);
+        let config = Config::parse(settings).unwrap();
+        let guard = configure(&s, &config);
+        s.configure_keyframe_loss(guard);
+        (s, config)
+    };
+    for (kib, kbps, settings, bps, burst) in [
+        (208, 25_000, "", 79_872_000, Some(800_000_000)),
+        (256, 30_000, "", 98_304_000, Some(800_000_000)),
+        // An average picture is too close to half of 208 KiB.
+        (208, 40_000, "", 79_872_000, None),
+        // Nothing to skip: a large or unknown buffer, a manual limit, a controller.
+        (1024, 25_000, "", 800_000_000, None),
+        (0, 25_000, "", 800_000_000, None),
+        (
+            208,
+            25_000,
+            "pacing_max_bitrate_kbps=300000",
+            300_000_000,
+            None,
+        ),
+        (208, 25_000, "host_adaptive_pacing=true", 79_872_000, None),
+    ] {
+        let (s, config) = stream(kib, kbps, settings);
+        let chosen = pace(&s, &config, &packetizer, period, peer, route);
+        assert_eq!(chosen.burst_bps, burst, "{kib} KiB {settings}");
+        if settings != "host_adaptive_pacing=true" {
+            assert_eq!(chosen.bps, bps, "{kib} KiB {settings}");
+        }
+    }
+    // A loss latch keeps its own pace, whatever fits the buffer.
+    let (s, config) = stream(208, 25_000, "");
+    s.configure_remembered_keyframe_loss(true, true);
+    assert!(s.keyframe_loss_active() || s.automatic_pacing_enabled());
+    assert_eq!(
+        pace(&s, &config, &packetizer, period, peer, route).burst_bps,
+        None
+    );
+}
+
 /// A 40 Mbps conventional stream whose services see an internet play tunnel's inner
 /// loopback: `configure` must classify it from the tunnel, not from the loopback address.
 fn tunnelled_stream(

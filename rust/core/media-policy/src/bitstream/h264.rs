@@ -130,9 +130,19 @@ impl FrameNumbers {
         nal: &[u8],
         skipped: u64,
     ) -> Result<Option<(std::ops::Range<usize>, usize)>> {
-        self.rbsp.unescape(&nal[1..], PREFIX);
+        let payload = &nal[1..];
+        let prefix = &payload[..payload.len().min(PREFIX)];
+        // Even when no frames were skipped, validate the slice's PPS and SPS.
+        // Without a possible escape byte we can read that prefix directly
+        // and avoid building the byte-to-RBSP map for a no-op edit.
+        let rbsp = if skipped == 0 && !prefix.contains(&3) {
+            prefix
+        } else {
+            self.rbsp.unescape(payload, PREFIX);
+            &self.rbsp.rbsp
+        };
         let (bits, at, number) = {
-            let mut reader = Reader::new(&self.rbsp.rbsp);
+            let mut reader = Reader::new(rbsp);
             reader.ue()?;
             reader.ue()?;
             let pps = reader.ue_max(255, "PPS id")? as usize;

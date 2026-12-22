@@ -1,0 +1,1 @@
+- **Clearer refusals.** Where one of your settings turns down a pairing, a launch or a device, Moonlight now shows which one it is and where it is in the console. It also says when you switched the device off. A launch that fails for a known reason leads with what it means and what to do, before the technical details.

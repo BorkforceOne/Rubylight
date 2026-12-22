@@ -297,6 +297,8 @@ struct Press {
     counted: bool,
     /// The modifiers pressed around a key that repeats.
     repeat: Option<u8>,
+    /// The key meant for the virtual keyboard, which repeats what it takes by itself.
+    virtual_key: Option<HidKey>,
 }
 
 impl Injector {

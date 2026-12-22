@@ -398,20 +398,19 @@ test('Background games explain a blocked launch and show the saved helper choice
       background_mode: mode,
       access: { revision: 1, profile: 'balanced', devices: [] },
     });
-    return render(BackgroundGames, { props: { enabled: status.enabled, mode: status.background_mode } }).body;
+    return render(BackgroundGames, { props: { mode: status.background_mode } }).body;
   };
-  const blocked = panel('workstation');
-  assert.match(blocked, /unavailable in this build/);
-  assert.match(blocked, /separate game audio and controllers/);
-  assert.match(blocked, /select Co-op helper and save/);
-  assert.match(blocked, /href="[^"]*background_mode"/);
-  assert.doesNotMatch(blocked, /You selected Co-op helper/);
-  const ready = panel('workstation', true);
-  assert.match(ready, /isolated Windows session/);
-  assert.doesNotMatch(ready, /unavailable in this build|select Co-op helper and save/);
+  // Turning Workstation Mode on doesn't change it: no Work provider can run these games yet.
+  for (const blocked of [panel('workstation'), panel('workstation', true)]) {
+    assert.match(blocked, /can’t play in the background in this mode/);
+    assert.match(blocked, /separate game audio and controllers/);
+    assert.match(blocked, /choose Co-op helper and save/);
+    assert.match(blocked, /href="[^"]*background_mode"/);
+    assert.doesNotMatch(blocked, /You selected Co-op helper/);
+  }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);
-  assert.doesNotMatch(selected, /unavailable in this build|select Co-op helper and save/);
+  assert.doesNotMatch(selected, /can’t play in the background in this mode|choose Co-op helper and save/);
   assert.match(panel('invalid'), /Choose a valid mode/);
   for (const mode of [undefined, 'auto', 'nucleus', 'unrecognized']) {
     assert.doesNotMatch(panel(mode), /Background game mode|You selected Co-op helper/);
@@ -495,7 +494,7 @@ test('a passing inventory cannot enable Work and stale details cannot report rea
   assert.match(stale, /Work status is out of date/);
   assert.match(stale, /Last known PC checks/);
   assert.doesNotMatch(stale, /Workstation Mode is ready|Set up Workstation Mode/);
-  assert.match(stale, /href="\/"/);
+  assert.doesNotMatch(stale, /<button/, 'an old report offers nothing to press');
   const blocked = panel({ checks: [{ ...checks[0], state: 'blocked' }] });
   assert.match(blocked, /href="[^"]*setting=encoder"/);
 });
@@ -854,7 +853,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Bandwidth ceiling/);
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
-  assert.match(withoutGpu, /global game limiters/i);
+  assert.match(withoutGpu, /Leave a field empty to let Rubylight decide\./);
   assert.doesNotMatch(withoutGpu, /Workstation GPU budget/);
 
   const withGpu = render(ProfilePanel, {
@@ -925,7 +924,7 @@ test('ActiveSessionPanel renders generation, phase, controller, viewers, telemet
       onend: () => {},
     },
   });
-  assert.match(body, /Generation 7/);
+  assert.doesNotMatch(body, /Generation/);
   assert.match(body, /Active/);
   assert.match(body, /VS Code and Terminal/);
   assert.match(body, /Studio Laptop/);
@@ -1039,7 +1038,7 @@ test('DisplaysAndPeripheralsPanel renders display layout and per-class detach/re
   assert.match(body, /Recording \/ live/);
   assert.match(body, /Hardware Security Key/);
   assert.match(body, /Detach/);
-  assert.match(body, /Revoke class/);
+  assert.match(body, /Revoke access/);
   assert.doesNotMatch(body, /internal-slot-id-1|attach-mic-secret|attach-usb-secret/);
 });
 
@@ -1084,8 +1083,7 @@ test('ReadinessPanel renders optional owned repair action with elevation/restart
     },
   });
   assert.match(body, /Restore virtual speaker route/);
-  assert.match(body, /Requires administrator confirmation/);
-  assert.match(body, /Requires a Windows restart/);
+  assert.match(body, /Needs administrator confirmation and a Windows restart\./);
   assert.match(body, /Review repair/);
 });
 
@@ -1361,15 +1359,12 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
     },
   });
 
-  assert.match(body, /PC checks &amp; safe repairs/);
-  assert.match(body, /Approved applications/);
-  assert.match(body, /Shared folders/);
-  assert.match(body, /Listener, audio &amp; presentation/);
-  assert.match(body, /Drive roots like <code>C:\\<\/code> are blocked for safety/);
+  const steps = [...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<h3 id="[^"]*-step-\d"[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
+  assert.deepEqual(steps, ['PC checks', 'Approved applications', 'Shared folders', 'Port, sound and view']);
+  assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
-  assert.match(body, /Admin prompt/);
-  assert.match(body, /Sign-out required/);
-  assert.match(body, /Import from Games &amp; Apps/);
+  assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
+  assert.match(body, /Import from Games/);
   assert.match(body, /Not verified on this host/);
   assert.match(body, /Enable &amp; verify Workstation Mode/);
   assert.match(body, /Sign out and back in to activate child sessions/);
@@ -1537,7 +1532,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
   }).body;
   assert.match(readyHtml, /Workstation Mode is ready/);
   assert.doesNotMatch(readyHtml, /Review this PC’s checks/);
-  assert.match(readyHtml, /Optional/);
+  assert.match(readyHtml, /Pending, optional/);
   assert.equal(workstations.isTransitionalSetupState('checking'), true);
   assert.equal(workstations.isTransitionalSetupState('starting'), true);
   assert.equal(workstations.isTransitionalSetupState('repairing'), true);
@@ -1578,7 +1573,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
     automated: false,
   });
   assert.equal(appGuidance.opensSetup, true);
-  assert.equal(appGuidance.actionLabel, 'Open Rubylight Setup');
+  assert.equal(appGuidance.actionLabel, 'Open setup');
   assert.doesNotMatch(appGuidance.note, /Windows Settings/i);
 
   const rdpGuidance = workstations.manualRepairGuidance({
@@ -1650,10 +1645,13 @@ test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom hos
   // L2: SetupPanel.svelte renders wrapping full-value previews for BOTH new application and new folder composers.
   const { readFileSync } = await import('node:fs');
   const setupSource = readFileSync(new URL('./src/components/workstations/SetupPanel.svelte', import.meta.url), 'utf8');
-  assert.match(setupSource, /newAppName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
-  assert.match(setupSource, /newAppPath\.trim\(\)[\s\S]*full-path-preview/);
-  assert.match(setupSource, /newFolderName\.trim\(\)\.length > 18[\s\S]*full-value-preview/);
-  assert.match(setupSource, /newFolderPath\.trim\(\)[\s\S]*full-path-preview/);
+  const snippet = (name) => setupSource.match(new RegExp(`\\{#snippet ${name}\\([\\s\\S]*?\\{/snippet\\}`))[0];
+  assert.match(snippet('value'), /\{#if textWidth\(text\) > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
+  assert.match(snippet('path'), /\{#if text\.trim\(\)\}\s*<p class="full-path-preview"[\s\S]*?><code>\{text\}<\/code>/);
+  assert.match(setupSource, /render value\('new-app-name', 'Display name', newAppName,/);
+  assert.match(setupSource, /'new-app', 'Executable path \(\.exe\)', 'executable', newAppPath,/);
+  assert.match(setupSource, /render value\('new-folder-name', 'Folder label', newFolderName,/);
+  assert.match(setupSource, /'new-folder', 'Folder path', 'directory', newFolderPath,/);
 });
 
 test('additive agent summary stays absent for legacy hosts and renders live controls on ActiveSessionPanel', () => {
@@ -2274,7 +2272,7 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
   }
 });
 
-test('SetupPanel enables Retry verification and surfaces footer repair CTA when enabled setup is blocked', () => {
+test('a blocked enabled setup can retry verification, and its repair is offered once, above the setup', async () => {
   const saved = {
     ...workstations.DEFAULT_WORKSTATION_PROVISIONING,
     enabled: true,
@@ -2298,28 +2296,40 @@ test('SetupPanel enables Retry verification and surfaces footer repair CTA when 
     },
   ];
 
-  // Blocked with no unsaved edits: primary button switches to enabled "Retry verification"
-  // and footer banner offers direct repair CTA.
-  const blockedHtml = render(SetupPanel, {
-    props: {
-      saved,
-      draft: workstations.cloneProvisioning(saved),
-      checks,
-      setupState: 'blocked',
-      setupMessage: 'Windows Clipboard history is turned on for the signed-in account.',
-      repair,
-      open: true,
-      onsave: () => {},
-      onreset: () => {},
-      onrepair: () => {},
-    },
-  }).body;
+  // Blocked with no unsaved edits: primary button switches to enabled "Retry verification".
+  const setup = (props) =>
+    render(SetupPanel, {
+      props: {
+        saved,
+        draft: workstations.cloneProvisioning(saved),
+        checks,
+        setupState: 'blocked',
+        setupMessage: 'Windows Clipboard history is turned on for the signed-in account.',
+        repair,
+        open: true,
+        onsave: () => {},
+        onreset: () => {},
+        onrepair: () => {},
+        ...props,
+      },
+    }).body;
+  const blockedHtml = setup();
   assert.match(blockedHtml, /Retry verification/);
   assert.doesNotMatch(
     blockedHtml,
     /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Retry verification/,
   );
-  assert.match(blockedHtml, /Turn off clipboard history and sync/);
+  assert.match(blockedHtml, /Clipboard privacy/);
+  assert.doesNotMatch(blockedHtml, /Turn off clipboard history and sync/);
+  // Without a top repair the check offers its own.
+  assert.match(setup({ repair: null }), /<button[^>]*>(?:(?!<\/button>)[\s\S])*?Turn off clipboard history and sync/);
+  // The page puts the readiness panel, with the same repair, right before the setup.
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
+  assert.match(
+    page,
+    /<div class="mode">\s*<ReadinessPanel[\s\S]*?repair=\{status\.repair \?\? null\}[\s\S]*?onrepair=\{[^\n]*pendingRepair = action\)\}\s*\/>\s*<SetupPanel[\s\S]*?repair=\{status\.repair \?\? null\}/,
+  );
 
   // ReadinessPanel puts blocked Clipboard privacy at the top finding with Review repair.
   const readinessHtml = render(ReadinessPanel, {
@@ -2336,7 +2346,7 @@ test('SetupPanel enables Retry verification and surfaces footer repair CTA when 
   assert.match(readinessHtml, /Turn off clipboard history and sync/);
   assert.match(readinessHtml, /Review repair/);
 
-  // Ready with no unsaved edits: Save changes stays disabled.
+  // Ready with no unsaved edits: nothing to save, so no button for it.
   const readyHtml = render(SetupPanel, {
     props: {
       saved,
@@ -2349,9 +2359,6 @@ test('SetupPanel enables Retry verification and surfaces footer repair CTA when 
       onreset: () => {},
     },
   }).body;
-  assert.match(
-    readyHtml,
-    /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Save changes/,
-  );
-  assert.doesNotMatch(readyHtml, /Retry verification/);
+  assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
+  assert.match(readyHtml, /Turn off Workstation Mode/);
 });

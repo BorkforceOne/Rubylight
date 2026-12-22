@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use crate::pyrowave::PayloadCursor;
 
 use super::{
-    BlockFill, FrameOptions, PacketBlock, VideoPacketizer, VideoSealer, block_parity,
+    BlockFill, FrameOptions, PacketBlock, PacketSlab, VideoPacketizer, VideoSealer, block_parity,
     conventional_fec,
 };
 
@@ -239,6 +239,39 @@ pub struct StreamedFrame {
     fec_limited: bool,
     state: StreamState,
 }
+/// Only the block storage differs. Keep split decisions, frame/packet counters,
+/// payload cursors and error handling identical for both representations.
+trait BlockStorage {
+    fn fill(
+        &mut self,
+        packetizer: &mut VideoPacketizer,
+        spec: &BlockFill<'_>,
+        cursor: &mut PayloadCursor<'_>,
+    ) -> Result<usize>;
+}
+
+impl BlockStorage for PacketBlock {
+    fn fill(
+        &mut self,
+        packetizer: &mut VideoPacketizer,
+        spec: &BlockFill<'_>,
+        cursor: &mut PayloadCursor<'_>,
+    ) -> Result<usize> {
+        packetizer.fill_block(spec, cursor, self)
+    }
+}
+
+impl BlockStorage for PacketSlab {
+    fn fill(
+        &mut self,
+        packetizer: &mut VideoPacketizer,
+        spec: &BlockFill<'_>,
+        cursor: &mut PayloadCursor<'_>,
+    ) -> Result<usize> {
+        packetizer.fill_block_slab(spec, cursor, self)
+    }
+}
+
 impl StreamedFrame {
     /// Add the encoder's next unit and build every block that is ready, each
     /// passed to `emit` (to be sent before it returns) from the reused
@@ -269,7 +302,33 @@ impl StreamedFrame {
         unit: Vec<u8>,
         last: bool,
         shards: &mut PacketBlock,
-        mut emit: impl FnMut(&mut PacketBlock, usize, StreamedBlock) -> Result<()>,
+        emit: impl FnMut(&mut PacketBlock, usize, StreamedBlock) -> Result<()>,
+    ) -> Result<()> {
+        self.push_into(packetizer, unit, last, shards, emit)
+    }
+
+    /// Like [`Self::push_blocks`] with a contiguous block for segmented UDP.
+    /// The caller can send the slab immediately or swap it for a recycled one.
+    pub fn push_slab(
+        &mut self,
+        packetizer: &mut VideoPacketizer,
+        unit: Vec<u8>,
+        last: bool,
+        slab: &mut PacketSlab,
+        mut emit: impl FnMut(&mut PacketSlab, StreamedBlock) -> Result<()>,
+    ) -> Result<()> {
+        self.push_into(packetizer, unit, last, slab, |slab, _, block| {
+            emit(slab, block)
+        })
+    }
+
+    fn push_into<B: BlockStorage>(
+        &mut self,
+        packetizer: &mut VideoPacketizer,
+        unit: Vec<u8>,
+        last: bool,
+        shards: &mut B,
+        mut emit: impl FnMut(&mut B, usize, StreamedBlock) -> Result<()>,
     ) -> Result<()> {
         match self.state {
             StreamState::Open => {}
@@ -308,13 +367,13 @@ impl StreamedFrame {
         self.pieces.clear();
         self.pieces
     }
-    fn push_unit(
+    fn push_unit<B: BlockStorage>(
         &mut self,
         packetizer: &mut VideoPacketizer,
         unit: Vec<u8>,
         last: bool,
-        shards: &mut PacketBlock,
-        emit: &mut impl FnMut(&mut PacketBlock, usize, StreamedBlock) -> Result<()>,
+        shards: &mut B,
+        emit: &mut impl FnMut(&mut B, usize, StreamedBlock) -> Result<()>,
     ) -> Result<()> {
         self.len += unit.len();
         self.pieces.push(unit);
@@ -377,12 +436,12 @@ impl StreamedFrame {
     }
     /// Build the blocks before the last whose unit has arrived and whose
     /// complete shards, hold-back and cap rule allow it.
-    fn send_ready(
+    fn send_ready<B: BlockStorage>(
         &mut self,
         packetizer: &mut VideoPacketizer,
         stream_len: usize,
-        shards: &mut PacketBlock,
-        emit: &mut impl FnMut(&mut PacketBlock, usize, StreamedBlock) -> Result<()>,
+        shards: &mut B,
+        emit: &mut impl FnMut(&mut B, usize, StreamedBlock) -> Result<()>,
     ) -> Result<()> {
         while self.next_block < self.blocks - 1
             && self.units >= ((self.next_block + 1) * self.slices).div_ceil(self.blocks)
@@ -415,14 +474,14 @@ impl StreamedFrame {
         }
         Ok(())
     }
-    fn emit_block(
+    fn emit_block<B: BlockStorage>(
         &mut self,
         packetizer: &mut VideoPacketizer,
         data: usize,
         percentage: usize,
         blocks: usize,
-        shards: &mut PacketBlock,
-        emit: &mut impl FnMut(&mut PacketBlock, usize, StreamedBlock) -> Result<()>,
+        shards: &mut B,
+        emit: &mut impl FnMut(&mut B, usize, StreamedBlock) -> Result<()>,
     ) -> Result<()> {
         let mut cursor = PayloadCursor::from_pieces_position(
             &self.pieces,
@@ -430,7 +489,8 @@ impl StreamedFrame {
             self.piece_index,
             self.piece_at,
         );
-        let filled = packetizer.fill_block(
+        let filled = shards.fill(
+            packetizer,
             &BlockFill {
                 block: self.next_block,
                 blocks,
@@ -446,7 +506,6 @@ impl StreamedFrame {
                 frame: self.frame,
             },
             &mut cursor,
-            shards,
         )?;
         (self.piece_index, self.piece_at) = cursor.position();
         let block = StreamedBlock {

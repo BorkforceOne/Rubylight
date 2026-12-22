@@ -270,7 +270,7 @@
   }
   .note {
     font-size: var(--text-xs);
-    color: var(--warning, var(--muted));
+    color: var(--warn);
     line-height: 1.45;
   }
   .stuck {

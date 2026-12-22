@@ -26,27 +26,39 @@
       onclick={() => onchange(option.value)}
     >
       <Icon name={option.icon} size={17} />
+      <span class="word">{option.label}</span>
     </button>
   {/each}
 </div>
 
 <style>
   .theme {
+    container-type: inline-size;
     flex: none;
     display: grid;
     grid-template-columns: repeat(3, minmax(var(--control-height), 1fr));
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--sunken);
+  }
+  /* The words where they fit; in the rail's narrow menu the tooltip has them. */
+  .word {
+    display: none;
+  }
+  @container (min-width: 280px) {
+    .word {
+      display: inline;
+    }
   }
   button {
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    font-weight: var(--weight-medium);
     height: var(--control-height);
     padding: 0;
     border: 0;
+    border-radius: var(--radius);
     background: none;
     color: var(--muted);
     cursor: pointer;
@@ -54,17 +66,14 @@
       background var(--duration-fast),
       color var(--duration-fast);
   }
-  button + button {
-    border-inline-start: 1px solid var(--line);
-  }
   button:hover {
     color: var(--ink);
   }
   button:focus-visible {
-    outline-offset: -3px;
+    outline-offset: -2px;
   }
   button[aria-pressed='true'] {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: var(--control-hover);
+    color: var(--ink);
   }
 </style>

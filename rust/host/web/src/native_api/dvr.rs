@@ -43,7 +43,7 @@ async fn blocking<T: Send + 'static>(
 
 /// Launch, and the exact stream session of the device that has (or would get) the replay buffer.
 fn may_save(h: &Shared, client: &Client) -> Result<dvr::OwnerSession, Failure> {
-    require(client, LAUNCH, "Launch applications")?;
+    require(client, LAUNCH, "Launch apps")?;
     dvr::owner_session(h, &client.uuid).ok_or_else(|| refused(Reason::PermissionDenied))
 }
 

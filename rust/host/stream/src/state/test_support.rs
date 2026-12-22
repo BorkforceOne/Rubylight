@@ -4,7 +4,9 @@ use super::*;
 use crate::tls::Connection;
 use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_session::{session::Role, state::Client};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, mpsc};
+use std::time::Duration;
 
 const TEST_HOST_CERT_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.pem");
 const TEST_HOST_KEY_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.key");
@@ -118,4 +120,35 @@ impl Drop for Fixture {
         self.host.session_history.flush();
         let _ = std::fs::remove_dir_all(&self.host.directory);
     }
+}
+
+/// Runs `call` while another thread holds `lock`, and asserts that it returned with the lock
+/// still held. A call that waits for the lock returns only after the holder gives up and says so,
+/// so the verdict depends neither on how fast the machine runs `call` nor on who takes the lock
+/// next.
+pub fn returns_while_locked<T: Send, R>(lock: &Mutex<T>, call: impl FnOnce() -> R) -> R {
+    let gave_up = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let gave_up = &gave_up;
+        let (held, holding) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            let _held = lock.lock().unwrap();
+            held.send(()).unwrap();
+            if released.recv_timeout(Duration::from_secs(30))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                // Still under the lock, so a call that waited for it sees this.
+                gave_up.store(true, Ordering::Release);
+            }
+        });
+        holding.recv().unwrap();
+        let result = call();
+        assert!(
+            !gave_up.load(Ordering::Acquire),
+            "the call waited for the lock"
+        );
+        let _ = release.send(());
+        result
+    })
 }

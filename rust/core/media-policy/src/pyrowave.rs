@@ -650,6 +650,13 @@ fn records(frame: &[u8]) -> Result<Records> {
 }
 /// [`records`] of a contiguous or a framed picture.
 fn records_in(frame: &mut framing::Reader) -> Result<Records> {
+    let mut records = Records::spare();
+    visit_records(frame, |record| records.0.push(record))?;
+    Ok(records)
+}
+
+/// Validate the complete picture even when the caller only needs a sparse sample.
+fn visit_records(frame: &mut framing::Reader, mut visit: impl FnMut(Record)) -> Result<()> {
     let len = frame.len();
     if len < 8
         || !len.is_multiple_of(4)
@@ -660,7 +667,7 @@ fn records_in(frame: &mut framing::Reader) -> Result<Records> {
         bail!("invalid PyroWave sequence header");
     }
     let sequence = (frame.word(0) >> 28) & 7;
-    let mut records = Records::spare();
+    let mut count = 0usize;
     let mut offset = 8;
     while offset < len {
         if len - offset < 8 {
@@ -669,8 +676,9 @@ fn records_in(frame: &mut framing::Reader) -> Result<Records> {
         let header = frame.word(offset);
         let padding = header == PADDING;
         let size = if padding {
-            8usize
-                .checked_add(frame.word(offset + 4) as usize * 4)
+            (frame.word(offset + 4) as usize)
+                .checked_mul(4)
+                .and_then(|bytes| bytes.checked_add(8))
                 .context("padding overflow")?
         } else {
             (((header >> 16) & 0xfff) as usize) * 4
@@ -682,7 +690,8 @@ fn records_in(frame: &mut framing::Reader) -> Result<Records> {
             bail!("invalid PyroWave block record");
         }
         if !padding {
-            records.0.push(Record {
+            count += 1;
+            visit(Record {
                 offset,
                 size,
                 index: frame.word(offset + 4) >> 8,
@@ -690,10 +699,10 @@ fn records_in(frame: &mut framing::Reader) -> Result<Records> {
         }
         offset += size;
     }
-    if records.len() != (frame.word(4) & 0xffffff) as usize {
+    if count != (frame.word(4) & 0xffffff) as usize {
         bail!("PyroWave record count mismatch");
     }
-    Ok(records)
+    Ok(())
 }
 /// The coarse records of a picture whose sequence header is `header`.
 fn coarse_count(header: u32) -> u32 {

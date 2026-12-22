@@ -40,7 +40,7 @@ test('Settings can list only the settings changed from their defaults', () => {
   assert.match(settings, /const browsingResults = \$derived\(searching \|\| review !== 'all' \|\| customizedOnly\);/);
   assert.match(settings, /return setting !== undefined && differsFromDefault\(setting, edits, config\);/);
   assert.match(settings, /listingCustomized \? 'All settings are at their defaults'/);
-  assert.match(settings, /review = 'all';\s*customizedOnly = false;\s*navigate\(`\/settings\/\$\{id\}`\);/);
+  assert.match(settings, /clearView\(\);\s*navigate\(id \? `\/settings\/\$\{id\}` : '\/settings'\);/);
 });
 
 test('the library loads what the host offers when opened directly', () => {
@@ -50,9 +50,9 @@ test('the library loads what the host offers when opened directly', () => {
 test('a setting this host cannot run shows in search without its control', () => {
   const page = read('pages/Settings.svelte');
   assert.match(page, /unavailable=\{inactive \? setting\.hostGated\?\.\(values\) : undefined\}/);
-  // Both settings pages take what this PC can run from one place.
+  // Essentials and the categories take what this PC can run from one place.
   assert.match(page, /withHostGates\(currentValues\(described, edits, config\), session\.metadata\)/);
-  assert.match(read('pages/SettingsHome.svelte'), /withHostGates\(currentValues\(described, edits, config\), host\.metadata\)/);
+  assert.match(page, /<Essentials settings=\{essentials\} \{cautions\} \{values\} row=\{essential\} \/>/);
   const gates = read('components/settings/values.ts');
   assert.match(gates, /values\[NVIDIA_COMPONENT\] = componentGate\(metadata\?\.nvidia_enhancements\?\.component\);/);
   // What NVIDIA's check said replaces the generic hint (issues #103, #111).

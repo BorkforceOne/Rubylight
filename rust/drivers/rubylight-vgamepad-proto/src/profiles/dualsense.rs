@@ -517,6 +517,34 @@ mod tests {
     }
 
     #[test]
+    fn ds5_rumble_stops_without_the_vibration_flag() {
+        // Rubylight #252: Steam and SDL end a rumble with reports that leave out the vibration flag.
+        let report = |flag0: u8, motor: u8| {
+            let mut out = [0u8; OUTPUT_REPORT_SIZE];
+            out[..5].copy_from_slice(&[OUTPUT_REPORT_ID, flag0, 0, motor, motor]);
+            out
+        };
+        let motors = |fb: &PlayStationOutputFeedback| (fb.low_frequency, fb.high_frequency);
+        let mut fb = PlayStationOutputFeedback::default();
+        for (stop, why) in [(0x00, "all zero"), (0x02, "haptics selected")] {
+            assert!(apply_output(
+                &report(FLAG0_COMPATIBLE_VIBRATION, 0x80),
+                &mut fb
+            ));
+            assert_eq!(motors(&fb), (0x8000, 0x8000));
+            assert!(apply_output(&report(stop, 0), &mut fb));
+            assert_eq!(motors(&fb), (0, 0), "{why}");
+        }
+        // A report about something else keeps the rumble going.
+        assert!(apply_output(
+            &report(FLAG0_COMPATIBLE_VIBRATION, 0x80),
+            &mut fb
+        ));
+        assert!(apply_output(&report(FLAG0_LEFT_TRIGGER_EFFECT, 0), &mut fb));
+        assert_eq!(motors(&fb), (0x8000, 0x8000));
+    }
+
+    #[test]
     fn ds5_get_feature_never_writes_past_report_length() {
         let features = Ds5FeatureState::default();
         let mut buf = [0xA5u8; 128];

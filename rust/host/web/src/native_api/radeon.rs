@@ -51,8 +51,7 @@ fn may_write(client: &Client) -> Result<(), Failure> {
 }
 /// Reading the panel needs View or Launch.
 fn reader(client: &Client) -> Result<(), Failure> {
-    require(client, VIEW, "View streams")
-        .or_else(|_| require(client, LAUNCH, "Launch applications"))
+    require(client, VIEW, "View streams").or_else(|_| require(client, LAUNCH, "Launch apps"))
 }
 
 /// A write or restore is for the owner of a streaming or suspended session.
@@ -235,7 +234,7 @@ fn write_failure(error: &WriteError) -> Failure {
             .explained(
                 "The PC could not save its graphics settings backup",
                 Some(
-                    "Nothing was changed. Try again; if it keeps failing, open Help & diagnostics in the Rubylight console on the PC.",
+                    "Nothing was changed. Try again; if it keeps failing, open Help in the Rubylight console on the PC.",
                 ),
             )
             .with_detail(error.to_string())

@@ -226,7 +226,7 @@ Nightjar's workspace; a `--manifest-path` below `client/` implies it):
 
 ```powershell
 python tools/dev.py cargo -- test -p butterpollo-config --locked
-python tools/build_lock.py --lane gradle --label nightjar-apk -- cmd /c client\gradlew.bat -p client --no-daemon --max-workers=2 assembleNonRootDebug
+python tools/build_lock.py --lane gradle --label nightjar-apk -- cmd /c client\gradlew.bat -p client --no-daemon --max-workers=2 :app:assembleDebug
 python tools/build_lock.py --status
 ```
 

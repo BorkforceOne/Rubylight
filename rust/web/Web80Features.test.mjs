@@ -110,7 +110,9 @@ test('api.privacyCurtain exposes status, setMode and dismiss endpoints with live
   const curtainSrc = src('./src/components/overview/PrivacyCurtainControl.svelte');
   const curtainNoComments = curtainSrc.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(curtainNoComments, /backdrop-filter|blur\(/i);
-  assert.match(curtainSrc, /min-height:\s*var\(--control-height\)/);
+  // Its buttons keep the console's 44 px target from the shared button rule and shrink none of it.
+  assert.match(src('./src/styles/base.css'), /button \{\s*min-width: var\(--control-height\);\s*min-height: var\(--control-height\);\s*\}/);
+  for (const rule of curtainSrc.match(/\.curtain-pill[^{}]*\{[^}]*\}/g)) assert.doesNotMatch(rule, /height:|width:/);
 
   const displaysSrc = src('./src/components/maintenance/DisplaysPanel.svelte');
   assert.match(displaysSrc, /api\.privacyCurtain\.status\(\)/);
@@ -465,7 +467,8 @@ test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, 
   assert.match(activeHtml, /Agent active/);
   assert.match(activeHtml, />[\s]*Pause[\s]*</);
   assert.match(activeHtml, />[\s]*Take over[\s]*</);
-  assert.match(activeHtml, />[\s]*Reset[\s]*</);
+  // Reset clears a stop, so it shows only after one.
+  assert.doesNotMatch(activeHtml, />[\s]*Reset[\s]*</);
   assert.match(activeHtml, /href="\/workstations"/);
   assert.doesNotMatch(activeHtml, /--dev/);
 
@@ -482,6 +485,7 @@ test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, 
     },
   }).body;
   assert.match(killedHtml, /Stopped \(takeover\)/);
+  assert.match(killedHtml, />[\s]*Reset[\s]*</);
 
   const unsavedHtml = render(McpSetupCard, {
     props: { unsaved: true, initialAgent: null },
@@ -493,10 +497,9 @@ test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, 
   assert.match(settingsSrc, /import McpSetupCard from '\.\.\/components\/settings\/McpSetupCard\.svelte'/);
   assert.match(settingsSrc, /setting\.key === 'mcp_computer_use_enabled' && flagOn\(values, 'mcp_computer_use_enabled', false\)[\s\S]*?<McpSetupCard/);
 
-  // 8.0 enhancements: Nightjar Desktop vs host bridge clarity, ready-to-copy doctor command, and live hotkey status.
+  // 8.0 enhancements: where the entry goes, ready-to-copy doctor command, and live hotkey status.
   assert.equal(mcpConfig.MCP_DOCTOR_COMMAND, 'rubylight-mcp --doctor');
-  assert.match(activeHtml, /Nightjar Desktop/);
-  assert.match(activeHtml, /session, guard, and spectator control/);
+  assert.match(activeHtml, /MCP settings of Claude Desktop, Cursor or Codex/);
   assert.match(activeHtml, /rubylight-mcp --doctor/);
   assert.match(activeHtml, /Copy doctor command/);
   assert.match(activeHtml, /Status unavailable/);

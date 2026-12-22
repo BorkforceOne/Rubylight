@@ -21,6 +21,7 @@ export const WORK_AUTH_CODE_BYTES = 64;
 export const WORK_DEVICE_NAME_MAX_BYTES = 96;
 export const WORK_FILE_CHUNK_BYTES = 16 * 1024;
 export const WORK_FILE_MAX_BYTES = 64 * 1024 * 1024;
+const FILE_PROGRESS_INTERVAL_MS = 100;
 export const WORK_CLIPBOARD_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const WORK_CLIPBOARD_IMAGE_MAX_PIXELS = 8 * 1024 * 1024;
 export const WORK_CLIPBOARD_IMAGE_MAX_RGBA_BYTES = WORK_CLIPBOARD_IMAGE_MAX_PIXELS * 4;
@@ -182,7 +183,7 @@ export interface WorkFileDownloaded {
   transferId: string;
   name: string;
   mime: string;
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   totalBytes: number;
 }
 
@@ -1849,9 +1850,12 @@ function sha256FallbackHex(bytes: Uint8Array): string {
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   if (typeof globalThis.crypto?.subtle?.digest === 'function') {
     try {
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
+      // Web Crypto snapshots the input. Preserve slice bounds and copy shared
+      // storage, while passing an owned, full-length transfer buffer directly.
+      const input = bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? bytes.buffer
+        : new Uint8Array(bytes).buffer;
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
       return Array.from(new Uint8Array(digest))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
@@ -2031,7 +2035,8 @@ interface DownloadSlot {
   nextSeq: number;
   receivedBytes: number;
   reservedBytes: number;
-  chunks: Uint8Array[];
+  bytes: Uint8Array<ArrayBuffer> | null;
+  nextProgressMs: number;
   aborted: boolean;
   startTimer?: ReturnType<typeof setTimeout>;
 }
@@ -2659,7 +2664,7 @@ export class WorkStream implements SurfaceInputStream {
         clearTimeout(slot.startTimer);
         slot.startTimer = undefined;
       }
-      slot.chunks = [];
+      slot.bytes = null;
       if (slot.state === 'verifying') {
         slot.aborted = true;
       } else {
@@ -2724,7 +2729,7 @@ export class WorkStream implements SurfaceInputStream {
         clearTimeout(slot.startTimer);
         slot.startTimer = undefined;
       }
-      slot.chunks = [];
+      slot.bytes = null;
       if (slot.state === 'verifying') {
         // B3: Keep the concurrency slot & reservedBytes held until the in-flight async
         // SHA-256 verifier's `finally` block completes so no 5th download can slip in early.
@@ -3137,6 +3142,14 @@ export class WorkStream implements SurfaceInputStream {
         return;
       }
 
+      // Allocate only after validating the grant, offer, size and aggregate
+      // reservation. Each ordered chunk then writes to its final position.
+      try {
+        slot.bytes = new Uint8Array(size);
+      } catch {
+        this.failDownload(transferId, name, 'Download rejected: failed to allocate the download buffer.');
+        return;
+      }
       slot.state = 'receiving';
       slot.name = name;
       slot.mime = mime;
@@ -3146,7 +3159,7 @@ export class WorkStream implements SurfaceInputStream {
       slot.initialSha256 = initialSha256;
       slot.nextSeq = 0;
       slot.receivedBytes = 0;
-      slot.chunks = [];
+      slot.nextProgressMs = this.nowFn() + FILE_PROGRESS_INTERVAL_MS;
 
       this.callbacks.onFileTransferUpdate?.({
         transferId,
@@ -3202,6 +3215,7 @@ export class WorkStream implements SurfaceInputStream {
 
       const chunkBytes = base64ToBytes(data);
       if (
+        !slot.bytes ||
         !chunkBytes ||
         chunkBytes.byteLength === 0 ||
         chunkBytes.byteLength !== byteLength ||
@@ -3212,9 +3226,12 @@ export class WorkStream implements SurfaceInputStream {
         return;
       }
 
-      slot.chunks.push(chunkBytes);
+      slot.bytes.set(chunkBytes, slot.receivedBytes);
       slot.receivedBytes += chunkBytes.byteLength;
       slot.nextSeq += 1;
+      const now = this.nowFn();
+      if (slot.receivedBytes < slot.expectedSize && now < slot.nextProgressMs) return;
+      slot.nextProgressMs = now + FILE_PROGRESS_INTERVAL_MS;
       this.callbacks.onFileTransferUpdate?.({
         transferId,
         state: 'in_progress',
@@ -3267,14 +3284,13 @@ export class WorkStream implements SurfaceInputStream {
       }
 
       // Hold the concurrency slot & memory reservation until async SHA-256 verification finishes.
-      slot.state = 'verifying';
-      const merged = new Uint8Array(slot.receivedBytes);
-      let mergeOffset = 0;
-      for (const chunk of slot.chunks) {
-        merged.set(chunk, mergeOffset);
-        mergeOffset += chunk.byteLength;
+      const merged = slot.bytes;
+      if (!merged || slot.receivedBytes !== merged.byteLength) {
+        this.failDownload(transferId, slot.name, 'Download rejected: incomplete download buffer.', false);
+        return;
       }
-      slot.chunks = [];
+      slot.state = 'verifying';
+      slot.bytes = null;
       const name = slot.name;
       const mime = slot.mime;
 
@@ -4175,7 +4191,8 @@ export class WorkStream implements SurfaceInputStream {
       nextSeq: 0,
       receivedBytes: 0,
       reservedBytes: 0,
-      chunks: [],
+      bytes: null,
+      nextProgressMs: 0,
       aborted: false,
     };
     slot.startTimer = setTimeout(() => {
@@ -4262,7 +4279,8 @@ export class WorkStream implements SurfaceInputStream {
       nextSeq: 0,
       receivedBytes: 0,
       reservedBytes: expectedSize,
-      chunks: [],
+      bytes: null,
+      nextProgressMs: 0,
       aborted: false,
     };
     slot.startTimer = setTimeout(() => {
@@ -4315,7 +4333,7 @@ export class WorkStream implements SurfaceInputStream {
         clearTimeout(slot.startTimer);
         slot.startTimer = undefined;
       }
-      slot.chunks = [];
+      slot.bytes = null;
       if (slot.state === 'verifying') {
         slot.aborted = true;
       } else {
@@ -4425,6 +4443,7 @@ export class WorkStream implements SurfaceInputStream {
     }
     channel.send(JSON.stringify(startFrame));
 
+    let nextProgressMs = 0;
     for (let seq = 0; seq < totalChunks; seq += 1) {
       checkUploadError();
       if (isCancelled()) {
@@ -4460,6 +4479,11 @@ export class WorkStream implements SurfaceInputStream {
           data: bytesToBase64(slice),
         }),
       );
+      // Always show short transfers and the first and final chunks. A large
+      // upload can otherwise issue thousands of UI updates in one drain.
+      const now = this.nowFn();
+      if (totalChunks > 4 && seq > 0 && seq + 1 < totalChunks && now < nextProgressMs) continue;
+      nextProgressMs = now + FILE_PROGRESS_INTERVAL_MS;
       onProgress?.({
         transferId,
         state: 'in_progress',

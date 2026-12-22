@@ -103,7 +103,7 @@ impl Inactive {
                 "Headphone surround doesn't apply: this client asked for 5.1 or 7.1 and renders its own speakers."
             }
             (Self::GameOnlyAudio, _) => {
-                "Headphone surround doesn't apply: Game only audio is stereo. Choose System audio in Audio settings to use it."
+                "Headphone surround doesn't apply: Game only audio is stereo. To use it, set Audio source in Settings, Sound & controls to System audio."
             }
             (Self::StereoEndpoint, _) => {
                 "Headphone surround doesn't apply: the PC's playback device is stereo."

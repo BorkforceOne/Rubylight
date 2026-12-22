@@ -174,7 +174,7 @@ pub(super) fn keyframe(shards: usize) -> Encoded {
     frame.frame_cap_bytes = None;
     frame
 }
-/// A state with nothing in flight, for the block pool alone.
+/// A state with no frame in flight.
 pub(super) fn empty_state() -> State {
     State {
         pending: None,
@@ -186,7 +186,7 @@ pub(super) fn empty_state() -> State {
         transmitting_keyframe: false,
         transmitting_remaining: None,
         recovery_lead: None,
-        recycled: Vec::new(),
+        timed_wait: false,
         streaming: false,
         whole_open: false,
         whole_open_frame: None,
@@ -196,30 +196,4 @@ pub(super) fn empty_state() -> State {
         wake_idle: false,
         error: None,
     }
-}
-
-/// Takes a block from the pool and fills it as the packetizer does. A take the
-/// pool cannot serve is a miss: the block is empty and allocates its shards.
-pub(super) fn build_block(
-    state: &mut State,
-    misses: &mut usize,
-) -> butterpollo_media_policy::packet::PacketBlock {
-    const SHARDS: usize = 8;
-    const SHARD_BYTES: usize = 1_400;
-    let mut block = state.take_block();
-    if block.capacity() == 0 {
-        *misses += 1;
-    } else {
-        assert!(
-            block.iter().all(|shard| shard.capacity() >= SHARD_BYTES),
-            "a pooled block must keep its shard buffers"
-        );
-    }
-    block.truncate(SHARDS);
-    block.resize_with(SHARDS, Vec::new);
-    for shard in &mut block {
-        shard.clear();
-        shard.resize(SHARD_BYTES, 0);
-    }
-    block
 }

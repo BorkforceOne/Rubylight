@@ -133,6 +133,11 @@ pub(crate) struct Pace {
     pub needed: u64,
     /// Conservative wireless-equivalent pacing ceiling (`rate_bps(0, bitrate, route.bps, true, needed)`).
     pub safe: u64,
+    /// The rate without the client's small-buffer cap, when that cap alone lowers `bps`:
+    /// what an ordinary picture that fits the buffer may use ([`network_pacing::RecvBurst`]).
+    /// `None` under a manual limit, an adaptive controller or a loss latch, and for a stream
+    /// whose pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
+    pub burst_bps: Option<u64>,
 }
 
 /// Static per-stream pacing configuration read once at sender startup instead
@@ -172,58 +177,35 @@ pub(crate) fn full_mask(count: usize) -> u64 {
     }
 }
 
-/// Send `packets` through `batch` while applying test `drop`, returning
-/// `(bytes_sent, sent_packets, sent_mask)` with exact batch indices in `0..64`
-/// so [`butterpollo_media_policy::congestion::SendLedger::record_mask`] records
-/// the exact packets that left the socket.
-pub(crate) fn send_lossy_masked(
+/// Send one contiguous batch. The caller has evaluated the outage schedule
+/// and bounds each batch to the 64 bits in the sent mask.
+pub(crate) fn send_slab_masked(
     batch: &mut butterpollo_win_io::net::Batch,
     socket: &butterpollo_win_io::net::ReplySocket,
-    packets: &[Vec<u8>],
+    bytes: &[u8],
+    stride: usize,
     peer: SocketAddr,
-    drop: &mut butterpollo_media_policy::stream_policy::SendDrop,
+    active_outage: Option<butterpollo_media_policy::stream_policy::SendOutage>,
+    drop: Option<&mut butterpollo_media_policy::stream_policy::SendDrop>,
 ) -> anyhow::Result<(usize, usize, u64)> {
-    if packets.len() == 1 {
-        let drops_before = batch.dropped;
-        let bytes = crate::stream::slices::send_lossy(batch, socket, packets, peer, drop)?;
-        return if batch.dropped > drops_before {
-            Ok((bytes, 0, 0))
-        } else {
-            Ok((bytes, 1, 1))
-        };
-    }
-    let mut bytes = 0usize;
-    let mut sent_packets = 0usize;
-    let mut sent_mask = 0u64;
-    let mut run = 0usize;
-    let shift_mask =
-        |mask: u64, offset: usize| -> u64 { if offset < 64 { mask << offset } else { 0 } };
-    for (index, packet) in packets.iter().enumerate() {
-        if !drop.drops() {
-            continue;
+    let count = bytes.len() / stride;
+    debug_assert!(count <= 64 && bytes.len().is_multiple_of(stride));
+    if let Some(outage) = active_outage {
+        if outage.in_air() {
+            return Ok((bytes.len(), count, full_mask(count)));
         }
-        if run < index {
-            bytes += batch.send(socket, &packets[run..index], peer)?;
-            sent_packets += batch.sent_packets();
-            sent_mask |= shift_mask(batch.last_sent_mask(), run);
-        }
-        run = index + 1;
-        if drop.in_air() {
-            bytes += packet.len();
-            sent_packets += 1;
-            if index < 64 {
-                sent_mask |= 1u64 << index;
-            }
-        } else {
-            batch.refuse(1);
-        }
+        batch.refuse(count);
+        return Ok((0, 0, 0));
     }
-    if run < packets.len() {
-        bytes += batch.send(socket, &packets[run..], peer)?;
-        sent_packets += batch.sent_packets();
-        sent_mask |= shift_mask(batch.last_sent_mask(), run);
+    if let Some(drop) = drop {
+        return crate::stream::slices::send_lossy(batch, socket, bytes, stride, peer, drop);
     }
-    Ok((bytes, sent_packets, sent_mask))
+    let sent = batch.send_slab(socket, bytes, stride, count, peer)?;
+    Ok((
+        sent,
+        batch.sent_packets().min(count),
+        batch.last_sent_mask(),
+    ))
 }
 
 /// Choose who paces this stream, once at its start. Returns whether
@@ -428,19 +410,28 @@ fn select_with_outer(
             pacing.follow_client_link,
         )
     };
+    let uncapped = base;
     let base = network_pacing::apply_recv_buf_pace_cap(
-        base,
+        uncapped,
         pacing.manual_pacing_kbps,
         session.config.client_recv_buf_kib,
         bitrate,
         needed,
     );
+    let capped = base < uncapped;
     let base = adapt(base, needed);
     let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
+    let burst_bps = (capped
+        && network_pacing::recv_burst_suits(session.config.client_recv_buf_kib, needed, period)
+        && !session.automatic_pacing_enabled()
+        && !session.keyframe_loss_active())
+    .then(|| session.adaptive_pacing_bps(uncapped))
+    .filter(|&burst| burst > base);
     Pace {
         bps: session.keyframe_loss_rate_bps(base, safe),
         needed,
         safe,
+        burst_bps,
     }
 }
 

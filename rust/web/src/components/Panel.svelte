@@ -48,17 +48,19 @@
         {#if actions}<div class="actions">{@render actions()}</div>{/if}
       </header>
     {/if}
-    <div class:body={!flush}>
+    <div class="surface" class:body={!flush}>
       {@render children()}
     </div>
   </section>
 {/if}
 
 <style>
+  /* The title sits on the page and only the content on a surface, so a page reads as
+     headings and content instead of a stack of framed boxes. */
   .panel {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
     min-width: 0;
     scroll-margin-top: var(--sticky-offset, var(--space-4));
   }
@@ -67,21 +69,32 @@
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border-bottom: 1px solid var(--line);
+    gap: var(--space-3) var(--space-4);
   }
   header > div {
     min-width: 0;
   }
-  /* A card title: one step below the page's section headings (Section.svelte). */
+  /* A state or one quiet button stays on the title's line; the words beside it wrap instead. */
+  header:has(> .actions > :global(:is(.pill, .button.ghost):only-child)) {
+    flex-wrap: nowrap;
+  }
+  header > .actions:has(> :global(.button.ghost:only-child)) {
+    flex: none;
+  }
+  header:has(> .actions > :global(.pill:only-child)) {
+    align-items: flex-start;
+  }
   .title {
-    font-size: var(--text);
+    font-size: var(--text-lg);
     letter-spacing: var(--tracking-tight);
   }
+  h3.title {
+    font-size: var(--text-md);
+  }
   header p {
+    max-width: 70ch;
     font-size: var(--text-sm);
-    margin-top: 3px;
+    margin-top: var(--space-1);
   }
   .actions {
     display: flex;
@@ -89,13 +102,28 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .body {
-    padding: var(--space-4);
+  /* A quiet button has no edge to see, so its words end where the surface below does. */
+  .actions:has(> :global(.button.ghost:last-child)) {
+    margin-inline-end: calc(-1 * (var(--space-3) + 3px));
   }
-  @media (max-width: 520px) {
-    /* Actions that wrap under the title stay close to it. */
-    header {
-      gap: var(--space-2) var(--space-4);
-    }
+  .surface {
+    min-width: 0;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+  }
+  .body {
+    padding: var(--inset);
+  }
+  /* A titled part inside another surface is only a heading and its content. */
+  :global(.surface) .surface,
+  :global(.disclosure.card) .surface {
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  :global(.surface) .body,
+  :global(.disclosure.card) .body {
+    padding: 0;
   }
 </style>

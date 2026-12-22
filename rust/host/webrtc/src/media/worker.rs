@@ -213,7 +213,12 @@ pub(super) fn media_loop(
                 queue.push(out);
             }
             sync_pacing_bitrate(&mut queue, &shared);
-            sync_bwe_pacing(&mut queue, &engine, &shared, &mut last_destination);
+            sync_pacing_destination(
+                &mut queue,
+                &mut last_destination,
+                engine.media_destination(),
+                butterpollo_win_io::net::routed_same_link,
+            );
             if enforce_backlog(&mut queue, &shared) {
                 engine.note_pacer_backlog(Instant::now());
             }
@@ -268,29 +273,11 @@ pub(super) fn sync_pacing_bitrate(queue: &mut SendQueue, shared: &Shared) {
     queue.set_stream_kbps(shared.stream_kbps.load(Ordering::Acquire));
 }
 
-/// Sync the pacer's BWE target and classify the selected ICE media destination as on-link or
-/// remote (WAN). Classification is keyed on the actual outbound primary-video destination, never
-/// the WebSocket signalling peer, and only reruns when that destination changes.
-pub(super) fn sync_bwe_pacing(
-    queue: &mut SendQueue,
-    engine: &Engine,
-    shared: &Shared,
-    last_destination: &mut Option<SocketAddr>,
-) {
-    queue.set_bwe_target_kbps(engine.bwe_target_kbps());
-    queue.set_bitrate_adaptation(shared.options.bitrate_adaptation);
-    sync_pacing_destination(
-        queue,
-        last_destination,
-        engine.media_destination(),
-        butterpollo_win_io::net::routed_same_link,
-    );
-}
-
-/// Apply a changed primary-video destination to the pacer. `None` clears the cached route
-/// classification (ICE handover/disconnect or before the first video RTP), so the next active
-/// path is classified from fresh traffic. The route classifier is injectable for deterministic
-/// tests.
+/// Tell the pacer whether the video goes to this network or beyond it. That follows the address
+/// the primary video is really sent to, never the WebSocket signalling peer, and is only worked
+/// out again when that address changes. `None` clears it (ICE handover/disconnect or before the
+/// first video RTP), so the next active path is classified from fresh traffic. The route
+/// classifier is injectable for deterministic tests.
 pub(super) fn sync_pacing_destination(
     queue: &mut SendQueue,
     last_destination: &mut Option<SocketAddr>,
@@ -329,13 +316,12 @@ pub(super) fn enforce_backlog(queue: &mut SendQueue, shared: &Shared) -> bool {
 }
 
 pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Command) {
-    let now = Instant::now();
     let counters = &shared.counters;
     match command {
         Command::Datagram { at, from, data } => {
             shared.pending_datagrams.fetch_sub(1, Ordering::AcqRel);
             // The outcome is counted from the engine's own tallies.
-            engine.handle_datagram(at.min(now), from, &data);
+            engine.handle_datagram(at.min(Instant::now()), from, &data);
             shared.datagram_pool.recycle(data);
         }
         Command::Video(frame, epoch) => {
@@ -349,7 +335,7 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
                 return;
             }
             let (bytes, keyframe) = (frame.data.len() as u64, frame.keyframe);
-            match engine.write_video(now, frame) {
+            match engine.write_video(Instant::now(), frame) {
                 Ok(true) => {
                     counters.video_frames.fetch_add(1, Ordering::Relaxed);
                     counters.video_bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -373,7 +359,7 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
         }
         Command::Audio(packet) => {
             shared.pending_audio.fetch_sub(1, Ordering::AcqRel);
-            match engine.write_audio(now, packet) {
+            match engine.write_audio(Instant::now(), packet) {
                 Ok(true) => {
                     counters.audio_packets.fetch_add(1, Ordering::Relaxed);
                 }
@@ -470,12 +456,13 @@ pub(super) fn send_due(
             *shared.peer.lock().unwrap() = *last_peer;
         }
         // The simulated link loses them before the socket; the pacer still spent their time.
-        let before = batch.packets.len();
-        batch.packets.retain(|out| !queue.lost_in_the_air(out));
-        shared
-            .counters
-            .simulated_losses
-            .fetch_add((before - batch.packets.len()) as u64, Ordering::Relaxed);
+        let lost = queue.remove_simulated_losses(&mut batch.packets);
+        if lost != 0 {
+            shared
+                .counters
+                .simulated_losses
+                .fetch_add(lost as u64, Ordering::Relaxed);
+        }
         // In order: each peer's run of datagrams in as few writes as segmentation allows.
         let mut rest = &batch.packets[..];
         while let Some(first) = rest.first() {

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
   import WorkSection from './WorkSection.svelte';
@@ -67,21 +66,17 @@
       {#if displays.length === 0}
         <p class="empty">No workstation displays are currently active.</p>
       {:else}
-        <ul class="display-list">
+        <ul class="items">
           {#each displays as display (display.id)}
             <li class="display-item">
-              <div class="display-head">
-                <strong>{display.label}</strong>
-                <div class="tags">
-                  {#if display.primary}<Badge tone="accent">Primary</Badge>{/if}
-                  {#if display.virtual}<Badge tone="neutral">Virtual</Badge>{/if}
-                </div>
-              </div>
-              <p class="display-meta num">
+              <strong class="name">{display.label}</strong>
+              <p class="meta num">
                 {display.width} × {display.height}
                 {#if display.refresh_hz} · {Math.round(display.refresh_hz)} Hz{/if}
                 {#if display.scale_percent} · {Math.round(display.scale_percent)}% scale{/if}
                 {#if display.orientation} · {orientationLabel(display.orientation)}{/if}
+                {#if display.primary} · Primary{/if}
+                {#if display.virtual} · Virtual{/if}
               </p>
             </li>
           {/each}
@@ -97,26 +92,22 @@
       {#if peripherals.length === 0}
         <p class="empty">No audio, camera, printer, USB, drawing tablet or security key peripherals are currently attached.</p>
       {:else}
-        <ul class="peripheral-list">
+        <ul class="items">
           {#each peripherals as item (item.id)}
             <li class="peripheral-item">
               <div class="peripheral-info">
-                <div class="peripheral-head">
-                  <strong>{item.label}</strong>
-                  <Badge tone="neutral">{PERIPHERAL_CLASS_LABELS[item.kind]}</Badge>
-                  {#if item.active}
-                    <Badge tone="warn">
-                      {item.kind === 'microphone' || item.kind === 'webcam' ? 'Recording / live' : 'Active'}
-                    </Badge>
-                  {/if}
-                </div>
-                <p class="peripheral-meta">
+                <strong class="name">{item.label}</strong>
+                <p class="meta">
                   {#if item.device_name}
                     From <bdi>{item.device_name}</bdi>
                   {:else}
                     Attached to active controller
                   {/if}
+                  · {PERIPHERAL_CLASS_LABELS[item.kind]}
                   {#if item.direction} · {item.direction}{/if}
+                  {#if item.active}
+                    <span class="live">·&nbsp;{item.kind === 'microphone' || item.kind === 'webcam' ? 'Recording / live' : 'Active'}</span>
+                  {/if}
                 </p>
               </div>
               <div class="peripheral-actions">
@@ -136,7 +127,7 @@
                   busy={busyKey === `revoke:${item.id}`}
                   onclick={() => (pendingRevoke = item)}
                 >
-                  Revoke class
+                  Revoke access
                 </Button>
               </div>
             </li>
@@ -175,7 +166,7 @@
   }
   .block {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-1);
     min-width: 0;
   }
   h3 {
@@ -189,44 +180,31 @@
     color: var(--muted);
     max-width: 70ch;
   }
-  .display-list,
-  .peripheral-list {
+  .items {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: var(--space-2);
-  }
-  .display-list {
-    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   }
   .display-item,
   .peripheral-item {
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    padding-block: var(--space-3);
     min-width: 0;
+  }
+  li + li {
+    border-top: 1px solid var(--line);
   }
   .display-item {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
   }
-  .display-head,
-  .peripheral-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
+  .name {
+    font-size: var(--text-sm);
   }
-  .tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
+  .live {
+    color: var(--warn);
   }
-  .display-meta,
-  .peripheral-meta {
-    font-size: var(--text-xs);
+  .meta {
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .peripheral-item {
@@ -238,7 +216,7 @@
   }
   .peripheral-info {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
   }
   .peripheral-actions {

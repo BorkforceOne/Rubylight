@@ -13,7 +13,7 @@
 
 use super::{
     input::InputHandle,
-    media::{Hooks, IdrReason, MediaHandle, Submit, TransportEvent, VideoFrame},
+    media::{FrameData, Hooks, IdrReason, MediaHandle, Submit, TransportEvent, VideoFrame},
 };
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::performance::{Claims, Timing};
@@ -130,9 +130,7 @@ impl Sender {
             let capture = monotonic(&self.last, frame.presentation.unwrap_or(claimed));
             let bytes = frame.bytes.len() as u64;
             let submitted = self.media.submit_video(VideoFrame {
-                // Encoded returns its buffer to the encoders' pool on drop;
-                // this one leaves with the frame instead.
-                data: std::mem::take(&mut frame.bytes).into(),
+                data: FrameData::take_encoder_buffer(&mut frame.bytes),
                 capture,
                 keyframe: frame.idr,
             });

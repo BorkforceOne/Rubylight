@@ -1,10 +1,10 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte';
   import InfoTip from '../InfoTip.svelte';
   import DisplayLayoutPreview from './DisplayLayoutPreview.svelte';
   import SettingControl from './SettingControl.svelte';
   import type { ConfigValue } from '../../lib/api';
   import type { Setting } from '../../lib/settings-types';
+  import { returnFocus } from '../../lib/design/focus';
   import { describeDefault } from './values';
 
   let {
@@ -16,6 +16,7 @@
     resetting,
     differs,
     compact = false,
+    place = '',
     showKey = false,
     inactive = false,
     unavailable,
@@ -47,6 +48,8 @@
     differs: boolean;
     /** Host defaults show the reset action beside the label and details only while editing. */
     compact?: boolean;
+    /** In a list of results: the section it is in, which tells apart settings of the same name. */
+    place?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
@@ -82,6 +85,7 @@
 
   const uid = $props.id();
   const id = `${uid}-control`;
+  let row = $state<HTMLElement>();
   const kind = $derived(setting.control.kind);
   const description = $derived(kind === 'rom-profiles'
     ? 'Each profile scans one folder and opens its ROMs with the chosen emulator. Games keep this PC’s stream defaults unless overridden.'
@@ -106,6 +110,8 @@
   const fallback = $derived(describeDefault(setting));
   /** Reset only when it does something Undo does not. */
   const canReset = $derived(differs && !resetting && (stored || !marked));
+  /** Undo and Reset go away with what they did: the focus moves to the value they changed. */
+  const toControl = () => row?.querySelector<HTMLElement>('.control :is(input, select, textarea, button):not(:disabled)');
   const hasMeta = $derived(showKey || marked || resetting || (!compact && differs));
 </script>
 
@@ -117,6 +123,7 @@
   class:full
   class:switch-row={kind === 'toggle'}
   data-setting={setting.key}
+  bind:this={row}
 >
   <div class="layout" class:has-meta={hasMeta}>
     <div class="text">
@@ -129,18 +136,17 @@
             <label class="label" for={id}>{setting.label}</label>
           {/if}{#if setting.details}<InfoTip label={setting.label} text={setting.details} />{/if}
         </span>
+        {#if place && place !== setting.label}<span class="tag">{place}</span>{/if}
         {#if unavailable}<span class="tag" data-unavailable>{unavailable}</span>{/if}
         {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
-            aria-label="Reset to default for {setting.label}" onclick={onreset}>
-            <Icon name="refresh" size={16} />
-          </button>
+            aria-label="Reset to default for {setting.label}" onclick={onreset} use:returnFocus={toControl}>Reset</button>
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
       {#if inactive}
-        <p class="dependency">{reason ?? setting.inactiveHint ?? 'This setting is conditional. Review the related choices in this category.'}</p>
+        <p class="dependency">{reason ?? setting.inactiveHint ?? 'This has no effect with the current settings on this PC.'}</p>
       {/if}
     </div>
 
@@ -189,9 +195,7 @@
     </div>
 
     {#if setting.key === 'virtual_display_layout' && !unavailable}
-      <div class="visual-preview">
-        <DisplayLayoutPreview value={String(value ?? 'exclusive')} {onchange} />
-      </div>
+      <div class="drawing"><DisplayLayoutPreview value={String(value ?? 'exclusive')} /></div>
     {/if}
 
     {#if hasMeta}
@@ -206,7 +210,7 @@
           <span class="previous">Saved <bdi>{previous}</bdi></span>
         {/if}
         {#if marked || resetting}
-          <button type="button" class="link" onclick={onundo}>
+          <button type="button" class="link" onclick={onundo} use:returnFocus={toControl}>
             Undo<span class="visually-hidden">{` ${setting.label}`}</span>
           </button>
         {/if}
@@ -214,7 +218,7 @@
           <span>Default: <span class="default" class:mono={fallback.literal}>{fallback.text}</span></span>
         {/if}
         {#if !compact && canReset}
-          <button type="button" class="link" onclick={onreset}>
+          <button type="button" class="link" onclick={onreset} use:returnFocus={toControl}>
             Reset to default<span class="visually-hidden">{` for ${setting.label}`}</span>
           </button>
         {/if}
@@ -225,56 +229,65 @@
 
 <style>
   .fixed {
-    margin-top: 0.5rem;
+    margin-top: var(--space-2);
   }
-  .visual-preview {
+  .drawing {
     grid-column: 1 / -1;
-    max-width: 520px;
   }
   .setting {
     container: setting / inline-size;
+    position: relative;
     min-width: 0;
     scroll-margin-block: var(--sticky-offset, var(--space-4)) 144px;
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 332px);
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .compact .layout {
-    padding-block: calc(var(--space-4) + var(--space-1));
+    padding-block: var(--space-4);
     grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
   }
+  /* A switch needs no column of its own, so its words get the room. */
+  .switch-row .layout { grid-template-columns: minmax(0, 1fr) auto; }
   .compact .layout:not(.has-meta) { align-items: center; }
   .reset {
-    display: inline-grid;
-    place-items: center;
-    width: var(--control-height);
+    min-width: var(--control-height);
     height: var(--control-height);
     margin-block: calc((var(--space-5) - var(--control-height)) / 2);
-    border-radius: var(--radius);
-    background: transparent;
+    padding-inline: var(--space-2);
     border: 0;
+    background: none;
     color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
     cursor: pointer;
   }
-  .reset:hover { color: var(--ink); background: var(--sunken); }
-  .has-meta {
+  .reset:hover { color: var(--ink); }
+  /* A link's 44 px target already leaves air around it. */
+  .layout:has(> .meta .link):not(:has(> .drawing)) { padding-block-end: var(--space-2); }
+  .layout.has-meta {
     grid-template-rows: auto 1fr;
     grid-template-areas:
       'text control'
       'meta control';
   }
-  .marked .layout {
-    box-shadow: var(--mark-accent);
+  /* What Save changes would save: a short mark at the start of the row. */
+  .marked::before {
+    position: absolute;
+    inset-block: var(--space-3);
+    inset-inline-start: 0;
+    inline-size: 3px;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    background: var(--ink);
+    content: '';
   }
   .previous bdi { color: var(--ink); font-weight: var(--weight-medium); }
-  .invalid .layout {
-    box-shadow: var(--mark-danger);
-  }
+  .invalid::before { background: var(--danger); }
   .text {
     grid-area: text;
     display: grid;
@@ -286,7 +299,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
+    gap: var(--space-1) var(--space-3);
     min-height: 22px;
   }
   .name {
@@ -300,27 +313,32 @@
   label.label {
     cursor: pointer;
   }
+  /* The label keeps room for its (i) after the last word and the (i) stands in it, so it never wraps alone. */
+  .label:has(+ :global(.info)) {
+    padding-inline-end: var(--space-6);
+  }
+  .label + :global(.info) {
+    margin-inline-start: calc((24px - var(--control-height)) / 2 - 24px);
+  }
   .tag {
-    padding-inline-start: var(--space-2);
-    border-inline-start: 1px solid var(--line);
+    max-width: 100%;
+    color: var(--muted);
     font-size: var(--text-xs);
     line-height: 18px;
-    color: var(--muted);
-    max-width: 100%;
   }
   .description {
     font-size: var(--text-sm);
     color: var(--muted);
     line-height: 1.45;
     max-width: 68ch;
+    text-wrap: pretty;
   }
   .dependency {
     margin-top: 2px;
+    max-width: 68ch;
     color: var(--ink-2);
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     line-height: 1.45;
-    padding-left: var(--space-2);
-    border-left: 2px solid var(--line-strong);
   }
   .meta {
     grid-area: meta;
@@ -337,7 +355,7 @@
     overflow-wrap: anywhere;
   }
   .state {
-    color: var(--accent-text);
+    color: var(--ink);
     font-weight: var(--weight-semibold);
   }
   .invalid .state {
@@ -347,12 +365,15 @@
     color: var(--ink-2);
     overflow-wrap: anywhere;
   }
+  /* A full target. The line it stands in grows with it: two of them on two lines must not overlap. */
   .link {
     min-height: var(--control-height);
+    margin-block: calc(-1 * var(--space-1-5));
     min-width: var(--control-height);
     border: 0;
     padding: 0;
     background: none;
+    text-align: start;
     color: var(--ink-2);
     font-weight: var(--weight-medium);
     font-size: var(--text-sm);
@@ -389,14 +410,13 @@
       'control';
     row-gap: var(--space-2);
   }
-  .full .has-meta {
+  .full .layout.has-meta {
+    grid-template-rows: none;
+    row-gap: var(--space-2);
     grid-template-areas:
       'text'
       'control'
       'meta';
-  }
-  .full .control {
-    max-width: 760px;
   }
   @container setting (max-width: 620px) {
     .layout, .compact .layout {
@@ -406,13 +426,14 @@
         'text'
         'control';
       gap: var(--space-2);
-      padding: var(--space-4);
     }
     .layout.has-meta {
+      grid-template-rows: none;
       grid-template-areas:
         'text'
         'control'
         'meta';
+      row-gap: var(--space-2);
     }
     /* A switch stays beside its label, as on a phone's own settings. */
     .switch-row .layout, .compact.switch-row .layout:not(.has-meta) {

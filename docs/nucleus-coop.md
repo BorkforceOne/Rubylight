@@ -21,8 +21,8 @@ controller to its own device. This enables two modes:
    administrator rights). In the console, open **Games**, select the game and,
    under **Play together**, choose that folder and select **Use this
    folder**. Rubylight checks it and downloads nothing itself.
-2. If the game has no Nucleus Co-op handler yet, the panel offers **Open
-   Nucleus Co-op on this PC**. Search the handler hub for the game there,
+2. If the game has no Nucleus Co-op handler yet, the panel offers **Open the
+   co-op helper on this PC**. Search the handler hub for the game there,
    download the handler and add the game; the panel moves on by itself once
    the handler is present.
 3. When the panel shows how many players the game seats, start the game's
@@ -49,19 +49,19 @@ the [hardware matrix](hardware-matrix.md) records the tested configurations.
 
 ## Background streams
 
-The [default background game mode](configuration.md#background-streaming)
-is **Workstation**. It is unavailable in this build because Rubylight
-cannot verify that game audio and controllers stay separate. Rubylight
-explains the problem and leaves the game closed. It never switches modes
-automatically. [Workstations](everyday-use.md#workstations) describes the
-separate permissions and readiness checks.
+To play a game for a device while someone else uses the PC, choose
+**Settings → Games → Play together → Background game mode → Co-op helper** on
+the PC and save. Then turn on **Stream in the background** for a device
+(**Devices → (device) → Settings → Play in the background**,
+`background_stream`) or for one game (**Games → (game) → Behavior**,
+`background-stream`). Either one requests a private one-player session. Only
+the device that started it can return to it.
 
-To use the helper described here, select **All settings → Games → Play together →
-Background game mode → Co-op helper** on the PC and save. Enable **Devices →
-(device) → Play in the background** (`background_stream`) or **Games → (game) →
-Behavior → Stream in the background** (`background-stream`). Either flag
-requests a private one-player session. Only the device that started it can
-return to it.
+With **Workstation**, the [default mode](configuration.md#background-streaming),
+these games stay closed in this version: Rubylight can't keep a game's sound
+and controllers separate from the PC's own yet. Turning Workstation Mode on
+doesn't change that. The device is told why, and Rubylight never switches
+modes by itself.
 
 The stream carries only the game's sound ([Game-only
 audio](configuration.md#game-only-audio)). The game plays on a virtual
@@ -248,7 +248,7 @@ if they need no administrator rights. Rubylight never asks you to turn a
 Windows security feature off. It tells the two apart by
 the signed-in user's token: Administrator protection elevates an
 administrator only into a separate account, which Rubylight never starts
-Nucleus Co-op as. **Open Nucleus Co-op on this PC** also needs an account
+Nucleus Co-op as. **Open the co-op helper on this PC** also needs an account
 Windows elevates; the panel says so before you press it, in the same words.
 
 Older versions sometimes wrote `background_mode = nucleus` automatically.
@@ -261,14 +261,13 @@ and show a message.
 The old child session setup stored a Windows password. Workstation never
 uses that password. On a PC where a development build set it up, Rubylight
 restores the original Windows settings at startup and deletes the saved
-password. If that fails, **Troubleshoot** (under **Advanced**
-in the console's sidebar) says why and offers **Restore again**.
+password.
 
 ## Installing Nucleus Co-op
 
 Rubylight downloads nothing. Download Nucleus Co-op 2.4.2 (`NucleusApp.zip`)
 from [its release page](https://github.com/SplitScreen-Me/splitscreenme-nucleus/releases/tag/v2.4.2), which a game's **Play together** panel and
-the Nucleus Co-op panel under **Advanced → Troubleshoot** link to. Setting it up needs an
+**Co-op helper** under **Advanced → Troubleshoot** link to. Setting it up needs an
 administrator at the PC:
 
 1. Unblock the zip before extracting it: right-click `NucleusApp.zip`, choose
@@ -276,8 +275,8 @@ administrator at the PC:
    zip that still carries the browser's Mark of the Web are refused.
 2. Unpack it into a folder under `C:\Program Files`. Windows asks once for
    administrator rights (one UAC prompt) to write there.
-3. Choose that folder on either panel (type it or **Browse**) and select
-   **Use this folder**.
+3. Choose that folder on the game's **Play together** panel (type it or
+   **Browse**) and select **Use this folder**.
 
 The host checks the folder before it keeps it as `nucleus_path`, and refuses
 it with the reason, saving nothing, when:
@@ -302,7 +301,7 @@ it with the reason, saving nothing, when:
 - a file in it still carries the Mark of the Web (**Blocked by Windows**):
   unblock the zip and unpack it again into a new folder.
 
-**Forget this folder** on either panel clears `nucleus_path`. Neither it nor
+**Forget this folder** there clears `nucleus_path`. Neither it nor
 **Use this folder** works while a co-op or background session runs: end the
 session first.
 
@@ -310,14 +309,14 @@ The panels show the state with the host's reason. Saving the folder under
 **Settings** checks it the same way and refuses the whole save with the
 reason. A `nucleus_path` written into `sunshine.conf` by hand is checked at
 each launch. While Nucleus Co-op isn't set up, or its folder is refused, co-op and
-helper-based background launches answer 503 and **Open Nucleus Co-op on this PC** is
+helper-based background launches answer 503 and **Open the co-op helper on this PC** is
 refused, each with the reason. Sessions turn Nucleus Co-op's own folder check
-off, but the window **Open Nucleus Co-op on this PC** opens may warn about a
+off, but the window **Open the co-op helper on this PC** opens may warn about a
 folder under `C:\Program Files`; that warning doesn't apply here.
 
 Earlier Rubylight versions downloaded Nucleus Co-op into
 `C:\ProgramData\Butterpollo\nucleus\2.4.2`. With no folder chosen, that
-install keeps working (the Nucleus Co-op panel under **Advanced →
+install keeps working (**Co-op helper** under **Advanced →
 Troubleshoot** shows it as **Earlier install**); choosing a
 folder takes over from it. A folder kept as `nucleus_path` that isn't 2.4.2
 (one an earlier version allowed) falls back to that install while it exists:
@@ -329,11 +328,11 @@ signed-in user's `AppData\Local\Butterpollo\nucleus-webview`.
 
 Nucleus Co-op launches a game through its **handler** for that game. Handlers
 come from Nucleus Co-op's handler hub and are your own content: Rubylight
-ships none. When a game has none, its Play together panel says so: **Open
-Nucleus Co-op on this PC** opens Nucleus Co-op on the PC's screen, where you
+ships none. When a game has none, its Play together panel says so: **Open the
+co-op helper on this PC** opens Nucleus Co-op on the PC's screen, where you
 search its handler hub for the game, download the handler and add the game.
-The panel moves on by itself once the handler is there. **Close Nucleus
-Co-op** beside it closes that window again, and the next co-op or background
+The panel moves on by itself once the handler is there. **Close the co-op
+helper** beside it closes that window again, and the next co-op or background
 stream closes it by itself first; if it won't close (it is asking you
 something), the stream is refused until you answer it at the PC. Only
 Nucleus Co-op itself is closed: what it started (a browser, a game) is left
@@ -403,7 +402,7 @@ answers them, so its profile keeps auto-play and can still start twice.
 
 Each app whose game has a handler gets a second library entry, **\<app>
 (Co-op)**, which sorts next to the game. The game's Play together panel says
-how many players it seats and can hide the entry (**Show "\<app> (Co-op)" in
+how many players it seats and can hide the entry (**Show “\<app> (Co-op)” in
 the library**, the app setting `coop-entry`). The first device that launches it starts a session with
 one slot per player: the handler's maximum, capped at 4 and at
 `nucleus_coop_players` (1 to 4, 4 by default). Every other device that
@@ -411,7 +410,7 @@ launches the same entry joins the running session in a free slot. Any
 Moonlight client can join this way.
 
 Joining a session that someone else started needs **Can join co-op games**
-(`coop_join`) on the device's page in the console. A device that never set it
+(`coop_join`) in the device's **Settings** on **Devices**. A device that never set it
 follows Launch apps, so every device with Play games joins. Joining launches the
 co-op entry, so a device without Launch apps (Watch only) never joins, and the
 console keeps the switch off for it and leaves it out of the invite list. An explicit off
@@ -439,7 +438,7 @@ Ending a session stops Nucleus Co-op and every instance, and ends each
 player's stream. A session also ends when every player has left, when an
 instance crashes, or when its start fails. For a minute after, Home says
 which ended last and why, and the log keeps it. Nucleus Co-op's folder and
-why it can't run from it are in the Nucleus Co-op panel under **Advanced → Troubleshoot**.
+why it can't run from it are under **Advanced → Troubleshoot → Co-op helper**.
 
 ## Limits
 

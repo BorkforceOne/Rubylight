@@ -514,6 +514,15 @@ impl PairedState {
         }
         found
     }
+    /// The device whose certificate matches one [`Self::client_by_certificate`] refuses: switched
+    /// off, or without any permission. Only for telling that device why.
+    pub fn refused_by_certificate(&self, der: &[u8]) -> Option<&Client> {
+        self.clients.iter().find(|c| {
+            (!c.enabled || c.perm == 0)
+                && !c.cert.trim().is_empty()
+                && c.der().is_ok_and(|own| crypto::equal(&own, der))
+        })
+    }
     /// A copy of the state to save after the lock it is guarded by is released, so readers do
     /// not wait for the disk. Take it under the lock the change was made under: snapshots and
     /// `save`s are written in the order they were taken, and an older one never replaces a

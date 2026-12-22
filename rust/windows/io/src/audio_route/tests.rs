@@ -6,7 +6,8 @@ use super::format::{
     virtual_format_version_matches, virtual_format_version_path, virtual_formats,
 };
 use super::journal::{
-    RestoreBackend, originals, path, restore_with, restore_with_logging_lock, save_with,
+    RestoreBackend, originals, path, restore_with, restore_with_logging_lock,
+    restore_with_logging_lock_report, save_with,
 };
 use super::microphone::{
     check_matched, matching_playback_format, microphone_path, microphone_pending,

@@ -20,8 +20,9 @@ pub use security::{
     restrict, restrict_except, trusted_ancestors, trusted_parents, trusted_tree,
 };
 pub use services::{
-    delete_service, install_service, service_program, service_running, set_service_display_name,
-    start_service, start_service_unless_disabled, stop_service, wait_stopped,
+    delete_service, install_service, service_disabled, service_program, service_running,
+    set_service_display_name, start_service, start_service_unless_disabled, stop_service,
+    wait_stopped,
 };
 
 use crate::log::line;

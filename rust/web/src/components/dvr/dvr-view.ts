@@ -6,6 +6,7 @@
 import type { Status } from '../StatusPill.svelte';
 import { ApiError, type ClipSummary, type ConsoleDvrStatus, type DvrReason, type DvrStatus } from '../../lib/api';
 import { errorMessage } from '../../lib/errors';
+import { when } from '../../lib/format';
 
 /** Where the Instant replay setting lives: the Settings page opens it and scrolls to the row. */
 export const DVR_SETTING_HREF = '/settings/picture?setting=dvr_enabled';
@@ -15,8 +16,8 @@ export const DVR_QUOTA_HREF = '/settings/picture?setting=dvr_quota_gb';
 /** One sentence per reason: what is wrong and what to do. */
 const REASONS: Record<DvrReason, string> = {
   none: '',
-  disabled: 'Instant Replay is turned off on this PC. Enable Stream DVR in Rubylight settings to save clips.',
-  pyrowave: 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use Stream DVR.',
+  disabled: 'Instant Replay is turned off on this PC. Enable “Instant replay & clips” in Rubylight settings to save clips.',
+  pyrowave: 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use “Instant replay & clips”.',
   disk_full: 'Not enough free disk space on the host PC to save this clip. Free up space or delete older clips.',
   quota_exceeded: 'Not enough free disk space on the host PC to save this clip. Free up space or delete older clips.',
   no_keyframe_yet: 'Waiting for the stream to capture a full frame. Try saving again in a moment.',
@@ -61,14 +62,12 @@ export function liveStatus(dvr: ConsoleDvrStatus): { status: Status; label: stri
   }
 }
 
-/** The sentence under the pill: how much replay is ready, the recording's time, or why not. */
+/** The sentence under the pill: how much replay is ready to save, or why not. */
 export function liveLine(dvr: ConsoleDvrStatus): string {
   if (!dvr.enabled) return reasonText('disabled');
   if (dvr.reason !== 'none' && dvr.state !== 'armed' && dvr.state !== 'recording') return reasonText(dvr.reason);
-  const ready = `Last ${Math.min(dvr.ring_buffered_secs, dvr.ring_capacity_secs || dvr.ring_buffered_secs)} s of ${dvr.ring_capacity_secs} s ready to save.`;
-  if (dvr.state === 'recording' || dvr.recording) return `Recording ${clock(dvr.recording_elapsed_secs)}. ${ready}`;
   if (dvr.state === 'saving') return 'Writing the clip to the clips folder…';
-  return ready;
+  return `Last ${Math.min(dvr.ring_buffered_secs, dvr.ring_capacity_secs || dvr.ring_buffered_secs)} s of ${dvr.ring_capacity_secs} s ready to save.`;
 }
 
 /** Whether Save clip can be pressed now. */
@@ -160,7 +159,7 @@ export function kindLabel(kind: string): string {
 
 /** When the clip was saved, as a local date and time. */
 export function savedAt(unixMs: number): string {
-  return unixMs ? new Date(unixMs).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '–';
+  return unixMs ? when(unixMs / 1000) : '–';
 }
 
 /** The clip's name in a dialog or a toast. */

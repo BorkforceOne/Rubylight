@@ -13,9 +13,9 @@ on:
     # commit builds it in the windows job. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/actions/setup-windows-rust/**']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/actions/setup-windows-rust/**']
   pull_request:
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/actions/setup-windows-rust/**']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/actions/setup-windows-rust/**']
   workflow_dispatch:
     inputs:
       publish:
@@ -272,12 +272,7 @@ jobs:
       # HLSL sources, flags and d3dcompiler_47.dll metadata; saves ~25 min per job.
       - name: Compute shader cache key
         id: shader-cache-key
-        run: |
-          $key = python -c "import hashlib, os, pathlib; h = hashlib.sha256(); [h.update(f.encode() + b'\0' + str(len(b := pathlib.Path(f).read_bytes())).encode() + b':' + b) for f in ('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs')]; dll = pathlib.Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'd3dcompiler_47.dll'; st = dll.stat() if dll.is_file() else None; h.update(f'{st.st_size}:{st.st_mtime_ns}'.encode() if st else b'unavailable'); print(h.hexdigest()[:16])"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $key = "$key".Trim()
-          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected shader cache key: $key" }
-          "key=$key" >> $env:GITHUB_OUTPUT
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         with:
@@ -288,12 +283,7 @@ jobs:
       # (excluding workspace.package.version) so caches survive version bumps.
       - name: Compute Rust cache key
         id: rust-cache-key
-        run: |
-          $key = python -c "import hashlib, json, pathlib, tomllib; c = tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8')); t = tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text(encoding='utf-8')); p = json.dumps({'profile': c.get('profile', {}), 'patch': c.get('patch', {}), 'toolchain': t}, sort_keys=True); print(hashlib.sha256(p.encode('utf-8')).hexdigest()[:16])"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $key = "$key".Trim()
-          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected Rust cache key: $key" }
-          "key=$key" >> $env:GITHUB_OUTPUT
+        run: python .github/actions/setup-windows-rust/cache_keys.py rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
@@ -311,8 +301,15 @@ jobs:
         with: &sdk-save
           path: *sdk-paths
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
+      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
+      # but only when every shader is there.
+      - name: Check for new compiled shaders
+        id: new-shaders
+        if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: github.ref == 'refs/heads/main' && steps.shader-cache.outputs.cache-hit != 'true'
+        if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
@@ -329,6 +326,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       # Exposed before Swatinem/rust-cache so the cache key matches build.ps1's lld linker flags.
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
+      # Clippy runs nothing, so it needs no compiled shaders (rust/windows/abi/build_shaders.rs).
+      BUTTERPOLLO_SHADER_PLACEHOLDERS: 1
     defaults:
       run:
         shell: pwsh
@@ -351,30 +350,12 @@ jobs:
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         with: *sdk-restore
-      - name: Compute shader cache key
-        id: shader-cache-key
-        run: |
-          $key = python -c "import hashlib, os, pathlib; h = hashlib.sha256(); [h.update(f.encode() + b'\0' + str(len(b := pathlib.Path(f).read_bytes())).encode() + b':' + b) for f in ('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs')]; dll = pathlib.Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'd3dcompiler_47.dll'; st = dll.stat() if dll.is_file() else None; h.update(f'{st.st_size}:{st.st_mtime_ns}'.encode() if st else b'unavailable'); print(h.hexdigest()[:16])"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $key = "$key".Trim()
-          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected shader cache key: $key" }
-          "key=$key" >> $env:GITHUB_OUTPUT
-      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        id: shader-cache
-        with:
-          path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
       # id); hash normalized [profile.*], [patch.*] and rust-toolchain.toml
       # (excluding workspace.package.version) so caches survive version bumps.
       - name: Compute Rust cache key
         id: rust-cache-key
-        run: |
-          $key = python -c "import hashlib, json, pathlib, tomllib; c = tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8')); t = tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text(encoding='utf-8')); p = json.dumps({'profile': c.get('profile', {}), 'patch': c.get('patch', {}), 'toolchain': t}, sort_keys=True); print(hashlib.sha256(p.encode('utf-8')).hexdigest()[:16])"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $key = "$key".Trim()
-          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected Rust cache key: $key" }
-          "key=$key" >> $env:GITHUB_OUTPUT
+        run: python .github/actions/setup-windows-rust/cache_keys.py rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: '. -> ../../_temp/butterpollo-rust-target'
@@ -390,11 +371,6 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
-      - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: github.ref == 'refs/heads/main' && steps.shader-cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: ${{ steps.shader-cache.outputs.cache-primary-key }}
   # Web console typecheck, build check and unit tests (parallel with Windows lint).
   web-lint:
     needs: tag
@@ -472,12 +448,7 @@ jobs:
       - name: Compute shader cache key
         id: shader-cache-key
         if: env.SIGNPATH_ENABLED != 'true'
-        run: |
-          $key = python -c "import hashlib, os, pathlib; h = hashlib.sha256(); [h.update(f.encode() + b'\0' + str(len(b := pathlib.Path(f).read_bytes())).encode() + b':' + b) for f in ('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs')]; dll = pathlib.Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'd3dcompiler_47.dll'; st = dll.stat() if dll.is_file() else None; h.update(f'{st.st_size}:{st.st_mtime_ns}'.encode() if st else b'unavailable'); print(h.hexdigest()[:16])"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $key = "$key".Trim()
-          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected shader cache key: $key" }
-          "key=$key" >> $env:GITHUB_OUTPUT
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         if: env.SIGNPATH_ENABLED != 'true'
@@ -490,12 +461,7 @@ jobs:
       - name: Compute Rust cache key
         id: rust-cache-key
         if: env.SIGNPATH_ENABLED != 'true'
-        run: |
-          $key = python -c "import hashlib, json, pathlib, tomllib; c = tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8')); t = tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text(encoding='utf-8')); p = json.dumps({'profile': c.get('profile', {}), 'patch': c.get('patch', {}), 'toolchain': t}, sort_keys=True); print(hashlib.sha256(p.encode('utf-8')).hexdigest()[:16])"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $key = "$key".Trim()
-          if ($key -notmatch '^[0-9a-f]{16}$') { throw "Unexpected Rust cache key: $key" }
-          "key=$key" >> $env:GITHUB_OUTPUT
+        run: python .github/actions/setup-windows-rust/cache_keys.py rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: env.SIGNPATH_ENABLED != 'true'
         with:
@@ -693,8 +659,15 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
+      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
+      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
+      # but only when every shader is there.
+      - name: Check for new compiled shaders
+        id: new-shaders
+        if: ${{ always() && env.SIGNPATH_ENABLED != 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.shader-cache.outputs.cache-hit != 'true'
+        if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}

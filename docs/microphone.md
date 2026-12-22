@@ -8,8 +8,8 @@ A streaming device can send its microphone to the PC. Games and chat application
 
 ## On the PC
 
-- **Use the device microphone** (`stream_mic`, on by default) offers the microphone to every client. A device or app override can turn it off for one device or game.
-- The first time a device sends its microphone, Rubylight installs Steam Streaming Microphone from Steam's drivers, as it does Steam Streaming Speakers, when Steam is installed and **Install Steam audio drivers** (`install_steam_audio_drivers`) is on. If Windows makes the new device the default speaker or microphone, Rubylight puts your previous defaults back.
+- **Device microphone** (`stream_mic`, on by default) offers the microphone to every client. A device or app override can turn it off for one device or game.
+- The first time a device sends its microphone, Rubylight installs Steam Streaming Microphone from Steam's drivers, as it does Steam Streaming Speakers, when Steam is installed and **Auto-install Steam audio drivers** (`install_steam_audio_drivers`) is on. If Windows makes the new device the default speaker or microphone, Rubylight puts your previous defaults back.
 - Once a client sends its microphone and the virtual device opens, Rubylight selects **Microphone (Steam Streaming Microphone)** as the Windows default recording device for ordinary audio and communications. Applications that record from the system default then use the client's microphone. An app pinned to a specific microphone still needs its input changed to **Default** or **Microphone (Steam Streaming Microphone)**; an already-open recording session may need to be restarted.
 - When forwarding stops (mute, disconnect, or three seconds without microphone packets), Rubylight restores the previous microphone for each Windows role. A microphone you manually selected during forwarding is left alone. The choices are saved before switching and recovered after a host crash. The stream's speaker routing is independent of this microphone selection.
 - If Windows cannot change the default, forwarding continues and the stream card explains how to select **Microphone (Steam Streaming Microphone)** manually.
@@ -20,7 +20,7 @@ A streaming device can send its microphone to the PC. Games and chat application
 
 ## Microphone with no stream
 
-Nightjar's **Microphone only** makes the device the PC's microphone with no stream: no picture, no sound back to the device, no input and no app started, for voice chat while the game plays on the PC or another device. The device needs the **Launch apps** permission; a device that may only view streams cannot start one. Its microphone plays on Steam Streaming Microphone exactly as in a stream, with the same level limit, and **Use the device microphone** must be on. One microphone plays at a time; while another device's is playing, Nightjar says the microphone is in use on another device. The console lists such a session like any other. Clients start it through the [native API](native-api.md) (`session.mic_only`).
+Nightjar's **Microphone only** makes the device the PC's microphone with no stream: no picture, no sound back to the device, no input and no app started, for voice chat while the game plays on the PC or another device. The device needs the **Launch apps** permission; a device that may only view streams cannot start one. Its microphone plays on Steam Streaming Microphone exactly as in a stream, with the same level limit, and **Device microphone** must be on. One microphone plays at a time; while another device's is playing, Nightjar says the microphone is in use on another device. The console lists such a session like any other. Clients start it through the [native API](native-api.md) (`session.mic_only`).
 
 ## For client developers
 

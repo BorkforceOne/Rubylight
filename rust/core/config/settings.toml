@@ -681,7 +681,7 @@ tier = "home"
 category = "general"
 group = "Name and language"
 label = "PC name"
-description = "Name shown to client devices. Leave empty to use the Windows computer name; discovery updates after a restart."
+description = "Name your devices see. Leave empty to use the Windows computer name."
 control = { kind = "text", placeholder = "This PC's name" }
 
 [[setting]]
@@ -691,8 +691,8 @@ type = "enum"
 default = "en"
 category = "general"
 group = "Name and language"
-label = "Couch-menu and fallback console language"
-description = "Language for the Couch Menu and the fallback HTML console and connected tools. The main web console is English only."
+label = "Couch menu language"
+description = "Language of the couch menu you open during a stream. This console is in English only."
 control = { kind = "select", options_ref = "locales" }
 aliases = { match = "dash" }
 
@@ -704,7 +704,7 @@ default = true
 tier = "home"
 category = "network"
 group = "Pairing"
-label = "Allow new pairings"
+label = "Allow pairing"
 description = "Allow new devices to pair with this PC. Already paired devices continue working when turned off."
 control = { kind = "toggle" }
 
@@ -805,7 +805,7 @@ default = 0
 category = "general"
 group = "Sleep and wake"
 label = "Sleep after idle"
-description = "Put this PC to sleep after this many idle minutes. Devices will need Wake-on-LAN to wake it."
+description = "Put this PC to sleep when nobody has used it for this long. Set up waking it from a device first, or you cannot reach it while it sleeps."
 details = "Custom values range from 5 to 1440 minutes (0 disables). Active streams, web console use, local input, updates, and apps that block sleep reset the timer."
 control = { kind = "number", min = 0, max = 1440, step = 1, unit = "min", presets = [{ value = 0, label = "Never" }, { value = 15, label = "After 15 minutes" }, { value = 30, label = "After 30 minutes" }, { value = 60, label = "After 1 hour" }, { value = 120, label = "After 2 hours" }, { value = 240, label = "After 4 hours" }] }
 doc_summary = "Minutes of inactivity before putting this PC to sleep (0 disables)."
@@ -1042,8 +1042,8 @@ restart = true
 category = "network"
 group = "Discovery and internet"
 label = "Play over the internet"
-description = "Let paired Nightjar devices connect from outside your home network without manual port forwarding. Contacts public STUN and DHT servers."
-details = "Only paired Nightjar devices can decrypt the published connection info after pairing on your home network. Connection order: LAN, IPv6, router port map, then direct hole punch. Symmetric NAT on both sides still requires port forwarding. See the Privacy page for the public servers contacted."
+description = "Let paired Nightjar devices connect from outside your home network without manual port forwarding. Rubylight uses public servers to find the way to this PC."
+details = "Only paired Nightjar devices can decrypt the published connection info after pairing on your home network. Connection order: LAN, IPv6, router port map, then direct hole punch. Symmetric NAT on both sides still requires port forwarding. The STUN and DHT servers it contacts are listed under Privacy in Rubylight's documentation."
 control = { kind = "toggle" }
 doc_summary = "Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet)"
 
@@ -1335,7 +1335,7 @@ advanced = true
 category = "advanced"
 group = "MCP computer use"
 label = "Allow MCP Computer Use"
-description = "Let local MCP clients request screen, keyboard, and mouse control on this PC. Leave off unless you actively use an MCP assistant."
+description = "Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one."
 details = "Disabled by default for safety. All control stays behind session approval, human takeover preemption, the panic hotkey, and action rate limits. Host-wide only."
 control = { kind = "toggle" }
 validate = { kind = "bool", error = "mcp_computer_use_enabled must be true or false" }
@@ -1508,7 +1508,7 @@ override_allowed = true
 category = "audio"
 group = "Audio devices"
 label = "Audio output device"
-description = "Windows playback device to capture when PC audio stays active or no virtual speakers are used. Leave empty for the Windows default."
+description = "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows."
 details = "If the selected device is unavailable, the stream sends silence, reports the reason, and retries automatically."
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "audio" }
@@ -1523,7 +1523,7 @@ override_allowed = true
 category = "audio"
 group = "Audio devices"
 label = "Virtual audio device"
-description = "Virtual speakers set as the Windows default during a stream so your PC stays silent. Leave empty to use Steam Streaming Speakers."
+description = "Virtual speakers set as the Windows default during a stream so your PC stays silent. Automatic uses Steam Streaming Speakers."
 details = "When specified, this device is always captured even if a client keeps PC audio on. If unavailable, the stream sends silence and retries."
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "audio" }
@@ -1595,7 +1595,7 @@ group = "Virtual speakers"
 label = "Auto-install Steam audio drivers"
 description = "Automatically install Steam Streaming Speakers and Microphone when Steam is present and a stream needs them."
 details = "Provides silent PC streaming with 5.1/7.1 surround and microphone forwarding without extra setup."
-inactive_hint = "Enable Stream audio or Client microphone to use this setting."
+inactive_hint = "Enable Stream audio or Device microphone to use this setting."
 control = { kind = "toggle" }
 visible_when = { any = [{ ref = "streamsAudio" }, { on = "stream_mic", default = true }] }
 
@@ -1607,7 +1607,7 @@ default = true
 override_allowed = true
 category = "audio"
 group = "Microphone"
-label = "Client microphone"
+label = "Device microphone"
 description = "Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there."
 details = "Sets Steam Streaming Microphone as the Windows default input while active and restores your previous mic afterward. Apps with a fixed input must select Default or Steam Streaming Microphone."
 control = { kind = "toggle" }
@@ -2285,7 +2285,7 @@ tier = "home"
 category = "video"
 group = "Preset"
 label = "Stream preset"
-description = "Choose between lowest latency, balanced defaults, reference keyframes, or workstation pacing. Any setting changed below overrides the preset."
+description = "One choice for delay against picture quality. Balanced suits most networks, and a setting you change yourself overrides the preset."
 details = "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. Workstation keeps quality presets at defaults and disables the automatic gaming pace-based frame cap for steady desktop text and UI pacing. Can be overridden per app or device."
 control = { kind = "select", options_ref = "stream_presets" }
 aliases = { match = "dash" }
@@ -2330,6 +2330,7 @@ category = "video"
 group = "Capture"
 label = "When app window closes"
 description = "Choose whether to show the desktop or end the stream if the captured window closes for more than 5 seconds."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
 details = "The stream always ends when the app's process exits. If the window reopens, capture resumes automatically."
 control = { kind = "select", options = [{ value = "display", label = "Show display" }, { value = "end", label = "End stream" }] }
 aliases = { match = "case", spellings = { stop = "end", quit = "end" } }
@@ -2346,6 +2347,7 @@ category = "video"
 group = "Capture"
 label = "Window capture area"
 description = "Capture the full window or crop out the title bar and borders. Games that draw custom title bars keep them."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
 details = "Use Full window unless you play in windowed mode and want only the game area."
 control = { kind = "select", options = [{ value = "full", label = "Full window" }, { value = "client", label = "Content only (no borders)" }] }
 aliases = { match = "case", spellings = { content = "client", cropped = "client" } }
@@ -2363,6 +2365,7 @@ category = "video"
 group = "Capture"
 label = "Target executable"
 description = "Restrict window capture to a specific executable name (such as game.exe). Leave empty to match any window launched by the app."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
 control = { kind = "text", placeholder = "game.exe", mono = true }
 visible_when = { ref = "streamsWindow" }
 
@@ -2377,6 +2380,7 @@ category = "video"
 group = "Capture"
 label = "Window title filter"
 description = "Restrict window capture to windows whose title contains this text (case-insensitive). Leave empty to match any title."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
 control = { kind = "text" }
 visible_when = { ref = "streamsWindow" }
 
@@ -2643,7 +2647,7 @@ default = false
 category = "video"
 group = "Stream DVR and clips"
 label = "Instant replay & clips"
-description = "Buffer recent gameplay in RAM so you can save clips or record without re-encoding."
+description = "Keep the last moments of a stream in memory so you can save them as a clip, or record from now on."
 details = "Inserts a keyframe every 4 seconds. Saves MP4 clips (H.264/HEVC/AV1 + Opus) on a background thread without slowing the stream. Unavailable for PyroWave or passthrough audio."
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "dvr_enabled", doc = "Stream DVR: keep a replay buffer and save clips (`dvr_enabled`, off by default)." }
@@ -3092,7 +3096,7 @@ category = "encoders"
 group = "NVIDIA NVENC"
 label = "Quality preset"
 description = "Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest."
-details = "When Frame time guard is enabled, Rubylight automatically drops to a faster preset if frames would miss the FPS target."
+details = "Rubylight automatically uses a faster preset if frames would miss the frame rate."
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "select", options = [{ value = "1", label = "P1 (fastest)" }, { value = "2", label = "P2" }, { value = "3", label = "P3" }, { value = "4", label = "P4" }, { value = "5", label = "P5" }, { value = "6", label = "P6" }, { value = "7", label = "P7 (slowest)" }] }
 visible_when = { ref = "nvenc" }
@@ -3404,7 +3408,7 @@ restart = true
 category = "display"
 group = "Streamed display"
 label = "Physical display"
-description = "Monitor to stream when not using a virtual display. Leave empty for your primary monitor."
+description = "Monitor to stream when not using a virtual display. Automatic is your primary monitor."
 details = "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on)."
 control = { kind = "display" }
 doc_summary = "Physical monitor to stream when not using a virtual display (empty uses primary). Supports `window:<hwnd>/<pid>@<display>` for automated testing."
@@ -3419,8 +3423,8 @@ tier = "home"
 category = "display"
 group = "Streamed display"
 label = "Virtual display"
-description = "Create a virtual screen matching your client's resolution and refresh rate instead of streaming a physical monitor."
-details = "Default creates one virtual display per device on Windows 11 23H2+ and uses a physical monitor on older Windows. Shared uses a single virtual screen for all clients. Headless PCs with no active monitors always use a virtual display."
+description = "Stream a virtual screen in your device's resolution and refresh rate instead of one of this PC's monitors."
+details = "Automatic creates one virtual display per device on Windows 11 23H2+ and uses a physical monitor on older Windows. Shared uses a single virtual screen for all clients. Headless PCs with no active monitors always use a virtual display."
 control = { kind = "select", options = [{ value = "", label = "Automatic (per device on Win 11 23H2+)" }, { value = "disabled", label = "Off (use physical monitor)" }, { value = "per_client", label = "One per device" }, { value = "shared", label = "Shared across devices" }] }
 
 [[setting]]
@@ -3508,7 +3512,7 @@ override_allowed = true
 category = "display"
 group = "Resolution and refresh rate"
 label = "Display resolution"
-description = "Match device switches the streamed display to the client's requested resolution and restores it afterward."
+description = "Match device switches the streamed display to the device's resolution and restores it afterward."
 details = "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen."
 control = { kind = "select", options = [{ value = "auto", label = "Match device" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed resolution" }], fixed = { value = "manual", key = "dd_manual_resolution" } }
 
@@ -3540,7 +3544,7 @@ category = "display"
 group = "Resolution and refresh rate"
 label = "Display refresh rate"
 description = "Match stream sets the streamed display to the client's requested FPS and restores it afterward."
-details = "Highest available and Keep current apply to physical monitors only. Virtual displays follow Virtual display refresh under Frame limiting."
+details = "Highest available and Keep current apply to physical monitors only. Virtual displays follow Virtual display refresh rate under Frame limiter."
 control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "prefer_highest", label = "Highest available" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed refresh rate" }], fixed = { value = "manual", key = "dd_manual_refresh_rate" } }
 
 [[setting]]
@@ -3680,7 +3684,7 @@ category = "display"
 group = "Remote monitors"
 label = "Remove remote monitor"
 description = "Choose when to remove a remote monitor from Windows: never, when the stream ends, or immediately on disconnect."
-details = "When stream ends allows brief resumes without leaving stray displays behind. Never keeps the monitor until the next stream ends."
+details = "When stream ends allows brief resumes without leaving stray displays behind. Never keeps the monitor in Windows so the device can resume where it was."
 control = { kind = "select", options = [{ value = "never", label = "Never" }, { value = "stream_end", label = "When stream ends" }, { value = "disconnect", label = "On disconnect" }] }
 doc_default = "`never`"
 rust_accessor = { kind = "enum_ci", method = "remove_remote_monitor", ret = "RemoveRemoteMonitor", variants = [["never", "RemoveRemoteMonitor::Never"], ["stream_end", "RemoveRemoteMonitor::StreamEnd"], ["disconnect", "RemoveRemoteMonitor::Disconnect"]], doc = "When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`." }
@@ -3717,7 +3721,7 @@ override_allowed = true
 category = "frame-limiting"
 group = "Frame limiter"
 label = "Frame limiter"
-description = "Automatic caps virtual displays with RTSS while leaving physical monitors uncapped. Always caps both; Off never touches RTSS even on high-refresh virtual displays."
+description = "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only."
 details = "Requires RTSS. In Automatic mode, capping turns off if the display refresh is below 1.5x the cap to avoid periodic stutter."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic (virtual displays)" }, { value = "always", label = "Always (physical and virtual)" }, { value = "off", label = "Off (never use RTSS)" }] }
 aliases = { match = "letters", spellings = { true = "always", 1 = "always", yes = "always", on = "always", enabled = "always", enable = "always", false = "off", 0 = "off", no = "off", disabled = "off", disable = "off", none = "off", automatic = "auto" } }
@@ -3745,7 +3749,7 @@ group = "Frame limiter"
 label = "Virtual display refresh rate"
 description = "Runs the virtual display at a multiple of the stream rate or a fixed ceiling for smoother pacing. Leave on 2× unless tuning frame pacing; use Off to match the stream rate."
 doc_summary = "Virtual display refresh mode: `legacy` (2× stream rate, default), `enabled` (4×), `480hz` (fixed 480 Hz), `vrr` (fixed 1000 Hz), or `disabled` (match stream rate and turn off automatic FPS capping). Arbitrary Hz values such as `120hz` are unsupported; use `disabled` to match the stream rate or `legacy` for 2×."
-details = "All modes except disabled enable automatic FPS capping when Frame limiter is set to Automatic, and use 1000 Hz for VRR clients. Arbitrary Hz strings like 120hz are unsupported—use disabled to match the stream rate or legacy for 2×. Falls back to the highest supported rate if a mode is rejected."
+details = "All choices except Off cap the frame rate when Frame limiter is set to Automatic, and use 1000 Hz for VRR devices. Falls back to the highest supported rate if a mode is rejected."
 control = { kind = "select", options = [{ value = "legacy", label = "2× stream rate" }, { value = "enabled", label = "4× stream rate" }, { value = "480hz", label = "480 Hz" }, { value = "vrr", label = "1000 Hz" }, { value = "disabled", label = "Off (match stream rate)" }] }
 aliases = { match = "letters", spellings = { 0 = "disabled", 1 = "enabled", 480 = "480hz", 1000 = "vrr", 2x = "legacy", fixed-2x = "legacy", 8x = "480hz", fixed-480hz = "480hz", enable = "enabled", true = "enabled", yes = "enabled", on = "enabled", smooth = "enabled", smoother = "enabled", fixed-1000hz = "vrr", 1000hz = "vrr", disable = "disabled", false = "disabled", no = "disabled", off = "disabled" } }
 
@@ -3843,7 +3847,7 @@ category = "hdr"
 group = "RTX HDR"
 label = "RTX HDR"
 description = "Convert SDR games into HDR using NVIDIA RTX HDR (adds GPU load). Enables RTX HDR by default unless overridden per device, app, or stream."
-details = "Activates only when the client requests HDR. Keeps the PC display in SDR and uses Peak brightness above."
+details = "Activates only when the client requests HDR. Keeps the PC display in SDR and uses Virtual display peak brightness."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
 control = { kind = "toggle" }
 visible_when = { ref = "rtxHdr" }
@@ -4030,7 +4034,7 @@ default = false
 override_allowed = true
 category = "library"
 group = "App behavior"
-label = "Stream-scoped Steam Big Picture"
+label = "Open Steam Big Picture for Steam games"
 description = "Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam."
 details = "Applies only to Steam-mediated library games. Disconnecting and resuming keeps Big Picture open, and exiting skips closing if Steam is no longer running so Steam is never started back up."
 control = { kind = "toggle" }
@@ -4069,7 +4073,7 @@ default = true
 category = "library"
 group = "Library sync"
 label = "Remove uninstalled games"
-description = "Automatically remove synced entries when a game is uninstalled. Manually added apps are never removed."
+description = "Automatically remove synced entries when a game is uninstalled. Games you added or edited yourself are never removed."
 details = "In recent-games mode, entries that drop out of the recent list are always removed."
 control = { kind = "toggle" }
 
@@ -4508,10 +4512,10 @@ type = "enum"
 default = "off"
 category = "library"
 group = "Play together"
-label = "Guest join behavior"
-description = "Controls what happens when another paired device joins your active game. Ask player lets you approve each guest; Off joins normally."
-details = "Ask player gives 45 seconds to approve on the active device or web console before refusing. Guests share video and audio with their own controller and permissions."
-control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask player" }, { value = "allow", label = "Allow automatically" }] }
+label = "When another device joins the running game"
+description = "Ask the player lets you approve each guest during the game. Off lets paired devices join as usual."
+details = "The player has 45 seconds to answer on their device or in this console, then the guest is refused. Guests share video and audio with their own controller and permissions."
+control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask the player" }, { value = "allow", label = "Let in without asking" }] }
 caution_when = { when = { str_trim_eq = "guest_join", default = "", value = "allow" }, message = "Other paired devices can join your active game as guests without asking." }
 doc_summary = "Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`)."
 
@@ -4524,6 +4528,7 @@ category = "library"
 group = "Play together"
 label = "Default guest permissions"
 description = "Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows."
+inactive_hint = "Choose Ask the player or Let in without asking under When another device joins the running game."
 details = "View only shares video and audio. Controller adds a separate player gamepad. Full input also allows keyboard, mouse, clipboard, USB, and microphone."
 control = { kind = "select", options = [{ value = "view", label = "View only" }, { value = "controller", label = "Controller only" }, { value = "controller-keyboard-mouse", label = "Controller, keyboard, and mouse" }] }
 visible_when = { str_trim_neq = "guest_join", default = "off", value = "off" }
@@ -4570,6 +4575,7 @@ category = "input"
 group = "Mouse, pen and touch"
 label = "Touch sensitivity"
 description = "Pointer and two-finger scroll speed percentage in Trackpad touch mode."
+inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
 control = { kind = "number", min = 25, max = 400, step = 1, unit = "%" }
 validate = { kind = "int_range", min = 25, max = 400, error = "touch_sensitivity must be between 25 and 400" }
 visible_when = { raw_neq = "touch_mode", default = "client", value = "client" }
@@ -4587,6 +4593,7 @@ category = "input"
 group = "Mouse, pen and touch"
 label = "Touch gestures"
 description = "In Mouse or Trackpad touch mode, use two fingers to scroll and two-finger tap to right-click."
+inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
 control = { kind = "toggle" }
 visible_when = { raw_neq = "touch_mode", default = "client", value = "client" }
 rust_accessor = { kind = "bool", method = "touch_gestures", doc = "Multi-finger touch gestures as scrolling and clicks (on by default)." }
@@ -4602,7 +4609,7 @@ settings_30_default = "true"
 category = "input"
 group = "Mouse, pen and touch"
 label = "Client-rendered cursor"
-description = "Let the client draw the mouse cursor locally for zero cursor lag. Requires Desktop Duplication capture; otherwise the cursor stays in the video."
+description = "Let the client draw the mouse cursor locally for zero cursor lag. Works on Rubylight's virtual displays and with Desktop Duplication; otherwise the cursor stays in the video."
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "client_cursor", doc = "Let a device draw the cursor itself (on by default)." }
 
@@ -4664,7 +4671,7 @@ settings_30_default = "workstation"
 category = "library"
 group = "Play together"
 label = "Background game mode"
-description = "Workstation blocks the game if Windows isolation checks fail. Choose Co-op helper to use the helper for supported background games."
+description = "How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version."
 details = "Applies to the next background launch. Co-op games always use the helper. Background gaming grants no access to the Work desktop."
 control = { kind = "select", options = [{ value = "workstation", label = "Workstation" }, { value = "coop_helper", label = "Co-op helper" }] }
 

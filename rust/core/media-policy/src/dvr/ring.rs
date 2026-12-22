@@ -158,17 +158,12 @@ impl Ring {
     ) -> Pushed {
         let bytes = frame.data.len();
         if frame.idr {
-            let sets = ParamSets::from_frame(info.codec, &frame.data);
-            let params = if sets.is_complete(info.codec) {
-                Some(sets)
-            } else {
-                // A keyframe without in-band sets continues the epoch it belongs to.
-                self.config
-                    .as_ref()
-                    .filter(|config| config.info.codec == info.codec)
-                    .map(|config| config.params.clone())
-            };
-            let Some(params) = params else {
+            let current = self
+                .config
+                .as_ref()
+                .filter(|config| config.info.codec == info.codec)
+                .map(|config| &config.params);
+            let Some(params) = ParamSets::for_keyframe(info.codec, &frame.data, current) else {
                 if let Some(out) = recycled.as_deref_mut() {
                     Self::recycle_frame(frame, out);
                 }
@@ -177,8 +172,9 @@ impl Ring {
             let changed = self
                 .config
                 .as_ref()
-                .is_none_or(|config| config.info != *info || config.params != params);
+                .is_none_or(|config| config.info != *info || config.params != *params);
             if changed {
+                let params = params.into_owned();
                 // A clip never mixes epochs, so the old one can go now.
                 if let Some(out) = recycled.as_deref_mut() {
                     for gop in self.gops.drain(..) {

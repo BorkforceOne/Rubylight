@@ -45,13 +45,16 @@ CARGO_VERSION_RE = re.compile(r'(?m)^version = "([^"]+)"')
 GRADLE_VERSION_NAME_RE = re.compile(r'(?m)^([ \t]*versionName[ \t]+)"([^"]+)"')
 GRADLE_VERSION_CODE_RE = re.compile(r"(?m)^([ \t]*versionCode[ \t]*=?[ \t]*)(\d+)")
 DETAILS_BLOCK_RE = re.compile(r"(?is)<details\b[^>]*>.*?</details>")
-THANKS_CREDIT_RE = re.compile(
-    r"Thanks to \*\*([^*]+)\*\* \(@(?P<login>[A-Za-z0-9-]+),\s*"
+CREDIT_PATTERN = (
+    r"\*\*([^*]+)\*\* \(@(?P<login>[A-Za-z0-9-]+),\s*"
     r"(?:\[[^\]]+\]\(https://github\.com/RamazanKara/(?P<md_repo>Rubylight|nightjar)/(?:pull|issues)/(?P<md_num>\d+)\)"
     r"|https://github\.com/RamazanKara/(?P<url_repo>Rubylight|nightjar)/(?:pull|issues)/(?P<url_num>\d+)"
-    r"|(?:(?P<short_repo>Rubylight|nightjar))?#(?P<short_num>\d+))\)\.",
-    re.IGNORECASE,
+    r"|(?:(?P<short_repo>Rubylight|nightjar))?#(?P<short_num>\d+))\)"
 )
+CREDIT_RE = re.compile(CREDIT_PATTERN, re.IGNORECASE)
+_ONE_CREDIT = re.sub(r"\?P<\w+>", "?:", CREDIT_PATTERN)
+# "Thanks to **Name** (@login, #N)." or several people in that one sentence.
+THANKS_RE = re.compile(rf"Thanks to {_ONE_CREDIT}(?:(?:,|,? and) {_ONE_CREDIT})*\.", re.IGNORECASE)
 NIGHTJAR_VERSION_BOUNDARY_RE = (
     r"^## (?:(?:New in )?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|Unreleased)[ \t]*$"
 )
@@ -347,7 +350,7 @@ def build_three_tier_draft(
         text = bullet.strip()
         if not text:
             continue
-        has_credit = bool(THANKS_CREDIT_RE.search(text))
+        has_credit = bool(THANKS_RE.search(text))
         is_fix = bool(FIX_BULLET_RE.search(text))
         is_internal = bool(UNDER_THE_HOOD_RE.search(text))
         if is_internal and not has_credit and not is_fix:
@@ -622,6 +625,11 @@ def infer_merged_prs_from_commits(commits: list[dict[str, Any]]) -> list[dict[st
     return sorted(prs.values(), key=lambda item: item["number"])
 
 
+def thanks_credits(text: str) -> list[re.Match[str]]:
+    """Everyone named in a "Thanks to ..." sentence of the notes."""
+    return [credit for thanks in THANKS_RE.finditer(text) for credit in CREDIT_RE.finditer(thanks[0])]
+
+
 def audit_contributor_credits(
     merged_prs: list[dict[str, Any]], combined_notes: str
 ) -> dict[str, Any]:
@@ -632,7 +640,7 @@ def audit_contributor_credits(
         text: str, pr_number: int, login: str, expected_repo: str = "rubylight"
     ) -> bool:
         want_repo = expected_repo.lower()
-        for m in THANKS_CREDIT_RE.finditer(text):
+        for m in thanks_credits(text):
             c_login = m.group("login").lower()
             c_num = int(m.group("md_num") or m.group("url_num") or m.group("short_num"))
             c_repo = (
@@ -688,6 +696,83 @@ def audit_contributor_credits(
         "inside_details": inside_only,
         "ok": not missing and not inside_only,
     }
+
+
+# Name and address together: people work at these companies too.
+ASSISTANT_AUTHOR_RE = re.compile(
+    r"@anthropic\.com>$|\[bot\]@users\.noreply\.github\.com>$"
+    r"|^copilot\b.*[<+]copilot@users\.noreply\.github\.com>$"
+    r"|^(?:openai )?codex\b.*@openai\.com>$|^cursor\b.*@cursor\.com>$"
+)
+
+
+def is_assistant_author(name: str | None, email: str | None) -> bool:
+    """AI co-author trailers are attribution, not a contributor to thank."""
+    person = f"{(name or '').strip()} <{(email or '').strip()}>".lower()
+    return bool(ASSISTANT_AUTHOR_RE.search(person))
+
+
+def external_commit_authors(
+    commits: list[dict[str, Any]], merged_prs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Outside authors and co-authors, except the author of a merged external PR in its own commits.
+
+    A contribution that was cherry-picked or adapted (always the case for Nightjar PRs, which
+    land under client/) closes its PR unmerged, so only the commit still names its author.
+    """
+    external = [pr for pr in merged_prs if pr.get("is_external")]
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for c in commits:
+        own_prs = [pr for pr in external if pr.get("merge_commit") == c["sha"] or pr["number"] in c["pr_numbers"]]
+        # audit_contributor_credits asks for these.
+        pr_authors = {
+            str(pr.get(key)).strip().lower() for pr in own_prs for key in ("author_login", "author_name") if pr.get(key)
+        }
+        squashed = any(pr.get("merge_commit") == c["sha"] for pr in own_prs)
+        people = [] if squashed else [(c["author_name"], c["author_email"])]
+        people += re.findall(r"(?im)^Co-authored-by:\s*([^<\n]+?)\s*<([^>\n]+)>", c["body"])
+        client = [f for f in c["files"] if f.startswith("client/")]
+        products = (["Nightjar"] if client else []) + (
+            ["Rubylight"] if len(client) < len(c["files"]) or not c["files"] else []
+        )
+        # Shared files beside a Nightjar change (code map, NOTICE, THIRD_PARTY.md) don't make it a host change.
+        if client and not any(f.startswith("rust/") and f != "rust/THIRD_PARTY.md" for f in c["files"]):
+            products = ["Nightjar"]
+        for name, email in people:
+            if (
+                is_maintainer_author(None, name, email)
+                or is_bot_author(None, name)
+                or is_assistant_author(name, email)
+            ):
+                continue
+            noreply = re.fullmatch(r"(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com", email.strip())
+            if {name.strip().lower(), noreply.group(1).lower() if noreply else ""} & pr_authors:
+                continue
+            for product in products:
+                entry = found.setdefault((name, product), {
+                    "author_name": name,
+                    "author_login": noreply.group(1) if noreply else "",
+                    "product": product,
+                    "commits": [],
+                })
+                entry["commits"].append(c["short_sha"])
+    return list(found.values())
+
+
+def audit_commit_author_credits(
+    authors: list[dict[str, Any]], product_notes: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Outside commit authors without a `Thanks to **Name** (@login, ...)` in their app's notes."""
+    missing = []
+    for author in authors:
+        above_fold, _ = split_above_and_below_fold(product_notes.get(author["product"], ""))
+        wanted = {author["author_name"].lower(), author["author_login"].lower()} - {""}
+        if not any(
+            {m.group(1).strip().lower(), m.group("login").lower()} & wanted
+            for m in thanks_credits(above_fold)
+        ):
+            missing.append(author)
+    return missing
 
 
 def classify_area(path: str) -> str:
@@ -1249,6 +1334,17 @@ def run_release_prep(
         })
     else:
         changed = write_gradle_version(root, version, target_nj_code)
+        # The Linux app's version list, which software centers show.
+        metainfo = root / nightjar_notes_mod.METAINFO
+        metainfo.write_text(
+            nightjar_notes_mod.with_release(
+                metainfo.read_text(encoding="utf-8"),
+                version,
+                dt.date.today().isoformat(),
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
         nightjar_bump_step.update({
             "done": True,
             "status": "bumped" if changed else "skipped_already_bumped",
@@ -1482,6 +1578,25 @@ def run_release_prep(
                 f"is inside <details>; move it above the fold"
             )
 
+    commit_authors = external_commit_authors(commits, merged_prs)
+    uncredited_authors = audit_commit_author_credits(
+        commit_authors,
+        {
+            "Rubylight": "\n\n".join(
+                text for name, text in credit_sources.items() if name.startswith(("rust/", "host-"))
+            ),
+            "Nightjar": "\n\n".join(
+                text for name, text in credit_sources.items() if name.startswith(("client/", "nightjar-"))
+            ),
+        },
+    )
+    for author in uncredited_authors:
+        errors.append(
+            f"missing contributor credit in the {author['product']} notes for {author['author_name']} "
+            f"(commit {', '.join(author['commits'])}): add `Thanks to **{author['author_name']}** "
+            f"(@{author['author_login'] or '<login>'}, #N).` above the fold"
+        )
+
     port_credit_leaks = audit_port_credits(notes_sources, root)
     if port_credit_leaks:
         for leak in port_credit_leaks:
@@ -1493,8 +1608,10 @@ def run_release_prep(
         "gh_used": gh_used,
         "gh_note": gh_note,
         "contributor_credits": contributor_audit,
+        "commit_authors": commit_authors,
+        "uncredited_commit_authors": uncredited_authors,
         "port_credit_leaks": port_credit_leaks,
-        "ok": contributor_audit["ok"] and not port_credit_leaks,
+        "ok": contributor_audit["ok"] and not uncredited_authors and not port_credit_leaks,
     }
 
     review_packet = build_review_packet(

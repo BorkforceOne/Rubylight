@@ -80,6 +80,14 @@ fn an_empty_certificate_never_matches_a_tls_peer() {
     s.clients
         .push(serde_json::from_value(json!({"name":"Phone","uuid":"phone","cert":cert})).unwrap());
     assert_eq!(s.client_by_certificate(&der).unwrap().uuid, "phone");
+    // Switched off, it is refused but still known, so it can be told why.
+    assert!(s.refused_by_certificate(&der).is_none());
+    s.clients.last_mut().unwrap().enabled = false;
+    assert!(s.client_by_certificate(&der).is_none());
+    assert_eq!(s.refused_by_certificate(&der).unwrap().uuid, "phone");
+    for der in [&b""[..], b"\0", b"abc"] {
+        assert!(s.refused_by_certificate(der).is_none());
+    }
 }
 #[test]
 fn webrtc_devices_survive_a_reload_and_the_oldest_beyond_the_limit_goes() {

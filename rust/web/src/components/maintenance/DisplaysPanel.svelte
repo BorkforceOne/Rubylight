@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import StatusPill from '../StatusPill.svelte';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
   import LoadState from '../LoadState.svelte';
   import DisplayTopologyCanvas from '../devices/DisplayTopologyCanvas.svelte';
   import { api, type ArrangeDisplayItem, type DisplayDevice, type GoldenStatus, type PrivacyCurtainStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import Topic from './Topic.svelte';
   import { reason } from './util';
 
   type Action = 'save' | 'restore' | 'delete' | 'disconnect' | 'reset' | 'dismissCurtain';
@@ -19,6 +19,23 @@
   let displaysError = $state('');
   /** Physical monitor privacy curtain status, when reported by the host. */
   let curtain = $state<PrivacyCurtainStatus | null>(null);
+
+  const layout = $derived(
+    !golden?.exists
+      ? 'Save the displays as they are now, to put them back by hand if they ever get stuck. After a stream Rubylight restores them by itself.'
+      : !golden.comparison_available
+        ? 'A layout is saved. Rubylight couldn’t compare it with the displays as they are now.'
+        : golden.current_mismatch_reason
+          ? 'A layout is saved. The displays are arranged differently right now.'
+          : 'A layout is saved and matches the displays as they are now.',
+  );
+  const curtainText = $derived(
+    curtain?.active
+      ? `Covers ${curtain.monitors_covered} physical ${curtain.monitors_covered === 1 ? 'display' : 'displays'} (${curtain.mode}).`
+      : curtain?.emergency_dismissed
+        ? 'Dismissed for the active stream. The physical displays are uncovered.'
+        : 'Uncovers the physical displays at once if a privacy curtain stays up.',
+  );
 
   let alive = true;
   let latestGolden = 0;
@@ -169,170 +186,78 @@
   });
 </script>
 
-<Panel id="displays" title="Displays" level={3} description="Save a known-good monitor layout so you can restore it manually if displays ever get stuck. Rubylight restores each stream's pre-stream layout automatically.">
-  {#snippet actions()}
-    {#if golden?.exists}
-      {#if golden.comparison_available && golden.current_mismatch_reason}
-        <StatusPill status="warning" label="Differs from current" />
-      {:else if golden.comparison_available}
-        <StatusPill status="ready" label="Matches current" />
-      {:else}
-        <StatusPill status="idle" label="Saved" />
-      {/if}
-    {:else if golden}
-      <StatusPill status="idle" label="No saved layout" />
-    {/if}
-  {/snippet}
+<Panel id="displays" title="Displays" flush>
+  <div class="map">
+    <DisplayTopologyCanvas {displays} error={displaysError} onretry={loadDisplays} editable onapply={applyArrangement} />
+  </div>
   {#if golden}
-    <div class="stack body">
+    <Topic
+      title="Saved layout"
+      state={golden.exists && golden.comparison_available && golden.current_mismatch_reason
+        ? { status: 'warning', label: 'Differs from the displays now' }
+        : null}
+      text={layout}
+    >
+      {#snippet actions()}
+        {#if golden?.exists}
+          <Button disabled={running !== null} busy={running === 'restore'} onclick={restore}>
+            Restore<span class="visually-hidden"> saved layout</span>
+          </Button>
+        {/if}
+        <Button disabled={running !== null} busy={running === 'save'} onclick={save}>Save current layout</Button>
+        {#if golden?.exists}
+          <Button variant="danger" disabled={running !== null} busy={running === 'delete'} onclick={remove}>
+            Delete<span class="visually-hidden"> saved layout</span>
+          </Button>
+        {/if}
+      {/snippet}
       {#if loadError}
         <LoadState error={loadError} what="the display layout" stale onretry={load} />
       {/if}
-      <div class="group">
-        <h4>Displays now</h4>
-        <DisplayTopologyCanvas {displays} error={displaysError} onretry={loadDisplays} editable onapply={applyArrangement} />
-      </div>
-      <div class="columns">
-        <div class="group">
-          <h4>Saved layout</h4>
-          <p class="text">
-            {#if !golden.exists}
-              No layout is saved.
-            {:else if !golden.comparison_available}
-              A layout is saved. Rubylight couldn’t compare it with the displays as they are now.
-            {:else if golden.current_mismatch_reason}
-              A layout is saved. The displays are arranged differently right now.
-            {:else}
-              A layout is saved and matches the displays as they are now.
-            {/if}
-          </p>
-          <div class="row layout-actions">
-            <Button disabled={running !== null} busy={running === 'save'} onclick={save}>Save current layout</Button>
-            <Button disabled={!golden.exists || running !== null} busy={running === 'restore'} onclick={restore}>
-              Restore saved layout
-            </Button>
-            <Button variant="danger" disabled={!golden.exists || running !== null} busy={running === 'delete'} onclick={remove}>
-              Delete saved layout
-            </Button>
-          </div>
-        </div>
-        <div class="group recovery">
-          <h4>Recovery</h4>
-          {#if curtain}
-            <div class="action">
-              <div>
-                <p class="text">Dismiss privacy curtain</p>
-                <p class="muted hint">
-                  {#if curtain.active}
-                    Covering {curtain.monitors_covered} physical {curtain.monitors_covered === 1 ? 'display' : 'displays'} ({curtain.mode}). Dismiss immediately to uncover your monitors.
-                  {:else if curtain.emergency_dismissed}
-                    Privacy curtain was dismissed for the active stream. Physical monitors are uncovered.
-                  {:else}
-                    Emergency recovery that immediately uncovers physical monitors if a privacy curtain stays up.
-                  {/if}
-                </p>
-              </div>
-              <Button
-                variant={curtain.active ? 'danger' : 'secondary'}
-                disabled={running !== null}
-                busy={running === 'dismissCurtain'}
-                onclick={dismissCurtain}
-              >
-                Dismiss privacy curtain
-              </Button>
-            </div>
-          {/if}
-          <div class="action">
-            <div>
-              <p class="text">Disconnect virtual displays</p>
-              <p class="muted hint">Stops every stream and removes the virtual displays Rubylight created.</p>
-            </div>
-            <Button variant="danger" disabled={running !== null} busy={running === 'disconnect'} onclick={disconnect}>
-              Disconnect
-            </Button>
-          </div>
-          <div class="action">
-            <div>
-              <p class="text">Reset display settings memory</p>
-              <p class="muted hint">For displays that keep returning to an old setup after streams.</p>
-            </div>
-            <Button variant="danger" disabled={running !== null} busy={running === 'reset'} onclick={reset}>Reset</Button>
-          </div>
-        </div>
-      </div>
-      <p class="muted hint">Saving, restoring and resetting fail while a stream is running.</p>
-    </div>
+    </Topic>
   {:else}
-    <LoadState error={loadError} what="the display layout" onretry={load} />
+    <div class="loading"><LoadState error={loadError} what="the display layout" onretry={load} /></div>
   {/if}
+  {#if curtain}
+    <Topic title="Privacy curtain" state={curtain.active ? { status: 'warning', label: 'Up' } : null} text={curtainText}>
+      {#snippet actions()}
+        <Button
+          variant={curtain?.active ? 'danger' : 'secondary'}
+          disabled={running !== null}
+          busy={running === 'dismissCurtain'}
+          onclick={dismissCurtain}
+        >
+          Dismiss privacy curtain
+        </Button>
+      {/snippet}
+    </Topic>
+  {/if}
+  <Topic title="Virtual displays" text="Disconnect stops every stream and removes the virtual displays Rubylight created.">
+    {#snippet actions()}
+      <Button variant="danger" disabled={running !== null} busy={running === 'disconnect'} onclick={disconnect}>Disconnect</Button>
+    {/snippet}
+  </Topic>
+  <Topic title="Display memory" text="Reset it when displays keep returning to an old setup after streams.">
+    {#snippet actions()}
+      <Button variant="danger" disabled={running !== null} busy={running === 'reset'} onclick={reset}>Reset</Button>
+    {/snippet}
+  </Topic>
+  <p class="hint">Stop every stream before you save, restore or reset.</p>
 </Panel>
 
 <style>
-  .body {
-    container-type: inline-size;
+  .map {
+    padding: var(--inset);
+    border-bottom: 1px solid var(--line);
   }
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-5);
-  }
-  .group {
-    display: grid;
-    gap: var(--space-3);
-    align-content: start;
-  }
-  .recovery {
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--line);
-  }
-  @container (min-width: 760px) {
-    .columns {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--space-6);
-    }
-    .recovery {
-      padding-top: 0;
-      padding-left: var(--space-6);
-      border-top: 0;
-      border-left: 1px solid var(--line);
-    }
-  }
-  h4 {
-    margin: 0;
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-  }
-  .text {
-    font-size: var(--text-sm);
+  .loading {
+    padding: var(--space-4) var(--inset);
+    border-bottom: 1px solid var(--line);
   }
   .hint {
+    padding: var(--space-3) var(--inset);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
     font-size: var(--text-xs);
-    line-height: 1.45;
-  }
-  .action {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-  }
-  .action > div {
-    flex: 1 1 220px;
-    display: grid;
-    gap: 2px;
-  }
-  /* On a phone, actions line up as full-width buttons instead of a ragged stack. */
-  @container (max-width: 480px) {
-    .layout-actions {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .action {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .action > div {
-      flex: none;
-    }
   }
 </style>

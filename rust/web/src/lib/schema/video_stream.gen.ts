@@ -7,7 +7,7 @@ export const settings: Setting[] = [
   {
     key: SETTING,
     label: 'Stream preset',
-    description: 'Choose between lowest latency, balanced defaults, reference keyframes, or workstation pacing. Any setting changed below overrides the preset.',
+    description: 'One choice for delay against picture quality. Balanced suits most networks, and a setting you change yourself overrides the preset.',
     details: "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. Workstation keeps quality presets at defaults and disables the automatic gaming pace-based frame cap for steady desktop text and UI pacing. Can be overridden per app or device.",
     category: 'video',
     group: 'Preset',
@@ -47,6 +47,7 @@ export const settings: Setting[] = [
     control: { kind: 'select', options: [{ value: 'display', label: 'Show display' }, { value: 'end', label: 'End stream' }] },
     aliases: { match: 'case', spellings: { stop: 'end', quit: 'end' } },
     default: 'display',
+    inactiveHint: 'Set Capture target to one of the App window choices to use this setting.',
     visibleWhen: streamsWindow,
   },
   {
@@ -59,6 +60,7 @@ export const settings: Setting[] = [
     control: { kind: 'select', options: [{ value: 'full', label: 'Full window' }, { value: 'client', label: 'Content only (no borders)' }] },
     aliases: { match: 'case', spellings: { content: 'client', cropped: 'client' } },
     default: 'full',
+    inactiveHint: 'Set Capture target to one of the App window choices to use this setting.',
     visibleWhen: streamsWindow,
   },
   {
@@ -69,6 +71,7 @@ export const settings: Setting[] = [
     group: 'Capture',
     control: { kind: 'text', placeholder: 'game.exe', mono: true },
     default: '',
+    inactiveHint: 'Set Capture target to one of the App window choices to use this setting.',
     visibleWhen: streamsWindow,
     advanced: true,
   },
@@ -80,6 +83,7 @@ export const settings: Setting[] = [
     group: 'Capture',
     control: { kind: 'text' },
     default: '',
+    inactiveHint: 'Set Capture target to one of the App window choices to use this setting.',
     visibleWhen: streamsWindow,
     advanced: true,
   },
@@ -277,7 +281,7 @@ export const settings: Setting[] = [
   {
     key: 'dvr_enabled',
     label: 'Instant replay & clips',
-    description: 'Buffer recent gameplay in RAM so you can save clips or record without re-encoding.',
+    description: 'Keep the last moments of a stream in memory so you can save them as a clip, or record from now on.',
     details: 'Inserts a keyframe every 4 seconds. Saves MP4 clips (H.264/HEVC/AV1 + Opus) on a background thread without slowing the stream. Unavailable for PyroWave or passthrough audio.',
     category: 'video',
     group: 'Stream DVR and clips',

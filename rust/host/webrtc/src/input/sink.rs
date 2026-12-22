@@ -89,7 +89,7 @@ impl NativeSink {
         .inspect_err(|error| {
             warnings.set(
                 "input_initialization",
-                format!("Input initialization failed ({error:#}); controls are unavailable. Check Input settings and the selected display, then reconnect."),
+                format!("Input initialization failed ({error:#}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect."),
             );
         })?;
         let mut pads_wait = PadsWait::default();

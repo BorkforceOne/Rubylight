@@ -109,7 +109,7 @@ impl ChildDesktop for Desktop {
     }
 }
 
-struct StatPause {
+struct WorkerPause {
     started: std::sync::mpsc::Sender<()>,
     resume: std::sync::mpsc::Receiver<()>,
 }
@@ -122,11 +122,14 @@ struct Child {
     image: AtomicBool,
     uploaded: AtomicBool,
     downloaded: AtomicBool,
-    pause_stat: std::sync::Mutex<Option<StatPause>>,
+    pause_stat: std::sync::Mutex<Option<WorkerPause>>,
     browser_approved: AtomicBool,
     interrupted: AtomicBool,
     stopped: AtomicBool,
     multi_video: AtomicBool,
+    pause_second_encode: Arc<std::sync::Mutex<Option<WorkerPause>>>,
+    resume_on_bind: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    only_second_window: AtomicBool,
     fail_first_window: Arc<AtomicBool>,
     clip_revision: AtomicU64,
     pasted_text: std::sync::Mutex<Vec<String>>,
@@ -402,6 +405,16 @@ impl worker::Services for Child {
         true
     }
 
+    fn test_input_bind_deferred(&self) {
+        if let Some(resume) = self.resume_on_bind.lock().unwrap().take() {
+            resume.send(()).expect("waiting encoder");
+        }
+    }
+
+    fn publisher_pinned(&self, _: &host::Attachment, ids: &[u64]) {
+        self.only_second_window.store(ids == [44], Ordering::SeqCst);
+    }
+
     fn test_window(
         &self,
         app_id: u64,
@@ -443,6 +456,7 @@ impl worker::Services for Child {
             app_id: u64,
             format: StreamFormat,
             slow_encode: Duration,
+            pause_second_encode: Arc<std::sync::Mutex<Option<WorkerPause>>>,
             fail: Option<Arc<AtomicBool>>,
             delivered: Arc<std::sync::Mutex<Vec<InputEvent>>>,
             last_frame: std::time::Instant,
@@ -495,6 +509,15 @@ impl worker::Services for Child {
                 _: u32,
             ) -> Result<Output<AccessUnit>, ProviderError> {
                 self.recheck()?;
+                if self.app_id == 44
+                    && let Some(pause) = self.pause_second_encode.lock().unwrap().take()
+                {
+                    pause.started.send(()).expect("input test listening");
+                    pause
+                        .resume
+                        .recv_timeout(Duration::from_secs(8))
+                        .expect("listener did not defer the input bind");
+                }
                 if !self.slow_encode.is_zero() {
                     std::thread::sleep(self.slow_encode);
                 }
@@ -534,6 +557,7 @@ impl worker::Services for Child {
         Some(Box::new(SyntheticWindow {
             app_id,
             format,
+            pause_second_encode: self.pause_second_encode.clone(),
             slow_encode: if app_id == 42 {
                 Duration::from_millis(25)
             } else {
@@ -1600,7 +1624,7 @@ async fn revoke_during_stat_prevents_registration_without_waiting_for_hashing() 
     };
     let (started, waiting) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
-    *work.child.pause_stat.lock().unwrap() = Some(StatPause { started, resume });
+    *work.child.pause_stat.lock().unwrap() = Some(WorkerPause { started, resume });
     let client = &work.client;
     std::thread::scope(|scope| {
         let stat = scope.spawn(|| client.workstation_files(&request));
@@ -1701,6 +1725,8 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
             Event::Bound(route) if route.service() == Service::Input => {
                 *input_route = Some(route);
             }
+            Event::Refused(service) => anyhow::bail!("unexpected refusal of {service:?}"),
+            Event::Stopped(route) => anyhow::bail!("unexpected stop of {:?}", route.service()),
             Event::Other(bytes) if bytes.starts_with(b"RWVD") && bytes.len() > 32 => {
                 let win = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
                 let inc = u64::from_le_bytes(bytes[24..32].try_into().unwrap());
@@ -1777,7 +1803,15 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
     }
     assert!(clip_route.is_some(), "clipboard route bound");
 
-    // Focus APP_B and bind input.
+    // Bind to the displayed APP_B picture while its next encode is in flight.
+    // The listener must deliver that result before validating the bind.
+    let (started, encoding) = std::sync::mpsc::channel();
+    let (deferred, resume) = std::sync::mpsc::channel();
+    *work.child.resume_on_bind.lock().unwrap() = Some(deferred);
+    *work.child.pause_second_encode.lock().unwrap() = Some(WorkerPause { started, resume });
+    encoding
+        .recv_timeout(Duration::from_secs(5))
+        .expect("APP_B encode started");
     let _ = live.windows.focus_surface(key_b).unwrap();
     live.channels.begin_input(&mut live.windows, key_b).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -1877,7 +1911,7 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
         "all queued RWIP + RWCL records delivered ahead of slow video",
         Duration::from_secs(5),
         || {
-            let _ = drain_once(
+            drain_once(
                 &mut live,
                 &mut video,
                 &mut None,
@@ -1885,7 +1919,8 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
                 &mut frames_a,
                 &mut frames_b,
                 &mut now_us,
-            );
+            )
+            .expect("input and clipboard remain active during the burst");
             work.child.delivered_input.lock().unwrap().len() >= 8
                 && work
                     .child
@@ -1901,8 +1936,13 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
     // Now fail ONLY APP_A's capture while session isolation remains healthy.
     // The host must retire only APP_A and keep mTLS, APP_B input, and RWCL alive!
     work.child.fail_first_window.store(true, Ordering::SeqCst);
+    until(
+        "only APP_B remains subscribed",
+        Duration::from_secs(5),
+        || work.child.only_second_window.load(Ordering::SeqCst),
+    )
+    .await;
     let frames_b_before = frames_b;
-    tokio::time::sleep(Duration::from_millis(80)).await;
     live.channels
         .send_wheel(&mut live.windows, &input_route, 102, 88, 0, -120)
         .unwrap();

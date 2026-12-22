@@ -1,12 +1,9 @@
 /**
- * Deterministic 6-template vector cover generator for apps without custom cover art.
- *
- * Produces crisp, self-contained SVG covers in both portrait (2:3) and landscape (16:9)
- * orientations and in dark or light themes. Pure TypeScript so it runs identically in
- * Node SSR tests and in the browser.
+ * Covers for apps without art of their own: six cuts of one stone. A title always gets the same
+ * hue and, unless one is chosen, the same cut. The drawing carries no words: AppCover sets the
+ * name over it in the console's own type. Pure TypeScript, so it runs the same in Node and in
+ * the browser.
  */
-import { initials } from '../../lib/initials';
-
 export const COVER_STYLES = [
   'gradient',
   'monogram',
@@ -17,235 +14,41 @@ export const COVER_STYLES = [
 ] as const;
 
 export type CoverStyle = (typeof COVER_STYLES)[number];
-export type CoverOrientation = 'portrait' | 'landscape';
-export type CoverTheme = 'dark' | 'light';
 
 export const COVER_STYLE_OPTIONS: readonly { value: '' | CoverStyle; label: string }[] = [
   { value: '', label: 'Automatic (from title)' },
   { value: 'gradient', label: 'Gradient' },
   { value: 'monogram', label: 'Monogram' },
-  { value: 'emblem', label: 'Icon & emblem' },
-  { value: 'editorial', label: 'Magazine editorial' },
-  { value: 'glass', label: 'Frosted glass' },
-  { value: 'geometric', label: 'Geometric' },
+  { value: 'emblem', label: 'Emblem' },
+  { value: 'editorial', label: 'Large title' },
+  { value: 'glass', label: 'Glass' },
+  { value: 'geometric', label: 'Facets' },
 ];
-
-export interface CoverPalette {
-  name: string;
-  bgStart: string;
-  bgMid: string;
-  bgEnd: string;
-  accent: string;
-  accentSoft: string;
-  surface: string;
-  surfaceBorder: string;
-  ink: string;
-  inkMuted: string;
-}
 
 export interface CoverOptions {
   name: string;
   style?: CoverStyle | 'auto' | '' | null;
-  orientation?: CoverOrientation;
-  theme?: CoverTheme;
+  /** One of the palettes by name, in place of the title's own. */
+  hue?: string;
 }
 
-const DARK_PALETTES: readonly CoverPalette[] = [
-  {
-    name: 'ruby',
-    bgStart: '#3d0c1f',
-    bgMid: '#230b19',
-    bgEnd: '#0e0b14',
-    accent: '#f45d82',
-    accentSoft: '#c41242',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#f6f7fb',
-    inkMuted: '#d4b8c4',
-  },
-  {
-    name: 'amber',
-    bgStart: '#3f2209',
-    bgMid: '#251509',
-    bgEnd: '#100d0b',
-    accent: '#f5b041',
-    accentSoft: '#c97816',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#faf6ee',
-    inkMuted: '#d8c5a8',
-  },
-  {
-    name: 'emerald',
-    bgStart: '#0b3326',
-    bgMid: '#0b201b',
-    bgEnd: '#0a1012',
-    accent: '#45e0a0',
-    accentSoft: '#199e6d',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#f0faf6',
-    inkMuted: '#add4c6',
-  },
-  {
-    name: 'ocean',
-    bgStart: '#0a2d3d',
-    bgMid: '#0b1c29',
-    bgEnd: '#090e16',
-    accent: '#4cc9f0',
-    accentSoft: '#1b8ab8',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#f0f8fc',
-    inkMuted: '#aecbd9',
-  },
-  {
-    name: 'cobalt',
-    bgStart: '#12244c',
-    bgMid: '#101833',
-    bgEnd: '#0b0d17',
-    accent: '#6ea8fe',
-    accentSoft: '#3466d6',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#f2f6ff',
-    inkMuted: '#b7c6e6',
-  },
-  {
-    name: 'violet',
-    bgStart: '#29164d',
-    bgMid: '#1a1132',
-    bgEnd: '#0d0b17',
-    accent: '#b388ff',
-    accentSoft: '#7b4ce0',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#f6f3ff',
-    inkMuted: '#c8bbe4',
-  },
-  {
-    name: 'plum',
-    bgStart: '#3d1238',
-    bgMid: '#240d25',
-    bgEnd: '#100a14',
-    accent: '#f071c7',
-    accentSoft: '#b8328e',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#fdf3fa',
-    inkMuted: '#d9b5d1',
-  },
-  {
-    name: 'slate',
-    bgStart: '#222b38',
-    bgMid: '#151c26',
-    bgEnd: '#0b0e14',
-    accent: '#94b3d6',
-    accentSoft: '#526c8c',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    surfaceBorder: 'rgba(255, 255, 255, 0.22)',
-    ink: '#f3f6fa',
-    inkMuted: '#b8c5d6',
-  },
-];
+/** One hue in three depths. White text on `deep` and on `base` keeps 4.5:1. */
+export interface CoverPalette {
+  name: string;
+  light: string;
+  base: string;
+  deep: string;
+}
 
-const LIGHT_PALETTES: readonly CoverPalette[] = [
-  {
-    name: 'ruby',
-    bgStart: '#fde8ee',
-    bgMid: '#f7d2dd',
-    bgEnd: '#ebc0ce',
-    accent: '#b0103a',
-    accentSoft: '#d8456c',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(130, 18, 52, 0.22)',
-    ink: '#2d0815',
-    inkMuted: '#63283d',
-  },
-  {
-    name: 'amber',
-    bgStart: '#fdf1dc',
-    bgMid: '#f6dfb8',
-    bgEnd: '#e8ca96',
-    accent: '#9c5206',
-    accentSoft: '#d4841c',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(120, 68, 12, 0.22)',
-    ink: '#2d1804',
-    inkMuted: '#61411d',
-  },
-  {
-    name: 'emerald',
-    bgStart: '#e1f7ef',
-    bgMid: '#c4ecdd',
-    bgEnd: '#a5dec9',
-    accent: '#0c6b49',
-    accentSoft: '#229d70',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(12, 92, 64, 0.22)',
-    ink: '#07241a',
-    inkMuted: '#225241',
-  },
-  {
-    name: 'ocean',
-    bgStart: '#e0f4fb',
-    bgMid: '#c1e7f5',
-    bgEnd: '#a2d7ec',
-    accent: '#0c5f85',
-    accentSoft: '#2091be',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(12, 82, 114, 0.22)',
-    ink: '#071f2b',
-    inkMuted: '#244b5e',
-  },
-  {
-    name: 'cobalt',
-    bgStart: '#e5eeff',
-    bgMid: '#cadbff',
-    bgEnd: '#afc8fa',
-    accent: '#1d46a8',
-    accentSoft: '#4170dc',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(29, 70, 168, 0.22)',
-    ink: '#0c1836',
-    inkMuted: '#2f4570',
-  },
-  {
-    name: 'violet',
-    bgStart: '#efe8ff',
-    bgMid: '#dcd0fc',
-    bgEnd: '#c7b5f6',
-    accent: '#542aa8',
-    accentSoft: '#7f56d9',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(84, 42, 168, 0.22)',
-    ink: '#1a0e33',
-    inkMuted: '#473370',
-  },
-  {
-    name: 'plum',
-    bgStart: '#fbe8f6',
-    bgMid: '#f2cde9',
-    bgEnd: '#e6b1d9',
-    accent: '#8f1b6e',
-    accentSoft: '#c2439e',
-    surface: 'rgba(255, 255, 255, 0.68)',
-    surfaceBorder: 'rgba(143, 27, 110, 0.22)',
-    ink: '#2b0922',
-    inkMuted: '#5f2952',
-  },
-  {
-    name: 'slate',
-    bgStart: '#eaeff5',
-    bgMid: '#d5dfeb',
-    bgEnd: '#bfcddd',
-    accent: '#2c4666',
-    accentSoft: '#537196',
-    surface: 'rgba(255, 255, 255, 0.72)',
-    surfaceBorder: 'rgba(44, 70, 102, 0.22)',
-    ink: '#111a26',
-    inkMuted: '#3b4d63',
-  },
+const PALETTES: readonly CoverPalette[] = [
+  { name: 'ruby', light: '#ff6f92', base: '#b3123c', deep: '#2b0512' },
+  { name: 'amber', light: '#ffc766', base: '#9a5508', deep: '#241103' },
+  { name: 'emerald', light: '#63efb6', base: '#0a714d', deep: '#021c13' },
+  { name: 'ocean', light: '#74e0ff', base: '#096c90', deep: '#021a26' },
+  { name: 'cobalt', light: '#8fb0ff', base: '#2a4ec4', deep: '#081036' },
+  { name: 'violet', light: '#c3a4ff', base: '#6236c4', deep: '#160a38' },
+  { name: 'plum', light: '#ff97dd', base: '#98247a', deep: '#280722' },
+  { name: 'slate', light: '#bccbe0', base: '#465a77', deep: '#0f1620' },
 ];
 
 export function isCoverStyle(value: unknown): value is CoverStyle {
@@ -263,19 +66,28 @@ export function hashTitle(name: string): number {
   return hash >>> 0;
 }
 
-/** Resolve explicit override or pick one of the 6 cover templates deterministically from title hash. */
+/** The chosen cut, else the title's own. */
 export function resolveCoverStyle(name: string, override?: string | null): CoverStyle {
   if (isCoverStyle(override)) return override;
-  const hash = hashTitle(name);
-  return COVER_STYLES[hash % COVER_STYLES.length] ?? 'gradient';
+  if (placeIcon(name)) return 'emblem';
+  return COVER_STYLES[hashTitle(name) % COVER_STYLES.length] ?? 'gradient';
 }
 
-export function coverPalette(name: string, theme: CoverTheme = 'dark'): CoverPalette {
-  const list = theme === 'light' ? LIGHT_PALETTES : DARK_PALETTES;
+export function coverPalette(name: string): CoverPalette {
   const hash = hashTitle(name);
   // Mix higher bits so style (mod 6) and palette (mod 8) remain independent.
-  const index = ((hash >>> 5) ^ hash) % list.length;
-  return list[index] ?? (list[0] as CoverPalette);
+  return PALETTES[(((hash >>> 5) ^ hash) >>> 0) % PALETTES.length] ?? (PALETTES[0] as CoverPalette);
+}
+
+/** Repeatable numbers from 0 to 1: the same title always draws the same stone. */
+function sequence(seed: number): () => number {
+  let state = seed || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function escapeXml(text: string): string {
@@ -287,223 +99,129 @@ function escapeXml(text: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function wrapTitle(name: string, maxChars: number, maxLines: number): string[] {
-  const cleaned = name.trim().replace(/\s+/g, ' ');
-  if (!cleaned) return ['Untitled'];
-  const words = cleaned.split(' ');
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxChars) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      if (lines.length >= maxLines) break;
-      current = word.length > maxChars ? `${word.slice(0, Math.max(1, maxChars - 1))}…` : word;
-    }
-  }
-  if (current && lines.length < maxLines) lines.push(current);
-  if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length) {
-    const last = lines[maxLines - 1] ?? '';
-    if (!last.endsWith('…')) {
-      lines[maxLines - 1] = `${last.slice(0, Math.max(1, maxChars - 1))}…`;
-    }
-  }
-  return lines;
+type Point = readonly [number, number];
+
+/** One face of the stone: how far it turns to the light (above 0) or from it (below 0). */
+function facet(points: readonly Point[], light: number): string {
+  const shape = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  return `<polygon points="${shape}" fill="${light >= 0 ? '#fff' : '#000'}" fill-opacity="${Math.abs(light).toFixed(3)}"/>`;
 }
 
-function emblemPath(name: string, hash: number): string {
+/** The product's own cut, for any size: a rhombus of eight faces. */
+function gem(cx: number, cy: number, r: number, turn = 0): string {
+  const at = (x: number, y: number): Point => {
+    const a = (turn * Math.PI) / 180;
+    return [cx + r * (x * Math.cos(a) - y * Math.sin(a)), cy + r * (x * Math.sin(a) + y * Math.cos(a))];
+  };
+  const top = at(0, -1), right = at(1, 0), bottom = at(0, 1), left = at(-1, 0), middle = at(0, 0);
+  const shape = [top, right, bottom, left].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  return `<polygon points="${shape}" fill="url(#stone)"/>` + [
+    facet([top, middle, left], 0.3),
+    facet([top, at(-0.25, 0), at(-0.68, 0)], 0.24),
+    facet([top, right, middle], 0.16),
+    facet([top, right, at(0.25, 0)], 0.09),
+    facet([left, middle, bottom], -0.08),
+    facet([middle, right, bottom], -0.3),
+    facet([bottom, at(0.25, 0), at(0.62, 0)], -0.2),
+  ].join('');
+}
+
+/** A field of facets, brightest where the light comes in. */
+function field(W: number, H: number, random: () => number): string {
+  const step = 100;
+  const cols = Math.ceil(W / step) + 1;
+  const rows = Math.ceil(H / step) + 1;
+  const grid: Point[][] = [];
+  for (let row = 0; row <= rows; row++) {
+    grid.push(Array.from({ length: cols + 1 }, (_, col): Point => [
+      (col - 0.5) * step + (random() - 0.5) * step * 0.7,
+      (row - 0.5) * step + (random() - 0.5) * step * 0.7,
+    ]));
+  }
+  let out = '';
+  const shade = (points: readonly [Point, Point, Point]) => {
+    const x = (points[0][0] + points[1][0] + points[2][0]) / 3 / W;
+    const y = (points[0][1] + points[1][1] + points[2][1]) / 3 / H;
+    const away = Math.min(1, Math.hypot(x - 0.2, (y - 0.12) * 1.2));
+    return facet(points, 0.34 * (1 - away) - 0.16 * away + (random() - 0.5) * 0.2);
+  };
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const a = grid[row]![col]!, b = grid[row]![col + 1]!, c = grid[row + 1]![col]!, d = grid[row + 1]![col + 1]!;
+      out += random() < 0.5 ? shade([a, b, c]) + shade([b, d, c]) : shade([a, b, d]) + shade([a, d, c]);
+    }
+  }
+  return out;
+}
+
+/** Desktop and Big Picture are places, not games: they get their own picture. */
+function placeIcon(name: string): string {
   const key = name.trim().toLowerCase();
-  if (key === 'desktop') {
-    return '<rect x="-38" y="-28" width="76" height="48" rx="6" fill="none" stroke="currentColor" stroke-width="5"/><line x1="-18" y1="32" x2="18" y2="32" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><line x1="0" y1="20" x2="0" y2="32" stroke="currentColor" stroke-width="5"/>';
-  }
+  if (key === 'desktop') return '<rect x="-46" y="-36" width="92" height="60" rx="8"/><path d="M0 24v16M-22 40h44"/>';
   if (key.includes('big picture')) {
-    return '<path d="M-38 8 C-38 -14 -24 -22 -10 -22 L10 -22 C24 -22 38 -14 38 8 C38 22 28 28 18 20 L10 12 L-10 12 L-18 20 C-28 28 -38 22 -38 8 Z" fill="none" stroke="currentColor" stroke-width="5"/><line x1="-20" y1="-4" x2="-10" y2="-4" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><line x1="-15" y1="-9" x2="-15" y2="1" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="15" cy="-7" r="3" fill="currentColor"/><circle cx="22" cy="0" r="3" fill="currentColor"/>';
+    return '<path d="M-26-24h52a30 30 0 0 1 29 24l5 24a17 17 0 0 1-30 12L18 20h-36l-12 16a17 17 0 0 1-30-12l5-24a30 30 0 0 1 29-24ZM-28-10v20M-38 0h20M20-6h.1M32 6h.1"/>';
   }
-  const kind = (hash >>> 9) % 4;
-  if (kind === 0) {
-    // Shield emblem
-    return '<path d="M0 -36 L30 -24 L30 2 C30 22 15 32 0 38 C-15 32 -30 22 -30 2 L-30 -24 Z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/><path d="M0 -18 L12 0 L0 18 L-12 0 Z" fill="currentColor" opacity="0.85"/>';
-  }
-  if (kind === 1) {
-    // Compass / star emblem
-    return '<circle cx="0" cy="0" r="34" fill="none" stroke="currentColor" stroke-width="4.5"/><polygon points="0,-24 7,-7 24,0 7,7 0,24 -7,7 -24,0 -7,-7" fill="currentColor" opacity="0.9"/>';
-  }
-  if (kind === 2) {
-    // Layered prism / diamond emblem
-    return '<polygon points="0,-36 34,0 0,36 -34,0" fill="none" stroke="currentColor" stroke-width="5"/><polygon points="0,-18 18,0 0,18 -18,0" fill="currentColor" opacity="0.85"/>';
-  }
-  // Controller / arcade emblem
-  return '<rect x="-34" y="-22" width="68" height="44" rx="14" fill="none" stroke="currentColor" stroke-width="5"/><line x1="-18" y1="0" x2="-6" y2="0" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/><line x1="-12" y1="-6" x2="-12" y2="6" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/><circle cx="12" cy="-4" r="3.5" fill="currentColor"/><circle cx="20" cy="4" r="3.5" fill="currentColor"/>';
+  return '';
 }
 
-function titleLinesMarkup(
-  lines: string[],
-  x: number,
-  y: number,
-  fontSize: number,
-  lineHeight: number,
-  fill: string,
-  anchor: 'start' | 'middle' = 'start',
-  weight = 700,
-): string {
-  return lines
-    .map(
-      (line, idx) =>
-        `<text x="${x}" y="${y + idx * lineHeight}" text-anchor="${anchor}" fill="${fill}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="${fontSize}" font-weight="${weight}" letter-spacing="-0.02em">${escapeXml(line)}</text>`,
-    )
-    .join('');
-}
-
-/** Generate a self-contained deterministic SVG string for the given cover options. */
+/** The cover as a self-contained SVG, the same for the same options. */
 export function generateCoverSvg(options: CoverOptions): string {
-  const orientation: CoverOrientation = options.orientation === 'landscape' ? 'landscape' : 'portrait';
-  const theme: CoverTheme = options.theme === 'light' ? 'light' : 'dark';
   const style = resolveCoverStyle(options.name, options.style);
-  const palette = coverPalette(options.name, theme);
+  const { light, base, deep } = PALETTES.find((palette) => palette.name === options.hue) ?? coverPalette(options.name);
   const hash = hashTitle(options.name);
-  const mono = escapeXml(initials(options.name));
-  const label = options.name.trim() || 'App';
-  const landscape = orientation === 'landscape';
-  const W = landscape ? 640 : 400;
-  const H = landscape ? 360 : 600;
-  const uid = `c${hash.toString(36)}`;
-  const lines = wrapTitle(label, landscape ? 22 : 14, 2);
+  const random = sequence(hash);
+  const W = 400;
+  const H = 600;
+  const size = Math.min(W, H);
 
-  let body = '';
-
+  // Large words sit at the top, so there the light comes from below.
+  const low = style === 'editorial' || style === 'monogram';
+  let art = '';
   if (style === 'gradient') {
-    const cx1 = landscape ? 140 : 70;
-    const cy1 = landscape ? 60 : 90;
-    const cx2 = landscape ? 540 : 340;
-    const cy2 = landscape ? 300 : 500;
-    const r1 = landscape ? 260 : 240;
-    const r2 = landscape ? 220 : 220;
-    body = `
-      <defs>
-        <linearGradient id="${uid}-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="${palette.bgStart}"/>
-          <stop offset="55%" stop-color="${palette.bgMid}"/>
-          <stop offset="100%" stop-color="${palette.bgEnd}"/>
-        </linearGradient>
-        <radialGradient id="${uid}-orb1" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="${palette.accent}" stop-opacity="0.55"/>
-          <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0"/>
-        </radialGradient>
-        <radialGradient id="${uid}-orb2" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="${palette.accentSoft}" stop-opacity="0.48"/>
-          <stop offset="100%" stop-color="${palette.accentSoft}" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <rect width="${W}" height="${H}" fill="url(#${uid}-bg)"/>
-      <circle cx="${cx1}" cy="${cy1}" r="${r1}" fill="url(#${uid}-orb1)"/>
-      <circle cx="${cx2}" cy="${cy2}" r="${r2}" fill="url(#${uid}-orb2)"/>
-      <path d="M0 ${H * 0.62} Q ${W * 0.45} ${H * 0.48} ${W} ${H * 0.68}" fill="none" stroke="${palette.surfaceBorder}" stroke-width="1.5"/>
-      <path d="M0 ${H * 0.7} Q ${W * 0.55} ${H * 0.56} ${W} ${H * 0.78}" fill="none" stroke="${palette.surfaceBorder}" stroke-width="1" opacity="0.65"/>
-      <text x="${landscape ? 42 : 34}" y="${landscape ? 116 : 168}" fill="${palette.accent}" opacity="0.28" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="${landscape ? 92 : 120}" font-weight="800" letter-spacing="-0.04em">${mono}</text>
-      ${titleLinesMarkup(lines, landscape ? 42 : 34, landscape ? H - 72 : H - 94, landscape ? 34 : 32, landscape ? 40 : 38, palette.ink)}
-    `;
+    // Two long planes across a lit ground.
+    const y = H * (0.34 + random() * 0.16);
+    const rise = size * (0.3 + random() * 0.25);
+    art = facet([[W, y + rise], [0, y - rise * 0.4], [0, H], [W, H]], -0.14)
+      + facet([[W, y + rise * 1.7], [0, y + rise * 0.35], [0, H], [W, H]], -0.2)
+      + facet([[W, 0], [W * 0.38, 0], [W, y + rise]], 0.1);
   } else if (style === 'monogram') {
-    const cx = W / 2;
-    const cy = landscape ? H * 0.46 : H * 0.44;
-    const fontSize = mono.length > 2 ? (landscape ? 112 : 118) : (landscape ? 148 : 164);
-    body = `
-      <defs>
-        <linearGradient id="${uid}-bg" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="${palette.bgStart}"/>
-          <stop offset="100%" stop-color="${palette.bgEnd}"/>
-        </linearGradient>
-      </defs>
-      <rect width="${W}" height="${H}" fill="url(#${uid}-bg)"/>
-      <rect x="20" y="20" width="${W - 40}" height="${H - 40}" rx="18" fill="none" stroke="${palette.surfaceBorder}" stroke-width="1.5"/>
-      <rect x="30" y="30" width="${W - 60}" height="${H - 60}" rx="12" fill="none" stroke="${palette.accent}" stroke-opacity="0.3" stroke-width="1"/>
-      <text x="${cx}" y="${cy + fontSize * 0.34}" text-anchor="middle" fill="${palette.ink}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="${fontSize}" font-weight="800" letter-spacing="-0.03em">${mono}</text>
-      <line x1="${cx - 44}" y1="${landscape ? H - 72 : H - 104}" x2="${cx + 44}" y2="${landscape ? H - 72 : H - 104}" stroke="${palette.accent}" stroke-width="3" stroke-linecap="round"/>
-      ${titleLinesMarkup([lines[0] ?? 'App'], cx, landscape ? H - 40 : H - 62, landscape ? 22 : 22, 26, palette.inkMuted, 'middle', 600)}
-    `;
+    // A quiet split behind the letters.
+    const x = W * (0.55 + random() * 0.25);
+    art = facet([[x, 0], [W, 0], [W, H], [x - size * 0.5, H]], 0.08) + facet([[0, 0], [x * 0.7, 0], [0, H * 0.7]], -0.12);
   } else if (style === 'emblem') {
-    const cx = W / 2;
-    const cy = landscape ? H * 0.42 : H * 0.43;
-    const badgeR = landscape ? 72 : 84;
-    const scale = landscape ? 1.15 : 1.3;
-    body = `
-      <defs>
-        <radialGradient id="${uid}-bg" cx="50%" cy="40%" r="75%">
-          <stop offset="0%" stop-color="${palette.bgStart}"/>
-          <stop offset="65%" stop-color="${palette.bgMid}"/>
-          <stop offset="100%" stop-color="${palette.bgEnd}"/>
-        </radialGradient>
-      </defs>
-      <rect width="${W}" height="${H}" fill="url(#${uid}-bg)"/>
-      <circle cx="${cx}" cy="${cy}" r="${badgeR + 28}" fill="none" stroke="${palette.surfaceBorder}" stroke-width="1" stroke-dasharray="6 8"/>
-      <circle cx="${cx}" cy="${cy}" r="${badgeR}" fill="${palette.surface}" stroke="${palette.accent}" stroke-width="2.5"/>
-      <g transform="translate(${cx}, ${cy}) scale(${scale})" color="${palette.ink}">
-        ${emblemPath(label, hash)}
-      </g>
-      ${titleLinesMarkup(lines, cx, landscape ? H - 64 : H - 96, landscape ? 28 : 28, landscape ? 34 : 34, palette.ink, 'middle', 700)}
-    `;
+    const cy = H * 0.4;
+    const icon = placeIcon(options.name);
+    art = icon
+      ? `<g transform="translate(${W / 2} ${cy}) scale(1.8)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${icon}</g>`
+      : gem(W / 2, cy, size * 0.38);
   } else if (style === 'editorial') {
-    const issueNo = String((hash % 99) + 1).padStart(2, '0');
-    const pad = landscape ? 36 : 30;
-    body = `
-      <rect width="${W}" height="${H}" fill="${palette.bgEnd}"/>
-      <rect x="0" y="0" width="${W}" height="${landscape ? 116 : 210}" fill="${palette.bgStart}"/>
-      <rect x="${pad}" y="${landscape ? 104 : 198}" width="${W - pad * 2}" height="4" fill="${palette.accent}"/>
-      <text x="${pad}" y="${pad + 14}" fill="${palette.inkMuted}" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="600" letter-spacing="0.16em">EDITION ${issueNo}</text>
-      <text x="${W - pad}" y="${pad + 14}" text-anchor="end" fill="${palette.accent}" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700" letter-spacing="0.12em">${mono}</text>
-      <text x="${pad}" y="${landscape ? 88 : 164}" fill="${palette.ink}" opacity="0.16" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="${landscape ? 58 : 88}" font-weight="900" letter-spacing="-0.04em">${mono}</text>
-      ${titleLinesMarkup(lines, pad, landscape ? 186 : 292, landscape ? 44 : 42, landscape ? 50 : 48, palette.ink, 'start', 800)}
-      <line x1="${pad}" y1="${H - 46}" x2="${W - pad}" y2="${H - 46}" stroke="${palette.surfaceBorder}" stroke-width="1"/>
-      <text x="${pad}" y="${H - 22}" fill="${palette.inkMuted}" font-family="ui-monospace, Consolas, monospace" font-size="13" letter-spacing="0.14em">LIBRARY</text>
-    `;
+    // The name fills the top, so the stone sits low and runs off the edge.
+    art = gem(W * 0.86, H * 0.84, size * 0.62, random() * 24 - 12);
   } else if (style === 'glass') {
-    const cardX = landscape ? 44 : 28;
-    const cardY = landscape ? 34 : 44;
-    const cardW = W - cardX * 2;
-    const cardH = H - cardY * 2;
-    body = `
-      <defs>
-        <linearGradient id="${uid}-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="${palette.bgStart}"/>
-          <stop offset="100%" stop-color="${palette.bgEnd}"/>
-        </linearGradient>
-        <radialGradient id="${uid}-g1" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="${palette.accent}" stop-opacity="0.72"/>
-          <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0"/>
-        </radialGradient>
-        <radialGradient id="${uid}-g2" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="${palette.accentSoft}" stop-opacity="0.65"/>
-          <stop offset="100%" stop-color="${palette.accentSoft}" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <rect width="${W}" height="${H}" fill="url(#${uid}-bg)"/>
-      <circle cx="${W * 0.22}" cy="${H * 0.24}" r="${landscape ? 160 : 175}" fill="url(#${uid}-g1)"/>
-      <circle cx="${W * 0.78}" cy="${H * 0.76}" r="${landscape ? 170 : 185}" fill="url(#${uid}-g2)"/>
-      <rect x="${cardX}" y="${cardY}" width="${cardW}" height="${cardH}" rx="24" fill="${palette.surface}" stroke="${palette.surfaceBorder}" stroke-width="1.5"/>
-      <rect x="${cardX + 24}" y="${cardY + 24}" width="64" height="64" rx="16" fill="${palette.accent}" fill-opacity="0.24" stroke="${palette.accent}" stroke-width="1.5"/>
-      <text x="${cardX + 56}" y="${cardY + 66}" text-anchor="middle" fill="${palette.ink}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="28" font-weight="800">${mono}</text>
-      ${titleLinesMarkup(lines, cardX + 24, cardY + cardH - (lines.length > 1 ? 66 : 34), landscape ? 32 : 30, landscape ? 38 : 36, palette.ink, 'start', 700)}
-    `;
+    const cx = W * 0.52;
+    const cy = H * 0.38;
+    const turn = -14 + random() * 10;
+    const pane = (dx: number, dy: number, angle: number, opacity: number) =>
+      `<rect x="${(cx + dx - size * 0.24).toFixed(1)}" y="${(cy + dy - size * 0.32).toFixed(1)}" width="${(size * 0.48).toFixed(1)}" height="${(size * 0.64).toFixed(1)}" rx="${(size * 0.06).toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${cx} ${cy})" fill="url(#pane)" fill-opacity="${opacity}" stroke="#fff" stroke-opacity="0.3" stroke-width="1.5"/>`;
+    art = pane(-size * 0.16, size * 0.04, turn - 12, 0.5) + pane(0, 0, turn + 4, 0.65) + pane(size * 0.17, -size * 0.02, turn + 20, 0.85);
   } else {
-    // geometric
-    const splitX = landscape ? Math.round(W * 0.54) : Math.round(W * 0.5);
-    const splitY = landscape ? Math.round(H * 0.5) : Math.round(H * 0.48);
-    body = `
-      <rect width="${W}" height="${H}" fill="${palette.bgEnd}"/>
-      <polygon points="0,0 ${W},0 ${W},${splitY} 0,${splitY + (landscape ? 60 : 110)}" fill="${palette.bgStart}"/>
-      <circle cx="${splitX}" cy="${landscape ? 110 : 190}" r="${landscape ? 92 : 112}" fill="${palette.accentSoft}" opacity="0.42"/>
-      <circle cx="${splitX + (landscape ? 64 : 52)}" cy="${landscape ? 164 : 250}" r="${landscape ? 58 : 74}" fill="${palette.accent}" opacity="0.34"/>
-      <rect x="${landscape ? 36 : 30}" y="${landscape ? 34 : 36}" width="56" height="8" rx="4" fill="${palette.accent}"/>
-      <text x="${W - (landscape ? 36 : 30)}" y="${landscape ? 68 : 74}" text-anchor="end" fill="${palette.ink}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="36" font-weight="800" opacity="0.88">${mono}</text>
-      ${titleLinesMarkup(lines, landscape ? 36 : 30, landscape ? H - 72 : H - 96, landscape ? 34 : 32, landscape ? 40 : 38, palette.ink, 'start', 700)}
-    `;
+    art = field(W, H, random);
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeXml(label)}">${body}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeXml(options.name.trim() || 'App')}">`
+    + `<defs><linearGradient id="ground" ${low ? 'x1="0.9" y1="1" x2="0.3" y2="0"' : 'x1="0.25" y1="0" x2="0.8" y2="1"'}><stop stop-color="${base}"/><stop offset="1" stop-color="${deep}"/></linearGradient>`
+    + `<radialGradient id="light" ${low ? 'cx="1" cy="0.95" r="0.75"' : 'cx="0.15" cy="0.02" r="0.9"'}><stop stop-color="${light}" stop-opacity="0.7"/><stop offset="1" stop-color="${light}" stop-opacity="0"/></radialGradient>`
+    + `<linearGradient id="stone" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${base}"/></linearGradient>`
+    + `<linearGradient id="pane" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0.06"/></linearGradient>`
+    + `<linearGradient id="floor" x1="0" y1="0.45" x2="0" y2="1"><stop stop-color="${deep}" stop-opacity="0"/><stop offset="1" stop-color="${deep}" stop-opacity="0.92"/></linearGradient></defs>`
+    + `<rect width="${W}" height="${H}" fill="url(#ground)"/><rect width="${W}" height="${H}" fill="url(#light)"/>${art}`
+    + (style === 'editorial' ? '' : `<rect width="${W}" height="${H}" fill="url(#floor)"/>`) + '</svg>';
 }
 
-/** Encode the deterministic SVG cover as a self-contained data URL suitable for `<img src>`. */
+/** The cover as a data URL for `<img src>`. */
 export function generateCoverDataUrl(options: CoverOptions): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(generateCoverSvg(options))}`;
 }
+
+/** Rubylight's own stone: the picture on sign-in, on an invite and where a TV pairs. */
+export const brandStone = (): string => generateCoverDataUrl({ name: 'Rubylight', style: 'geometric', hue: 'ruby' });

@@ -1,11 +1,14 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { gameOverrides } from './game-overrides';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
+  import SearchField from '../SearchField.svelte';
   import AppCover from './AppCover.svelte';
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import { returnFocus } from '../../lib/design/focus';
   import { link } from '../../lib/router.svelte';
   import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import {
@@ -39,7 +42,7 @@
     /** An app was started or closed. */
     onstatus: () => void;
     /** Apps were removed: one whose game is not installed, or the selected ones. */
-    onremoved?: () => void;
+    onremoved?: () => void | Promise<void>;
   } = $props();
 
   const uid = $props.id();
@@ -115,6 +118,13 @@
     return '';
   });
 
+  /** Where the keyboard goes on when the pressed button leaves with what it did. */
+  let library = $state<HTMLElement>();
+  const find = (selector: string) => library?.querySelector<HTMLElement>(selector);
+  /** On a touch screen the field would only call up the keyboard over the games. */
+  const afterClear = () =>
+    matchMedia('(pointer: coarse)').matches ? find('.summary-row .button') : find('.search input');
+
   function clearFilters() {
     query = '';
     filter = 'all';
@@ -131,24 +141,35 @@
   // The host marks an app `not-installed` when its launcher was read and the game is gone.
   const notInstalled = (app: App) => app['not-installed'] === true;
 
+  /** The button pressed left with its game: the keyboard goes on at the game in its place. */
+  async function focusCard(at: number) {
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const cards = document.querySelectorAll<HTMLElement>('.library .card');
+    const card = cards[Math.max(0, Math.min(at, cards.length - 1))];
+    (card?.querySelector<HTMLElement>('a, input') ?? document.querySelector('main'))?.focus({ preventScroll: true });
+  }
+
   async function remove(app: App) {
     if (!app.uuid) return;
     const name = app.name || 'this game';
     const ok = await confirm({
       title: `Remove ${name}?`,
-      message: 'Its game is not installed on this PC. It leaves the library, and no sync adds it back.',
+      message: 'It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.',
       confirm: 'Remove',
       danger: true,
     });
     if (!ok) return;
+    const at = shown.indexOf(app);
     busy = `remove:${app.uuid}`;
     try {
       await api.apps.remove(app.uuid);
-      onremoved?.();
+      await onremoved?.();
     } catch (error) {
       failed('Removing the game failed', error, 'danger');
     } finally {
       busy = '';
+      void focusCard(at);
     }
   }
 
@@ -172,7 +193,8 @@
     } finally {
       busy = '';
       // Also after a failure: the host may have removed some before it gave up.
-      onremoved?.();
+      await onremoved?.();
+      void focusCard(0);
     }
   }
 
@@ -241,27 +263,9 @@
   }
 </script>
 
-<div class="library">
+<div class="library" bind:this={library}>
   <div class="toolbar">
-    <div class="search">
-      <label class="visually-hidden" for="{uid}-search">Search games by name</label>
-      <span class="search-icon"><Icon name="search" size={16} /></span>
-      <input
-        id="{uid}-search"
-        class="input"
-        type="search"
-        placeholder="Search by name"
-        autocomplete="off"
-        spellcheck="false"
-        bind:value={query}
-        onkeydown={(event) => {
-          if (event.key === 'Escape' && query) {
-            event.preventDefault();
-            query = '';
-          }
-        }}
-      />
-    </div>
+    <div class="search"><SearchField label="Search games by name" placeholder="Search by name" bind:value={query} /></div>
     <div class="filters">
       {#if filterOptions.length}
         <select class="select source-filter" aria-label="Filter games" bind:value={filter}>
@@ -279,39 +283,10 @@
         </select>
       </div>
     </div>
-    {#if !selecting}
-      <span class="push">
-        <div class="view-switch" role="group" aria-label="Library layout">
-          <button
-            type="button"
-            class="view-btn"
-            class:active={view === 'grid'}
-            aria-pressed={view === 'grid'}
-            aria-label="Cover grid"
-            title="Cover grid"
-            onclick={() => setView('grid')}
-          >
-            <Icon name="library" size={16} />
-          </button>
-          <button
-            type="button"
-            class="view-btn"
-            class:active={view === 'list'}
-            aria-pressed={view === 'list'}
-            aria-label="Compact list"
-            title="Compact list"
-            onclick={() => setView('list')}
-          >
-            <Icon name="menu" size={16} />
-          </button>
-        </div>
-        <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}>Select</Button>
-      </span>
-    {/if}
   </div>
 
   {#if selecting}
-    <div class="selectbar" role="group" aria-label="Selected games">
+    <div class="selectbar" role="group" aria-label="Selected games" use:returnFocus={() => find('.summary-row .button')}>
       <span class="picked-count" role="status">{chosen.length} selected</span>
       <Button size="sm" variant="ghost" onclick={() => selection.add(shown)}>Select all</Button>
       <Button size="sm" variant="ghost" disabled={chosen.length === 0} onclick={() => selection.clear()}>Select none</Button>
@@ -355,12 +330,41 @@
       {#if hint}<span class="dot" aria-hidden="true">·</span> <span>{hint}</span>{/if}
     </p>
     {#if hasActiveView && !selecting && shown.length > 0}
-      <button type="button" class="text-action clear-link" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="text-action clear-link" use:returnFocus={afterClear} onclick={clearFilters}>Clear filters</button>
+    {/if}
+    {#if !selecting}
+      <span class="push" use:returnFocus={() => find('.selectbar .button')}>
+        <div class="view-switch" role="group" aria-label="Library layout">
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'grid'}
+            aria-pressed={view === 'grid'}
+            aria-label="Cover grid"
+            title="Cover grid"
+            onclick={() => setView('grid')}
+          >
+            <Icon name="library" size={16} />
+          </button>
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'list'}
+            aria-pressed={view === 'list'}
+            aria-label="Compact list"
+            title="Compact list"
+            onclick={() => setView('list')}
+          >
+            <Icon name="menu" size={16} />
+          </button>
+        </div>
+        <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}>Select</Button>
+      </span>
     {/if}
   </div>
 
   {#if shown.length === 0}
-    <div class="empty-match">
+    <div class="empty-match" use:returnFocus={afterClear}>
       <p class="none">
         {#if query.trim() && filterPhrase}
           No {filterPhrase} games match “{query.trim()}”.
@@ -388,9 +392,9 @@
             {:else if isRunning}
               {#if status?.paused}<Badge tone="warn">Paused</Badge>{:else}<Badge tone="live">Running</Badge>{/if}
             {:else if notInstalled(app)}
-              <Badge>Not installed</Badge>
+              <span class="note">Not installed</span>
             {:else if isLatest}
-              <span class="note"><span class="recent-accent">Last played</span>{#if launcher}{' · '}{LAUNCHER_NAMES[launcher]}{/if}</span>
+              <span class="note">Last played{#if launcher}{' · '}{LAUNCHER_NAMES[launcher]}{/if}</span>
             {:else if launcher}
               <span class="note">{LAUNCHER_NAMES[launcher]}</span>
             {/if}
@@ -415,11 +419,13 @@
               {@render title()}
             </a>
             {@const overrides = gameOverrides(app)}
-            <a class="overrides" class:custom={overrides.count > 0}
-              href="/library/{encodeURIComponent(app.uuid)}?edit=overrides" use:link draggable="false"
-              aria-label="{overrides.label} · Edit stream overrides for {app.name}">
-              {overrides.label} <Icon name="chevron" size={15} />
-            </a>
+            <!-- Only a game with settings of its own says so; the rest use the default ones. -->
+            {#if overrides.count}
+              <a class="overrides" href="/library/{encodeURIComponent(app.uuid)}?edit=overrides" use:link draggable="false"
+                aria-label="{overrides.label} · Edit stream overrides for {app.name}">
+                <Icon name="settings" size={15} />{overrides.label}
+              </a>
+            {/if}
           {:else}
             <div class="open" title="Editable once Rubylight restarts.">
               <span class="art"><AppCover name={app.name} style={coverStyle(app)} /></span>
@@ -430,9 +436,9 @@
             {#if selecting}
               <!-- Select mode only picks apps; Launch and Close come back with Done. -->
             {:else if isRunning}
-              <button type="button" class="fab stop" title="Close" aria-busy={busy === 'close'} disabled={busy === 'close'} onclick={close}>
+              <button type="button" class="fab stop" title="Quit game" aria-busy={busy === 'close'} disabled={busy === 'close'} onclick={close}>
                 {#if busy === 'close'}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="stop" size={18} />{/if}
-                <span class="visually-hidden">Close {app.name}</span>
+                <span class="visually-hidden">Quit {app.name}</span>
               </button>
             {:else if notInstalled(app)}
               <button
@@ -451,7 +457,7 @@
                 type="button"
                 class="fab launch reveal"
                 class:busy={busy === `launch:${app.uuid}`}
-                title={running ? `Close ${running} first` : 'Launch on PC'}
+                title={running ? `Quit ${running} first` : 'Launch on PC'}
                 aria-busy={busy === `launch:${app.uuid}`}
                 disabled={running !== '' || busy !== ''}
                 onclick={() => launch(app)}
@@ -473,46 +479,33 @@
     min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--space-3);
   }
   .text-action {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
-    min-height: var(--control-height);
     padding: 0 var(--space-1);
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--accent-text);
-    font-size: var(--text-sm);
+    color: var(--ink-2);
     font-weight: var(--weight-semibold);
+    text-decoration: underline;
+    text-underline-offset: 3px;
     cursor: pointer;
   }
   .text-action:hover {
-    text-decoration: underline;
+    color: var(--ink);
   }
   .toolbar {
     display: flex;
-    gap: var(--space-2) var(--space-4);
+    gap: var(--space-2) var(--space-3);
     flex-wrap: wrap;
     align-items: center;
   }
   .search {
-    position: relative;
     flex: 1 1 240px;
     min-width: 0;
-  }
-  .search-icon {
-    position: absolute;
-    inset-inline-start: var(--space-3);
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    pointer-events: none;
-  }
-  .search .input {
-    padding-inline-start: calc(var(--space-7) - 10px);
   }
   .sort {
     display: flex;
@@ -520,19 +513,16 @@
     gap: var(--space-2);
   }
   .sort label {
-    font-size: var(--text-sm);
     color: var(--muted);
   }
   .sort .select {
     width: auto;
   }
   .filters { display: contents; }
-  .source-filter { flex: 0 1 16rem; }
-  @container (max-width: 800px) {
-    .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+  .source-filter { flex: 0 1 12rem; }
+  @container (max-width: 650px) {
+    .toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
     .filters {
-      grid-column: 1 / -1;
-      grid-row: 2;
       display: grid;
       grid-auto-flow: column;
       grid-auto-columns: minmax(0, 1fr);
@@ -540,18 +530,8 @@
     }
     .filters:has(.source-filter) .sort label { position: absolute; clip-path: inset(50%); }
     .sort .select { width: 100%; }
-    .toolbar:not(:has(.push)) .search { grid-column: 1 / -1; }
   }
-  @container (max-width: 520px) {
-    .toolbar .search { grid-column: 1 / -1; grid-row: 1; }
-    .toolbar .push {
-      grid-column: 1 / -1;
-      grid-row: 3;
-      justify-content: space-between;
-      margin-inline-start: 0;
-    }
-  }
-  @container (max-width: 330px) {
+  @container (max-width: 300px) {
     .filters { grid-auto-flow: row; }
   }
   .selectbar {
@@ -563,9 +543,9 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
-    background: var(--panel);
+    background: var(--panel-raised);
+    box-shadow: var(--edge), var(--shadow-raised);
   }
   @media (max-width: 860px) {
     .selectbar { top: var(--bar-height); }
@@ -576,8 +556,15 @@
   .selectbar .select {
     width: auto;
   }
+  /* It stays on screen while games are picked, so a phone gets two rows of it and no more:
+     the filter above and Select all pick a launcher's games there. */
+  @container (max-width: 520px) {
+    .selectbar { padding: var(--space-2) var(--space-3); }
+    .selectbar .select { display: none; }
+    .selectbar .push { width: 100%; }
+    .selectbar .push > :global(.button:first-child) { flex: 1; }
+  }
   .picked-count {
-    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     margin-inline-end: var(--space-2);
   }
@@ -588,59 +575,43 @@
     gap: var(--space-2);
     margin-inline-start: auto;
   }
+  /* Two shapes of one list: the choice is filled, like every other switch. */
   .view-switch {
     display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
-    overflow: hidden;
+    gap: 2px;
   }
   .view-btn {
     display: inline-grid;
     place-items: center;
-    min-width: var(--control-height);
-    min-height: var(--control-height);
     padding: 0;
-    border: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
     background: none;
     color: var(--muted);
     cursor: pointer;
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
-  }
-  .view-btn + .view-btn {
-    border-inline-start: 1px solid var(--line);
   }
   .view-btn:hover:not(.active) {
     background: var(--sunken);
     color: var(--ink);
   }
   .view-btn.active {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: var(--control);
+    color: var(--ink);
   }
   .summary-row {
     min-height: var(--control-height);
     display: flex;
     align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-3);
   }
   .summary {
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--space-1-5);
-    font-size: var(--text-xs);
   }
   .count {
     animation: console-fade var(--duration-fast) var(--ease-enter);
-    color: var(--ink-2);
-    font-weight: var(--weight-medium);
-  }
-  .clear-link {
-    font-size: var(--text-xs);
   }
   /* On a phone the hint gets its own line rather than a separator left hanging. */
   @media (max-width: 520px) {
@@ -657,20 +628,17 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-5) 0;
-    border-top: 1px solid var(--line);
   }
   .none {
-    font-size: var(--text-sm);
     color: var(--ink-2);
   }
+  /* The list: one surface, a row per game. */
   .grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     margin: 0;
     padding: 0;
     background: var(--panel);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     box-shadow: var(--edge), var(--shadow);
     list-style: none;
@@ -682,33 +650,31 @@
     align-items: center;
     column-gap: var(--space-5);
     min-width: 0;
-    padding: var(--space-2) var(--space-5);
+    padding: var(--space-2) var(--inset);
     transition: background-color var(--duration-fast) var(--ease-standard);
     animation: console-fade var(--duration-fast) var(--ease-enter);
   }
   .card + .card { border-top: 1px solid var(--line); }
   .card:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   .card:last-child { border-end-start-radius: var(--radius-lg); border-end-end-radius: var(--radius-lg); }
-  .overrides {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-sm);
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .overrides.custom, .overrides:is(:hover, :focus-visible) { color: var(--accent-text); }
-  .overrides.custom { font-weight: var(--weight-semibold); }
-  .overrides :global(svg) { flex: none; transition: transform var(--duration-fast) var(--ease-standard); }
-  @media (prefers-reduced-motion: no-preference) {
-    .overrides:is(:hover, :focus-visible) :global(svg) { transform: translateX(2px); }
-    .overrides:active, .open:active { translate: 0 1px; }
-  }
   .card:is(:hover, :focus-within) {
     background: var(--sunken);
   }
+  .overrides {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-height: var(--control-height);
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    text-decoration: none;
+  }
+  .overrides:hover {
+    color: var(--ink);
+  }
+  .overrides :global(svg) { flex: none; color: var(--muted); }
   .card[draggable='true'] {
     cursor: grab;
   }
@@ -727,12 +693,15 @@
     color: inherit;
     text-decoration: none;
   }
-  .open:focus-visible {
+  .grid:not(.covers-grid) .open:focus-visible {
     outline-offset: -3px;
   }
   .art {
     flex: none;
     width: 44px;
+  }
+  .grid:not(.covers-grid) .art {
+    border-radius: var(--radius-sm);
     --radius: var(--radius-sm);
   }
   .title {
@@ -741,29 +710,21 @@
     gap: 2px;
     min-width: 0;
   }
-  a.open:is(:hover, :focus-visible) .name {
-    color: var(--accent-text);
-  }
   .pick {
     grid-column: 1 / -1;
     cursor: pointer;
     padding-inline-end: var(--space-3);
   }
-  .picked {
-    box-shadow: var(--mark-accent);
-    background: var(--accent-soft);
-  }
   .tick {
     flex: none;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     margin: 0;
     margin-inline-start: auto;
     cursor: pointer;
   }
   .name {
     font-weight: var(--weight-semibold);
-    font-size: var(--text);
     line-height: var(--leading-snug);
     overflow-wrap: anywhere;
   }
@@ -771,110 +732,96 @@
     font-size: var(--text-xs);
     color: var(--muted);
   }
-  .recent-accent {
-    color: var(--accent-text);
-    font-weight: var(--weight-medium);
-  }
-  .actions { grid-column: 3; display: flex; }
+  /* The round button's icon, not its empty edge, ends with the row. */
+  .actions { grid-column: 3; display: flex; margin-inline-end: calc(-1 * var(--space-3)); }
   .actions:empty { display: none; }
   @container (max-width: 610px) {
-    .grid:not(.covers-grid) .card { column-gap: var(--space-2); padding-inline: var(--space-3); }
+    .grid:not(.covers-grid) .card { column-gap: var(--space-2); }
     .grid:not(.covers-grid) .card:has(.overrides) {
       grid-template-columns: minmax(0, 1fr) var(--control-height);
       grid-template-rows: auto auto;
     }
     .grid:not(.covers-grid) .card:has(.overrides) .open { align-items: end; padding-inline-start: calc(44px + var(--space-3)); }
-    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--space-3); top: 50%; transform: translateY(-50%); }
-    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); font-size: var(--text-xs); justify-self: start; }
+    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--inset); top: 50%; transform: translateY(-50%); }
+    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); margin-block: calc(-1 * var(--space-2)); justify-self: start; }
     .grid:not(.covers-grid) .card:has(.overrides) .actions { grid-column: 2; grid-row: 1 / span 2; }
   }
-  /* Cover-lit poster grid: 2:3 game art leads, with crisp console cards and hover Play FAB. */
+  /* The covers, on the page itself: the art is the tile, the words stand under it. */
   .grid.covers-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
-    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 158px), 1fr));
+    gap: var(--space-5) var(--space-4);
     background: none;
-    border: 0;
     border-radius: 0;
     box-shadow: none;
   }
   .covers-grid .card {
-    display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 1fr auto;
-    align-items: stretch;
-    gap: 0;
+    align-content: start;
+    align-items: start;
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-    overflow: hidden;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      box-shadow var(--duration-fast) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard);
-  }
-  .covers-grid .card + .card {
-    border-top: 1px solid var(--line);
-  }
-  .covers-grid .card:first-child,
-  .covers-grid .card:last-child {
-    border-radius: var(--radius-lg);
-  }
-  .covers-grid .card:is(:hover, :focus-within) {
-    background: var(--panel);
-    border-color: var(--line-strong);
-    box-shadow: var(--edge), var(--shadow-raised);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .covers-grid .card:is(:hover, :focus-within) {
-      transform: translateY(-2px);
-    }
+    border: 0;
+    border-radius: 0;
+    background: none;
   }
   .covers-grid .open {
     flex-direction: column;
     align-items: stretch;
-    gap: 0;
-    border-radius: 0;
+    gap: calc(var(--space-2) + 2px);
   }
   .covers-grid .art {
     position: relative;
     width: 100%;
-    --radius: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .covers-grid .title {
-    padding: var(--space-3) var(--space-3) var(--space-2);
+    border-radius: var(--radius);
+    transition: translate var(--duration-base) var(--ease-standard);
   }
   .covers-grid .name {
-    font-size: var(--text-sm);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  /* Its target reaches into the gap below, so the row under it does not drop. */
   .covers-grid .overrides {
-    padding: 0 var(--space-3);
-    min-height: var(--control-height);
-    font-size: var(--text-xs);
-    border-top: 1px solid var(--line);
-    justify-content: space-between;
+    justify-self: start;
+    margin-block: calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
   }
+  /* A drawn cover's name stands above the button in its corner, never under it. */
+  .covers-grid .card:has(.fab:not(.reveal)) .art :global(.blank:not(.editorial) .name) {
+    inset-block-end: calc(var(--control-height) + var(--space-3));
+  }
+  @media (max-width: 860px), (any-pointer: coarse) {
+    .covers-grid .card:has(.fab) .art :global(.blank:not(.editorial) .name) {
+      inset-block-end: calc(var(--control-height) + var(--space-3));
+    }
+  }
+  /* The buttons sit in the cover's corner and rise with it. */
   .covers-grid .actions {
     position: absolute;
-    top: var(--space-2);
-    inset-inline-end: var(--space-2);
-    z-index: var(--z-raised);
-    grid-column: auto;
+    inset: 0 0 auto;
+    z-index: var(--z-base);
+    display: grid;
+    place-items: end;
+    aspect-ratio: 2 / 3;
+    margin: 0;
+    padding: var(--space-2);
+    pointer-events: none;
+    transition: translate var(--duration-base) var(--ease-standard);
   }
-  .covers-grid .fab {
-    box-shadow: var(--shadow-raised);
+  .covers-grid .actions:empty {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .covers-grid .card:is(:hover, :focus-within) :is(.art, .actions) {
+      translate: 0 -3px;
+    }
   }
   .covers-grid .pick {
     position: relative;
     padding-inline-end: 0;
+  }
+  .covers-grid .picked .art {
+    box-shadow: var(--ring-selected);
   }
   .covers-grid .tick {
     position: absolute;
@@ -885,7 +832,7 @@
   @container (max-width: 520px) {
     .grid.covers-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--space-3);
+      gap: var(--space-5) var(--space-3);
     }
   }
   .fab {
@@ -894,37 +841,40 @@
     width: var(--control-height);
     height: var(--control-height);
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    border: 1px solid transparent;
+    border-radius: 50%;
+    background: none;
     color: var(--ink-2);
+    pointer-events: auto;
     cursor: pointer;
     transition: opacity var(--duration-fast), background-color var(--duration-fast),
-      border-color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
+      color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
   }
   .fab:hover:not(:disabled) {
-    border-color: var(--line-strong);
+    background: var(--control);
     color: var(--ink);
+  }
+  .covers-grid .fab {
+    background: var(--media-scrim);
+    color: var(--media-ink);
+  }
+  .covers-grid .fab:hover:not(:disabled) {
+    background: var(--media-panel-raised);
   }
   /* Solid play and stop shapes read better than outlines at this size. */
   .launch :global(path),
   .stop :global(path) {
     fill: currentColor;
   }
-  .fab.launch:hover:not(:disabled),
-  .fab.launch:focus-visible {
+  .grid .fab.launch:hover:not(:disabled),
+  .grid .fab.launch:focus-visible {
     background: var(--accent);
-    border-color: var(--accent);
     color: var(--accent-ink);
   }
   .fab:disabled {
     cursor: not-allowed;
-    color: var(--muted);
   }
   .fab.launch:disabled:not(.busy) :global(svg) { opacity: 0.5; }
-  .fab.busy:disabled {
-    color: var(--ink);
-  }
   /* With a mouse, Launch shows when the card is pointed at or focused; on touch it
      always shows. Hidden, it takes no taps; a touch laptop (any coarse pointer)
      keeps it visible. */

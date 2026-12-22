@@ -2,13 +2,13 @@
 
 [Rubylight docs](README.md) › [Play together](README.md#play-together) · [WebRTC server](webrtc.md) · [Configuration](configuration.md)
 
-While you stream a game in the console's **Stream** page, or when you open this PC directly to guests from **Guests → Open this PC**, up to four friends can watch it in their own browsers, and play along with a controller or a keyboard and mouse if you let them. They get a link, open it, type a name and see and hear your stream. They need no app, no account and no pairing. There are no relay servers in between: every guest connects straight to your PC.
+While you stream a game in the console's **Stream in the browser** page (under **Advanced**), or when you open this PC directly to guests there with **Guests → Open to guests**, up to four friends can watch it in their own browsers, and play along with a controller or a keyboard and mouse if you let them. They get a link, open it, type a name and see and hear your stream. They need no app, no account and no pairing. There are no relay servers in between: every guest connects straight to your PC.
 
 To have a paired Nightjar or Moonlight device join the game another device plays, see [Guests from other devices](multiclient.md).
 
 ## Invite someone
 
-1. Turn on the WebRTC server ([Stream in the console](webrtc.md#stream-in-the-console)). Then either start a stream on the console's **Stream** page, or if you are playing locally at this PC, click **Open this PC** under **Guests** to share your physical screen straight to guests without a local browser-tab stream (your monitor mode, layout, running apps and PC speakers stay untouched, and starting a normal Moonlight or WebRTC stream ends it).
+1. Turn on the WebRTC server ([Stream in the console](webrtc.md#stream-in-the-console)). Then open **Advanced → Stream in the browser** and either start a stream, or if you are playing locally at this PC, click **Open to guests** under **Guests** to share your physical screen straight to guests without a local browser-tab stream (your monitor mode, layout, running apps and PC speakers stay untouched, and starting a normal Moonlight or WebRTC stream ends it).
 2. Under **Guests**, click **Invite**. Pick what guests can do and how long the link works, then **Create link**:
    - **View only**: picture and sound. Whatever their browser sends is dropped on the PC.
    - **Controller** (the default): their gamepads, each on a virtual pad of its own.

@@ -54,7 +54,7 @@
       {/if}
     </p>
   </div>
-  <Button size="sm" variant="ghost" onclick={onclose}>All settings</Button>
+  <Button size="sm" onclick={onclose}>Close</Button>
 </div>
 {#if results.length === 0}
   <Panel>

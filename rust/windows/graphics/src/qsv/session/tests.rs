@@ -605,3 +605,24 @@ fn ignored_recovery_request_cannot_publish_a_delta_as_a_join_picture() -> Result
     assert_eq!(session.frame_index(), 2);
     Ok(())
 }
+
+#[test]
+fn hevc_gets_a_keyframe_before_its_picture_order_count_reaches_16_bits() -> Result<()> {
+    // Rubylight #213, as on AMD and NVIDIA. Only HEVC forces it.
+    let rollover = butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES;
+    for (codec, keyframe) in [(0, false), (1, true)] {
+        let (mut slot, mut session) = start(Mode::DelayedWrite)?;
+        session.coded.codec = codec;
+        let now = Instant::now();
+        assert!(session.submit(&mut slot, false, now, now, 0)?.idr);
+        session.frame_index = rollover - 1;
+        for expected in [false, keyframe, false] {
+            assert_eq!(
+                session.submit(&mut slot, false, now, now, 0)?.idr,
+                expected,
+                "codec {codec}"
+            );
+        }
+    }
+    Ok(())
+}

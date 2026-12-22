@@ -156,13 +156,12 @@ impl Recorder {
     /// and its post-write [`ClipInfo`] checkpoint instead of allocating a combined `Vec<u8>`.
     pub fn push_video_fragment(&mut self, info: &StreamInfo, frame: VideoFrame) -> RecPushFragment {
         if frame.idr {
-            let sets = ParamSets::from_frame(info.codec, &frame.data);
-            let complete = sets.is_complete(info.codec);
-            if info.codec != self.info.codec && !complete {
+            let current = (info.codec == self.info.codec).then_some(&self.params);
+            let Some(sets) = ParamSets::for_keyframe(info.codec, &frame.data, current) else {
                 self.awaiting = true;
                 return RecPushFragment::AwaitingKeyframe;
-            }
-            if *info != self.info || (complete && sets != self.params) {
+            };
+            if *info != self.info || *sets != self.params {
                 return RecPushFragment::Restart(frame);
             }
             self.awaiting = false;
@@ -389,7 +388,7 @@ mod bounded_audio_tests {
         AudioPacket {
             pts_us,
             samples: 240,
-            data: Arc::new(vec![0xaa; bytes]),
+            data: Arc::from(vec![0xaa; bytes]),
         }
     }
 

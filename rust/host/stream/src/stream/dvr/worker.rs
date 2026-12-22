@@ -210,7 +210,7 @@ impl Worker {
                 let packet = AudioPacket {
                     pts_us,
                     samples: interleaved / self.channels.max(1),
-                    data: Arc::new(bytes),
+                    data: bytes,
                 };
                 if let Some(recording) = &mut self.recording {
                     recording.audio(packet.clone());
@@ -323,9 +323,7 @@ impl Worker {
     }
 
     fn drain_recycled(&mut self) {
-        for buf in self.recycled.drain(..) {
-            butterpollo_win_graphics::frame_pool::give(buf);
-        }
+        butterpollo_win_graphics::frame_pool::give_batch(&mut self.recycled);
     }
 
     /// The stream's format changed mid-recording: this part is finished and the next starts.

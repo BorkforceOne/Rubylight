@@ -423,7 +423,7 @@ pub fn refusal(missing: &[Unavailable], codec: Codec) -> String {
                 )
             } else {
                 format!(
-                    "{} was not found by the host's encoder check. Check the host console for the encoder status.",
+                    "{} was not found by the PC's encoder check. Set the device's codec to Automatic, or update the graphics driver on the PC.",
                     codec.label()
                 )
             }

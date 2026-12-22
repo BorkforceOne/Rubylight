@@ -25,7 +25,7 @@
 <style>
   .preset-note {
     margin: 0;
-    padding: 0 var(--space-5) var(--space-3);
+    padding: 0 var(--inset) var(--space-4);
     color: var(--muted);
     font-size: var(--text-sm);
   }

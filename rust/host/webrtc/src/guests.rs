@@ -141,7 +141,7 @@ impl JoinError {
             ),
             Self::InvalidLink => (
                 "invalid-link",
-                "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely.".into(),
+                "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.".into(),
             ),
             Self::NotStreaming => (
                 "not-streaming",

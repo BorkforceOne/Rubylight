@@ -84,6 +84,31 @@ pub fn host_owned(name: &str, adapter: &str) -> bool {
     })
 }
 
+/// True for the speaker of a PlayStation controller, by its friendly or adapter
+/// name. The host's own virtual DualSense has one too, and Windows can make it
+/// the default when it arrives. It leaves with the controller, so a stream
+/// never takes it for a device the user chose.
+pub fn controller_speaker(name: &str, adapter: &str) -> bool {
+    let (name, adapter) = (name.to_ascii_lowercase(), adapter.to_ascii_lowercase());
+    // "Speakers (2- Wireless Controller)": Windows numbers a second one.
+    let product = |text: &str| {
+        text.trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim_start_matches(['-', ' '])
+            .to_owned()
+    };
+    let device = name
+        .rsplit_once('(')
+        .map_or("", |(_, device)| device.trim_end_matches(')'));
+    [adapter.as_str(), device].iter().any(|text| {
+        matches!(
+            product(text).as_str(),
+            "wireless controller"
+                | "dualsense wireless controller"
+                | "dualsense edge wireless controller"
+        )
+    })
+}
+
 /// The device to put back for each role. A saved device the host owns is
 /// replaced by the user's device saved for another role (console first), or
 /// left out when every role was on a host endpoint: the host never restores
@@ -277,6 +302,29 @@ mod tests {
             ("", ""),
         ] {
             assert!(!host_owned(name, adapter), "{name} / {adapter}");
+        }
+    }
+
+    #[test]
+    fn playstation_controller_speakers_are_told_from_the_users_devices() {
+        for (name, adapter) in [
+            ("Speakers (DualSense Wireless Controller)", ""),
+            ("Lautsprecher", "DualSense Wireless Controller"),
+            ("Speakers (Wireless Controller)", "Wireless Controller"),
+            ("Speakers (2- DualSense Wireless Controller)", ""),
+            ("Speakers (DualSense Edge Wireless Controller)", ""),
+        ] {
+            assert!(controller_speaker(name, adapter), "{name} / {adapter}");
+        }
+        for (name, adapter) in [
+            ("Speakers (Realtek(R) Audio)", "Realtek(R) Audio"),
+            (
+                "Headset (Xbox Wireless Controller)",
+                "Xbox Wireless Controller",
+            ),
+            ("", ""),
+        ] {
+            assert!(!controller_speaker(name, adapter), "{name} / {adapter}");
         }
     }
 
