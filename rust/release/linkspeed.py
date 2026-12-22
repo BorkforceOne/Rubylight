@@ -20,6 +20,7 @@ LINKSPEED_CLIENT_FEC (host, auto or 0-255) and LINKSPEED_CLIENT_PROBE=1 make the
 launch and start at its bandwidth probe (linkspeed_client.py); each arm's spec.json and result keep the choices.
 `run` needs an elevated shell: it adds a firewall rule that lets the NUC in to the package's exe.
 The host holds C:\\src\\butterpollo-release\\GPU-LOCK while a batch runs (it waits for other agents).
+A batch ends after the arm that shows an AMD video-engine hang (gpu_hang.py), with exit 3: never retry it.
 """
 import argparse, csv, hashlib, json, os, pathlib, re, shlex, subprocess, sys, threading, time
 import xml.etree.ElementTree as ET
@@ -28,6 +29,7 @@ import requests, urllib3
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from e2e_host import installed_idle  # noqa: E402
+from gpu_hang import STALL_GRACE, Guard, exit_hang_process  # noqa: E402
 import timing_report as tr  # noqa: E402
 import linkcompare as lc  # noqa: E402
 
@@ -658,7 +660,17 @@ def shapecheck(args):
     shape(1000)
 
 
+def hang_evidence(guard):
+    """Signs of an encoder hang so far; a stall the last arm ended in gets its grace first."""
+    evidence = guard.check()
+    if not evidence and guard.scanner.stalls:
+        time.sleep(STALL_GRACE)
+        evidence = guard.check()
+    return evidence
+
+
 def run(args):
+    """Runs the arms. Returns the evidence of an encoder hang, which ends the batch, or None."""
     table = arms()
     names = args.arms
     unknown = [n for n in names if lc.base_name(n) not in table]
@@ -670,10 +682,11 @@ def run(args):
     installed_idle()
     take_lock(args.wait)
     host = Host(package, args.config)
-    motion = None
+    motion = guard = hang = None
     try:
         display, device_id = primary_display(package)
         host.write_profile(device_id)
+        guard = Guard(host.log)
         host.start()
         host.pair(work)
         admin = host.admin()
@@ -694,6 +707,15 @@ def run(args):
             print(json.dumps(row), flush=True)
             with (work / 'results.jsonl').open('a') as f:
                 f.write(json.dumps({k: v for k, v in result.items() if k != 'series'}, default=str) + '\n')
+            hang = hang_evidence(guard)
+            if hang:
+                break
+    except Exception as error:  # noqa: BLE001
+        # A hang also fails the host's start or an arm: it must not pass for an ordinary failure.
+        hang = guard and hang_evidence(guard)
+        if not hang:
+            raise
+        print(f'run failed: {error!r}', file=sys.stderr)
     finally:
         if motion is not None:
             if motion.poll() is None:
@@ -707,8 +729,15 @@ def run(args):
             shape(1000)
         except Exception as error:  # noqa: BLE001
             print('shaper teardown failed:', error, file=sys.stderr)
-        host.stop()
+        try:
+            host.stop()
+        except subprocess.TimeoutExpired as error:
+            # A host held in the GPU driver does not exit.
+            if not hang:
+                raise
+            print('host teardown failed:', error, file=sys.stderr)
         release_lock()
+    return hang
 
 
 def report(args):
@@ -755,7 +784,9 @@ def main():
     elif args.cmd == 'shapecheck':
         shapecheck(args)
     elif args.cmd == 'run':
-        run(args)
+        if hang := run(args):
+            print(f'GPU hang: {hang}. Do not retry: reboot if Device Manager shows the Radeon with Code 31', file=sys.stderr)
+            exit_hang_process(hard_exit=__name__ == '__main__')
     elif args.cmd == 'compare':
         rows = lc.compare([args.a_dir], [args.b_dir], args.repeats, args.arm)
         print(lc.format_rows(rows))
