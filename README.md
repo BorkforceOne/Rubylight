@@ -23,7 +23,7 @@
   <a href="rust/RELEASE_NOTES.md">Release notes</a>
 </p>
 <p align="center">
-  <a href="https://ramazankara.github.io/Rubylight/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight’s Home while Redline streams to a phone at 120 fps, next to the same game’s page in Nightjar on a phone."></a><br>
+  <a href="https://ramazankara.github.io/Rubylight/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight’s Home while Redline streams to a phone at 120 fps, next to the page of another game in Nightjar on a phone."></a><br>
   <sub>Rubylight on the PC, Nightjar on the phone. The pictures on this page show a demo library and simulated readings.</sub>
 </p>
 
