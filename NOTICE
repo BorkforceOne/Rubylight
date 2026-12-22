@@ -689,6 +689,9 @@ dav1d's C ABI, pinned in client/protocol/desktop-media/Cargo.toml and used only 
 has no AV1 software decoder to open. Copyright (c) 2018-2019, VideoLAN and dav1d authors;
 Copyright (c) 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group.
 BSD 2-Clause; the full license text is third-party/licenses/rav1d-COPYING.txt.
+On 2026-12-22 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight)
+vendored the 1.1.0 production sources in client/protocol/vendor/rav1d. The portable
+CDEF filter borrows only the top and bottom pixels it uses at the left picture edge.
 
 libde265
 
