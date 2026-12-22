@@ -6,7 +6,7 @@ Client only. No host change, protocol message, capability or launch parameter. N
 
 ## 1. What the player gets
 
-- A **Magnifier** tile on the Control Center's Picture page opens and closes the lens. It never opens by itself. As a grid tile it can also be put on Y, X, LB or RB inside the Control Center.
+- A **Magnifier** tile on the Control Center's Picture page opens and closes the lens. It never opens by itself. As a grid tile it can also be put on Y, X, LB or RB inside the Control Center, and on the desktop's quick wheel.
 - Dragging the lens moves it, a pinch or the mouse wheel over it changes the zoom (1.25× to 6×), the corner handle changes its size and the close button ends it.
 - Touches, clicks and the wheel outside the lens reach the game as before. Nothing done on the lens reaches the PC, including a finger that starts on it and leaves it.
 - It stays open across a reconnect of the same stream. Spot, size and zoom are kept on the device for the next stream, the open state is not.
@@ -64,16 +64,17 @@ If a renderer gives up mid-stream (too slow, lost surface) and Direct takes over
 
 ### Desktop
 
-Not built yet: Android comes first, and the geometry and gestures are shared already. "First" is what the desktop's first version covers.
+`stream/render/lens.rs` draws it. While the lens is open the picture is drawn through its texture, so the paths that write straight into the back buffer step aside until it closes. Nothing restarts.
 
 | Path | Magnifier | Why |
 | --- | --- | --- |
-| SDL's renderer drawing the video texture (Direct3D 11, SDL GPU on Vulkan and Metal, OpenGL) | First | `SDL_SetRenderClipRect` and the same draw into the enlarged rectangle, after any upscaler, enhancer or LUT |
-| Direct plane passes into the back buffer (`planes_gpu`, `direct_planes`, `direct`) | Through the texture while open | They draw one texel to one pixel only. An open lens takes the path a scaled picture already takes, one conversion pass more |
+| SDL's renderer drawing the video texture (Direct3D 11, SDL GPU on Vulkan and Metal, OpenGL) | Yes | `SDL_SetRenderClipRect` and the same draw into the enlarged rectangle, after any upscaler, enhancer or LUT |
+| Windows' own Direct3D pass from the texture (`direct`), and the 3D LUT's | Yes | The same pass again with a scissor rectangle, so the lens has the picture's colours to the bit and the picture beside it does not change |
+| Plane passes into the back buffer (`planes_gpu`, `direct_planes`) | Through the texture while open | They draw one texel to one pixel only. An open lens takes the path a scaled picture already takes, one conversion pass more |
 | Linux "video only" PQ window target | Through SDL while open | SDL's own draws are dropped there |
-| Packed 4:4:4 drawn without a texture (Windows) | Later | Its pass owns the back buffer and takes no clip |
-| KMS plane (`kms_scanout`) | Later | No draw at all. The tile explains it |
-| iPhone and iPad | Later | Same SDL path, but touch belongs to `touch_modes` and needs the lens in front of it |
+| Packed 4:4:4 drawn without a texture (Windows) | Through the texture while open | Its pass owns the back buffer and takes no clip |
+| KMS plane (`kms_scanout`) | No | No draw at all. The tile explains it |
+| iPhone and iPad | Yes | Same SDL path. The lens gets a touch before `touch_modes` does |
 | Apple TV, LG webOS | No | No pointer, and webOS has no texture |
 
 ## 5. What else is on the screen
@@ -87,7 +88,7 @@ Not built yet: Android comes first, and the geometry and gestures are shared alr
 - **Screenshots**: the lens is left out. The renderer drops it for the capture and draws it again as soon as the picture is copied.
 - **Statistics overlay**: unchanged, and readable over the lens, whose view is empty between its border and buttons. GPU time includes the second draw.
 - **Local cursor**: stays at its true position. Inside the lens it is not enlarged and points at the unenlarged picture, because clicks there do not go through the lens.
-- **On-screen controls**: the lens is above them, so a touch on it never presses a button underneath. A keyboard opened later covers it. A press that began on a control stays with it.
+- **On-screen controls**: a touch on the lens is the lens's and never presses a button underneath. On Android the lens is drawn above them. On iPhone and iPad they are drawn above it, because Nightjar's interface lies above the whole picture. A keyboard opened later covers it. A press that began on a control stays with it.
 
 ## 6. Cost
 
@@ -105,7 +106,9 @@ Every finger and the mouse belong to whoever they were pressed on, until they li
 | Corner handle | Resizes about the opposite corner | Pinch |
 | Anywhere else | Moves | Pinch: zoom only |
 
-A cancelled gesture keeps what it has reached. Captured (relative) mouse input has no pointer and always goes to the PC.
+A cancelled gesture keeps what it has reached. Captured (relative) mouse input has no pointer and always goes to the PC. On a computer the lens beside the open Control Center still takes the mouse, which is then free, so a game that holds it does not lock the lens in place.
+
+On a computer, iPhone and iPad `desktop/src/app/magnifier.rs` sees each event after the open Control Center and the floating button and before the stream. Direct pointer paths that skip the event loop are off while the lens is open.
 
 On Android the lens is a view of its own size above the stream and the on-screen controls. Android then splits a gesture by where each finger lands, so both can be used at once.
 
@@ -117,11 +120,13 @@ Buttons need more, because Android sends each to the view under the pointer. `Ma
 - Moving and zooming by controller. It needs a mode that takes the sticks from the game and a hint how to leave it. Proposal: while the Control Center is open with the lens on, the right stick moves it and LT/RT zoom. The Control Center already has the controller then, so nothing is taken from the game.
 - A Steam Input Magnifier button that toggles it. The PC would have to intercept Windows Magnifier.
 - More than one lens, round lenses, a lens on a second display.
-- Direct, front buffer, KMS, and the desktop paths marked later.
+- Direct, front buffer and KMS.
 
 ## 9. Tests
 
 - `nightjar_policy::magnifier`: placement in corners, bars, fill and rotation, zoom and size limits, invalid saved values, hit testing, ownership until the last finger lifts, pinch, wheel, close.
 - Host test `lens_draw_test.cpp`: enlarged viewport and scissor for all four rotations, the viewport limit, lens at the edges.
+- `stream/render/lens.rs`: the cut and the enlarged rectangle, the drawing limit, when a still picture is drawn again. WARP (Windows' software Direct3D) compares the scissored pass pixel by pixel, inside and outside the lens.
+- `desktop/src/app/magnifier.rs`: who owns a mouse button or finger, the wheel, a captured mouse, a reconnect.
 - Android JVM: tile state and explanation per renderer, saved values, lens touches never reaching the connection.
 - Devices before release: frame time with and without the lens at the display's top rate, HDR brightness inside and outside, both landscapes, a drag on a still desktop, reconnect, picture-in-picture, screenshot.
