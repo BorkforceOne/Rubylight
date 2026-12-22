@@ -1368,7 +1368,9 @@ mod tests {
 
     #[test]
     fn the_host_asks_after_an_old_note_as_soon_as_it_starts() {
-        let fixture = crate::state::test_support::Fixture::new();
+        use crate::state::test_support::Fixture;
+        // Work's setup is read only from a folder without short names such as RUNNER~1 in its path.
+        let fixture = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
         let host = &fixture.host;
         leave_note(host);
         let answer: fn(&Shared) -> bool = |host| clear_note(&host.directory, &slow_pc(1)).is_ok();
