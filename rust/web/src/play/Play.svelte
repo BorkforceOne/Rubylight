@@ -45,6 +45,7 @@
     VOLUME_STEP,
   } from './play-picture';
   import { copyText } from '../lib/clipboard';
+  import { sourceText } from '../lib/i18n';
   import { droppedControls, HOW_TO_PLAY, MAY_NOT_START, UNKNOWN_ACCESS } from '../lib/webrtc/access';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, inTheWay, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
@@ -549,7 +550,7 @@
       console.error('The stream did not start:', error);
       leaveFullscreen();
       if (stream?.closed) return failed(error);
-      notice = error instanceof SignallingError && error.message === MAY_NOT_START ? HOW_TO_PLAY : `${app.title} did not start: ${errorText(error)}`;
+      notice = error instanceof SignallingError && sourceText(error.message) === MAY_NOT_START ? HOW_TO_PLAY : `${app.title} did not start: ${errorText(error)}`;
       return library({ app, error });
     }
     if (attempt !== current) return;

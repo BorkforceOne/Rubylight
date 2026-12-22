@@ -11,7 +11,11 @@
 // SHOT_AUTH=signed-out shows the sign-in page, SHOT_AUTH=setup first-run setup
 // (the fixture is signed in otherwise); either one shoots that page by default.
 // SHOT_COOP=missing, failed, blocked or notice sets the Co-op helper folder state (/troubleshoot, /library/steam-620).
-// SHOT_LOCALE=de-DE sets the browser locale; SHOT_STRESS=de|cjk injects German compound or CJK fixture strings.
+// SHOT_TEXT=1 writes every text and spoken attribute of a page (.txt) instead of a picture, and SHOT_PLAIN=1 leaves out the
+// build step that translates: the two must write the same files in English.
+// SHOT_TIMEOUT=30000 waits longer for a page on a busy PC.
+// SHOT_PSEUDO=1 with SHOT_LOCALE=de-DE marks every translated text with ⟦ ⟧ and makes it 40 % longer.
+// SHOT_LOCALE=de-DE sets the browser locale, and with it the console's language; SHOT_STRESS=de|cjk injects German compound or CJK fixture strings.
 // SHOT_CONFIG='{"amd_usage":"auto"}' adds saved settings to the fixture's configuration.
 // SHOT_HOME sets Home's state: fresh (nothing paired), fresh-off (and pairing off), warning (paired, audio and
 // wake need a look), ready, streaming, or paired-now (a device pairs a few seconds in; with SHOT_WAIT=7000).
@@ -583,11 +587,32 @@ function layoutFaults() {
   return [...new Set(found)];
 }
 
+/** SHOT_TEXT: what people read or hear on the page, in document order. Runs in the page. */
+function pageTexts() {
+  const found = [document.title];
+  const plain = text => text.replace(/\s+/g, ' ').trim();
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 1 && !['SCRIPT', 'STYLE'].includes(child.tagName)) {
+        for (const name of ['title', 'placeholder', 'aria-label', 'alt', 'label', 'aria-description', 'aria-valuetext', 'data-label', 'id', 'href', 'value']) {
+          if (child.getAttribute(name)) found.push(`${child.tagName.toLowerCase()} ${name}: ${plain(child.getAttribute(name))}`);
+        }
+        // One line for each element that holds words of its own, whatever nodes they are cut into.
+        if ([...child.childNodes].some(inner => inner.nodeType === 3 && inner.data.trim())) found.push(`${child.tagName.toLowerCase()}: ${plain(child.textContent)}`);
+        walk(child);
+      }
+    }
+  };
+  walk(document.body);
+  return found;
+}
+
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const { createServer } = await import('vite');
   const { svelte } = await import('@sveltejs/vite-plugin-svelte');
-  const server = await createServer({ root: path.join(__dirname, '..'), configFile: false, plugins: [svelte()],
+  const { texts } = await import('../i18n/plugin.mjs');
+  const server = await createServer({ root: path.join(__dirname, '..'), configFile: false, plugins: [process.env.SHOT_PLAIN ? { ...texts(), transform: undefined } : texts({ pseudo: !!process.env.SHOT_PSEUDO }), svelte()],
     server: { host: '127.0.0.1', port: 0, hmr: false } });
   await server.listen();
   const base = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -601,7 +626,7 @@ function layoutFaults() {
         const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}),
           ...(process.env.SHOT_DESKTOP && viewport.width < 900 ? { hasTouch: true, isMobile: true } : {}),
           ...({ contrast: { contrast: 'more' }, forced: { forcedColors: 'active' }, still: { reducedMotion: 'reduce' } }[process.env.SHOT_MEDIA] || {}) });
-        page.setDefaultTimeout(8000);
+        page.setDefaultTimeout(Number(process.env.SHOT_TIMEOUT || 8000));
         await page.route('**/*', async route => {
           const url = new URL(route.request().url());
           if (url.origin !== base) return route.abort();
@@ -689,7 +714,8 @@ function layoutFaults() {
             await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, height) });
             await page.waitForTimeout(150);
           }
-          await page.screenshot({ path: file });
+          if (process.env.SHOT_TEXT) fs.writeFileSync(file.replace(/png$/, 'txt'), `${(await page.evaluate(pageTexts)).join('\n')}\n`);
+          else await page.screenshot({ path: file });
           if (process.env.SHOT_CHECK) for (const line of await page.evaluate(layoutFaults)) console.log(`  ${name} ${theme} ${form}: ${line}`);
           if (full) await page.setViewportSize(viewport);
           console.log(file);

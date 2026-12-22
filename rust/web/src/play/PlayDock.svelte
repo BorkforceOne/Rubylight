@@ -435,6 +435,12 @@
   .label {
     overflow-wrap: break-word;
   }
+  /* Two columns on a phone break translated names in the middle of a word. */
+  @media (max-width: 30em) {
+    :global(:root:not(:lang(en))) .controls {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .detail {
     grid-column: 2;
     color: var(--media-idle);

@@ -60,6 +60,14 @@
   <Panel>
     <EmptyState icon="search" title={emptyTitle}>
       <p>{emptyMessage}</p>
+      {#if searching}
+        <!-- The pages that answer most questions, in place of an empty one. -->
+        <div class="instead">
+          <Button size="sm" href="/troubleshoot">Troubleshoot</Button>
+          <Button size="sm" href="/devices">Devices</Button>
+          <Button size="sm" href="/help">Help</Button>
+        </div>
+      {/if}
     </EmptyState>
   </Panel>
 {:else}
@@ -95,6 +103,12 @@
   }
   .results-heading p {
     font-size: var(--text-sm);
+  }
+  .instead {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
   }
   .rows {
     display: grid;

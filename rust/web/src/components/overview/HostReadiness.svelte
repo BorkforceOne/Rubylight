@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lower } from '../../lib/i18n';
   import { hostChecks, isProblem, problems, type Check, type Tone } from '../../lib/host-readiness';
   import { dismissWarning, fixes } from '../../lib/host-fixes.svelte';
   import { checkLink } from './game-readiness';
@@ -37,7 +38,7 @@
   const found = $derived(metadata ? problems(metadata, power, fixes.dismissed).filter((check) => check.id !== skip) : []);
   const fine = $derived(metadata ? hostChecks(metadata, power).filter((check) => !isProblem(check)) : []);
   const ready = $derived(fine.filter((check) => check.tone === 'ok').length);
-  const rest = $derived(fine.filter((check) => check.tone !== 'ok').map((check) => `${check.title} ${check.state.toLowerCase()}`));
+  const rest = $derived(fine.filter((check) => check.tone !== 'ok').map((check) => `${check.title} ${lower(check.state)}`));
   const fineLabel = $derived(`${plural(ready, 'check', 'checks')} ready${rest.length ? ` · ${rest.join(', ')}` : ''}`);
   const summary = $derived(
     error || !metadata || found.length ? undefined : metadata.encoder_status.state === 'checking' ? 'Checking this PC…' : 'This PC passed its streaming checks.',

@@ -606,6 +606,18 @@ fn custom_guide_button_chord_emulates_guide_on_gamepads() {
     pads.active.clear();
 }
 
+impl Gamepads {
+    /// Every controller gets a pad that works without focus from `client`.
+    pub(in crate::input) fn on_xinput(client: xinput_pad::Client) -> Self {
+        use butterpollo_input_policy::input_policy::XINPUT_X360;
+        let mut pads = broken_pads();
+        pads.profile = XINPUT_X360;
+        pads.available = 1 << (XINPUT_X360 - 1);
+        pads.backend = gamepad_backend::Backend::Xinput(client);
+        pads
+    }
+}
+
 /// A driver whose answers a test scripts, for the paths that only a real
 /// sleep can otherwise reach.
 fn scripted_pads() -> Gamepads {

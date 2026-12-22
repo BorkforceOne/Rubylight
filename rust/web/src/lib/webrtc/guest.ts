@@ -3,6 +3,7 @@
 // sound come as in the console's Stream page; what the guest may send follows the invite: a
 // view-only guest sends nothing, a controller guest its pads, and with keyboard and mouse also the
 // `input` channel. The host checks all of it again.
+import { hostWords } from '../i18n';
 import { Pads, rumble, stopRumble, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
@@ -230,7 +231,7 @@ export class GuestStream {
     ws.onmessage = (event) => {
       let message: Record<string, unknown>;
       try {
-        message = JSON.parse(String(event.data)) as Record<string, unknown>;
+        message = hostWords(JSON.parse(String(event.data)) as Record<string, unknown>);
       } catch {
         return;
       }

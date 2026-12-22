@@ -1,6 +1,8 @@
 //! The XInput pad with the real driver, read as a game reads it. Both tests need Rubylight's
 //! gamepad driver on this PC, administrator rights and no other controller, so they run on a PC
-//! that is thrown away afterwards (the driver's README has the commands).
+//! that is thrown away afterwards (the driver's README has the commands). No automatic check runs
+//! them, so somebody has to before a release. They don't show that a pad works without focus:
+//! that takes a game with another window in front, by hand.
 
 use super::*;
 use anyhow::ensure;
@@ -250,6 +252,7 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
     println!("holding a pad for {seconds} s");
     let until = Instant::now() + Duration::from_secs(seconds);
     let mut lost: Option<Instant> = None;
+    let mut losses = 0;
     let mut turn = 0u8;
     while Instant::now() < until {
         turn = turn.wrapping_add(1);
@@ -257,6 +260,7 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
             if lost.is_none() {
                 println!("the pad is gone: {error:#}");
                 lost = Some(Instant::now());
+                losses += 1;
             }
             // Refused for a while after a failed start.
             let _ = pads.plug(0);
@@ -268,6 +272,10 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    ensure!(
+        losses > 0,
+        "the pad was never gone: nothing replaced its driver, so this shows nothing"
+    );
     ensure!(lost.is_none(), "the pad did not come back");
     pads.submit(0, 0x1000, 0, 0, &[0; 4])?;
     wait_until(Instant::now() + NOTICE, || {

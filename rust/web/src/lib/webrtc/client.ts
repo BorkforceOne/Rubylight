@@ -1,6 +1,7 @@
 // The Stream page's protocol v2 client: H.264, HEVC or AV1 and stereo Opus from the host's offer,
 // keyboard and mouse on the `input` channel. Ported from rust/tests/webrtc_client/client.js;
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
+import { sourceText } from '../i18n';
 import { UNKNOWN_ACCESS, type Access } from './access';
 import { stopRumble } from './gamepad';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
@@ -209,7 +210,7 @@ export const ANOTHER_GAME_RUNS = 'Another app is running; switch to this one or 
  * tries first and asks only once it was refused.
  */
 export function inTheWay(error: unknown, apps: readonly AppEntry[], wanted: AppEntry): AppEntry | null {
-  if (!(error instanceof SignallingError) || error.code !== 'session-active' || error.message !== ANOTHER_GAME_RUNS) return null;
+  if (!(error instanceof SignallingError) || error.code !== 'session-active' || sourceText(error.message) !== ANOTHER_GAME_RUNS) return null;
   return apps.find((app) => app.running && app.id !== wanted.id) ?? null;
 }
 

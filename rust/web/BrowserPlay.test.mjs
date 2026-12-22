@@ -463,8 +463,8 @@ test('the play page says what this device may do, and hears when the console cha
   assert.deepEqual([stream.access, heard], [watching, [watching]]);
 
   assert.equal(access.droppedControls(access.UNKNOWN_ACCESS), '');
-  assert.match(access.droppedControls(watching), /^The PC takes no keyboard, mouse or controller input /);
-  assert.match(access.droppedControls({ ...watching, mouse: true, controllers: true }), /^The PC takes no keyboard input /);
+  assert.match(access.droppedControls(watching), /^The PC takes no input from this device\. You can change that /);
+  assert.match(access.droppedControls({ ...watching, mouse: true, controllers: true }), /^The PC takes no keyboard input from this device\. You can change that /);
 
   const app = { id: '1', title: 'Portal 2', artworkAvailable: false, running: false };
   const show = (locked) => render(Library, { props: { apps: [app], covers: {}, loading: false, locked, onstart() {} } }).body;
@@ -479,7 +479,7 @@ test('the play page says what this device may do, and hears when the console cha
   const all = { ontrackpad() {}, onscreenpad() {} };
   assert.match(menu(all), />Trackpad<[\s\S]*>On-screen controls</);
   assert.doesNotMatch(menu({ dropped: access.droppedControls(watching) }), />Trackpad<|>On-screen controls</);
-  assert.ok(menu({ dropped: access.droppedControls(watching) }).includes('The PC takes no keyboard, mouse or controller input'));
+  assert.ok(menu({ dropped: access.droppedControls(watching) }).includes('The PC takes no input from this device.'));
 
   // The host's own words, and the name the console gives the choice.
   assert.ok(rustText('webrtc/src/session/actor.rs').includes(`"${access.MAY_NOT_START}"`));

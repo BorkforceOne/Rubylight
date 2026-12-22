@@ -1,0 +1,267 @@
+// The console in the reader's language. The English text is the key: a build step
+// (i18n/transform.mjs) wraps the texts written in the sources in the lookups below, so the
+// sources stay plain English and a text without a translation shows in English.
+import { textId } from './text-id';
+
+/** A translation, or its plural forms for a text with a count. */
+type Entry = string | Partial<Record<Intl.LDMLPluralRule, string>>;
+/** What the build writes for one language: texts by `textId`, and the host's messages that hold values. */
+export interface LanguageFile {
+  texts: Record<string, Entry>;
+  /** English pattern and translation, both with `{name}` where a value stands. */
+  host: [string, string][];
+}
+type Args = Record<string, unknown>;
+
+export interface Language {
+  /** BCP 47, as in `<html lang>`. */
+  id: string;
+  /** Its own name. */
+  name: string;
+}
+
+export const LANGUAGES: readonly Language[] = [
+  { id: 'en', name: 'English' },
+  { id: 'de', name: 'Deutsch' },
+  { id: 'es', name: 'Español' },
+  { id: 'fr', name: 'Français' },
+  { id: 'it', name: 'Italiano' },
+  { id: 'pl', name: 'Polski' },
+  { id: 'pt-BR', name: 'Português (Brasil)' },
+  { id: 'tr', name: 'Türkçe' },
+  { id: 'vi', name: 'Tiếng Việt' },
+  { id: 'ru', name: 'Русский' },
+  { id: 'uk', name: 'Українська' },
+  { id: 'ja', name: '日本語' },
+  { id: 'ko', name: '한국어' },
+  { id: 'zh-Hans', name: '简体中文' },
+  { id: 'zh-Hant', name: '繁體中文' },
+];
+
+const KEY = 'rubylight.language';
+/** A console that cannot get its language file soon starts in English. */
+const FILE_TIMEOUT_MS = 4000;
+
+let current = 'en';
+let file: LanguageFile | null = null;
+let plurals: Intl.PluralRules | null = null;
+let dates: string | undefined;
+let decimal = '.';
+/** Shown text to its English, for what the code derives from a name, such as a link's anchor. */
+let origins = new Map<string, string>();
+/** The host's messages seen lately, by their English, and back. Values make them endless, so both are emptied now and then. */
+let hostSeen = new Map<string, string>();
+let hostSaid = new Map<string, string>();
+let patterns: { test: RegExp; start: string; to: string; names: string[] }[] | null = null;
+
+/** The language of a browser's preference, when the console speaks it. */
+export function supported(tag: string): string | null {
+  const lower = tag.toLowerCase();
+  const [primary] = lower.split('-');
+  if (primary === 'zh') return /-(hant|tw|hk|mo)\b/.test(lower) ? 'zh-Hant' : 'zh-Hans';
+  if (primary === 'pt') return 'pt-BR';
+  return LANGUAGES.find((language) => language.id === primary)?.id ?? null;
+}
+
+/** The language chosen in Settings, or null while the browser's decides. */
+export function chosenLanguage(): string | null {
+  try {
+    const value = localStorage.getItem(KEY);
+    return LANGUAGES.some((language) => language.id === value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The browser's first language the console speaks, otherwise English. */
+export function browserLanguage(preferred: readonly string[] = typeof navigator === 'undefined' ? [] : (navigator.languages ?? [navigator.language])): string {
+  for (const tag of preferred) {
+    const found = supported(tag);
+    if (found) return found;
+  }
+  return 'en';
+}
+
+/** Keep a choice (null follows the browser) and load the page again in it. */
+export function chooseLanguage(id: string | null): void {
+  try {
+    if (id === null) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, id);
+  } catch {
+    // A browser that blocks site data stays with its own language.
+    return;
+  }
+  location.reload();
+}
+
+/** The language the page shows. */
+export const language = (): string => current;
+
+/** Load the language before the page's modules run, so texts in constants are translated too. */
+export async function loadLanguage(files: Readonly<Record<string, string>>): Promise<void> {
+  const wanted = chosenLanguage() ?? browserLanguage();
+  const address = files[wanted];
+  if (wanted === 'en' || !address) return;
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), FILE_TIMEOUT_MS);
+  try {
+    const response = await fetch(address, { signal: late.signal });
+    if (response.ok) useLanguage(wanted, (await response.json()) as LanguageFile);
+  } catch {
+    // English, then.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Show `id` with `data`; without data everything is English. */
+export function useLanguage(id: string, data: LanguageFile | null): void {
+  current = data ? id : 'en';
+  file = data;
+  plurals = data ? new Intl.PluralRules(id) : null;
+  // The browser's own regional format when it speaks the language (de-AT, fr-CA).
+  const own = typeof navigator === 'undefined' ? undefined : (navigator.languages ?? []).find((tag) => supported(tag) === id);
+  dates = data ? (own ?? id) : undefined;
+  decimal = data ? (new Intl.NumberFormat(dates).formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.') : '.';
+  origins = new Map();
+  hostSeen = new Map();
+  hostSaid = new Map();
+  patterns = null;
+  if (typeof document !== 'undefined') document.documentElement.lang = current;
+}
+
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+const shown = (value: unknown): string => (file && typeof value === 'number' && !Number.isInteger(value) ? dec(String(value)) : String(value));
+
+const fill = (text: string, args?: Args): string =>
+  args ? text.replace(PLACEHOLDER, (mark, name: string) => (name in args ? shown(args[name]) : mark)) : text;
+
+/** The key without the sense a text with several meanings carries ("Open##verb"). */
+const english = (key: string): string => key.replace(/##\w+$/, '');
+
+/** A text in the reader's language. */
+export function t(key: string, args?: Args): string {
+  const found = file?.texts[textId(key)];
+  if (typeof found !== 'string') return fill(english(key), args);
+  if (!args) origins.set(found, english(key));
+  return fill(found, args);
+}
+
+/** A text with a count: `one` says whether English takes the singular; the key holds both forms. */
+export function tn(one: boolean, count: unknown, key: string, args?: Args): string {
+  const forms = file?.texts[textId(key)];
+  if (forms && typeof forms === 'object') {
+    const form = forms[plurals!.select(Number(count) || 0)] ?? forms.other;
+    if (form) return fill(form, args);
+  }
+  const [single, many] = english(key).split(' || ');
+  return fill((one ? single : many) ?? key, args);
+}
+
+/** A number written with `toFixed`, with the language's decimal sign. */
+export function dec(value: string): string {
+  return decimal !== '.' && /^-?\d+\.\d+$/.test(value) ? value.replace('.', decimal) : value;
+}
+
+/** For dates and `Intl`: undefined is the browser's own, as before. */
+export const locale = (): string | undefined => dates;
+
+/** A value inside a text with tags: its `<` must not start one. */
+export const raw = (value: unknown): string => (value === null || value === undefined ? '' : shown(value).replaceAll('<', '\u0002'));
+
+export interface Part {
+  /** The element around the words, or empty for plain words. */
+  tag: string;
+  text: string;
+}
+
+/** Cut a text with `<a>words</a>` and `<value/>` into parts, in the order the language wants. */
+export function rich(text: string): Part[] {
+  const parts: Part[] = [];
+  let at = 0;
+  const add = (tag: string, words: string) => {
+    if (tag || words) parts.push({ tag, text: words.replaceAll('\u0002', '<') });
+  };
+  for (const match of text.matchAll(/<(\w+)>([^<]*)<\/\1>|<(\w+)\/>/g)) {
+    add('', text.slice(at, match.index));
+    add(match[1] ?? match[3] ?? '', match[2] ?? '');
+    at = match.index + match[0].length;
+  }
+  add('', text.slice(at));
+  return parts;
+}
+
+/** A label inside a sentence: English writes it small, other languages keep it as it is (German nouns, names). */
+export const lower = (text: string): string => (file ? text : text.toLowerCase());
+
+/** The English of a text `t` or `hostText` gave out: a name that also makes an address keeps the English one. */
+export const sourceText = (text: string): string => origins.get(text) ?? hostSaid.get(text) ?? text;
+
+/** The rows of a table with their labels and descriptions in the reader's language. */
+export const translated = <T extends { label: string; description: string }>(rows: readonly T[]): T[] =>
+  rows.map((row) => ({ ...row, label: t(row.label), description: t(row.description) }));
+
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A message the host wrote in English, in the reader's language when its sentence is known. */
+export function hostText(message: string): string {
+  if (!file || !message) return message;
+  const known = hostSeen.get(message);
+  if (known !== undefined) return known;
+  const said = message.trim();
+  const exact = file.texts[textId(said)];
+  let words = typeof exact === 'string' ? exact : message;
+  if (words === message) {
+    patterns ??= file.host.map(([from, to]) => {
+      const names = [...from.matchAll(PLACEHOLDER)].map((match) => match[1]!);
+      const body = from.split(/\{\w+\}/).map(escaped).join('([\\s\\S]+?)');
+      return { test: new RegExp(`^${body}$`), start: from.split('{')[0]!, to, names };
+    });
+    for (const pattern of patterns) {
+      const match = said.startsWith(pattern.start) ? said.match(pattern.test) : null;
+      if (!match) continue;
+      // A value may be a sentence of the host too.
+      words = fill(pattern.to, Object.fromEntries(pattern.names.map((name, index) => [name, hostText(match[index + 1]!)])));
+      break;
+    }
+  }
+  if (hostSeen.size > 2000) {
+    hostSeen.clear();
+    hostSaid.clear();
+  }
+  hostSeen.set(message, words);
+  if (words !== message) hostSaid.set(words, message);
+  return words;
+}
+
+/**
+ * The fields of the host's answers that hold sentences. Names, ids and codes are never looked up, and
+ * neither is what the console sends back: the host compares a wake fix's `changes` word for word, so
+ * their rows call `hostText` themselves.
+ */
+const SAID = new Set([
+  'error', 'message', 'title', 'detail', 'summary', 'explanation', 'fix', 'reason', 'warnings', 'hint', 'note', 'steps', 'skipped',
+  'next_step', 'unavailable_reason', 'repair_blocked_reason', 'current_mismatch_reason', 'throttle_reason', 'gpu_limit_reason',
+  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label',
+]);
+
+/** Names in the host's list of launchers that hold words; any other name is somebody's own. */
+const HOST_NAMES = new Set(['Game folders', 'ROM folders', 'Microsoft Store and Xbox']);
+
+/** Translate the sentences in an answer from the host, in place, and return it. */
+export function hostWords<T>(reply: T): T {
+  if (file) translateIn(reply, false);
+  return reply;
+}
+
+function translateIn(value: unknown, said: boolean): void {
+  if (!value || typeof value !== 'object') return;
+  for (const [key, inner] of Object.entries(value)) {
+    const speaks = Array.isArray(value) ? said : SAID.has(key);
+    if (typeof inner === 'string') {
+      if (speaks && inner.includes(' ')) (value as Record<string, unknown>)[key] = hostText(inner);
+      else if (key === 'name' && HOST_NAMES.has(inner)) (value as Record<string, unknown>)[key] = t(inner);
+    } else translateIn(inner, speaks);
+  }
+}
