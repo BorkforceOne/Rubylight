@@ -11,7 +11,8 @@
 //! one lost picture, or a minute in which nothing worked. [`Record::lossy`] is the share of
 //! *seconds* in which a picture was lost. One does not follow from the other, so the host counts
 //! those seconds while the stream runs ([`Measured::lost_seconds`]) and `loss_percent` is not
-//! converted. A device that reported nothing stays unmeasured, and supports no tip.
+//! converted. A device that reported nothing and never announced its reports stays unmeasured,
+//! and supports no tip.
 //!
 //! **What is kept.** The whole [`Book`], its records included. So the session history can be lost
 //! without a trace here. When the tips' file is lost, they start over after four new evenings; a
