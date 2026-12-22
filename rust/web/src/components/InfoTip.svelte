@@ -77,7 +77,7 @@
     min-width: 0;
     min-height: 0;
     /* In a line of text it follows the last word, 6 px after it. */
-    margin: calc((24px - var(--control-height)) / 2);
+    margin: calc((20px - var(--control-height)) / 2) calc((24px - var(--control-height)) / 2);
     margin-inline-start: calc((24px - var(--control-height)) / 2 + 6px);
     vertical-align: middle;
     padding: 0;

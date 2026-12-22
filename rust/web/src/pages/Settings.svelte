@@ -341,7 +341,7 @@
   }
 
   const results = $derived.by(() =>
-    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed) : [],
+    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed, visible) : [],
   );
   const resultCount = $derived(page.countSearchResults(results));
 
@@ -492,6 +492,7 @@
     pnp={model.pnp}
     daily={model.daily}
     {hasCoverApiKey}
+    place={browsingResults ? placeOf(setting).group : ''}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
     unavailable={inactive ? setting.hostGated?.(values) : undefined}
@@ -561,7 +562,7 @@
       </div>
     </Disclosure>
   {:else if item.name === CUSTOM_KEYS}
-    <Disclosure id={anchor} title={name} meta="{unknownKeys.length} stored" level={3} flush open={customShown} ontoggle={(open) => (customOpen = open)}>
+    <Disclosure id={anchor} title={name} meta={unknownKeys.length ? `${unknownKeys.length} stored` : undefined} level={3} flush open={customShown} ontoggle={(open) => (customOpen = open)}>
       {@render otherKeys(unknownKeys, true)}
     </Disclosure>
   {:else if TRAILING_GROUPS.has(item.name) || FOLDED_GROUPS.has(item.name)}
@@ -744,8 +745,6 @@
     z-index: var(--z-sticky);
     /* The row scrolls inside; it never widens the page. */
     min-width: 0;
-    margin-inline: calc(-1 * var(--space-2));
-    padding: 0 var(--space-2);
     background: var(--bg);
     border-bottom: 1px solid var(--line);
   }
@@ -776,7 +775,6 @@
     border-end-start-radius: var(--radius-lg);
     border-end-end-radius: var(--radius-lg);
   }
-  .folds > :global(.disclosure.card > summary .title) { font-weight: var(--weight-semibold); }
   .security {
     display: grid;
     gap: var(--space-5);
@@ -788,7 +786,7 @@
   .pair {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
+    gap: var(--space-5);
     align-items: start;
   }
   @container (min-width: 900px) {
@@ -815,7 +813,6 @@
     .layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   }
   @container settings-page (max-width: 500px) {
-    .contents { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }
     .show-keys { font-size: var(--text-xs); gap: var(--space-2); }
   }
 </style>

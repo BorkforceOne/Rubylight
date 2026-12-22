@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
   import LoadState from '../LoadState.svelte';
@@ -70,9 +69,9 @@
             <div class="who">
               <div class="name">
                 <span>{label(session)}</span>
-                {#if session.current}<Badge tone="accent">This browser</Badge>{/if}
               </div>
               <div class="meta muted">
+                {#if session.current}<strong>This browser</strong><span aria-hidden="true">·</span>{/if}
                 <span class="mono">{session.remote_address || 'Unknown address'}</span>
                 <span aria-hidden="true">·</span>
                 <span>Last seen {session.last_seen ? ago(session.last_seen) : 'never'}</span>
@@ -106,10 +105,9 @@
     padding: 0;
   }
   li {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
     gap: var(--space-3);
     padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
@@ -127,11 +125,11 @@
     min-width: 0;
   }
   .name {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
     font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+  .meta strong {
+    color: var(--ink-2);
     font-weight: var(--weight-medium);
   }
   .meta {

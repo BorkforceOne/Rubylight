@@ -74,6 +74,11 @@
   header > div {
     min-width: 0;
   }
+  /* A state stands on the title's line, also where the sentence under it is long. */
+  header:has(> .actions > :global(.pill:only-child)) {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
   .title {
     font-size: var(--text-lg);
     letter-spacing: var(--tracking-tight);

@@ -63,7 +63,8 @@
 
 <section class="unknown" aria-labelledby="{uid}-title">
   <div class="intro">
-    <h3 id="{uid}-title">Custom settings</h3>
+    <!-- With the form, the fold around it already has this title. -->
+    <h3 id="{uid}-title" class:visually-hidden={adding}>Custom settings</h3>
     <p>Keys from Rubylight's settings file that have no control here. Values are saved as text without surrounding spaces; clear one to remove its key when you save.</p>
   </div>
 
@@ -111,8 +112,6 @@
         </li>
       {/each}
     </ul>
-  {:else if adding}
-    <p class="none">No custom settings.</p>
   {/if}
 
   {#if adding}
@@ -156,7 +155,6 @@
     line-height: 1.45;
     max-width: 68ch;
   }
-  .none,
   .state {
     font-size: var(--text-xs);
     color: var(--muted);
@@ -235,7 +233,7 @@
   }
   .add-action {
     /* Line up with the inputs, below the labels. */
-    padding-top: var(--space-5);
+    padding-top: calc(var(--text-sm) * var(--leading) + var(--space-1-5));
   }
   @media (max-width: 620px) {
     li,

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount, type Snippet } from 'svelte';
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
   import Icon from '../Icon.svelte';
   import Panel from '../Panel.svelte';
+  import StatusPill from '../StatusPill.svelte';
   import LoadState from '../LoadState.svelte';
   import { api, type UpdatesState } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
@@ -87,8 +87,8 @@
 
 <Panel {title} {id} level={3}>
   {#snippet actions()}
-    {#if available}<Badge tone="accent">Update available</Badge>
-    {:else if latest && !updates?.check_failed}<Badge tone="ok">Up to date</Badge>{/if}
+    {#if available}<StatusPill status="warning" label="Update available" />
+    {:else if latest && !updates?.check_failed}<StatusPill status="ready" label="Up to date" />{/if}
   {/snippet}
   {#if settings}<div class="settings">{@render settings()}</div>{/if}
   {#if updates}
@@ -99,7 +99,7 @@
         <dt>Latest release</dt>
         <dd>
           {#if latest}<span class="num">{latest.tag_name}</span>
-            {#if latest.prerelease}<Badge>Pre-release</Badge>{/if}
+            {#if latest.prerelease}<span class="muted"> · Pre-release</span>{/if}
             {#if latest.published_at}<span class="muted"> · {localTime(latest.published_at)}</span>{/if}
           {:else}<span class="muted">{updates.checked_at ? 'No releases found for your update settings' : updates.previous_check_at ? 'Not checked since Rubylight started' : 'Not checked yet'}</span>{/if}
         </dd>

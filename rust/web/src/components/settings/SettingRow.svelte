@@ -15,6 +15,7 @@
     resetting,
     differs,
     compact = false,
+    place = '',
     showKey = false,
     inactive = false,
     unavailable,
@@ -46,6 +47,8 @@
     differs: boolean;
     /** Host defaults show the reset action beside the label and details only while editing. */
     compact?: boolean;
+    /** In a list of results: the section it is in, which tells apart settings of the same name. */
+    place?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
@@ -128,6 +131,7 @@
             <label class="label" for={id}>{setting.label}</label>
           {/if}{#if setting.details}<InfoTip label={setting.label} text={setting.details} />{/if}
         </span>
+        {#if place && place !== setting.label}<span class="tag">{place}</span>{/if}
         {#if unavailable}<span class="tag" data-unavailable>{unavailable}</span>{/if}
         {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
@@ -233,7 +237,7 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 352px;
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 320px);
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
@@ -243,6 +247,8 @@
     padding-block: var(--space-4);
     grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
   }
+  /* A switch needs no column of its own, so its words get the room. */
+  .switch-row .layout { grid-template-columns: minmax(0, 1fr) auto; }
   .compact .layout:not(.has-meta) { align-items: center; }
   .reset {
     min-width: var(--control-height);
@@ -257,8 +263,11 @@
     cursor: pointer;
   }
   .reset:hover { color: var(--ink); }
-  .has-meta {
+  /* The link's 44 px target already leaves air under the last line. */
+  .layout.has-meta {
     grid-template-rows: auto 1fr;
+    row-gap: 0;
+    padding-block-end: var(--space-1);
     grid-template-areas:
       'text control'
       'meta control';
@@ -388,7 +397,9 @@
       'control';
     row-gap: var(--space-2);
   }
-  .full .has-meta {
+  .full .layout.has-meta {
+    grid-template-rows: none;
+    row-gap: var(--space-2);
     grid-template-areas:
       'text'
       'control'
@@ -407,10 +418,12 @@
       gap: var(--space-2);
     }
     .layout.has-meta {
+      grid-template-rows: none;
       grid-template-areas:
         'text'
         'control'
         'meta';
+      row-gap: var(--space-2);
     }
     /* A switch stays beside its label, as on a phone's own settings. */
     .switch-row .layout, .compact.switch-row .layout:not(.has-meta) {

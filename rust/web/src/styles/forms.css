@@ -132,6 +132,16 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* A value in a list of facts is a word, not a chip. Only its colour says that it needs a look. */
+.facts dd > .badge {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+.facts dd > .badge:is(.ok, .neutral) {
+  color: var(--ink);
+  font-weight: inherit;
+}
 
 /* A short message in a panel. Its text flows like a paragraph, so inline links
    and code stay in the sentence. A notice laid out in parts (an icon or a
