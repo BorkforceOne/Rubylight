@@ -71,7 +71,8 @@ test('the live state is a word and a sentence, and the buttons follow it', () =>
 
   const recording = status({ state: 'recording', recording: true, recording_elapsed_secs: 134 });
   assert.deepEqual(view.liveStatus(recording), { status: 'streaming', label: 'Recording' });
-  assert.equal(view.liveLine(recording), 'Recording 02:14. Last 42 s of 60 s ready to save.');
+  // The running time is the timer beside the state, so the sentence does not repeat it.
+  assert.equal(view.liveLine(recording), 'Last 42 s of 60 s ready to save.');
   assert.ok(view.canSave(recording) && view.canRecord(recording));
 
   const off = status({ state: 'off', reason: 'disabled', enabled: false, ring_buffered_secs: 0 });
@@ -196,6 +197,10 @@ test('recording: the timer runs and Stop recording replaces Start', () => {
   const out = live(status({ state: 'recording', recording: true, recording_elapsed_secs: 134 }));
   assert.match(out, /Recording/);
   assert.match(out, /aria-label="Recording time"[^>]*>02:14</);
+  assert.equal(out.match(/>02:14</g).length, 1);
+  // The bar under it takes the live tone and leaves the words to the sentence.
+  assert.match(out, /class="bar live[ "][^>]*role="meter"[^>]*aria-label="Replay buffer"[^>]*aria-valuetext="42 s of 60 s"/);
+  assert.doesNotMatch(out, /<span class="label[^"]*">Replay buffer</);
   assert.doesNotMatch(button(out, 'Stop recording'), /disabled/);
   assert.doesNotMatch(out, /Start recording/);
 });
@@ -248,7 +253,16 @@ test('saved clips: newest first with game, kind, codec, HDR, size and the row ac
   }
   assert.match(out, /href="\/api\/dvr\/clips\/clip_0002abcd\/download"[^>]*download/);
   assert.match(out, />Preview<span class="visually-hidden[^"]*"> Portal 2<\/span>/);
-  assert.match(out, />Delete<span class="visually-hidden[^"]*"> Hades II<\/span>/);
+  // Download and Delete are their icon, with the words for screen readers and as a tooltip.
+  assert.match(out, /title="Download"[^>]*>(?:(?!<\/a>)[\s\S])*<span class="visually-hidden[^"]*">Download Portal 2<\/span>/);
+  assert.match(button(out, 'Delete Hades II'), /title="Delete"/);
+  assert.match(button(out, 'Delete Hades II'), /<span class="visually-hidden[^"]*">Delete Hades II/);
+  assert.match(out.replace(/<!--[^>]*-->/g, ''), /Recording, <span class="recovered[^"]*">recovered<\/span>/);
+  // A stacked row on a phone names its cells.
+  for (const label of ['Saved', 'Length', 'Picture', 'Size']) assert.match(out, new RegExp(`data-label="${label}"`), label);
+  // Below 90% the space is a few words in the heading, with no bar; the folder stands under the list.
+  assert.doesNotMatch(out, /role="meter"/);
+  assert.ok(out.indexOf('Saved in') > out.indexOf('Hades II'));
   assert.match(out, /Recovered clips were kept from a recording this PC could not finish/);
   assert.match(out, /Show older clips/);
   assert.match(out, /C:\\ProgramData\\Butterpollo\\config\\clips/);

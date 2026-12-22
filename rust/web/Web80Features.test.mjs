@@ -110,7 +110,9 @@ test('api.privacyCurtain exposes status, setMode and dismiss endpoints with live
   const curtainSrc = src('./src/components/overview/PrivacyCurtainControl.svelte');
   const curtainNoComments = curtainSrc.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(curtainNoComments, /backdrop-filter|blur\(/i);
-  assert.match(curtainSrc, /min-height:\s*var\(--control-height\)/);
+  // Its buttons keep the console's 44 px target from the shared button rule and shrink none of it.
+  assert.match(src('./src/styles/base.css'), /button \{\s*min-width: var\(--control-height\);\s*min-height: var\(--control-height\);\s*\}/);
+  for (const rule of curtainSrc.match(/\.curtain-pill[^{}]*\{[^}]*\}/g)) assert.doesNotMatch(rule, /height:|width:/);
 
   const displaysSrc = src('./src/components/maintenance/DisplaysPanel.svelte');
   assert.match(displaysSrc, /api\.privacyCurtain\.status\(\)/);

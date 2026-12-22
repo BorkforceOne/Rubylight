@@ -68,15 +68,17 @@ test('the one-time QR code keeps its contrast and countdown', () => {
   assert.match(qr, /<p class="muted" aria-live="off">Works once, for <span class="num">\{countdown\}<\/span>\.<\/p>\s*<span class="time" aria-hidden="true">/);
 });
 
-test('while pairing is off no step is current, it is said once, and the code’s place is no white paper', () => {
+test('while pairing is off no step shows, it is said once, and a locked code is no white paper', () => {
   const off = render(Cinema, { props: { facts: { off: true, qr: true }, children: () => {} } }).body;
   assert.doesNotMatch(off, /aria-current="step"/);
   assert.doesNotMatch(off, /: done</);
   assert.equal((off.match(/Devices already paired keep working\./g) ?? []).length, 1);
-  // The lead says it; the note beside the code's place says what brings a code.
+  assert.doesNotMatch(off, /<ol class="rail/);
+  // The lead says it, and the button under it brings the code; the note is for QR pairing turned off.
   const panel = source('PairPanel.svelte');
   assert.doesNotMatch(panel, /already paired keep working/);
-  assert.match(panel, /lockNote=\{pairingOff \? 'A code shows here once pairing is allowed\.' : 'Pairing with a QR code is off\.'\}/);
+  assert.match(panel, /lockNote="Pairing with a QR code is off\."/);
+  assert.match(panel, /<Button variant="primary" busy=\{allowing\} onclick=\{\(\) => allow\([^\n]*\}>Allow pairing<\/Button>/);
   const qr = source('QrPairing.svelte');
   assert.match(qr, /class:locked=\{Boolean\(lock\)\}/);
   assert.match(qr, /\.frame\.locked \{[^}]*background: var\(--sunken\);/);

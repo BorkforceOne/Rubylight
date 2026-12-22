@@ -109,7 +109,7 @@
           <li class={finding.severity}>
             <Icon name="alert" size={18} />
             <div>
-              <strong>{finding.title}</strong>
+              <strong><span class="visually-hidden">{finding.severity === 'warning' ? 'Warning: ' : 'Error: '}</span>{finding.title}</strong>
               <p>{finding.detail}</p>
             </div>
           </li>

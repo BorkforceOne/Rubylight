@@ -161,10 +161,10 @@ test('SettingRow renders rom-profiles full-width as a labelled group and propaga
   const withoutKey = render(SettingRow, { props: { ...baseProps, hasCoverApiKey: false } }).body;
   assert.match(withoutKey, /SteamGridDB API key/);
 
-  for (const page of ['./src/pages/Settings.svelte', './src/pages/SettingsHome.svelte']) {
-    const src = readFileSync(new URL(page, import.meta.url), 'utf8');
-    assert.match(src, /\{hasCoverApiKey\}/, page);
-  }
+  // Essentials rows are drawn by the settings page's row, so one place hands the key state on.
+  const page = readFileSync(new URL('./src/pages/Settings.svelte', import.meta.url), 'utf8');
+  assert.match(page, /\{#snippet row\([\s\S]*?<SettingRow[\s\S]*?\{hasCoverApiKey\}[\s\S]*?\/>/);
+  assert.match(page, /\{#snippet essential\(setting: Setting\)\}\{@render row\(setting, false, true\)\}\{\/snippet\}/);
 });
 
 await server.close();

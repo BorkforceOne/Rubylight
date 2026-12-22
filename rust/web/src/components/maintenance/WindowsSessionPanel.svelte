@@ -52,11 +52,14 @@
   onMount(refresh);
 </script>
 
-<!-- Brings this PC's desktop back to its own screen after Remote Desktop, so Moonlight can stream it again. -->
 <Topic
   id="windows-session"
   title="Windows session"
-  text={recovery ? recovery.reason : checking ? 'Checking the Windows session…' : ''}
+  text={recovery
+    ? `${recovery.reason} After Remote Desktop, this brings the desktop back to the PC’s own screen so devices can stream it.`
+    : checking
+      ? 'Checking the Windows session…'
+      : ''}
   live
 >
   {#snippet actions()}

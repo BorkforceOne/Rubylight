@@ -95,11 +95,12 @@ test('token scopes read as grouped plain actions with risk tiers, and select-all
   assert.match(create, /dangerCount/);
 });
 
-test('pages load as chunks, covers share one theme watch, and the tab title names the page', () => {
+test('pages load as chunks, covers watch nothing each, and the tab title names the page', () => {
   const app = read('App.svelte');
   assert.match(app, /import\('\.\/pages\/Overview\.svelte'\)/);
   assert.match(app, /LoadedPage = module\.default/);
-  assert.match(read('components/library/AppCover.svelte'), /subscribeCoverTheme/);
+  // A drawn cover looks the same in both themes, so a grid of them installs no observer or listener.
+  assert.doesNotMatch(read('components/library/AppCover.svelte'), /MutationObserver|matchMedia|\$effect|onMount/);
   assert.match(read('lib/router.svelte.ts'), /export function titleFor/);
   assert.match(read('lib/router.svelte.ts'), /document\.title = titleFor\(path\)/);
 });

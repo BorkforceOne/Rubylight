@@ -65,7 +65,7 @@ test('an empty log is the icon card, and an empty history has no search field', 
   const logs = source('pages/Logs.svelte');
   assert.match(logs, /title: 'The log is empty'/);
   assert.match(logs, /<LogView lines=\{visible\} \{pattern\} \{matched\} \{current\} \{placeholder\} \{empty\} bind:follow \/>/);
-  assert.match(source('pages/Sessions.svelte'), /\{#if history === null \|\| history\.length > 0\}\s*<div class="toolbar">/);
+  assert.match(source('pages/Sessions.svelte'), /actions=\{history === null \|\| history\.length > 0 \? search : undefined\}/);
 });
 
 test('the support bundle’s download sits a step under its toggle, and Display mode’s placeholder is not monospace', () => {
