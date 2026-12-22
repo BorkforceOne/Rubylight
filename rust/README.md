@@ -77,7 +77,7 @@ The ordinary checks (formatting, Clippy with warnings denied, workspace tests) a
 | Validation layer | Entry points and scope |
 | --- | --- |
 | Ordinary tests | Wire parsing, encryption/replay, FEC, input, state, migration, ownership and recovery policy. |
-| Administration and browser | [web_api.py](tests/web_api.py), [console_browser.cjs](tests/console_browser.cjs), [session_restart.py](tests/session_restart.py), [otp_pairing.py](tests/otp_pairing.py). |
+| Administration and browser | [web_api.py](tests/web_api.py), the console's own [browser tests](web/Console.browser.cjs) (`*.browser.cjs`), [session_restart.py](tests/session_restart.py), [otp_pairing.py](tests/otp_pairing.py). |
 | Independent standard-codec streams | [interop.py](tests/interop.py), [moonlight_client.c](tests/moonlight_client.c): real pairing, encrypted RTSP, transport/FEC, FFmpeg and Opus decode. |
 | Independent PyroWave streams | [build-pyrowave-client.ps1](tests/build-pyrowave-client.ps1) builds the [live client](tests/moonlight_client.c) and a separate [offline decoder](tests/pyrowave_decode.c); use the latter with [pyrowave_transport.py](tests/pyrowave_transport.py) for recovered packet fixtures. |
 | Native GPU, driver and display tests | Explicitly selected ignored tests; requirements and commands in [Running the native checks](#running-the-native-checks). |
@@ -97,7 +97,7 @@ The native command needs the packaged codec DLLs on `PATH` and `libpyrowave-shar
 
 The separately selected `primary_multitouch_and_secondary_isolation_match_native_hid_reports` and `two_announced_touchpads_share_one_native_surface_side_by_side` tests require the signed VHF driver and an idle input session. They create and remove owned neutral DS4/DualSense devices; they are excluded from the codec command above.
 
-`tests/web_api.py`, `tests/console_browser.cjs`, `tests/session_restart.py`, `tests/interop.py` and `tests/otp_pairing.py` run against isolated test-owned profiles and stop only their own processes.
+`tests/web_api.py`, `tests/session_restart.py`, `tests/interop.py` and `tests/otp_pairing.py` run against isolated test-owned profiles and stop only their own processes.
 
 ## Profiles and features
 

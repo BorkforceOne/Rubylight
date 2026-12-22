@@ -97,7 +97,7 @@
 <style>
   .menu {
     position: absolute;
-    top: calc(100% + var(--space-2) + var(--work-agent-space, 0px));
+    top: calc(100% + var(--space-2));
     inset-inline-end: 0;
     z-index: var(--z-raised);
     width: min(20rem, 100%);

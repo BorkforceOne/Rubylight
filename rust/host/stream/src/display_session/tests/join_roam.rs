@@ -881,6 +881,18 @@ fn a_retained_virtual_display_does_not_resume_when_desired_display_hdr_changes()
     assert!(!kept_sdr.matches(&hdr_stream, &rtx_off));
     assert!(!kept_sdr.resumes(&hdr_stream, &rtx_off));
 
+    // RTX HDR turned off during the stream (#208): the display is asked for HDR, and a resume
+    // expects that state from then on. One it could not take leaves the resume as it was.
+    let asked = kept_sdr.rtx_hdr_change(&rtx_on, &rtx_off, hdr_stream.hdr);
+    assert_eq!(asked, Some(Some(true)));
+    let shown = |hdr| Ok((2560, 1440, 120_000, hdr));
+    kept_sdr.note_hdr_switch(Some(true), false, shown(false));
+    assert!(kept_sdr.resumes(&hdr_stream, &rtx_on));
+    kept_sdr.note_hdr_switch(Some(true), true, shown(true));
+    assert!(kept_sdr.resumes(&hdr_stream, &rtx_off));
+    assert!(!kept_sdr.resumes(&hdr_stream, &rtx_on));
+    assert_eq!(kept_sdr.rtx_hdr_change(&rtx_off, &rtx_off, true), None);
+
     // Vice versa: retained virtual display prepared in native Windows HDR must NOT resume into RTX HDR (SDR display).
     let mut native_hdr = test_prepared(host);
     native_hdr.virtual_mode = true;

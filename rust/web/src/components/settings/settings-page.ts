@@ -209,7 +209,7 @@ export function buildSearchResults(
   words: string[],
   inReview: (key: string) => boolean,
   listed: (setting: Setting) => Setting,
-  /** Whether the setting does something with the current choices and hardware. */
+  /** Whether the setting did something with this PC's choices and hardware when the search was typed. */
   applies: (setting: Setting) => boolean = () => true,
 ): TabSearchResult[] {
   // What was asked for by name comes first, what does nothing on this PC last.
@@ -298,12 +298,15 @@ export function scrollSectionIntoTrack(track: HTMLElement | undefined, current: 
 export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): () => void {
   onMeasure();
   let frameRequest = 0;
+  let measureRequest = 0;
   const onScroll = () => {
     cancelAnimationFrame(frameRequest);
     frameRequest = requestAnimationFrame(onSpy);
   };
+  // The shell adds or removes its top bar after this event, so measure with the next frame.
   const onResize = () => {
-    onMeasure();
+    cancelAnimationFrame(measureRequest);
+    measureRequest = requestAnimationFrame(onMeasure);
     onScroll();
   };
   window.addEventListener('scroll', onScroll, { passive: true });
@@ -311,6 +314,7 @@ export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): (
   window.addEventListener('resize', onResize);
   return () => {
     cancelAnimationFrame(frameRequest);
+    cancelAnimationFrame(measureRequest);
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('focusin', onScroll);
     window.removeEventListener('resize', onResize);

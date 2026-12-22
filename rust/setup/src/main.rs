@@ -38,6 +38,7 @@ mod net_adapter;
 mod payload;
 #[cfg(test)]
 mod profile_tests;
+mod questions;
 mod repair;
 mod system;
 mod ui;
@@ -55,9 +56,16 @@ mod wake;
 #[path = "../../windows/io/src/wmi.rs"]
 mod wmi;
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 const TITLE: &str = "Rubylight setup";
+/// How long an in-app update waits for a setup that is already running. The
+/// service's driver repair takes a moment, and the host installs a version by
+/// itself only once: giving up at once would leave the PC on the old one.
+const UPDATE_LOCK_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 struct Arguments {
@@ -274,10 +282,11 @@ fn main() {
     };
     if let Some((heading, error)) = &preflight {
         if args.update {
-            // The console shows the update record, so it says why there.
-            update::record_refusal(&install::profile(), None, error);
+            // Not for the refusals below: they would push out the log of the setup that runs.
+            log::line(format!("not updating: {error:#}"));
+            log::keep(&install::profile());
         }
-        std::process::exit(failed(args.quiet, heading, error));
+        std::process::exit(refused(&args, heading, error));
     }
     if !system::elevated() {
         let code = match system::relaunch_elevated() {
@@ -316,15 +325,20 @@ fn main() {
     // switch and remove under the first. The service's unattended driver
     // repair is the one exception: it skips quietly and the service asks
     // again later, as it does on the driver lock.
-    let _setup_lock = match system::try_setup_lock() {
+    let wait = if args.update {
+        UPDATE_LOCK_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let _setup_lock = match wait_for_lock(wait, Duration::from_secs(1), system::try_setup_lock) {
         Ok(file) => Some(file),
         Err(error) if system::setup_lock_contended(&error) => {
             log::line("another Rubylight setup is running; not starting a second one");
             if args.repair_drivers && !args.now {
                 std::process::exit(0);
             }
-            std::process::exit(failed(
-                args.quiet,
+            std::process::exit(refused(
+                &args,
                 "Another Rubylight setup is running",
                 &anyhow::anyhow!(
                     "Another Rubylight setup is running on this PC. Close it, then run setup again. Nothing has been changed."
@@ -344,8 +358,8 @@ fn main() {
             if args.repair_drivers && !args.now {
                 std::process::exit(0);
             }
-            std::process::exit(failed(
-                args.quiet,
+            std::process::exit(refused(
+                &args,
                 "The setup-wide lock could not be taken",
                 &anyhow::anyhow!(
                     "Rubylight setup could not take its lock ({error}), so nothing has been changed. Check the Rubylight folder permissions, then run setup again."
@@ -454,6 +468,10 @@ fn main() {
         run_install(&args)
     };
     log::line(format!("exit code {code}"));
+    // A driver repair logs with the host already; an uninstall leaves no console to read it.
+    if !args.repair_drivers && !args.uninstall {
+        log::keep(&install::profile());
+    }
     std::process::exit(code);
 }
 
@@ -494,6 +512,9 @@ fn run_install(args: &Arguments) -> i32 {
     // the re-probe after them); both stay false in a quiet run.
     let mut streaming = false;
     let mut previous_host = false;
+    // A quiet run applies the saved Wake-on-LAN choice; an update that did not ask leaves the
+    // adapters as they are, as an update from the console does.
+    let mut apply_wake = true;
     if !args.quiet {
         // A side-by-side installation is never converted without saying so.
         if found.installed_side_by_side() {
@@ -557,35 +578,46 @@ fn run_install(args: &Arguments) -> i32 {
             || (!side_by_side
                 && (!found.other_hosts().is_empty() || !found.other_services.is_empty()));
         let choosable = args.install_dir.is_none() && detect::folder_choosable(&found);
+        let every_page = questions::Pages::all(args.usbip_driver, args.wake_on_lan);
+        let mut updating;
+        let mut pages;
         loop {
-            let mut text = detect::summary(
-                &found,
-                &folder,
-                side_by_side,
-                install::updates_in_place(&found, &folder),
-            );
-            if streaming {
-                text.push_str("\n\nRubylight is streaming. Installing ends the stream and closes games started from Moonlight; connect again when setup has finished.");
-            } else if previous_host {
-                text.push_str("\n\nA streaming host is already installed on this PC. Setup stops it, so any stream it is serving ends and games started from it close; connect again when setup has finished.");
+            updating = install::updates_in_place(&found, &folder);
+            pages = if updating {
+                every_page.unanswered(&install::profile())
+            } else {
+                every_page
+            };
+            let mut text = detect::summary(&found, &folder, side_by_side, updating);
+            if let Some(streams) = questions::streams(streaming, updating, previous_host) {
+                text.push_str("\n\n");
+                text.push_str(streams);
             }
+            // One second button: an installation in place has no folder to change.
+            let options = !choosable && pages != every_page;
             let choice = ui::ask(
                 TITLE,
-                &format!("Install Rubylight {}", env!("CARGO_PKG_VERSION")),
+                &questions::heading(updating),
                 &text,
-                if args.usbip_driver.is_none() || args.wake_on_lan.is_none() {
+                if pages.any() {
                     "Next"
                 } else {
-                    "Install Rubylight"
+                    questions::start(updating)
                 },
-                choosable.then_some("Change folder…"),
+                if choosable {
+                    Some("Change folder…")
+                } else {
+                    options.then_some(questions::CHANGE_OPTIONS)
+                },
                 (!args.no_gamepad_driver).then_some((
                     "Install the virtual gamepad driver for controllers",
                     gamepad_driver,
                 )),
             );
             gamepad_driver = !args.no_gamepad_driver && choice.checked;
-            if choice.other {
+            if choice.other && options {
+                pages = every_page;
+            } else if choice.other {
                 if let Some(picked) = ui::pick_folder("Choose where to install Rubylight", &folder)
                 {
                     if system::local_drive(&picked) {
@@ -598,22 +630,21 @@ fn run_install(args: &Arguments) -> i32 {
                     }
                 }
                 continue;
-            }
-            if !choice.accepted {
+            } else if !choice.accepted {
                 return 1223;
             }
             end_streams |= streaming || previous_host;
             break;
         }
-        if args.usbip_driver.is_none() {
+        if pages.usbip {
             let choice = ui::ask(
                 TITLE,
                 "Steam Deck and DualSense USB audio and haptics",
                 "The bundled usbip-win2 driver enables native Steam Deck controllers and DualSense USB audio for waveform haptics. A compatible client is required.\n\nInstalling it can reconnect USB devices and require a Windows restart. Setup never restarts Windows automatically. Existing USB/IP installations are kept, and this shared driver remains installed when Rubylight is removed.",
-                if args.wake_on_lan.is_none() {
+                if pages.wake {
                     "Next"
                 } else {
-                    "Install Rubylight"
+                    questions::start(updating)
                 },
                 None,
                 Some(("Install USB audio and haptics support", usbip_driver)),
@@ -623,7 +654,8 @@ fn run_install(args: &Arguments) -> i32 {
             }
             usbip_driver = choice.checked;
         }
-        if args.wake_on_lan.is_none() {
+        apply_wake = pages.wake || args.wake_on_lan.is_some();
+        if pages.wake {
             let adapters = wake::adapters().unwrap_or_else(|error| {
                 log::line(format!(
                     "note: the network adapters could not be listed: {error:#}"
@@ -634,7 +666,7 @@ fn run_install(args: &Arguments) -> i32 {
                 TITLE,
                 "Wake this PC from a client",
                 &wake::question(&adapters),
-                "Install Rubylight",
+                questions::start(updating),
                 None,
                 Some(("Turn on Wake-on-LAN", wake_on_lan)),
             );
@@ -671,9 +703,14 @@ fn run_install(args: &Arguments) -> i32 {
     let result = ui::progress(TITLE, "Installing Rubylight", args.quiet, move |progress| {
         install::install(&options, &progress)
     });
+    if let Err(error) = &result {
+        // Before its window, which may stay open: the host may run again, console and all.
+        log::line(format!("error: {error:#}"));
+        log::keep(&install::profile());
+    }
     match result {
         Ok(mut outcome) => {
-            if wake_on_lan {
+            if wake_on_lan && apply_wake {
                 wake_on_lan_notes(&outcome.install, &mut outcome.notes);
             }
             if let Err(error) = wake::remember(&install::profile(), wake_on_lan) {
@@ -794,6 +831,31 @@ fn wake_on_lan_notes(install: &std::path::Path, notes: &mut Vec<String>) {
             "Wake-on-LAN could not be set up: {error:#}. The Rubylight console can try again."
         )),
     }
+}
+/// Takes the setup-wide lock, asking again every `pause` for up to `wait` while
+/// another setup holds it.
+fn wait_for_lock<T>(
+    wait: Duration,
+    pause: Duration,
+    mut take: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match take() {
+            Err(error) if system::setup_lock_contended(&error) && Instant::now() < deadline => {
+                std::thread::sleep(pause);
+            }
+            taken => return taken,
+        }
+    }
+}
+/// Setup ends before it starts any work. An in-app update has no window, and
+/// the console shows the update record, so it says why there.
+fn refused(args: &Arguments, heading: &str, error: &anyhow::Error) -> i32 {
+    if args.update {
+        update::record_refusal(&install::profile(), None, error);
+    }
+    failed(args.quiet, heading, error)
 }
 fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     log::line(format!("error: {error:#}"));
@@ -1003,6 +1065,60 @@ mod tests {
         assert!(!main.contains(concat!("continuing without ", "it")));
         assert!(main.contains("args.repair_drivers && !args.now"));
         assert!(main.contains("system::sweep_stale_setup_tasks()"));
+    }
+    #[test]
+    fn an_update_waits_for_a_setup_that_is_running() {
+        let error = std::io::Error::from_raw_os_error;
+        let pause = Duration::from_millis(1);
+        // A driver repair that ends meanwhile.
+        let mut tries = 0;
+        let taken = wait_for_lock(Duration::from_secs(60), pause, || {
+            tries += 1;
+            if tries < 3 { Err(error(32)) } else { Ok(tries) }
+        });
+        assert_eq!(taken.unwrap(), 3);
+        // Setup's window left open: refused, but only after the wait.
+        let (started, wait) = (Instant::now(), Duration::from_millis(30));
+        let refused = wait_for_lock(wait, pause, || Err::<(), _>(error(32)));
+        assert!(system::setup_lock_contended(&refused.unwrap_err()));
+        assert!(started.elapsed() >= wait);
+        // Without a wait, and for a lock that cannot be taken at all, once.
+        for (wait, code) in [(Duration::ZERO, 32), (Duration::from_secs(60), 5)] {
+            let mut tries = 0;
+            let refused = wait_for_lock(wait, pause, || {
+                tries += 1;
+                Err::<(), _>(error(code))
+            });
+            assert_eq!(refused.unwrap_err().raw_os_error(), Some(code));
+            assert_eq!(tries, 1);
+        }
+        // Only the in-app update waits: a person is told at once, and the
+        // service's own repair skips.
+        let main = include_str!("main.rs");
+        let before = main.split("wait_for_lock(wait, ").next().unwrap();
+        let wait = before.rsplit("let wait = ").next().unwrap();
+        let words = wait.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.starts_with("if args.update { UPDATE_LOCK_WAIT } else { Duration::ZERO };"),
+            "{words}"
+        );
+    }
+    #[test]
+    fn every_refusal_before_an_update_starts_reaches_the_console() {
+        // An in-app update with setup's window open elsewhere: without the
+        // record the console knows only an exit code, and shows the update
+        // as still installing.
+        let main = include_str!("main.rs");
+        let before_work = main
+            .split("fn main() {")
+            .nth(1)
+            .and_then(|rest| rest.split("let code = if args.repair_drivers {").next())
+            .unwrap();
+        assert_eq!(before_work.matches("exit(refused(").count(), 3);
+        assert!(!before_work.contains("exit(failed("));
+        let refused = main.split("fn refused(").nth(1).unwrap();
+        let record = refused.find("update::record_refusal(").unwrap();
+        assert!(record < refused.find("failed(args.quiet").unwrap());
     }
     #[test]
     fn upgrades_preserve_declined_driver_choices_and_respect_cli_flags() {

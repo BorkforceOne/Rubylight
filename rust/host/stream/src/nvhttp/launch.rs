@@ -79,10 +79,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     // and the client is the device's second screen (`as_requested`), which every session rule
     // treats as a device of its own, so it neither replaces the first screen's stream nor shares
     // its display. Only a launch of a paired, authorized device gets there.
-    let joins_running = control.is_none()
-        && !resume
-        && requested != 0
-        && active.as_ref().is_some_and(|game| game.app.id == requested);
+    let joins_running = control.is_none() && !resume && names_game(&h, requested, active.as_ref());
     let mut invited_view = false;
     let mut guest_view_only = false;
     let authorized = validate_launch_client(&h, &connection, control, resume).or_else(|error| {
@@ -111,9 +108,26 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             _ => Err(error),
         }
     });
+    let refuse_guest = |refusal: butterpollo_session::multiclient::Refusal| {
+        launch_response(
+            Err(LaunchFailure(refusal.status(), refusal.message()).into()),
+            requested,
+            if resume { "resume" } else { "gamesession" },
+            resume,
+            false,
+        )
+    };
     let client = match authorized {
         Ok(c) => c,
         Err(error) => {
+            // A device paired from an invite starts nothing. Its friend is told that, not which
+            // permission to turn on in the console of a PC that is not theirs.
+            if control != Some(Control::Terminate)
+                && validate_launch_client(&h, &connection, control, true)
+                    .is_ok_and(|client| crate::invites::invited_live(&client))
+            {
+                return refuse_guest(butterpollo_session::multiclient::Refusal::InvitedJoinsOnly);
+            }
             tracing::warn!(%error, app_id = requested, resume, "Moonlight launch authorization failed");
             return xml(401, &[], Some(error.to_string()));
         }
@@ -129,11 +143,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         let active_now = remote_game(&h);
         let joins_game = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
-            || (control.is_none()
-                && requested != 0
-                && active_now
-                    .as_ref()
-                    .is_some_and(|game| game.app.id == requested));
+            || (control.is_none() && names_game(&h, requested, active_now.as_ref()));
         let guest = match h.device_guests.gate(
             &h,
             &crate::multiclient::Join {
@@ -144,15 +154,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         ) {
             Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
             Ok(crate::multiclient::Gate::NotGuest) => None,
-            Err(refusal) => {
-                return launch_response(
-                    Err(LaunchFailure(refusal.status(), refusal.message()).into()),
-                    requested,
-                    if resume { "resume" } else { "gamesession" },
-                    resume,
-                    false,
-                );
-            }
+            Err(refusal) => return refuse_guest(refusal),
         };
         // The device's earlier launch that still prepares is given up for this one, as its
         // queued launch is (`Sessions::supersede`), rather than waited for.
@@ -162,16 +164,14 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         let transition = h.launch_transition.lock().unwrap();
         let joins_now = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
-            || (control.is_none()
-                && requested != 0
-                && remote_game(&h).is_some_and(|game| game.app.id == requested));
+            || (control.is_none() && names_game(&h, requested, remote_game(&h).as_ref()));
         if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
         {
             drop(transition);
             gate_attempts += 1;
             if gate_attempts >= 3 {
                 return launch_response(
-                    Err(LaunchFailure(503, STILL_CLOSING).into()),
+                    Err(still_closing(&h)),
                     requested,
                     if resume { "resume" } else { "gamesession" },
                     resume,
@@ -191,7 +191,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         invited_view,
         client.allows(butterpollo_session::state::LAUNCH_APPS),
         guest.is_some(),
-        requested,
+        h.app_id_now(requested),
         running_app_id,
     ) {
         tracing::warn!(
@@ -201,6 +201,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             guest_view_only,
             "view-only launch refused after running game ended"
         );
+        if invited_view {
+            return refuse_guest(butterpollo_session::multiclient::Refusal::GameEnded);
+        }
         return xml(
             401,
             &[],
@@ -258,7 +261,8 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         if let Some(id) = guest
             && !h.device_guests.guest_live(&h, id)
         {
-            return Err(LaunchFailure(403, butterpollo_session::multiclient::REVOKED).into());
+            let lost = h.device_guests.place_lost(id, &client);
+            return Err(LaunchFailure(lost.status(), lost.message()).into());
         }
         let key: [u8; 16] = hex::decode(args.get("rikey").context("missing stream key")?)?
             .try_into()
@@ -347,7 +351,8 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             h.device_guests.unplug_guest_pad(&h, id);
             h.controller_sessions
                 .unplug(&crate::controller_sessions::key(&launch));
-            return Err(LaunchFailure(403, butterpollo_session::multiclient::REVOKED).into());
+            let lost = h.device_guests.place_lost(id, &launch.client);
+            return Err(LaunchFailure(lost.status(), lost.message()).into());
         }
         let url = rtsp_url(scheme, connection.local.ip(), rtsp_port);
         Ok(started(&launch, control, reply, url))
@@ -488,7 +493,7 @@ fn launch_back_half(
         if !timed("previous streams' teardown", || {
             wait_for_teardown(&h.sessions, &stopping, Duration::from_secs(5))
         }) {
-            return Err(LaunchFailure(503, STILL_CLOSING).into());
+            return Err(still_closing(h));
         }
     }
     if h.launch_stopped() {
@@ -1348,7 +1353,8 @@ mod tests {
         ));
 
         // End-to-end check: an invited client without LAUNCH_APPS sending `/launch` when the
-        // requested app is not running is refused with status_code="401" and starts no app.
+        // requested app is not running starts no app, and is told that it can only join: never
+        // which permission to turn on in the console of a friend's PC.
         let f = crate::state::test_support::Fixture::new();
         let _ = f.client(
             butterpollo_session::state::LIST_APPS | butterpollo_session::state::VIEW_STREAMS,
@@ -1375,8 +1381,9 @@ mod tests {
             .unwrap();
         let xml_body = String::from_utf8_lossy(&body);
         assert!(
-            xml_body.contains("status_code=\"401\""),
-            "expected 401 XML refusal, got: {xml_body}"
+            xml_body.contains("status_code=\"409\"")
+                && xml_body.contains(butterpollo_session::multiclient::INVITED_JOINS_ONLY),
+            "expected the invited device's refusal, got: {xml_body}"
         );
         assert!(f.host.current_app.lock().unwrap().is_none());
     }

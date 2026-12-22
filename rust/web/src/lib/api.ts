@@ -484,7 +484,7 @@ export const api = {
     otp: (passphrase: string, deviceName: string, access?: PairingAccess) =>
       post<{ status: true; otp: string; ip: string; name: string }>('/api/otp', { passphrase, deviceName, access }),
     hdrProfiles: () => get<{ status: true; profiles: { filename: string }[] }>('/api/clients/hdr-profiles'),
-    /** The live code while it has a minute left, else a new one; `access` applies to it either way. */
+    /** The live code with this `access` while it has a minute left, else a new one: a code keeps what it was made with. */
     pairingQr: (address = '', access?: PairingAccess) =>
       post<{ status: true; codes: PairingCode[]; name: string; expires_in_seconds: number }>('/api/pairing/qr', { address, access }),
   },

@@ -1,7 +1,7 @@
 //! The host's durable state: paired clients, credentials, apps and their
 //! preparation commands, written atomically as JSON in the profile.
 use anyhow::{Context, Result, bail};
-use butterpollo_crypto::crypto;
+use butterpollo_crypto::{crypto, pairing::Offer};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -649,6 +649,35 @@ impl PairedState {
             extra.insert(PAIRING_APPROVE_KEY.into(), Value::Bool(true));
         }
         extra
+    }
+    /// What a one-time code shown now offers its device, with the access the owner chose.
+    pub fn offer(&self, chosen: Option<u32>) -> Offer {
+        let permission = self.paired_device_permission(chosen);
+        Offer {
+            permission,
+            approve: self
+                .paired_device_extra(permission, chosen)
+                .contains_key(PAIRING_APPROVE_KEY),
+        }
+    }
+    /// The permissions and grants of a device paired now with the access the owner chose. One that
+    /// answers a one-time code never gets more than the code's `offer`: a Watch only link stays
+    /// that when every device is unpaired before the link is used, which makes its device the
+    /// first one.
+    pub fn paired_device_rights(
+        &self,
+        chosen: Option<u32>,
+        offer: Option<Offer>,
+    ) -> (u32, BTreeMap<String, Value>) {
+        let mut perm = self.paired_device_permission(chosen);
+        if let Some(offer) = offer {
+            perm &= offer.permission;
+        }
+        let mut extra = self.paired_device_extra(perm, chosen);
+        if offer.is_some_and(|offer| !offer.approve) {
+            extra.remove(PAIRING_APPROVE_KEY);
+        }
+        (perm, extra)
     }
     /// Pair a WebRTC device. `client` must be a WebRTC device ([`Client::is_webrtc`]);
     /// its `perm` is replaced by [`Self::new_device_permission`], or everything for

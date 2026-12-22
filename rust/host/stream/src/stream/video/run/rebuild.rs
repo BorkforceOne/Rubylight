@@ -277,6 +277,39 @@ fn follow_rate_change(
     }
 }
 
+/// Gives the stream's display the HDR state it needs once RTX HDR was turned on or off, off the
+/// encode thread (#208): RTX HDR reads an SDR picture, and without it the display shows HDR itself.
+pub(super) fn follow_rtx_hdr(
+    thread: &SessionThread<'_>,
+    before: &Config,
+    after: &Config,
+    prepared: &Arc<crate::display_session::Ready>,
+) {
+    let s = thread.s;
+    let Some(requested) = prepared.rtx_hdr_change(before, after, s.config.hdr) else {
+        return;
+    };
+    let generation = prepared.next_live_hdr_gen();
+    // Not `display`: in a tracing macro that names tracing's own function.
+    let ready = Arc::clone(prepared);
+    let client = s.launch.client.name.clone();
+    let spawned = std::thread::Builder::new()
+        .name("switch-display-hdr".into())
+        .spawn(move || {
+            let switched = butterpollo_win_io::input::on_input_desktop(|| {
+                ready.switch_hdr_live(generation, requested)
+            });
+            match switched {
+                Ok(Some(true) | None) => {}
+                Ok(Some(false)) => tracing::warn!(client = %client, output = %ready.output(), ?requested, "RTX HDR was switched, but the display keeps its HDR state"),
+                Err(error) => tracing::warn!(client = %client, output = %ready.output(), ?requested, error = %format!("{error:#}"), "the display could not follow RTX HDR"),
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not start the thread that switches the display's HDR");
+    }
+}
+
 /// Outcome of attempting to rebuild the encoder inside the session loop.
 pub(super) enum RebuildOutcome {
     /// Encoder rebuilt and a fresh image matching it is ready to encode.
@@ -594,6 +627,19 @@ pub(super) fn apply_frame_cap(
             s.config.client_recv_buf_kib
         },
     );
+    let cap = if pacing_config.manual_pacing_kbps <= 0 && s.send_refusal.recent(now) {
+        butterpollo_media_policy::network_pacing::recovery_cap_after_refusal(
+            cap,
+            recovery_bps,
+            bitrate,
+            period,
+            recovery_packetizer.fec_percent,
+            recovery_packetizer.packet_size,
+            peer.ip().to_canonical().is_ipv6(),
+        )
+    } else {
+        cap
+    };
     let (cap, cut_limit) = if s.config.fec_gf16 {
         resolve_frame_cap(
             cap,

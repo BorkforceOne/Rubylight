@@ -1,6 +1,7 @@
 //! Shared folders (`docs/native-api.md`, "Shared folders") through the
 //! router, into temporary folders. The host runs as the developer here, so
 //! the folders are opened without impersonation.
+use super::files::until;
 use super::*;
 use axum::response::Response;
 use rubylight_native_api::{
@@ -148,17 +149,6 @@ fn junction(target: &std::path::Path, link: &std::path::Path) {
         .status()
         .unwrap();
     assert!(status.success(), "mklink /J failed");
-}
-
-/// Waits up to 5 s for `done`.
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..500 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("{what} did not happen within 5 s");
 }
 
 #[tokio::test]

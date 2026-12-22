@@ -8,7 +8,14 @@
   // The host accepts a one-time PIN for three minutes.
   const LIFETIME_MS = 180_000;
 
-  let { access }: { access?: PairingAccess } = $props();
+  let {
+    access,
+    first = false,
+  }: {
+    access?: PairingAccess;
+    /** No device is paired: the host gives the next one Everything, but only by a PIN made since. */
+    first?: boolean;
+  } = $props();
 
   const uid = $props.id();
   let passphrase = $state('');
@@ -16,13 +23,13 @@
   let busy = $state(false);
   let issue = $state<string | null>(null);
   let edited = $state(false);
-  let otp = $state<{ pin: string; host: string; address: string; expires: number; access?: PairingAccess } | null>(null);
+  let otp = $state<{ pin: string; host: string; address: string; expires: number; access?: PairingAccess; first: boolean } | null>(null);
   let now = $state(Date.now());
 
   const tooShort = $derived([...passphrase].length < 4);
   const left = $derived(otp ? Math.max(0, Math.ceil((otp.expires - now) / 1000)) : 0);
   const expired = $derived(left === 0);
-  const changed = $derived(edited || (otp && otp.access !== access));
+  const changed = $derived(edited || (otp && (otp.access !== access || (first && !otp.first))));
   const countdown = $derived(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
 
   $effect(() => {
@@ -37,6 +44,7 @@
     busy = true;
     issue = null;
     const requested = access;
+    const wasFirst = first;
     const sentAt = Date.now();
     // A replacement may reach the PC even when its response is lost.
     // Never present the previous PIN after starting a new request.
@@ -45,7 +53,7 @@
     try {
       const result = await api.clients.otp(passphrase, deviceName.trim(), requested);
       now = Date.now();
-      otp = { pin: result.otp, host: result.name, address: result.ip, expires: sentAt + LIFETIME_MS, access: requested };
+      otp = { pin: result.otp, host: result.name, address: result.ip, expires: sentAt + LIFETIME_MS, access: requested, first: wasFirst };
     } catch (error) {
       issue = errorMessage(error);
     } finally {

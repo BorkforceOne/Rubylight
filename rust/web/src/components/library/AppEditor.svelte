@@ -516,9 +516,11 @@
               'Skip global pause and resume commands',
               'Skips the host-wide pause and resume commands configured in Settings.',
             )}
-            <div class="background-game">
+            <div>
               {@render flag('background-stream', 'Stream in the background', 'Play this game while someone uses the PC.')}
-              <p class="note"><BackgroundGameHint /></p>
+              <div class="background-hint">
+                <BackgroundGameHint {host} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
+              </div>
             </div>
           </div>
           <div class="form-grid behaviour-numbers">
@@ -754,10 +756,9 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: var(--space-4) var(--space-5);
   }
-  .background-game .note {
+  .background-hint {
     /* Align the link with the switch hint while keeping it outside the label. */
-    margin-inline-start: calc(var(--space-6) + var(--space-2) + var(--space-3));
-    margin-block-start: var(--space-1);
+    margin-inline-start: calc(44px + var(--space-3));
   }
   .behaviour-numbers {
     margin-top: var(--space-5);

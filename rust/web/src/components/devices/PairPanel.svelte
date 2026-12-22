@@ -1,18 +1,7 @@
-<script lang="ts" module>
-  /** How long a code the host made can pair a device (`ONE_TIME_PIN_LIFETIME`). */
-  const CODE_LIFETIME_MS = 180_000;
-  /**
-   * What the last closed panel allowed. The host hands the same code out again while it is fresh and
-   * gives it the rights asked for last, so a panel opened soon after must ask for the same ones: a
-   * "Watch only" link that is already out must not become a "Play games" one.
-   */
-  let kept: { access: import('./access').Access; at: number } | null = null;
-</script>
-
 <script lang="ts">
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
-  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
@@ -59,9 +48,11 @@
   const pairingOff = $derived(session.metadata?.enable_pairing === false);
   // The first device always gets Everything, so the choice waits for the second.
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
+  const firstDevice = $derived(session.metadata?.paired_devices === 0);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
-  let access = $state<Access>(kept && Date.now() - kept.at < CODE_LIFETIME_MS ? kept.access : 'play');
-  onDestroy(() => (kept = { access, at: Date.now() }));
+  let access = $state<Access>('play');
+  // A choice that isn't offered isn't sent: the first device gets Everything, whatever was chosen.
+  const granted = $derived<Access>(choosing ? access : 'play');
   let allowing = $state(false);
 
   // The pairing moment: a device that wasn't in the list the panel saw before.
@@ -114,7 +105,10 @@
     const current = list;
     if (!current) return;
     const added = newlyPaired(known, current);
+    const gone = [...(known ?? [])].some((uuid) => !current.some((client) => client.uuid === uuid));
     known = knownDevices(current);
+    // The next device may be the first again: the choice goes and the code changes with it.
+    if (gone) refreshMetadata().catch(() => {});
     if (!added) {
       // The success card must not outlive a removed device or keep an access
       // level that someone has changed in the list below.
@@ -124,10 +118,7 @@
         if (!updated || updated.enabled !== last.enabled || updated.name !== last.name || updated.perm !== last.perm) {
           welcome = updated ?? null;
           onpaired?.(welcome);
-          if (!updated) {
-            checked = false;
-            refreshMetadata().catch(() => {});
-          }
+          if (!updated) checked = false;
         }
       }
       return;
@@ -254,7 +245,7 @@
 {#snippet requests()}
   <ul class="requests" aria-label="Waiting for a PIN">
     {#each session.pending as request (pendingKey(request))}
-      <PendingRequest {request} {access} onresult={pinResult} />
+      <PendingRequest {request} access={granted} onresult={pinResult} />
     {/each}
   </ul>
 {/snippet}
@@ -354,7 +345,7 @@
               Scan QR code
             </button>
             <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
-              Use PIN{#if asking && selected !== 'pin'} <span class="count">{session.pending.length}</span>{/if}
+              Use PIN{#if asking && selected !== 'pin'}{' '}<span class="count">{session.pending.length}</span>{/if}
             </button>
           </div>
           {@render pinWay()}
@@ -364,7 +355,7 @@
     {#if !welcome && !pairingOff}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
         <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
-        <QrPairing {access} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
+        <QrPairing access={granted} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
       </section>
     {/if}
   </div>
@@ -372,14 +363,14 @@
   {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
   {#if !pairingOff && (!welcome || asking)}
     <div class="more">
-      {#if session.metadata?.paired_devices === 0}
+      {#if firstDevice}
         <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
       {/if}
       {#if !welcome}
         <details class="alternatives">
           <summary>Other ways to pair</summary>
           <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
-          <OtpPairing {access} />
+          <OtpPairing access={granted} first={firstDevice} />
         </details>
       {/if}
     </div>

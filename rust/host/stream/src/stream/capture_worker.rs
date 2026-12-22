@@ -1,11 +1,14 @@
 //! Shared capture worker thread, capture key deduplication, device recovery, and
 //! exclusive-fullscreen fallback for streaming sessions.
 
+mod refused_wgc;
 mod single_flight;
 mod stall;
 mod state;
 
 use super::*;
+use butterpollo_win_graphics::capture::{TEN_BIT_WARNING, TenBitCheck};
+use refused_wgc::{RefusedWgc, opens_with_wgc};
 use single_flight::{IN_FLIGHT_CAPTURES, SingleFlight, acquire_single_flight};
 use stall::{PHYSICAL_WGC_DUPLICATION_WARNING, PhysicalWgcRecovery, PhysicalWgcStall};
 pub(super) use state::{CaptureKey, CursorPolicy};
@@ -337,6 +340,8 @@ impl Media {
                     *worker_backend.lock().unwrap() = capture.backend();
                     tracing::info!(requested=%kind, backend=capture.backend(), output=%target.0, "capture backend opened");
                 }
+                // Radeon's 10-Bit Pixel Format spoils the colours of a display's picture.
+                let ten_bit = std::cell::RefCell::new(TenBitCheck::default());
                 // Re-create the capture on a new device. Windows keeps handing
                 // out the stale adapter while anything holds the old device, so
                 // every duplication made then loses access at once (a display
@@ -357,6 +362,9 @@ impl Media {
                                   amd_rejected_output: Option<&str>|
                  -> Result<(Capture, bool, (String, u64), u64)> {
                     let recovery_started = Instant::now();
+                    // Its copy is on the lost device, and its answer is about that capture.
+                    *ten_bit.borrow_mut() = TenBitCheck::default();
+                    capture_warnings.clear("capture_ten_bit");
                     // Desktop Duplication reports the pointer's shape only
                     // when it changes; the new capture starts from this one.
                     let mut pointer = lost.pointer();
@@ -570,8 +578,9 @@ impl Media {
                 let mut check_target = Instant::now();
                 let mut target_watch = worker_targets.watch();
                 let mut target_rev = target_watch.revision(&worker_targets);
-                let mut user_desktop = kind == "wgc"
+                let mut user_desktop = opens_with_wgc(&kind)
                     && butterpollo_win_graphics::capture::wgc_desktop_available();
+                let mut refused_wgc = RefusedWgc::default();
                 let mut on_primary = false;
                 let poll_interval = Duration::from_micros(500);
                 let mut last_frame = Instant::now();
@@ -610,7 +619,7 @@ impl Media {
                         }
                         let next_rev = target_watch.revision(&worker_targets);
                         let next = worker_targets.capture_target();
-                        let available = kind == "wgc"
+                        let available = opens_with_wgc(&kind)
                             && butterpollo_win_graphics::capture::wgc_desktop_available();
                         let current_backend = active_capture
                             .as_ref()
@@ -625,6 +634,20 @@ impl Media {
                         );
                         user_desktop = available;
                         let now = Instant::now();
+                        let retry_wgc = refused_wgc.retry_now(
+                            now,
+                            &kind,
+                            current_backend,
+                            switched_to_duplication || stall.switched_to_ddx,
+                            available && !on_primary,
+                        );
+                        if retry_wgc {
+                            tracing::info!(
+                                output = %target.0,
+                                "Windows refused Windows Graphics Capture for this display while capture opened; asking once more"
+                            );
+                        }
+                        let return_to_wgc = return_to_wgc || retry_wgc;
                         let exit_duplication_to_wgc = if switched_to_duplication
                             && current_backend == "ddx"
                             && !matches!(kind.as_str(), "ddx" | "dxgi")
@@ -841,11 +864,33 @@ impl Media {
                             if desktop_updated || image.origin == publication {
                                 origin = publication;
                             }
+                            let backend = active_capture
+                                .as_ref()
+                                .expect("active capture")
+                                .backend();
+                            let check = (ten_bit.borrow().wants(&image, backend, last_frame)
+                                && !butterpollo_win_graphics::capture::WindowTarget::parse(
+                                    &target.0,
+                                )
+                                .is_ok_and(|window| window.is_some()))
+                            .then(|| image.clone());
                             // Publish every newest snapshot before the stream loop can
                             // skip a cursor-only encode: `client_cursor.note_frame` needs
                             // it. `Latest` coalesces only a redundant wakeup when an
                             // unclaimed pending cursor-only slot is overwritten.
                             worker.publish_capture(image, captured, focus, desktop_updated)?;
+                            if let Some(image) = check {
+                                let found = ten_bit.borrow_mut().picture(&image, last_frame);
+                                match found {
+                                    Ok(Some(true)) => {
+                                        capture_warnings.set("capture_ten_bit", TEN_BIT_WARNING)
+                                    }
+                                    Ok(_) => {}
+                                    Err(error) => {
+                                        tracing::info!(error = %format!("{error:#}"), "the picture's colour depth could not be checked")
+                                    }
+                                }
+                            }
                         }
                         Ok(None) => {
                             // Windows Graphics Capture reads the compositor's output. An

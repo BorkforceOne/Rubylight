@@ -949,9 +949,10 @@ fn send_ledger_record_mask_records_only_non_dropped_interior_indices() {
     let ledger = SendLedger::new(start);
     ledger.enable(false);
     // 64 unencrypted RTP-like packets with distinct sequence IDs 100..164.
-    let packets: Vec<Vec<u8>> = (100u16..164)
-        .map(|seq| {
-            let mut p = vec![0u8; 1000 + usize::from(seq - 100)];
+    let stride = 1000;
+    let slab: Vec<u8> = (100u16..164)
+        .flat_map(|seq| {
+            let mut p = vec![0u8; stride];
             p[0] = 0x80;
             p[2..4].copy_from_slice(&seq.to_be_bytes());
             p
@@ -960,7 +961,7 @@ fn send_ledger_record_mask_records_only_non_dropped_interior_indices() {
     // Simulate interior drops at indices 1 and 3, while recording indices 0, 2, 4, and 63.
     let mask = (1u64 << 0) | (1u64 << 2) | (1u64 << 4) | (1u64 << 63);
     let sent_at = start + Duration::from_millis(5);
-    ledger.record_mask(&packets, mask, 66, sent_at);
+    ledger.record_slab_mask(&slab, stride, 64, mask, 66, sent_at);
     let now_us = ledger.micros(sent_at);
 
     for (index, seq) in (100u16..164).enumerate() {
@@ -968,7 +969,7 @@ fn send_ledger_record_mask_records_only_non_dropped_interior_indices() {
         if (mask >> index) & 1 != 0 {
             let (recorded_us, wire_bytes) = entry.expect("sent packet must be recorded");
             assert_eq!(recorded_us, now_us);
-            assert_eq!(wire_bytes, (1000 + index + 66) as u32);
+            assert_eq!(wire_bytes, (stride + 66) as u32);
         } else {
             assert_eq!(
                 entry, None,

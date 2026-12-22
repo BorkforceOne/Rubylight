@@ -692,3 +692,46 @@ fn retained_render_scale_precedence_and_odd_resolution_vectors() {
     assert_eq!(render_dimensions(1920, 1080, -1, 100), (1920, 1080));
     assert_eq!(render_dimensions(1920, 1080, i64::MAX, 100), (1920, 1080));
 }
+
+/// Issue #208: RTX HDR reads an SDR picture, so the display follows it also during a stream.
+#[test]
+fn switching_rtx_hdr_during_an_hdr_stream_asks_for_the_displays_other_state() {
+    use crate::nvidia_enhance::{OFFERED_KEY, RTX_HDR};
+    let config = |text: &str, offered: u8| {
+        let mut config = butterpollo_config::config::Config::parse(text).unwrap();
+        config
+            .values
+            .insert(OFFERED_KEY.into(), offered.to_string());
+        config
+    };
+    let on = config("rtx_hdr = true", RTX_HDR);
+    let off = config("rtx_hdr = false", RTX_HDR);
+    let change = |before, after| rtx_hdr_display_change(before, after, true, true);
+    assert_eq!(change(&off, &on), Some(Some(false)));
+    assert_eq!(change(&on, &off), Some(Some(true)));
+    assert_eq!(change(&on, &on), None);
+    // An SDR stream never runs it, and neither does a PC that does not offer it.
+    assert_eq!(rtx_hdr_display_change(&off, &on, false, true), None);
+    let not_offered = config("rtx_hdr = true", 0);
+    assert_eq!(change(&off, &not_offered), None);
+    // Other display settings wait for the next stream, as before.
+    let forced = config("rtx_hdr = false\ndd_hdr_option = force_off", RTX_HDR);
+    assert_eq!(change(&off, &forced), None);
+    // A display that stays in SDR anyway is not touched.
+    let forced_on = config("rtx_hdr = true\ndd_hdr_option = force_off", RTX_HDR);
+    assert_eq!(change(&forced, &forced_on), None);
+    // Displays left alone: a physical one never changes, a virtual one goes back to what it had.
+    let alone = config(
+        "rtx_hdr = false\ndd_configuration_option = disabled",
+        RTX_HDR,
+    );
+    let alone_on = config(
+        "rtx_hdr = true\ndd_configuration_option = disabled",
+        RTX_HDR,
+    );
+    assert_eq!(rtx_hdr_display_change(&alone, &alone_on, true, false), None);
+    let own = config("rtx_hdr = false\ndd_hdr_option = disabled", RTX_HDR);
+    let own_on = config("rtx_hdr = true\ndd_hdr_option = disabled", RTX_HDR);
+    assert_eq!(change(&own, &own_on), Some(Some(false)));
+    assert_eq!(change(&own_on, &own), Some(None));
+}

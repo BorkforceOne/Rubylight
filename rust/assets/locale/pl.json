@@ -783,7 +783,9 @@
     "sdl_gamepad_compatibility_desc": "Przywraca działanie przycisków i drążków w starszych grach SDL, które wykrywają tylko LT i RT. Aby zastosować zmiany, zamknij grę i uruchom ją ponownie.",
     "sdl_gamepad_compatibility_details": "W trybie automatycznym Rubylight wyłącza SDL Raw Input, gdy uruchamia grę z 1–4 wirtualnymi kontrolerami Xbox One lub Xbox Series. Włącz tę opcję, aby uwzględnić też kontrolery podłączone później, lub wyłącz ją, aby zachować domyślne ustawienia gry. Ustawienia wejścia SDL podane wprost mają pierwszeństwo. XInput obsługuje cztery kontrolery i może zmienić przypisanie przycisków.",
     "stream_tips": "Wskazówki dotyczące transmisji",
-    "stream_tips_desc": "Po kilku transmisjach ze zgubionymi klatkami strona główna proponuje niższy bitrate dla tego urządzenia. Bez Twojej zgody nic się nie zmienia."
+    "stream_tips_desc": "Po kilku transmisjach ze zgubionymi klatkami strona główna proponuje niższy bitrate dla tego urządzenia. Bez Twojej zgody nic się nie zmienia.",
+    "capture_gpu_priority": "Wysoki priorytet GPU dla przechwytywania",
+    "capture_gpu_priority_desc": "Przechwytywanie i konwersja kolorów mają pierwszeństwo przed grą, która w pełni obciąża GPU. Wyłącz, jeśli GPU jest mocno obciążone lub obraz migocze podczas strumieniowania nieruchomego pulpitu."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

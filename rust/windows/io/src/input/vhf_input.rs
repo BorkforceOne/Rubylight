@@ -59,6 +59,13 @@ use super::{
 
 /// How long a negative probe or failed open is cached before retrying the driver.
 const RETRY: Duration = Duration::from_secs(5);
+/// How often a keyboard or mouse the driver took away under a running session is opened again,
+/// [`RETRY`] apart. The first try waits too: an open handle must not hold the device while
+/// Windows restarts its driver (#310).
+const REOPEN_TRIES: usize = 12;
+/// How many losses the sessions that share a device get it back after: a driver that keeps
+/// stopping is left alone, and they stay on `SendInput`.
+const REOPEN_LIMIT: u8 = 3;
 /// Maximum time to wait for Windows PnP (`kbdhid.sys` / `mouhid.sys`) and `win32k` Raw Input
 /// to start a newly opened VHF keyboard or mouse child before retiring the unstarted child
 /// and staying on `SendInput` (#269).
@@ -385,6 +392,25 @@ fn wait_for_child_readiness(
     }
 }
 
+/// Runs `open` every [`RETRY`] until it says the device is back, at most [`REOPEN_TRIES`]
+/// times and only while `missed` says a session still wants it. Returns whether it is back.
+fn reopen_lost(
+    mut missed: impl FnMut() -> bool,
+    mut open: impl FnMut() -> bool,
+    mut sleep: impl FnMut(Duration),
+) -> bool {
+    for _ in 0..REOPEN_TRIES {
+        sleep(RETRY);
+        if !missed() {
+            return false;
+        }
+        if open() {
+            return true;
+        }
+    }
+    false
+}
+
 struct SetupDevInfoSet(HDEVINFO);
 
 impl Drop for SetupDevInfoSet {
@@ -642,6 +668,8 @@ pub(crate) fn drop_dead_handles() {
             "dropped stale VHF input handles before virtual gamepad driver recovery"
         );
     }
+    VHF_KEYBOARD.reopen_after_loss();
+    VHF_MOUSE.reopen_after_loss();
 }
 
 // ── Shared VHF Keyboard Slot ─────────────────────────────────────────────────
@@ -652,6 +680,10 @@ struct KeyboardInner {
     failed_at: Option<Instant>,
     verified: bool,
     generation: u64,
+    /// A thread is opening the lost device again for the sessions that use it.
+    reopening: bool,
+    /// How often that began since the first of them came.
+    reopened: u8,
 }
 
 pub struct VhfKeyboardSlot {
@@ -666,6 +698,8 @@ pub static VHF_KEYBOARD: VhfKeyboardSlot = VhfKeyboardSlot {
         failed_at: None,
         verified: false,
         generation: 0,
+        reopening: false,
+        reopened: 0,
     }),
     ready: AtomicBool::new(false),
 };
@@ -759,6 +793,16 @@ impl VhfKeyboardSlot {
         if inner.failed_at.is_some_and(|at| at.elapsed() < RETRY) {
             return false;
         }
+        self.open(inner, 1)
+    }
+
+    /// Opens the keyboard, which nobody has open, for `joining` sessions more than already
+    /// count as its users.
+    fn open(
+        &'static self,
+        mut inner: std::sync::MutexGuard<'_, KeyboardInner>,
+        joining: usize,
+    ) -> bool {
         match classify_parent_devnode(recovery::inspect()) {
             ParentCheck::Proceed => {}
             ParentCheck::RestartRequired => {
@@ -800,8 +844,9 @@ impl VhfKeyboardSlot {
                 }
                 inner.generation = inner.generation.wrapping_add(1);
                 let generation = inner.generation;
-                inner.users += 1;
+                inner.users += joining;
                 inner.handle = Some(handle);
+                inner.reopening = false;
                 inner.failed_at = None;
                 inner.verified = false;
                 self.ready.store(false, Ordering::Release);
@@ -823,7 +868,7 @@ impl VhfKeyboardSlot {
                     tracing::warn!(%error, "VHF virtual keyboard readiness verifier did not start; falling back to SendInput");
                     let handle = {
                         let mut inner = self.inner.lock().unwrap();
-                        inner.users = inner.users.saturating_sub(1);
+                        inner.users = inner.users.saturating_sub(joining);
                         self.ready.store(false, Ordering::Release);
                         inner.verified = false;
                         inner.failed_at = Some(Instant::now());
@@ -851,6 +896,7 @@ impl VhfKeyboardSlot {
         if inner.users > 0 {
             return;
         }
+        inner.reopened = 0;
         self.ready.store(false, Ordering::Release);
         inner.verified = false;
         inner.generation = inner.generation.wrapping_add(1);
@@ -878,6 +924,61 @@ impl VhfKeyboardSlot {
             return false;
         }
         self.send_request(&VhidKeyboardSubmitRequest::release_all())
+    }
+
+    fn missed(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.users > 0 && inner.handle.is_none()
+    }
+
+    /// Whether a thread should start opening the lost keyboard again: sessions use it, no thread
+    /// does so already, and the driver has not taken it away too often.
+    fn begin_reopen(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.users == 0
+            || inner.handle.is_some()
+            || inner.reopening
+            || inner.reopened >= REOPEN_LIMIT
+        {
+            return false;
+        }
+        inner.reopening = true;
+        inner.reopened += 1;
+        true
+    }
+
+    /// The driver took the keyboard away under the sessions that use it (it restarted, or the PC
+    /// slept): puts it back once the driver is there, off the input thread. Until then their
+    /// input goes through `SendInput`.
+    fn reopen_after_loss(&'static self) {
+        if cfg!(test) || !self.begin_reopen() {
+            return;
+        }
+        let reopen = move || {
+            let back = reopen_lost(
+                move || self.missed(),
+                move || {
+                    if recovery::in_progress() {
+                        return false;
+                    }
+                    let inner = self.inner.lock().unwrap();
+                    // Another session may have opened it, or the last one left, meanwhile.
+                    inner.users > 0 && inner.handle.is_none() && self.open(inner, 0)
+                },
+                std::thread::sleep,
+            );
+            // `open` said so itself, and a new loss may have begun since.
+            if !back {
+                self.inner.lock().unwrap().reopening = false;
+            }
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("vhf-keyboard-reopen".into())
+            .spawn(reopen)
+        {
+            tracing::warn!(%error, "VHF virtual keyboard will not be opened again; staying on SendInput");
+            self.inner.lock().unwrap().reopening = false;
+        }
     }
 
     fn drop_dead_handle(&self) -> bool {
@@ -913,6 +1014,7 @@ impl VhfKeyboardSlot {
         if lost {
             invalidate_probe_cache();
             maybe_recover_failed_parent(false);
+            VHF_KEYBOARD.reopen_after_loss();
         }
         false
     }
@@ -926,6 +1028,10 @@ struct MouseInner {
     failed_at: Option<Instant>,
     verified: bool,
     generation: u64,
+    /// A thread is opening the lost device again for the sessions that use it.
+    reopening: bool,
+    /// How often that began since the first of them came.
+    reopened: u8,
 }
 
 pub struct VhfMouseSlot {
@@ -940,6 +1046,8 @@ pub static VHF_MOUSE: VhfMouseSlot = VhfMouseSlot {
         failed_at: None,
         verified: false,
         generation: 0,
+        reopening: false,
+        reopened: 0,
     }),
     ready: AtomicBool::new(false),
 };
@@ -1037,6 +1145,16 @@ impl VhfMouseSlot {
         if inner.failed_at.is_some_and(|at| at.elapsed() < RETRY) {
             return Availability::NoDriver;
         }
+        self.open(inner, 1)
+    }
+
+    /// Opens the mouse, which nobody has open, for `joining` sessions more than already
+    /// count as its users.
+    fn open(
+        &'static self,
+        mut inner: std::sync::MutexGuard<'_, MouseInner>,
+        joining: usize,
+    ) -> Availability {
         match classify_parent_devnode(recovery::inspect()) {
             ParentCheck::Proceed => {}
             ParentCheck::RestartRequired => {
@@ -1078,8 +1196,9 @@ impl VhfMouseSlot {
                 }
                 inner.generation = inner.generation.wrapping_add(1);
                 let generation = inner.generation;
-                inner.users += 1;
+                inner.users += joining;
                 inner.handle = Some(handle);
+                inner.reopening = false;
                 inner.failed_at = None;
                 inner.verified = false;
                 self.ready.store(false, Ordering::Release);
@@ -1103,7 +1222,7 @@ impl VhfMouseSlot {
                     tracing::warn!("{msg}");
                     let handle = {
                         let mut inner = self.inner.lock().unwrap();
-                        inner.users = inner.users.saturating_sub(1);
+                        inner.users = inner.users.saturating_sub(joining);
                         self.ready.store(false, Ordering::Release);
                         inner.verified = false;
                         inner.failed_at = Some(Instant::now());
@@ -1131,6 +1250,7 @@ impl VhfMouseSlot {
         if inner.users > 0 {
             return;
         }
+        inner.reopened = 0;
         self.ready.store(false, Ordering::Release);
         inner.verified = false;
         inner.generation = inner.generation.wrapping_add(1);
@@ -1179,6 +1299,7 @@ impl VhfMouseSlot {
         if lost {
             invalidate_probe_cache();
             maybe_recover_failed_parent(false);
+            VHF_MOUSE.reopen_after_loss();
         }
         applied
     }
@@ -1209,8 +1330,69 @@ impl VhfMouseSlot {
         if lost {
             invalidate_probe_cache();
             maybe_recover_failed_parent(false);
+            VHF_MOUSE.reopen_after_loss();
         }
         false
+    }
+
+    fn missed(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.users > 0 && inner.handle.is_none()
+    }
+
+    /// Whether a thread should start opening the lost mouse again: sessions use it, no thread
+    /// does so already, and the driver has not taken it away too often.
+    fn begin_reopen(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.users == 0
+            || inner.handle.is_some()
+            || inner.reopening
+            || inner.reopened >= REOPEN_LIMIT
+        {
+            return false;
+        }
+        inner.reopening = true;
+        inner.reopened += 1;
+        true
+    }
+
+    /// The driver took the mouse away under the sessions that use it (it restarted, or the PC
+    /// slept): puts it back once the driver is there, off the input thread. Until then their
+    /// input goes through `SendInput`.
+    fn reopen_after_loss(&'static self) {
+        if cfg!(test) || !self.begin_reopen() {
+            return;
+        }
+        let reopen = move || {
+            let back = reopen_lost(
+                move || self.missed(),
+                move || {
+                    if recovery::in_progress() {
+                        return false;
+                    }
+                    let inner = self.inner.lock().unwrap();
+                    // Another session may have opened it, or the last one left, meanwhile.
+                    inner.users > 0
+                        && inner.handle.is_none()
+                        && matches!(
+                            self.open(inner, 0),
+                            Availability::Ready | Availability::Plugging
+                        )
+                },
+                std::thread::sleep,
+            );
+            // `open` said so itself, and a new loss may have begun since.
+            if !back {
+                self.inner.lock().unwrap().reopening = false;
+            }
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("vhf-mouse-reopen".into())
+            .spawn(reopen)
+        {
+            tracing::warn!(%error, "VHF virtual mouse will not be opened again; staying on SendInput");
+            self.inner.lock().unwrap().reopening = false;
+        }
     }
 
     fn drop_dead_handle(&self) -> bool {
@@ -1816,6 +1998,8 @@ mod tests {
                 failed_at: None,
                 verified: false,
                 generation: 1,
+                reopening: false,
+                reopened: 0,
             }),
             ready: AtomicBool::new(false),
         };
@@ -1847,6 +2031,72 @@ mod tests {
         );
         assert!(!slot.ready());
         assert_eq!(slot.inner.lock().unwrap().generation, 3);
+    }
+
+    /// The driver restarted, or the PC slept, under a session: the device came back only with
+    /// the next session.
+    #[test]
+    fn a_lost_device_is_opened_again_for_the_sessions_that_use_it() {
+        let run = |missed_for: usize, back_at: usize| {
+            let (slept, opened) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let back = reopen_lost(
+                || slept.get() <= missed_for,
+                || {
+                    opened.set(opened.get() + 1);
+                    opened.get() == back_at
+                },
+                |wait| {
+                    assert_eq!(wait, RETRY);
+                    slept.set(slept.get() + 1);
+                },
+            );
+            (back, slept.get(), opened.get())
+        };
+        assert_eq!(
+            run(usize::MAX, 1),
+            (true, 1, 1),
+            "waits before the first try"
+        );
+        assert_eq!(
+            run(usize::MAX, 4),
+            (true, 4, 4),
+            "until the driver is there"
+        );
+        assert_eq!(run(2, usize::MAX), (false, 3, 2), "the last session left");
+        assert_eq!(
+            run(usize::MAX, usize::MAX),
+            (false, REOPEN_TRIES, REOPEN_TRIES)
+        );
+
+        let slot = VhfMouseSlot {
+            inner: Mutex::new(MouseInner {
+                users: 0,
+                handle: None,
+                failed_at: None,
+                verified: false,
+                generation: 0,
+                reopening: false,
+                reopened: 0,
+            }),
+            ready: AtomicBool::new(false),
+        };
+        assert!(!slot.begin_reopen(), "nobody uses it");
+        slot.inner.lock().unwrap().users = 2;
+        assert!(slot.missed());
+        for _ in 0..REOPEN_LIMIT {
+            assert!(slot.begin_reopen());
+            assert!(!slot.begin_reopen(), "one thread at a time");
+            slot.inner.lock().unwrap().reopening = false;
+        }
+        assert!(!slot.begin_reopen(), "a driver that keeps stopping");
+        slot.release();
+        assert!(
+            !slot.begin_reopen(),
+            "one of the two sessions is still there"
+        );
+        slot.release();
+        slot.inner.lock().unwrap().users = 1;
+        assert!(slot.begin_reopen(), "a new session starts from none");
     }
 
     #[test]

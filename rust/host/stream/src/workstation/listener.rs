@@ -361,7 +361,7 @@ fn finish_browser_driver(
     }
 }
 mod viewers;
-use viewers::{Audience, SharedFeeds, ViewerRelay, continue_viewers};
+use viewers::{Audience, SharedFeeds, ViewerBudget, ViewerRelay, continue_viewers};
 
 // A pending viewer can outlive its signaller. Until signalling has
 // resolved an exact, approved application there is no eligible track.
@@ -1704,6 +1704,7 @@ fn serve_loop_inner<
     let mut senders = Vec::<video::Sender>::new();
     let mut live_keys = Vec::<(u64, u64)>::new();
     let mut video_scratch = PacketScratch::default();
+    let mut viewer_budget = ViewerBudget::new(Instant::now());
     let mut deferred_input: VecDeque<(Route, Vec<u8>)> = VecDeque::new();
     let mut pending_input_bind = false;
     let mut transfer = None;
@@ -2000,46 +2001,62 @@ fn serve_loop_inner<
                             .resources
                             .services
                             .file(&m, offer, bytes[5], download);
-                        let (prior, link) = socket
-                            .respond(|tls, r, send| match selected {
-                                Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
-                                    let (offer, target) = *begin;
-                                    live_ref
-                                        .begin_file_tls(&m, offer, target, tls, r, |reply| {
-                                            send(reply)
-                                        })
-                                        .map(|link| (None, link))
-                                }
-                                Some(FileRequest::Direct(selection)) => {
-                                    let (file, destination, direction, target) = *selection;
-                                    let approval = live_ref.approve_share_transfer(
-                                        file.share,
-                                        destination,
-                                        direction,
-                                    )?;
-                                    live_ref
-                                        .begin_direct_file_tls(
-                                            &m,
-                                            file,
-                                            approval,
-                                            target,
-                                            tls,
-                                            r,
-                                            |reply| send(reply),
-                                        )
-                                        .map(|link| (None, link))
-                                }
-                                Some(FileRequest::Resume(retained)) => live_ref
-                                    .resume_selected_file_tls(&m, &retained, tls, r, |reply| {
-                                        send(reply)
-                                    })
-                                    .map(|(prior, link)| (Some(prior), link)),
-                                _ => {
-                                    tls.receive(&m.workspace_token(), m.generation, r)?;
-                                    Err(service::Error::Denied)
-                                }
-                            })
-                            .map_err(|_| Error::Denied)?;
+                        let begun = socket.respond(|tls, r, send| match selected {
+                            Some(FileRequest::Begin(begin)) if Some(begin.0.link) == clip => {
+                                let (offer, target) = *begin;
+                                live_ref
+                                    .begin_file_tls(&m, offer, target, tls, r, |reply| send(reply))
+                                    .map(|link| (None, link))
+                            }
+                            Some(FileRequest::Direct(selection)) => {
+                                let (file, destination, direction, target) = *selection;
+                                let approval = match live_ref.approve_share_transfer(
+                                    file.share,
+                                    destination,
+                                    direction,
+                                ) {
+                                    Ok(approval) => approval,
+                                    Err(error) => {
+                                        // Only an authenticated request gets a refusal.
+                                        tls.receive(&m.workspace_token(), m.generation, r)?;
+                                        return Err(error);
+                                    }
+                                };
+                                live_ref
+                                    .begin_direct_file_tls(
+                                        &m,
+                                        file,
+                                        approval,
+                                        target,
+                                        tls,
+                                        r,
+                                        |reply| send(reply),
+                                    )
+                                    .map(|link| (None, link))
+                            }
+                            Some(FileRequest::Resume(retained)) => live_ref
+                                .resume_selected_file_tls(&m, &retained, tls, r, |reply| {
+                                    send(reply)
+                                })
+                                .map(|(prior, link)| (Some(prior), link)),
+                            _ => {
+                                tls.receive(&m.workspace_token(), m.generation, r)?;
+                                Err(service::Error::Denied)
+                            }
+                        });
+                        let Ok((prior, link)) = begun else {
+                            // The refusal has been sent and nothing was started, so only the
+                            // transfer ends. `respond` closes the socket on any other failure.
+                            if socket.connection_id().strong_count() == 0
+                                || live_ref.recheck_isolation().is_err()
+                                || !live_ref
+                                    .workstation()
+                                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                            {
+                                return Err(Error::Denied);
+                            }
+                            break;
+                        };
                         let lifetime = live_ref.file_lifetime(link).ok_or(Error::Denied)?;
                         if engine
                             .resources
@@ -2329,22 +2346,6 @@ fn serve_loop_inner<
                 }
             }
             let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
-            let relay = ViewerRelay {
-                live: &engine.live,
-                auth_epoch: engine.auth_epoch.as_ref(),
-                owner_grant,
-                h,
-                services: services.as_ref(),
-                publisher: &m,
-            };
-            if let Some(feed) = workers[i].feed_mut()
-                && let Err(error) = relay.deliver(audience, feed, i, ts, &mut video_scratch)
-            {
-                if let Some(member) = member.as_mut() {
-                    keys.stop(member.transport(), CancelReason::Disconnected)?;
-                }
-                return Err(error);
-            }
             let auth_gate = VideoAuthGate::snapshot(engine.auth_epoch.as_ref(), owner_grant);
             {
                 let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
@@ -2432,7 +2433,34 @@ fn serve_loop_inner<
                         return Err(Error::Denied);
                     }
                     tick.failed.push(i);
+                    // The window is retired below for the viewers too.
+                    continue;
                 }
+            }
+            // Viewers come after the owner and share a small allowance, so a slow
+            // viewer can't set the owner's pace.
+            let relay = ViewerRelay {
+                live: &engine.live,
+                auth_epoch: engine.auth_epoch.as_ref(),
+                owner_grant,
+                h,
+                services: services.as_ref(),
+                publisher: &m,
+            };
+            if let Some(feed) = workers[i].feed_mut()
+                && let Err(error) = relay.deliver(
+                    audience,
+                    feed,
+                    i,
+                    ts,
+                    &mut video_scratch,
+                    Some(&mut viewer_budget),
+                )
+            {
+                if let Some(member) = member.as_mut() {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                }
+                return Err(error);
             }
         }
         if !tick.failed.is_empty() {
@@ -2516,6 +2544,15 @@ fn serve_loop_inner<
                 }
             }
             pending_input_bind = false;
+        }
+        // The host can stop input on its own, for example when the child loses
+        // focus. Records still queued for that window can't be delivered to
+        // another one and must not hold back every capture.
+        if member
+            .as_ref()
+            .is_some_and(|member| member.input_window().is_none())
+        {
+            deferred_input.clear();
         }
         // Start background advance on ready workers without blocking the loop.
         // Only pause `start_advance` while an unsubscribed viewer is due for a

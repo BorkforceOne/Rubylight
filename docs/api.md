@@ -87,7 +87,7 @@ curl.exe --fail-with-body --silent --show-error --cacert $certificate --user adm
 
 ## Endpoint groups
 
-JSON requests use `Content-Type: application/json`; most responses include a Boolean `status`. Display lists, images and log downloads have their own response formats. Every route below can be granted to an API token unless it is listed under [Console-only routes](#console-only-routes).
+JSON requests use `Content-Type: application/json`; most responses include a Boolean `status`. Display lists, images and log downloads have their own response formats. A request that needs no sign-in, such as `POST /api/auth/login`, may send at most 64 KiB; more is answered with 413. Every route below can be granted to an API token unless it is listed under [Console-only routes](#console-only-routes).
 
 | Area | Read | Change |
 | --- | --- | --- |

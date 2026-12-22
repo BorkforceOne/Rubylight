@@ -39,7 +39,12 @@ def read(directory):
     files = sorted(p for p in pathlib.Path(directory).glob('*.md') if p.name.lower() != 'readme.md')
     bullets = {section: [] for section in (*LANGUAGES, DESKTOP)}
     for path in files:
-        text = re.sub(r'(?s)<!--.*?-->', '', path.read_text(encoding='utf-8'))
+        text = path.read_text(encoding='utf-8')
+        # Only what stands inside the comment is held back; a comment above the bullets holds nothing.
+        for comment in re.findall(r'(?s)<!--(.*?)-->', text):
+            if 'held back' in comment.lower() and not re.search(r'(?m)^- ', comment):
+                raise SystemExit(f'{path}: put the held back bullets inside the comment')
+        text = re.sub(r'(?s)<!--.*?-->', '', text)
         sections = dict(re.findall(r'(?ms)^## (\w+)\s*\n(.*?)(?=^## |\Z)', text))
         unknown = set(sections) - set(LANGUAGES) - IGNORED - {DESKTOP}
         if unknown:
@@ -122,13 +127,15 @@ def main(argv=None, root=ROOT):
     if not version:
         raise SystemExit('no versionName in client/app/build.gradle')
     metainfo = root / METAINFO
-    listed = with_release(metainfo.read_text(encoding='utf-8'), version[1], datetime.date.today().isoformat())
+    before = metainfo.read_text(encoding='utf-8')
+    listed = with_release(before, version[1], datetime.date.today().isoformat())
     draft = "## What's new\n\n" + '\n'.join(f'- {b}' for b in bullets['en'] + bullets[DESKTOP]) + '\n\n**Tested.** \n'
     args.out.write_text(draft, encoding='utf-8', newline='\n')
     for path, text in changelogs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8', newline='\n')
-    metainfo.write_text(listed, encoding='utf-8', newline='\n')
+    if listed != before:
+        metainfo.write_text(listed, encoding='utf-8', newline='\n')
     if not args.keep:
         for path in files:
             path.unlink()

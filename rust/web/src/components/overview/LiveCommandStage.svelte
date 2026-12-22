@@ -156,7 +156,7 @@
   <ArtStage {game} footer={figures}>
     <p class="device">
       {lead.state === 'STOPPING' ? 'Disconnecting from' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
-      <strong>{device}</strong>{#if otherCount} and {otherCount} more{/if}
+      <strong>{device}</strong>{#if otherCount}{' '}and {otherCount} more{/if}
     </p>
     <h2>{name}</h2>
     <p class="format">{facts.join(' · ')}</p>
@@ -189,7 +189,7 @@
           <p>
             {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
             {#if !stale && health && health.level !== 'action'}
-              {health.cause}{#if health.level === 'attention'} <a href="/help" use:link>Get help</a>{/if}
+              {health.cause}{#if health.level === 'attention'}{' '}<a href="/help" use:link>Get help</a>{/if}
             {/if}
           </p>
         </div>

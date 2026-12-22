@@ -398,7 +398,7 @@
   .optional summary::after { margin-inline-end: var(--space-2); flex: none; }
   .toggles {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
     gap: var(--space-4) var(--space-6);
   }
   .optional .toggles { padding-block: var(--space-2); }

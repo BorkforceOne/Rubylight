@@ -255,12 +255,13 @@ pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
         .into_iter()
         .find(|l| !l.session.ended())
     {
+        let id = h.app_id_now(coop.app_id);
         let name = h
             .apps
             .read()
             .unwrap()
             .iter()
-            .find(|a| a.id() == coop.app_id)
+            .find(|a| a.id() == id)
             .map(|a| a.name.clone())
             .unwrap_or_else(|| "A co-op game".to_owned());
         return Some(Busy::App(name));

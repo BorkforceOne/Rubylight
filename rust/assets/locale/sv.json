@@ -783,7 +783,9 @@
     "sdl_gamepad_compatibility_desc": "Får knappar och styrspakar att fungera i äldre SDL-spel som bara känner av LT och RT. Avsluta och starta om spelet för att tillämpa ändringarna.",
     "sdl_gamepad_compatibility_details": "I automatiskt läge stänger Rubylight av SDL Raw Input när ett spel startas med 1–4 virtuella Xbox One- eller Xbox Series-kontroller. Välj På för att även ta med kontroller som ansluts senare. Av behåller spelets standardinställningar. Uttryckliga inmatningsinställningar för SDL har företräde. XInput stöder fyra kontroller och kan ändra knapparnas funktioner.",
     "stream_tips": "Strömningstips",
-    "stream_tips_desc": "Efter några strömmar med förlorade bilder föreslår startsidan en lägre bithastighet för enheten. Inget ändras utan att du väljer det."
+    "stream_tips_desc": "Efter några strömmar med förlorade bilder föreslår startsidan en lägre bithastighet för enheten. Inget ändras utan att du väljer det.",
+    "capture_gpu_priority": "Hög GPU-prioritet för inspelning av skärmen",
+    "capture_gpu_priority_desc": "Skärminspelning och färgkonvertering går före ett spel som belastar GPU:n fullt ut. Stäng av om GPU:n är hårt belastad eller bilden flimrar när ett stillastående skrivbord strömmas."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

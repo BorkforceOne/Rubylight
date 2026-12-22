@@ -116,6 +116,11 @@ pub(super) fn one_time_pin(pin: &str, passphrase: &str, permission: Option<u32>)
         created: Instant::now(),
         misses: Default::default(),
         permission,
+        // Shown before any device was paired: it limits nothing.
+        offer: butterpollo_crypto::pairing::Offer {
+            permission: butterpollo_session::state::FIRST_DEVICE_PERMISSION,
+            approve: true,
+        },
     }
 }
 

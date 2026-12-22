@@ -40,8 +40,8 @@ mod watcher;
 use policy::{App, Apps, Journal, Windows, journal_generation, load, same_program, save};
 #[cfg(test)]
 use policy::{FactoryVtbl, Starts, path, refusal};
-pub use sessions::OnThePc;
 use sessions::{MMDEVAPI, RENDER_INTERFACE, active_sessions, endpoint_id, plays_elsewhere};
+pub use sessions::{OnThePc, Player, players_on};
 use watcher::watch;
 #[cfg(test)]
 use watcher::{Reported, SILENT_FOR, SWEEP, WATCH, waits_still, watch_starts};

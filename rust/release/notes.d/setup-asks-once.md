@@ -1,0 +1,1 @@
+- **Updating with the installer takes one click.** Setup no longer asks again about USB audio and haptics and Wake-on-LAN when you already answered: it says **Update Rubylight** and starts. **Change options…** brings both questions back. It also stops calling your own Rubylight "a streaming host already installed on this PC".

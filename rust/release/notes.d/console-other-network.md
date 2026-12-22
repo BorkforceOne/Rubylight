@@ -1,0 +1,1 @@
+- **The console says why it doesn't open.** A browser on a network the console doesn't answer got only "Forbidden". It now names the setting that decides this, **Web console access**.

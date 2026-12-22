@@ -8,7 +8,7 @@ const FIXTURE: &str =
     include_str!("../../../../../client/protocol/native-api/tests/fixtures/wake.json");
 
 /// The request reached the fixture's PC on its Ethernet address.
-fn lan(s: &Setup) -> Connection {
+pub(super) fn lan(s: &Setup) -> Connection {
     Connection {
         local: "192.168.4.20:47984".parse().unwrap(),
         ..s.connection.clone()

@@ -63,8 +63,10 @@ pub enum Action {
     SetBitrateKbps(u32),
     /// Adjust the active stream's live bitrate by a signed delta (in kbps).
     AdjustBitrateKbps(i32),
-    /// Look for a newer release and say what was found.
+    /// Look for a newer release and open the console where the result shows.
     CheckUpdates,
+    /// Open the console where the newer release the menu names is installed.
+    ShowUpdate,
     /// Save the settings, without secrets, to the user's Documents folder.
     BackupSettings,
     /// Open the console where a settings backup is restored.
@@ -331,6 +333,8 @@ impl Shown {
 struct ShownState {
     shown: Shown,
     work: Option<WorkStatus>,
+    /// The newer release the last check found.
+    update: Option<String>,
 }
 impl ShownState {
     const fn new() -> Self {
@@ -343,6 +347,7 @@ impl ShownState {
                 bitrate: None,
             },
             work: None,
+            update: None,
         }
     }
     fn badge_status(&self) -> Status {
@@ -376,6 +381,13 @@ impl ShownState {
         self.work = work;
         true
     }
+    fn set_update(&mut self, version: Option<&str>) -> bool {
+        if self.update.as_deref() == version {
+            return false;
+        }
+        self.update = version.map(str::to_owned);
+        true
+    }
     fn set_live_bitrate(&mut self, bitrate: Option<status::LiveBitrate>) {
         if self.shown.bitrate != bitrate {
             self.shown.bitrate = bitrate;
@@ -385,21 +397,34 @@ impl ShownState {
         self.shown.failed = Some(app.to_owned());
     }
     fn tooltip(&self) -> String {
-        tooltip_text_with_work(
+        let text = tooltip_text_with_work(
             self.shown.summary.as_deref(),
             self.shown.status(),
             self.shown.app.as_deref(),
             self.work,
-        )
+        );
+        // Only at rest: what runs matters more, and the tooltip is short.
+        match &self.update {
+            Some(version)
+                if self.shown.summary.is_none() && self.badge_status() == Status::Idle =>
+            {
+                format!("{text} · version {version} is available")
+            }
+            _ => text,
+        }
     }
     fn menu(&self, hide_controls: bool) -> Vec<Item> {
-        status::menu_with_work(
+        let mut items = status::menu_with_work(
             self.shown.status(),
             self.shown.app.as_deref(),
             hide_controls,
             self.shown.bitrate,
             self.work,
-        )
+        );
+        if let Some(version) = &self.update {
+            status::name_update(&mut items, version);
+        }
+        items
     }
 }
 static APP: Mutex<ShownState> = Mutex::new(ShownState::new());
@@ -418,6 +443,14 @@ pub fn show_app(icon: Icon, app: Option<&str>, summary: Option<&str>) {
 /// Repaints only when the status changes.
 pub fn show_workstation(work: Option<WorkStatus>) {
     let changed = APP.lock().unwrap().set_work(work);
+    if changed {
+        repaint();
+    }
+}
+/// Name the newer release `version` in the menu and tooltip, without a
+/// notification; `None` once there is none.
+pub fn show_update(version: Option<&str>) {
+    let changed = APP.lock().unwrap().set_update(version);
     if changed {
         repaint();
     }
@@ -461,6 +494,7 @@ fn with_mnemonic(label: &str, action: Action) -> String {
         Action::DisconnectWork => 'D',
         Action::QuitApp => 'Q',
         Action::CheckUpdates => 'C',
+        Action::ShowUpdate => 'N',
         Action::BackupSettings => 'B',
         Action::RestoreSettings => 'R',
         Action::Restart => 't',
@@ -910,6 +944,9 @@ pub const PAGE_PAIR_QR: &str = "/devices?pair=qr";
 /// The console's Troubleshoot page at the settings backup.
 pub const PAGE_BACKUP: &str = "/troubleshoot#backup";
 
+/// The console's Settings page at Updates: what a check found, and installing it.
+pub const PAGE_UPDATES: &str = "/settings/pc#updates";
+
 fn console_url(port: u16, page: &str) -> String {
     format!("https://localhost:{port}{page}")
 }
@@ -921,7 +958,10 @@ pub fn open_web(port: u16) -> Result<()> {
 /// Open a page of the console in the signed-in user's browser. `page` is one
 /// of the `PAGE_` paths or `/`.
 pub fn open_web_page(port: u16, page: &str) -> Result<()> {
-    if !matches!(page, "/" | PAGE_ENTER_PIN | PAGE_PAIR_QR | PAGE_BACKUP) {
+    if !matches!(
+        page,
+        "/" | PAGE_ENTER_PIN | PAGE_PAIR_QR | PAGE_BACKUP | PAGE_UPDATES
+    ) {
         bail!("not a console page: {page}");
     }
     if crate::process::is_system() {

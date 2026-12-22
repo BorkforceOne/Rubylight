@@ -783,7 +783,9 @@
     "sdl_gamepad_compatibility_desc": "Zprovozní tlačítka a páčky ve starších hrách s SDL, které rozpoznávají jen LT a RT. Změny se projeví po ukončení a opětovném spuštění hry.",
     "sdl_gamepad_compatibility_details": "V automatickém režimu Rubylight vypne SDL Raw Input, když spustí hru s 1–4 virtuálními ovladači Xbox One nebo Xbox Series. Zapnutím zahrnete i ovladače připojené později. Vypnutím zachováte výchozí nastavení hry. Výslovně zadaná nastavení vstupu SDL mají přednost. XInput podporuje čtyři ovladače a může změnit přiřazení tlačítek.",
     "stream_tips": "Tipy ke streamu",
-    "stream_tips_desc": "Po několika streamech se ztracenými snímky navrhne úvodní stránka pro dané zařízení nižší datový tok. Bez vaší volby se nic nezmění."
+    "stream_tips_desc": "Po několika streamech se ztracenými snímky navrhne úvodní stránka pro dané zařízení nižší datový tok. Bez vaší volby se nic nezmění.",
+    "capture_gpu_priority": "Vysoká priorita GPU pro snímání",
+    "capture_gpu_priority_desc": "Snímání a převod barev dostanou přednost před hrou, která plně vytěžuje GPU. Vypněte ji, pokud je GPU vytížené nebo obraz bliká, když se streamuje nehybná plocha."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

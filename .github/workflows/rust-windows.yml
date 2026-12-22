@@ -337,14 +337,6 @@ jobs:
         id: msys
         with:
           components: rustfmt clippy
-      # The release suites import numpy/Pillow/requests/cryptography through the
-      # modules under test; without these they used to skip silently at import.
-      - name: Install Python test dependencies
-        run: |
-          python -m pip install -r tools/requirements-test.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Check release notes tooling
-        run: python tools/dev.py test-suite rust/release
       # Nothing from these jobs ships, so a signed release's tests and
       # clippy use the cache too. Swatinem/rust-cache handles ~/.cargo/registry.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
@@ -367,6 +359,17 @@ jobs:
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           .\rust\build.ps1 -MsysRoot '${{ steps.msys.outputs.msys2-location }}' -FetchDependencies -Stage Lint -TargetDirectory "$env:RUNNER_TEMP\butterpollo-rust-target"
+      # After Clippy, and also when it failed: each reports whatever the other found.
+      # The release suites import numpy/Pillow/requests/cryptography through the
+      # modules under test; without these they used to skip silently at import.
+      - name: Install Python test dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install -r tools/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check release notes tooling
+        if: ${{ !cancelled() }}
+        run: python tools/dev.py test-suite rust/release
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'

@@ -128,9 +128,10 @@
   /** The host's settings, the layer under this device's on the cascade cards; null until they are read. */
   let hostConfig = $state<Record<string, unknown> | null>(null);
   let hostConfigError = $state('');
+  // Open where it is on: it decides whether anything starts on this device.
+  let backgroundOpen = $state(untrack(() => draft.background_stream));
   // Open while the device holds a grant; choosing No access must not snap it shut.
   let foldersOpen = $state(untrack(() => Object.keys(draft.shared_folders).length > 0));
-
 
   function loadHostConfig() {
     hostConfigError = '';
@@ -541,16 +542,14 @@
   </section>
   </details>
 
-  <details class="override"><summary>Play in the background</summary>
+  <details class="override" bind:open={backgroundOpen}><summary>Play in the background</summary>
   <section>
     <Toggle
       label="Stream in the background"
       hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
     />
-    <p class="note">
-      <BackgroundGameHint />
-    </p>
+    <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>
   </details>
 

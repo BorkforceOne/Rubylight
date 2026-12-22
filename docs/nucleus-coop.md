@@ -32,9 +32,9 @@ controller to its own device. This enables two modes:
    stepped away and keeps the slot for two minutes, and a **Let … join**
    button for each paired device that may not join yet.
 
-![The Play together panel once co-op is ready: up to 2 players, start the game's Co-op entry from Nightjar or Moonlight, and a switch that shows the entry in the library.](media/showcase/coop-ready.png)
+![The Play together panel of a game that is ready for up to 4 players, with a switch that shows its co-op entry in the library.](media/showcase/coop-ready.png)
 
-![A running co-op game on Home: Player 1 on Living room PC playing, Player 2 on Retroid Pocket 5 away and keeping the slot for 1:24, two free slots, and Let Bedroom TV join.](media/showcase/coop-home.png)
+![A running co-op game on Home, with Living room TV playing, a handheld that is away and keeps its slot, two free slots and a button that lets another device join.](media/showcase/coop-home.png)
 
 Co-op and helper-based background streams need the host to run as the Windows service
 (the installer's default), because Nucleus Co-op runs as the signed-in user;

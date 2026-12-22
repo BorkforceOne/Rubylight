@@ -8,11 +8,12 @@
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
+  import { onTv } from '../play/play-input-source';
   import { clampVolume } from '../play/play-picture';
   import { copyText } from '../lib/clipboard';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { countConnectedPads } from '../lib/webrtc/gamepad-loop';
-  import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
+  import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
+  import { GuestStream, Rejoins, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
@@ -23,12 +24,6 @@
   /** Whether the guest stats capsule shows: this browser's choice, never a host setting. */
   const STATS_KEY = 'rubylight.guest.stats';
   const STATS_MS = 1000;
-  /** How often a waiting page asks again whether the owner streams. */
-  const WAIT_MS = 5000;
-  /** Rejoins after a lost connection before the page gives up and lets the guest tap Join. */
-  const REJOIN_MAX = 12;
-  /** The longest pause between rejoins. */
-  const REJOIN_MAX_MS = 30_000;
   /** How long the stream's bar stays without the pointer or the focus on it. */
   const BAR_MS = 4000;
   /** The strip at the top of the picture where the pointer brings the bar back. */
@@ -62,8 +57,7 @@
   let touchStartedInWakeBand = false;
   let barTimer: ReturnType<typeof setTimeout> | undefined;
   let stream: GuestStream | null = null;
-  /** Consecutive automatic rejoins since the picture last connected. */
-  let rejoins = 0;
+  const rejoins = new Rejoins();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
   let connectedPads = 0;
@@ -210,9 +204,15 @@
     stream = current;
   }
 
+  /** The guest's pads between two frames. */
+  const padReads = new PadReads((now) => {
+    if (gone || !stream || stream.padsWaiting || isGuestGamepadPaused(document.hidden, windowFocused)) return;
+    stream.pollPads(navigator.getGamepads?.() ?? [], now);
+  }, !onTv(typeof navigator === 'undefined' ? '' : navigator.userAgent));
+
   function streaming(live: GuestStream) {
     if (stream !== live || gone) return;
-    rejoins = 0;
+    rejoins.reset();
     joined = live.joined;
     permission = joined?.permission ?? permission;
     phase = 'streaming';
@@ -232,6 +232,7 @@
         const paused = isGuestGamepadPaused(document.hidden, windowFocused);
         if (paused) return;
         frame = requestAnimationFrame(poll);
+        padReads.run(true);
         try {
           live.pollPads(navigator.getGamepads?.() ?? [], now, paused);
         } catch (error) {
@@ -246,6 +247,7 @@
           !gamepads(joined.permission) ||
           !shouldResumeGuestGamepadLoop(connectedPads, document.hidden, windowFocused)
         ) {
+          padReads.run(false);
           if (frame) {
             cancelAnimationFrame(frame);
             frame = 0;
@@ -270,6 +272,7 @@
     pointerLocked = false;
     cursor.reset();
     syncPadLoop = null;
+    padReads.run(false);
     cancelAnimationFrame(frame);
     frame = 0;
     stream = null;
@@ -283,23 +286,16 @@
   /**
    * The host ended the stream or refused it. A link that still works waits for the next
    * stream; a lost connection rejoins with backoff while the token works (a dead token
-   * answers `invalid-link`, which is final), bounded so a page left open does not hammer
-   * the host forever — after the bound, Join again is one tap away.
+   * answers `invalid-link`, which is final), a bounded number of times: then Join again is one
+   * tap away ({@link Rejoins}).
    */
   function over(from: GuestStream, why: Ending) {
     if (stream !== from || gone) return;
     stopped();
-    if (why.wait) {
-      rejoins++;
-      if (rejoins > REJOIN_MAX) {
-        rejoins = 0;
-        ended = why;
-        phase = 'ended';
-        return;
-      }
+    const delay = rejoins.next(why);
+    if (delay !== null) {
       waiting = why.message;
       phase = 'waiting';
-      const delay = Math.min(WAIT_MS * 2 ** (rejoins - 1), REJOIN_MAX_MS);
       retry = setTimeout(join, delay);
       return;
     }
@@ -309,7 +305,7 @@
 
   function leave() {
     clearTimeout(retry);
-    rejoins = 0;
+    rejoins.reset();
     stream?.leave();
     stopped();
     ended = { code: 'left', message: 'You left the stream.', wait: false, final: false };
@@ -614,9 +610,10 @@
         onkeydown={(event) => key(event, true)}
         onkeyup={(event) => key(event, false)}
         onpointermove={pointer}
+        onpointerrawupdate={pointer}
         onpointerdown={pointer}
         onpointerup={pointer}
-        onpointercancel={() => pressed(0)}
+        onpointercancel={(event) => event.isPrimary && pressed(0)}
         onwheel={wheel}
         oncontextmenu={(event) => event.preventDefault()}
         onblur={surfaceBlurred}

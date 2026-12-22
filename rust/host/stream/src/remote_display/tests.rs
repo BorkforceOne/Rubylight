@@ -63,6 +63,34 @@ fn monitors_being_made_count_against_the_capacity_and_a_disconnect_cancels_one()
     assert!(h.monitors_creating.locked().is_empty());
 }
 
+/// The device changed its resolution since: its launch goes on with a monitor in the new one.
+#[test]
+fn a_monitor_asked_for_in_another_mode_makes_way_and_keeps_the_launch_that_asks() {
+    let f = crate::state::test_support::Fixture::new();
+    let h = &f.host;
+    let client = f.client(u32::MAX);
+    let monitor = Arc::new(Retained::inert("a"));
+    let mode = monitor.mode;
+    h.monitors
+        .lock()
+        .unwrap()
+        .insert(client.uuid.clone(), monitor);
+    let launch = f.launch(client.clone(), Role::RemoteMonitor);
+    let id = launch.id.clone();
+    drop(h.sessions.lock().unwrap().queue(launch).unwrap());
+
+    make_way(h, &client.uuid, mode, |_| panic!("the monitor fits"));
+    assert!(h.monitors.lock().unwrap().contains_key(&client.uuid));
+    let other = (2560, 1440, 120_000, true);
+    let mut remembered = vec![];
+    make_way(h, &client.uuid, other, |ids| remembered = ids.to_vec());
+    assert_eq!(remembered, std::slice::from_ref(&client.uuid));
+    assert!(matches!(
+        reserve(h, &client.uuid, other).unwrap(),
+        Reserved::Slot(_)
+    ));
+    assert!(h.sessions.lock().unwrap().pending.contains_key(&id));
+}
 #[test]
 fn disconnecting_published_monitor_removes_entry_for_post_publish_check() {
     let f = crate::state::test_support::Fixture::new();

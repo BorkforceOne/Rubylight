@@ -31,6 +31,12 @@ impl Retained {
             |guard| (guard.output.clone(), guard.generation),
         )
     }
+    /// [`Guard::switch_hdr`] for this lease's display. False without one.
+    pub fn switch_hdr(&self, requested: Option<bool>) -> Result<bool> {
+        crate::lock_unpoisoned(&self.guard)
+            .as_mut()
+            .map_or(Ok(false), |guard| guard.switch_hdr(requested))
+    }
     pub fn current_output(&self) -> String {
         crate::lock_unpoisoned(&self.guard)
             .as_ref()

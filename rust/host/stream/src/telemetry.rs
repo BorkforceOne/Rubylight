@@ -15,45 +15,8 @@ use std::{
 };
 
 type Error = (StatusCode, &'static str);
-/// Latest telemetry worker GPU utilization reading for the active queue-clamped stream's adapter.
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CachedGpuBusy {
-    adapter: String,
-    packed: u64,
-}
 
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Default)]
-struct GpuBusyCache {
-    entry: Option<CachedGpuBusy>,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl GpuBusyCache {
-    fn store(&mut self, adapter: &str, unix_ms: u64, pct: u8) {
-        self.entry = Some(CachedGpuBusy {
-            adapter: adapter.to_owned(),
-            packed: pack_gpu_busy(unix_ms, pct),
-        });
-    }
-
-    /// Returns `(reading_within_max_age, is_fresh_for_throttle)` only when the cached entry
-    /// belongs to `adapter`.
-    fn read(&self, adapter: &str, now_unix_ms: u64) -> (Option<u8>, bool) {
-        let Some(entry) = self.entry.as_ref() else {
-            return (None, false);
-        };
-        if !entry.adapter.trim().eq_ignore_ascii_case(adapter.trim()) {
-            return (None, false);
-        }
-        let fresh =
-            (entry.packed & 0xFF) != 0 && now_unix_ms.saturating_sub(entry.packed >> 8) < 900;
-        (unpack_gpu_busy_at(entry.packed, now_unix_ms), fresh)
-    }
-}
-
-/// Active stream whose GPU adapter owns `LAST_GPU_BUSY` during dynamic queue clamping.
+/// Active stream whose GPU adapter owns the cached GPU reading during dynamic queue clamping.
 #[derive(Default)]
 struct TargetAdapter {
     stream: Option<(String, String)>,
@@ -681,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn target_adapter_clears_and_cache_does_not_starve_or_cross_adapters() {
+    fn target_adapter_clears_and_does_not_cross_adapters() {
         let mut target = TargetAdapter::default();
         // Before any internal poll sets a stream adapter, external samples have no target.
         assert_eq!(target.active(|_| true), None);
@@ -692,18 +655,6 @@ mod tests {
         assert_eq!(
             target.active(|c| c == "client-a"),
             Some("NVIDIA GeForce RTX 4070 Laptop GPU")
-        );
-
-        // Cache stores GPU A's utilization; GPU B must NOT see GPU A's reading or be throttled.
-        let mut cache = GpuBusyCache::default();
-        cache.store("NVIDIA GeForce RTX 4070 Laptop GPU", 100_000, 61);
-        assert_eq!(
-            cache.read("NVIDIA GeForce RTX 4070 Laptop GPU", 100_500),
-            (Some(61), true)
-        );
-        assert_eq!(
-            cache.read("AMD Radeon 780M Graphics", 100_500),
-            (None, false)
         );
 
         // When Stream 1 ends, `active` drops the stale target instead of keeping GPU A.

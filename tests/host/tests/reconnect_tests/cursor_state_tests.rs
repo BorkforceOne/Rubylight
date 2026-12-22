@@ -30,7 +30,7 @@ fn request(enabled: bool, want_state: bool) -> Vec<u8> {
 const INPUT_MESSAGE_TYPE: u16 = 0x0206;
 
 /// A relative mouse move (magic 7).
-fn relative_move(dx: i16, dy: i16) -> Vec<u8> {
+pub(super) fn relative_move(dx: i16, dy: i16) -> Vec<u8> {
     let mut b = vec![0u8; 12];
     b[..4].copy_from_slice(&8u32.to_be_bytes());
     b[4..8].copy_from_slice(&7u32.to_le_bytes());

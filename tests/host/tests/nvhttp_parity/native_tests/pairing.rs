@@ -71,7 +71,7 @@ async fn asking(f: &Fixture, name: &str) -> (crypto::Identity, String) {
     };
     asking_with(f, name, client).await
 }
-fn saved(f: &Fixture, name: &str) -> Option<Client> {
+pub(super) fn saved(f: &Fixture, name: &str) -> Option<Client> {
     f.host
         .paired
         .read()

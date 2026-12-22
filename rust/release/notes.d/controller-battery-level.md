@@ -1,0 +1,1 @@
+- **The right battery level on virtual controllers.** A DualSense or Switch 2 Pro Controller attached through usbip-win2 showed a full battery on the PC until the real level changed, and so did any controller after the PC woke from sleep. Both now show the level your device reported.

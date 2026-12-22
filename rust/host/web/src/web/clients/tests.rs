@@ -609,18 +609,12 @@ fn a_second_tab_shows_the_live_qr_code_until_its_last_minute() {
     let addresses = vec!["192.168.1.5".to_owned()];
     let first = super::pairing_qr(&f.host, "", None, addresses.clone()).unwrap();
     let passphrase = qr_passphrase(&f);
-    // Another tab, with 61 s left: the same code and its time left. The
-    // latest access choice applies to it.
+    // Another tab, with 61 s left: the same code and its time left.
     f.host.otp.lock().unwrap().qr.as_mut().unwrap().created -= Duration::from_secs(119);
-    let play = Some(butterpollo_session::state::PLAY_DEVICE_PERMISSION);
-    let again = super::pairing_qr(&f.host, "", play, addresses.clone()).unwrap();
+    let again = super::pairing_qr(&f.host, "", None, addresses.clone()).unwrap();
     assert_eq!(again["codes"][0]["uri"], first["codes"][0]["uri"]);
     assert_eq!(again["expires_in_seconds"], 61);
     assert_eq!(qr_passphrase(&f), passphrase);
-    assert_eq!(
-        f.host.otp.lock().unwrap().qr.as_ref().unwrap().permission,
-        play
-    );
     // Under a minute left: a new code, for three minutes.
     f.host.otp.lock().unwrap().qr.as_mut().unwrap().created -= Duration::from_secs(2);
     let next = super::pairing_qr(&f.host, "", None, addresses).unwrap();
@@ -630,6 +624,55 @@ fn a_second_tab_shows_the_live_qr_code_until_its_last_minute() {
     assert_eq!(
         f.host.otp.lock().unwrap().qr.as_ref().unwrap().permission,
         None
+    );
+}
+
+/// The same code used to take the rights of the newest request, so a Watch only link already
+/// sent gained Play games when the console showed its default code again.
+#[test]
+fn another_access_shows_another_qr_code_and_leaves_a_sent_one_its_rights() {
+    use butterpollo_session::state::{
+        FIRST_DEVICE_PERMISSION, LATER_DEVICE_PERMISSION, PLAY_DEVICE_PERMISSION,
+    };
+    let f = Fixture::new();
+    f.client(FIRST_DEVICE_PERMISSION);
+    let show = |permission: u32| {
+        super::pairing_qr(&f.host, "", Some(permission), vec!["192.168.1.5".into()]).unwrap()
+            ["codes"][0]["uri"]
+            .clone()
+    };
+    let rights = || {
+        let otp = f.host.otp.lock().unwrap();
+        let earlier: Vec<_> = otp.earlier.iter().map(|code| code.permission).collect();
+        (otp.qr.as_ref().unwrap().permission, earlier)
+    };
+    let watch = show(LATER_DEVICE_PERMISSION);
+    let sent = qr_passphrase(&f);
+    let play = show(PLAY_DEVICE_PERMISSION);
+    assert_ne!(play, watch);
+    // The sent link still works, for watching.
+    assert_eq!(
+        rights(),
+        (
+            Some(PLAY_DEVICE_PERMISSION),
+            vec![Some(LATER_DEVICE_PERMISSION)]
+        )
+    );
+    assert_eq!(f.host.otp.lock().unwrap().earlier[0].passphrase, sent);
+    // Asking for less again shows that link's code, and withdraws the one that gives more.
+    assert_eq!(show(LATER_DEVICE_PERMISSION), watch);
+    assert_eq!(rights(), (Some(LATER_DEVICE_PERMISSION), vec![]));
+    assert_ne!(show(PLAY_DEVICE_PERMISSION), play);
+
+    // With every device unpaired a code offers the first device everything: a code that
+    // didn't is not shown for one.
+    let before = show(PLAY_DEVICE_PERMISSION);
+    handle(&f.host, "POST", "/api/clients/unpair-all", &json!({})).unwrap();
+    assert_ne!(show(PLAY_DEVICE_PERMISSION), before);
+    let otp = f.host.otp.lock().unwrap();
+    assert_eq!(
+        otp.qr.as_ref().unwrap().offer.permission,
+        FIRST_DEVICE_PERMISSION
     );
 }
 

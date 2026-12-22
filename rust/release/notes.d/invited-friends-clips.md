@@ -1,0 +1,1 @@
+- **An invited friend no longer sees your saved clips.** A device paired from an invite could list and download the clips saved on the PC. The same goes for what the PC's AI agent is doing. When the invite's time ends, the PC refuses the device at once, and a stream still running ends within half a minute.

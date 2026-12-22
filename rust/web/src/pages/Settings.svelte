@@ -342,8 +342,17 @@
     reviewKeys = checked ? page.customizedReviewKeys(described, edits, config, pending, unknownKeys) : [];
   }
 
+  const loaded = $derived(stored !== null);
+  /** What applied when the search was typed: the results keep their places while a setting in them is edited. */
+  const applied = $derived.by(() => {
+    void words;
+    void loaded;
+    return untrack(() => new Set(described.filter(visible).map((setting) => setting.key)));
+  });
   const results = $derived.by(() =>
-    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed, visible) : [],
+    browsingResults
+      ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed, (setting) => applied.has(setting.key))
+      : [],
   );
   const resultCount = $derived(page.countSearchResults(results));
 

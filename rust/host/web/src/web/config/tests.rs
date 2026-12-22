@@ -68,6 +68,26 @@ fn metadata_lists_render_only_gpus_independently_of_display_adapters() {
     assert_eq!(cached, value);
 }
 
+/// The console shows this address for adding the PC by hand in Moonlight, which tries 47989
+/// unless a port follows.
+#[test]
+fn the_pcs_address_names_the_port_only_when_it_is_not_moonlights_default() {
+    let fixture = Fixture::new();
+    let address = |settings: &str| {
+        *fixture.host.config.write().unwrap() = Config::parse(settings).unwrap();
+        let value = metadata(
+            &fixture.host,
+            || Ok(hybrid_gpus()),
+            || Ok(integrated_display()),
+        )
+        .unwrap();
+        value["pc_address"].as_str().unwrap().to_owned()
+    };
+    let plain = address("");
+    assert!(!plain.ends_with(":47989"), "{plain}");
+    assert_eq!(address("port = 48123\n"), format!("{plain}:48123"));
+}
+
 #[test]
 fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming() {
     let fixture = Fixture::new();
@@ -125,6 +145,36 @@ fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming
     )
     .unwrap();
     assert!(refreshed, "expired cache should refresh once idle");
+}
+
+#[test]
+fn metadata_does_not_count_the_consoles_own_stream_page_as_a_paired_device() {
+    let fixture = Fixture::new();
+    let paired = || {
+        metadata(
+            &fixture.host,
+            || Ok(hybrid_gpus()),
+            || Ok(integrated_display()),
+        )
+        .unwrap()["paired_devices"]
+            .clone()
+    };
+    let console = butterpollo_session::state::Client::console_over_webrtc(
+        "Console (owner)".into(),
+        "owner",
+        &"0a".repeat(16),
+        &"0b".repeat(32),
+    );
+    let add = |client| fixture.host.paired.write().unwrap().clients.push(client);
+    add(console);
+    // The next device is still the first: it gets everything, so the page offers no choice.
+    assert_eq!(
+        fixture.host.paired.read().unwrap().new_device_permission(),
+        butterpollo_session::state::FIRST_DEVICE_PERMISSION
+    );
+    assert_eq!(paired(), 0);
+    fixture.client(u32::MAX);
+    assert_eq!(paired(), 1);
 }
 
 #[test]
