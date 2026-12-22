@@ -209,6 +209,14 @@ pub(super) fn service_start_type(service: &ServiceHandle) -> Result<SERVICE_STAR
         Ok((*config).dwStartType)
     }
 }
+/// Whether the service exists and is disabled.
+pub fn service_disabled(name: &str) -> bool {
+    open_service_with(name, SC_MANAGER_CONNECT, SERVICE_QUERY_CONFIG)
+        .ok()
+        .flatten()
+        .and_then(|service| service_start_type(&service).ok())
+        .is_some_and(|start_type| !startup_plan(Some(start_type)).start)
+}
 /// Start the service unless it is disabled, which setup leaves as the user
 /// set it. Returns whether it was started.
 pub fn start_service_unless_disabled(name: &str) -> Result<bool> {

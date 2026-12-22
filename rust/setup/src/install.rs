@@ -648,7 +648,8 @@ fn install_with(
 /// Why Rubylight is not ready after an update or a move that succeeded: only a disabled service is
 /// left stopped then, any other failure is rolled back.
 fn left_disabled(start: bool, service: &str) -> Option<String> {
-    (start && !system::service_running(service)).then(|| crate::update::DISABLED_WARNING.into())
+    (start && system::service_disabled(service) && !system::service_running(service))
+        .then(|| crate::update::DISABLED_WARNING.into())
 }
 /// Uninstall the hosts `found` lists. A failure to remove one is a note; only
 /// a removal that cannot run at all fails. Returns whether Windows must restart.
