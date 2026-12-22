@@ -198,7 +198,7 @@ class Pc:
                 (self.install / f'{name}.butterpollo-new-7-1').write_text('hal')
                 return False
             (self.install / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.install / 'next').write_text(text)
+            (self.install / 'next').write_bytes(text.encode())  # As the package has it, on Windows too.
             os.replace(self.install / 'next', self.install / name)
         return True
 
@@ -389,6 +389,7 @@ class DryRun(unittest.TestCase):
         failed = self.failed('update', forgets=True, warns=True, deaf=True)
         self.assertEqual(sorted(failed), ["Back: 8.0.1's setup warns of nothing it did not warn of at first",
                                           'Back: controller, keyboard, mouse and touchpad arrive',
+                                          'Cut off at the drivers: controller, keyboard, mouse and touchpad arrive',
                                           'Cut off at the drivers: the record tells that the drivers may be newer'])
 
 

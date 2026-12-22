@@ -2107,6 +2107,8 @@ def main(argv=None):
     for check in checks:
         if check.name in args.elsewhere:
             check.skip = check.skip or 'made by another run of this commit'
+    if args.elsewhere and all(check.skip for check in checks):
+        parser.error('--elsewhere: nothing is left to run here')
     slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
     where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
@@ -2229,8 +2231,10 @@ def main(argv=None):
             for line in digest:
                 print(line)
     print(f'Logs: {log_dir}')
+    if args.elsewhere:
+        print(f'Not run here, another run of this commit has to show it: {", ".join(sorted(set(args.elsewhere)))}')
     summary = dict(head=git('rev-parse', 'HEAD', root=root).strip(), worktree=str(root), paths=paths,
-                   targets=targets, passed=not failed, checks=[dict(name=n, result=r, time=t, wait=w, detail=d)
+                   targets=targets, passed=not failed, elsewhere=sorted(set(args.elsewhere)), checks=[dict(name=n, result=r, time=t, wait=w, detail=d)
                    for n, r, t, w, d in rows])
     (log_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
     return 1 if failed else 0

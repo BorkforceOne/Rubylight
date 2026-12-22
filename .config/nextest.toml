@@ -23,8 +23,6 @@ threads-required = "num-test-threads"
 filter = 'test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do) | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard) | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page) | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
-# Stack-overflow crash-dump test: spawns a child that overflows and writes a minidump;
-# can exceed the default 60s when the gate stages run in parallel on a loaded machine.
 # Nothing but computing: how long it takes says how busy the PC is.
 [[profile.default.overrides]]
 filter = 'test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)'
@@ -35,6 +33,8 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = 'test(=process::tests::wait_handle_with_progress_reports_heartbeats_until_timeout) | test(=supervisor::tests::stop_tracker_and_bounded_join_advance_checkpoints_while_waiting)'
 threads-required = "num-test-threads"
 
+# Stack-overflow crash-dump test: spawns a child that overflows and writes a minidump;
+# can exceed the default 60s when the gate stages run in parallel on a loaded machine.
 [[profile.default.overrides]]
 filter = 'test(=crash_dump::tests::a_stack_overflow_gets_its_dump_too)'
 slow-timeout = { period = "30s", terminate-after = 4 }
